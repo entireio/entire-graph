@@ -1,0 +1,42 @@
+fixture-archive v1
+file "a.py" 187
+def keep():
+    # comment only
+    return 1
+
+def body():
+    return 2
+
+def sig(a, b=0):
+    return a
+
+def ws(a):
+    return   a
+
+def caller():
+    return keep() + body() + sig(1) + ws(1)
+
+file "b.js" 117
+function keep() {
+  // comment only
+  return 1;
+}
+function ws(a) {
+      return a;
+}
+function body() {
+  return 2;
+}
+
+file "c.go" 90
+package p
+
+func Keep() int {
+	// comment only
+	return 1
+}
+
+func Ws() int {
+	return    1
+}
+

@@ -1,0 +1,20 @@
+stats files=5 parsed=5 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "use1.ts" TypeScript
+file "use2.ts" TypeScript
+file "v4-mini/index.ts" TypeScript
+file "v4/mini/external.ts" TypeScript
+file "v4/mini/index.ts" TypeScript
+symbol TypeScript:use1.ts:function:a 2-2 "function a()"
+symbol TypeScript:use2.ts:function:b 2-2 "function b()"
+symbol TypeScript:v4/mini/external.ts:function:ext 1-1 "function ext()"
+CALLS TypeScript:use1.ts:function:a -> TypeScript:v4/mini/external.ts:function:ext import_resolved 0.86 module/symbol
+CALLS TypeScript:use2.ts:function:b -> TypeScript:v4/mini/external.ts:function:ext import_resolved 0.86 module/symbol
+DEFINES file:use1.ts -> TypeScript:use1.ts:function:a exact 1 file/symbol
+DEFINES file:use2.ts -> TypeScript:use2.ts:function:b exact 1 file/symbol
+DEFINES file:v4/mini/external.ts -> TypeScript:v4/mini/external.ts:function:ext exact 1 file/symbol
+IMPORTS file:use1.ts -> file:v4/mini/index.ts import_resolved 0.95 module/file
+IMPORTS file:use2.ts -> file:v4-mini/index.ts import_resolved 0.95 module/file
+IMPORTS file:v4-mini/index.ts -> file:v4/mini/external.ts import_resolved 0.95 module/file
+IMPORTS file:v4/mini/index.ts -> file:v4/mini/external.ts import_resolved 0.95 module/file
+records sha256 eb7ffd4f60e06a4bf1d6f2afc6a4b62c2f6c57275ae3eff8baeabff512da4a5b

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "cli.py" 78
+from lib import alpha, beta
+
+def _main():
+    beta()
+
+def main():
+    alpha()
+
+file "lib.py" 44
+def alpha():
+    pass
+
+def beta():
+    pass
+

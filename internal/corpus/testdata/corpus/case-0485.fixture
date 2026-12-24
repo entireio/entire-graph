@@ -1,0 +1,53 @@
+fixture-archive v1
+file "a.ts" 20
+export const a = 1;
+
+file "src-tauri/Cargo.toml" 137
+[workspace]
+members = ["storage","cache","app","ctl"]
+[workspace.dependencies]
+wsdb = { path = "storage", package = "internal-storage" }
+
+file "src-tauri/app/Cargo.toml" 137
+[package]
+name = "app"
+version = "0.1.0"
+[dependencies]
+db = { path = "../storage", package = "internal-storage" }
+wsdb.workspace = true
+
+file "src-tauri/app/src/main.rs" 45
+use db::connect;
+fn renamed() { connect(); }
+
+file "src-tauri/app/src/ws.rs" 49
+use wsdb::connect;
+fn inherited() { connect(); }
+
+file "src-tauri/cache/Cargo.toml" 43
+[package]
+name = "cache"
+version = "0.1.0"
+
+file "src-tauri/cache/src/lib.rs" 30
+pub fn connect() -> u32 { 2 }
+
+file "src-tauri/ctl/Cargo.toml" 99
+[package]
+name = "ctl"
+version = "0.1.0"
+[dependencies]
+internal-storage = { path = "../storage" }
+
+file "src-tauri/ctl/src/lib.rs" 59
+use internal_storage::connect;
+fn control() { connect(); }
+
+file "src-tauri/storage/Cargo.toml" 54
+[package]
+name = "internal-storage"
+version = "0.1.0"
+
+file "src-tauri/storage/src/lib.rs" 30
+pub fn connect() -> u32 { 1 }
+

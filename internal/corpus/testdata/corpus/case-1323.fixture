@@ -1,0 +1,36 @@
+fixture-archive v1
+file "app.py" 218
+from flask import Flask
+from service import find_user
+
+app = Flask(__name__)
+
+@app.route("/user/<name>")
+def get_user(name):
+    return find_user(name)
+
+def main():
+    app.run()
+
+if __name__ == "__main__":
+    main()
+
+file "db.py" 34
+def db_query(sql):
+    return sql
+
+file "service.py" 148
+from db import db_query
+
+def find_user(name):
+    return db_query("select * from u where n=" + name)
+
+def internal_job():
+    return find_user("x")
+
+file "tests/test_service.py" 79
+from service import find_user
+
+def test_find_user():
+    assert find_user("a")
+

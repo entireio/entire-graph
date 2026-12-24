@@ -1,0 +1,40 @@
+stats files=4 parsed=4 symbols=11 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "lib/__init__.py" Python
+file "lib/impl.py" Python
+file "other/impl2.py" Python
+symbol Python:app.py:function:use_f 5-6 "def use_f()"
+symbol Python:app.py:function:use_w 9-10 "def use_w()"
+symbol Python:app.py:function:use_g 13-14 "def use_g()"
+symbol Python:app.py:function:use_mod 17-18 "def use_mod()"
+symbol Python:app.py:function:typed 21-22 "def typed(w: Widget)"
+symbol Python:lib/impl.py:function:f 1-2 "def f()"
+symbol Python:lib/impl.py:function:g 5-6 "def g()"
+symbol Python:lib/impl.py:class:Widget 9-11 "class Widget"
+symbol Python:lib/impl.py:method:Widget.spin 10-11 "def spin(self)" qualified "Widget.spin" in Python:lib/impl.py:class:Widget
+symbol Python:other/impl2.py:function:f 1-2 "def f()"
+symbol Python:other/impl2.py:class:Widget 5-6 "class Widget"
+CALLS Python:app.py:function:use_f -> Python:lib/impl.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:app.py:function:use_g -> Python:lib/impl.py:function:g import_resolved 0.86 module/symbol
+CONSTRUCTS Python:app.py:function:use_w -> Python:lib/impl.py:class:Widget import_resolved 0.86 module/symbol
+CONTAINS Python:lib/impl.py:class:Widget -> Python:lib/impl.py:method:Widget.spin exact 1 file/symbol
+DATA_FLOWS Python:lib/impl.py:class:Widget -> Python:app.py:function:use_w import_resolved 0.75 module/symbol
+DATA_FLOWS Python:lib/impl.py:function:f -> Python:app.py:function:use_f import_resolved 0.75 module/symbol
+DATA_FLOWS Python:lib/impl.py:function:g -> Python:app.py:function:use_g import_resolved 0.75 module/symbol
+DEFINES file:app.py -> Python:app.py:function:typed exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:use_f exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:use_g exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:use_mod exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:use_w exact 1 file/symbol
+DEFINES file:lib/impl.py -> Python:lib/impl.py:class:Widget exact 1 file/symbol
+DEFINES file:lib/impl.py -> Python:lib/impl.py:function:f exact 1 file/symbol
+DEFINES file:lib/impl.py -> Python:lib/impl.py:function:g exact 1 file/symbol
+DEFINES file:lib/impl.py -> Python:lib/impl.py:method:Widget.spin exact 1 file/symbol
+DEFINES file:other/impl2.py -> Python:other/impl2.py:class:Widget exact 1 file/symbol
+DEFINES file:other/impl2.py -> Python:other/impl2.py:function:f exact 1 file/symbol
+IMPORTS file:app.py -> file:lib/__init__.py import_resolved 0.88 module/file
+IMPORTS file:lib/__init__.py -> file:lib/impl.py import_resolved 0.95 module/file
+PARAM_TYPE Python:app.py:function:typed -> Python:lib/impl.py:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE Python:app.py:function:typed -> Python:lib/impl.py:class:Widget import_resolved 0.85 module/symbol
+records sha256 80060621667a334d51cd1e4bf53cd85e3d856641b89dd7c5e0248131e59d9877

@@ -1,0 +1,16 @@
+fixture-archive v1
+file "ctl.cpp" 117
+struct Params2 { int n; };
+float square2(float x) { return x * x; }
+void launch2(float* d) { d[0] = square2(d[0]); }
+
+file "kernel.cu" 207
+#include "kernel.cuh"
+__device__ float square(float x) { return x * x; }
+__global__ void squareKernel(float* d, int n) { d[0] = square(d[0]); }
+void launch(float* d, int n) { squareKernel<<<1, 1>>>(d, n); }
+
+file "kernel.cuh" 56
+struct Params { int n; };
+void launch(float* d, int n);
+

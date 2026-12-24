@@ -1,0 +1,51 @@
+stats files=10 parsed=10 symbols=10 relations=28 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "a/index.js" JavaScript
+file "a/index.ts" TypeScript
+file "a/main.ts" TypeScript
+file "b/m.ts" TypeScript
+file "b/main.ts" TypeScript
+file "c/lib.ts" TypeScript
+file "c/lib/index.ts" TypeScript
+file "c/main.ts" TypeScript
+file "d/lib/index.ts" TypeScript
+file "d/main.ts" TypeScript
+symbol JavaScript:a/index.js:function:target 1-1 "function target()"
+symbol TypeScript:a/index.ts:function:target 1-1 "function target()"
+symbol TypeScript:a/main.ts:function:run 2-2 "function run()"
+symbol TypeScript:b/m.ts:function:target 1-1 "function target()"
+symbol TypeScript:b/main.ts:function:run 2-2 "function run()"
+symbol TypeScript:c/lib.ts:function:target 1-1 "function target()"
+symbol TypeScript:c/lib/index.ts:function:target 1-1 "function target()"
+symbol TypeScript:c/main.ts:function:run 2-2 "function run()"
+symbol TypeScript:d/lib/index.ts:function:target 1-1 "function target()"
+symbol TypeScript:d/main.ts:function:run 2-2 "function run()"
+CALLS TypeScript:a/main.ts:function:run -> TypeScript:a/index.ts:function:target import_resolved 0.86 module/symbol
+CALLS TypeScript:b/main.ts:function:run -> TypeScript:b/m.ts:function:target import_resolved 0.86 module/symbol
+CALLS TypeScript:c/main.ts:function:run -> TypeScript:c/lib.ts:function:target import_resolved 0.86 module/symbol
+CALLS TypeScript:d/main.ts:function:run -> TypeScript:d/lib/index.ts:function:target import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:a/index.ts:function:target -> TypeScript:a/main.ts:function:run import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:b/m.ts:function:target -> TypeScript:b/main.ts:function:run import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:c/lib.ts:function:target -> TypeScript:c/main.ts:function:run import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:d/lib/index.ts:function:target -> TypeScript:d/main.ts:function:run import_resolved 0.75 module/symbol
+DEFINES file:a/index.js -> JavaScript:a/index.js:function:target exact 1 file/symbol
+DEFINES file:a/index.ts -> TypeScript:a/index.ts:function:target exact 1 file/symbol
+DEFINES file:a/main.ts -> TypeScript:a/main.ts:function:run exact 1 file/symbol
+DEFINES file:b/m.ts -> TypeScript:b/m.ts:function:target exact 1 file/symbol
+DEFINES file:b/main.ts -> TypeScript:b/main.ts:function:run exact 1 file/symbol
+DEFINES file:c/lib.ts -> TypeScript:c/lib.ts:function:target exact 1 file/symbol
+DEFINES file:c/lib/index.ts -> TypeScript:c/lib/index.ts:function:target exact 1 file/symbol
+DEFINES file:c/main.ts -> TypeScript:c/main.ts:function:run exact 1 file/symbol
+DEFINES file:d/lib/index.ts -> TypeScript:d/lib/index.ts:function:target exact 1 file/symbol
+DEFINES file:d/main.ts -> TypeScript:d/main.ts:function:run exact 1 file/symbol
+IMPORTS file:a/main.ts -> file:a/index.ts import_resolved 0.95 module/file
+IMPORTS file:b/main.ts -> file:b/m.ts import_resolved 0.95 module/file
+IMPORTS file:c/main.ts -> file:c/lib.ts import_resolved 0.95 module/file
+IMPORTS file:d/main.ts -> file:d/lib/index.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:a/main.ts:function:run -> TypeScript:b/main.ts:function:run pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:a/main.ts:function:run -> TypeScript:c/main.ts:function:run pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:a/main.ts:function:run -> TypeScript:d/main.ts:function:run pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:b/main.ts:function:run -> TypeScript:c/main.ts:function:run pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:b/main.ts:function:run -> TypeScript:d/main.ts:function:run pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:c/main.ts:function:run -> TypeScript:d/main.ts:function:run pattern 1 workspace/symbol
+records sha256 00e8a97794a12f881e7556190dcba4a5a7a5cb13b2843ed7d067c55a9d6623ef

@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=9 relations=24 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/p.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/p.go:type:InputA 3-3 "InputA struct{}"
+symbol Go:p/p.go:type:Out 4-4 "Out struct{}"
+symbol Go:p/p.go:type:Shape 6-9 "Shape interface { Area() float64 Perimeter(in InputA) (*Out, error) }"
+symbol Go:p/p.go:method:Shape.Area 7-7 "Area() float64" qualified "Shape.Area" in Go:p/p.go:type:Shape
+symbol Go:p/p.go:method:Shape.Perimeter 8-8 "Perimeter(in InputA) (*Out, error)" qualified "Shape.Perimeter" in Go:p/p.go:type:Shape
+symbol Go:p/p.go:type:Sq 11-11 "Sq struct{}"
+symbol Go:p/p.go:method:Sq.Area 13-13 "func (s Sq) Area() float64" qualified "Sq.Area" in Go:p/p.go:type:Sq
+symbol Go:p/p.go:method:Sq.Perimeter 14-14 "func (s Sq) Perimeter(in InputA) (*Out, error)" qualified "Sq.Perimeter" in Go:p/p.go:type:Sq
+CONTAINS Go:p/p.go:type:Shape -> Go:p/p.go:method:Shape.Area exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Shape -> Go:p/p.go:method:Shape.Perimeter exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Sq -> Go:p/p.go:method:Sq.Area exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Sq -> Go:p/p.go:method:Sq.Perimeter exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Shape.Area exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Shape.Perimeter exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Sq.Area exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Sq.Perimeter exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:InputA exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Out exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Shape exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Sq exact 1 file/symbol
+IMPLEMENTS Go:p/p.go:type:Sq -> Go:p/p.go:type:Shape type_inferred 0.85 file/symbol
+PARAM_TYPE Go:p/p.go:method:Shape.Perimeter -> Go:p/p.go:type:InputA exact 0.85 file/symbol
+PARAM_TYPE Go:p/p.go:method:Sq.Perimeter -> Go:p/p.go:type:InputA exact 0.85 file/symbol
+RETURNS_TYPE Go:p/p.go:method:Shape.Perimeter -> Go:p/p.go:type:Out exact 0.85 file/symbol
+RETURNS_TYPE Go:p/p.go:method:Sq.Perimeter -> Go:p/p.go:type:Out exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Shape.Perimeter -> Go:p/p.go:type:InputA exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Shape.Perimeter -> Go:p/p.go:type:Out exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Sq.Area -> Go:p/p.go:type:Sq exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Sq.Perimeter -> Go:p/p.go:type:InputA exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Sq.Perimeter -> Go:p/p.go:type:Out exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Sq.Perimeter -> Go:p/p.go:type:Sq exact 0.85 file/symbol
+records sha256 7535b89f8655073eae6723c4b008dfda45b6397bddc92852aaed5d3f711307c5

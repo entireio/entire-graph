@@ -1,0 +1,29 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/p.go" 243
+package p
+
+type B struct{}
+
+func (b *B) apply() {}
+
+type A struct{}
+
+func (a *A) apply() {}
+
+func Use(a *A) { a.apply() }
+
+func helper() {}
+
+type C struct{}
+
+func (c *C) helper() {}
+
+func Bare() { helper() }
+
+func Expr(a *A) { (*A).apply(a) }
+

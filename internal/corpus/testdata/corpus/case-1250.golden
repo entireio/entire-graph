@@ -1,0 +1,35 @@
+stats files=7 parsed=7 symbols=6 relations=19 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/c_alias.py" Python
+file "pkg/c_direct.py" Python
+file "pkg/c_dotted.py" Python
+file "pkg/c_plain.py" Python
+file "pkg/c_rel.py" Python
+file "pkg/gate.py" Python
+symbol Python:pkg/c_alias.py:function:run_plain_alias 3-4 "def run_plain_alias()"
+symbol Python:pkg/c_direct.py:function:run_direct 3-4 "def run_direct()"
+symbol Python:pkg/c_dotted.py:function:run_dotted 3-4 "def run_dotted()"
+symbol Python:pkg/c_plain.py:function:run_plain 3-4 "def run_plain()"
+symbol Python:pkg/c_rel.py:function:run_rel 3-4 "def run_rel()"
+symbol Python:pkg/gate.py:function:validate 1-2 "def validate(rows)"
+CALLS Python:pkg/c_alias.py:function:run_plain_alias -> Python:pkg/gate.py:function:validate import_resolved 0.86 module/symbol
+CALLS Python:pkg/c_direct.py:function:run_direct -> Python:pkg/gate.py:function:validate import_resolved 0.86 module/symbol
+CALLS Python:pkg/c_dotted.py:function:run_dotted -> Python:pkg/gate.py:function:validate import_resolved 0.86 module/symbol
+CALLS Python:pkg/c_plain.py:function:run_plain -> Python:pkg/gate.py:function:validate import_resolved 0.86 module/symbol
+CALLS Python:pkg/c_rel.py:function:run_rel -> Python:pkg/gate.py:function:validate import_resolved 0.84 module/symbol
+DATA_FLOWS Python:pkg/gate.py:function:validate -> Python:pkg/c_direct.py:function:run_direct import_resolved 0.75 module/symbol
+DEFINES file:pkg/c_alias.py -> Python:pkg/c_alias.py:function:run_plain_alias exact 1 file/symbol
+DEFINES file:pkg/c_direct.py -> Python:pkg/c_direct.py:function:run_direct exact 1 file/symbol
+DEFINES file:pkg/c_dotted.py -> Python:pkg/c_dotted.py:function:run_dotted exact 1 file/symbol
+DEFINES file:pkg/c_plain.py -> Python:pkg/c_plain.py:function:run_plain exact 1 file/symbol
+DEFINES file:pkg/c_rel.py -> Python:pkg/c_rel.py:function:run_rel exact 1 file/symbol
+DEFINES file:pkg/gate.py -> Python:pkg/gate.py:function:validate exact 1 file/symbol
+IMPORTS file:pkg/c_alias.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c_alias.py -> file:pkg/gate.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c_direct.py -> file:pkg/gate.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c_dotted.py -> file:pkg/gate.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c_plain.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c_plain.py -> file:pkg/gate.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c_rel.py -> file:pkg/gate.py import_resolved 0.95 module/file
+records sha256 ca30031dbb2cf8549151962d25e0958f5a6a1d010297bee86140dade1e55c139

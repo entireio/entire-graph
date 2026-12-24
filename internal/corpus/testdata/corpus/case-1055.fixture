@@ -1,0 +1,22 @@
+fixture-archive v1
+file "src/a.rs" 106
+pub struct Vec;
+pub struct Option;
+pub struct ClientId(pub u32);
+impl Vec { pub fn new() -> Vec { Vec } }
+
+file "src/b.rs" 116
+pub fn user(x: Option<u8>, v: Vec<u8>) -> Vec<String> {
+    let w: Vec<u8> = Vec::new();
+    std::vec::Vec::new()
+}
+
+file "src/c.rs" 72
+use crate::a::ClientId;
+pub fn mk(id: u32) -> ClientId { ClientId(id) }
+
+file "src/lib.rs" 33
+pub mod a;
+pub mod b;
+pub mod c;
+

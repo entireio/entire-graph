@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "a.dart" Dart
+symbol Dart:a.dart:class:Item 1-7 "class Item"
+symbol Dart:a.dart:method:Item.Item 4-4 "Item(this.sku, this.qty)" qualified "Item.Item" in Dart:a.dart:class:Item
+symbol Dart:a.dart:method:Item.asRecord 5-5 "(String, int) asRecord()" qualified "Item.asRecord" in Dart:a.dart:class:Item
+symbol Dart:a.dart:method:Item.after 6-6 "int after()" qualified "Item.after" in Dart:a.dart:class:Item
+symbol Dart:a.dart:function:use 8-8 "int use(Item i)"
+CALLS Dart:a.dart:function:use -> Dart:a.dart:method:Item.after type_inferred 0.83 file/symbol
+CONTAINS Dart:a.dart:class:Item -> Dart:a.dart:method:Item.Item exact 1 file/symbol
+CONTAINS Dart:a.dart:class:Item -> Dart:a.dart:method:Item.after exact 1 file/symbol
+CONTAINS Dart:a.dart:class:Item -> Dart:a.dart:method:Item.asRecord exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:class:Item exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:use exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Item.Item exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Item.after exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Item.asRecord exact 1 file/symbol
+PARAM_TYPE Dart:a.dart:function:use -> Dart:a.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:a.dart:function:use -> Dart:a.dart:class:Item exact 0.85 file/symbol
+records sha256 085507e229921792d4fb792620f4b2767e8b36d773825f04b5fd7ddbe4241044

@@ -1,0 +1,32 @@
+stats files=2 parsed=2 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic
+file "u.c" C
+file "u.cpp" C++
+symbol C:u.c:union:U 1-1 "union U"
+symbol C:u.c:field:U.f 1-1 "f float" qualified "U.f" in C:u.c:union:U
+symbol C:u.c:field:U.i 1-1 "i int" qualified "U.i" in C:u.c:union:U
+symbol C:u.c:enum:Color 2-2 "enum Color"
+symbol C:u.c:function:f 3-3 "int f(union U u)"
+symbol C++:u.cpp:union:V 1-1 "union V"
+symbol C++:u.cpp:field:V.f 1-1 "f float" qualified "V.f" in C++:u.cpp:union:V
+symbol C++:u.cpp:field:V.i 1-1 "i int" qualified "V.i" in C++:u.cpp:union:V
+symbol C++:u.cpp:function:g 2-2 "int g(V v)"
+CONTAINS C++:u.cpp:union:V -> C++:u.cpp:field:V.f exact 1 file/symbol
+CONTAINS C++:u.cpp:union:V -> C++:u.cpp:field:V.i exact 1 file/symbol
+CONTAINS C:u.c:union:U -> C:u.c:field:U.f exact 1 file/symbol
+CONTAINS C:u.c:union:U -> C:u.c:field:U.i exact 1 file/symbol
+DEFINES file:u.c -> C:u.c:enum:Color exact 1 file/symbol
+DEFINES file:u.c -> C:u.c:field:U.f exact 1 file/symbol
+DEFINES file:u.c -> C:u.c:field:U.i exact 1 file/symbol
+DEFINES file:u.c -> C:u.c:function:f exact 1 file/symbol
+DEFINES file:u.c -> C:u.c:union:U exact 1 file/symbol
+DEFINES file:u.cpp -> C++:u.cpp:field:V.f exact 1 file/symbol
+DEFINES file:u.cpp -> C++:u.cpp:field:V.i exact 1 file/symbol
+DEFINES file:u.cpp -> C++:u.cpp:function:g exact 1 file/symbol
+DEFINES file:u.cpp -> C++:u.cpp:union:V exact 1 file/symbol
+PARAM_TYPE C++:u.cpp:function:g -> C++:u.cpp:union:V exact 0.85 file/symbol
+PARAM_TYPE C:u.c:function:f -> C:u.c:union:U exact 0.85 file/symbol
+READS_FIELD C++:u.cpp:function:g -> C++:u.cpp:field:V.i type_inferred 0.83 file/symbol
+USES_TYPE C++:u.cpp:function:g -> C++:u.cpp:union:V exact 0.85 file/symbol
+USES_TYPE C:u.c:function:f -> C:u.c:union:U exact 0.85 file/symbol
+records sha256 a697f2d05805c0d968fb78884b518b2ab8905cf5ca659146e5277429d127f591

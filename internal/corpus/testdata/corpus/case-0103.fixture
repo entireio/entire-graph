@@ -1,0 +1,10 @@
+fixture-archive v1
+file "café.py" 25
+def brew():
+    return 1
+
+file "main.py" 51
+from café import brew
+def go():
+    return brew()
+

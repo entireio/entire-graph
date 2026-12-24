@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "public/app.bundle.js" JavaScript
+file "src/cart.js" JavaScript
+symbol JavaScript:public/app.bundle.js:function:addItem 5-5 "function addItem(cart, item)"
+symbol JavaScript:public/app.bundle.js:function:total 6-6 "function total(cart)"
+symbol JavaScript:src/cart.js:function:addItem 1-1 "function addItem(cart, item)"
+symbol JavaScript:src/cart.js:function:total 2-2 "function total(cart)"
+CALLS JavaScript:src/cart.js:function:addItem -> JavaScript:src/cart.js:function:total exact 0.92 file/symbol
+DATA_FLOWS JavaScript:src/cart.js:function:addItem -> JavaScript:src/cart.js:function:total exact 0.7 file/symbol
+DATA_FLOWS JavaScript:src/cart.js:function:total -> JavaScript:src/cart.js:function:addItem exact 0.75 file/symbol
+DEFINES file:public/app.bundle.js -> JavaScript:public/app.bundle.js:function:addItem exact 1 file/symbol
+DEFINES file:public/app.bundle.js -> JavaScript:public/app.bundle.js:function:total exact 1 file/symbol
+DEFINES file:src/cart.js -> JavaScript:src/cart.js:function:addItem exact 1 file/symbol
+DEFINES file:src/cart.js -> JavaScript:src/cart.js:function:total exact 1 file/symbol
+SIMILAR_TO JavaScript:public/app.bundle.js:function:addItem -> JavaScript:src/cart.js:function:addItem pattern 0.98 workspace/symbol
+SIMILAR_TO JavaScript:public/app.bundle.js:function:total -> JavaScript:src/cart.js:function:total pattern 0.97 workspace/symbol
+records sha256 e4784be89675f96773a7d119b018f46eda600b0b52cb6c3ffad6b4eebf363690

@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "zod.ts" TypeScript
+symbol TypeScript:zod.ts:class:ZodString 1-4 "class ZodString"
+symbol TypeScript:zod.ts:method:ZodString._addCheck 2-2 "_addCheck()" qualified "ZodString._addCheck" in TypeScript:zod.ts:class:ZodString
+symbol TypeScript:zod.ts:method:ZodString.email 3-3 "email()" qualified "ZodString.email" in TypeScript:zod.ts:class:ZodString
+symbol TypeScript:zod.ts:class:ZodNumber 5-9 "class ZodNumber"
+symbol TypeScript:zod.ts:method:ZodNumber._addCheck 6-6 "_addCheck()" qualified "ZodNumber._addCheck" in TypeScript:zod.ts:class:ZodNumber
+symbol TypeScript:zod.ts:method:ZodNumber.positive 7-7 "positive()" qualified "ZodNumber.positive" in TypeScript:zod.ts:class:ZodNumber
+symbol TypeScript:zod.ts:method:ZodNumber.arrow 8-8 "arrow = () =>" qualified "ZodNumber.arrow" in TypeScript:zod.ts:class:ZodNumber
+symbol TypeScript:zod.ts:class:ZodDate 10-12 "class ZodDate"
+symbol TypeScript:zod.ts:method:ZodDate._addCheck 11-11 "_addCheck()" qualified "ZodDate._addCheck" in TypeScript:zod.ts:class:ZodDate
+CALLS TypeScript:zod.ts:method:ZodNumber.arrow -> TypeScript:zod.ts:method:ZodNumber._addCheck type_inferred 0.9 file/symbol
+CALLS TypeScript:zod.ts:method:ZodNumber.positive -> TypeScript:zod.ts:method:ZodNumber._addCheck type_inferred 0.9 file/symbol
+CALLS TypeScript:zod.ts:method:ZodString.email -> TypeScript:zod.ts:method:ZodString._addCheck type_inferred 0.9 file/symbol
+CONTAINS TypeScript:zod.ts:class:ZodDate -> TypeScript:zod.ts:method:ZodDate._addCheck exact 1 file/symbol
+CONTAINS TypeScript:zod.ts:class:ZodNumber -> TypeScript:zod.ts:method:ZodNumber._addCheck exact 1 file/symbol
+CONTAINS TypeScript:zod.ts:class:ZodNumber -> TypeScript:zod.ts:method:ZodNumber.arrow exact 1 file/symbol
+CONTAINS TypeScript:zod.ts:class:ZodNumber -> TypeScript:zod.ts:method:ZodNumber.positive exact 1 file/symbol
+CONTAINS TypeScript:zod.ts:class:ZodString -> TypeScript:zod.ts:method:ZodString._addCheck exact 1 file/symbol
+CONTAINS TypeScript:zod.ts:class:ZodString -> TypeScript:zod.ts:method:ZodString.email exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:class:ZodDate exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:class:ZodNumber exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:class:ZodString exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:method:ZodDate._addCheck exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:method:ZodNumber._addCheck exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:method:ZodNumber.arrow exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:method:ZodNumber.positive exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:method:ZodString._addCheck exact 1 file/symbol
+DEFINES file:zod.ts -> TypeScript:zod.ts:method:ZodString.email exact 1 file/symbol
+records sha256 5551b6cebfb27ea89f35cd76c9548fa9a1134fb7419e240ee98a93670277312d

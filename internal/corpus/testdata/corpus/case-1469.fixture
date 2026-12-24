@@ -1,0 +1,21 @@
+fixture-archive v1
+file "go.mod" 32
+module example.com/app
+
+go 1.22
+
+file "plain.go" 186
+package main
+
+type Stack struct{ items []int }
+
+func (s *Stack) Push(x int) { s.grow() }
+func (s *Stack) grow()      {}
+
+func use() {
+	var s Stack
+	s.Push(1)
+	q := &Stack{}
+	q.Push(2)
+}
+

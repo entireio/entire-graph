@@ -1,0 +1,38 @@
+fixture-archive v1
+file "lib/helper.ts" 47
+export function helper(): number { return 1; }
+
+file "scripts/tool.mjs" 46
+export function mjsOnlySymbol() { return 2; }
+
+file "src/consumer.ts" 202
+import { isActive } from './gate.js';
+
+interface Opts {
+  _isActive?: typeof isActive;
+}
+
+export function run(opts: Opts = {}): boolean {
+  const check = opts._isActive ?? isActive;
+  return check();
+}
+
+file "src/direct.ts" 107
+import { isActive } from './gate.js';
+
+export function callsItDirectly(): boolean {
+  return isActive();
+}
+
+file "src/gate.ts" 55
+export function isActive(): boolean {
+  return true;
+}
+
+file "src/passes.ts" 166
+import { isActive } from './gate.js';
+export function register(reg: (f: () => boolean) => void): void {
+  reg(isActive);
+}
+export const table = { active: isActive };
+

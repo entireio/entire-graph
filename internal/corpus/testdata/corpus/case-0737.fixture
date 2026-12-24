@@ -1,0 +1,24 @@
+fixture-archive v1
+file "Nested.java" 233
+class Left {
+    static class Builder { void set() {} }
+}
+class Right {
+    static class Builder { void set() {} void only() {} }
+}
+class Caller {
+    void go() {
+        Left.Builder b = new Left.Builder();
+        b.set();
+    }
+}
+
+file "Nested.kt" 146
+class LeftK { class Builder { fun set() {} } }
+class RightK { class Builder { fun set() {} } }
+fun callerK() { val b = LeftK.Builder(); b.set() }
+
+file "nested.ts" 109
+namespace LeftN { export class Builder { set() {} } }
+namespace RightN { export class Builder { set() {} } }
+

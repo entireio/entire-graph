@@ -1,0 +1,8 @@
+fixture-archive v1
+file "r.ts" 221
+export class Repo { find() {} }
+export function opt(r: Repo) { r?.find(); }
+export function nn(r: Repo) { r!.find(); }
+export function ctl(r: Repo) { r.find(); }
+export function loc() { const r = new Repo(); r?.find(); }
+

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "AssetGenerator.js" 153
+const Generator = require('./Generator');
+class AssetGenerator extends Generator {
+  go() { return new Generator(); }
+}
+module.exports = AssetGenerator;
+
+file "Esm.ts" 63
+import Base from './EsmBase';
+export class Esm extends Base {}
+
+file "EsmBase.ts" 32
+export default class EsmBase {}
+
+file "Generator.js" 75
+class Generator {
+  generate() { return 1; }
+}
+module.exports = Generator;
+

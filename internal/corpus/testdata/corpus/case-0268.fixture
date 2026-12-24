@@ -1,0 +1,46 @@
+fixture-archive v1
+file "Cargo.toml" 59
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+file "src/lib.rs" 62
+pub mod types;
+pub mod other;
+pub mod manager;
+pub mod reexp;
+
+file "src/manager.rs" 189
+use crate::other::Foo;
+use crate::other::helper as h;
+use crate::types::Mode as M;
+
+pub fn run(p: &Foo) -> i32 {
+    let f = Foo::build();
+    let _m: M = M::A;
+    f.go() + p.go() + h()
+}
+
+file "src/other.rs" 149
+pub struct Foo { pub a: i32 }
+impl Foo {
+    pub fn build() -> Foo { Foo { a: 2 } }
+    pub fn go(&self) -> i32 { 2 }
+}
+pub fn helper() -> i32 { 2 }
+
+file "src/reexp.rs" 95
+pub use super::types::{Foo, helper};
+use super::types::*;
+pub fn viaglob() -> i32 { helper() }
+
+file "src/types.rs" 172
+pub struct Foo { pub a: i32 }
+impl Foo {
+    pub fn build() -> Foo { Foo { a: 1 } }
+    pub fn go(&self) -> i32 { 1 }
+}
+pub enum Mode { A, B }
+pub fn helper() -> i32 { 1 }
+

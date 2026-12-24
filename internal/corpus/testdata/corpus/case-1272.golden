@@ -1,0 +1,24 @@
+stats files=5 parsed=5 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Python=semantic
+file "rootmain.py" Python
+file "rootmod.py" Python
+file "scripts/greeter.py" Python
+file "scripts/main.py" Python
+file "scripts/main_alias.py" Python
+symbol Python:rootmain.py:function:run_root 3-4 "def run_root()"
+symbol Python:rootmod.py:function:rootfn 1-2 "def rootfn()"
+symbol Python:scripts/greeter.py:function:greet 1-2 "def greet()"
+symbol Python:scripts/main.py:function:run 3-4 "def run()"
+symbol Python:scripts/main_alias.py:function:run_alias 3-4 "def run_alias()"
+CALLS Python:rootmain.py:function:run_root -> Python:rootmod.py:function:rootfn import_resolved 0.84 module/symbol
+CALLS Python:scripts/main.py:function:run -> Python:scripts/greeter.py:function:greet import_resolved 0.84 module/symbol
+CALLS Python:scripts/main_alias.py:function:run_alias -> Python:scripts/greeter.py:function:greet import_resolved 0.86 module/symbol
+DEFINES file:rootmain.py -> Python:rootmain.py:function:run_root exact 1 file/symbol
+DEFINES file:rootmod.py -> Python:rootmod.py:function:rootfn exact 1 file/symbol
+DEFINES file:scripts/greeter.py -> Python:scripts/greeter.py:function:greet exact 1 file/symbol
+DEFINES file:scripts/main.py -> Python:scripts/main.py:function:run exact 1 file/symbol
+DEFINES file:scripts/main_alias.py -> Python:scripts/main_alias.py:function:run_alias exact 1 file/symbol
+IMPORTS file:rootmain.py -> file:rootmod.py import_resolved 0.88 module/file
+IMPORTS file:scripts/main.py -> file:scripts/greeter.py import_resolved 0.88 module/file
+IMPORTS file:scripts/main_alias.py -> file:scripts/greeter.py import_resolved 0.88 module/file
+records sha256 7fcdbac88a0269b8256b7c50e497ce0bbe0dca9bee45f8e5587a6f7de02458ed

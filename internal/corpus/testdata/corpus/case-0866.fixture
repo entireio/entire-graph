@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a/ATest.java" 159
+package view;
+public class ATest {
+    void t() {
+        OnClickListener l = new OnClickListener() {
+            public void onClick() { }
+        };
+    }
+}
+
+file "b/OnClickListener.java" 67
+package view;
+public interface OnClickListener { void onClick(); }
+
+file "c/ExternalImpl.java" 96
+package view;
+public class ExternalImpl implements OnClickListener { public void onClick() {} }
+

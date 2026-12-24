@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages CSS=inventory-only CoffeeScript=inventory-only Nix=inventory-only Python=semantic
+file "a.py" Python
+file "legacy.coffee" CoffeeScript
+file "s.css" CSS
+file "u.nix" Nix
+symbol Python:a.py:function:main 1-2 "def main()"
+symbol CoffeeScript:legacy.coffee:document:legacy 1-4 "coffeescript document legacy"
+symbol CSS:s.css:selector:body 1-1 "css selector body"
+symbol Nix:u.nix:document:u 1-2 "nix document u"
+DEFINES file:a.py -> Python:a.py:function:main exact 1 file/symbol
+DEFINES file:legacy.coffee -> CoffeeScript:legacy.coffee:document:legacy exact 1 file/symbol
+DEFINES file:s.css -> CSS:s.css:selector:body exact 1 file/symbol
+DEFINES file:u.nix -> Nix:u.nix:document:u exact 1 file/symbol
+records sha256 b695492d76e86f859dd0c680c1e8575ecf413d244289f7851ee085cdc67ca233

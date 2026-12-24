@@ -1,0 +1,13 @@
+fixture-archive v1
+file "m.go" 121
+package m
+
+func Fact(n int) int {
+	if n < 2 {
+		return 1
+	}
+	return n * Fact(n-1)
+}
+
+func Entry() int { return Fact(3) }
+

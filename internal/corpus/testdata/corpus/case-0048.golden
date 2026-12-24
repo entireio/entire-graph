@@ -1,0 +1,7 @@
+stats files=2 parsed=2 symbols=0 relations=0 partial_failures=2 completeness=degraded
+languages Go=semantic Python=semantic
+failure E_PARSE_ERROR "bad1.py"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"def (((:\\n  @@@ ???\"; error ERROR at line 2 column 7 near \"???\""
+failure E_PARSE_ERROR "bad2.go"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 7 near \"{{{\"; error ERROR at line 2 column 2 near \"func ( =\""
+file "bad1.py" Python
+file "bad2.go" Go
+records sha256 5255357f40f6460fe5547c8c377430a43749552f87db4cb2a82760c35430447e

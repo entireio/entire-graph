@@ -1,0 +1,8 @@
+fixture-archive v1
+file "lib/foo.js" 36
+export function foo() { return 1; }
+
+file "main.js" 74
+import { foo } from './lib/foo.js';
+export function m() { return foo(); }
+

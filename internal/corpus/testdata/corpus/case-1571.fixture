@@ -1,0 +1,10 @@
+fixture-archive v1
+file "templates/index.html" 66
+<html>{% block content %}welcome-to-the-shop{% endblock %}</html>
+
+file "views.py" 106
+from django.views.generic import TemplateView
+
+class Home(TemplateView):
+    template_name = "index.html"
+

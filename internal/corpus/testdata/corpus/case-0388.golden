@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages HTML=inventory-only JavaScript=semantic Python=semantic
+file "app.py" Python
+file "htmlcov/coverage_html.js" JavaScript
+file "htmlcov/index.html" HTML
+symbol Python:app.py:function:run 1-2 "def run()"
+symbol JavaScript:htmlcov/coverage_html.js:function:debounce 1-1 "function debounce(cb)"
+symbol JavaScript:htmlcov/coverage_html.js:function:run 2-2 "function run()"
+symbol HTML:htmlcov/index.html:document:index 1-2 "html document index"
+CALLS JavaScript:htmlcov/coverage_html.js:function:run -> JavaScript:htmlcov/coverage_html.js:function:debounce exact 0.92 file/symbol
+DATA_FLOWS JavaScript:htmlcov/coverage_html.js:function:debounce -> JavaScript:htmlcov/coverage_html.js:function:run exact 0.75 file/symbol
+DEFINES file:app.py -> Python:app.py:function:run exact 1 file/symbol
+DEFINES file:htmlcov/coverage_html.js -> JavaScript:htmlcov/coverage_html.js:function:debounce exact 1 file/symbol
+DEFINES file:htmlcov/coverage_html.js -> JavaScript:htmlcov/coverage_html.js:function:run exact 1 file/symbol
+DEFINES file:htmlcov/index.html -> HTML:htmlcov/index.html:document:index exact 1 file/symbol
+records sha256 e9ab9d18731537c71cb5dff88bdf3bc1e3214938be3a719159ede73c8b9cc17b

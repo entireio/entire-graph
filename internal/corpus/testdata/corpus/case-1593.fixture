@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.py" 49
+def f():
+    return 1
+def g(x):
+    return f()+x
+
+file "b.py" 22
+def h():
+    return 2
+

@@ -1,0 +1,81 @@
+fixture-archive v1
+file "consumer.py" 248
+from validators import validate_result as validate_equity_result
+from workspace import Workspace
+from first.helpers import parse_value
+
+
+def run():
+    validate_equity_result(1)
+    Workspace.open()
+
+
+def run_duplicate():
+    return parse_value(2)
+
+file "first/__init__.py" 0
+
+file "first/helpers.py" 33
+def parse_value(v):
+    return v
+
+file "localimp.py" 137
+def uses_local():
+    from second.helpers import parse_value
+    return parse_value(7)
+
+
+def no_import_here():
+    return parse_value(8)
+
+file "modalias.py" 159
+import first.helpers as fh
+import second.helpers
+
+
+def via_alias():
+    return fh.parse_value(9)
+
+
+def via_dotted():
+    return second.helpers.parse_value(10)
+
+file "second/__init__.py" 0
+
+file "second/helpers.py" 37
+def parse_value(v):
+    return v + 1
+
+file "shadow.py" 295
+from first.helpers import parse_value
+
+
+def shadow_param(parse_value):
+    return parse_value(3)
+
+
+def shadow_assign():
+    parse_value = lambda v: v
+    return parse_value(4)
+
+
+def shadow_loop(fs):
+    for parse_value in fs:
+        parse_value(5)
+
+
+def control_ok():
+    return parse_value(6)
+
+file "validators.py" 37
+def validate_result(x):
+    return x
+
+file "workspace.py" 108
+class Workspace:
+    @classmethod
+    def open(cls):
+        return cls()
+    def close(self):
+        pass
+

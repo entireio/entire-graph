@@ -1,0 +1,15 @@
+fixture-archive v1
+file "index.js" 44
+export { default as Thing } from "./thing";
+
+file "thing.js" 46
+export default function thing() { return 1; }
+
+file "use.js" 81
+import {
+  Thing
+}
+  from
+  "./index";
+export function use() { return Thing(); }
+

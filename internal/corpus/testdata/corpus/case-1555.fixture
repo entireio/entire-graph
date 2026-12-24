@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.ts" 93
+export const K_THRESHOLD = 3;
+export function isReady(n: number) { return n > K_THRESHOLD; }
+
+file "b.go" 97
+package b
+const KThreshold = 3
+var Name = "x"
+func IsReady(n int) bool { return n > KThreshold }
+

@@ -1,0 +1,22 @@
+fixture-archive v1
+file "a.kt" 411
+package p
+import kotlin.reflect.KClass
+annotation class ManyToOne(val targetEntity: KClass<*>)
+class Customer
+class Vendor
+@ManyToOne(targetEntity = Customer::class)
+class Order
+@ManyToOne(targetEntity = p.Vendor::class)
+class Bill
+@ManyToOne(targetEntity = String::class)
+class Builtin
+class Ctl {
+    fun k(): Any {
+        return Customer::class
+    }
+    fun ctl2(): Any {
+        return Customer()
+    }
+}
+

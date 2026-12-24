@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "pkg/__init__.py" Python
+file "pkg/util.py" Python
+symbol Python:app.py:class:Machine 5-10 "class Machine"
+symbol Python:app.py:method:Machine.method_qualified 6-7 "def method_qualified(self)" qualified "Machine.method_qualified" in Python:app.py:class:Machine
+symbol Python:app.py:method:Machine.method_bare 9-10 "def method_bare(self)" qualified "Machine.method_bare" in Python:app.py:class:Machine
+symbol Python:app.py:function:function_qualified 13-14 "def function_qualified()"
+symbol Python:pkg/util.py:function:helper 1-2 "def helper(x)"
+CALLS Python:app.py:function:function_qualified -> Python:pkg/util.py:function:helper import_resolved 0.84 module/symbol
+CALLS Python:app.py:method:Machine.method_bare -> Python:pkg/util.py:function:helper import_resolved 0.86 module/symbol
+CALLS Python:app.py:method:Machine.method_qualified -> Python:pkg/util.py:function:helper import_resolved 0.84 module/symbol
+CONTAINS Python:app.py:class:Machine -> Python:app.py:method:Machine.method_bare exact 1 file/symbol
+CONTAINS Python:app.py:class:Machine -> Python:app.py:method:Machine.method_qualified exact 1 file/symbol
+DATA_FLOWS Python:pkg/util.py:function:helper -> Python:app.py:method:Machine.method_bare import_resolved 0.75 module/symbol
+DEFINES file:app.py -> Python:app.py:class:Machine exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:function_qualified exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:method:Machine.method_bare exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:method:Machine.method_qualified exact 1 file/symbol
+DEFINES file:pkg/util.py -> Python:pkg/util.py:function:helper exact 1 file/symbol
+IMPORTS file:app.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app.py -> file:pkg/util.py import_resolved 0.88 module/file
+records sha256 15e95210779de4e0a8f3632cf5f59b1e88a73d1017eec32300f004d9baa56fb0

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "a.py" 305
+def get(k):
+    return k
+
+def helper():
+    return 1
+
+class Store:
+    def __init__(self, s):
+        self.store = s
+    def a(self, d):
+        return d.get("x")
+    def b(self):
+        return self.store.get("y")
+    def c(self, x):
+        return x.helper()
+    def real(self):
+        return get("z")
+
+file "ctl.py" 60
+class S2:
+    def a(self, d):
+        return d.nothere("x")
+

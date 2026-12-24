@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "m.js" JavaScript
+symbol JavaScript:m.js:function:run#sig:bf9a8f8a61515fa5 1-4 "function run()"
+symbol JavaScript:m.js:function:run#sig:7950de71869cf875 2-2 "run = () =>" in JavaScript:m.js:function:run#sig:bf9a8f8a61515fa5
+symbol JavaScript:m.js:function:fact 5-5 "function fact(n)"
+CONTAINS JavaScript:m.js:function:run#sig:bf9a8f8a61515fa5 -> JavaScript:m.js:function:run#sig:7950de71869cf875 exact 1 file/symbol
+DEFINES file:m.js -> JavaScript:m.js:function:fact exact 1 file/symbol
+DEFINES file:m.js -> JavaScript:m.js:function:run#sig:7950de71869cf875 exact 1 file/symbol
+DEFINES file:m.js -> JavaScript:m.js:function:run#sig:bf9a8f8a61515fa5 exact 1 file/symbol
+records sha256 a17e83d054552d21720955bac419c25d1c3d0e93a33baf647212753596055055

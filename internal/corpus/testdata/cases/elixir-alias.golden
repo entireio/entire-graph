@@ -1,0 +1,78 @@
+stats files=7 parsed=7 symbols=22 relations=46 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/other.ex" Elixir
+file "lib/shop/as.ex" Elixir
+file "lib/shop/checkout/cart.ex" Elixir
+file "lib/shop/full.ex" Elixir
+file "lib/shop/multi.ex" Elixir
+file "lib/shop/orders.ex" Elixir
+file "lib/shop/selfmod.ex" Elixir
+symbol Elixir:lib/other.ex:module:Other 1-5 "defmodule Other"
+symbol Elixir:lib/other.ex:method:Other.total 2-2 "def total(x), do: x" qualified "Other.total" in Elixir:lib/other.ex:module:Other
+symbol Elixir:lib/other.ex:method:Other.run 3-3 "def run(a), do: a" qualified "Other.run" in Elixir:lib/other.ex:module:Other
+symbol Elixir:lib/other.ex:method:Other.helper 4-4 "def helper(a), do: a" qualified "Other.helper" in Elixir:lib/other.ex:module:Other
+symbol Elixir:lib/shop/as.ex:module:Shop.As 1-4 "defmodule Shop.As" qualified "Shop.As"
+symbol Elixir:lib/shop/as.ex:method:Shop.As.place 3-3 "def place(x), do: C.total(x)" qualified "Shop.As.place" in Elixir:lib/shop/as.ex:module:Shop.As
+symbol Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart 1-5 "defmodule Shop.Checkout.Cart" qualified "Shop.Checkout.Cart"
+symbol Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 2-2 "def total(x), do: x" qualified "Shop.Checkout.Cart.total" in Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart
+symbol Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:e6940136143bd58d 3-3 "def total(x, y) when is_integer(y), do: x + y" qualified "Shop.Checkout.Cart.total" in Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart
+symbol Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.run 4-4 "def run(a), do: a" qualified "Shop.Checkout.Cart.run" in Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart
+symbol Elixir:lib/shop/full.ex:module:Shop.Full 1-5 "defmodule Shop.Full" qualified "Shop.Full"
+symbol Elixir:lib/shop/full.ex:method:Shop.Full.place 2-2 "def place(x), do: Shop.Checkout.Cart.total(x)" qualified "Shop.Full.place" in Elixir:lib/shop/full.ex:module:Shop.Full
+symbol Elixir:lib/shop/full.ex:method:Shop.Full.cap 3-3 "def cap(xs), do: Enum.map(xs, &Shop.Checkout.Cart.run/1)" qualified "Shop.Full.cap" in Elixir:lib/shop/full.ex:module:Shop.Full
+symbol Elixir:lib/shop/full.ex:method:Shop.Full.pipe 4-4 "def pipe(x), do: x |> Shop.Checkout.Cart.run()" qualified "Shop.Full.pipe" in Elixir:lib/shop/full.ex:module:Shop.Full
+symbol Elixir:lib/shop/multi.ex:module:Shop.Multi 1-4 "defmodule Shop.Multi" qualified "Shop.Multi"
+symbol Elixir:lib/shop/multi.ex:method:Shop.Multi.place 3-3 "def place(x), do: Cart.total(x)" qualified "Shop.Multi.place" in Elixir:lib/shop/multi.ex:module:Shop.Multi
+symbol Elixir:lib/shop/orders.ex:module:Shop.Orders 1-4 "defmodule Shop.Orders" qualified "Shop.Orders"
+symbol Elixir:lib/shop/orders.ex:method:Shop.Orders.place 3-3 "def place(x), do: Cart.total(x)" qualified "Shop.Orders.place" in Elixir:lib/shop/orders.ex:module:Shop.Orders
+symbol Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod 1-5 "defmodule Shop.SelfMod" qualified "Shop.SelfMod"
+symbol Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.a 2-2 "def a(x), do: __MODULE__.b(x)" qualified "Shop.SelfMod.a" in Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod
+symbol Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.b 3-3 "def b(x), do: x" qualified "Shop.SelfMod.b" in Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod
+symbol Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.bare 4-4 "def bare(x), do: helper(x)" qualified "Shop.SelfMod.bare" in Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod
+CALLS Elixir:lib/shop/as.ex:method:Shop.As.place -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 import_resolved 0.9 module/symbol
+CALLS Elixir:lib/shop/full.ex:method:Shop.Full.pipe -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.run import_resolved 0.9 module/symbol
+CALLS Elixir:lib/shop/full.ex:method:Shop.Full.place -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 import_resolved 0.9 module/symbol
+CALLS Elixir:lib/shop/orders.ex:method:Shop.Orders.place -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 import_resolved 0.9 module/symbol
+CALLS Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.bare -> Elixir:lib/other.ex:method:Other.helper name_only 0.68 workspace/symbol
+CALLS Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod -> Elixir:lib/other.ex:method:Other.helper name_only 0.68 workspace/symbol
+CONTAINS Elixir:lib/other.ex:module:Other -> Elixir:lib/other.ex:method:Other.helper exact 1 file/symbol
+CONTAINS Elixir:lib/other.ex:module:Other -> Elixir:lib/other.ex:method:Other.run exact 1 file/symbol
+CONTAINS Elixir:lib/other.ex:module:Other -> Elixir:lib/other.ex:method:Other.total exact 1 file/symbol
+CONTAINS Elixir:lib/shop/as.ex:module:Shop.As -> Elixir:lib/shop/as.ex:method:Shop.As.place exact 1 file/symbol
+CONTAINS Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.run exact 1 file/symbol
+CONTAINS Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:e6940136143bd58d exact 1 file/symbol
+CONTAINS Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 exact 1 file/symbol
+CONTAINS Elixir:lib/shop/full.ex:module:Shop.Full -> Elixir:lib/shop/full.ex:method:Shop.Full.cap exact 1 file/symbol
+CONTAINS Elixir:lib/shop/full.ex:module:Shop.Full -> Elixir:lib/shop/full.ex:method:Shop.Full.pipe exact 1 file/symbol
+CONTAINS Elixir:lib/shop/full.ex:module:Shop.Full -> Elixir:lib/shop/full.ex:method:Shop.Full.place exact 1 file/symbol
+CONTAINS Elixir:lib/shop/multi.ex:module:Shop.Multi -> Elixir:lib/shop/multi.ex:method:Shop.Multi.place exact 1 file/symbol
+CONTAINS Elixir:lib/shop/orders.ex:module:Shop.Orders -> Elixir:lib/shop/orders.ex:method:Shop.Orders.place exact 1 file/symbol
+CONTAINS Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod -> Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.a exact 1 file/symbol
+CONTAINS Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod -> Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.b exact 1 file/symbol
+CONTAINS Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod -> Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.bare exact 1 file/symbol
+DEFINES file:lib/other.ex -> Elixir:lib/other.ex:method:Other.helper exact 1 file/symbol
+DEFINES file:lib/other.ex -> Elixir:lib/other.ex:method:Other.run exact 1 file/symbol
+DEFINES file:lib/other.ex -> Elixir:lib/other.ex:method:Other.total exact 1 file/symbol
+DEFINES file:lib/other.ex -> Elixir:lib/other.ex:module:Other exact 1 file/symbol
+DEFINES file:lib/shop/as.ex -> Elixir:lib/shop/as.ex:method:Shop.As.place exact 1 file/symbol
+DEFINES file:lib/shop/as.ex -> Elixir:lib/shop/as.ex:module:Shop.As exact 1 file/symbol
+DEFINES file:lib/shop/checkout/cart.ex -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.run exact 1 file/symbol
+DEFINES file:lib/shop/checkout/cart.ex -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:e6940136143bd58d exact 1 file/symbol
+DEFINES file:lib/shop/checkout/cart.ex -> Elixir:lib/shop/checkout/cart.ex:method:Shop.Checkout.Cart.total#sig:f0b506d18f916948 exact 1 file/symbol
+DEFINES file:lib/shop/checkout/cart.ex -> Elixir:lib/shop/checkout/cart.ex:module:Shop.Checkout.Cart exact 1 file/symbol
+DEFINES file:lib/shop/full.ex -> Elixir:lib/shop/full.ex:method:Shop.Full.cap exact 1 file/symbol
+DEFINES file:lib/shop/full.ex -> Elixir:lib/shop/full.ex:method:Shop.Full.pipe exact 1 file/symbol
+DEFINES file:lib/shop/full.ex -> Elixir:lib/shop/full.ex:method:Shop.Full.place exact 1 file/symbol
+DEFINES file:lib/shop/full.ex -> Elixir:lib/shop/full.ex:module:Shop.Full exact 1 file/symbol
+DEFINES file:lib/shop/multi.ex -> Elixir:lib/shop/multi.ex:method:Shop.Multi.place exact 1 file/symbol
+DEFINES file:lib/shop/multi.ex -> Elixir:lib/shop/multi.ex:module:Shop.Multi exact 1 file/symbol
+DEFINES file:lib/shop/orders.ex -> Elixir:lib/shop/orders.ex:method:Shop.Orders.place exact 1 file/symbol
+DEFINES file:lib/shop/orders.ex -> Elixir:lib/shop/orders.ex:module:Shop.Orders exact 1 file/symbol
+DEFINES file:lib/shop/selfmod.ex -> Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.a exact 1 file/symbol
+DEFINES file:lib/shop/selfmod.ex -> Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.b exact 1 file/symbol
+DEFINES file:lib/shop/selfmod.ex -> Elixir:lib/shop/selfmod.ex:method:Shop.SelfMod.bare exact 1 file/symbol
+DEFINES file:lib/shop/selfmod.ex -> Elixir:lib/shop/selfmod.ex:module:Shop.SelfMod exact 1 file/symbol
+IMPORTS file:lib/shop/as.ex -> file:lib/shop/checkout/cart.ex import_resolved 0.9 module/file
+IMPORTS file:lib/shop/orders.ex -> file:lib/shop/checkout/cart.ex import_resolved 0.9 module/file
+SIMILAR_TO Elixir:lib/shop/multi.ex:method:Shop.Multi.place -> Elixir:lib/shop/orders.ex:method:Shop.Orders.place pattern 1 workspace/symbol
+records sha256 a74071002b509b5a9c49da94f7dd18f5f07391a8bcbedcfb361cad6a3f85272b

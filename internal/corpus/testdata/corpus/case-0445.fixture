@@ -1,0 +1,34 @@
+fixture-archive v1
+file "dn.sh" 25
+#!/bin/bash
+echo helpers
+
+file "helpers.sh" 25
+#!/bin/bash
+echo helpers
+
+file "lib.sh" 34
+#!/bin/bash
+libfn() { echo lib; }
+
+file "main.sh" 206
+#!/bin/bash
+source ./lib.sh
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+run_all() {
+  libfn
+  ./helpers.sh
+  bash ./other.sh
+  "$script_dir/var.sh" --flag
+  "$(dirname "$0")/dn.sh"
+}
+run_all
+
+file "other.sh" 25
+#!/bin/bash
+echo helpers
+
+file "var.sh" 25
+#!/bin/bash
+echo helpers
+

@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=6 relations=7 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "audit.js" JavaScript
+file "backend.js" JavaScript
+symbol JavaScript:audit.js:function:audit 1-7 "function audit(editCounts)"
+symbol JavaScript:audit.js:function:init 8-8 "function init()"
+symbol JavaScript:audit.js:function:stats 9-9 "function stats()"
+symbol JavaScript:backend.js:class:JsonFileBackend 1-3 "class JsonFileBackend"
+symbol JavaScript:backend.js:method:JsonFileBackend.count 2-2 "count()" qualified "JsonFileBackend.count" in JavaScript:backend.js:class:JsonFileBackend
+symbol JavaScript:backend.js:function:count 4-4 "function count()"
+CONTAINS JavaScript:backend.js:class:JsonFileBackend -> JavaScript:backend.js:method:JsonFileBackend.count exact 1 file/symbol
+DEFINES file:audit.js -> JavaScript:audit.js:function:audit exact 1 file/symbol
+DEFINES file:audit.js -> JavaScript:audit.js:function:init exact 1 file/symbol
+DEFINES file:audit.js -> JavaScript:audit.js:function:stats exact 1 file/symbol
+DEFINES file:backend.js -> JavaScript:backend.js:class:JsonFileBackend exact 1 file/symbol
+DEFINES file:backend.js -> JavaScript:backend.js:function:count exact 1 file/symbol
+DEFINES file:backend.js -> JavaScript:backend.js:method:JsonFileBackend.count exact 1 file/symbol
+records sha256 5d046da42351143d590a0da1b916db1ea78aab8e321178910b0b3caba1f5e393

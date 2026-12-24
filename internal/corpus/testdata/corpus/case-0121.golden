@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Forth=inventory-only GLSL=inventory-only Python=semantic
+file "ok.py" Python
+file "shader.fs" GLSL
+file "words.fs" Forth
+symbol Python:ok.py:function:f 1-1 "def f()"
+symbol GLSL:shader.fs:document:shader 1-7 "glsl document shader"
+symbol Forth:words.fs:document:words 1-4 "forth document words"
+DEFINES file:ok.py -> Python:ok.py:function:f exact 1 file/symbol
+DEFINES file:shader.fs -> GLSL:shader.fs:document:shader exact 1 file/symbol
+DEFINES file:words.fs -> Forth:words.fs:document:words exact 1 file/symbol
+records sha256 4f232b67179a8b719a24c985f465c98d01495b9bad169bc24cc0fba553efe43e

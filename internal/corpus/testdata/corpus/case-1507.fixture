@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Shapes.cs" 788
+using System;
+using static System.Math;
+using Alias = Acme.Models.Widget;
+namespace Acme.Models {
+  public interface IShape { double Area(); }
+  public interface INamed : IShape { string Name { get; } }
+  public struct Point : IShape { public double Area() { return 0; } }
+  public record Rec(int X);
+  public enum Color { Red, Green }
+  public class Widget { public void Spin() {} public static Widget Make() { return new Widget(); } }
+  public class Base { public virtual void Go() {} }
+  public class Circle : Base, INamed {
+    private Widget _w;
+    public string Name { get { return "c"; } }
+    public double Area() { return Helper(); }
+    double Helper() { _w.Spin(); this._w.Spin(); return 1; }
+    public void Take(Widget p) { p.Spin(); var v = new Widget(); v.Spin(); }
+  }
+}
+

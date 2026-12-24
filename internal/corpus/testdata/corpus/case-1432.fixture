@@ -1,0 +1,22 @@
+fixture-archive v1
+file "src/main/kotlin/com/example/svc/Mailer.kt" 147
+package com.example.svc
+
+class Mailer(val host: String) {
+    fun send(to: String): Boolean = to.isNotEmpty()
+}
+
+fun helperFn(x: Int): Int = x + 1
+
+file "src/main/kotlin/com/example/wire/Wiring.kt" 265
+package com.example.wire
+
+import com.example.svc.Mailer
+import com.example.svc.helperFn
+
+fun buildImported(): Mailer = Mailer(host = "smtp")
+
+fun buildQualified(): com.example.svc.Mailer = com.example.svc.Mailer(host = "smtp")
+
+fun useFunction(): Int = helperFn(1)
+

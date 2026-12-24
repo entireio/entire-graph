@@ -1,0 +1,29 @@
+fixture-archive v1
+file "src/Other/Pivot.php" 67
+<?php
+namespace App\Other;
+class Pivot { public function go() {} }
+
+file "src/Pivot.php" 68
+<?php
+namespace App\Models;
+class Pivot { public function go() {} }
+
+file "src/PivotRow.php" 46
+<?php
+namespace App\Models;
+class PivotRow {}
+
+file "src/PivotTable.php" 48
+<?php
+namespace App\Models;
+class PivotTable {}
+
+file "src/Use.php" 134
+<?php
+namespace App\Http;
+use App\Models\Pivot;
+class UseIt extends Pivot {
+  public function run() { $p = new Pivot(); $p->go(); }
+}
+

@@ -1,0 +1,40 @@
+stats files=7 parsed=7 symbols=10 relations=19 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "src/App.js" JavaScript
+file "src/a.mts" TypeScript
+file "src/b.cts" TypeScript
+file "src/c.mjs" JavaScript
+file "src/d.cjs" JavaScript
+file "src/page.tsx" TypeScript
+file "src/ui.tsx" TypeScript
+external external:import:react import "react"
+symbol JavaScript:src/App.js:function:App 3-3 "function App()"
+symbol JavaScript:src/App.js:function:plain 4-4 "function plain()"
+symbol JavaScript:src/App.js:function:helper 5-5 "function helper()"
+symbol TypeScript:src/a.mts:function:fromMts 1-1 "function fromMts()"
+symbol TypeScript:src/b.cts:function:fromCts 1-1 "function fromCts()"
+symbol JavaScript:src/c.mjs:function:fromMjs 1-1 "function fromMjs()"
+symbol JavaScript:src/d.cjs:function:fromCjs 1-1 "function fromCjs()"
+symbol TypeScript:src/page.tsx:function:Page 3-3 "function Page()"
+symbol TypeScript:src/ui.tsx:function:Button 1-1 "function Button()"
+symbol TypeScript:src/ui.tsx:function:Card 2-2 "function Card()"
+CALLS JavaScript:src/App.js:function:plain -> JavaScript:src/App.js:function:helper exact 0.92 file/symbol
+CALLS TypeScript:src/page.tsx:function:Page -> TypeScript:src/a.mts:function:fromMts import_resolved 0.86 module/symbol
+CALLS TypeScript:src/page.tsx:function:Page -> TypeScript:src/ui.tsx:function:Button import_resolved 0.95 module/symbol
+CALLS TypeScript:src/page.tsx:function:Page -> TypeScript:src/ui.tsx:function:Card import_resolved 0.95 module/symbol
+DATA_FLOWS JavaScript:src/App.js:function:helper -> JavaScript:src/App.js:function:plain exact 0.75 file/symbol
+DEFINES file:src/App.js -> JavaScript:src/App.js:function:App exact 1 file/symbol
+DEFINES file:src/App.js -> JavaScript:src/App.js:function:helper exact 1 file/symbol
+DEFINES file:src/App.js -> JavaScript:src/App.js:function:plain exact 1 file/symbol
+DEFINES file:src/a.mts -> TypeScript:src/a.mts:function:fromMts exact 1 file/symbol
+DEFINES file:src/b.cts -> TypeScript:src/b.cts:function:fromCts exact 1 file/symbol
+DEFINES file:src/c.mjs -> JavaScript:src/c.mjs:function:fromMjs exact 1 file/symbol
+DEFINES file:src/d.cjs -> JavaScript:src/d.cjs:function:fromCjs exact 1 file/symbol
+DEFINES file:src/page.tsx -> TypeScript:src/page.tsx:function:Page exact 1 file/symbol
+DEFINES file:src/ui.tsx -> TypeScript:src/ui.tsx:function:Button exact 1 file/symbol
+DEFINES file:src/ui.tsx -> TypeScript:src/ui.tsx:function:Card exact 1 file/symbol
+IMPORTS file:src/App.js -> external:import:react name_only 0.8 external/external
+IMPORTS file:src/App.js -> file:src/ui.tsx import_resolved 0.95 module/file
+IMPORTS file:src/page.tsx -> file:src/a.mts import_resolved 0.95 module/file
+IMPORTS file:src/page.tsx -> file:src/ui.tsx import_resolved 0.95 module/file
+records sha256 3a988f0a1d04e4719bff743dc0f36a17a8d5c94f3a7a611fb5907360f3eee156

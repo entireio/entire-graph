@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=10 relations=24 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "base.php" PHP
+file "c.php" PHP
+file "t.php" PHP
+symbol PHP:base.php:class:Animal 3-3 "class Animal"
+symbol PHP:base.php:method:Animal.breathe 3-3 "public function breathe(): string" qualified "Animal.breathe" in PHP:base.php:class:Animal
+symbol PHP:base.php:class:Dog 4-6 "class Dog extends Animal"
+symbol PHP:base.php:method:Dog.live 5-5 "public function live(): string" qualified "Dog.live" in PHP:base.php:class:Dog
+symbol PHP:base.php:function:outside 7-7 "function outside(Person $p): string"
+symbol PHP:c.php:class:Person 3-7 "class Person"
+symbol PHP:c.php:method:Person.hello 5-5 "public function hello(): string" qualified "Person.hello" in PHP:c.php:class:Person
+symbol PHP:c.php:method:Person.own 6-6 "public function own(): string" qualified "Person.own" in PHP:c.php:class:Person
+symbol PHP:t.php:trait:Greets 3-5 "trait Greets"
+symbol PHP:t.php:method:Greets.greet 4-4 "public function greet(): string" qualified "Greets.greet" in PHP:t.php:trait:Greets
+CALLS PHP:base.php:function:outside -> PHP:t.php:method:Greets.greet type_inferred 0.83 module/symbol
+CALLS PHP:base.php:method:Dog.live -> PHP:base.php:method:Animal.breathe type_inferred 0.82 file/symbol
+CALLS PHP:c.php:method:Person.hello -> PHP:t.php:method:Greets.greet type_inferred 0.9 module/symbol
+CALLS PHP:c.php:method:Person.own -> PHP:c.php:method:Person.hello type_inferred 0.9 file/symbol
+CONTAINS PHP:base.php:class:Animal -> PHP:base.php:method:Animal.breathe exact 1 file/symbol
+CONTAINS PHP:base.php:class:Dog -> PHP:base.php:method:Dog.live exact 1 file/symbol
+CONTAINS PHP:c.php:class:Person -> PHP:c.php:method:Person.hello exact 1 file/symbol
+CONTAINS PHP:c.php:class:Person -> PHP:c.php:method:Person.own exact 1 file/symbol
+CONTAINS PHP:t.php:trait:Greets -> PHP:t.php:method:Greets.greet exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:class:Animal exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:class:Dog exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:function:outside exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:method:Animal.breathe exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:method:Dog.live exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:class:Person exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:method:Person.hello exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:method:Person.own exact 1 file/symbol
+DEFINES file:t.php -> PHP:t.php:method:Greets.greet exact 1 file/symbol
+DEFINES file:t.php -> PHP:t.php:trait:Greets exact 1 file/symbol
+EXTENDS PHP:base.php:class:Dog -> PHP:base.php:class:Animal exact 0.9 file/symbol
+INHERITS PHP:base.php:class:Dog -> PHP:base.php:class:Animal exact 0.9 file/symbol
+INHERITS PHP:c.php:class:Person -> PHP:t.php:trait:Greets name_only 0.85 module/symbol
+PARAM_TYPE PHP:base.php:function:outside -> PHP:c.php:class:Person import_resolved 0.85 module/symbol
+USES_TYPE PHP:base.php:function:outside -> PHP:c.php:class:Person import_resolved 0.85 module/symbol
+records sha256 a5f16d0563ced1121fd537d9a802f5c67e9e7b8fffc1dc4ef34fb46fe90b668f

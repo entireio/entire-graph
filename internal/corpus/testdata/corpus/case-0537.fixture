@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Aaa.cs" 73
+namespace Aaa {
+  public class Job {
+    public void Run() {
+    }
+  }
+}
+
+file "Holder.cs" 123
+namespace Demo.Print {
+  public static class Engine {
+    public class Job {
+      public void Run() {
+      }
+    }
+  }
+}
+
+file "U.cs" 142
+using static Demo.Print.Engine;
+namespace App {
+  public class U {
+    public void Go() {
+      var j = new Job();
+      j.Run();
+    }
+  }
+}
+

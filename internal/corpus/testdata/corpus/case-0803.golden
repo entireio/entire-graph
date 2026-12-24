@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Java=semantic
+file "JSuit.java" Java
+file "Use.java" Java
+symbol Java:JSuit.java:enum:JSuit 1-6 "public enum JSuit"
+symbol Java:JSuit.java:method:JSuit.red 5-5 "public boolean red()" qualified "JSuit.red" in Java:JSuit.java:enum:JSuit
+symbol Java:Use.java:class:Use 1-3 "public class Use"
+symbol Java:Use.java:method:Use.pick 2-2 "JSuit pick()" qualified "Use.pick" in Java:Use.java:class:Use
+CONTAINS Java:JSuit.java:enum:JSuit -> Java:JSuit.java:method:JSuit.red exact 1 file/symbol
+CONTAINS Java:Use.java:class:Use -> Java:Use.java:method:Use.pick exact 1 file/symbol
+DEFINES file:JSuit.java -> Java:JSuit.java:enum:JSuit exact 1 file/symbol
+DEFINES file:JSuit.java -> Java:JSuit.java:method:JSuit.red exact 1 file/symbol
+DEFINES file:Use.java -> Java:Use.java:class:Use exact 1 file/symbol
+DEFINES file:Use.java -> Java:Use.java:method:Use.pick exact 1 file/symbol
+RETURNS_TYPE Java:Use.java:method:Use.pick -> Java:JSuit.java:enum:JSuit name_only 0.75 module/symbol
+USES_TYPE Java:Use.java:method:Use.pick -> Java:JSuit.java:enum:JSuit name_only 0.75 module/symbol
+records sha256 bffa6fa102456496076d3ed08b6534aed53a57aa59e1f77a4f609d02576ab01a

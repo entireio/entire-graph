@@ -1,0 +1,25 @@
+fixture-archive v1
+file "src/formatter.rs" 24
+pub fn format_line() {}
+
+file "src/fs.rs" 25
+pub fn read(_p: &str) {}
+
+file "src/main.rs" 184
+mod formatter;
+mod other;
+mod sub;
+fn c1() { crate::formatter::format_line(); }
+fn c2() { formatter::format_line(); }
+fn ext() { std::fs::read("x"); }
+fn main() { c1(); c2(); ext(); }
+
+file "src/other.rs" 24
+pub fn format_line() {}
+
+file "src/sub/caller.rs" 56
+pub fn c3() { super::super::formatter::format_line(); }
+
+file "src/sub/mod.rs" 16
+pub mod caller;
+

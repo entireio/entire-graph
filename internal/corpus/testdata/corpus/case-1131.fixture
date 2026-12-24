@@ -1,0 +1,6 @@
+fixture-archive v1
+file "s.sql" 190
+CREATE TABLE заказы_клиентов (id INT PRIMARY KEY);
+CREATE TABLE plain_orders (id INT PRIMARY KEY);
+CREATE VIEW в_заказы AS SELECT id FROM заказы_клиентов;
+

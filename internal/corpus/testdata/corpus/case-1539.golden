@@ -1,0 +1,46 @@
+stats files=3 parsed=3 symbols=14 relations=26 partial_failures=0 completeness=ok
+languages Clojure=semantic Scala=semantic
+file "Calc.scala" Scala
+file "src/demo/core.clj" Clojure
+file "src/demo/util.clj" Clojure
+symbol Scala:Calc.scala:class:Calc 3-6 "class Calc"
+symbol Scala:Calc.scala:method:Calc.add 4-4 "def add(a: Int, b: Int): Int =" qualified "Calc.add" in Scala:Calc.scala:class:Calc
+symbol Scala:Calc.scala:method:Calc.twice 5-5 "def twice(a: Int): Int =" qualified "Calc.twice" in Scala:Calc.scala:class:Calc
+symbol Scala:Calc.scala:class:Main 8-14 "object Main"
+symbol Scala:Calc.scala:method:Main.helper 9-9 "def helper(x: Int): Int =" qualified "Main.helper" in Scala:Calc.scala:class:Main
+symbol Scala:Calc.scala:method:Main.run 10-13 "def run(): Int =" qualified "Main.run" in Scala:Calc.scala:class:Main
+symbol Clojure:src/demo/core.clj:function:local 5-5 "(defn local [x]"
+symbol Clojure:src/demo/core.clj:function:run 7-8 "(defn run [coll]"
+symbol Clojure:src/demo/core.clj:function:mapper 10-11 "(defn mapper [coll]"
+symbol Clojure:src/demo/core.clj:function:refd 13-14 "(defn refd [x]"
+symbol Clojure:src/demo/util.clj:function:helper 3-4 "(defn helper [x]"
+symbol Clojure:src/demo/util.clj:function:other 6-7 "(defn other [x]"
+symbol Clojure:src/demo/util.clj:function:unless 9-10 "(defmacro unless [c & body]"
+symbol Clojure:src/demo/util.clj:variable:answer 12-12 "(def answer"
+CALLS Clojure:src/demo/core.clj:function:refd -> Clojure:src/demo/util.clj:function:other name_only 0.68 workspace/symbol
+CALLS Clojure:src/demo/core.clj:function:run -> Clojure:src/demo/core.clj:function:local exact 0.92 file/symbol
+CALLS Clojure:src/demo/core.clj:function:run -> Clojure:src/demo/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Scala:Calc.scala:method:Calc.twice -> Scala:Calc.scala:method:Calc.add exact 0.92 file/symbol
+CALLS Scala:Calc.scala:method:Main.run -> Scala:Calc.scala:method:Calc.twice type_inferred 0.85 file/symbol
+CALLS Scala:Calc.scala:method:Main.run -> Scala:Calc.scala:method:Main.helper exact 0.92 file/symbol
+CONSTRUCTS Scala:Calc.scala:method:Main.run -> Scala:Calc.scala:class:Calc exact 0.92 file/symbol
+CONTAINS Scala:Calc.scala:class:Calc -> Scala:Calc.scala:method:Calc.add exact 1 file/symbol
+CONTAINS Scala:Calc.scala:class:Calc -> Scala:Calc.scala:method:Calc.twice exact 1 file/symbol
+CONTAINS Scala:Calc.scala:class:Main -> Scala:Calc.scala:method:Main.helper exact 1 file/symbol
+CONTAINS Scala:Calc.scala:class:Main -> Scala:Calc.scala:method:Main.run exact 1 file/symbol
+DATA_FLOWS Scala:Calc.scala:method:Calc.twice -> Scala:Calc.scala:method:Calc.add exact 0.7 file/symbol
+DEFINES file:Calc.scala -> Scala:Calc.scala:class:Calc exact 1 file/symbol
+DEFINES file:Calc.scala -> Scala:Calc.scala:class:Main exact 1 file/symbol
+DEFINES file:Calc.scala -> Scala:Calc.scala:method:Calc.add exact 1 file/symbol
+DEFINES file:Calc.scala -> Scala:Calc.scala:method:Calc.twice exact 1 file/symbol
+DEFINES file:Calc.scala -> Scala:Calc.scala:method:Main.helper exact 1 file/symbol
+DEFINES file:Calc.scala -> Scala:Calc.scala:method:Main.run exact 1 file/symbol
+DEFINES file:src/demo/core.clj -> Clojure:src/demo/core.clj:function:local exact 1 file/symbol
+DEFINES file:src/demo/core.clj -> Clojure:src/demo/core.clj:function:mapper exact 1 file/symbol
+DEFINES file:src/demo/core.clj -> Clojure:src/demo/core.clj:function:refd exact 1 file/symbol
+DEFINES file:src/demo/core.clj -> Clojure:src/demo/core.clj:function:run exact 1 file/symbol
+DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:function:helper exact 1 file/symbol
+DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:function:other exact 1 file/symbol
+DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:function:unless exact 1 file/symbol
+DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:variable:answer exact 1 file/symbol
+records sha256 74eed22cf6cda75d4a46919fe9c56ae7c74167a43ab822e62864405ea1f6639f

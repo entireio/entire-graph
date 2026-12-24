@@ -1,0 +1,15 @@
+fixture-archive v1
+file "app.py" 87
+from pkg.api import leaf
+
+def caller():
+    a = leaf()
+    b = leaf()
+    return a + b
+
+file "pkg/__init__.py" 0
+
+file "pkg/api.py" 25
+def leaf():
+    return 1
+

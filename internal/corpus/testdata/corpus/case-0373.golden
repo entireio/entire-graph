@@ -1,0 +1,46 @@
+stats files=4 parsed=4 symbols=12 relations=26 partial_failures=0 completeness=ok
+languages Perl=semantic
+file "lib/Base.pm" Perl
+file "lib/Kid.pm" Perl
+file "lib/Other.pm" Perl
+file "lib/Util.pm" Perl
+external external:import:parent import "parent"
+symbol Perl:lib/Base.pm:module:Base 1-1 "package Base"
+symbol Perl:lib/Base.pm:function:Base.new 2-2 "sub new" qualified "Base.new" in Perl:lib/Base.pm:module:Base
+symbol Perl:lib/Base.pm:function:Base.greet 3-3 "sub greet" qualified "Base.greet" in Perl:lib/Base.pm:module:Base
+symbol Perl:lib/Kid.pm:module:Kid 1-1 "package Kid"
+symbol Perl:lib/Kid.pm:function:Kid.run 4-10 "sub run" qualified "Kid.run" in Perl:lib/Kid.pm:module:Kid
+symbol Perl:lib/Kid.pm:function:Kid.local_sub 11-11 "sub local_sub" qualified "Kid.local_sub" in Perl:lib/Kid.pm:module:Kid
+symbol Perl:lib/Kid.pm:function:Kid.local_sub2 12-12 "sub local_sub2" qualified "Kid.local_sub2" in Perl:lib/Kid.pm:module:Kid
+symbol Perl:lib/Other.pm:module:Other 1-1 "package Other"
+symbol Perl:lib/Other.pm:function:Other.helper 2-2 "sub helper" qualified "Other.helper" in Perl:lib/Other.pm:module:Other
+symbol Perl:lib/Other.pm:function:Other.new 3-3 "sub new" qualified "Other.new" in Perl:lib/Other.pm:module:Other
+symbol Perl:lib/Util.pm:module:Util 1-1 "package Util"
+symbol Perl:lib/Util.pm:function:Util.helper 2-2 "sub helper" qualified "Util.helper" in Perl:lib/Util.pm:module:Util
+CALLS Perl:lib/Kid.pm:function:Kid.run -> Perl:lib/Kid.pm:function:Kid.local_sub2 exact 0.92 file/symbol
+CALLS Perl:lib/Kid.pm:function:Kid.run -> Perl:lib/Other.pm:function:Other.new import_resolved 0.9 module/symbol
+CALLS Perl:lib/Kid.pm:function:Kid.run -> Perl:lib/Util.pm:function:Util.helper import_resolved 0.9 module/symbol
+CONTAINS Perl:lib/Base.pm:module:Base -> Perl:lib/Base.pm:function:Base.greet exact 1 file/symbol
+CONTAINS Perl:lib/Base.pm:module:Base -> Perl:lib/Base.pm:function:Base.new exact 1 file/symbol
+CONTAINS Perl:lib/Kid.pm:module:Kid -> Perl:lib/Kid.pm:function:Kid.local_sub exact 1 file/symbol
+CONTAINS Perl:lib/Kid.pm:module:Kid -> Perl:lib/Kid.pm:function:Kid.local_sub2 exact 1 file/symbol
+CONTAINS Perl:lib/Kid.pm:module:Kid -> Perl:lib/Kid.pm:function:Kid.run exact 1 file/symbol
+CONTAINS Perl:lib/Other.pm:module:Other -> Perl:lib/Other.pm:function:Other.helper exact 1 file/symbol
+CONTAINS Perl:lib/Other.pm:module:Other -> Perl:lib/Other.pm:function:Other.new exact 1 file/symbol
+CONTAINS Perl:lib/Util.pm:module:Util -> Perl:lib/Util.pm:function:Util.helper exact 1 file/symbol
+DATA_FLOWS Perl:lib/Kid.pm:function:Kid.local_sub2 -> Perl:lib/Kid.pm:function:Kid.run exact 0.75 file/symbol
+DEFINES file:lib/Base.pm -> Perl:lib/Base.pm:function:Base.greet exact 1 file/symbol
+DEFINES file:lib/Base.pm -> Perl:lib/Base.pm:function:Base.new exact 1 file/symbol
+DEFINES file:lib/Base.pm -> Perl:lib/Base.pm:module:Base exact 1 file/symbol
+DEFINES file:lib/Kid.pm -> Perl:lib/Kid.pm:function:Kid.local_sub exact 1 file/symbol
+DEFINES file:lib/Kid.pm -> Perl:lib/Kid.pm:function:Kid.local_sub2 exact 1 file/symbol
+DEFINES file:lib/Kid.pm -> Perl:lib/Kid.pm:function:Kid.run exact 1 file/symbol
+DEFINES file:lib/Kid.pm -> Perl:lib/Kid.pm:module:Kid exact 1 file/symbol
+DEFINES file:lib/Other.pm -> Perl:lib/Other.pm:function:Other.helper exact 1 file/symbol
+DEFINES file:lib/Other.pm -> Perl:lib/Other.pm:function:Other.new exact 1 file/symbol
+DEFINES file:lib/Other.pm -> Perl:lib/Other.pm:module:Other exact 1 file/symbol
+DEFINES file:lib/Util.pm -> Perl:lib/Util.pm:function:Util.helper exact 1 file/symbol
+DEFINES file:lib/Util.pm -> Perl:lib/Util.pm:module:Util exact 1 file/symbol
+IMPORTS file:lib/Kid.pm -> external:import:parent name_only 0.8 external/external
+SIMILAR_TO Perl:lib/Base.pm:function:Base.new -> Perl:lib/Other.pm:function:Other.new pattern 1 workspace/symbol
+records sha256 2de4d2a7df2c41d749b86940aad7ac0cc43071a071ed246859ade6d204b378c0

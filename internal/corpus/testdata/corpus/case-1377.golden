@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=7 relations=14 partial_failures=1 completeness=unsafe
+languages Python=semantic
+failure E_PARSE_ERROR "broken.py"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 1 near \"def broken(:\\n    x = [1,\\n    return only_dyn(1)\\n\\nclass K(\\n  def m(self):\\n     on...\"; error ERROR at line 3 column 12 near \":\"; error ERROR at line 5 column 5 near \"return only_dyn(1)\\n\\nclass\"; error ERROR at line 8 column 3 near \"def m(self):\"; error ERROR at line 8 column 7 near \"m\""
+file "broken.py" Python
+file "dyn.py" Python
+file "lib.py" Python
+external external:import:lib.only_dyn import "lib.only_dyn"
+symbol Python:dyn.py:class:Bot 3-9 "class Bot"
+symbol Python:dyn.py:method:Bot._greet 4-5 "def _greet(self, m)" qualified "Bot._greet" in Python:dyn.py:class:Bot
+symbol Python:dyn.py:method:Bot._bye 6-7 "def _bye(self, m)" qualified "Bot._bye" in Python:dyn.py:class:Bot
+symbol Python:dyn.py:method:Bot.run 8-9 "def run(self, kind, m)" qualified "Bot.run" in Python:dyn.py:class:Bot
+symbol Python:dyn.py:function:dispatch 11-12 "def dispatch(name, x)"
+symbol Python:lib.py:function:_hidden 1-2 "def _hidden(x)"
+symbol Python:lib.py:function:only_dyn 4-5 "def only_dyn(x)"
+CALLS file:broken.py -> Python:lib.py:function:only_dyn import_resolved 0.8 module/symbol
+CONTAINS Python:dyn.py:class:Bot -> Python:dyn.py:method:Bot._bye exact 1 file/symbol
+CONTAINS Python:dyn.py:class:Bot -> Python:dyn.py:method:Bot._greet exact 1 file/symbol
+CONTAINS Python:dyn.py:class:Bot -> Python:dyn.py:method:Bot.run exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:class:Bot exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:function:dispatch exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:method:Bot._bye exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:method:Bot._greet exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:method:Bot.run exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:_hidden exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:only_dyn exact 1 file/symbol
+IMPORTS file:broken.py -> external:import:lib.only_dyn name_only 0.8 external/external
+IMPORTS file:broken.py -> file:lib.py import_resolved 0.88 module/file
+IMPORTS file:dyn.py -> file:lib.py import_resolved 0.88 module/file
+records sha256 c75e76d82ab201a9a73bc7fa286be8731afcf4f30462582683e7bf2002d99db6

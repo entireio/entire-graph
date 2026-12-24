@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:P 1-8 "public class P"
+symbol C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2 2-2 "public void Banner(int n)" qualified "P.Banner" in C#:A.cs:class:P
+symbol C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d 3-3 "public void Banner(int n, string s)" qualified "P.Banner" in C#:A.cs:class:P
+symbol C#:A.cs:method:P.Format 4-4 "void Format()" qualified "P.Format" in C#:A.cs:class:P
+symbol C#:A.cs:method:P.Pad 5-5 "void Pad()" qualified "P.Pad" in C#:A.cs:class:P
+symbol C#:A.cs:method:P.OneArg 6-6 "public void OneArg()" qualified "P.OneArg" in C#:A.cs:class:P
+symbol C#:A.cs:method:P.TwoArgs 7-7 "public void TwoArgs()" qualified "P.TwoArgs" in C#:A.cs:class:P
+CALLS C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d -> C#:A.cs:method:P.Pad exact 0.92 file/symbol
+CALLS C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2 -> C#:A.cs:method:P.Format exact 0.92 file/symbol
+CALLS C#:A.cs:method:P.OneArg -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d name_only 0.62 file/symbol
+CALLS C#:A.cs:method:P.TwoArgs -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d name_only 0.62 file/symbol
+CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d exact 1 file/symbol
+CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2 exact 1 file/symbol
+CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.Format exact 1 file/symbol
+CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.OneArg exact 1 file/symbol
+CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.Pad exact 1 file/symbol
+CONTAINS C#:A.cs:class:P -> C#:A.cs:method:P.TwoArgs exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:P exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:P.Format exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:P.OneArg exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:P.Pad exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:P.TwoArgs exact 1 file/symbol
+records sha256 2786696849d0d8cb1f2b995df59edf94eca6cb4efa894792b484ccb55ad8526a

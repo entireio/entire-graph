@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "o.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:o.py:function:o 1-2 "def o()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:o.py -> Python:o.py:function:o exact 1 file/symbol
+records sha256 9538a6bc56a7f32cf2993a684ccd62a2e14a30056fa8c444b2f1c53bbdbe2faf

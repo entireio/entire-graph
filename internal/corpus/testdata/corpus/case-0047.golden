@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "real/mod.py" Python
+file "repo/top.py" Python
+symbol Python:real/mod.py:function:linked 1-2 "def linked()"
+symbol Python:repo/top.py:function:top 1-2 "def top()"
+DEFINES file:real/mod.py -> Python:real/mod.py:function:linked exact 1 file/symbol
+DEFINES file:repo/top.py -> Python:repo/top.py:function:top exact 1 file/symbol
+records sha256 1706494f838b0db077f541abd3402b0f0425ad56e3118a7407c0eaed9f93d8ef

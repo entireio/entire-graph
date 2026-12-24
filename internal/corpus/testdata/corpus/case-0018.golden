@@ -1,0 +1,54 @@
+stats files=1 parsed=1 symbols=15 relations=35 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:protocol:Shape 1-1 "protocol Shape"
+symbol Swift:a.swift:method:Shape.area 1-1 "func area() -> Double" qualified "Shape.area" in Swift:a.swift:protocol:Shape
+symbol Swift:a.swift:class:Base 2-2 "class Base"
+symbol Swift:a.swift:method:Base.m 2-2 "func m()" qualified "Base.m" in Swift:a.swift:class:Base
+symbol Swift:a.swift:class:Kid 3-12 "class Kid: Base, Shape"
+symbol Swift:a.swift:field:Kid.count 4-4 "count" qualified "Kid.count" in Swift:a.swift:class:Kid
+symbol Swift:a.swift:method:Kid.init 5-5 "init()" qualified "Kid.init" in Swift:a.swift:class:Kid
+symbol Swift:a.swift:method:Kid.area 6-6 "func area() -> Double" qualified "Kid.area" in Swift:a.swift:class:Kid
+symbol Swift:a.swift:method:Kid.work 7-11 "func work()" qualified "Kid.work" in Swift:a.swift:class:Kid
+symbol Swift:a.swift:struct:Sq 13-13 "struct Sq: Shape"
+symbol Swift:a.swift:method:Sq.area 13-13 "func area() -> Double" qualified "Sq.area" in Swift:a.swift:struct:Sq
+symbol Swift:a.swift:method:Sq.extra 14-14 "func extra()" qualified "Sq.extra" in Swift:a.swift:struct:Sq
+symbol Swift:a.swift:enum:Dir 15-15 "enum Dir: Shape"
+symbol Swift:a.swift:method:Dir.area 15-15 "func area() -> Double" qualified "Dir.area" in Swift:a.swift:enum:Dir
+symbol Swift:a.swift:field:Dir.up 15-15 "up" qualified "Dir.up" in Swift:a.swift:enum:Dir
+CALLS Swift:a.swift:method:Kid.work -> Swift:a.swift:method:Base.m type_inferred 0.82 file/symbol
+CONSTRUCTS Swift:a.swift:method:Kid.work -> Swift:a.swift:class:Kid exact 0.92 file/symbol
+CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.m exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Kid -> Swift:a.swift:field:Kid.count exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Kid -> Swift:a.swift:method:Kid.area exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Kid -> Swift:a.swift:method:Kid.init exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Kid -> Swift:a.swift:method:Kid.work exact 1 file/symbol
+CONTAINS Swift:a.swift:enum:Dir -> Swift:a.swift:field:Dir.up exact 1 file/symbol
+CONTAINS Swift:a.swift:enum:Dir -> Swift:a.swift:method:Dir.area exact 1 file/symbol
+CONTAINS Swift:a.swift:protocol:Shape -> Swift:a.swift:method:Shape.area exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Sq -> Swift:a.swift:method:Sq.area exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Sq -> Swift:a.swift:method:Sq.extra exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Base exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Kid exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:enum:Dir exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Dir.up exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Kid.count exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Base.m exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Dir.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Kid.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Kid.init exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Kid.work exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Shape.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Sq.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Sq.extra exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:protocol:Shape exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Sq exact 1 file/symbol
+EXTENDS Swift:a.swift:class:Kid -> Swift:a.swift:class:Base exact 0.9 file/symbol
+IMPLEMENTS Swift:a.swift:class:Kid -> Swift:a.swift:protocol:Shape exact 0.9 file/symbol
+IMPLEMENTS Swift:a.swift:enum:Dir -> Swift:a.swift:protocol:Shape exact 0.9 file/symbol
+IMPLEMENTS Swift:a.swift:struct:Sq -> Swift:a.swift:protocol:Shape exact 0.9 file/symbol
+INHERITS Swift:a.swift:class:Kid -> Swift:a.swift:class:Base exact 0.9 file/symbol
+OVERRIDES Swift:a.swift:method:Dir.area -> Swift:a.swift:method:Shape.area exact 0.85 module/symbol
+OVERRIDES Swift:a.swift:method:Kid.area -> Swift:a.swift:method:Shape.area exact 0.85 module/symbol
+OVERRIDES Swift:a.swift:method:Sq.area -> Swift:a.swift:method:Shape.area exact 0.85 module/symbol
+records sha256 26b140cadc24263f5cd235bcda196e4f8d6dd9ddb58cb7b2bf550a22c0391a8f

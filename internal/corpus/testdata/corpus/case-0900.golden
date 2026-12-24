@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:class:Provider 2-2 "class Provider"
+symbol Kotlin:a.kt:method:Provider.value 2-2 "fun value(): Int" qualified "Provider.value" in Kotlin:a.kt:class:Provider
+symbol Kotlin:a.kt:class:Router 3-7 "class Router"
+symbol Kotlin:a.kt:method:Router.active 4-4 "fun active(): Provider" qualified "Router.active" in Kotlin:a.kt:class:Router
+symbol Kotlin:a.kt:method:Router.value 5-5 "fun value(): Int" qualified "Router.value" in Kotlin:a.kt:class:Router
+symbol Kotlin:a.kt:method:Router.countdown 6-6 "fun countdown(n: Int): Int" qualified "Router.countdown" in Kotlin:a.kt:class:Router
+CALLS Kotlin:a.kt:method:Router.value -> Kotlin:a.kt:method:Provider.value type_inferred 0.78 file/symbol
+CALLS Kotlin:a.kt:method:Router.value -> Kotlin:a.kt:method:Router.active exact 0.92 file/symbol
+CONSTRUCTS Kotlin:a.kt:method:Router.active -> Kotlin:a.kt:class:Provider exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:Provider -> Kotlin:a.kt:method:Provider.value exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Router -> Kotlin:a.kt:method:Router.active exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Router -> Kotlin:a.kt:method:Router.countdown exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Router -> Kotlin:a.kt:method:Router.value exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Provider exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Router exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Provider.value exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Router.active exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Router.countdown exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Router.value exact 1 file/symbol
+RETURNS_TYPE Kotlin:a.kt:method:Router.active -> Kotlin:a.kt:class:Provider exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:Router.active -> Kotlin:a.kt:class:Provider exact 0.85 file/symbol
+records sha256 f69645767118e3c2e3f88f724e2800181336fa025a1ee5eb053b267c6144b8bb

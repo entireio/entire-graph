@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=11 relations=19 partial_failures=1 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "w.h"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 18 near \"Widget : public\"; error ERROR at line 6 column 3 near \"void\"; error ERROR at line 7 column 2 near \";\"; error ERROR at line 8 column 27 near \";\"; error ERROR at line 9 column 18 near \"FINAL Widget3 final : public\""
+file "w.h" C++
+symbol C++:w.h:macro:MODULE_API 1-1 "#define MODULE_API"
+symbol C++:w.h:macro:FINAL 2-2 "#define FINAL"
+symbol C++:w.h:class:BaseWidget 3-3 "class BaseWidget"
+symbol C++:w.h:method:BaseWidget.base#sig:714e83f327ec925a 3-3 "void base()" qualified "BaseWidget.base" in C++:w.h:class:BaseWidget
+symbol C++:w.h:function:BaseWidget#sig:eda118a7ada41518 4-7 "class MODULE_API Widget : public BaseWidget"
+symbol C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf 4-4 "class MODULE_API" in C++:w.h:function:BaseWidget#sig:eda118a7ada41518
+symbol C++:w.h:function:S 8-8 "struct EXPORT S"
+symbol C++:w.h:function:BaseWidget#sig:5172556de4711a71 9-12 "class MODULE_API FINAL Widget3 final : public BaseWidget"
+symbol C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf#2 9-9 "class MODULE_API" in C++:w.h:function:BaseWidget#sig:5172556de4711a71
+symbol C++:w.h:class:Control 13-16 "class Control : public BaseWidget"
+symbol C++:w.h:method:Control.drawc#sig:3ef251233e68f847 15-15 "void drawc()" qualified "Control.drawc" in C++:w.h:class:Control
+CONTAINS C++:w.h:class:BaseWidget -> C++:w.h:method:BaseWidget.base#sig:714e83f327ec925a exact 1 file/symbol
+CONTAINS C++:w.h:class:Control -> C++:w.h:method:Control.drawc#sig:3ef251233e68f847 exact 1 file/symbol
+CONTAINS C++:w.h:function:BaseWidget#sig:5172556de4711a71 -> C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf#2 exact 1 file/symbol
+CONTAINS C++:w.h:function:BaseWidget#sig:eda118a7ada41518 -> C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:class:BaseWidget exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:class:Control exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf#2 exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:function:BaseWidget#sig:5172556de4711a71 exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:function:BaseWidget#sig:eda118a7ada41518 exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:function:S exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:macro:FINAL exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:macro:MODULE_API exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:method:BaseWidget.base#sig:714e83f327ec925a exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:method:Control.drawc#sig:3ef251233e68f847 exact 1 file/symbol
+EXTENDS C++:w.h:class:Control -> C++:w.h:class:BaseWidget exact 0.9 file/symbol
+INHERITS C++:w.h:class:Control -> C++:w.h:class:BaseWidget exact 0.9 file/symbol
+USES_TYPE C++:w.h:function:BaseWidget#sig:5172556de4711a71 -> C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf exact 0.85 file/symbol
+USES_TYPE C++:w.h:function:BaseWidget#sig:eda118a7ada41518 -> C++:w.h:class:MODULE_API#sig:01d2b80d6fb47ecf exact 0.85 file/symbol
+records sha256 d1784dd4573ef8b1e915e4c5571c11db037352876d7b0ab4c04d195c0764fac9

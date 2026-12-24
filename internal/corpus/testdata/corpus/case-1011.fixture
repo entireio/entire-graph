@@ -1,0 +1,50 @@
+fixture-archive v1
+file "CBase.cs" 71
+namespace N { public class CBase<T> { public int M() { return 1; } } }
+
+file "CRepo.cs" 84
+namespace N { public class CRepo : CBase<int> { public int Go() { return M(); } } }
+
+file "JBase.java" 66
+package p;
+public class JBase<T> { public int m() { return 1; } }
+
+file "JRepo.java" 94
+package p;
+public class JRepo extends JBase<Integer> { public int go() { return this.m(); } }
+
+file "base.ts" 51
+export class Base<T> { m(): number { return 1; } }
+
+file "base2.py" 133
+from typing import Generic, TypeVar
+T = TypeVar("T")
+
+class PB(Generic[T]):
+    def m(self):
+        return 1
+
+class Mixin:
+    pass
+
+file "r.py" 199
+import base2
+from base2 import PB, Mixin
+
+class R1(PB[int]):
+    def go(self):
+        return self.m()
+
+class R2(Mixin, PB[list[str]]):
+    pass
+
+class R3(base2.PB):
+    pass
+
+class R4(PB):
+    pass
+
+file "repo.ts" 100
+import { Base } from "./base";
+export class Repo extends Base<number> { go() { return this.m(); } }
+

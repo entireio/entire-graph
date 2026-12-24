@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.m.matlab/foo.m" 75
+function y = foo(x)
+  y = bar(x);
+end
+function y = bar(x)
+  y = x + 1;
+end
+

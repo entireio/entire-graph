@@ -1,0 +1,17 @@
+fixture-archive v1
+file "index.php" 164
+<?php
+require_once __DIR__ . '/lib/db.php';
+include 'lib/helpers.php';
+$db = db_connect();
+echo render_title('Site');
+function page() { return render_title('x'); }
+
+file "lib/db.php" 55
+<?php
+function db_connect() { return ['dsn' => 'x']; }
+
+file "lib/helpers.php" 84
+<?php
+function render_title($t) { return '<h1>' . htmlspecialchars($t) . '</h1>'; }
+

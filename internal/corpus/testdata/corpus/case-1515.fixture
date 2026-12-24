@@ -1,0 +1,53 @@
+fixture-archive v1
+file "Cargo.toml" 59
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+file "src/lib.rs" 806
+pub mod worker;
+pub mod parser;
+mod imp { pub fn open() {} }
+#[macro_export]
+macro_rules! log_it { ($e:expr) => { println!("{}", $e) }; }
+pub fn log_it() {}
+pub struct Cache<T> { v: Vec<T> }
+impl<T> Cache<T> { pub fn get(&self) -> usize { self.v.len() } pub fn new() -> Self { Cache { v: Vec::new() } } }
+pub struct Frame;
+impl From<u8> for Frame { fn from(_: u8) -> Self { Frame } }
+impl From<u16> for Frame { fn from(_: u16) -> Self { Frame } }
+pub fn top() {
+    crate::worker::run();
+    log_it!("x");
+    let c: Cache<u8> = Cache::new();
+    c.get();
+    let f = Frame::from(1u8);
+    imp::open();
+    parser::lex::scan();
+    let n = compute::<u8>();
+    assert_eq!(compute::<u8>(), 3);
+}
+pub fn compute<T>() -> u8 { 3 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn t() { top(); }
+}
+
+file "src/parser.rs" 13
+pub mod lex;
+
+file "src/parser/lex.rs" 17
+pub fn scan() {}
+
+file "src/worker.rs" 42
+pub fn run() { helper(); }
+fn helper() {}
+
+file "tests/it.rs" 63
+use demo::worker::run;
+#[test]
+fn it() { run(); demo::top(); }
+

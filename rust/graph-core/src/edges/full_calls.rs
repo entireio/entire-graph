@@ -1088,6 +1088,8 @@ async function shadow(work){ work() }"#,
             ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
             ("spec/named.spec.ts", "export function it() {}"),
             ("spec/a.spec.ts", "import { describe } from \"vitest\";\nit(\"x\", () => {});\nexport function local() { it(\"y\"); }"),
+            ("pyt/base.py", "def condTarget(n):\n    return n"),
+            ("pyt/cond.py", "try:\n    from base import condTarget\nexcept ImportError:\n    condTarget = None\n\ndef condCaller(n):\n    return condTarget(n)"),
         ];
         for full in [false, true] {
             let rows = snapshot(&files, full);
@@ -1096,6 +1098,16 @@ async function shadow(work){ work() }"#,
             for to in ["shadow.py:function:open", "shadow.py:function:len"] {
                 assert!(!calls("builtins.py:function:run", to), "{full} {rows:?}");
             }
+            // The caller's own named import, here inside try and rebound
+            // in except, still makes the imported function visible.
+            assert_eq!(
+                calls(
+                    "cond.py:function:condCaller",
+                    "pyt/base.py:function:condTarget"
+                ),
+                full,
+                "{rows:?}"
+            );
             assert!(
                 !calls("main.ts:function:main", "arr.ts:function:validate"),
                 "{full} {rows:?}"

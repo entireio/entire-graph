@@ -1,0 +1,22 @@
+stats files=5 parsed=5 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "config/keymaps.lua" Lua
+file "config/lazy.lua" Lua
+file "config/options.lua" Lua
+file "lazy.lua" Lua
+file "main.lua" Lua
+symbol Lua:config/keymaps.lua:function:M.setup 1-2 "function M.setup()" qualified "M.setup"
+symbol Lua:config/lazy.lua:function:M.boot 1-2 "function M.boot()" qualified "M.boot"
+symbol Lua:config/options.lua:function:M.apply 1-2 "function M.apply()" qualified "M.apply"
+symbol Lua:lazy.lua:function:M.boot 1-2 "function M.boot()" qualified "M.boot"
+CALLS file:main.lua -> Lua:config/keymaps.lua:function:M.setup import_resolved 0.9 module/symbol
+CALLS file:main.lua -> Lua:config/options.lua:function:M.apply import_resolved 0.9 module/symbol
+CALLS file:main.lua -> Lua:lazy.lua:function:M.boot import_resolved 0.9 module/symbol
+DEFINES file:config/keymaps.lua -> Lua:config/keymaps.lua:function:M.setup exact 1 file/symbol
+DEFINES file:config/lazy.lua -> Lua:config/lazy.lua:function:M.boot exact 1 file/symbol
+DEFINES file:config/options.lua -> Lua:config/options.lua:function:M.apply exact 1 file/symbol
+DEFINES file:lazy.lua -> Lua:lazy.lua:function:M.boot exact 1 file/symbol
+IMPORTS file:main.lua -> file:config/keymaps.lua import_resolved 0.9 module/file
+IMPORTS file:main.lua -> file:config/options.lua import_resolved 0.9 module/file
+IMPORTS file:main.lua -> file:lazy.lua import_resolved 0.9 module/file
+records sha256 a5b3f971f52ce1dfcad6277f5abd19b23dc77c00f30c17e3c0de4e96926a0b2b

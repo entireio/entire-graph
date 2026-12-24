@@ -1,0 +1,19 @@
+stats files=3 parsed=3 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages JSON=inventory-only PHP=semantic
+file "composer.json" JSON
+file "src/Http/Ctl.php" PHP
+file "src/Models/User.php" PHP
+symbol PHP:src/Http/Ctl.php:class:Ctl 4-4 "class Ctl"
+symbol PHP:src/Http/Ctl.php:method:Ctl.show 4-4 "public function show()" qualified "Ctl.show" in PHP:src/Http/Ctl.php:class:Ctl
+symbol PHP:src/Models/User.php:class:User 3-3 "class User"
+symbol PHP:src/Models/User.php:method:User.name 3-3 "public function name()" qualified "User.name" in PHP:src/Models/User.php:class:User
+CALLS PHP:src/Http/Ctl.php:method:Ctl.show -> PHP:src/Models/User.php:method:User.name type_inferred 0.85 module/symbol
+CONSTRUCTS PHP:src/Http/Ctl.php:method:Ctl.show -> PHP:src/Models/User.php:class:User import_resolved 0.86 module/symbol
+CONTAINS PHP:src/Http/Ctl.php:class:Ctl -> PHP:src/Http/Ctl.php:method:Ctl.show exact 1 file/symbol
+CONTAINS PHP:src/Models/User.php:class:User -> PHP:src/Models/User.php:method:User.name exact 1 file/symbol
+DEFINES file:src/Http/Ctl.php -> PHP:src/Http/Ctl.php:class:Ctl exact 1 file/symbol
+DEFINES file:src/Http/Ctl.php -> PHP:src/Http/Ctl.php:method:Ctl.show exact 1 file/symbol
+DEFINES file:src/Models/User.php -> PHP:src/Models/User.php:class:User exact 1 file/symbol
+DEFINES file:src/Models/User.php -> PHP:src/Models/User.php:method:User.name exact 1 file/symbol
+IMPORTS file:src/Http/Ctl.php -> file:src/Models/User.php import_resolved 0.87 module/file
+records sha256 a9bc0bf1663c5c09143e56cac56c3b934e3343daea08fc42681e18f5fdafb7bf

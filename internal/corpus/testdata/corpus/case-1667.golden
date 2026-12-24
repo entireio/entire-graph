@@ -1,0 +1,33 @@
+stats files=7 parsed=7 symbols=9 relations=14 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "mathx/mathx.go" Go
+file "server/client.go" Go
+file "server/server.go" Go
+file "server/x_test.go" Go
+file "worker/u.go" Go
+file "worker/worker.go" Go
+symbol Go Module:go.mod:module:example.com/b 1-1 "module example.com/b"
+symbol Go:mathx/mathx.go:function:max 3-8 "func max(a, b int) int"
+symbol Go:mathx/mathx.go:function:Clamp 10-10 "func Clamp(a int) int"
+symbol Go:server/client.go:function:newClient 3-3 "func newClient()"
+symbol Go:server/server.go:function:Start 3-3 "func Start()"
+symbol Go:server/x_test.go:function:helperOnlyInTest 3-3 "func helperOnlyInTest()"
+symbol Go:worker/u.go:function:UseTest 3-3 "func UseTest()"
+symbol Go:worker/worker.go:function:newClient 3-3 "func newClient()"
+symbol Go:worker/worker.go:function:Run 5-8 "func Run() int"
+CALLS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.92 file/symbol
+CALLS Go:server/server.go:function:Start -> Go:server/client.go:function:newClient package 0.8 module/symbol
+CALLS Go:worker/worker.go:function:Run -> Go:worker/worker.go:function:newClient exact 0.92 file/symbol
+DATA_FLOWS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.7 file/symbol
+DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:mathx/mathx.go:function:Clamp exact 0.75 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/b exact 1 file/symbol
+DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:Clamp exact 1 file/symbol
+DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:max exact 1 file/symbol
+DEFINES file:server/client.go -> Go:server/client.go:function:newClient exact 1 file/symbol
+DEFINES file:server/server.go -> Go:server/server.go:function:Start exact 1 file/symbol
+DEFINES file:server/x_test.go -> Go:server/x_test.go:function:helperOnlyInTest exact 1 file/symbol
+DEFINES file:worker/u.go -> Go:worker/u.go:function:UseTest exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:function:Run exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:function:newClient exact 1 file/symbol
+records sha256 291142b724e99584631e88b7ad7071502f6147c7bc239e8e1fecff6e81008f50

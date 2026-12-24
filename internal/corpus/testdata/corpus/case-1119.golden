@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:function:helper 3-3 "func helper() -> Int"
+symbol Swift:a.swift:function:user 4-7 "func user()"
+CALLS Swift:a.swift:function:user -> Swift:a.swift:function:helper exact 0.92 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:helper exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:user exact 1 file/symbol
+records sha256 2cd954996eafb617162f5bf7c4db8fb2ae893e28356b8e4ce485dc0f425c3a24

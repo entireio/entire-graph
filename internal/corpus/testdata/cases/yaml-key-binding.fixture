@@ -1,0 +1,15 @@
+fixture-archive v1
+file "cli/app.py" 93
+import typer
+app = typer.Typer()
+
+@app.command()
+def add(text: str) -> None:
+    print(text)
+
+file "server/docker-compose.yaml" 70
+services:
+  api:
+    image: example/api
+    command: uvicorn main:app
+

@@ -1,0 +1,22 @@
+fixture-archive v1
+file "d.go" 231
+package d
+
+type ReadCloser interface {
+	Read() int
+	Close() int
+}
+
+type Full struct{}
+
+func (f *Full) Read() int  { return 1 }
+func (f *Full) Close() int { return 2 }
+
+func Use(rc ReadCloser) int {
+	return rc.Read() + rc.Close()
+}
+
+file "go.mod" 24
+module ex.com/d
+go 1.22
+

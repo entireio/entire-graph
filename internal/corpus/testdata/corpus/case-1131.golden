@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 14 near \"заказы\"; error ERROR at line 1 column 14 near \"заказы\"; error ERROR at line 1 column 27 near \"клиентов\"; error ERROR at line 1 column 27 near \"клиентов\"; error ERROR at line 3 column 13 near \"в\""
+file "s.sql" SQL
+symbol SQL:s.sql:table:_ 1-1 "CREATE TABLE заказы_клиентов (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:plain_orders 2-2 "CREATE TABLE plain_orders (id INT PRIMARY KEY)"
+symbol SQL:s.sql:view:_ 3-3 "CREATE VIEW в_заказы AS SELECT id FROM заказы_"
+DEFINES file:s.sql -> SQL:s.sql:table:_ exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:plain_orders exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:view:_ exact 1 file/symbol
+records sha256 26350fa640b60861fd1295de2cc1d29a99f0aa7602e728491640bcbfb85bcf14

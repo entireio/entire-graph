@@ -1,0 +1,29 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/cb.py" 98
+from pkg.cli import source
+
+def register(f):
+    return f
+
+def ctl():
+    return register(source)
+
+file "pkg/cli.py" 88
+def source(record):
+    return record
+
+def placeholder(graph):
+    return source(graph)
+
+file "pkg/walker.py" 176
+def read_text(node, source):
+    return node
+
+def extract_file(path):
+    source = path.read_bytes()
+    def walk(node):
+        return read_text(node, source)
+    return walk
+

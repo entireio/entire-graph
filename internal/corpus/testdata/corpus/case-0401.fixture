@@ -1,0 +1,31 @@
+fixture-archive v1
+file "app.py" 211
+import config
+from models import User
+
+
+def load(config: dict):
+    return config.get("x")
+
+
+def f(User):
+    return User.save()
+
+
+def real():
+    return config.get("y")
+
+
+def real_cls():
+    return User.save()
+
+file "config.py" 29
+def get(key):
+    return key
+
+file "models.py" 63
+class User:
+    @staticmethod
+    def save():
+        return 1
+

@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "addon.lua" Lua
+file "util.lua" Lua
+symbol Lua:addon.lua:function:helper 2-3 "local function helper()"
+symbol Lua:addon.lua:function:Addon.Method 3-4 "function Addon:Method()" qualified "Addon.Method"
+symbol Lua:addon.lua:function:Addon.Static 4-5 "function Addon.Static()" qualified "Addon.Static"
+symbol Lua:util.lua:function:M.go 1-2 "function M.go()" qualified "M.go"
+CALLS Lua:addon.lua:function:Addon.Method -> Lua:addon.lua:function:helper exact 0.92 file/symbol
+CALLS Lua:addon.lua:function:Addon.Static -> Lua:addon.lua:function:Addon.Method exact 0.92 file/symbol
+DATA_FLOWS Lua:addon.lua:function:helper -> Lua:addon.lua:function:Addon.Method exact 0.75 file/symbol
+DEFINES file:addon.lua -> Lua:addon.lua:function:Addon.Method exact 1 file/symbol
+DEFINES file:addon.lua -> Lua:addon.lua:function:Addon.Static exact 1 file/symbol
+DEFINES file:addon.lua -> Lua:addon.lua:function:helper exact 1 file/symbol
+DEFINES file:util.lua -> Lua:util.lua:function:M.go exact 1 file/symbol
+IMPORTS file:addon.lua -> file:util.lua import_resolved 0.9 module/file
+records sha256 4394b001f020b50fef50f332542614685fdd68f5080d225bcfe73b52d43ad985

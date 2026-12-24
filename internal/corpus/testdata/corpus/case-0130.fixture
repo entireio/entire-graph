@@ -1,0 +1,34 @@
+fixture-archive v1
+file "htmlcov/coverage_html_cb.js" 43
+function coverageHtmlToggle(){ return 1; }
+
+file "lcov-report/prettify.js" 39
+function prettifyReport(){ return 1; }
+
+file "newcov/htmlcov/x.js" 37
+function untrackedCov(){ return 1; }
+
+file "pkg/build/plan.py" 40
+def untracked_build_planner(): return 1
+
+file "pkg/plain.py" 32
+def untracked_plain(): return 1
+
+file "src/adapter/in/Ctl.java" 65
+package adapter.in; public class Ctl { public void handle() {} }
+
+file "src/adapter/out/Repo.java" 65
+package adapter.out; public class Repo { public void save() {} }
+
+file "src/build/planner.py" 30
+def tracked_build(): return 1
+
+file "src/dist/sched.py" 39
+def untracked_dist_planner(): return 1
+
+file "templates/module.py.j2" 72
+class {{ name }}:
+{% for f in fields %}
+    {{ f }} = None
+{% endfor %}
+

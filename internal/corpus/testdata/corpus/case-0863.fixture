@@ -1,0 +1,15 @@
+fixture-archive v1
+file "A.java" 75
+package p;
+public class A {
+    static class Adapter { void fromA() {} }
+}
+
+file "Z.java" 165
+package p;
+public class Z {
+    static class Adapter { void fromZ() {} }
+    static class RecordAdapter extends Adapter { }
+    void use(Adapter a) { a.fromZ(); }
+}
+

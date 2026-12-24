@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=6 relations=8 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "A.scala" Scala
+symbol Scala:A.scala:trait:Logging 2-2 "trait Logging"
+symbol Scala:A.scala:trait:Database 3-3 "trait Database"
+symbol Scala:A.scala:class:Service 4-6 "class Service"
+symbol Scala:A.scala:method:Service.run 5-5 "def run(): Unit =" qualified "Service.run" in Scala:A.scala:class:Service
+symbol Scala:A.scala:trait:Cake 7-9 "trait Cake"
+symbol Scala:A.scala:method:Cake.bake 8-8 "def bake(): Unit =" qualified "Cake.bake" in Scala:A.scala:trait:Cake
+CONTAINS Scala:A.scala:class:Service -> Scala:A.scala:method:Service.run exact 1 file/symbol
+CONTAINS Scala:A.scala:trait:Cake -> Scala:A.scala:method:Cake.bake exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:Service exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Cake.bake exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Service.run exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Cake exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Database exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Logging exact 1 file/symbol
+records sha256 fbe34e656995e7e76da4fd2418d2efc9c8fcf52b49eee19f2a7812020d7329cf

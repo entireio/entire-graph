@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "factory.js" JavaScript
+symbol JavaScript:factory.js:function:one 1-1 "function one()"
+symbol JavaScript:factory.js:function:two 2-2 "function two()"
+symbol JavaScript:factory.js:class:Registry 3-14 "class Registry"
+symbol JavaScript:factory.js:method:Registry.buildRead 4-8 "buildRead()" qualified "Registry.buildRead" in JavaScript:factory.js:class:Registry
+symbol JavaScript:factory.js:method:api.get 6-6 "api.get = function () { return one(); };" qualified "api.get"
+symbol JavaScript:factory.js:method:Registry.buildWrite 9-13 "buildWrite()" qualified "Registry.buildWrite" in JavaScript:factory.js:class:Registry
+symbol JavaScript:factory.js:method:api.put 11-11 "api.put = function () { return two(); };" qualified "api.put"
+CALLS JavaScript:factory.js:method:Registry.buildRead -> JavaScript:factory.js:function:one exact 0.92 file/symbol
+CALLS JavaScript:factory.js:method:Registry.buildWrite -> JavaScript:factory.js:function:two exact 0.92 file/symbol
+CALLS JavaScript:factory.js:method:api.get -> JavaScript:factory.js:function:one exact 0.92 file/symbol
+CALLS JavaScript:factory.js:method:api.put -> JavaScript:factory.js:function:two exact 0.92 file/symbol
+CONTAINS JavaScript:factory.js:class:Registry -> JavaScript:factory.js:method:Registry.buildRead exact 1 file/symbol
+CONTAINS JavaScript:factory.js:class:Registry -> JavaScript:factory.js:method:Registry.buildWrite exact 1 file/symbol
+DATA_FLOWS JavaScript:factory.js:function:one -> JavaScript:factory.js:method:Registry.buildRead exact 0.75 file/symbol
+DATA_FLOWS JavaScript:factory.js:function:one -> JavaScript:factory.js:method:api.get exact 0.75 file/symbol
+DATA_FLOWS JavaScript:factory.js:function:two -> JavaScript:factory.js:method:Registry.buildWrite exact 0.75 file/symbol
+DATA_FLOWS JavaScript:factory.js:function:two -> JavaScript:factory.js:method:api.put exact 0.75 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:class:Registry exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:function:one exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:function:two exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:method:Registry.buildRead exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:method:Registry.buildWrite exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:method:api.get exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:method:api.put exact 1 file/symbol
+records sha256 cfe51c1a765e42f425b7e75f576088b8bb894ed02ebf5c2b1e888ffed46f6946

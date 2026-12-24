@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=10 relations=12 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "src/app/core.clj" Clojure
+file "src/app/other.clj" Clojure
+file "src/app/util.clj" Clojure
+symbol Clojure:src/app/core.clj:function:local 6-6 "(defn local [x]"
+symbol Clojure:src/app/core.clj:function:run 7-8 "(defn run [x]"
+symbol Clojure:src/app/core.clj:variable:quoted 9-9 "(def quoted"
+symbol Clojure:src/app/core.clj:class:Sq 12-12 "(defrecord Sq [s]"
+symbol Clojure:src/app/core.clj:function:speak#sig:abe775b5274061dc 13-13 "(defmulti speak"
+symbol Clojure:src/app/core.clj:function:speak#sig:56df52c57b23ac16 14-14 "(defmethod speak"
+symbol Clojure:src/app/core.clj:function:twice 15-15 "(defmacro twice [x]"
+symbol Clojure:src/app/other.clj:function:o 2-2 "(defn o []"
+symbol Clojure:src/app/util.clj:function:helper 2-2 "(defn helper [x]"
+symbol Clojure:src/app/util.clj:interface:Shape 3-5 "(defprotocol Shape"
+CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/core.clj:function:local exact 0.92 file/symbol
+CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:class:Sq exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:local exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:run exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:speak#sig:56df52c57b23ac16 exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:speak#sig:abe775b5274061dc exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:twice exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:variable:quoted exact 1 file/symbol
+DEFINES file:src/app/other.clj -> Clojure:src/app/other.clj:function:o exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:helper exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:interface:Shape exact 1 file/symbol
+records sha256 4fea6c259389c6cf3d6dbfd49db34d48995ad6203b6d2c778cd22aa1b2ed829a

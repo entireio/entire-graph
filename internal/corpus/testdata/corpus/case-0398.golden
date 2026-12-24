@@ -1,0 +1,33 @@
+stats files=5 parsed=5 symbols=9 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "caller.py" Python
+file "other/__init__.py" Python
+file "other/mod.py" Python
+file "pkg/__init__.py" Python
+file "pkg/mod.py" Python
+symbol Python:caller.py:function:a 5-6 "def a()"
+symbol Python:caller.py:function:b 9-10 "def b()"
+symbol Python:caller.py:function:c 13-14 "def c()"
+symbol Python:other/mod.py:class:Cls 1-8 "class Cls"
+symbol Python:other/mod.py:method:Cls.static 2-4 "def static()" qualified "Cls.static" in Python:other/mod.py:class:Cls
+symbol Python:other/mod.py:method:Cls.build 6-8 "def build(cls)" qualified "Cls.build" in Python:other/mod.py:class:Cls
+symbol Python:pkg/mod.py:class:Cls 1-8 "class Cls"
+symbol Python:pkg/mod.py:method:Cls.static 2-4 "def static()" qualified "Cls.static" in Python:pkg/mod.py:class:Cls
+symbol Python:pkg/mod.py:method:Cls.build 6-8 "def build(cls)" qualified "Cls.build" in Python:pkg/mod.py:class:Cls
+CALLS Python:caller.py:function:a -> Python:pkg/mod.py:method:Cls.static type_inferred 0.82 module/symbol
+CONTAINS Python:other/mod.py:class:Cls -> Python:other/mod.py:method:Cls.build exact 1 file/symbol
+CONTAINS Python:other/mod.py:class:Cls -> Python:other/mod.py:method:Cls.static exact 1 file/symbol
+CONTAINS Python:pkg/mod.py:class:Cls -> Python:pkg/mod.py:method:Cls.build exact 1 file/symbol
+CONTAINS Python:pkg/mod.py:class:Cls -> Python:pkg/mod.py:method:Cls.static exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:a exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:b exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:c exact 1 file/symbol
+DEFINES file:other/mod.py -> Python:other/mod.py:class:Cls exact 1 file/symbol
+DEFINES file:other/mod.py -> Python:other/mod.py:method:Cls.build exact 1 file/symbol
+DEFINES file:other/mod.py -> Python:other/mod.py:method:Cls.static exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:class:Cls exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:method:Cls.build exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:method:Cls.static exact 1 file/symbol
+IMPORTS file:caller.py -> file:pkg/mod.py import_resolved 0.88 module/file
+SIMILAR_TO Python:other/mod.py:method:Cls.build -> Python:pkg/mod.py:method:Cls.build pattern 1 workspace/symbol
+records sha256 40905c0680fdabae04f86756c6fa787f3d66e57c0cebfbcf6173df365e478143

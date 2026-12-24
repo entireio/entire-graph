@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "A.scala" Scala
+symbol Scala:A.scala:trait:Show 2-4 "trait Show[A]"
+symbol Scala:A.scala:method:Show.show 3-3 "def show(a: A): String" qualified "Show.show" in Scala:A.scala:trait:Show
+symbol Scala:A.scala:function:show 6-6 "def show(a: Int): String ="
+symbol Scala:A.scala:function:helper 7-7 "def helper(a: Int): String ="
+symbol Scala:A.scala:class:Ctl 8-11 "object Ctl extends Show[Int]"
+symbol Scala:A.scala:method:Ctl.show 9-9 "def show(a: Int): String =" qualified "Ctl.show" in Scala:A.scala:class:Ctl
+symbol Scala:A.scala:method:Ctl.helper2 10-10 "def helper2(a: Int): String =" qualified "Ctl.helper2" in Scala:A.scala:class:Ctl
+CALLS Scala:A.scala:function:show -> Scala:A.scala:function:helper exact 0.92 file/symbol
+CALLS Scala:A.scala:method:Ctl.show -> Scala:A.scala:method:Ctl.helper2 exact 0.92 file/symbol
+CONTAINS Scala:A.scala:class:Ctl -> Scala:A.scala:method:Ctl.helper2 exact 1 file/symbol
+CONTAINS Scala:A.scala:class:Ctl -> Scala:A.scala:method:Ctl.show exact 1 file/symbol
+CONTAINS Scala:A.scala:trait:Show -> Scala:A.scala:method:Show.show exact 1 file/symbol
+DATA_FLOWS Scala:A.scala:function:show -> Scala:A.scala:function:helper exact 0.7 file/symbol
+DATA_FLOWS Scala:A.scala:method:Ctl.show -> Scala:A.scala:method:Ctl.helper2 exact 0.7 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:Ctl exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:function:helper exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:function:show exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Ctl.helper2 exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Ctl.show exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Show.show exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Show exact 1 file/symbol
+IMPLEMENTS Scala:A.scala:class:Ctl -> Scala:A.scala:trait:Show exact 0.9 file/symbol
+OVERRIDES Scala:A.scala:method:Ctl.show -> Scala:A.scala:method:Show.show exact 0.85 module/symbol
+records sha256 cdc7f856596d5ac29cd8f15a34eaab04263bb36a2c402fc9a6ffa3f6234c6b8d

@@ -1,0 +1,20 @@
+stats files=2 parsed=2 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "scripts/caller.py" Python
+file "scripts/mod_a.py" Python
+external external:import:mod_a.target import "mod_a.target"
+symbol Python:scripts/caller.py:function:go_alias 6-7 "def go_alias()"
+symbol Python:scripts/caller.py:function:go_plain 10-11 "def go_plain()"
+symbol Python:scripts/caller.py:function:go_from 14-15 "def go_from()"
+symbol Python:scripts/mod_a.py:function:target 1-2 "def target()"
+CALLS Python:scripts/caller.py:function:go_alias -> Python:scripts/mod_a.py:function:target import_resolved 0.86 module/symbol
+CALLS Python:scripts/caller.py:function:go_from -> Python:scripts/mod_a.py:function:target import_resolved 0.86 module/symbol
+CALLS Python:scripts/caller.py:function:go_plain -> Python:scripts/mod_a.py:function:target import_resolved 0.84 module/symbol
+DATA_FLOWS Python:scripts/mod_a.py:function:target -> Python:scripts/caller.py:function:go_from import_resolved 0.75 module/symbol
+DEFINES file:scripts/caller.py -> Python:scripts/caller.py:function:go_alias exact 1 file/symbol
+DEFINES file:scripts/caller.py -> Python:scripts/caller.py:function:go_from exact 1 file/symbol
+DEFINES file:scripts/caller.py -> Python:scripts/caller.py:function:go_plain exact 1 file/symbol
+DEFINES file:scripts/mod_a.py -> Python:scripts/mod_a.py:function:target exact 1 file/symbol
+IMPORTS file:scripts/caller.py -> external:import:mod_a.target name_only 0.8 external/external
+IMPORTS file:scripts/caller.py -> file:scripts/mod_a.py import_resolved 0.88 module/file
+records sha256 afebff385cbac6a644b72b84f787c3c60cf6c132dc2d7a226cb30707267c55a6

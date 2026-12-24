@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "plain.go" Go
+symbol Go Module:go.mod:module:example.com/app 1-1 "module example.com/app"
+symbol Go:plain.go:type:Stack 3-3 "Stack struct{ items []int }"
+symbol Go:plain.go:field:Stack.items 3-3 "items []int" qualified "Stack.items" in Go:plain.go:type:Stack
+symbol Go:plain.go:method:Stack.Push 5-5 "func (s *Stack) Push(x int)" qualified "Stack.Push" in Go:plain.go:type:Stack
+symbol Go:plain.go:method:Stack.grow 6-6 "func (s *Stack) grow()" qualified "Stack.grow" in Go:plain.go:type:Stack
+symbol Go:plain.go:function:use 8-13 "func use()"
+CALLS Go:plain.go:function:use -> Go:plain.go:method:Stack.Push type_inferred 0.85 file/symbol
+CALLS Go:plain.go:method:Stack.Push -> Go:plain.go:method:Stack.grow type_inferred 0.85 file/symbol
+CONTAINS Go:plain.go:type:Stack -> Go:plain.go:field:Stack.items exact 1 file/symbol
+CONTAINS Go:plain.go:type:Stack -> Go:plain.go:method:Stack.Push exact 1 file/symbol
+CONTAINS Go:plain.go:type:Stack -> Go:plain.go:method:Stack.grow exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
+DEFINES file:plain.go -> Go:plain.go:field:Stack.items exact 1 file/symbol
+DEFINES file:plain.go -> Go:plain.go:function:use exact 1 file/symbol
+DEFINES file:plain.go -> Go:plain.go:method:Stack.Push exact 1 file/symbol
+DEFINES file:plain.go -> Go:plain.go:method:Stack.grow exact 1 file/symbol
+DEFINES file:plain.go -> Go:plain.go:type:Stack exact 1 file/symbol
+USES_TYPE Go:plain.go:method:Stack.Push -> Go:plain.go:type:Stack exact 0.85 file/symbol
+USES_TYPE Go:plain.go:method:Stack.grow -> Go:plain.go:type:Stack exact 0.85 file/symbol
+records sha256 8d674216142bcc33f9b2660012e3ff53dee3db2b7a7c8602ef2f612501697b5a

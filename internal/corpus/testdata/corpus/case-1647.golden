@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=5 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "retry.ts" TypeScript
+file "util.ts" TypeScript
+symbol TypeScript:retry.ts:variable:defaultRetryMax 3-3 "defaultRetryMax = 3"
+symbol TypeScript:retry.ts:function:readPackageName 5-7 "function readPackageName(p: string): string"
+symbol TypeScript:retry.ts:function:other 9-11 "function other(): number"
+symbol TypeScript:util.ts:function:sleep 1-1 "function sleep(ms: number)"
+symbol TypeScript:util.ts:function:nap 2-2 "function nap(ms: number)"
+DEFINES file:retry.ts -> TypeScript:retry.ts:function:other exact 1 file/symbol
+DEFINES file:retry.ts -> TypeScript:retry.ts:function:readPackageName exact 1 file/symbol
+DEFINES file:retry.ts -> TypeScript:retry.ts:variable:defaultRetryMax exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:nap exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:sleep exact 1 file/symbol
+IMPORTS file:retry.ts -> file:util.ts import_resolved 0.95 module/file
+records sha256 c64cc710c1a80e2a83512f0dcb2b150ac669fba7c873285019e92fadd3d63996

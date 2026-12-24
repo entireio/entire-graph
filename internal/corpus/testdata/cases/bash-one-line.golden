@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "sh.sh" Bash
+symbol Bash:sh.sh:function:helper_sh 1-1 "helper_sh()"
+symbol Bash:sh.sh:function:main_sh 2-2 "main_sh()"
+CALLS Bash:sh.sh:function:main_sh -> Bash:sh.sh:function:helper_sh exact 0.92 file/symbol
+DEFINES file:sh.sh -> Bash:sh.sh:function:helper_sh exact 1 file/symbol
+DEFINES file:sh.sh -> Bash:sh.sh:function:main_sh exact 1 file/symbol
+records sha256 378bc942a32c42ffe8b298b753603a7622a157b1f0a1ca4584ec1aca8458824d

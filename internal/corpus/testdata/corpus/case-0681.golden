@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "app/Ctl.php" PHP
+file "routes/api.php" PHP
+external external:import:Illuminate\Support\Facades\Route import "Illuminate\\Support\\Facades\\Route"
+external external:route:/api/ctl route "/api/ctl"
+symbol PHP:app/Ctl.php:class:Ctl 3-3 "class Ctl"
+symbol PHP:app/Ctl.php:method:Ctl.run 3-3 "public function run()" qualified "Ctl.run" in PHP:app/Ctl.php:class:Ctl
+symbol PHP:routes/api.php:function:helper 9-9 "function helper()"
+CALLS file:routes/api.php -> PHP:routes/api.php:function:helper exact 0.8 file/symbol
+CONTAINS PHP:app/Ctl.php:class:Ctl -> PHP:app/Ctl.php:method:Ctl.run exact 1 file/symbol
+DEFINES file:app/Ctl.php -> PHP:app/Ctl.php:class:Ctl exact 1 file/symbol
+DEFINES file:app/Ctl.php -> PHP:app/Ctl.php:method:Ctl.run exact 1 file/symbol
+DEFINES file:routes/api.php -> PHP:routes/api.php:function:helper exact 1 file/symbol
+HANDLES_ROUTE PHP:app/Ctl.php:method:Ctl.run -> external:route:/api/ctl exact 0.82 external/route
+IMPORTS file:routes/api.php -> external:import:Illuminate\Support\Facades\Route name_only 0.8 external/external
+IMPORTS file:routes/api.php -> file:app/Ctl.php import_resolved 0.87 module/file
+records sha256 8e56bd795e5d4f31b31f7ed775fe7a7aabfa6af587f405f3873476a28a806575

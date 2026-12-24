@@ -1,0 +1,26 @@
+fixture-archive v1
+file "a.cpp" 257
+int build_it();
+void log_err();
+struct S {
+    S();
+    int v;
+};
+S::S() try
+    : v(build_it()) {
+} catch (...) {
+    log_err();
+}
+struct Ctl {
+    Ctl();
+    int v;
+};
+Ctl::Ctl()
+    : v(build_it()) {
+}
+int build_it() {
+    return 1;
+}
+void log_err() {
+}
+

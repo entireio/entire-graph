@@ -1,0 +1,16 @@
+stats files=4 parsed=4 symbols=2 relations=7 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "lib.sh" Bash
+file "lib2.sh" Bash
+file "main.sh" Bash
+file "tool.sh" Bash
+symbol Bash:lib.sh:function:greet 2-2 "greet()"
+symbol Bash:lib2.sh:function:bye 2-2 "bye()"
+CALLS file:main.sh -> Bash:lib.sh:function:greet import_resolved 0.9 module/symbol
+CALLS file:main.sh -> Bash:lib2.sh:function:bye import_resolved 0.9 module/symbol
+CALLS file:main.sh -> file:tool.sh import_resolved 0.9 module/file
+DEFINES file:lib.sh -> Bash:lib.sh:function:greet exact 1 file/symbol
+DEFINES file:lib2.sh -> Bash:lib2.sh:function:bye exact 1 file/symbol
+IMPORTS file:main.sh -> file:lib.sh import_resolved 0.9 module/file
+IMPORTS file:main.sh -> file:lib2.sh import_resolved 0.9 module/file
+records sha256 289fac34bd0fca13f30eab8fd71cb87c9e9627a62794104b30fb8426b56d56f9

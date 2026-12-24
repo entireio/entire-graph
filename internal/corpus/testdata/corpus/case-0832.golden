@@ -1,0 +1,56 @@
+stats files=4 parsed=4 symbols=13 relations=36 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Base.java" Java
+file "Child.java" Java
+file "Child2.java" Java
+file "User.java" Java
+symbol Java:Base.java:class:Base 2-5 "public class Base"
+symbol Java:Base.java:method:Base.start 3-3 "public void start()" qualified "Base.start" in Java:Base.java:class:Base
+symbol Java:Base.java:method:Base.close 4-4 "public void close()" qualified "Base.close" in Java:Base.java:class:Base
+symbol Java:Child.java:class:Child 2-7 "public class Child extends Base"
+symbol Java:Child.java:method:Child.go 3-3 "public void go()" qualified "Child.go" in Java:Child.java:class:Child
+symbol Java:Child.java:method:Child.bare 4-4 "public void bare()" qualified "Child.bare" in Java:Child.java:class:Child
+symbol Java:Child.java:method:Child.close 5-5 "@Override public void close()" qualified "Child.close" in Java:Child.java:class:Child
+symbol Java:Child.java:method:Child.own 6-6 "public void own()" qualified "Child.own" in Java:Child.java:class:Child
+symbol Java:Child2.java:class:Child2 2-4 "public class Child2 extends Base"
+symbol Java:Child2.java:method:Child2.shutdown 3-3 "public void shutdown()" qualified "Child2.shutdown" in Java:Child2.java:class:Child2
+symbol Java:User.java:class:User 2-5 "public class User"
+symbol Java:User.java:method:User.use 3-3 "public void use(Child worker)" qualified "User.use" in Java:User.java:class:User
+symbol Java:User.java:method:User.ctl 4-4 "public void ctl(Base b)" qualified "User.ctl" in Java:User.java:class:User
+CALLS Java:Child.java:method:Child.bare -> Java:Base.java:method:Base.start name_only 0.68 workspace/symbol
+CALLS Java:Child.java:method:Child.go -> Java:Base.java:method:Base.start type_inferred 0.82 module/symbol
+CALLS Java:Child.java:method:Child.own -> Java:Child.java:method:Child.go type_inferred 0.9 file/symbol
+CALLS Java:User.java:method:User.ctl -> Java:Base.java:method:Base.start type_inferred 0.83 module/symbol
+CALLS Java:User.java:method:User.use -> Java:Base.java:method:Base.start type_inferred 0.82 module/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.close exact 1 file/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.start exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.bare exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.close exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.go exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.own exact 1 file/symbol
+CONTAINS Java:Child2.java:class:Child2 -> Java:Child2.java:method:Child2.shutdown exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.ctl exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.use exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.close exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.start exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:class:Child exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.bare exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.close exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.go exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.own exact 1 file/symbol
+DEFINES file:Child2.java -> Java:Child2.java:class:Child2 exact 1 file/symbol
+DEFINES file:Child2.java -> Java:Child2.java:method:Child2.shutdown exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:class:User exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.use exact 1 file/symbol
+EXTENDS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+EXTENDS Java:Child2.java:class:Child2 -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Java:Child2.java:class:Child2 -> Java:Base.java:class:Base name_only 0.85 module/symbol
+OVERRIDES Java:Child.java:method:Child.close -> Java:Base.java:method:Base.close exact 0.85 module/symbol
+PARAM_TYPE Java:User.java:method:User.ctl -> Java:Base.java:class:Base import_resolved 0.85 module/symbol
+PARAM_TYPE Java:User.java:method:User.use -> Java:Child.java:class:Child import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.ctl -> Java:Base.java:class:Base import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.use -> Java:Child.java:class:Child import_resolved 0.85 module/symbol
+records sha256 d5f735396dae847fe4e3fc897fe7b31723f564720a77544e0a231f2e85773ce3

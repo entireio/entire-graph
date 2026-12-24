@@ -1,0 +1,18 @@
+fixture-archive v1
+file ".claude/worktrees/wt/.gitignore" 19
+.claude/worktrees/
+
+file ".claude/worktrees/wt/server/keep.ts" 94
+export function keep(): number { return 2; }
+export function onlyInWt(): number { return 3; }
+
+file ".gitignore" 19
+.claude/worktrees/
+
+file "server/keep.ts" 45
+export function keep(): number { return 2; }
+
+file "server/plan.ts" 89
+export type PlanScene = { id: string };
+export function planOnly(): number { return 1; }
+

@@ -1,0 +1,32 @@
+fixture-archive v1
+file "a.php" 192
+<?php
+namespace App;
+class WithHeredoc {
+    public function sql(): string {
+        return <<<SQL
+            SELECT 1
+            SQL;
+    }
+    public function other(): int { return 2; }
+}
+
+file "b.php" 193
+<?php
+namespace App;
+class WithNowdoc {
+    public function txt(): string {
+        return <<<'TXT'
+            hello $x
+            TXT;
+    }
+    public function after(): int { return 3; }
+}
+
+file "c.php" 107
+<?php
+namespace App;
+class Plain {
+    public function p(): int { return (new WithHeredoc())->other(); }
+}
+

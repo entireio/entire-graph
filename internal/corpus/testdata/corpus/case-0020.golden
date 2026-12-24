@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic
+file "A.kt" Kotlin
+file "a.java" Java
+symbol Kotlin:A.kt:class:A 1-1 "open class A"
+symbol Kotlin:A.kt:method:A.m 1-1 "fun m()" qualified "A.m" in Kotlin:A.kt:class:A
+symbol Java:a.java:interface:P 1-1 "interface P"
+symbol Java:a.java:method:P.p 1-1 "void p()" qualified "P.p" in Java:a.java:interface:P
+symbol Java:a.java:class:A 2-2 "class A"
+symbol Java:a.java:method:A.m 2-2 "void m()" qualified "A.m" in Java:a.java:class:A
+symbol Java:a.java:class:B 3-3 "class B extends A implements P"
+symbol Java:a.java:method:B.n 3-3 "void n()" qualified "B.n" in Java:a.java:class:B
+symbol Java:a.java:method:B.p 3-3 "public void p()" qualified "B.p" in Java:a.java:class:B
+CALLS Java:a.java:method:B.n -> Java:a.java:method:A.m exact 0.92 file/symbol
+CONTAINS Java:a.java:class:A -> Java:a.java:method:A.m exact 1 file/symbol
+CONTAINS Java:a.java:class:B -> Java:a.java:method:B.n exact 1 file/symbol
+CONTAINS Java:a.java:class:B -> Java:a.java:method:B.p exact 1 file/symbol
+CONTAINS Java:a.java:interface:P -> Java:a.java:method:P.p exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:A -> Kotlin:A.kt:method:A.m exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:A exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:A.m exact 1 file/symbol
+DEFINES file:a.java -> Java:a.java:class:A exact 1 file/symbol
+DEFINES file:a.java -> Java:a.java:class:B exact 1 file/symbol
+DEFINES file:a.java -> Java:a.java:interface:P exact 1 file/symbol
+DEFINES file:a.java -> Java:a.java:method:A.m exact 1 file/symbol
+DEFINES file:a.java -> Java:a.java:method:B.n exact 1 file/symbol
+DEFINES file:a.java -> Java:a.java:method:B.p exact 1 file/symbol
+DEFINES file:a.java -> Java:a.java:method:P.p exact 1 file/symbol
+EXTENDS Java:a.java:class:B -> Java:a.java:class:A exact 0.9 file/symbol
+IMPLEMENTS Java:a.java:class:B -> Java:a.java:interface:P exact 0.9 file/symbol
+INHERITS Java:a.java:class:B -> Java:a.java:class:A exact 0.9 file/symbol
+OVERRIDES Java:a.java:method:B.p -> Java:a.java:method:P.p exact 0.85 module/symbol
+SIMILAR_TO Java:a.java:method:B.n -> Java:a.java:method:B.p pattern 1 workspace/symbol
+records sha256 5c8ae5cc7c7fcbe0b7bc9f8613c46c52e8badf2fb754990ddd11332bd57a12dc

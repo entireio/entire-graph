@@ -54,7 +54,7 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 41 (trail #3459): the Rust engine no longer turns attributes
+	// Revision 47 (trail #3459): the Rust engine no longer turns attributes
 	// or locals into symbols, and no longer drops a declaration behind an
 	// attribute. An Objective-C class, implementation or protocol after
 	// `__attribute__((...))` is named by its own identifier instead of the
@@ -65,8 +65,8 @@ const (
 	// unbound bare calls resolve only to names in scope (Python star imports
 	// honour __all__ and private names; Go builtins, parameters and locals
 	// never bind elsewhere) and one-line members do not call each other.
-	// Revisions 38, 42 and 46 are on main. 41 differs from every revision
-	// a released build has used.
+	// Development builds of this change wrote caches under revision 41,
+	// which is therefore not reused.
 	//
 	// Revision 46: the Rust engine decodes UTF-16 and UTF-32 sources with a
 	// byte-order mark, and Windows-1252 sources, before parsing. Such files
@@ -223,7 +223,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "41"
+	IdentityRevision     = "47"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

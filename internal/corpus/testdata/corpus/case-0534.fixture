@@ -1,0 +1,17 @@
+fixture-archive v1
+file "A.cs" 437
+public interface IStore { void Save(); }
+public class Store : IStore { public void Save() {} }
+public class Other { public void Save() {} }
+public class U {
+    private object _obj;
+    private IStore _typed;
+    public void Cast() { ((IStore)_obj).Save(); }
+    public void As() { (_obj as IStore).Save(); }
+    public void Ctl() { _typed.Save(); }
+}
+public class V {
+    IStore Store => null;
+    public void Run() { Store.Save(); }
+}
+

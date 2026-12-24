@@ -627,10 +627,9 @@ impl Calls<'_> {
                 // A star import also exposes the names a walked module
                 // imports by name, such as from core import helper or
                 // from core import helper as public, through any number of
-                // further named re-exports.
-                if !walked {
-                    continue;
-                }
+                // further named re-exports. The caller's own named imports
+                // count too: one the import binding missed, such as an
+                // import in try that except rebinds, still names its module.
                 for (original, local) in names {
                     let top = match (&walk, &here) {
                         (Walk::Name(name, top), _) if *name == local => top.clone(),

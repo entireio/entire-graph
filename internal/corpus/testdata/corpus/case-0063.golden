@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py" Python
+file "new\n# Injected Heading.py" Python
+symbol Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:ok 1-2 "def ok()"
+symbol Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:use 3-4 "def use()"
+symbol Python:new
+# Injected Heading.py:function:other 1-2 "def other()"
+CALLS Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:use -> Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:ok exact 0.92 file/symbol
+DATA_FLOWS Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:ok -> Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:use exact 0.75 file/symbol
+DEFINES file:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py -> Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:ok exact 1 file/symbol
+DEFINES file:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py -> Python:a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py:function:use exact 1 file/symbol
+DEFINES file:new
+# Injected Heading.py -> Python:new
+# Injected Heading.py:function:other exact 1 file/symbol
+records sha256 ea30e38d0f1c2ab37bb8ef151b17cf7dd88997e6d253cb10431d55420ab1a5e2

@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Java=semantic
+file "com/acme/Main.java" Java
+file "com/acme/util/Strings.java" Java
+symbol Java:com/acme/Main.java:class:Main 5-9 "public class Main"
+symbol Java:com/acme/Main.java:method:Main.run 6-8 "String run(String s)" qualified "Main.run" in Java:com/acme/Main.java:class:Main
+symbol Java:com/acme/util/Strings.java:class:Strings 3-7 "public final class Strings"
+symbol Java:com/acme/util/Strings.java:method:Strings.trim 4-6 "public static String trim(String s)" qualified "Strings.trim" in Java:com/acme/util/Strings.java:class:Strings
+CALLS Java:com/acme/Main.java:method:Main.run -> Java:com/acme/util/Strings.java:method:Strings.trim type_inferred 0.82 module/symbol
+CONTAINS Java:com/acme/Main.java:class:Main -> Java:com/acme/Main.java:method:Main.run exact 1 file/symbol
+CONTAINS Java:com/acme/util/Strings.java:class:Strings -> Java:com/acme/util/Strings.java:method:Strings.trim exact 1 file/symbol
+DEFINES file:com/acme/Main.java -> Java:com/acme/Main.java:class:Main exact 1 file/symbol
+DEFINES file:com/acme/Main.java -> Java:com/acme/Main.java:method:Main.run exact 1 file/symbol
+DEFINES file:com/acme/util/Strings.java -> Java:com/acme/util/Strings.java:class:Strings exact 1 file/symbol
+DEFINES file:com/acme/util/Strings.java -> Java:com/acme/util/Strings.java:method:Strings.trim exact 1 file/symbol
+IMPORTS file:com/acme/Main.java -> file:com/acme/util/Strings.java import_resolved 0.9 module/file
+records sha256 cf2f9b3fef27b56f419c69b3412d888753d76789394a0118d685808b64b69dd3

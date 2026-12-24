@@ -1,0 +1,32 @@
+fixture-archive v1
+file ".gitignore" 7
+build/
+
+file ".graphignore" 7
+linux/
+
+file "build/gen.dart" 14
+void gen() {}
+
+file "lib/bird.dart" 178
+import 'package:flutter/widgets.dart';
+class Bird extends StatelessWidget {
+  const Bird({super.key});
+  @override
+  Widget build(BuildContext context) { return Container(); }
+}
+
+file "lib/game.dart" 233
+import 'package:flutter/widgets.dart';
+import 'bird.dart';
+class Game extends StatelessWidget {
+  const Game({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [const Bird(), Bird()]);
+  }
+}
+
+file "linux/runner.cc" 25
+int main() { return 0; }
+

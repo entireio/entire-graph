@@ -1,0 +1,11 @@
+fixture-archive v1
+file "f.ts" 230
+function helper() {}
+export function outer() {
+  const load = () => { helper(); };
+  const save = function () { load(); };
+  save();
+  return { read() { save(); }, write: () => { load(); } };
+}
+export function ctl() { helper(); }
+

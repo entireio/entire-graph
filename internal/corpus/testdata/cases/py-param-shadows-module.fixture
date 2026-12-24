@@ -1,0 +1,46 @@
+fixture-archive v1
+file "app/__init__.py" 0
+
+file "app/a_control.py" 79
+from app.services.billing import reserve
+
+def control():
+    return reserve(3)
+
+file "app/b_from_module.py" 83
+from app.services import billing
+
+def from_module():
+    return billing.reserve(3)
+
+file "app/c_from_as.py" 82
+from app.services import billing as bl
+
+def from_as():
+    return bl.charge(1, 2)
+
+file "app/d_rel.py" 74
+from .services import billing
+
+def rel():
+    return billing.charge(1, 2)
+
+file "app/e_shadow.py" 166
+import app.services.billing as billing
+
+def shadowed(billing):
+    return billing.charge(1, 2)
+
+def rebound():
+    billing = object()
+    return billing.charge(1, 2)
+
+file "app/services/__init__.py" 0
+
+file "app/services/billing.py" 65
+def charge(a, b):
+    return a + b
+
+def reserve(n):
+    return n
+

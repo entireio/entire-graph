@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "proj /a.py" Python
+file "proj/a.py" Python
+symbol Python:proj /a.py:function:spacey 1-2 "def spacey()"
+symbol Python:proj/a.py:function:nospace 1-2 "def nospace()"
+DEFINES file:proj /a.py -> Python:proj /a.py:function:spacey exact 1 file/symbol
+DEFINES file:proj/a.py -> Python:proj/a.py:function:nospace exact 1 file/symbol
+records sha256 ff0cae630a13a4c15d91a0a77cb2dbaee4cc5f0ee82659b29a77e62338feb16d

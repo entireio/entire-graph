@@ -1,0 +1,10 @@
+fixture-archive v1
+file "consumer.js" 101
+const { SourceCode, mk } = require('./source');
+function create() { mk(); return new SourceCode(); }
+
+file "source.js" 95
+class SourceCode { run() {} }
+function mk() { return 1; }
+module.exports = { SourceCode, mk };
+

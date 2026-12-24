@@ -452,6 +452,17 @@ def aggregate_job(prefix, target):
                 "run": verify,
             },
             report,
+            # The corpus shards skip rather than fail, and the verifier counts a
+            # skip as success, so every run must show the corpus replayed.
+            {
+                "name": "Require the fixture corpus replay",
+                "if": planned,
+                "run": (
+                    f"python -B {H}/corpus_replay.py \\\n"
+                    f'  --shard-results "${{{{ runner.temp }}}}/{prefix}-test-shards" \\\n'
+                    f'  --other-results "${{{{ runner.temp }}}}/{prefix}-test-other"\n'
+                ),
+            },
             {
                 "name": f"Require every {target['label']} test component",
                 "if": "always()",
@@ -790,6 +801,11 @@ def workflow_mutations():
         ("permissions widened", replace_once("permissions:\n  contents: read\n", "permissions:\n  contents: write\n")),
         ("linux vet step if: false", replace_in_job(
             "linux-test-other", "        if: ${{ !cancelled() }}\n", "        if: false\n"
+        )),
+        ("linux aggregate stops checking the corpus replay", replace_in_job(
+            "linux-test",
+            "      - name: Require the fixture corpus replay\n        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}\n",
+            "      - name: Require the fixture corpus replay\n        if: false\n",
         )),
         ("a second verify job appears", replace_once(
             "\n  bm25-adapter:\n",

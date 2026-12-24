@@ -1,0 +1,36 @@
+stats files=3 parsed=3 symbols=12 relations=15 partial_failures=3 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "cuda.cu"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 12 near \"void\"; missing identifier at line 2 column 24 near \"void launch() { saxpy<<<1, 256>>>(1, 2.0f, 0, 0); }\""
+failure E_PARSE_ERROR "cudaq.cpp"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 12 near \"float\"; error ERROR at line 4 column 12 near \"void\"; missing identifier at line 5 column 26 near \"void launch2() { saxpy2<<<1, 256>>>(1, 2.0f, 0, 0); }\""
+failure E_PARSE_ERROR "k.cpp"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 1 near \"AFFINE_KERNEL(foo, float);\\n\\n#define DEFINE_HANDLER(NAME) void handle_##NAME() { ...\""
+file "cuda.cu" C++
+file "cudaq.cpp" C++
+file "k.cpp" C++
+symbol C++:cuda.cu:function:saxpy 1-1 "__global__ void saxpy(int n, float a, float *x, float *y)"
+symbol C++:cuda.cu:function:launch 2-2 "void launch()"
+symbol C++:cudaq.cpp:macro:__global__ 1-1 "#define __global__"
+symbol C++:cudaq.cpp:macro:__device__ 2-2 "#define __device__"
+symbol C++:cudaq.cpp:function:sq 3-3 "__device__ float sq(float x)"
+symbol C++:cudaq.cpp:function:saxpy2 4-4 "__global__ void saxpy2(int n, float a, float *x, float *y)"
+symbol C++:cudaq.cpp:function:launch2 5-5 "void launch2()"
+symbol C++:cudaq.cpp:function:launch3 6-6 "void launch3()"
+symbol C++:k.cpp:macro:AFFINE_KERNEL 1-1 "#define AFFINE_KERNEL(NAME, TYPE) \\"
+symbol C++:k.cpp:macro:DEFINE_HANDLER 6-6 "#define DEFINE_HANDLER(NAME) void handle_##NAME() { }"
+symbol C++:k.cpp:function:plain 9-9 "void plain()"
+symbol C++:k.cpp:function:caller 11-15 "void caller()"
+CALLS C++:cudaq.cpp:function:launch3 -> C++:cudaq.cpp:function:saxpy2 exact 0.92 file/symbol
+CALLS C++:cudaq.cpp:function:saxpy2 -> C++:cudaq.cpp:function:sq exact 0.92 file/symbol
+CALLS C++:k.cpp:function:caller -> C++:k.cpp:function:plain exact 0.92 file/symbol
+DEFINES file:cuda.cu -> C++:cuda.cu:function:launch exact 1 file/symbol
+DEFINES file:cuda.cu -> C++:cuda.cu:function:saxpy exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:launch2 exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:launch3 exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:saxpy2 exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:sq exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:macro:__device__ exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:macro:__global__ exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:function:caller exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:function:plain exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:macro:AFFINE_KERNEL exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:macro:DEFINE_HANDLER exact 1 file/symbol
+records sha256 53056e7d4c949a6340cb7714bae19e20278a8586c42631f09db493dc6a2476e6

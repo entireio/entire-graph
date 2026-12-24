@@ -1,0 +1,31 @@
+stats files=3 parsed=3 symbols=9 relations=16 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic TypeScript=semantic
+file "a.ts" TypeScript
+file "b.py" Python
+file "c.js" JavaScript
+symbol TypeScript:a.ts:function:Outer 1-5 "function Outer()"
+symbol TypeScript:a.ts:function:inner 2-2 "function inner(n: number)" in TypeScript:a.ts:function:Outer
+symbol TypeScript:a.ts:function:top 6-6 "function top(n: number)"
+symbol TypeScript:a.ts:function:Other 7-7 "function Other()"
+symbol Python:b.py:function:outer 1-4 "def outer()"
+symbol Python:b.py:function:inner 2-3 "def inner(n)" in Python:b.py:function:outer
+symbol JavaScript:c.js:function:Outer2 1-5 "function Outer2()"
+symbol JavaScript:c.js:function:inner2 2-2 "inner2 = (n) =>" in JavaScript:c.js:function:Outer2
+symbol JavaScript:c.js:function:inner3 3-3 "function inner3(n)" in JavaScript:c.js:function:Outer2
+CALLS TypeScript:a.ts:function:Other -> TypeScript:a.ts:function:top exact 0.92 file/symbol
+CONTAINS JavaScript:c.js:function:Outer2 -> JavaScript:c.js:function:inner2 exact 1 file/symbol
+CONTAINS JavaScript:c.js:function:Outer2 -> JavaScript:c.js:function:inner3 exact 1 file/symbol
+CONTAINS Python:b.py:function:outer -> Python:b.py:function:inner exact 1 file/symbol
+CONTAINS TypeScript:a.ts:function:Outer -> TypeScript:a.ts:function:inner exact 1 file/symbol
+DATA_FLOWS JavaScript:c.js:function:inner2 -> JavaScript:c.js:function:Outer2 exact 0.75 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:top -> TypeScript:a.ts:function:Other exact 0.75 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:Other exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:Outer exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:inner exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:top exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:inner exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:outer exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:function:Outer2 exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:function:inner2 exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:function:inner3 exact 1 file/symbol
+records sha256 388b20ce58570d39879e904e576f4d6da333c26af36e10f9379218d5361172a1

@@ -1,0 +1,43 @@
+fixture-archive v1
+file "a.cs" 1010
+using System.Collections.Generic;
+namespace App {
+    public class Order {}
+    public class Ctx {
+        public List<Order> Items { get; set; }
+        public int Count;
+        public List<Order> Orders { get; set; }
+        public void Save() {}
+        public static Ctx Instance { get; }
+    }
+    public class Other {
+        public List<Order> Items { get; set; }
+        public int Count;
+    }
+    public class User {
+        private Ctx _ctx;
+        public int Total { get; set; }
+        public void A(Ctx ctx) {
+            var items = ctx.Items;
+        }
+        public void B(Ctx ctx) {
+            var n = ctx.Count;
+        }
+        public void B2(Ctx ctx) {
+            ctx.Count = 3;
+        }
+        public void C(Ctx db) {
+            var c = db.Orders.Count;
+        }
+        public void D() {
+            var t = this.Total;
+        }
+        public void D2() {
+            var i = _ctx.Items;
+        }
+        public void E() {
+            var i = Ctx.Instance;
+        }
+    }
+}
+

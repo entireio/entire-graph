@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:function:process 1-1 "void process()"
+symbol C++:a.cpp:function:real 2-2 "void real()"
+symbol C++:a.cpp:function:caller 3-7 "void caller()"
+symbol C++:a.cpp:function:caller2 8-10 "void caller2(int (*real)(int))"
+symbol C++:a.cpp:function:control 11-11 "void control()"
+CALLS C++:a.cpp:function:caller -> C++:a.cpp:function:process exact 0.92 file/symbol
+CALLS C++:a.cpp:function:control -> C++:a.cpp:function:process exact 0.92 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:caller exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:caller2 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:control exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:process exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:real exact 1 file/symbol
+records sha256 72a7f631b08f2b664caa6a728e75022f44a639a8fc9860e43fd8076c87633b8e

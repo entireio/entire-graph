@@ -1,0 +1,285 @@
+stats files=2 parsed=2 symbols=140 relations=140 partial_failures=0 completeness=ok
+languages Python=semantic
+file "shadow.py" Python
+file "user.py" Python
+symbol Python:shadow.py:function:open 1-2 "def open(*a)"
+symbol Python:shadow.py:function:len 4-5 "def len(*a)"
+symbol Python:shadow.py:function:print 7-8 "def print(*a)"
+symbol Python:shadow.py:function:range 10-11 "def range(*a)"
+symbol Python:shadow.py:function:str 13-14 "def str(*a)"
+symbol Python:shadow.py:function:int 16-17 "def int(*a)"
+symbol Python:shadow.py:function:list 19-20 "def list(*a)"
+symbol Python:shadow.py:function:dict 22-23 "def dict(*a)"
+symbol Python:shadow.py:function:set 25-26 "def set(*a)"
+symbol Python:shadow.py:function:tuple 28-29 "def tuple(*a)"
+symbol Python:shadow.py:function:sorted 31-32 "def sorted(*a)"
+symbol Python:shadow.py:function:sum 34-35 "def sum(*a)"
+symbol Python:shadow.py:function:min 37-38 "def min(*a)"
+symbol Python:shadow.py:function:max 40-41 "def max(*a)"
+symbol Python:shadow.py:function:any 43-44 "def any(*a)"
+symbol Python:shadow.py:function:all 46-47 "def all(*a)"
+symbol Python:shadow.py:function:map 49-50 "def map(*a)"
+symbol Python:shadow.py:function:filter 52-53 "def filter(*a)"
+symbol Python:shadow.py:function:zip 55-56 "def zip(*a)"
+symbol Python:shadow.py:function:enumerate 58-59 "def enumerate(*a)"
+symbol Python:shadow.py:function:isinstance 61-62 "def isinstance(*a)"
+symbol Python:shadow.py:function:getattr 64-65 "def getattr(*a)"
+symbol Python:shadow.py:function:setattr 67-68 "def setattr(*a)"
+symbol Python:shadow.py:function:hasattr 70-71 "def hasattr(*a)"
+symbol Python:shadow.py:function:type 73-74 "def type(*a)"
+symbol Python:shadow.py:function:id 76-77 "def id(*a)"
+symbol Python:shadow.py:function:hash 79-80 "def hash(*a)"
+symbol Python:shadow.py:function:input 82-83 "def input(*a)"
+symbol Python:shadow.py:function:iter 85-86 "def iter(*a)"
+symbol Python:shadow.py:function:next 88-89 "def next(*a)"
+symbol Python:shadow.py:function:repr 91-92 "def repr(*a)"
+symbol Python:shadow.py:function:round 94-95 "def round(*a)"
+symbol Python:shadow.py:function:abs 97-98 "def abs(*a)"
+symbol Python:shadow.py:function:bool 100-101 "def bool(*a)"
+symbol Python:shadow.py:function:bytes 103-104 "def bytes(*a)"
+symbol Python:shadow.py:function:float 106-107 "def float(*a)"
+symbol Python:shadow.py:function:format 109-110 "def format(*a)"
+symbol Python:shadow.py:function:super 112-113 "def super(*a)"
+symbol Python:shadow.py:function:vars 115-116 "def vars(*a)"
+symbol Python:shadow.py:function:dir 118-119 "def dir(*a)"
+symbol Python:shadow.py:function:callable 121-122 "def callable(*a)"
+symbol Python:shadow.py:function:chr 124-125 "def chr(*a)"
+symbol Python:shadow.py:function:ord 127-128 "def ord(*a)"
+symbol Python:shadow.py:function:hex 130-131 "def hex(*a)"
+symbol Python:shadow.py:function:pow 133-134 "def pow(*a)"
+symbol Python:shadow.py:function:reversed 136-137 "def reversed(*a)"
+symbol Python:shadow.py:function:slice 139-140 "def slice(*a)"
+symbol Python:shadow.py:function:divmod 142-143 "def divmod(*a)"
+symbol Python:shadow.py:function:compile 145-146 "def compile(*a)"
+symbol Python:shadow.py:function:eval 148-149 "def eval(*a)"
+symbol Python:shadow.py:function:exec 151-152 "def exec(*a)"
+symbol Python:shadow.py:function:globals 154-155 "def globals(*a)"
+symbol Python:shadow.py:function:locals 157-158 "def locals(*a)"
+symbol Python:shadow.py:function:object 160-161 "def object(*a)"
+symbol Python:shadow.py:function:property 163-164 "def property(*a)"
+symbol Python:shadow.py:function:staticmethod 166-167 "def staticmethod(*a)"
+symbol Python:shadow.py:function:classmethod 169-170 "def classmethod(*a)"
+symbol Python:shadow.py:function:issubclass 172-173 "def issubclass(*a)"
+symbol Python:shadow.py:function:delattr 175-176 "def delattr(*a)"
+symbol Python:shadow.py:function:memoryview 178-179 "def memoryview(*a)"
+symbol Python:shadow.py:function:bytearray 181-182 "def bytearray(*a)"
+symbol Python:shadow.py:function:frozenset 184-185 "def frozenset(*a)"
+symbol Python:shadow.py:function:complex 187-188 "def complex(*a)"
+symbol Python:shadow.py:function:bin 190-191 "def bin(*a)"
+symbol Python:shadow.py:function:oct 193-194 "def oct(*a)"
+symbol Python:shadow.py:function:ascii 196-197 "def ascii(*a)"
+symbol Python:shadow.py:function:breakpoint 199-200 "def breakpoint(*a)"
+symbol Python:shadow.py:function:help 202-203 "def help(*a)"
+symbol Python:shadow.py:function:exit 205-206 "def exit(*a)"
+symbol Python:shadow.py:function:quit 208-209 "def quit(*a)"
+symbol Python:user.py:function:use_open 1-2 "def use_open(x)"
+symbol Python:user.py:function:use_len 4-5 "def use_len(x)"
+symbol Python:user.py:function:use_print 7-8 "def use_print(x)"
+symbol Python:user.py:function:use_range 10-11 "def use_range(x)"
+symbol Python:user.py:function:use_str 13-14 "def use_str(x)"
+symbol Python:user.py:function:use_int 16-17 "def use_int(x)"
+symbol Python:user.py:function:use_list 19-20 "def use_list(x)"
+symbol Python:user.py:function:use_dict 22-23 "def use_dict(x)"
+symbol Python:user.py:function:use_set 25-26 "def use_set(x)"
+symbol Python:user.py:function:use_tuple 28-29 "def use_tuple(x)"
+symbol Python:user.py:function:use_sorted 31-32 "def use_sorted(x)"
+symbol Python:user.py:function:use_sum 34-35 "def use_sum(x)"
+symbol Python:user.py:function:use_min 37-38 "def use_min(x)"
+symbol Python:user.py:function:use_max 40-41 "def use_max(x)"
+symbol Python:user.py:function:use_any 43-44 "def use_any(x)"
+symbol Python:user.py:function:use_all 46-47 "def use_all(x)"
+symbol Python:user.py:function:use_map 49-50 "def use_map(x)"
+symbol Python:user.py:function:use_filter 52-53 "def use_filter(x)"
+symbol Python:user.py:function:use_zip 55-56 "def use_zip(x)"
+symbol Python:user.py:function:use_enumerate 58-59 "def use_enumerate(x)"
+symbol Python:user.py:function:use_isinstance 61-62 "def use_isinstance(x)"
+symbol Python:user.py:function:use_getattr 64-65 "def use_getattr(x)"
+symbol Python:user.py:function:use_setattr 67-68 "def use_setattr(x)"
+symbol Python:user.py:function:use_hasattr 70-71 "def use_hasattr(x)"
+symbol Python:user.py:function:use_type 73-74 "def use_type(x)"
+symbol Python:user.py:function:use_id 76-77 "def use_id(x)"
+symbol Python:user.py:function:use_hash 79-80 "def use_hash(x)"
+symbol Python:user.py:function:use_input 82-83 "def use_input(x)"
+symbol Python:user.py:function:use_iter 85-86 "def use_iter(x)"
+symbol Python:user.py:function:use_next 88-89 "def use_next(x)"
+symbol Python:user.py:function:use_repr 91-92 "def use_repr(x)"
+symbol Python:user.py:function:use_round 94-95 "def use_round(x)"
+symbol Python:user.py:function:use_abs 97-98 "def use_abs(x)"
+symbol Python:user.py:function:use_bool 100-101 "def use_bool(x)"
+symbol Python:user.py:function:use_bytes 103-104 "def use_bytes(x)"
+symbol Python:user.py:function:use_float 106-107 "def use_float(x)"
+symbol Python:user.py:function:use_format 109-110 "def use_format(x)"
+symbol Python:user.py:function:use_super 112-113 "def use_super(x)"
+symbol Python:user.py:function:use_vars 115-116 "def use_vars(x)"
+symbol Python:user.py:function:use_dir 118-119 "def use_dir(x)"
+symbol Python:user.py:function:use_callable 121-122 "def use_callable(x)"
+symbol Python:user.py:function:use_chr 124-125 "def use_chr(x)"
+symbol Python:user.py:function:use_ord 127-128 "def use_ord(x)"
+symbol Python:user.py:function:use_hex 130-131 "def use_hex(x)"
+symbol Python:user.py:function:use_pow 133-134 "def use_pow(x)"
+symbol Python:user.py:function:use_reversed 136-137 "def use_reversed(x)"
+symbol Python:user.py:function:use_slice 139-140 "def use_slice(x)"
+symbol Python:user.py:function:use_divmod 142-143 "def use_divmod(x)"
+symbol Python:user.py:function:use_compile 145-146 "def use_compile(x)"
+symbol Python:user.py:function:use_eval 148-149 "def use_eval(x)"
+symbol Python:user.py:function:use_exec 151-152 "def use_exec(x)"
+symbol Python:user.py:function:use_globals 154-155 "def use_globals(x)"
+symbol Python:user.py:function:use_locals 157-158 "def use_locals(x)"
+symbol Python:user.py:function:use_object 160-161 "def use_object(x)"
+symbol Python:user.py:function:use_property 163-164 "def use_property(x)"
+symbol Python:user.py:function:use_staticmethod 166-167 "def use_staticmethod(x)"
+symbol Python:user.py:function:use_classmethod 169-170 "def use_classmethod(x)"
+symbol Python:user.py:function:use_issubclass 172-173 "def use_issubclass(x)"
+symbol Python:user.py:function:use_delattr 175-176 "def use_delattr(x)"
+symbol Python:user.py:function:use_memoryview 178-179 "def use_memoryview(x)"
+symbol Python:user.py:function:use_bytearray 181-182 "def use_bytearray(x)"
+symbol Python:user.py:function:use_frozenset 184-185 "def use_frozenset(x)"
+symbol Python:user.py:function:use_complex 187-188 "def use_complex(x)"
+symbol Python:user.py:function:use_bin 190-191 "def use_bin(x)"
+symbol Python:user.py:function:use_oct 193-194 "def use_oct(x)"
+symbol Python:user.py:function:use_ascii 196-197 "def use_ascii(x)"
+symbol Python:user.py:function:use_breakpoint 199-200 "def use_breakpoint(x)"
+symbol Python:user.py:function:use_help 202-203 "def use_help(x)"
+symbol Python:user.py:function:use_exit 205-206 "def use_exit(x)"
+symbol Python:user.py:function:use_quit 208-209 "def use_quit(x)"
+DEFINES file:shadow.py -> Python:shadow.py:function:abs exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:all exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:any exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:ascii exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bin exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bool exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:breakpoint exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bytearray exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bytes exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:callable exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:chr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:classmethod exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:compile exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:complex exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:delattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:dict exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:dir exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:divmod exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:enumerate exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:eval exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:exec exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:exit exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:filter exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:float exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:format exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:frozenset exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:getattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:globals exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:hasattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:hash exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:help exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:hex exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:id exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:input exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:int exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:isinstance exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:issubclass exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:iter exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:len exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:list exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:locals exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:map exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:max exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:memoryview exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:min exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:next exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:object exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:oct exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:open exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:ord exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:pow exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:print exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:property exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:quit exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:range exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:repr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:reversed exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:round exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:set exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:setattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:slice exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:sorted exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:staticmethod exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:str exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:sum exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:super exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:tuple exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:type exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:vars exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:zip exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_abs exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_all exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_any exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_ascii exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bin exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bool exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_breakpoint exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bytearray exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bytes exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_callable exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_chr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_classmethod exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_compile exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_complex exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_delattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_dict exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_dir exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_divmod exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_enumerate exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_eval exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_exec exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_exit exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_filter exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_float exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_format exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_frozenset exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_getattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_globals exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_hasattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_hash exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_help exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_hex exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_id exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_input exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_int exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_isinstance exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_issubclass exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_iter exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_len exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_list exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_locals exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_map exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_max exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_memoryview exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_min exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_next exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_object exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_oct exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_open exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_ord exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_pow exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_print exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_property exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_quit exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_range exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_repr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_reversed exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_round exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_set exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_setattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_slice exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_sorted exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_staticmethod exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_str exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_sum exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_super exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_tuple exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_type exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_vars exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_zip exact 1 file/symbol
+records sha256 d0cd717b0af2cafd3da676cea7b11156eef89364355f6174a7e5b6f7ec3d1333

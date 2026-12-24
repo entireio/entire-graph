@@ -1,0 +1,23 @@
+fixture-archive v1
+file "app.py" 83
+from billing import calculate_total
+
+def checkout():
+    return calculate_total(3)
+
+file "billing/__init__.py" 97
+from .totals import order_total
+
+def calculate_total(subtotal):
+    return order_total(subtotal)
+
+file "billing/discounts.py" 36
+def apply_discount(x):
+    return x
+
+file "billing/totals.py" 88
+from .discounts import apply_discount
+
+def order_total(s):
+    return apply_discount(s)
+

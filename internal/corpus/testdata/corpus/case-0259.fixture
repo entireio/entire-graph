@@ -1,0 +1,31 @@
+fixture-archive v1
+file "go.mod" 33
+module example.com/demo
+
+go 1.21
+
+file "main.go" 108
+package main
+
+import "example.com/demo/policy"
+
+func main() {
+	println(policy.MaxRetries, policy.AltName)
+}
+
+file "policy/policy.go" 218
+package policy
+
+const MaxRetries = 3
+
+var (
+	DefaultName, AltName = "a", "b"
+	Limits               = map[string]int{"x": 1}
+)
+
+var _ = MaxRetries
+
+func Use() int {
+	return MaxRetries + len(DefaultName) + Limits["x"]
+}
+

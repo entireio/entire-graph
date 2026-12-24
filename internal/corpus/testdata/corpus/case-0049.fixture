@@ -1,0 +1,33 @@
+fixture-archive v1
+file "L.astro" 16
+---
+---
+<slot/>
+
+file "a.ets" 142
+import { helper } from "./b";
+@Entry
+@Component
+struct Index {
+  build() { helper(); }
+}
+export function etsFn(): number { return helper(); }
+
+file "b.ts" 47
+export function helper(): number { return 1; }
+
+file "c.vue" 121
+<script setup lang="ts">
+import { helper } from "./b";
+const v = helper();
+</script>
+<template><p>{{ v }}</p></template>
+
+file "p.astro" 118
+---
+import Layout from "./L.astro";
+import { helper } from "./b";
+const x = helper();
+---
+<Layout><p>{x}</p></Layout>
+

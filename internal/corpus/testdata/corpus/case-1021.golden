@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=8 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:function:conn 1-2 "def conn()"
+symbol Python:m.py:function:err 4-5 "def err()"
+symbol Python:m.py:function:use_with 7-9 "def use_with(opener)"
+symbol Python:m.py:function:use_except 11-15 "def use_except()"
+symbol Python:m.py:function:use_match 17-20 "def use_match(v)"
+symbol Python:m.py:function:use_for 22-24 "def use_for(xs)"
+symbol Python:m.py:function:use_assign 26-28 "def use_assign(make)"
+symbol Python:m.py:function:control 30-31 "def control()"
+CALLS Python:m.py:function:control -> Python:m.py:function:conn exact 0.92 file/symbol
+DATA_FLOWS Python:m.py:function:conn -> Python:m.py:function:control exact 0.75 file/symbol
+DEFINES file:m.py -> Python:m.py:function:conn exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:control exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:err exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:use_assign exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:use_except exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:use_for exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:use_match exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:use_with exact 1 file/symbol
+records sha256 a41f406b009c118c8ef018d2410455ea7e86e6c69f549dec5698e1c4938ae6bf

@@ -1,0 +1,16 @@
+fixture-archive v1
+file ".gitignore" 5
+gen/
+
+file "app.py" 24
+def app():
+    return 1
+
+file "gen/tracked.py" 24
+def trk():
+    return 1
+
+file "gen/untracked.py" 26
+def untrk():
+    return 1
+

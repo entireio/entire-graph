@@ -1,0 +1,31 @@
+fixture-archive v1
+file "m.jl" 408
+module Shapes
+
+abstract type Shape end
+primitive type Tiny 8 end
+const LIMIT = 10
+
+struct Circle <: Shape
+    r::Float64
+end
+
+area(c::Circle) = 3.14 * c.r^2
+
+function perimeter(c::Circle) where {T}
+    return 2 * 3.14 * c.r
+end
+
+Base.show(io::IO, c::Circle) = print(io, "Circle")
+
+macro twice(ex)
+    quote $ex; $ex end
+end
+
+function total(cs)
+    s = sum(area.(cs))
+    return s + perimeter(cs[1])
+end
+
+end
+

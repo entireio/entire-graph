@@ -1,0 +1,21 @@
+fixture-archive v1
+file ".graphignore" 10
+/*
+!/src/
+
+file "docs/d.py" 23
+def dd():
+    return 1
+
+file "src/app/main.py" 23
+def m1():
+    return 1
+
+file "src/lib/util.py" 23
+def u1():
+    return 1
+
+file "top.py" 24
+def top():
+    return 1
+

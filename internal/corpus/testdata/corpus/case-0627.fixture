@@ -1,0 +1,40 @@
+fixture-archive v1
+file "lib/core_components.ex" 74
+defmodule CoreComponents do
+  def table(assigns) do
+    assigns
+  end
+end
+
+file "lib/helpers.ex" 53
+defmodule Helpers do
+  def fmt(x) do
+    x
+  end
+end
+
+file "lib/other.ex" 55
+defmodule Other do
+  def go(x) do
+    fmt(x)
+  end
+end
+
+file "lib/user.ex" 74
+defmodule User do
+  import Helpers
+
+  def show(x) do
+    fmt(x)
+  end
+end
+
+file "priv/migrations/20240101_create_users.exs" 115
+defmodule MyApp.Repo.Migrations.CreateUsers do
+  use Ecto.Migration
+
+  def change() do
+    table(:users)
+  end
+end
+

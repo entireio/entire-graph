@@ -1,0 +1,5 @@
+fixture-archive v1
+file "sublib.py" 27
+def sub_fn():
+    return 1
+

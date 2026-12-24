@@ -1,0 +1,24 @@
+stats files=4 parsed=4 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "caller.py" Python
+file "r1.py" Python
+file "r2.py" Python
+file "r3.py" Python
+symbol Python:caller.py:function:run 1-2 "def run(x)"
+symbol Python:r1.py:class:Repo1 1-3 "class Repo1"
+symbol Python:r1.py:method:Repo1.get 2-3 "def get(self)" qualified "Repo1.get" in Python:r1.py:class:Repo1
+symbol Python:r2.py:class:Repo2 1-3 "class Repo2"
+symbol Python:r2.py:method:Repo2.get 2-3 "def get(self)" qualified "Repo2.get" in Python:r2.py:class:Repo2
+symbol Python:r3.py:class:Repo3 1-3 "class Repo3"
+symbol Python:r3.py:method:Repo3.get 2-3 "def get(self)" qualified "Repo3.get" in Python:r3.py:class:Repo3
+CONTAINS Python:r1.py:class:Repo1 -> Python:r1.py:method:Repo1.get exact 1 file/symbol
+CONTAINS Python:r2.py:class:Repo2 -> Python:r2.py:method:Repo2.get exact 1 file/symbol
+CONTAINS Python:r3.py:class:Repo3 -> Python:r3.py:method:Repo3.get exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:run exact 1 file/symbol
+DEFINES file:r1.py -> Python:r1.py:class:Repo1 exact 1 file/symbol
+DEFINES file:r1.py -> Python:r1.py:method:Repo1.get exact 1 file/symbol
+DEFINES file:r2.py -> Python:r2.py:class:Repo2 exact 1 file/symbol
+DEFINES file:r2.py -> Python:r2.py:method:Repo2.get exact 1 file/symbol
+DEFINES file:r3.py -> Python:r3.py:class:Repo3 exact 1 file/symbol
+DEFINES file:r3.py -> Python:r3.py:method:Repo3.get exact 1 file/symbol
+records sha256 452f5d90bf49e354e9967bdc9f3125fb80e32f90e0a13af146af2231c1a883d9

@@ -1,0 +1,27 @@
+fixture-archive v1
+file "core/pom.xml" 209
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>org.x</groupId><artifactId>root</artifactId><version>1.0</version></parent>
+  <artifactId>core_${scala.binary.version}</artifactId>
+</project>
+
+file "pom.xml" 314
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.x</groupId>
+  <artifactId>root</artifactId>
+  <version>1.0</version>
+  <packaging>pom</packaging>
+  <properties><scala.binary.version>2.12</scala.binary.version></properties>
+  <modules><module>core</module><module>server</module></modules>
+</project>
+
+file "server/pom.xml" 343
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>org.x</groupId><artifactId>root</artifactId><version>1.0</version></parent>
+  <artifactId>server</artifactId>
+  <dependencies><dependency><groupId>org.x</groupId><artifactId>core_${scala.binary.version}</artifactId><version>1.0</version></dependency></dependencies>
+</project>
+
