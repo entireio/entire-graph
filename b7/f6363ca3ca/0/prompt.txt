@@ -1,0 +1,13 @@
+<task-notification>
+<task-id>b6zahnhse</task-id>
+<summary>Monitor event: "corpus run process ends"</summary>
+<event>[Monitor expired after 10m with no events delivered. Re-arm it if you still need the watch — and widen the filter if silence was unexpected.]</event>
+</task-notification>
+
+---
+
+Trail #3579 (URGENT; head df4ec3f4). The cold reviewer confirmed the fix and left one medium finding; fix it with tests and stay until green:
+- 01MAMXMDS8H4 (`hierarchy.rs:539`, the `None` arm): a Kotlin supertype without parentheses whose name is ambiguous (class `Thing` in one package, interface `Thing` in another, no import) gets a guessed kind that depends on file order. Decide EXTENDS or IMPLEMENTS only when the import resolution chose the target, or when every matching candidate is the same sort (all classes or all interfaces); otherwise emit INHERITS alone with the "kind undetermined" reason. The result must not depend on file or worker order: test the mixed case in both file orders, plus all-classes and all-interfaces.
+- While there (same code path, part of "the same rule when the supertype is in another file"): an aliased import `import a.Marker as M` followed by `class C : M` should resolve through the alias to the real declaration and take its kind. If that is more than a small change in this path, say so and leave it as a note for the owner instead.
+If corpus goldens move, re-record on the Git path and review by cause. Merge `origin/main` only on conflict. Resolve the finding naming its commit; fix further real agent findings the same way. Green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict.
+Report (at most 10 lines): RESULT; head; the fix and its tests; alias handled or noted; findings; the three gating agent rows.
