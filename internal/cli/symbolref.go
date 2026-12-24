@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
@@ -24,22 +23,6 @@ import (
 func sameSpelling(typed, recorded string) bool {
 	return strings.EqualFold(typed, recorded) ||
 		strings.EqualFold(norm.NFC.String(typed), norm.NFC.String(recorded))
-}
-
-// focusableNames reports whether a focused load can answer lookups of these
-// names. The focused store matches case-folded names byte for byte, and a
-// name outside ASCII may be recorded in either Unicode normal form, or partly
-// in each, so such a lookup reads the full snapshot, where names compare in
-// NFC and no canonically equivalent definition is left out.
-func focusableNames(names ...string) bool {
-	for _, name := range names {
-		for i := 0; i < len(name); i++ {
-			if name[i] >= utf8.RuneSelf {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // Addressing one definition

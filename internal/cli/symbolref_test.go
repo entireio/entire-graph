@@ -397,17 +397,8 @@ func TestFocusLookupIgnoresUnicodeNormalForm(t *testing.T) {
 	if !isFuzzy || len(fuzzy) == 0 || fuzzy[0].ID != "nfc" {
 		t.Fatalf("fuzzy match for a decomposed spelling = %+v, want the accented definition first", fuzzy)
 	}
-	// The focused store matches names byte for byte, so a non-ASCII name
-	// reads the full snapshot instead of risking a missed spelling.
-	if focusableNames(composed) || !focusableNames("cafe_total", "Run") {
-		t.Fatal("focusableNames must refuse names outside ASCII and accept ASCII")
-	}
-	if neighborLookupFocus(neighborFlags{Symbol: decomposed}, ".").focus.Names != nil ||
-		impactLookupFocus(impactFlags{Symbol: composed, Depth: 1}, ".").focus.Names != nil ||
-		defLookupFocus(defFlags{}, []string{"ok", composed}).focus.Names != nil {
-		t.Fatal("a non-ASCII lookup must not use the focused store")
-	}
-	if neighborLookupFocus(neighborFlags{Symbol: "cafe_total"}, ".").focus.Names == nil {
-		t.Fatal("an ASCII lookup keeps the focused store")
+	// The focused load keeps non-ASCII names: the store folds names in NFC.
+	if neighborLookupFocus(neighborFlags{Symbol: decomposed}, ".").focus.Names == nil {
+		t.Fatal("a non-ASCII lookup lost the focused store")
 	}
 }

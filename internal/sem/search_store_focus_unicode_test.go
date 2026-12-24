@@ -16,3 +16,18 @@ func TestFocusedSymbolRowMeetsFileInEitherNormalForm(t *testing.T) {
 		t.Error("another accent selected the file")
 	}
 }
+
+// Stored and typed names fold to one key in any Unicode normal form, even a
+// name only partly decomposed, so the focused load finds every definition
+// exact resolution would.
+func TestFoldSymbolNameIgnoresUnicodeNormalForm(t *testing.T) {
+	want := foldSymbolName("caf\u00e9_na\u00efve")
+	for _, name := range []string{"cafe\u0301_nai\u0308ve", "cafe\u0301_na\u00efve", "CAF\u00c9_NA\u00cfVE"} {
+		if got := foldSymbolName(name); got != want {
+			t.Errorf("foldSymbolName(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if foldSymbolName("caf\u00e8_na\u00efve") == want {
+		t.Error("another accent folded to the same key")
+	}
+}

@@ -105,9 +105,6 @@ var (
 // own incoming and outgoing edges, so it needs no second hop.
 // repo is the repository the verb loads.
 func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
-	if !focusableNames(flags.Symbol) {
-		return lookupFocus{}
-	}
 	types := []string{flags.Relation}
 	if flags.Relation == "CALLS" {
 		types = append(types, "CONSTRUCTS")
@@ -138,7 +135,7 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	// The two-hop sidecar view lacks incoming type and TESTS edges. An
 	// empty focus selects the full snapshot without allocating N hops.
-	if flags.deepImpact() || !focusableNames(flags.Symbol) {
+	if flags.deepImpact() {
 		return lookupFocus{}
 	}
 	hops := []sem.FocusHop{
@@ -172,9 +169,6 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 // members. One snapshot answers all the names, so it is kept only when every
 // one of them resolves exactly.
 func defLookupFocus(flags defFlags, names []string) lookupFocus {
-	if !focusableNames(names...) {
-		return lookupFocus{}
-	}
 	var forms []string
 	for _, name := range names {
 		forms = append(forms, defQualifiedNameForms(name)...)
