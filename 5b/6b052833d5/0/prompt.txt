@@ -1,0 +1,35 @@
+<task-notification>
+<task-id>bsoi2giq5</task-id>
+<tool-use-id>toolu_01UN1BWPbSQzWowD8AjHommb</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/5fcd70ea-79ea-4e02-a69e-d69f835ccb0e/tasks/bsoi2giq5.output</output-file>
+<status>completed</status>
+<summary>Background command "python3 - &lt;&lt;'EOF'
+p='docs/operations.md'
+s=open(p).read()
+old='''`W_HEAD_DRIFT_UNCHECKED` run warning.
+'''
+new='''`W_HEAD_DRIFT_UNCHECKED` run warning.
+
+`def`, `neighbors` and `impact` also add the run warning
+`W_QUOTED_SOURCE_REWRITTEN`, one per file, when the source they quote from
+that file was rewritten before it was shown: credential values masked, bidi
+controls or chat-template tokens neutralised (see
+[trust-and-security.md](trust-and-security.md)). Like the drift warnings it
+is printed after the text or agent answer and never counts toward coverage;
+the quoted lines are then not the file's own bytes, so read the file before
+using one as an edit anchor.
+'''
+assert s.count(old)==1; s=s.replace(old,new); open(p,'w').write(s)
+EOF
+source bench/.cache/3544/env.sh; cargo fmt --manifest-path rust/graph-core/Cargo.toml --check 2&gt;&amp;1 | head -3; cargo test --release --locked --manifest-path rust/graph-core/Cargo.toml -q 2&gt;&amp;1 | grep -E "test result: ok. [1-9]|panicked|FAILED" | head -2; export MISE_TRUSTED_CONFIG_PATHS=$PWD; mise run build 2&gt;&amp;1 | grep -v "^mise" | tail -1; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph; FILES=(${(f)"$(grep -ln 'assertSnapshotWorkerOrder(\|checkRustStreamGolden(\|updateGolden' internal/sem/*_test.go)"}); RE=$(cat $FILES | grep "^func Test" | sed 's/func \(Test[A-Za-z0-9_]*\).*/\1/' | sort -u | paste -sd'|' -); go test ./internal/sem/ -timeout 10m -count=1 -run "^($RE)\$" 2&gt;&amp;1 | grep -v "^mise" | grep -E "^(--- FAIL|ok|FAIL)"; go vet ./internal/... 2&gt;&amp;1 | grep -v ^mise | head -3; go test ./internal/cli/ -timeout 10m -count=1 -run 'Redact|Secret|Quoted|Def|Neighbors|Impact|CallSite|Search|Forgery|Head|Warning' 2&gt;&amp;1 | grep -v "^mise" | grep -E "^(--- FAIL|ok|FAIL)" | head -3" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b9nk2k6yb</task-id>
+<tool-use-id>toolu_014fMLD3ehRyX6N1MWz7kYRM</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/5fcd70ea-79ea-4e02-a69e-d69f835ccb0e/tasks/b9nk2k6yb.output</output-file>
+<status>completed</status>
+<summary>Background command "export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph; go test ./internal/cli/ -timeout 10m -count=1 -run 'Redact|Secret|Quoted|Def|Neighbors|Impact|CallSite|Head|Warning' 2&gt;&amp;1 | grep -v "^mise" | grep -E "^(--- FAIL|ok|FAIL|panic: test timed)" | head -3" completed (exit code 0)</summary>
+</task-notification>
