@@ -101,7 +101,7 @@ fn subject(name: &str) -> Option<&str> {
         .or_else(|| name.strip_suffix("Spec"))
         .filter(|s| !s.is_empty())
 }
-fn compatible(from: &Symbol, to: &Symbol) -> bool {
+pub(super) fn compatible(from: &Symbol, to: &Symbol) -> bool {
     let (a, b) = (from.language.as_str(), to.language.as_str());
     if a == b {
         return true;
@@ -220,7 +220,8 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
         .collect()
 }
 
-fn select<'a>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn select<'a>(
     s: &Symbol,
     file: &File,
     modules: &modules::Modules<'a>,
@@ -230,6 +231,7 @@ fn select<'a>(
     annotation: Option<&crate::syntax::python_scopes::Annotation>,
     qualified: Option<&[&str]>,
     test: bool,
+    accept: fn(&Symbol) -> bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
     let type_imports = &modules.type_imports;
@@ -260,7 +262,7 @@ fn select<'a>(
         if test {
             subject(&to.name).is_none() && to.id != s.id
         } else {
-            is_type(to) && compatible(s, to) && to.id != s.id
+            accept(to) && compatible(s, to) && to.id != s.id
         }
     });
     if !test {
@@ -311,7 +313,7 @@ fn select<'a>(
 }
 // Type parameter scopes of one file, computed on first use. A missing
 // candidate set means any name may be bound.
-enum Generics<'a> {
+pub(super) enum Generics<'a> {
     Unknown,
     Absent,
     Candidates(Option<HashSet<&'a [u8]>>),
@@ -320,7 +322,7 @@ enum Generics<'a> {
 
 // A name the symbol's own declaration, or one enclosing it, binds as a type
 // parameter refers to that parameter, never to a repository type.
-fn type_parameter<'a>(
+pub(super) fn type_parameter<'a>(
     f: &'a File,
     s: &Symbol,
     text: &str,
@@ -331,26 +333,7 @@ fn type_parameter<'a>(
     if s.language != f.language {
         return false;
     }
-    if matches!(state, Generics::Unknown) {
-        *state = match generics::supported(&f.language)
-            .then(|| generics::candidates(&f.language, &f.content))
-            .flatten()
-        {
-            Some(names) => Generics::Candidates((!names.is_empty()).then_some(names)),
-            None => Generics::Absent,
-        };
-    }
-    let candidate =
-        |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
-    match state {
-        Generics::Candidates(names) if candidate(names) => {
-            let scopes = generics::scopes(&f.path, &f.language, &f.content);
-            *state = Generics::Parsed(names.take(), scopes);
-        }
-        Generics::Parsed(names, _) if candidate(names) => {}
-        _ => return false,
-    }
-    let Generics::Parsed(_, scopes) = state else {
+    let Some(scopes) = parsed_scopes(f, name, state) else {
         return false;
     };
     // Each bare use of the name in `text` is a parameter only inside a scope
@@ -375,6 +358,48 @@ fn type_parameter<'a>(
         generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
     };
     generics::binds(scopes, at, name, assigned)
+}
+
+// The type parameter scopes of `f`, parsed only when `name` can be one.
+fn parsed_scopes<'s, 'a>(
+    f: &'a File,
+    name: &str,
+    state: &'s mut Generics<'a>,
+) -> Option<&'s [generics::Scope]> {
+    if matches!(state, Generics::Unknown) {
+        *state = match generics::supported(&f.language)
+            .then(|| generics::candidates(&f.language, &f.content))
+            .flatten()
+        {
+            Some(names) => Generics::Candidates((!names.is_empty()).then_some(names)),
+            None => Generics::Absent,
+        };
+    }
+    let candidate =
+        |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
+    match state {
+        Generics::Candidates(names) if candidate(names) => {
+            let scopes = generics::scopes(&f.path, &f.language, &f.content);
+            *state = Generics::Parsed(names.take(), scopes);
+        }
+        Generics::Parsed(names, _) if candidate(names) => {}
+        _ => return None,
+    }
+    match state {
+        Generics::Parsed(_, scopes) => Some(scopes),
+        _ => None,
+    }
+}
+
+// Whether `name` at byte `at` of `f` is a type parameter in scope there.
+pub(super) fn parameter_at<'a>(
+    f: &'a File,
+    at: usize,
+    name: &str,
+    state: &mut Generics<'a>,
+) -> bool {
+    parsed_scopes(f, name, state)
+        .is_some_and(|scopes| generics::binds(scopes, generics::At::Byte(at), name, true))
 }
 
 // The source bytes of the bare uses of `name` in `text`, a slice of the
@@ -586,6 +611,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             annotation,
                             qualified,
                             test,
+                            is_type,
                         )
                     };
                     let Some((to, res)) = target else {
@@ -680,6 +706,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+    super::members::resolve(inv, &modules, &all, emit);
 }
 
 // Extension members have a second container, the type they extend.

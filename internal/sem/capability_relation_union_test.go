@@ -423,9 +423,12 @@ class Child : Base(), Tag { override fun size(): Int = 1 }
 `, exhaustive: true},
 	"PHP": {path: "src/Flow.php", source: `<?php
 class Point {
+  const ORIGIN = 0;
   public int $x = 0;
   public int $y = 0;
 }
+
+function origin(): int { return Point::ORIGIN; }
 
 function add(int $a, int $b): int { return $a + $b; }
 
@@ -915,7 +918,9 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 					continue
 				}
 				total++
-				if symbol.Kind == "field" {
+				// A class constant, such as PHP's `const ORIGIN`, is a
+				// variable in a type; reads of it are READS_FIELD too.
+				if symbol.Kind == "field" || symbol.Kind == "variable" && symbol.ContainerID != "" {
 					fields++
 				}
 			}
@@ -923,7 +928,7 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 				t.Fatalf("%s produced no symbols; %s no longer reaches the extractor", language, probe.path)
 			}
 			if fields == 0 {
-				t.Fatalf("%s declares %v but extracts no symbol of kind %q from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
+				t.Fatalf("%s declares %v but extracts no symbol of kind %q, nor a class constant, from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, and constant reads need a constant, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
 			}
 		})
 	}

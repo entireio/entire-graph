@@ -133,23 +133,26 @@ type impactResponse struct {
 	// EvidenceNote explains, when EvidenceState is requires_verification, what to do about
 	// it: the source/test verification path a reader should follow instead of trusting the
 	// counts above as complete. Empty whenever EvidenceState is not requires_verification.
-	EvidenceNote           string                 `json:"evidence_note,omitempty"`
-	MatchBodies            []symbolMatchBody      `json:"match_bodies,omitempty"`
-	DisambiguationRequired bool                   `json:"disambiguation_required"`
-	Definitions            []neighborEndpoint     `json:"definitions,omitempty"`
-	Focus                  *neighborEndpoint      `json:"focus,omitempty"`
-	Container              *neighborEndpoint      `json:"container,omitempty"`
-	Callers                impactSection          `json:"callers"`
-	Callees                impactSection          `json:"callees"`
-	TypeConsumers          impactSection          `json:"type_consumers"`
-	DataFlows              impactSection          `json:"data_flows"`
-	CoChanges              impactSection          `json:"co_changes"`
-	Siblings               impactSection          `json:"siblings"`
-	Traversal              *impactPathReport      `json:"traversal,omitempty"`
-	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
-	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
-	Stats                  sem.ProviderStats      `json:"stats"`
-	Completeness           sem.CompletenessReport `json:"completeness"`
+	EvidenceNote           string             `json:"evidence_note,omitempty"`
+	MatchBodies            []symbolMatchBody  `json:"match_bodies,omitempty"`
+	DisambiguationRequired bool               `json:"disambiguation_required"`
+	Definitions            []neighborEndpoint `json:"definitions,omitempty"`
+	Focus                  *neighborEndpoint  `json:"focus,omitempty"`
+	Container              *neighborEndpoint  `json:"container,omitempty"`
+	Callers                impactSection      `json:"callers"`
+	Callees                impactSection      `json:"callees"`
+	TypeConsumers          impactSection      `json:"type_consumers"`
+	// Readers lists the code that reads the focus as a value, such as a
+	// constant. It is present only when there is one.
+	Readers         *impactSection         `json:"readers,omitempty"`
+	DataFlows       impactSection          `json:"data_flows"`
+	CoChanges       impactSection          `json:"co_changes"`
+	Siblings        impactSection          `json:"siblings"`
+	Traversal       *impactPathReport      `json:"traversal,omitempty"`
+	Warnings        []sem.ProviderWarning  `json:"warnings,omitempty"`
+	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
+	Stats           sem.ProviderStats      `json:"stats"`
+	Completeness    sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	CompletenessScope completenessScope `json:"completeness_scope"`
 }
@@ -567,7 +570,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// adjacency (needed for the depth-2 caller walk) and the focus-touching
 	// edges for every other section on the fly.
 	callsIn := make(map[string][]sem.RelationRecord)
-	var callees, typeEntries, flowEntries, cochangeEntries []impactEntry
+	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries []impactEntry
 	seenCallee := map[string]bool{}
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}
@@ -616,6 +619,8 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 			appendTouching(&typeEntries, relation)
 		case relation.Type == "DATA_FLOWS":
 			appendTouching(&flowEntries, relation)
+		case relation.Type == "READS_FIELD" && relation.ToID == focus.ID:
+			appendTouching(&readerEntries, relation)
 		case relation.Type == "FILE_CHANGES_WITH" && focusFileID != "":
 			otherID := ""
 			if relation.FromID == focusFileID {
@@ -761,6 +766,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
+	if len(readerEntries) > 0 {
+		readers := impactSectionOf(readerEntries, limit)
+		response.Readers = &readers
+	}
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
 	response.Siblings = impactSectionOf(siblings, limit)
 	return response, nil
@@ -920,6 +929,14 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 		cut++
 	}
 	return append(rendered[:cut:cut], marker...)
+}
+
+// readers returns the Readers section, empty when the focus has none.
+func (response impactResponse) readers() impactSection {
+	if response.Readers == nil {
+		return impactSection{}
+	}
+	return *response.Readers
 }
 
 func capImpactSections(response impactResponse, limit int) impactResponse {
@@ -1121,7 +1138,7 @@ func impactDegenerateReason(response impactResponse) string {
 	// though it were a blast radius. Co-change joins the numerator because it is the one heuristic that
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := response.Callers.Total + response.Callees.Total +
-		response.TypeConsumers.Total + response.CoChanges.Total
+		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
 	if structural == 0 {
 		return impactDegenerateNoRelations
 	}
@@ -1129,7 +1146,7 @@ func impactDegenerateReason(response impactResponse) string {
 	// case above, not this one.
 	seen := false
 	for _, section := range []impactSection{
-		response.Callers, response.Callees, response.TypeConsumers, response.DataFlows,
+		response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows,
 	} {
 		for _, entry := range section.Entries {
 			if entry.Endpoint.FilePath == "" {
@@ -1201,6 +1218,9 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
 		response.CoChanges.EvidenceState, response.Siblings.EvidenceState,
 	)
+	if response.Readers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
+	}
 	if r := response.Traversal; r != nil {
 		worst = sem.WorstEvidenceState(worst, r.EvidenceState)
 	}

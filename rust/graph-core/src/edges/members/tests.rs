@@ -1,0 +1,428 @@
+//! Each case pairs the edges the pass adds with a control and with negative
+//! cases that must stay without an edge.
+use crate::model::*;
+
+const REASONS: &[&str] = &[
+    "field type of the holding type",
+    "type argument in the declaration header",
+    "annotation or attribute applied to the declaration",
+    "decorator applied to the declaration",
+    "class literal",
+    "class name literal",
+    "instanceof operand",
+    "caught exception type",
+    "static member access",
+    "typeof operand",
+    "type argument",
+    "read of a constant",
+];
+
+// `from KIND to` for every relation this pass adds, by qualified name.
+fn edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    for (path, text) in files {
+        if path.ends_with("go.mod") {
+            inv.manifests
+                .insert((*path).into(), text.as_bytes().to_vec());
+            continue;
+        }
+        inv.files.push(File {
+            id: format!("file:{path}"),
+            path: (*path).into(),
+            language: language.into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        });
+    }
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = || inv.files.iter().flat_map(|f| &f.symbols);
+    let mut out = Vec::new();
+    crate::edges::signature::resolve(&inv, &mut |r| {
+        if !REASONS.contains(&r.reason.as_str()) {
+            return;
+        }
+        let from = symbols().find(|s| s.id == r.from_id).unwrap();
+        let to = symbols().find(|s| s.id == r.to_id).unwrap();
+        out.push(format!(
+            "{} {} {}",
+            from.qualified_name, r.kind, to.qualified_name
+        ));
+    });
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn want(rows: &[&str]) -> Vec<String> {
+    let mut rows: Vec<_> = rows.iter().map(|r| r.to_string()).collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn field_types_relate_the_holding_type() {
+    let cases: &[(&str, &[(&str, &str)], &[&str])] = &[
+        (
+            "Go",
+            &[(
+                "m/model.go",
+                "package m\ntype Customer struct{ Name string }\ntype Order struct {\n\tBuyer *Customer `json:\"buyer\"`\n\tItems []Customer\n\tNote string\n}\n",
+            )],
+            &["Order USES_TYPE Customer"],
+        ),
+        (
+            "Java",
+            &[
+                ("p/Customer.java", "package p;\npublic class Customer {}\n"),
+                (
+                    "p/Order.java",
+                    "package p;\nimport java.util.List;\npublic class Order {\n  private Customer buyer;\n  private List<Customer> others;\n  private int count;\n}\n",
+                ),
+            ],
+            &["Order USES_TYPE Customer"],
+        ),
+        (
+            "Kotlin",
+            &[(
+                "Model.kt",
+                "package shop\nclass Customer\nclass Order(val owner: Customer) {\n    val buyer: Customer? = null\n}\n",
+            )],
+            &["Order USES_TYPE Customer"],
+        ),
+        (
+            "C#",
+            &[(
+                "Model.cs",
+                "namespace S {\n  public class Widget {}\n  public class Box<T> {}\n  public class Owner {\n    private Box<Widget> _w;\n    public Widget Main { get; set; }\n  }\n}\n",
+            )],
+            &["Owner USES_TYPE Box", "Owner USES_TYPE Widget"],
+        ),
+        (
+            "C++",
+            &[(
+                "model.h",
+                "struct Customer { int id; };\nclass Order {\npublic:\n    Customer buyer;\n    int count;\n};\n",
+            )],
+            &["Order USES_TYPE Customer"],
+        ),
+        (
+            "Rust",
+            &[(
+                "src/lib.rs",
+                "pub struct Logger;\npub struct Dim;\npub struct Config;\npub struct Range;\npub struct Named { lg: Logger, span: std::ops::Range<usize> }\npub struct Wrap(Logger, Config);\npub enum Event {\n    #[allow(dead_code)]\n    Click(Logger),\n    Resize { size: Dim },\n    Quit = 3,\n}\n",
+            )],
+            &[
+                "Event USES_TYPE Dim",
+                "Event USES_TYPE Logger",
+                "Named USES_TYPE Logger",
+                "Wrap USES_TYPE Config",
+                "Wrap USES_TYPE Logger",
+            ],
+        ),
+        (
+            "Swift",
+            &[(
+                "Model.swift",
+                "struct Session {}\nstruct Holder {\n    var s: Session\n}\nenum Event {\n    case started(Session)\n    case stopped(reason: Session)\n    func describe() -> String { return \"\" }\n}\n",
+            )],
+            &["Event USES_TYPE Session", "Holder USES_TYPE Session"],
+        ),
+        (
+            "TypeScript",
+            &[(
+                "src/order.ts",
+                "export class Customer {}\nexport class Order {\n  buyer: Customer;\n  others: Customer[] = [];\n  untyped = 1;\n}\n",
+            )],
+            &["Order USES_TYPE Customer"],
+        ),
+        (
+            "PHP",
+            &[(
+                "src/Order.php",
+                "<?php\nnamespace Shop;\nclass Customer {}\nclass Repo {}\nclass Order {\n    private Customer $buyer;\n    public function __construct(private Repo $repo) {}\n    public function m(Customer $c) { $x = 1; }\n}\n",
+            )],
+            &["Order USES_TYPE Customer", "Order USES_TYPE Repo"],
+        ),
+        (
+            "Python",
+            &[(
+                "shop/order.py",
+                "class Customer:\n    pass\n\n\nclass Repo:\n    pass\n\n\nclass Order:\n    buyer: Customer\n    repo: \"Repo\" = None\n    count: int = 0\n\n    def m(self):\n        local: Customer = None\n        return local\n",
+            )],
+            &["Order USES_TYPE Customer", "Order USES_TYPE Repo"],
+        ),
+        (
+            "Dart",
+            &[(
+                "lib/a.dart",
+                "class Customer {}\nclass Order {\n  Customer buyer;\n  final List<Customer> others = [];\n  var count = 0;\n  Order(this.buyer);\n}\n",
+            )],
+            &["Order USES_TYPE Customer"],
+        ),
+        (
+            "Scala",
+            &[(
+                "a.scala",
+                "class Customer\nclass Repo\nclass Order(val repo: Repo, plain: Customer) {\n  var buyer: Customer = null\n}\ncase class Line(item: Customer, qty: Int)\n",
+            )],
+            &[
+                "Line USES_TYPE Customer",
+                "Order USES_TYPE Customer",
+                "Order USES_TYPE Repo",
+            ],
+        ),
+    ];
+    for (language, files, rows) in cases {
+        assert_eq!(edges(language, files), want(rows), "{language}");
+    }
+}
+
+#[test]
+fn a_type_parameter_field_names_no_repository_type() {
+    let rows = edges(
+        "Java",
+        &[
+            ("p/T.java", "package p;\npublic class T {}\n"),
+            (
+                "p/Box.java",
+                "package p;\npublic class Box<T> {\n  T value;\n}\n",
+            ),
+            (
+                "p/Real.java",
+                "package p;\npublic class Real {\n  T value;\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["Real USES_TYPE T"]));
+}
+
+#[test]
+fn annotations_attributes_and_decorators_relate_what_they_mark() {
+    let cases: &[(&str, &[(&str, &str)], &[&str])] = &[
+        (
+            "Java",
+            &[
+                ("p/Audited.java", "package p;\npublic @interface Audited {}\n"),
+                ("p/Money.java", "package p;\npublic class Money {}\n"),
+                (
+                    "p/Svc.java",
+                    "package p;\n@Audited(Money.class)\npublic class Svc {\n  @Audited\n  public void run() {}\n  @Override\n  public String toString() { return \"\"; }\n  @javax.annotation.Audited\n  public void other() {}\n}\n",
+                ),
+            ],
+            &[
+                "Svc USES_TYPE Audited",
+                "Svc USES_TYPE Money",
+                "Svc.run USES_TYPE Audited",
+            ],
+        ),
+        (
+            "C#",
+            &[(
+                "A.cs",
+                "namespace S {\n  public class AuditedAttribute : System.Attribute {}\n  [Audited, System.Obsolete]\n  public class Svc {\n    [Audited(\"x\")]\n    public void Run() {}\n  }\n}\n",
+            )],
+            &[
+                "Svc USES_TYPE AuditedAttribute",
+                "Svc.Run USES_TYPE AuditedAttribute",
+            ],
+        ),
+        (
+            "PHP",
+            &[(
+                "src/A.php",
+                "<?php\nnamespace Shop;\n#[\\Attribute]\nclass Marker {}\n#[Marker, Deprecated('x')]\nclass Home {\n    #[Marker]\n    public function run() {}\n}\n",
+            )],
+            &["Home USES_TYPE Marker", "Home.run USES_TYPE Marker"],
+        ),
+        (
+            "Kotlin",
+            &[(
+                "A.kt",
+                "package p\nannotation class Entity(val name: String)\n@Entity(\"u\")\nclass User\n",
+            )],
+            &["User USES_TYPE Entity"],
+        ),
+        (
+            "Python",
+            &[(
+                "svc.py",
+                "def log_call(fn):\n    return fn\n\n\nclass Marker:\n    pass\n\n\n@Marker\nclass Svc:\n    @log_call\n    def plain(self):\n        pass\n\n    @staticmethod\n    def other():\n        pass\n\n\n@log_call\ndef top():\n    pass\n",
+            )],
+            &[
+                "Svc USES_TYPE Marker",
+                "Svc.plain CALLS log_call",
+                "top CALLS log_call",
+            ],
+        ),
+        (
+            "TypeScript",
+            &[
+                (
+                    "src/deco.ts",
+                    "export function Log(target: any): any { return target; }\nexport function Auth(role: string): any { return (t: any) => t; }\n",
+                ),
+                (
+                    "src/svc.ts",
+                    "import { Log, Auth } from \"./deco\";\n@Log\nexport class TSvc {\n  @Auth(\"admin\")\n  run() {}\n}\n",
+                ),
+            ],
+            &["TSvc CALLS Log", "TSvc.run CALLS Auth"],
+        ),
+    ];
+    for (language, files, rows) in cases {
+        assert_eq!(edges(language, files), want(rows), "{language}");
+    }
+}
+
+#[test]
+fn php_type_operators_relate_the_code_that_names_them() {
+    let rows = edges(
+        "PHP",
+        &[(
+            "src/A.php",
+            "<?php\nnamespace App;\nclass InstT {}\nclass CatchT extends \\Exception {}\nclass OtherT extends \\Exception {}\nclass ConstT { const LIMIT = 3; public static $count = 0; }\nclass RefT {}\nclass Svc {\n    const OWN = 1;\n    public function run($x, $o) {\n        if ($x instanceof InstT) { return ConstT::LIMIT + ConstT::$count; }\n        try { $n = RefT::class; } catch (CatchT | OtherT $e) { return 0; }\n        return self::OWN + static::OWN + $o::OWN;\n    }\n}\n",
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Svc.run READS_FIELD ConstT.LIMIT",
+            "Svc.run READS_FIELD Svc.OWN",
+            "Svc.run USES_TYPE CatchT",
+            "Svc.run USES_TYPE ConstT",
+            "Svc.run USES_TYPE InstT",
+            "Svc.run USES_TYPE OtherT",
+            "Svc.run USES_TYPE RefT",
+        ])
+    );
+}
+
+#[test]
+fn csharp_type_arguments_relate_their_user() {
+    let rows = edges(
+        "C#",
+        &[(
+            "A.cs",
+            "namespace App {\n  public class Widget {}\n  public class IEpsilon {}\n  public class Count {}\n  public interface IFixture<T> {}\n  public class Reg { public T Do<T>() { return default(T); } }\n  public class Tests : IFixture<Widget> {\n    public void Run(Reg r, int a, int b) {\n      r.Do<IEpsilon>();\n      var t = typeof(Count);\n      for (int i = 0; i<a; i++) {}\n      if (a < b && b > (a)) {}\n    }\n  }\n  public class Generic<T> { public void M() { var x = typeof(T); } }\n}\n",
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Tests USES_TYPE Widget",
+            "Tests.Run USES_TYPE Count",
+            "Tests.Run USES_TYPE IEpsilon",
+        ])
+    );
+}
+
+#[test]
+fn class_literals_relate_the_code_that_names_them() {
+    let rows = edges(
+        "Kotlin",
+        &[(
+            "A.kt",
+            "package p\nclass Customer\nfun use(): Any = Customer::class\nfun builtin(): Any = String::class\n",
+        )],
+    );
+    assert_eq!(rows, want(&["use USES_TYPE Customer"]));
+}
+
+#[test]
+fn constant_reads_relate_the_reader() {
+    // Go: the same package, or a package through its import.
+    let rows = edges(
+        "Go",
+        &[
+            ("go.mod", "module example.invalid/m\n\ngo 1.22\n"),
+            ("a/a.go", "package a\n\nconst Limit = 3\n\nvar Mutable = 1\n\ntype Cfg struct{ Limit int }\n"),
+            (
+                "b/b.go",
+                "package b\n\nimport \"example.invalid/m/a\"\n\nconst Own = 1\n\nfunc Uses() int { return Limit + Own + a.Mutable }\n\nfunc Qualified() int { return a.Limit }\n\nfunc Key() a.Cfg { return a.Cfg{Limit: 2} }\n\nfunc Shadow() int { Own := 2; return Own }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&["Qualified READS_FIELD Limit", "Uses READS_FIELD Own"])
+    );
+
+    // TypeScript: a direct import, a barrel and a namespace import.
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const MAX_ITEMS = 10;\nexport const OTHER = 1;\nexport let mutable = 2;\n"),
+            ("src/d.ts", "export const NOT_IMPORTED = 3;\n"),
+            ("src/index.ts", "export { MAX_ITEMS, OTHER } from \"./c\";\n"),
+            (
+                "src/u.ts",
+                "import { MAX_ITEMS } from \"./index\";\nimport * as ns from \"./c\";\nimport { mutable } from \"./c\";\nexport function reads() { return MAX_ITEMS + ns.OTHER + mutable; }\nexport function shadow() { const MAX_ITEMS = 1; return MAX_ITEMS; }\nexport function param(MAX_ITEMS: number) { return MAX_ITEMS; }\nexport function prop(o: any) { return o.MAX_ITEMS + { MAX_ITEMS: 2 }.MAX_ITEMS; }\nexport function unimported() { return NOT_IMPORTED; }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&["reads READS_FIELD MAX_ITEMS", "reads READS_FIELD OTHER"])
+    );
+
+    // Java and C#: through the owner, or bare inside it.
+    let rows = edges(
+        "Java",
+        &[
+            (
+                "p/Customer.java",
+                "package p;\npublic class Customer {\n  public static final int MAX = 3;\n  public static int counter = 0;\n  int limit() { return MAX; }\n}\n",
+            ),
+            (
+                "p/Order.java",
+                "package p;\npublic class Order {\n  int limit() { return Customer.MAX + Customer.counter; }\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Customer.limit READS_FIELD Customer.MAX",
+            "Order.limit READS_FIELD Customer.MAX",
+        ])
+    );
+    let rows = edges(
+        "C#",
+        &[(
+            "A.cs",
+            "namespace S {\n  public class Customer { public const int Max = 3; public static readonly int Min = 1; public int Plain; }\n  public class Order { int Limit() { return Customer.Max + Customer.Min + new Customer().Plain; } }\n}\n",
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Order.Limit READS_FIELD Customer.Max",
+            "Order.Limit READS_FIELD Customer.Min",
+        ])
+    );
+}
+
+// Masked string bodies are not always character boundaries of the source.
+#[test]
+fn non_ascii_text_beside_members_is_read_safely() {
+    let rows = edges(
+        "Scala",
+        &[(
+            "a.scala",
+            "class Customer\nclass Order {\n  val label: String = \"Größe ünd Maß\"\n  var buyer: Customer = null\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Order USES_TYPE Customer"]));
+    let rows = edges(
+        "Python",
+        &[(
+            "a.py",
+            "class Customer:\n    pass\n\n\nclass Order:\n    note: str = \"Größe\"  # ünd\n    buyer: Customer  # Maß\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Order USES_TYPE Customer"]));
+}

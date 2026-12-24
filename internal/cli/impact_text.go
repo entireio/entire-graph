@@ -82,6 +82,10 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if len(mentions) > 0 {
 		fmt.Fprintf(out, "- %d documentation mention%s\n", len(mentions), pluralSuffix(len(mentions)))
 	}
+	readers := response.readers()
+	if readers.Total > 0 {
+		fmt.Fprintf(out, "- %d reader%s\n", readers.Total, pluralSuffix(readers.Total))
+	}
 	if len(flows) > 0 {
 		fmt.Fprintf(out, "- %d additional data flow%s\n", len(flows), pluralSuffix(len(flows)))
 	}
@@ -141,6 +145,7 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		fmt.Fprintf(out, "- ... +%d more callees (use --format json for the full list)\n", omitted)
 	}
 	section(fmt.Sprintf("Types (%d)", len(types)), types, len(types), false)
+	section(fmt.Sprintf("Readers (%d) — read this value", readers.Total), readers.Entries, readers.Total, false)
 	section(fmt.Sprintf("Data flows (%d additional)", len(flows)), flows, len(flows), true)
 	section(fmt.Sprintf("Co-change coupling (%d)", response.CoChanges.Total), response.CoChanges.Entries, response.CoChanges.Total, false)
 	section(fmt.Sprintf("Same-container siblings (%d)", response.Siblings.Total), response.Siblings.Entries, response.Siblings.Total, false)

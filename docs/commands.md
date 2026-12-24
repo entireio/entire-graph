@@ -49,7 +49,7 @@ default**; `--head` switches to the committed tree.
 | `def` | Declarations, fields, and methods for one or more names. Defaults to text. |
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
-| `impact` | By default, two hops of callers plus callees, types, data flows, co-change and siblings. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
+| `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names
@@ -58,6 +58,8 @@ requests also fail when their complete structural envelope cannot fit.
 
 The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
 The caller and callee lists in `impact` also include `ASYNC_CALLS`.
+`impact` on a constant lists the code that reads it (`READS_FIELD`) under
+`Readers`; JSON carries a `readers` section only when there is one.
 `impact` on a method also lists the callers of every method it overrides or
 implements, following `OVERRIDES` up to eight levels, marked
 `[via Base.run, through base]`. Such a call may dispatch to another override,

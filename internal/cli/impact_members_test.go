@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestImpactListsHoldingTypesAndConstantReaders runs impact over the
+// testdata/impact-members fixtures: each declares Customer and an Order that
+// holds it in a field, and some read an exported constant, one of them
+// through a barrel file. A Customer whose only use is a field type used to
+// have no incoming edge at all.
+func TestImpactListsHoldingTypesAndConstantReaders(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		fixture, constant, reader string
+	}{
+		{fixture: "cpp"},
+		{fixture: "csharp", constant: "Max", reader: "Order.Limit"},
+		{fixture: "dart"},
+		{fixture: "go", constant: "MaxItems", reader: "Limit"},
+		{fixture: "java", constant: "MAX", reader: "Order.limit"},
+		{fixture: "kotlin"},
+		{fixture: "php", constant: "MAX", reader: "Order.limit"},
+		{fixture: "py"},
+		{fixture: "rust"},
+		{fixture: "scala"},
+		{fixture: "swift"},
+		{fixture: "ts", constant: "MAX_ITEMS", reader: "Order.limit"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
+			repo := impactMembersRepo(t, tc.fixture)
+			got := impactMembersJSON(t, repo, "Customer")
+			if !impactSectionHas(got.TypeConsumers, "Order", "in") {
+				t.Fatalf("impact on Customer lists no holding type Order: %+v", got.TypeConsumers)
+			}
+			if tc.constant == "" {
+				return
+			}
+			got = impactMembersJSON(t, repo, tc.constant)
+			if got.Readers == nil || !impactSectionHas(*got.Readers, tc.reader, "in") {
+				t.Fatalf("impact on %s lists no reader %s: %+v", tc.constant, tc.reader, got.Readers)
+			}
+		})
+	}
+}
+
+// A type that nothing holds and a constant that nothing reads keep their
+// empty sections, and the readers key stays out of the JSON answer.
+func TestImpactWithoutReadersOmitsTheSection(t *testing.T) {
+	t.Parallel()
+	repo := impactMembersRepo(t, "go")
+	got := impactMembersJSON(t, repo, "Order")
+	if got.Readers != nil {
+		t.Fatalf("readers on a type: %+v", got.Readers)
+	}
+	if impactSectionHas(got.TypeConsumers, "Customer", "in") {
+		t.Fatalf("Customer does not hold Order: %+v", got.TypeConsumers)
+	}
+	var out bytes.Buffer
+	err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "impact-test", Stdout: &out},
+		[]string{"impact", "--symbol", "Order", "--format", "json", "--no-cache"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out.Bytes(), []byte(`"readers"`)) {
+		t.Fatalf("readers key without readers:\n%s", out.String())
+	}
+}
+
+func impactMembersRepo(t *testing.T, fixture string) string {
+	t.Helper()
+	repo := t.TempDir()
+	root := filepath.Join("testdata", "impact-members", fixture)
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		write(t, repo, filepath.ToSlash(rel), string(content))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Impact Test")
+	git(t, repo, "config", "user.email", "impact@example.invalid")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "fixture")
+	return repo
+}
+
+func impactMembersJSON(t *testing.T, repo, symbol string) impactResponse {
+	t.Helper()
+	var out bytes.Buffer
+	err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "impact-test", Stdout: &out},
+		[]string{"impact", "--symbol", symbol, "--format", "json", "--no-cache"})
+	var got impactResponse
+	if err != nil || json.Unmarshal(out.Bytes(), &got) != nil {
+		t.Fatalf("impact %s: %v\n%s", symbol, err, out.String())
+	}
+	if got.DisambiguationRequired || got.Focus == nil || got.Focus.Name != symbol {
+		t.Fatalf("impact %s did not focus one symbol:\n%s", symbol, out.String())
+	}
+	return got
+}
+
+func impactSectionHas(section impactSection, qualifiedName, direction string) bool {
+	for _, entry := range section.Entries {
+		if entry.Endpoint.QualifiedName == qualifiedName && entry.Direction == direction {
+			return true
+		}
+	}
+	return false
+}
