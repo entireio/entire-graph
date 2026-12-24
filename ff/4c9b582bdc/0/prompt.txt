@@ -1,0 +1,13 @@
+3440 is merged.
+
+---
+
+Is the local entire-graph now using the latest main with Rust?
+
+---
+
+Rebuild and reinstall entire-graph from latest main and verify it’s using Rust by default.
+
+---
+
+Then update this repo's agent instructions to always use the latest main with Rust
