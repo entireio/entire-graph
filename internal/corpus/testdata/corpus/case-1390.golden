@@ -13,11 +13,12 @@ symbol TypeScript:src/a.ts:function:tsOne 1-1 "function tsOne(): number"
 symbol TypeScript:src/b.mts:function:mtsFn 1-1 "function mtsFn(): number"
 symbol TypeScript:src/b.mts:function:mtsSym 1-1 "mtsSym = (): number =>"
 symbol TypeScript:src/c.cts:function:ctsFn 1-1 "function ctsFn(): number"
-DEFINES file:scripts/p.js -> JavaScript:scripts/p.js:function:plainJs exact 1
-DEFINES file:scripts/tool.cjs -> JavaScript:scripts/tool.cjs:function:cjsOnlySymbol exact 1
-DEFINES file:scripts/tool.mjs -> JavaScript:scripts/tool.mjs:function:mjsOnlySymbol exact 1
-DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:tsOne exact 1
-DEFINES file:src/b.mts -> TypeScript:src/b.mts:function:mtsFn exact 1
-DEFINES file:src/b.mts -> TypeScript:src/b.mts:function:mtsSym exact 1
-DEFINES file:src/c.cts -> TypeScript:src/c.cts:function:ctsFn exact 1
-SIMILAR_TO TypeScript:src/b.mts:function:mtsFn -> TypeScript:src/b.mts:function:mtsSym pattern 1
+DEFINES file:scripts/p.js -> JavaScript:scripts/p.js:function:plainJs exact 1 file/symbol
+DEFINES file:scripts/tool.cjs -> JavaScript:scripts/tool.cjs:function:cjsOnlySymbol exact 1 file/symbol
+DEFINES file:scripts/tool.mjs -> JavaScript:scripts/tool.mjs:function:mjsOnlySymbol exact 1 file/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:tsOne exact 1 file/symbol
+DEFINES file:src/b.mts -> TypeScript:src/b.mts:function:mtsFn exact 1 file/symbol
+DEFINES file:src/b.mts -> TypeScript:src/b.mts:function:mtsSym exact 1 file/symbol
+DEFINES file:src/c.cts -> TypeScript:src/c.cts:function:ctsFn exact 1 file/symbol
+SIMILAR_TO TypeScript:src/b.mts:function:mtsFn -> TypeScript:src/b.mts:function:mtsSym pattern 1 workspace/symbol
+records sha256 531783cf90adab71a194c65880b2b133e0521a38604d251a6333f6b14621a490

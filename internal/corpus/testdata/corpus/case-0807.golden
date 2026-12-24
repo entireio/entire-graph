@@ -36,62 +36,63 @@ symbol Lua:h.lua:function:calldump 2-3 "local function calldump()"
 symbol Python:i.py:function:_load 1-2 "def _load()"
 symbol Python:i.py:function:load 3-4 "def load()"
 symbol Python:i.py:function:callload 5-6 "def callload()"
-CALLS C:c.c:function:callput -> C:c.c:function:put exact 0.92
-CALLS C:c.c:function:put -> C:c.c:function:_put exact 0.92
-CALLS JavaScript:a.js:function:caller -> JavaScript:a.js:function:save exact 0.92
-CALLS JavaScript:a.js:function:save -> JavaScript:a.js:function:_save exact 0.92
-CALLS Kotlin:f.kt:function:callstash -> Kotlin:f.kt:function:stash exact 0.92
-CALLS Kotlin:f.kt:function:stash -> Kotlin:f.kt:function:_stash exact 0.92
-CALLS Lua:h.lua:function:calldump -> Lua:h.lua:function:dump exact 0.92
-CALLS Lua:h.lua:function:dump -> Lua:h.lua:function:_dump exact 0.92
-CALLS PHP:d.php:function:callkeep -> PHP:d.php:function:keep exact 0.92
-CALLS PHP:d.php:function:keep -> PHP:d.php:function:_keep exact 0.92
-CALLS Python:i.py:function:callload -> Python:i.py:function:load exact 0.92
-CALLS Python:i.py:function:load -> Python:i.py:function:_load exact 0.92
-CALLS Ruby:e.rb:function:callhold -> Ruby:e.rb:function:hold exact 0.92
-CALLS Ruby:e.rb:function:hold -> Ruby:e.rb:function:_hold exact 0.92
-CALLS Swift:g.swift:function:callpark -> Swift:g.swift:function:park exact 0.92
-CALLS Swift:g.swift:function:park -> Swift:g.swift:function:_park exact 0.92
-CALLS TypeScript:b.ts:function:callStore -> TypeScript:b.ts:function:store exact 0.92
-CALLS TypeScript:b.ts:function:store -> TypeScript:b.ts:function:_store exact 0.92
-DATA_FLOWS C:c.c:function:_put -> C:c.c:function:put exact 0.75
-DATA_FLOWS C:c.c:function:put -> C:c.c:function:callput exact 0.75
-DATA_FLOWS JavaScript:a.js:function:_save -> JavaScript:a.js:function:save exact 0.75
-DATA_FLOWS JavaScript:a.js:function:save -> JavaScript:a.js:function:caller exact 0.75
-DATA_FLOWS Kotlin:f.kt:function:_stash -> Kotlin:f.kt:function:stash exact 0.75
-DATA_FLOWS Kotlin:f.kt:function:stash -> Kotlin:f.kt:function:callstash exact 0.75
-DATA_FLOWS Lua:h.lua:function:_dump -> Lua:h.lua:function:dump exact 0.75
-DATA_FLOWS Lua:h.lua:function:dump -> Lua:h.lua:function:calldump exact 0.75
-DATA_FLOWS PHP:d.php:function:_keep -> PHP:d.php:function:keep exact 0.75
-DATA_FLOWS PHP:d.php:function:keep -> PHP:d.php:function:callkeep exact 0.75
-DATA_FLOWS Python:i.py:function:_load -> Python:i.py:function:load exact 0.75
-DATA_FLOWS Python:i.py:function:load -> Python:i.py:function:callload exact 0.75
-DATA_FLOWS Swift:g.swift:function:_park -> Swift:g.swift:function:park exact 0.75
-DATA_FLOWS Swift:g.swift:function:park -> Swift:g.swift:function:callpark exact 0.75
-DEFINES file:a.js -> JavaScript:a.js:function:_save exact 1
-DEFINES file:a.js -> JavaScript:a.js:function:caller exact 1
-DEFINES file:a.js -> JavaScript:a.js:function:save exact 1
-DEFINES file:b.ts -> TypeScript:b.ts:function:_store exact 1
-DEFINES file:b.ts -> TypeScript:b.ts:function:callStore exact 1
-DEFINES file:b.ts -> TypeScript:b.ts:function:store exact 1
-DEFINES file:c.c -> C:c.c:function:_put exact 1
-DEFINES file:c.c -> C:c.c:function:callput exact 1
-DEFINES file:c.c -> C:c.c:function:put exact 1
-DEFINES file:d.php -> PHP:d.php:function:_keep exact 1
-DEFINES file:d.php -> PHP:d.php:function:callkeep exact 1
-DEFINES file:d.php -> PHP:d.php:function:keep exact 1
-DEFINES file:e.rb -> Ruby:e.rb:function:_hold exact 1
-DEFINES file:e.rb -> Ruby:e.rb:function:callhold exact 1
-DEFINES file:e.rb -> Ruby:e.rb:function:hold exact 1
-DEFINES file:f.kt -> Kotlin:f.kt:function:_stash exact 1
-DEFINES file:f.kt -> Kotlin:f.kt:function:callstash exact 1
-DEFINES file:f.kt -> Kotlin:f.kt:function:stash exact 1
-DEFINES file:g.swift -> Swift:g.swift:function:_park exact 1
-DEFINES file:g.swift -> Swift:g.swift:function:callpark exact 1
-DEFINES file:g.swift -> Swift:g.swift:function:park exact 1
-DEFINES file:h.lua -> Lua:h.lua:function:_dump exact 1
-DEFINES file:h.lua -> Lua:h.lua:function:calldump exact 1
-DEFINES file:h.lua -> Lua:h.lua:function:dump exact 1
-DEFINES file:i.py -> Python:i.py:function:_load exact 1
-DEFINES file:i.py -> Python:i.py:function:callload exact 1
-DEFINES file:i.py -> Python:i.py:function:load exact 1
+CALLS C:c.c:function:callput -> C:c.c:function:put exact 0.92 file/symbol
+CALLS C:c.c:function:put -> C:c.c:function:_put exact 0.92 file/symbol
+CALLS JavaScript:a.js:function:caller -> JavaScript:a.js:function:save exact 0.92 file/symbol
+CALLS JavaScript:a.js:function:save -> JavaScript:a.js:function:_save exact 0.92 file/symbol
+CALLS Kotlin:f.kt:function:callstash -> Kotlin:f.kt:function:stash exact 0.92 file/symbol
+CALLS Kotlin:f.kt:function:stash -> Kotlin:f.kt:function:_stash exact 0.92 file/symbol
+CALLS Lua:h.lua:function:calldump -> Lua:h.lua:function:dump exact 0.92 file/symbol
+CALLS Lua:h.lua:function:dump -> Lua:h.lua:function:_dump exact 0.92 file/symbol
+CALLS PHP:d.php:function:callkeep -> PHP:d.php:function:keep exact 0.92 file/symbol
+CALLS PHP:d.php:function:keep -> PHP:d.php:function:_keep exact 0.92 file/symbol
+CALLS Python:i.py:function:callload -> Python:i.py:function:load exact 0.92 file/symbol
+CALLS Python:i.py:function:load -> Python:i.py:function:_load exact 0.92 file/symbol
+CALLS Ruby:e.rb:function:callhold -> Ruby:e.rb:function:hold exact 0.92 file/symbol
+CALLS Ruby:e.rb:function:hold -> Ruby:e.rb:function:_hold exact 0.92 file/symbol
+CALLS Swift:g.swift:function:callpark -> Swift:g.swift:function:park exact 0.92 file/symbol
+CALLS Swift:g.swift:function:park -> Swift:g.swift:function:_park exact 0.92 file/symbol
+CALLS TypeScript:b.ts:function:callStore -> TypeScript:b.ts:function:store exact 0.92 file/symbol
+CALLS TypeScript:b.ts:function:store -> TypeScript:b.ts:function:_store exact 0.92 file/symbol
+DATA_FLOWS C:c.c:function:_put -> C:c.c:function:put exact 0.75 file/symbol
+DATA_FLOWS C:c.c:function:put -> C:c.c:function:callput exact 0.75 file/symbol
+DATA_FLOWS JavaScript:a.js:function:_save -> JavaScript:a.js:function:save exact 0.75 file/symbol
+DATA_FLOWS JavaScript:a.js:function:save -> JavaScript:a.js:function:caller exact 0.75 file/symbol
+DATA_FLOWS Kotlin:f.kt:function:_stash -> Kotlin:f.kt:function:stash exact 0.75 file/symbol
+DATA_FLOWS Kotlin:f.kt:function:stash -> Kotlin:f.kt:function:callstash exact 0.75 file/symbol
+DATA_FLOWS Lua:h.lua:function:_dump -> Lua:h.lua:function:dump exact 0.75 file/symbol
+DATA_FLOWS Lua:h.lua:function:dump -> Lua:h.lua:function:calldump exact 0.75 file/symbol
+DATA_FLOWS PHP:d.php:function:_keep -> PHP:d.php:function:keep exact 0.75 file/symbol
+DATA_FLOWS PHP:d.php:function:keep -> PHP:d.php:function:callkeep exact 0.75 file/symbol
+DATA_FLOWS Python:i.py:function:_load -> Python:i.py:function:load exact 0.75 file/symbol
+DATA_FLOWS Python:i.py:function:load -> Python:i.py:function:callload exact 0.75 file/symbol
+DATA_FLOWS Swift:g.swift:function:_park -> Swift:g.swift:function:park exact 0.75 file/symbol
+DATA_FLOWS Swift:g.swift:function:park -> Swift:g.swift:function:callpark exact 0.75 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:_save exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:caller exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:save exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:_store exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:callStore exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:store exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:_put exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:callput exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:put exact 1 file/symbol
+DEFINES file:d.php -> PHP:d.php:function:_keep exact 1 file/symbol
+DEFINES file:d.php -> PHP:d.php:function:callkeep exact 1 file/symbol
+DEFINES file:d.php -> PHP:d.php:function:keep exact 1 file/symbol
+DEFINES file:e.rb -> Ruby:e.rb:function:_hold exact 1 file/symbol
+DEFINES file:e.rb -> Ruby:e.rb:function:callhold exact 1 file/symbol
+DEFINES file:e.rb -> Ruby:e.rb:function:hold exact 1 file/symbol
+DEFINES file:f.kt -> Kotlin:f.kt:function:_stash exact 1 file/symbol
+DEFINES file:f.kt -> Kotlin:f.kt:function:callstash exact 1 file/symbol
+DEFINES file:f.kt -> Kotlin:f.kt:function:stash exact 1 file/symbol
+DEFINES file:g.swift -> Swift:g.swift:function:_park exact 1 file/symbol
+DEFINES file:g.swift -> Swift:g.swift:function:callpark exact 1 file/symbol
+DEFINES file:g.swift -> Swift:g.swift:function:park exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:_dump exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:calldump exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:dump exact 1 file/symbol
+DEFINES file:i.py -> Python:i.py:function:_load exact 1 file/symbol
+DEFINES file:i.py -> Python:i.py:function:callload exact 1 file/symbol
+DEFINES file:i.py -> Python:i.py:function:load exact 1 file/symbol
+records sha256 4b4481842bbdf210c3a08f2cfddf57634fd802d3d746f02ab656a372c1620765

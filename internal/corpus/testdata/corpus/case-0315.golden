@@ -7,16 +7,17 @@ file "packages/app/src/main.ts" TypeScript
 file "packages/lib/package.json" JSON
 file "packages/lib/src/index.ts" TypeScript
 file "packages/lib/src/testing/index.ts" TypeScript
-symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore"
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
 symbol TypeScript:packages/app/src/main.ts:function:main 3-3 "function main()"
 symbol TypeScript:packages/lib/src/index.ts:function:root 1-1 "function root()"
 symbol TypeScript:packages/lib/src/testing/index.ts:function:mock 1-1 "function mock()"
-CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/src/index.ts:function:root import_resolved 0.86
-CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/src/testing/index.ts:function:mock import_resolved 0.86
-DATA_FLOWS TypeScript:packages/lib/src/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75
-DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1
-DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1
-DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:root exact 1
-DEFINES file:packages/lib/src/testing/index.ts -> TypeScript:packages/lib/src/testing/index.ts:function:mock exact 1
-IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/index.ts import_resolved 0.89
-IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/testing/index.ts import_resolved 0.89
+CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/src/index.ts:function:root import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/src/testing/index.ts:function:mock import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:packages/lib/src/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1 file/symbol
+DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:root exact 1 file/symbol
+DEFINES file:packages/lib/src/testing/index.ts -> TypeScript:packages/lib/src/testing/index.ts:function:mock exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/index.ts import_resolved 0.89 module/file
+IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/testing/index.ts import_resolved 0.89 module/file
+records sha256 02c14f7cc2af5ab68f945e173a84efaff9751260c3a554f0f7e638f2b4c4ebb1

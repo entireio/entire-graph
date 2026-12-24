@@ -6,8 +6,9 @@ symbol SQL:c.sql:function:in_comment 2-7 "CREATE FUNCTION in_comment() RETURNS I
 symbol SQL:c.sql:function:in_string 8-12 "CREATE FUNCTION in_string() RETURNS INTEGER AS $$"
 symbol SQL:c.sql:function:in_block_comment 13-18 "CREATE FUNCTION in_block_comment() RETURNS INTEGER AS $$"
 symbol SQL:c.sql:function:none 19-23 "CREATE FUNCTION none() RETURNS INTEGER AS $$"
-DEFINES file:c.sql -> SQL:c.sql:function:helper exact 1
-DEFINES file:c.sql -> SQL:c.sql:function:in_block_comment exact 1
-DEFINES file:c.sql -> SQL:c.sql:function:in_comment exact 1
-DEFINES file:c.sql -> SQL:c.sql:function:in_string exact 1
-DEFINES file:c.sql -> SQL:c.sql:function:none exact 1
+DEFINES file:c.sql -> SQL:c.sql:function:helper exact 1 file/symbol
+DEFINES file:c.sql -> SQL:c.sql:function:in_block_comment exact 1 file/symbol
+DEFINES file:c.sql -> SQL:c.sql:function:in_comment exact 1 file/symbol
+DEFINES file:c.sql -> SQL:c.sql:function:in_string exact 1 file/symbol
+DEFINES file:c.sql -> SQL:c.sql:function:none exact 1 file/symbol
+records sha256 0b98ad4ca3f0bf8418a631cd02b5870bedb9a6fbfafb234fbc24315cd260d202

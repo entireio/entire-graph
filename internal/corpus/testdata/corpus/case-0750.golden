@@ -7,8 +7,9 @@ file "lib/y.sh" Bash
 symbol Bash:bin/lib/x.sh:function:xfn 1-1 "xfn()"
 symbol Bash:bin/lib/z.sh:function:zfn 1-1 "zfn()"
 symbol Bash:lib/y.sh:function:yfn 1-1 "yfn()"
-CALLS file:bin/run.sh -> Bash:bin/lib/z.sh:function:zfn import_resolved 0.9
-DEFINES file:bin/lib/x.sh -> Bash:bin/lib/x.sh:function:xfn exact 1
-DEFINES file:bin/lib/z.sh -> Bash:bin/lib/z.sh:function:zfn exact 1
-DEFINES file:lib/y.sh -> Bash:lib/y.sh:function:yfn exact 1
-IMPORTS file:bin/run.sh -> file:bin/lib/z.sh import_resolved 0.9
+CALLS file:bin/run.sh -> Bash:bin/lib/z.sh:function:zfn import_resolved 0.9 module/symbol
+DEFINES file:bin/lib/x.sh -> Bash:bin/lib/x.sh:function:xfn exact 1 file/symbol
+DEFINES file:bin/lib/z.sh -> Bash:bin/lib/z.sh:function:zfn exact 1 file/symbol
+DEFINES file:lib/y.sh -> Bash:lib/y.sh:function:yfn exact 1 file/symbol
+IMPORTS file:bin/run.sh -> file:bin/lib/z.sh import_resolved 0.9 module/file
+records sha256 3cb99e22726f728db77d7c9e493ce4a2e6772135da9901bc2e744fa17cb2b8e8

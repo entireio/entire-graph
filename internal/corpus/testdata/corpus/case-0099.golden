@@ -3,6 +3,7 @@ languages Groovy=semantic
 file "ctl.groovy" Groovy
 symbol Groovy:ctl.groovy:function:buildApp 1-1 "def buildApp()"
 symbol Groovy:ctl.groovy:function:deploy 2-2 "def deploy()"
-CALLS Groovy:ctl.groovy:function:deploy -> Groovy:ctl.groovy:function:buildApp exact 0.92
-DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:buildApp exact 1
-DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:deploy exact 1
+CALLS Groovy:ctl.groovy:function:deploy -> Groovy:ctl.groovy:function:buildApp exact 0.92 file/symbol
+DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:buildApp exact 1 file/symbol
+DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:deploy exact 1 file/symbol
+records sha256 3ae6e163cc6c20c87edf40ae8ba7b04bccc9d9402880e074f23b51a5887173da

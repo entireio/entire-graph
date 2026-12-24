@@ -12,9 +12,10 @@ symbol Lean:m2.lean:document:m2 1-2 "lean document m2"
 symbol Lean:m3.lean:document:m3 1-2 "lean document m3"
 symbol Lean:m4.lean:document:m4 1-2 "lean document m4"
 symbol Lean:m5.lean:document:m5 1-2 "lean document m5"
-DEFINES file:a.py -> Python:a.py:function:f exact 1
-DEFINES file:m1.lean -> Lean:m1.lean:document:m1 exact 1
-DEFINES file:m2.lean -> Lean:m2.lean:document:m2 exact 1
-DEFINES file:m3.lean -> Lean:m3.lean:document:m3 exact 1
-DEFINES file:m4.lean -> Lean:m4.lean:document:m4 exact 1
-DEFINES file:m5.lean -> Lean:m5.lean:document:m5 exact 1
+DEFINES file:a.py -> Python:a.py:function:f exact 1 file/symbol
+DEFINES file:m1.lean -> Lean:m1.lean:document:m1 exact 1 file/symbol
+DEFINES file:m2.lean -> Lean:m2.lean:document:m2 exact 1 file/symbol
+DEFINES file:m3.lean -> Lean:m3.lean:document:m3 exact 1 file/symbol
+DEFINES file:m4.lean -> Lean:m4.lean:document:m4 exact 1 file/symbol
+DEFINES file:m5.lean -> Lean:m5.lean:document:m5 exact 1 file/symbol
+records sha256 7a37f45e7da2cf3174fe0e0ad6e3bbed54c3fff36dca02bdbce307ec5b772b32

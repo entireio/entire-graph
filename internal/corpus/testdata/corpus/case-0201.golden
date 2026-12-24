@@ -7,9 +7,15 @@ file "chart/templates/deploy.yaml" YAML
 file "chart/values.yaml" YAML
 file "src/a.py" Python
 file "src/bad.yaml" YAML
+external external:config:kubernetes/apiVersion config "kubernetes/apiVersion"
+external external:config:kubernetes/deployment.{{ include "chart.fullname" . }} config "kubernetes/deployment.{{ include \"chart.fullname\" . }}"
+external external:config:kubernetes/image/{{ config "kubernetes/image/{{"
+external external:config:kubernetes/kind config "kubernetes/kind"
+external external:config:kubernetes/metadata config "kubernetes/metadata"
+external external:config:kubernetes/spec config "kubernetes/spec"
 symbol YAML:chart/Chart.yaml:section:apiVersion 1-1 "section apiVersion"
 symbol YAML:chart/Chart.yaml:section:version 3-4 "section version"
-symbol YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} 1-16 "kubernetes resource Deployment.{{ include \"chart.fullname\" . }}"
+symbol YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} 1-16 "kubernetes resource Deployment.{{ include \"chart.fullname\" . }}" qualified "Deployment.{{ include \"chart.fullname\" . }}"
 symbol YAML:chart/templates/deploy.yaml:section:apiVersion 2-2 "section apiVersion" in YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }}
 symbol YAML:chart/templates/deploy.yaml:section:kind 3-3 "section kind" in YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }}
 symbol YAML:chart/templates/deploy.yaml:section:metadata 4-7 "section metadata" in YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }}
@@ -19,25 +25,26 @@ symbol YAML:chart/values.yaml:section:replicas 2-2 "section replicas"
 symbol YAML:chart/values.yaml:section:image 3-4 "section image"
 symbol Python:src/a.py:function:f 1-2 "def f()"
 symbol YAML:src/bad.yaml:section:key 1-3 "section key"
-CONFIGURES YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> external:config:kubernetes/deployment.{{ include "chart.fullname" . }} pattern 0.9
-CONFIGURES YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> external:config:kubernetes/image/{{ pattern 0.82
-CONFIGURES YAML:chart/templates/deploy.yaml:section:apiVersion -> external:config:kubernetes/apiVersion pattern 0.75
-CONFIGURES YAML:chart/templates/deploy.yaml:section:kind -> external:config:kubernetes/kind pattern 0.75
-CONFIGURES YAML:chart/templates/deploy.yaml:section:metadata -> external:config:kubernetes/metadata pattern 0.75
-CONFIGURES YAML:chart/templates/deploy.yaml:section:spec -> external:config:kubernetes/spec pattern 0.75
-CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:apiVersion exact 1
-CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:kind exact 1
-CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:metadata exact 1
-CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:spec exact 1
-DEFINES file:chart/Chart.yaml -> YAML:chart/Chart.yaml:section:apiVersion exact 1
-DEFINES file:chart/Chart.yaml -> YAML:chart/Chart.yaml:section:version exact 1
-DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} exact 1
-DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:apiVersion exact 1
-DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:kind exact 1
-DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:metadata exact 1
-DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:spec exact 1
-DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:enabled exact 1
-DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:image exact 1
-DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:replicas exact 1
-DEFINES file:src/a.py -> Python:src/a.py:function:f exact 1
-DEFINES file:src/bad.yaml -> YAML:src/bad.yaml:section:key exact 1
+CONFIGURES YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> external:config:kubernetes/deployment.{{ include "chart.fullname" . }} pattern 0.9 external/config
+CONFIGURES YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> external:config:kubernetes/image/{{ pattern 0.82 external/config
+CONFIGURES YAML:chart/templates/deploy.yaml:section:apiVersion -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:chart/templates/deploy.yaml:section:kind -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:chart/templates/deploy.yaml:section:metadata -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:chart/templates/deploy.yaml:section:spec -> external:config:kubernetes/spec pattern 0.75 external/config
+CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:apiVersion exact 1 file/symbol
+CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:kind exact 1 file/symbol
+CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:metadata exact 1 file/symbol
+CONTAINS YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:chart/templates/deploy.yaml:section:spec exact 1 file/symbol
+DEFINES file:chart/Chart.yaml -> YAML:chart/Chart.yaml:section:apiVersion exact 1 file/symbol
+DEFINES file:chart/Chart.yaml -> YAML:chart/Chart.yaml:section:version exact 1 file/symbol
+DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} exact 1 file/symbol
+DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:apiVersion exact 1 file/symbol
+DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:kind exact 1 file/symbol
+DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:metadata exact 1 file/symbol
+DEFINES file:chart/templates/deploy.yaml -> YAML:chart/templates/deploy.yaml:section:spec exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:enabled exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:image exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:replicas exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:f exact 1 file/symbol
+DEFINES file:src/bad.yaml -> YAML:src/bad.yaml:section:key exact 1 file/symbol
+records sha256 7cb6f6a312a8e33419276c214998f8a89bfe4b363abee03419a3a5537586c951

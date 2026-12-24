@@ -9,7 +9,7 @@ file "f.vb" Visual Basic .NET
 file "h.luau" Lua
 symbol JavaScript:a.jsx:function:A 1-1 "function A()"
 symbol Elixir:b.exs:module:B 1-3 "defmodule B"
-symbol Elixir:b.exs:method:B.f 2-2 "def f(), do: 1" in Elixir:b.exs:module:B
+symbol Elixir:b.exs:method:B.f 2-2 "def f(), do: 1" qualified "B.f" in Elixir:b.exs:module:B
 symbol Julia:c.jl:function:cj 1-1 "function cj(x)"
 symbol Markdown:deploy.md:section:Deploy-Guide 4-20 "markdown heading Deploy Guide"
 symbol Markdown:deploy.md:section:Rollback-procedure 8-18 "markdown heading Rollback procedure" in Markdown:deploy.md:section:Deploy-Guide
@@ -20,28 +20,29 @@ symbol Markdown:e.mdx:section:Mdx-Title 1-2 "markdown heading Mdx Title"
 symbol Markdown:e.mdx:section:Sub 2-2 "markdown heading Sub" in Markdown:e.mdx:section:Mdx-Title
 symbol Visual Basic .NET:f.vb:document:f 1-5 "visual basic .net document f"
 symbol Visual Basic .NET:f.vb:class:F 1-4 "Public Class F" in Visual Basic .NET:f.vb:document:f
-symbol Visual Basic .NET:f.vb:method:F.G 2-3 "Public Sub G()" in Visual Basic .NET:f.vb:class:F
+symbol Visual Basic .NET:f.vb:method:F.G 2-3 "Public Sub G()" qualified "F.G" in Visual Basic .NET:f.vb:class:F
 symbol Lua:h.luau:function:h 1-1 "local function h() end"
-CONTAINS Elixir:b.exs:module:B -> Elixir:b.exs:method:B.f exact 1
-CONTAINS Markdown:deploy.md:section:Deploy-Guide -> Markdown:deploy.md:section:Monitoring exact 1
-CONTAINS Markdown:deploy.md:section:Deploy-Guide -> Markdown:deploy.md:section:Rollback-procedure exact 1
-CONTAINS Markdown:deploy.md:section:Rollback-procedure -> Markdown:deploy.md:code_fence:code_fence_1_bash exact 1
-CONTAINS Markdown:deploy.md:section:Rollback-procedure -> Markdown:deploy.md:section:Database exact 1
-CONTAINS Markdown:e.mdx:section:Mdx-Title -> Markdown:e.mdx:section:Sub exact 1
-CONTAINS Visual Basic .NET:f.vb:class:F -> Visual Basic .NET:f.vb:method:F.G exact 1
-CONTAINS Visual Basic .NET:f.vb:document:f -> Visual Basic .NET:f.vb:class:F exact 1
-DEFINES file:a.jsx -> JavaScript:a.jsx:function:A exact 1
-DEFINES file:b.exs -> Elixir:b.exs:method:B.f exact 1
-DEFINES file:b.exs -> Elixir:b.exs:module:B exact 1
-DEFINES file:c.jl -> Julia:c.jl:function:cj exact 1
-DEFINES file:deploy.md -> Markdown:deploy.md:code_fence:code_fence_1_bash exact 1
-DEFINES file:deploy.md -> Markdown:deploy.md:section:Database exact 1
-DEFINES file:deploy.md -> Markdown:deploy.md:section:Deploy-Guide exact 1
-DEFINES file:deploy.md -> Markdown:deploy.md:section:Monitoring exact 1
-DEFINES file:deploy.md -> Markdown:deploy.md:section:Rollback-procedure exact 1
-DEFINES file:e.mdx -> Markdown:e.mdx:section:Mdx-Title exact 1
-DEFINES file:e.mdx -> Markdown:e.mdx:section:Sub exact 1
-DEFINES file:f.vb -> Visual Basic .NET:f.vb:class:F exact 1
-DEFINES file:f.vb -> Visual Basic .NET:f.vb:document:f exact 1
-DEFINES file:f.vb -> Visual Basic .NET:f.vb:method:F.G exact 1
-DEFINES file:h.luau -> Lua:h.luau:function:h exact 1
+CONTAINS Elixir:b.exs:module:B -> Elixir:b.exs:method:B.f exact 1 file/symbol
+CONTAINS Markdown:deploy.md:section:Deploy-Guide -> Markdown:deploy.md:section:Monitoring exact 1 file/symbol
+CONTAINS Markdown:deploy.md:section:Deploy-Guide -> Markdown:deploy.md:section:Rollback-procedure exact 1 file/symbol
+CONTAINS Markdown:deploy.md:section:Rollback-procedure -> Markdown:deploy.md:code_fence:code_fence_1_bash exact 1 file/symbol
+CONTAINS Markdown:deploy.md:section:Rollback-procedure -> Markdown:deploy.md:section:Database exact 1 file/symbol
+CONTAINS Markdown:e.mdx:section:Mdx-Title -> Markdown:e.mdx:section:Sub exact 1 file/symbol
+CONTAINS Visual Basic .NET:f.vb:class:F -> Visual Basic .NET:f.vb:method:F.G exact 1 file/symbol
+CONTAINS Visual Basic .NET:f.vb:document:f -> Visual Basic .NET:f.vb:class:F exact 1 file/symbol
+DEFINES file:a.jsx -> JavaScript:a.jsx:function:A exact 1 file/symbol
+DEFINES file:b.exs -> Elixir:b.exs:method:B.f exact 1 file/symbol
+DEFINES file:b.exs -> Elixir:b.exs:module:B exact 1 file/symbol
+DEFINES file:c.jl -> Julia:c.jl:function:cj exact 1 file/symbol
+DEFINES file:deploy.md -> Markdown:deploy.md:code_fence:code_fence_1_bash exact 1 file/symbol
+DEFINES file:deploy.md -> Markdown:deploy.md:section:Database exact 1 file/symbol
+DEFINES file:deploy.md -> Markdown:deploy.md:section:Deploy-Guide exact 1 file/symbol
+DEFINES file:deploy.md -> Markdown:deploy.md:section:Monitoring exact 1 file/symbol
+DEFINES file:deploy.md -> Markdown:deploy.md:section:Rollback-procedure exact 1 file/symbol
+DEFINES file:e.mdx -> Markdown:e.mdx:section:Mdx-Title exact 1 file/symbol
+DEFINES file:e.mdx -> Markdown:e.mdx:section:Sub exact 1 file/symbol
+DEFINES file:f.vb -> Visual Basic .NET:f.vb:class:F exact 1 file/symbol
+DEFINES file:f.vb -> Visual Basic .NET:f.vb:document:f exact 1 file/symbol
+DEFINES file:f.vb -> Visual Basic .NET:f.vb:method:F.G exact 1 file/symbol
+DEFINES file:h.luau -> Lua:h.luau:function:h exact 1 file/symbol
+records sha256 2278ddeb3241189e94d70b0a6400df17cd059859d19e87d9e97fa66bb6f1f63f

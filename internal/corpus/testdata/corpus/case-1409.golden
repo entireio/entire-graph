@@ -5,11 +5,12 @@ symbol Vue:src/Hello.vue:document:Hello 1-9 "html document Hello"
 symbol Vue:src/Hello.vue:component:Hello 1-9 "Vue component Hello"
 symbol Vue:src/Hello.vue:function:greet 4-6 "function greet(): void" in Vue:src/Hello.vue:component:Hello
 symbol Vue:src/Hello.vue:function:outer 7-7 "function outer(): void" in Vue:src/Hello.vue:component:Hello
-CALLS Vue:src/Hello.vue:component:Hello -> Vue:src/Hello.vue:function:greet exact 0.9
-CALLS Vue:src/Hello.vue:function:outer -> Vue:src/Hello.vue:function:greet exact 0.92
-CONTAINS Vue:src/Hello.vue:component:Hello -> Vue:src/Hello.vue:function:greet exact 1
-CONTAINS Vue:src/Hello.vue:component:Hello -> Vue:src/Hello.vue:function:outer exact 1
-DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:component:Hello exact 1
-DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:document:Hello exact 1
-DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:function:greet exact 1
-DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:function:outer exact 1
+CALLS Vue:src/Hello.vue:component:Hello -> Vue:src/Hello.vue:function:greet exact 0.9 file/symbol
+CALLS Vue:src/Hello.vue:function:outer -> Vue:src/Hello.vue:function:greet exact 0.92 file/symbol
+CONTAINS Vue:src/Hello.vue:component:Hello -> Vue:src/Hello.vue:function:greet exact 1 file/symbol
+CONTAINS Vue:src/Hello.vue:component:Hello -> Vue:src/Hello.vue:function:outer exact 1 file/symbol
+DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:component:Hello exact 1 file/symbol
+DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:document:Hello exact 1 file/symbol
+DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:function:greet exact 1 file/symbol
+DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:function:outer exact 1 file/symbol
+records sha256 33f301a7ce21ad885c3dcd3f0abb0eb75e22c18f36886a2f999a8dfb1c5c9dba

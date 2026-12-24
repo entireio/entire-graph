@@ -5,4 +5,5 @@ file "package.json" JSON
 file "tsconfig.base.json" JSON
 file "tsconfig.json" JSON
 symbol JavaScript:build.js:function:b 1-1 "function b()"
-DEFINES file:build.js -> JavaScript:build.js:function:b exact 1
+DEFINES file:build.js -> JavaScript:build.js:function:b exact 1 file/symbol
+records sha256 327fabb13fd3316946715cc085c39c25e5ef1ae821ffd606d18401b5942f97f7

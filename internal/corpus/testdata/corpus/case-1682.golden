@@ -10,9 +10,10 @@ symbol JavaScript:app.js:function:app 1-1 "function app()"
 symbol Python:b.py:function:broken 1-3 "def broken(: return ((( class X("
 symbol Rust:lib.rs:function:main 1-1 "fn main()"
 symbol Rust:lib.rs:function:helper 2-2 "fn helper()"
-CALLS Rust:lib.rs:function:main -> Rust:lib.rs:function:helper exact 0.92
-DEFINES file:a.py -> Python:a.py:function:ok exact 1
-DEFINES file:app.js -> JavaScript:app.js:function:app exact 1
-DEFINES file:b.py -> Python:b.py:function:broken exact 1
-DEFINES file:lib.rs -> Rust:lib.rs:function:helper exact 1
-DEFINES file:lib.rs -> Rust:lib.rs:function:main exact 1
+CALLS Rust:lib.rs:function:main -> Rust:lib.rs:function:helper exact 0.92 file/symbol
+DEFINES file:a.py -> Python:a.py:function:ok exact 1 file/symbol
+DEFINES file:app.js -> JavaScript:app.js:function:app exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:broken exact 1 file/symbol
+DEFINES file:lib.rs -> Rust:lib.rs:function:helper exact 1 file/symbol
+DEFINES file:lib.rs -> Rust:lib.rs:function:main exact 1 file/symbol
+records sha256 5077e21e51339e38b23062297d33331bdb16ba482f267fc7785bed9831f3df46

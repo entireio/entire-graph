@@ -8,9 +8,10 @@ file "tsconfig.json" JSON
 symbol TypeScript:other/util.ts:function:help 1-1 "function help()"
 symbol TypeScript:src/main.ts:function:main 2-2 "function main()"
 symbol TypeScript:src/util.ts:function:help 1-1 "function help()"
-CALLS TypeScript:src/main.ts:function:main -> TypeScript:src/util.ts:function:help import_resolved 0.86
-DATA_FLOWS TypeScript:src/util.ts:function:help -> TypeScript:src/main.ts:function:main import_resolved 0.75
-DEFINES file:other/util.ts -> TypeScript:other/util.ts:function:help exact 1
-DEFINES file:src/main.ts -> TypeScript:src/main.ts:function:main exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:help exact 1
-IMPORTS file:src/main.ts -> file:src/util.ts import_resolved 0.9
+CALLS TypeScript:src/main.ts:function:main -> TypeScript:src/util.ts:function:help import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/util.ts:function:help -> TypeScript:src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:other/util.ts -> TypeScript:other/util.ts:function:help exact 1 file/symbol
+DEFINES file:src/main.ts -> TypeScript:src/main.ts:function:main exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:help exact 1 file/symbol
+IMPORTS file:src/main.ts -> file:src/util.ts import_resolved 0.9 module/file
+records sha256 a3a92c8683146953c838ee74b36863a5dde44522d15770599ef5b68dc77ed6b6

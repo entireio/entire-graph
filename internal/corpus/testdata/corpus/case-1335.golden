@@ -2,4 +2,5 @@ stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "ph/a.php" PHP
 symbol PHP:ph/a.php:function:phpFunc 1-1 "function phpFunc()"
-DEFINES file:ph/a.php -> PHP:ph/a.php:function:phpFunc exact 1
+DEFINES file:ph/a.php -> PHP:ph/a.php:function:phpFunc exact 1 file/symbol
+records sha256 cff0e318799645ef727f081dba7e71ef4ec5484df18644704083d45317cfa8b7

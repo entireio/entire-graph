@@ -7,7 +7,8 @@ file "lib/service_stub.dart" Dart
 symbol Dart:lib/plain.dart:function:plain 1-2 "void plain()"
 symbol Dart:lib/service_io.dart:function:connect 1-2 "void connect()"
 symbol Dart:lib/service_stub.dart:function:connect 1-2 "void connect()"
-DEFINES file:lib/plain.dart -> Dart:lib/plain.dart:function:plain exact 1
-DEFINES file:lib/service_io.dart -> Dart:lib/service_io.dart:function:connect exact 1
-DEFINES file:lib/service_stub.dart -> Dart:lib/service_stub.dart:function:connect exact 1
-IMPORTS file:lib/service.dart -> file:lib/plain.dart import_resolved 0.9
+DEFINES file:lib/plain.dart -> Dart:lib/plain.dart:function:plain exact 1 file/symbol
+DEFINES file:lib/service_io.dart -> Dart:lib/service_io.dart:function:connect exact 1 file/symbol
+DEFINES file:lib/service_stub.dart -> Dart:lib/service_stub.dart:function:connect exact 1 file/symbol
+IMPORTS file:lib/service.dart -> file:lib/plain.dart import_resolved 0.9 module/file
+records sha256 060fd4c37ce40d3e27ad2867bc27b7fdc41b2e404582bdb2e583abc34fa71d6e

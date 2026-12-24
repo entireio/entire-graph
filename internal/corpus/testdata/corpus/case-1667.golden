@@ -16,20 +16,21 @@ symbol Go:server/x_test.go:function:helperOnlyInTest 3-3 "func helperOnlyInTest(
 symbol Go:worker/u.go:function:UseTest 3-3 "func UseTest()"
 symbol Go:worker/worker.go:function:newClient 3-3 "func newClient()"
 symbol Go:worker/worker.go:function:Run 5-8 "func Run() int"
-CALLS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.92
-CALLS Go:server/server.go:function:Start -> Go:server/client.go:function:newClient package 0.8
-CALLS Go:worker/u.go:function:UseTest -> Go:server/x_test.go:function:helperOnlyInTest name_only 0.68
-CALLS Go:worker/worker.go:function:Run -> Go:mathx/mathx.go:function:max name_only 0.68
-CALLS Go:worker/worker.go:function:Run -> Go:worker/worker.go:function:newClient exact 0.92
-DATA_FLOWS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.7
-DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:mathx/mathx.go:function:Clamp exact 0.75
-DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:worker/worker.go:function:Run name_only 0.68
-DEFINES file:go.mod -> Go Module:go.mod:module:example.com/b exact 1
-DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:Clamp exact 1
-DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:max exact 1
-DEFINES file:server/client.go -> Go:server/client.go:function:newClient exact 1
-DEFINES file:server/server.go -> Go:server/server.go:function:Start exact 1
-DEFINES file:server/x_test.go -> Go:server/x_test.go:function:helperOnlyInTest exact 1
-DEFINES file:worker/u.go -> Go:worker/u.go:function:UseTest exact 1
-DEFINES file:worker/worker.go -> Go:worker/worker.go:function:Run exact 1
-DEFINES file:worker/worker.go -> Go:worker/worker.go:function:newClient exact 1
+CALLS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.92 file/symbol
+CALLS Go:server/server.go:function:Start -> Go:server/client.go:function:newClient package 0.8 module/symbol
+CALLS Go:worker/u.go:function:UseTest -> Go:server/x_test.go:function:helperOnlyInTest name_only 0.68 workspace/symbol
+CALLS Go:worker/worker.go:function:Run -> Go:mathx/mathx.go:function:max name_only 0.68 workspace/symbol
+CALLS Go:worker/worker.go:function:Run -> Go:worker/worker.go:function:newClient exact 0.92 file/symbol
+DATA_FLOWS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.7 file/symbol
+DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:mathx/mathx.go:function:Clamp exact 0.75 file/symbol
+DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:worker/worker.go:function:Run name_only 0.68 workspace/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/b exact 1 file/symbol
+DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:Clamp exact 1 file/symbol
+DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:max exact 1 file/symbol
+DEFINES file:server/client.go -> Go:server/client.go:function:newClient exact 1 file/symbol
+DEFINES file:server/server.go -> Go:server/server.go:function:Start exact 1 file/symbol
+DEFINES file:server/x_test.go -> Go:server/x_test.go:function:helperOnlyInTest exact 1 file/symbol
+DEFINES file:worker/u.go -> Go:worker/u.go:function:UseTest exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:function:Run exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:function:newClient exact 1 file/symbol
+records sha256 d421c86f5674f689bc6c626b9bc26f609d84649b5ef5cd062f76c47b2076dfd2

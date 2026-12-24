@@ -6,25 +6,26 @@ file "c.c" C
 file "h.h" C
 file "s.swift" Swift
 symbol Java:J.java:class:J 2-2 "public class J"
-symbol Java:J.java:method:J.jm 2-2 "public void jm()" in Java:J.java:class:J
-symbol Java:J.java:method:J.jstat 2-2 "public static void jstat()" in Java:J.java:class:J
+symbol Java:J.java:method:J.jm 2-2 "public void jm()" qualified "J.jm" in Java:J.java:class:J
+symbol Java:J.java:method:J.jstat 2-2 "public static void jstat()" qualified "J.jstat" in Java:J.java:class:J
 symbol Kotlin:K.kt:function:useJ 2-5 "fun useJ(j: J)"
 symbol C:c.c:function:cfn 2-2 "int cfn(int a)"
 symbol Swift:s.swift:function:sw 1-3 "func sw()"
-CALLS Java:J.java:method:J.jm -> Java:J.java:method:J.jstat exact 0.92
-CALLS Java:J.java:method:J.jstat -> Java:J.java:method:J.jm exact 0.92
-CALLS Kotlin:K.kt:function:useJ -> Java:J.java:method:J.jm type_inferred 0.83
-CALLS Kotlin:K.kt:function:useJ -> Java:J.java:method:J.jstat name_only 0.66
-CALLS Swift:s.swift:function:sw -> C:c.c:function:cfn name_only 0.68
-CONTAINS Java:J.java:class:J -> Java:J.java:method:J.jm exact 1
-CONTAINS Java:J.java:class:J -> Java:J.java:method:J.jstat exact 1
-DEFINES file:J.java -> Java:J.java:class:J exact 1
-DEFINES file:J.java -> Java:J.java:method:J.jm exact 1
-DEFINES file:J.java -> Java:J.java:method:J.jstat exact 1
-DEFINES file:K.kt -> Kotlin:K.kt:function:useJ exact 1
-DEFINES file:c.c -> C:c.c:function:cfn exact 1
-DEFINES file:s.swift -> Swift:s.swift:function:sw exact 1
-IMPORTS file:c.c -> file:h.h import_resolved 0.95
-PARAM_TYPE Kotlin:K.kt:function:useJ -> Java:J.java:class:J name_only 0.75
-SIMILAR_TO Java:J.java:method:J.jm -> Java:J.java:method:J.jstat pattern 1
-USES_TYPE Kotlin:K.kt:function:useJ -> Java:J.java:class:J name_only 0.75
+CALLS Java:J.java:method:J.jm -> Java:J.java:method:J.jstat exact 0.92 file/symbol
+CALLS Java:J.java:method:J.jstat -> Java:J.java:method:J.jm exact 0.92 file/symbol
+CALLS Kotlin:K.kt:function:useJ -> Java:J.java:method:J.jm type_inferred 0.83 module/symbol
+CALLS Kotlin:K.kt:function:useJ -> Java:J.java:method:J.jstat name_only 0.66 module/symbol
+CALLS Swift:s.swift:function:sw -> C:c.c:function:cfn name_only 0.68 workspace/symbol
+CONTAINS Java:J.java:class:J -> Java:J.java:method:J.jm exact 1 file/symbol
+CONTAINS Java:J.java:class:J -> Java:J.java:method:J.jstat exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:J exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:method:J.jm exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:method:J.jstat exact 1 file/symbol
+DEFINES file:K.kt -> Kotlin:K.kt:function:useJ exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:cfn exact 1 file/symbol
+DEFINES file:s.swift -> Swift:s.swift:function:sw exact 1 file/symbol
+IMPORTS file:c.c -> file:h.h import_resolved 0.95 module/file
+PARAM_TYPE Kotlin:K.kt:function:useJ -> Java:J.java:class:J name_only 0.75 module/symbol
+SIMILAR_TO Java:J.java:method:J.jm -> Java:J.java:method:J.jstat pattern 1 workspace/symbol
+USES_TYPE Kotlin:K.kt:function:useJ -> Java:J.java:class:J name_only 0.75 module/symbol
+records sha256 09865085980a196e80e2398d763443c63b3781c8b7d22021f7ed650cca09d25f

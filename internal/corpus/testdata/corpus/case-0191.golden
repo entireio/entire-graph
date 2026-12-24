@@ -36,76 +36,77 @@ symbol Python:svc.py:function:caller_0 123-124 "def caller_0()"
 symbol Python:svc.py:function:caller_1 126-127 "def caller_1()"
 symbol Python:svc.py:function:caller_2 129-130 "def caller_2()"
 symbol Python:svc.py:function:caller_3 132-133 "def caller_3()"
-CALLS Python:svc.py:function:caller_0 -> Python:svc.py:function:svc exact 0.92
-CALLS Python:svc.py:function:caller_1 -> Python:svc.py:function:svc exact 0.92
-CALLS Python:svc.py:function:caller_2 -> Python:svc.py:function:svc exact 0.92
-CALLS Python:svc.py:function:caller_3 -> Python:svc.py:function:svc exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_00 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_01 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_02 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_03 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_04 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_05 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_06 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_07 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_08 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_09 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_10 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_11 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_12 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_13 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_14 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_15 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_16 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_17 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_18 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_19 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_20 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_21 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_22 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_23 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_24 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_25 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_26 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_27 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_28 exact 0.92
-CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_29 exact 0.92
-DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_0 exact 0.75
-DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_1 exact 0.75
-DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_2 exact 0.75
-DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_3 exact 0.75
-DEFINES file:svc.py -> Python:svc.py:function:caller_0 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:caller_1 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:caller_2 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:caller_3 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_00 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_01 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_02 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_03 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_04 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_05 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_06 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_07 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_08 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_09 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_10 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_11 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_12 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_13 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_14 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_15 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_16 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_17 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_18 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_19 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_20 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_21 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_22 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_23 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_24 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_25 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_26 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_27 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_28 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:dep_29 exact 1
-DEFINES file:svc.py -> Python:svc.py:function:svc exact 1
+CALLS Python:svc.py:function:caller_0 -> Python:svc.py:function:svc exact 0.92 file/symbol
+CALLS Python:svc.py:function:caller_1 -> Python:svc.py:function:svc exact 0.92 file/symbol
+CALLS Python:svc.py:function:caller_2 -> Python:svc.py:function:svc exact 0.92 file/symbol
+CALLS Python:svc.py:function:caller_3 -> Python:svc.py:function:svc exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_00 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_01 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_02 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_03 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_04 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_05 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_06 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_07 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_08 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_09 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_10 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_11 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_12 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_13 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_14 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_15 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_16 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_17 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_18 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_19 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_20 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_21 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_22 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_23 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_24 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_25 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_26 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_27 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_28 exact 0.92 file/symbol
+CALLS Python:svc.py:function:svc -> Python:svc.py:function:dep_29 exact 0.92 file/symbol
+DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_0 exact 0.75 file/symbol
+DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_1 exact 0.75 file/symbol
+DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_2 exact 0.75 file/symbol
+DATA_FLOWS Python:svc.py:function:svc -> Python:svc.py:function:caller_3 exact 0.75 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:caller_0 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:caller_1 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:caller_2 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:caller_3 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_00 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_01 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_02 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_03 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_04 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_05 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_06 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_07 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_08 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_09 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_10 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_11 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_12 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_13 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_14 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_15 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_16 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_17 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_18 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_19 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_20 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_21 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_22 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_23 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_24 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_25 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_26 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_27 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_28 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:dep_29 exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:svc exact 1 file/symbol
+records sha256 de5f0552218f49384eab948e3b068b94eb5d801d08c4fe3b789ce285b0483a9e

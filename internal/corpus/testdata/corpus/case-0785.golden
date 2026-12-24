@@ -8,12 +8,13 @@ symbol Python:alias.py:function:go2 3-4 "def go2()"
 symbol Python:main.py:function:go 3-4 "def go()"
 symbol Python:neg.py:function:go3 3-4 "def go3(init)"
 symbol Python:pkg/__init__.py:function:setup 1-2 "def setup()"
-CALLS Python:alias.py:function:go2 -> Python:pkg/__init__.py:function:setup import_resolved 0.86
-CALLS Python:main.py:function:go -> Python:pkg/__init__.py:function:setup import_resolved 0.84
-DEFINES file:alias.py -> Python:alias.py:function:go2 exact 1
-DEFINES file:main.py -> Python:main.py:function:go exact 1
-DEFINES file:neg.py -> Python:neg.py:function:go3 exact 1
-DEFINES file:pkg/__init__.py -> Python:pkg/__init__.py:function:setup exact 1
-IMPORTS file:alias.py -> file:pkg/__init__.py import_resolved 0.88
-IMPORTS file:main.py -> file:pkg/__init__.py import_resolved 0.88
-IMPORTS file:neg.py -> file:pkg/__init__.py import_resolved 0.88
+CALLS Python:alias.py:function:go2 -> Python:pkg/__init__.py:function:setup import_resolved 0.86 module/symbol
+CALLS Python:main.py:function:go -> Python:pkg/__init__.py:function:setup import_resolved 0.84 module/symbol
+DEFINES file:alias.py -> Python:alias.py:function:go2 exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+DEFINES file:neg.py -> Python:neg.py:function:go3 exact 1 file/symbol
+DEFINES file:pkg/__init__.py -> Python:pkg/__init__.py:function:setup exact 1 file/symbol
+IMPORTS file:alias.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:main.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:neg.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+records sha256 79245fd688a27d03526aa10367abbb217a7205b68b0496747bf74a52dfb440ec

@@ -5,8 +5,9 @@ file "a.hpp" C++
 symbol C++:a.hpp:function:Exported 1-4 "class MYLIB_API Exported"
 symbol C++:a.hpp:class:MYLIB_API 1-1 "class MYLIB_API" in C++:a.hpp:function:Exported
 symbol C++:a.hpp:function:S2 5-5 "struct MYLIB_EXPORT S2"
-CONTAINS C++:a.hpp:function:Exported -> C++:a.hpp:class:MYLIB_API exact 1
-DEFINES file:a.hpp -> C++:a.hpp:class:MYLIB_API exact 1
-DEFINES file:a.hpp -> C++:a.hpp:function:Exported exact 1
-DEFINES file:a.hpp -> C++:a.hpp:function:S2 exact 1
-USES_TYPE C++:a.hpp:function:Exported -> C++:a.hpp:class:MYLIB_API exact 0.85
+CONTAINS C++:a.hpp:function:Exported -> C++:a.hpp:class:MYLIB_API exact 1 file/symbol
+DEFINES file:a.hpp -> C++:a.hpp:class:MYLIB_API exact 1 file/symbol
+DEFINES file:a.hpp -> C++:a.hpp:function:Exported exact 1 file/symbol
+DEFINES file:a.hpp -> C++:a.hpp:function:S2 exact 1 file/symbol
+USES_TYPE C++:a.hpp:function:Exported -> C++:a.hpp:class:MYLIB_API exact 0.85 file/symbol
+records sha256 474a389b8efa85e823b6bff50386c776469a7c54d007e3c7831769c400f80ce4

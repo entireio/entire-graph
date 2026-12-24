@@ -11,10 +11,11 @@ symbol PHP:ctl.php:function:c 2-2 "function c($x)"
 symbol PHP:void.php:function:warm 2-2 "function warm()"
 symbol PHP:void.php:function:a 3-3 "function a()"
 symbol PHP:void.php:function:tail 4-4 "function tail()"
-CALLS PHP:void.php:function:a -> PHP:void.php:function:warm exact 0.92
-DEFINES file:castmatch.php -> PHP:castmatch.php:function:b exact 1
-DEFINES file:castmatch.php -> PHP:castmatch.php:function:tail2 exact 1
-DEFINES file:ctl.php -> PHP:ctl.php:function:c exact 1
-DEFINES file:void.php -> PHP:void.php:function:a exact 1
-DEFINES file:void.php -> PHP:void.php:function:tail exact 1
-DEFINES file:void.php -> PHP:void.php:function:warm exact 1
+CALLS PHP:void.php:function:a -> PHP:void.php:function:warm exact 0.92 file/symbol
+DEFINES file:castmatch.php -> PHP:castmatch.php:function:b exact 1 file/symbol
+DEFINES file:castmatch.php -> PHP:castmatch.php:function:tail2 exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:function:c exact 1 file/symbol
+DEFINES file:void.php -> PHP:void.php:function:a exact 1 file/symbol
+DEFINES file:void.php -> PHP:void.php:function:tail exact 1 file/symbol
+DEFINES file:void.php -> PHP:void.php:function:warm exact 1 file/symbol
+records sha256 33e09e3ca2f26f3060b140479a429f5d6c8a4fc91cb7fce816cabfdf9b388e4b

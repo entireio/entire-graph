@@ -4,11 +4,12 @@ file "consumer.js" JavaScript
 file "source.js" JavaScript
 symbol JavaScript:consumer.js:function:create 2-2 "function create()"
 symbol JavaScript:source.js:class:SourceCode 1-1 "class SourceCode"
-symbol JavaScript:source.js:method:SourceCode.run 1-1 "run()" in JavaScript:source.js:class:SourceCode
+symbol JavaScript:source.js:method:SourceCode.run 1-1 "run()" qualified "SourceCode.run" in JavaScript:source.js:class:SourceCode
 symbol JavaScript:source.js:function:mk 2-2 "function mk()"
-CONTAINS JavaScript:source.js:class:SourceCode -> JavaScript:source.js:method:SourceCode.run exact 1
-DEFINES file:consumer.js -> JavaScript:consumer.js:function:create exact 1
-DEFINES file:source.js -> JavaScript:source.js:class:SourceCode exact 1
-DEFINES file:source.js -> JavaScript:source.js:function:mk exact 1
-DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.run exact 1
-IMPORTS file:consumer.js -> file:source.js import_resolved 0.95
+CONTAINS JavaScript:source.js:class:SourceCode -> JavaScript:source.js:method:SourceCode.run exact 1 file/symbol
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:create exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:class:SourceCode exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:function:mk exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.run exact 1 file/symbol
+IMPORTS file:consumer.js -> file:source.js import_resolved 0.95 module/file
+records sha256 759198db0a0b6a9a2a2e0b435f6ab6c1e86d4a26f33c02c31431572eb793b4b3

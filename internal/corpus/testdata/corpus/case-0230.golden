@@ -4,32 +4,33 @@ file "a.cs" C#
 symbol C#:a.cs:class:Client 2-2 "public class Client"
 symbol C#:a.cs:class:Cache 3-3 "public class Cache"
 symbol C#:a.cs:class:Factory 4-11 "public static class Factory"
-symbol C#:a.cs:method:Factory.Build 5-7 "public static Client Build(string s)" in C#:a.cs:class:Factory
-symbol C#:a.cs:method:Factory.Next 8-10 "public static int Next()" in C#:a.cs:class:Factory
+symbol C#:a.cs:method:Factory.Build 5-7 "public static Client Build(string s)" qualified "Factory.Build" in C#:a.cs:class:Factory
+symbol C#:a.cs:method:Factory.Next 8-10 "public static int Next()" qualified "Factory.Next" in C#:a.cs:class:Factory
 symbol C#:a.cs:class:Service 12-19 "public class Service"
-symbol C#:a.cs:field:Service._client 13-13 "_client Client" in C#:a.cs:class:Service
-symbol C#:a.cs:field:Service.Number 14-14 "Number int" in C#:a.cs:class:Service
-symbol C#:a.cs:field:Service._cache 15-15 "_cache Cache" in C#:a.cs:class:Service
-symbol C#:a.cs:method:Service.Run 16-18 "public void Run()" in C#:a.cs:class:Service
-CALLS C#:a.cs:field:Service.Number -> C#:a.cs:method:Factory.Next type_inferred 0.82
-CALLS C#:a.cs:field:Service._client -> C#:a.cs:method:Factory.Build type_inferred 0.82
-CALLS C#:a.cs:method:Service.Run -> C#:a.cs:method:Factory.Build type_inferred 0.82
-CONSTRUCTS C#:a.cs:field:Service._cache -> C#:a.cs:class:Cache import_resolved 0.86
-CONTAINS C#:a.cs:class:Factory -> C#:a.cs:method:Factory.Build exact 1
-CONTAINS C#:a.cs:class:Factory -> C#:a.cs:method:Factory.Next exact 1
-CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service.Number exact 1
-CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service._cache exact 1
-CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service._client exact 1
-CONTAINS C#:a.cs:class:Service -> C#:a.cs:method:Service.Run exact 1
-DEFINES file:a.cs -> C#:a.cs:class:Cache exact 1
-DEFINES file:a.cs -> C#:a.cs:class:Client exact 1
-DEFINES file:a.cs -> C#:a.cs:class:Factory exact 1
-DEFINES file:a.cs -> C#:a.cs:class:Service exact 1
-DEFINES file:a.cs -> C#:a.cs:field:Service.Number exact 1
-DEFINES file:a.cs -> C#:a.cs:field:Service._cache exact 1
-DEFINES file:a.cs -> C#:a.cs:field:Service._client exact 1
-DEFINES file:a.cs -> C#:a.cs:method:Factory.Build exact 1
-DEFINES file:a.cs -> C#:a.cs:method:Factory.Next exact 1
-DEFINES file:a.cs -> C#:a.cs:method:Service.Run exact 1
-RETURNS_TYPE C#:a.cs:method:Factory.Build -> C#:a.cs:class:Client import_resolved 0.85
-USES_TYPE C#:a.cs:method:Factory.Build -> C#:a.cs:class:Client import_resolved 0.85
+symbol C#:a.cs:field:Service._client 13-13 "_client Client" qualified "Service._client" in C#:a.cs:class:Service
+symbol C#:a.cs:field:Service.Number 14-14 "Number int" qualified "Service.Number" in C#:a.cs:class:Service
+symbol C#:a.cs:field:Service._cache 15-15 "_cache Cache" qualified "Service._cache" in C#:a.cs:class:Service
+symbol C#:a.cs:method:Service.Run 16-18 "public void Run()" qualified "Service.Run" in C#:a.cs:class:Service
+CALLS C#:a.cs:field:Service.Number -> C#:a.cs:method:Factory.Next type_inferred 0.82 file/symbol
+CALLS C#:a.cs:field:Service._client -> C#:a.cs:method:Factory.Build type_inferred 0.82 file/symbol
+CALLS C#:a.cs:method:Service.Run -> C#:a.cs:method:Factory.Build type_inferred 0.82 file/symbol
+CONSTRUCTS C#:a.cs:field:Service._cache -> C#:a.cs:class:Cache import_resolved 0.86 module/symbol
+CONTAINS C#:a.cs:class:Factory -> C#:a.cs:method:Factory.Build exact 1 file/symbol
+CONTAINS C#:a.cs:class:Factory -> C#:a.cs:method:Factory.Next exact 1 file/symbol
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service.Number exact 1 file/symbol
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service._cache exact 1 file/symbol
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service._client exact 1 file/symbol
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:method:Service.Run exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Cache exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Client exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Factory exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Service exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Service.Number exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Service._cache exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Service._client exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Factory.Build exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Factory.Next exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Service.Run exact 1 file/symbol
+RETURNS_TYPE C#:a.cs:method:Factory.Build -> C#:a.cs:class:Client import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Factory.Build -> C#:a.cs:class:Client import_resolved 0.85 module/symbol
+records sha256 ef5be861ed37b3cbdb2f4b621901a514bad29326680c0515fd8ad76101cffd2a

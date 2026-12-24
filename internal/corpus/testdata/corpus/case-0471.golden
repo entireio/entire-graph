@@ -4,5 +4,6 @@ file "nocommit/z.py" Python
 file "nogit/z.py" Python
 symbol Python:nocommit/z.py:function:zed 1-1 "def zed()"
 symbol Python:nogit/z.py:function:zed 1-1 "def zed()"
-DEFINES file:nocommit/z.py -> Python:nocommit/z.py:function:zed exact 1
-DEFINES file:nogit/z.py -> Python:nogit/z.py:function:zed exact 1
+DEFINES file:nocommit/z.py -> Python:nocommit/z.py:function:zed exact 1 file/symbol
+DEFINES file:nogit/z.py -> Python:nogit/z.py:function:zed exact 1 file/symbol
+records sha256 66e7741407fc8b14b0298a659f7bd3e43bf2b5706ddf6e968655407991d50898

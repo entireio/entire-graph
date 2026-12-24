@@ -14,19 +14,20 @@ symbol Python:manage:function:helper 4-5 "def helper()"
 symbol Ruby:rb:function:hello 2-4 "def hello"
 symbol JavaScript:tool:function:go 2-2 "function go()"
 symbol JavaScript:tool:function:stop 3-3 "function stop()"
-CALLS Bash:ctl.sh:function:main_c -> Bash:ctl.sh:function:start_c exact 0.92
-CALLS Bash:devctl:function:main -> Bash:devctl:function:start_all exact 0.92
-CALLS JavaScript:tool:function:go -> JavaScript:tool:function:stop exact 0.92
-CALLS Python:manage:function:run -> Python:manage:function:helper exact 0.92
-CALLS file:devctl -> Bash:devctl:function:main exact 0.92
-DATA_FLOWS JavaScript:tool:function:stop -> JavaScript:tool:function:go exact 0.75
-DATA_FLOWS Python:manage:function:helper -> Python:manage:function:run exact 0.75
-DEFINES file:ctl.sh -> Bash:ctl.sh:function:main_c exact 1
-DEFINES file:ctl.sh -> Bash:ctl.sh:function:start_c exact 1
-DEFINES file:devctl -> Bash:devctl:function:main exact 1
-DEFINES file:devctl -> Bash:devctl:function:start_all exact 1
-DEFINES file:manage -> Python:manage:function:helper exact 1
-DEFINES file:manage -> Python:manage:function:run exact 1
-DEFINES file:rb -> Ruby:rb:function:hello exact 1
-DEFINES file:tool -> JavaScript:tool:function:go exact 1
-DEFINES file:tool -> JavaScript:tool:function:stop exact 1
+CALLS Bash:ctl.sh:function:main_c -> Bash:ctl.sh:function:start_c exact 0.92 file/symbol
+CALLS Bash:devctl:function:main -> Bash:devctl:function:start_all exact 0.92 file/symbol
+CALLS JavaScript:tool:function:go -> JavaScript:tool:function:stop exact 0.92 file/symbol
+CALLS Python:manage:function:run -> Python:manage:function:helper exact 0.92 file/symbol
+CALLS file:devctl -> Bash:devctl:function:main exact 0.92 file/symbol
+DATA_FLOWS JavaScript:tool:function:stop -> JavaScript:tool:function:go exact 0.75 file/symbol
+DATA_FLOWS Python:manage:function:helper -> Python:manage:function:run exact 0.75 file/symbol
+DEFINES file:ctl.sh -> Bash:ctl.sh:function:main_c exact 1 file/symbol
+DEFINES file:ctl.sh -> Bash:ctl.sh:function:start_c exact 1 file/symbol
+DEFINES file:devctl -> Bash:devctl:function:main exact 1 file/symbol
+DEFINES file:devctl -> Bash:devctl:function:start_all exact 1 file/symbol
+DEFINES file:manage -> Python:manage:function:helper exact 1 file/symbol
+DEFINES file:manage -> Python:manage:function:run exact 1 file/symbol
+DEFINES file:rb -> Ruby:rb:function:hello exact 1 file/symbol
+DEFINES file:tool -> JavaScript:tool:function:go exact 1 file/symbol
+DEFINES file:tool -> JavaScript:tool:function:stop exact 1 file/symbol
+records sha256 a80be35e9b30e983d6a530ab46a21fdc9bf08d85b8c471c42378366466900e03

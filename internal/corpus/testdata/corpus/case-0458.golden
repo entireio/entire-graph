@@ -6,12 +6,13 @@ symbol Bash:s.sh:function:double 3-3 "double()"
 symbol Bash:s.sh:function:helper2 4-6 "helper2()"
 symbol Bash:s.sh:function:pipe 7-9 "pipe()"
 symbol Bash:s.sh:function:cond 10-14 "cond()"
-CALLS Bash:s.sh:function:cond -> Bash:s.sh:function:helper2 exact 0.92
-CALLS Bash:s.sh:function:double -> Bash:s.sh:function:helper2 exact 0.92
-CALLS Bash:s.sh:function:pipe -> Bash:s.sh:function:helper2 exact 0.92
-CALLS Bash:s.sh:function:single -> Bash:s.sh:function:helper2 exact 0.92
-DEFINES file:s.sh -> Bash:s.sh:function:cond exact 1
-DEFINES file:s.sh -> Bash:s.sh:function:double exact 1
-DEFINES file:s.sh -> Bash:s.sh:function:helper2 exact 1
-DEFINES file:s.sh -> Bash:s.sh:function:pipe exact 1
-DEFINES file:s.sh -> Bash:s.sh:function:single exact 1
+CALLS Bash:s.sh:function:cond -> Bash:s.sh:function:helper2 exact 0.92 file/symbol
+CALLS Bash:s.sh:function:double -> Bash:s.sh:function:helper2 exact 0.92 file/symbol
+CALLS Bash:s.sh:function:pipe -> Bash:s.sh:function:helper2 exact 0.92 file/symbol
+CALLS Bash:s.sh:function:single -> Bash:s.sh:function:helper2 exact 0.92 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:cond exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:double exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:helper2 exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:pipe exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:single exact 1 file/symbol
+records sha256 925b9d84c943f0e95219be53a1c2df95359a76755e6f3eec8661f56a8907f407

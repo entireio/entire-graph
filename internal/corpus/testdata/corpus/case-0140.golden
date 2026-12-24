@@ -11,21 +11,22 @@ symbol Python:m.py:function:test_gamma_direct 17-20 "def test_gamma_direct()"
 symbol Python:m.py:function:inner#sig:68c5435bfa75fc0a 18-19 "def inner()" in Python:m.py:function:test_gamma_direct
 symbol Python:m.py:function:test_delta_direct 22-25 "def test_delta_direct()"
 symbol Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 23-24 "def inner()" in Python:m.py:function:test_delta_direct
-CALLS Python:m.py:function:test_alpha_scope -> Python:m.py:function:run_with_guard exact 0.92
-CALLS Python:m.py:function:test_beta_scope -> Python:m.py:function:run_with_guard exact 0.92
-CONTAINS Python:m.py:function:test_alpha_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1
-CONTAINS Python:m.py:function:test_beta_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1
-CONTAINS Python:m.py:function:test_delta_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 1
-CONTAINS Python:m.py:function:test_gamma_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a exact 1
-DATA_FLOWS Python:m.py:function:run_with_guard -> Python:m.py:function:test_alpha_scope exact 0.75
-DATA_FLOWS Python:m.py:function:run_with_guard -> Python:m.py:function:test_beta_scope exact 0.75
-DEFINES file:m.py -> Python:m.py:function:inner#sig:68c5435bfa75fc0a exact 1
-DEFINES file:m.py -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 1
-DEFINES file:m.py -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 exact 1
-DEFINES file:m.py -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1
-DEFINES file:m.py -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1
-DEFINES file:m.py -> Python:m.py:function:run_with_guard exact 1
-DEFINES file:m.py -> Python:m.py:function:test_alpha_scope exact 1
-DEFINES file:m.py -> Python:m.py:function:test_beta_scope exact 1
-DEFINES file:m.py -> Python:m.py:function:test_delta_direct exact 1
-DEFINES file:m.py -> Python:m.py:function:test_gamma_direct exact 1
+CALLS Python:m.py:function:test_alpha_scope -> Python:m.py:function:run_with_guard exact 0.92 file/symbol
+CALLS Python:m.py:function:test_beta_scope -> Python:m.py:function:run_with_guard exact 0.92 file/symbol
+CONTAINS Python:m.py:function:test_alpha_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+CONTAINS Python:m.py:function:test_beta_scope -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
+CONTAINS Python:m.py:function:test_delta_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 1 file/symbol
+CONTAINS Python:m.py:function:test_gamma_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a exact 1 file/symbol
+DATA_FLOWS Python:m.py:function:run_with_guard -> Python:m.py:function:test_alpha_scope exact 0.75 file/symbol
+DATA_FLOWS Python:m.py:function:run_with_guard -> Python:m.py:function:test_beta_scope exact 0.75 file/symbol
+DEFINES file:m.py -> Python:m.py:function:inner#sig:68c5435bfa75fc0a exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:run_with_guard exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:test_alpha_scope exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:test_beta_scope exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:test_delta_direct exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:test_gamma_direct exact 1 file/symbol
+records sha256 d66a16029e693fe955788e09380df8015773a58ab672347874d79219460b88db

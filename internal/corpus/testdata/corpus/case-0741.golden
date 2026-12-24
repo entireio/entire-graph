@@ -7,9 +7,10 @@ file "main.py" Python
 symbol Python:foo.py:function:bar 1-2 "def bar()"
 symbol C:main.c:function:m2 2-2 "int m2(void)"
 symbol Python:main.py:function:m 2-3 "def m()"
-CALLS Python:main.py:function:m -> Python:foo.py:function:bar import_resolved 0.84
-DEFINES file:foo.py -> Python:foo.py:function:bar exact 1
-DEFINES file:main.c -> C:main.c:function:m2 exact 1
-DEFINES file:main.py -> Python:main.py:function:m exact 1
-IMPORTS file:main.c -> file:foo.h import_resolved 0.95
-IMPORTS file:main.py -> file:foo.py import_resolved 0.88
+CALLS Python:main.py:function:m -> Python:foo.py:function:bar import_resolved 0.84 module/symbol
+DEFINES file:foo.py -> Python:foo.py:function:bar exact 1 file/symbol
+DEFINES file:main.c -> C:main.c:function:m2 exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:m exact 1 file/symbol
+IMPORTS file:main.c -> file:foo.h import_resolved 0.95 module/file
+IMPORTS file:main.py -> file:foo.py import_resolved 0.88 module/file
+records sha256 b26274779cf17cae422aea80e864ef10402e6fe57edc8ff795186624054617f7

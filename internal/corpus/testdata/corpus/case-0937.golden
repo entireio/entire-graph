@@ -6,7 +6,8 @@ symbol C:State.h:type:NS_ENUM 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen
 symbol C:State.h:type:NS_SWIFT_NAME 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, } NS_SWIFT_NAME(St)"
 symbol C:State.h:type:StateIdle 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, } NS_SWIFT_NAME(St)"
 symbol C:State.h:type:StateOpen 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, } NS_SWIFT_NAME(St)"
-DEFINES file:State.h -> C:State.h:type:NS_ENUM exact 1
-DEFINES file:State.h -> C:State.h:type:NS_SWIFT_NAME exact 1
-DEFINES file:State.h -> C:State.h:type:StateIdle exact 1
-DEFINES file:State.h -> C:State.h:type:StateOpen exact 1
+DEFINES file:State.h -> C:State.h:type:NS_ENUM exact 1 file/symbol
+DEFINES file:State.h -> C:State.h:type:NS_SWIFT_NAME exact 1 file/symbol
+DEFINES file:State.h -> C:State.h:type:StateIdle exact 1 file/symbol
+DEFINES file:State.h -> C:State.h:type:StateOpen exact 1 file/symbol
+records sha256 01b92bc097cd4d4936f06a10402e5fc4eb2c299a7ed05117a8492b84ff74180a

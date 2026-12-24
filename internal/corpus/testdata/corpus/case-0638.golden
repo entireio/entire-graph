@@ -2,6 +2,7 @@ stats files=2 parsed=2 symbols=11 relations=18 partial_failures=0 completeness=o
 languages TypeScript=semantic
 file "src/page.ts" TypeScript
 file "src/util.ts" TypeScript
+external external:route:/x route "/x"
 symbol TypeScript:src/page.ts:function:render 1-11 "function render(v: any)"
 symbol TypeScript:src/util.ts:function:String 1-1 "function String(v: any)"
 symbol TypeScript:src/util.ts:function:Number 2-2 "function Number(v: any)"
@@ -10,24 +11,25 @@ symbol TypeScript:src/util.ts:function:fetch 4-4 "function fetch(u: any)"
 symbol TypeScript:src/util.ts:function:Widget 5-5 "function Widget(v: any)"
 symbol TypeScript:src/util.ts:function:helper 6-6 "function helper(v: any)"
 symbol TypeScript:src/util.ts:class:URL 7-7 "class URL"
-symbol TypeScript:src/util.ts:method:URL.parse 7-7 "parse()" in TypeScript:src/util.ts:class:URL
+symbol TypeScript:src/util.ts:method:URL.parse 7-7 "parse()" qualified "URL.parse" in TypeScript:src/util.ts:class:URL
 symbol TypeScript:src/util.ts:class:Map 8-8 "class Map"
-symbol TypeScript:src/util.ts:method:Map.get2 8-8 "get2()" in TypeScript:src/util.ts:class:Map
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:Widget name_only 0.68
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:fetch name_only 0.68
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:helper name_only 0.68
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:parseInt name_only 0.68
-CONTAINS TypeScript:src/util.ts:class:Map -> TypeScript:src/util.ts:method:Map.get2 exact 1
-CONTAINS TypeScript:src/util.ts:class:URL -> TypeScript:src/util.ts:method:URL.parse exact 1
-DEFINES file:src/page.ts -> TypeScript:src/page.ts:function:render exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:class:Map exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:class:URL exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:Number exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:String exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:Widget exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:fetch exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:helper exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:parseInt exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:method:Map.get2 exact 1
-DEFINES file:src/util.ts -> TypeScript:src/util.ts:method:URL.parse exact 1
-HTTP_CALLS TypeScript:src/page.ts:function:render -> external:route:/x pattern 0.7
+symbol TypeScript:src/util.ts:method:Map.get2 8-8 "get2()" qualified "Map.get2" in TypeScript:src/util.ts:class:Map
+CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:Widget name_only 0.68 workspace/symbol
+CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:fetch name_only 0.68 workspace/symbol
+CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:helper name_only 0.68 workspace/symbol
+CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:parseInt name_only 0.68 workspace/symbol
+CONTAINS TypeScript:src/util.ts:class:Map -> TypeScript:src/util.ts:method:Map.get2 exact 1 file/symbol
+CONTAINS TypeScript:src/util.ts:class:URL -> TypeScript:src/util.ts:method:URL.parse exact 1 file/symbol
+DEFINES file:src/page.ts -> TypeScript:src/page.ts:function:render exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:class:Map exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:class:URL exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:Number exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:String exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:Widget exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:fetch exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:helper exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:parseInt exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:method:Map.get2 exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:method:URL.parse exact 1 file/symbol
+HTTP_CALLS TypeScript:src/page.ts:function:render -> external:route:/x pattern 0.7 external/route
+records sha256 eae13774cc15aaee89e6d226027eafcbb4302b246b6fb9fc1554351c00b4ea8e

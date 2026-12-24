@@ -6,22 +6,23 @@ file "A.cs" C#
 file "B.cs" C#
 file "C.cs" C#
 symbol C#:A.cs:class:Enc 1-13 "public class Enc"
-symbol C#:A.cs:method:Enc.Before 3-4 "public void Before()" in C#:A.cs:class:Enc
-symbol C#:A.cs:method:Enc.Pr 6-9 "public void Pr�fen()" in C#:A.cs:class:Enc
-symbol C#:A.cs:method:Enc.After 10-12 "public void After()" in C#:A.cs:class:Enc
+symbol C#:A.cs:method:Enc.Before 3-4 "public void Before()" qualified "Enc.Before" in C#:A.cs:class:Enc
+symbol C#:A.cs:method:Enc.Pr 6-9 "public void Pr�fen()" qualified "Enc.Pr" in C#:A.cs:class:Enc
+symbol C#:A.cs:method:Enc.After 10-12 "public void After()" qualified "Enc.After" in C#:A.cs:class:Enc
 symbol C#:B.cs:class:Utf 1-7 "public class Utf"
-symbol C#:B.cs:method:Utf.Prüfen 2-3 "public void Prüfen()" in C#:B.cs:class:Utf
-symbol C#:B.cs:method:Utf.After 4-6 "public void After()" in C#:B.cs:class:Utf
-CALLS C#:A.cs:method:Enc.Pr -> C#:A.cs:method:Enc.Before exact 0.92
-CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.After exact 1
-CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Before exact 1
-CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Pr exact 1
-CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.After exact 1
-CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.Prüfen exact 1
-DEFINES file:A.cs -> C#:A.cs:class:Enc exact 1
-DEFINES file:A.cs -> C#:A.cs:method:Enc.After exact 1
-DEFINES file:A.cs -> C#:A.cs:method:Enc.Before exact 1
-DEFINES file:A.cs -> C#:A.cs:method:Enc.Pr exact 1
-DEFINES file:B.cs -> C#:B.cs:class:Utf exact 1
-DEFINES file:B.cs -> C#:B.cs:method:Utf.After exact 1
-DEFINES file:B.cs -> C#:B.cs:method:Utf.Prüfen exact 1
+symbol C#:B.cs:method:Utf.Prüfen 2-3 "public void Prüfen()" qualified "Utf.Prüfen" in C#:B.cs:class:Utf
+symbol C#:B.cs:method:Utf.After 4-6 "public void After()" qualified "Utf.After" in C#:B.cs:class:Utf
+CALLS C#:A.cs:method:Enc.Pr -> C#:A.cs:method:Enc.Before exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.After exact 1 file/symbol
+CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Before exact 1 file/symbol
+CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Pr exact 1 file/symbol
+CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.After exact 1 file/symbol
+CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.Prüfen exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Enc exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Enc.After exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Enc.Before exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Enc.Pr exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:Utf exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Utf.After exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Utf.Prüfen exact 1 file/symbol
+records sha256 0974399119007322c5039f798796b31a7ea216ab96fb40327896ca8ca00f2259

@@ -4,4 +4,5 @@ file "package.json" JSON
 file "packages/api/package.json" JSON
 file "packages/api/src/invoice.ts" TypeScript
 symbol TypeScript:packages/api/src/invoice.ts:function:computeInvoiceTotal 1-1 "function computeInvoiceTotal(a: number)"
-DEFINES file:packages/api/src/invoice.ts -> TypeScript:packages/api/src/invoice.ts:function:computeInvoiceTotal exact 1
+DEFINES file:packages/api/src/invoice.ts -> TypeScript:packages/api/src/invoice.ts:function:computeInvoiceTotal exact 1 file/symbol
+records sha256 564d30fd0d09b1b57ece9ee032c1003388b582279aaa7aa08bbdf91980908d09

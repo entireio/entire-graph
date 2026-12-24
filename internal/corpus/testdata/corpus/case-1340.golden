@@ -28,20 +28,21 @@ symbol JavaScript:src/real.js:function:real 1-1 "function real()"
 symbol CSS:src/s.min.css:selector:a 1-1 "css selector .a"
 symbol Python:target/debug/m.py:function:fn_target_debug 1-2 "def fn_target_debug()"
 symbol Python:venv/lib/m.py:function:fn_venv_lib 1-2 "def fn_venv_lib()"
-CALLS JavaScript:src/app.min.js:function:b -> JavaScript:src/app.min.js:function:a exact 0.92
-DATA_FLOWS JavaScript:src/app.min.js:function:a -> JavaScript:src/app.min.js:function:b exact 0.75
-DEFINES file:.venv/lib/m.py -> Python:.venv/lib/m.py:function:fn__venv_lib exact 1
-DEFINES file:__pycache__/m.py -> Python:__pycache__/m.py:function:fn___pycache__ exact 1
-DEFINES file:build/m.py -> Python:build/m.py:function:fn_build exact 1
-DEFINES file:dist/m.py -> Python:dist/m.py:function:fn_dist exact 1
-DEFINES file:generated/m.py -> Python:generated/m.py:function:fn_generated exact 1
-DEFINES file:out/m.py -> Python:out/m.py:function:fn_out exact 1
-DEFINES file:site-packages/x/m.py -> Python:site-packages/x/m.py:function:packages_x exact 1
-DEFINES file:src/app.min.js -> JavaScript:src/app.min.js:function:a exact 1
-DEFINES file:src/app.min.js -> JavaScript:src/app.min.js:function:b exact 1
-DEFINES file:src/m.py -> Python:src/m.py:function:fn_src exact 1
-DEFINES file:src/real.js -> JavaScript:src/real.js:function:real exact 1
-DEFINES file:src/s.min.css -> CSS:src/s.min.css:selector:a exact 1
-DEFINES file:target/debug/m.py -> Python:target/debug/m.py:function:fn_target_debug exact 1
-DEFINES file:venv/lib/m.py -> Python:venv/lib/m.py:function:fn_venv_lib exact 1
-SIMILAR_TO JavaScript:src/app.min.js:function:a -> JavaScript:src/app.min.js:function:b pattern 1
+CALLS JavaScript:src/app.min.js:function:b -> JavaScript:src/app.min.js:function:a exact 0.92 file/symbol
+DATA_FLOWS JavaScript:src/app.min.js:function:a -> JavaScript:src/app.min.js:function:b exact 0.75 file/symbol
+DEFINES file:.venv/lib/m.py -> Python:.venv/lib/m.py:function:fn__venv_lib exact 1 file/symbol
+DEFINES file:__pycache__/m.py -> Python:__pycache__/m.py:function:fn___pycache__ exact 1 file/symbol
+DEFINES file:build/m.py -> Python:build/m.py:function:fn_build exact 1 file/symbol
+DEFINES file:dist/m.py -> Python:dist/m.py:function:fn_dist exact 1 file/symbol
+DEFINES file:generated/m.py -> Python:generated/m.py:function:fn_generated exact 1 file/symbol
+DEFINES file:out/m.py -> Python:out/m.py:function:fn_out exact 1 file/symbol
+DEFINES file:site-packages/x/m.py -> Python:site-packages/x/m.py:function:packages_x exact 1 file/symbol
+DEFINES file:src/app.min.js -> JavaScript:src/app.min.js:function:a exact 1 file/symbol
+DEFINES file:src/app.min.js -> JavaScript:src/app.min.js:function:b exact 1 file/symbol
+DEFINES file:src/m.py -> Python:src/m.py:function:fn_src exact 1 file/symbol
+DEFINES file:src/real.js -> JavaScript:src/real.js:function:real exact 1 file/symbol
+DEFINES file:src/s.min.css -> CSS:src/s.min.css:selector:a exact 1 file/symbol
+DEFINES file:target/debug/m.py -> Python:target/debug/m.py:function:fn_target_debug exact 1 file/symbol
+DEFINES file:venv/lib/m.py -> Python:venv/lib/m.py:function:fn_venv_lib exact 1 file/symbol
+SIMILAR_TO JavaScript:src/app.min.js:function:a -> JavaScript:src/app.min.js:function:b pattern 1 workspace/symbol
+records sha256 3b3aa379c94345cc6c6f1c7a0b4c2da608a75d6586e626fe7ef5af32cc9c076b

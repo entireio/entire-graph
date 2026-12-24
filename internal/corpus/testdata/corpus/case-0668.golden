@@ -5,4 +5,5 @@ failure E_PARSE_ERROR "b.py"  "tree-sitter syntax error nodes present: missing )
 file "a.js" JavaScript
 file "b.py" Python
 symbol Python:b.py:function:x 1-2 "def x("
-DEFINES file:b.py -> Python:b.py:function:x exact 1
+DEFINES file:b.py -> Python:b.py:function:x exact 1 file/symbol
+records sha256 65b81d5992000bda6a9d612cc6c0f1cd35232f3907286a7ec4e4597efaf44bb0

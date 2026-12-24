@@ -9,15 +9,16 @@ symbol Python:hard/shadow_other.py:function:process 1-2 "def process(xs)"
 symbol Python:hard/shadow_other.py:function:other_caller 4-5 "def other_caller()"
 symbol Python:hard/shadowed.py:function:process 1-2 "def process(xs)"
 symbol Python:hard/shadowed.py:function:caller 4-5 "def caller()"
-CALLS Python:hard/conditional.py:function:function_local_import -> Python:hard/shadowed.py:function:process import_resolved 0.86
-CALLS Python:hard/shadow_other.py:function:other_caller -> Python:hard/shadow_other.py:function:process exact 0.92
-CALLS Python:hard/shadowed.py:function:caller -> Python:hard/shadowed.py:function:process exact 0.92
-DATA_FLOWS Python:hard/shadow_other.py:function:process -> Python:hard/shadow_other.py:function:other_caller exact 0.75
-DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/conditional.py:function:function_local_import import_resolved 0.75
-DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/shadowed.py:function:caller exact 0.75
-DEFINES file:hard/conditional.py -> Python:hard/conditional.py:function:function_local_import exact 1
-DEFINES file:hard/shadow_other.py -> Python:hard/shadow_other.py:function:other_caller exact 1
-DEFINES file:hard/shadow_other.py -> Python:hard/shadow_other.py:function:process exact 1
-DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:caller exact 1
-DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:process exact 1
-IMPORTS file:hard/conditional.py -> file:hard/shadowed.py import_resolved 0.88
+CALLS Python:hard/conditional.py:function:function_local_import -> Python:hard/shadowed.py:function:process import_resolved 0.86 module/symbol
+CALLS Python:hard/shadow_other.py:function:other_caller -> Python:hard/shadow_other.py:function:process exact 0.92 file/symbol
+CALLS Python:hard/shadowed.py:function:caller -> Python:hard/shadowed.py:function:process exact 0.92 file/symbol
+DATA_FLOWS Python:hard/shadow_other.py:function:process -> Python:hard/shadow_other.py:function:other_caller exact 0.75 file/symbol
+DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/conditional.py:function:function_local_import import_resolved 0.75 module/symbol
+DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/shadowed.py:function:caller exact 0.75 file/symbol
+DEFINES file:hard/conditional.py -> Python:hard/conditional.py:function:function_local_import exact 1 file/symbol
+DEFINES file:hard/shadow_other.py -> Python:hard/shadow_other.py:function:other_caller exact 1 file/symbol
+DEFINES file:hard/shadow_other.py -> Python:hard/shadow_other.py:function:process exact 1 file/symbol
+DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:caller exact 1 file/symbol
+DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:process exact 1 file/symbol
+IMPORTS file:hard/conditional.py -> file:hard/shadowed.py import_resolved 0.88 module/file
+records sha256 cb3b0c9350516bea2886892b7e7262b986a0097df6dc818ea384b60552f9a182

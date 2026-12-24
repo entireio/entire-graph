@@ -9,9 +9,10 @@ symbol Dart:lib/a.dart:function:after 4-5 "void after()"
 symbol Dart:lib/b.dart:type:Callback 1-1 "typedef Callback = void Function(int)"
 symbol Dart:lib/b.dart:type:Compare 2-2 "typedef int Compare(Object a, Object b)"
 symbol Dart:lib/b.dart:function:ok 3-4 "void ok()"
-DEFINES file:lib/a.dart -> Dart:lib/a.dart:class:Repo exact 1
-DEFINES file:lib/a.dart -> Dart:lib/a.dart:function:after exact 1
-DEFINES file:lib/a.dart -> Dart:lib/a.dart:type:Lookup exact 1
-DEFINES file:lib/b.dart -> Dart:lib/b.dart:function:ok exact 1
-DEFINES file:lib/b.dart -> Dart:lib/b.dart:type:Callback exact 1
-DEFINES file:lib/b.dart -> Dart:lib/b.dart:type:Compare exact 1
+DEFINES file:lib/a.dart -> Dart:lib/a.dart:class:Repo exact 1 file/symbol
+DEFINES file:lib/a.dart -> Dart:lib/a.dart:function:after exact 1 file/symbol
+DEFINES file:lib/a.dart -> Dart:lib/a.dart:type:Lookup exact 1 file/symbol
+DEFINES file:lib/b.dart -> Dart:lib/b.dart:function:ok exact 1 file/symbol
+DEFINES file:lib/b.dart -> Dart:lib/b.dart:type:Callback exact 1 file/symbol
+DEFINES file:lib/b.dart -> Dart:lib/b.dart:type:Compare exact 1 file/symbol
+records sha256 362f9339b57e14005bc69f8ab3a31f0524583581eabb189c62e14fae91a9e3ce

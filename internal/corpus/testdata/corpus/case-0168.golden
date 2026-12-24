@@ -5,16 +5,18 @@ failure E_PARSE_ERROR "matlab/loadjson.m"  "tree-sitter syntax error nodes prese
 file "matlab/Shape.m" Objective-C
 file "matlab/loadjson.m" Objective-C
 file "objc/Foo.m" Objective-C
+external external:type:NSObject type "NSObject"
 symbol Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 2-4 "@interface Foo : NSObject - (int)bar; @end"
 symbol Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 5-8 "@implementation Foo - (int)bar { return [self baz]; } - (int)baz { return 1; } @end"
-symbol Objective-C:objc/Foo.m:method:Foo.bar 6-6 "- (int)bar" in Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28
-symbol Objective-C:objc/Foo.m:method:Foo.baz 7-7 "- (int)baz" in Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28
-CALLS Objective-C:objc/Foo.m:method:Foo.bar -> Objective-C:objc/Foo.m:method:Foo.baz type_inferred 0.9
-CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.bar exact 1
-CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.baz exact 1
-DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 exact 1
-DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 exact 1
-DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.bar exact 1
-DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.baz exact 1
-EXTENDS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8
-INHERITS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8
+symbol Objective-C:objc/Foo.m:method:Foo.bar 6-6 "- (int)bar" qualified "Foo.bar" in Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28
+symbol Objective-C:objc/Foo.m:method:Foo.baz 7-7 "- (int)baz" qualified "Foo.baz" in Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28
+CALLS Objective-C:objc/Foo.m:method:Foo.bar -> Objective-C:objc/Foo.m:method:Foo.baz type_inferred 0.9 file/symbol
+CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.bar exact 1 file/symbol
+CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.baz exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.bar exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.baz exact 1 file/symbol
+EXTENDS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8 external/external
+records sha256 7b4dda2b0f48dacdb6fefcaf1573d849611fb734f900aeb0d463d209a61d0073

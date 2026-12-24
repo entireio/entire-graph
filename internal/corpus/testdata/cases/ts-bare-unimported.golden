@@ -7,14 +7,15 @@ symbol TypeScript:app/main.ts:function:run 2-5 "function run()"
 symbol JavaScript:app/main2.js:function:runjs 2-5 "function runjs()"
 symbol TypeScript:lib/arr.ts:function:validate 1-1 "function validate(x: number)"
 symbol TypeScript:lib/arr.ts:function:used 2-2 "function used(x: number)"
-CALLS JavaScript:app/main2.js:function:runjs -> TypeScript:lib/arr.ts:function:validate name_only 0.68
-CALLS TypeScript:app/main.ts:function:run -> TypeScript:lib/arr.ts:function:used import_resolved 0.86
-CALLS TypeScript:app/main.ts:function:run -> TypeScript:lib/arr.ts:function:validate name_only 0.68
-DATA_FLOWS TypeScript:lib/arr.ts:function:validate -> JavaScript:app/main2.js:function:runjs name_only 0.68
-DATA_FLOWS TypeScript:lib/arr.ts:function:validate -> TypeScript:app/main.ts:function:run name_only 0.68
-DEFINES file:app/main.ts -> TypeScript:app/main.ts:function:run exact 1
-DEFINES file:app/main2.js -> JavaScript:app/main2.js:function:runjs exact 1
-DEFINES file:lib/arr.ts -> TypeScript:lib/arr.ts:function:used exact 1
-DEFINES file:lib/arr.ts -> TypeScript:lib/arr.ts:function:validate exact 1
-IMPORTS file:app/main.ts -> file:lib/arr.ts import_resolved 0.95
-IMPORTS file:app/main2.js -> file:lib/arr.ts import_resolved 0.95
+CALLS JavaScript:app/main2.js:function:runjs -> TypeScript:lib/arr.ts:function:validate name_only 0.68 workspace/symbol
+CALLS TypeScript:app/main.ts:function:run -> TypeScript:lib/arr.ts:function:used import_resolved 0.86 module/symbol
+CALLS TypeScript:app/main.ts:function:run -> TypeScript:lib/arr.ts:function:validate name_only 0.68 workspace/symbol
+DATA_FLOWS TypeScript:lib/arr.ts:function:validate -> JavaScript:app/main2.js:function:runjs name_only 0.68 workspace/symbol
+DATA_FLOWS TypeScript:lib/arr.ts:function:validate -> TypeScript:app/main.ts:function:run name_only 0.68 workspace/symbol
+DEFINES file:app/main.ts -> TypeScript:app/main.ts:function:run exact 1 file/symbol
+DEFINES file:app/main2.js -> JavaScript:app/main2.js:function:runjs exact 1 file/symbol
+DEFINES file:lib/arr.ts -> TypeScript:lib/arr.ts:function:used exact 1 file/symbol
+DEFINES file:lib/arr.ts -> TypeScript:lib/arr.ts:function:validate exact 1 file/symbol
+IMPORTS file:app/main.ts -> file:lib/arr.ts import_resolved 0.95 module/file
+IMPORTS file:app/main2.js -> file:lib/arr.ts import_resolved 0.95 module/file
+records sha256 a332603cab31be888d108a80ae40074370db0f18b1dfa871eba1d066f206ca08

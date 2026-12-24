@@ -15,13 +15,14 @@ symbol Python:main/src/m3.py:function:f3 1-2 "def f3()"
 symbol Python:wt/src/m1.py:function:f1 1-2 "def f1()"
 symbol Python:wt/src/m2.py:function:f2 1-2 "def f2()"
 symbol Python:wt/src/m3.py:function:f3 1-2 "def f3()"
-CALLS Python:main/lib/mysrc/z.py:function:only_lib -> Python:main/lib/mysrc/z.py:function:f1 exact 0.92
-DATA_FLOWS Python:main/lib/mysrc/z.py:function:f1 -> Python:main/lib/mysrc/z.py:function:only_lib exact 0.75
-DEFINES file:main/lib/mysrc/z.py -> Python:main/lib/mysrc/z.py:function:f1 exact 1
-DEFINES file:main/lib/mysrc/z.py -> Python:main/lib/mysrc/z.py:function:only_lib exact 1
-DEFINES file:main/src/m1.py -> Python:main/src/m1.py:function:f1 exact 1
-DEFINES file:main/src/m2.py -> Python:main/src/m2.py:function:f2 exact 1
-DEFINES file:main/src/m3.py -> Python:main/src/m3.py:function:f3 exact 1
-DEFINES file:wt/src/m1.py -> Python:wt/src/m1.py:function:f1 exact 1
-DEFINES file:wt/src/m2.py -> Python:wt/src/m2.py:function:f2 exact 1
-DEFINES file:wt/src/m3.py -> Python:wt/src/m3.py:function:f3 exact 1
+CALLS Python:main/lib/mysrc/z.py:function:only_lib -> Python:main/lib/mysrc/z.py:function:f1 exact 0.92 file/symbol
+DATA_FLOWS Python:main/lib/mysrc/z.py:function:f1 -> Python:main/lib/mysrc/z.py:function:only_lib exact 0.75 file/symbol
+DEFINES file:main/lib/mysrc/z.py -> Python:main/lib/mysrc/z.py:function:f1 exact 1 file/symbol
+DEFINES file:main/lib/mysrc/z.py -> Python:main/lib/mysrc/z.py:function:only_lib exact 1 file/symbol
+DEFINES file:main/src/m1.py -> Python:main/src/m1.py:function:f1 exact 1 file/symbol
+DEFINES file:main/src/m2.py -> Python:main/src/m2.py:function:f2 exact 1 file/symbol
+DEFINES file:main/src/m3.py -> Python:main/src/m3.py:function:f3 exact 1 file/symbol
+DEFINES file:wt/src/m1.py -> Python:wt/src/m1.py:function:f1 exact 1 file/symbol
+DEFINES file:wt/src/m2.py -> Python:wt/src/m2.py:function:f2 exact 1 file/symbol
+DEFINES file:wt/src/m3.py -> Python:wt/src/m3.py:function:f3 exact 1 file/symbol
+records sha256 4ae8043b4ca879b08e9bc9522afd893f6fadbab2997b05b2f4ffa7859d89f824

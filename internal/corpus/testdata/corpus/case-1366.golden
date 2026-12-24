@@ -142,280 +142,281 @@ symbol Python:user.py:function:use_breakpoint 199-200 "def use_breakpoint(x)"
 symbol Python:user.py:function:use_help 202-203 "def use_help(x)"
 symbol Python:user.py:function:use_exit 205-206 "def use_exit(x)"
 symbol Python:user.py:function:use_quit 208-209 "def use_quit(x)"
-CALLS Python:user.py:function:use_abs -> Python:shadow.py:function:abs name_only 0.68
-CALLS Python:user.py:function:use_all -> Python:shadow.py:function:all name_only 0.68
-CALLS Python:user.py:function:use_any -> Python:shadow.py:function:any name_only 0.68
-CALLS Python:user.py:function:use_ascii -> Python:shadow.py:function:ascii name_only 0.68
-CALLS Python:user.py:function:use_bin -> Python:shadow.py:function:bin name_only 0.68
-CALLS Python:user.py:function:use_bool -> Python:shadow.py:function:bool name_only 0.68
-CALLS Python:user.py:function:use_breakpoint -> Python:shadow.py:function:breakpoint name_only 0.68
-CALLS Python:user.py:function:use_bytearray -> Python:shadow.py:function:bytearray name_only 0.68
-CALLS Python:user.py:function:use_bytes -> Python:shadow.py:function:bytes name_only 0.68
-CALLS Python:user.py:function:use_callable -> Python:shadow.py:function:callable name_only 0.68
-CALLS Python:user.py:function:use_chr -> Python:shadow.py:function:chr name_only 0.68
-CALLS Python:user.py:function:use_classmethod -> Python:shadow.py:function:classmethod name_only 0.68
-CALLS Python:user.py:function:use_compile -> Python:shadow.py:function:compile name_only 0.68
-CALLS Python:user.py:function:use_delattr -> Python:shadow.py:function:delattr name_only 0.68
-CALLS Python:user.py:function:use_dict -> Python:shadow.py:function:dict name_only 0.68
-CALLS Python:user.py:function:use_dir -> Python:shadow.py:function:dir name_only 0.68
-CALLS Python:user.py:function:use_divmod -> Python:shadow.py:function:divmod name_only 0.68
-CALLS Python:user.py:function:use_enumerate -> Python:shadow.py:function:enumerate name_only 0.68
-CALLS Python:user.py:function:use_eval -> Python:shadow.py:function:eval name_only 0.68
-CALLS Python:user.py:function:use_exec -> Python:shadow.py:function:exec name_only 0.68
-CALLS Python:user.py:function:use_exit -> Python:shadow.py:function:exit name_only 0.68
-CALLS Python:user.py:function:use_filter -> Python:shadow.py:function:filter name_only 0.68
-CALLS Python:user.py:function:use_float -> Python:shadow.py:function:float name_only 0.68
-CALLS Python:user.py:function:use_format -> Python:shadow.py:function:format name_only 0.68
-CALLS Python:user.py:function:use_frozenset -> Python:shadow.py:function:frozenset name_only 0.68
-CALLS Python:user.py:function:use_getattr -> Python:shadow.py:function:getattr name_only 0.68
-CALLS Python:user.py:function:use_globals -> Python:shadow.py:function:globals name_only 0.68
-CALLS Python:user.py:function:use_hasattr -> Python:shadow.py:function:hasattr name_only 0.68
-CALLS Python:user.py:function:use_hash -> Python:shadow.py:function:hash name_only 0.68
-CALLS Python:user.py:function:use_help -> Python:shadow.py:function:help name_only 0.68
-CALLS Python:user.py:function:use_hex -> Python:shadow.py:function:hex name_only 0.68
-CALLS Python:user.py:function:use_id -> Python:shadow.py:function:id name_only 0.68
-CALLS Python:user.py:function:use_input -> Python:shadow.py:function:input name_only 0.68
-CALLS Python:user.py:function:use_int -> Python:shadow.py:function:int name_only 0.68
-CALLS Python:user.py:function:use_isinstance -> Python:shadow.py:function:isinstance name_only 0.68
-CALLS Python:user.py:function:use_issubclass -> Python:shadow.py:function:issubclass name_only 0.68
-CALLS Python:user.py:function:use_iter -> Python:shadow.py:function:iter name_only 0.68
-CALLS Python:user.py:function:use_list -> Python:shadow.py:function:list name_only 0.68
-CALLS Python:user.py:function:use_locals -> Python:shadow.py:function:locals name_only 0.68
-CALLS Python:user.py:function:use_map -> Python:shadow.py:function:map name_only 0.68
-CALLS Python:user.py:function:use_max -> Python:shadow.py:function:max name_only 0.68
-CALLS Python:user.py:function:use_memoryview -> Python:shadow.py:function:memoryview name_only 0.68
-CALLS Python:user.py:function:use_min -> Python:shadow.py:function:min name_only 0.68
-CALLS Python:user.py:function:use_next -> Python:shadow.py:function:next name_only 0.68
-CALLS Python:user.py:function:use_object -> Python:shadow.py:function:object name_only 0.68
-CALLS Python:user.py:function:use_oct -> Python:shadow.py:function:oct name_only 0.68
-CALLS Python:user.py:function:use_open -> Python:shadow.py:function:open name_only 0.68
-CALLS Python:user.py:function:use_ord -> Python:shadow.py:function:ord name_only 0.68
-CALLS Python:user.py:function:use_pow -> Python:shadow.py:function:pow name_only 0.68
-CALLS Python:user.py:function:use_property -> Python:shadow.py:function:property name_only 0.68
-CALLS Python:user.py:function:use_quit -> Python:shadow.py:function:quit name_only 0.68
-CALLS Python:user.py:function:use_range -> Python:shadow.py:function:range name_only 0.68
-CALLS Python:user.py:function:use_repr -> Python:shadow.py:function:repr name_only 0.68
-CALLS Python:user.py:function:use_reversed -> Python:shadow.py:function:reversed name_only 0.68
-CALLS Python:user.py:function:use_round -> Python:shadow.py:function:round name_only 0.68
-CALLS Python:user.py:function:use_setattr -> Python:shadow.py:function:setattr name_only 0.68
-CALLS Python:user.py:function:use_set -> Python:shadow.py:function:set name_only 0.68
-CALLS Python:user.py:function:use_slice -> Python:shadow.py:function:slice name_only 0.68
-CALLS Python:user.py:function:use_sorted -> Python:shadow.py:function:sorted name_only 0.68
-CALLS Python:user.py:function:use_staticmethod -> Python:shadow.py:function:staticmethod name_only 0.68
-CALLS Python:user.py:function:use_str -> Python:shadow.py:function:str name_only 0.68
-CALLS Python:user.py:function:use_sum -> Python:shadow.py:function:sum name_only 0.68
-CALLS Python:user.py:function:use_super -> Python:shadow.py:function:super name_only 0.68
-CALLS Python:user.py:function:use_tuple -> Python:shadow.py:function:tuple name_only 0.68
-CALLS Python:user.py:function:use_type -> Python:shadow.py:function:type name_only 0.68
-CALLS Python:user.py:function:use_vars -> Python:shadow.py:function:vars name_only 0.68
-CALLS Python:user.py:function:use_zip -> Python:shadow.py:function:zip name_only 0.68
-DATA_FLOWS Python:shadow.py:function:abs -> Python:user.py:function:use_abs name_only 0.68
-DATA_FLOWS Python:shadow.py:function:all -> Python:user.py:function:use_all name_only 0.68
-DATA_FLOWS Python:shadow.py:function:any -> Python:user.py:function:use_any name_only 0.68
-DATA_FLOWS Python:shadow.py:function:ascii -> Python:user.py:function:use_ascii name_only 0.68
-DATA_FLOWS Python:shadow.py:function:bin -> Python:user.py:function:use_bin name_only 0.68
-DATA_FLOWS Python:shadow.py:function:bool -> Python:user.py:function:use_bool name_only 0.68
-DATA_FLOWS Python:shadow.py:function:breakpoint -> Python:user.py:function:use_breakpoint name_only 0.68
-DATA_FLOWS Python:shadow.py:function:bytearray -> Python:user.py:function:use_bytearray name_only 0.68
-DATA_FLOWS Python:shadow.py:function:bytes -> Python:user.py:function:use_bytes name_only 0.68
-DATA_FLOWS Python:shadow.py:function:callable -> Python:user.py:function:use_callable name_only 0.68
-DATA_FLOWS Python:shadow.py:function:chr -> Python:user.py:function:use_chr name_only 0.68
-DATA_FLOWS Python:shadow.py:function:classmethod -> Python:user.py:function:use_classmethod name_only 0.68
-DATA_FLOWS Python:shadow.py:function:compile -> Python:user.py:function:use_compile name_only 0.68
-DATA_FLOWS Python:shadow.py:function:complex -> Python:user.py:function:use_complex name_only 0.68
-DATA_FLOWS Python:shadow.py:function:delattr -> Python:user.py:function:use_delattr name_only 0.68
-DATA_FLOWS Python:shadow.py:function:dict -> Python:user.py:function:use_dict name_only 0.68
-DATA_FLOWS Python:shadow.py:function:dir -> Python:user.py:function:use_dir name_only 0.68
-DATA_FLOWS Python:shadow.py:function:divmod -> Python:user.py:function:use_divmod name_only 0.68
-DATA_FLOWS Python:shadow.py:function:enumerate -> Python:user.py:function:use_enumerate name_only 0.68
-DATA_FLOWS Python:shadow.py:function:eval -> Python:user.py:function:use_eval name_only 0.68
-DATA_FLOWS Python:shadow.py:function:exec -> Python:user.py:function:use_exec name_only 0.68
-DATA_FLOWS Python:shadow.py:function:exit -> Python:user.py:function:use_exit name_only 0.68
-DATA_FLOWS Python:shadow.py:function:filter -> Python:user.py:function:use_filter name_only 0.68
-DATA_FLOWS Python:shadow.py:function:float -> Python:user.py:function:use_float name_only 0.68
-DATA_FLOWS Python:shadow.py:function:format -> Python:user.py:function:use_format name_only 0.68
-DATA_FLOWS Python:shadow.py:function:frozenset -> Python:user.py:function:use_frozenset name_only 0.68
-DATA_FLOWS Python:shadow.py:function:getattr -> Python:user.py:function:use_getattr name_only 0.68
-DATA_FLOWS Python:shadow.py:function:globals -> Python:user.py:function:use_globals name_only 0.68
-DATA_FLOWS Python:shadow.py:function:hasattr -> Python:user.py:function:use_hasattr name_only 0.68
-DATA_FLOWS Python:shadow.py:function:hash -> Python:user.py:function:use_hash name_only 0.68
-DATA_FLOWS Python:shadow.py:function:help -> Python:user.py:function:use_help name_only 0.68
-DATA_FLOWS Python:shadow.py:function:hex -> Python:user.py:function:use_hex name_only 0.68
-DATA_FLOWS Python:shadow.py:function:id -> Python:user.py:function:use_id name_only 0.68
-DATA_FLOWS Python:shadow.py:function:input -> Python:user.py:function:use_input name_only 0.68
-DATA_FLOWS Python:shadow.py:function:int -> Python:user.py:function:use_int name_only 0.68
-DATA_FLOWS Python:shadow.py:function:isinstance -> Python:user.py:function:use_isinstance name_only 0.68
-DATA_FLOWS Python:shadow.py:function:issubclass -> Python:user.py:function:use_issubclass name_only 0.68
-DATA_FLOWS Python:shadow.py:function:iter -> Python:user.py:function:use_iter name_only 0.68
-DATA_FLOWS Python:shadow.py:function:len -> Python:user.py:function:use_len name_only 0.68
-DATA_FLOWS Python:shadow.py:function:list -> Python:user.py:function:use_list name_only 0.68
-DATA_FLOWS Python:shadow.py:function:locals -> Python:user.py:function:use_locals name_only 0.68
-DATA_FLOWS Python:shadow.py:function:map -> Python:user.py:function:use_map name_only 0.68
-DATA_FLOWS Python:shadow.py:function:max -> Python:user.py:function:use_max name_only 0.68
-DATA_FLOWS Python:shadow.py:function:memoryview -> Python:user.py:function:use_memoryview name_only 0.68
-DATA_FLOWS Python:shadow.py:function:min -> Python:user.py:function:use_min name_only 0.68
-DATA_FLOWS Python:shadow.py:function:next -> Python:user.py:function:use_next name_only 0.68
-DATA_FLOWS Python:shadow.py:function:object -> Python:user.py:function:use_object name_only 0.68
-DATA_FLOWS Python:shadow.py:function:oct -> Python:user.py:function:use_oct name_only 0.68
-DATA_FLOWS Python:shadow.py:function:open -> Python:user.py:function:use_open name_only 0.68
-DATA_FLOWS Python:shadow.py:function:ord -> Python:user.py:function:use_ord name_only 0.68
-DATA_FLOWS Python:shadow.py:function:pow -> Python:user.py:function:use_pow name_only 0.68
-DATA_FLOWS Python:shadow.py:function:print -> Python:user.py:function:use_print name_only 0.68
-DATA_FLOWS Python:shadow.py:function:property -> Python:user.py:function:use_property name_only 0.68
-DATA_FLOWS Python:shadow.py:function:quit -> Python:user.py:function:use_quit name_only 0.68
-DATA_FLOWS Python:shadow.py:function:range -> Python:user.py:function:use_range name_only 0.68
-DATA_FLOWS Python:shadow.py:function:repr -> Python:user.py:function:use_repr name_only 0.68
-DATA_FLOWS Python:shadow.py:function:reversed -> Python:user.py:function:use_reversed name_only 0.68
-DATA_FLOWS Python:shadow.py:function:round -> Python:user.py:function:use_round name_only 0.68
-DATA_FLOWS Python:shadow.py:function:setattr -> Python:user.py:function:use_setattr name_only 0.68
-DATA_FLOWS Python:shadow.py:function:set -> Python:user.py:function:use_set name_only 0.68
-DATA_FLOWS Python:shadow.py:function:slice -> Python:user.py:function:use_slice name_only 0.68
-DATA_FLOWS Python:shadow.py:function:sorted -> Python:user.py:function:use_sorted name_only 0.68
-DATA_FLOWS Python:shadow.py:function:staticmethod -> Python:user.py:function:use_staticmethod name_only 0.68
-DATA_FLOWS Python:shadow.py:function:str -> Python:user.py:function:use_str name_only 0.68
-DATA_FLOWS Python:shadow.py:function:sum -> Python:user.py:function:use_sum name_only 0.68
-DATA_FLOWS Python:shadow.py:function:super -> Python:user.py:function:use_super name_only 0.68
-DATA_FLOWS Python:shadow.py:function:tuple -> Python:user.py:function:use_tuple name_only 0.68
-DATA_FLOWS Python:shadow.py:function:type -> Python:user.py:function:use_type name_only 0.68
-DATA_FLOWS Python:shadow.py:function:vars -> Python:user.py:function:use_vars name_only 0.68
-DATA_FLOWS Python:shadow.py:function:zip -> Python:user.py:function:use_zip name_only 0.68
-DEFINES file:shadow.py -> Python:shadow.py:function:abs exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:all exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:any exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:ascii exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:bin exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:bool exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:breakpoint exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:bytearray exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:bytes exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:callable exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:chr exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:classmethod exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:compile exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:complex exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:delattr exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:dict exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:dir exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:divmod exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:enumerate exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:eval exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:exec exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:exit exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:filter exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:float exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:format exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:frozenset exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:getattr exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:globals exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:hasattr exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:hash exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:help exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:hex exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:id exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:input exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:int exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:isinstance exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:issubclass exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:iter exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:len exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:list exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:locals exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:map exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:max exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:memoryview exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:min exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:next exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:object exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:oct exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:open exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:ord exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:pow exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:print exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:property exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:quit exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:range exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:repr exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:reversed exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:round exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:set exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:setattr exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:slice exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:sorted exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:staticmethod exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:str exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:sum exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:super exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:tuple exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:type exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:vars exact 1
-DEFINES file:shadow.py -> Python:shadow.py:function:zip exact 1
-DEFINES file:user.py -> Python:user.py:function:use_abs exact 1
-DEFINES file:user.py -> Python:user.py:function:use_all exact 1
-DEFINES file:user.py -> Python:user.py:function:use_any exact 1
-DEFINES file:user.py -> Python:user.py:function:use_ascii exact 1
-DEFINES file:user.py -> Python:user.py:function:use_bin exact 1
-DEFINES file:user.py -> Python:user.py:function:use_bool exact 1
-DEFINES file:user.py -> Python:user.py:function:use_breakpoint exact 1
-DEFINES file:user.py -> Python:user.py:function:use_bytearray exact 1
-DEFINES file:user.py -> Python:user.py:function:use_bytes exact 1
-DEFINES file:user.py -> Python:user.py:function:use_callable exact 1
-DEFINES file:user.py -> Python:user.py:function:use_chr exact 1
-DEFINES file:user.py -> Python:user.py:function:use_classmethod exact 1
-DEFINES file:user.py -> Python:user.py:function:use_compile exact 1
-DEFINES file:user.py -> Python:user.py:function:use_complex exact 1
-DEFINES file:user.py -> Python:user.py:function:use_delattr exact 1
-DEFINES file:user.py -> Python:user.py:function:use_dict exact 1
-DEFINES file:user.py -> Python:user.py:function:use_dir exact 1
-DEFINES file:user.py -> Python:user.py:function:use_divmod exact 1
-DEFINES file:user.py -> Python:user.py:function:use_enumerate exact 1
-DEFINES file:user.py -> Python:user.py:function:use_eval exact 1
-DEFINES file:user.py -> Python:user.py:function:use_exec exact 1
-DEFINES file:user.py -> Python:user.py:function:use_exit exact 1
-DEFINES file:user.py -> Python:user.py:function:use_filter exact 1
-DEFINES file:user.py -> Python:user.py:function:use_float exact 1
-DEFINES file:user.py -> Python:user.py:function:use_format exact 1
-DEFINES file:user.py -> Python:user.py:function:use_frozenset exact 1
-DEFINES file:user.py -> Python:user.py:function:use_getattr exact 1
-DEFINES file:user.py -> Python:user.py:function:use_globals exact 1
-DEFINES file:user.py -> Python:user.py:function:use_hasattr exact 1
-DEFINES file:user.py -> Python:user.py:function:use_hash exact 1
-DEFINES file:user.py -> Python:user.py:function:use_help exact 1
-DEFINES file:user.py -> Python:user.py:function:use_hex exact 1
-DEFINES file:user.py -> Python:user.py:function:use_id exact 1
-DEFINES file:user.py -> Python:user.py:function:use_input exact 1
-DEFINES file:user.py -> Python:user.py:function:use_int exact 1
-DEFINES file:user.py -> Python:user.py:function:use_isinstance exact 1
-DEFINES file:user.py -> Python:user.py:function:use_issubclass exact 1
-DEFINES file:user.py -> Python:user.py:function:use_iter exact 1
-DEFINES file:user.py -> Python:user.py:function:use_len exact 1
-DEFINES file:user.py -> Python:user.py:function:use_list exact 1
-DEFINES file:user.py -> Python:user.py:function:use_locals exact 1
-DEFINES file:user.py -> Python:user.py:function:use_map exact 1
-DEFINES file:user.py -> Python:user.py:function:use_max exact 1
-DEFINES file:user.py -> Python:user.py:function:use_memoryview exact 1
-DEFINES file:user.py -> Python:user.py:function:use_min exact 1
-DEFINES file:user.py -> Python:user.py:function:use_next exact 1
-DEFINES file:user.py -> Python:user.py:function:use_object exact 1
-DEFINES file:user.py -> Python:user.py:function:use_oct exact 1
-DEFINES file:user.py -> Python:user.py:function:use_open exact 1
-DEFINES file:user.py -> Python:user.py:function:use_ord exact 1
-DEFINES file:user.py -> Python:user.py:function:use_pow exact 1
-DEFINES file:user.py -> Python:user.py:function:use_print exact 1
-DEFINES file:user.py -> Python:user.py:function:use_property exact 1
-DEFINES file:user.py -> Python:user.py:function:use_quit exact 1
-DEFINES file:user.py -> Python:user.py:function:use_range exact 1
-DEFINES file:user.py -> Python:user.py:function:use_repr exact 1
-DEFINES file:user.py -> Python:user.py:function:use_reversed exact 1
-DEFINES file:user.py -> Python:user.py:function:use_round exact 1
-DEFINES file:user.py -> Python:user.py:function:use_set exact 1
-DEFINES file:user.py -> Python:user.py:function:use_setattr exact 1
-DEFINES file:user.py -> Python:user.py:function:use_slice exact 1
-DEFINES file:user.py -> Python:user.py:function:use_sorted exact 1
-DEFINES file:user.py -> Python:user.py:function:use_staticmethod exact 1
-DEFINES file:user.py -> Python:user.py:function:use_str exact 1
-DEFINES file:user.py -> Python:user.py:function:use_sum exact 1
-DEFINES file:user.py -> Python:user.py:function:use_super exact 1
-DEFINES file:user.py -> Python:user.py:function:use_tuple exact 1
-DEFINES file:user.py -> Python:user.py:function:use_type exact 1
-DEFINES file:user.py -> Python:user.py:function:use_vars exact 1
-DEFINES file:user.py -> Python:user.py:function:use_zip exact 1
+CALLS Python:user.py:function:use_abs -> Python:shadow.py:function:abs name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_all -> Python:shadow.py:function:all name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_any -> Python:shadow.py:function:any name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_ascii -> Python:shadow.py:function:ascii name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_bin -> Python:shadow.py:function:bin name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_bool -> Python:shadow.py:function:bool name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_breakpoint -> Python:shadow.py:function:breakpoint name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_bytearray -> Python:shadow.py:function:bytearray name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_bytes -> Python:shadow.py:function:bytes name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_callable -> Python:shadow.py:function:callable name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_chr -> Python:shadow.py:function:chr name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_classmethod -> Python:shadow.py:function:classmethod name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_compile -> Python:shadow.py:function:compile name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_delattr -> Python:shadow.py:function:delattr name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_dict -> Python:shadow.py:function:dict name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_dir -> Python:shadow.py:function:dir name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_divmod -> Python:shadow.py:function:divmod name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_enumerate -> Python:shadow.py:function:enumerate name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_eval -> Python:shadow.py:function:eval name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_exec -> Python:shadow.py:function:exec name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_exit -> Python:shadow.py:function:exit name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_filter -> Python:shadow.py:function:filter name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_float -> Python:shadow.py:function:float name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_format -> Python:shadow.py:function:format name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_frozenset -> Python:shadow.py:function:frozenset name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_getattr -> Python:shadow.py:function:getattr name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_globals -> Python:shadow.py:function:globals name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_hasattr -> Python:shadow.py:function:hasattr name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_hash -> Python:shadow.py:function:hash name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_help -> Python:shadow.py:function:help name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_hex -> Python:shadow.py:function:hex name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_id -> Python:shadow.py:function:id name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_input -> Python:shadow.py:function:input name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_int -> Python:shadow.py:function:int name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_isinstance -> Python:shadow.py:function:isinstance name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_issubclass -> Python:shadow.py:function:issubclass name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_iter -> Python:shadow.py:function:iter name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_list -> Python:shadow.py:function:list name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_locals -> Python:shadow.py:function:locals name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_map -> Python:shadow.py:function:map name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_max -> Python:shadow.py:function:max name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_memoryview -> Python:shadow.py:function:memoryview name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_min -> Python:shadow.py:function:min name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_next -> Python:shadow.py:function:next name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_object -> Python:shadow.py:function:object name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_oct -> Python:shadow.py:function:oct name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_open -> Python:shadow.py:function:open name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_ord -> Python:shadow.py:function:ord name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_pow -> Python:shadow.py:function:pow name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_property -> Python:shadow.py:function:property name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_quit -> Python:shadow.py:function:quit name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_range -> Python:shadow.py:function:range name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_repr -> Python:shadow.py:function:repr name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_reversed -> Python:shadow.py:function:reversed name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_round -> Python:shadow.py:function:round name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_setattr -> Python:shadow.py:function:setattr name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_set -> Python:shadow.py:function:set name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_slice -> Python:shadow.py:function:slice name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_sorted -> Python:shadow.py:function:sorted name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_staticmethod -> Python:shadow.py:function:staticmethod name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_str -> Python:shadow.py:function:str name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_sum -> Python:shadow.py:function:sum name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_super -> Python:shadow.py:function:super name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_tuple -> Python:shadow.py:function:tuple name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_type -> Python:shadow.py:function:type name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_vars -> Python:shadow.py:function:vars name_only 0.68 workspace/symbol
+CALLS Python:user.py:function:use_zip -> Python:shadow.py:function:zip name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:abs -> Python:user.py:function:use_abs name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:all -> Python:user.py:function:use_all name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:any -> Python:user.py:function:use_any name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:ascii -> Python:user.py:function:use_ascii name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:bin -> Python:user.py:function:use_bin name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:bool -> Python:user.py:function:use_bool name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:breakpoint -> Python:user.py:function:use_breakpoint name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:bytearray -> Python:user.py:function:use_bytearray name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:bytes -> Python:user.py:function:use_bytes name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:callable -> Python:user.py:function:use_callable name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:chr -> Python:user.py:function:use_chr name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:classmethod -> Python:user.py:function:use_classmethod name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:compile -> Python:user.py:function:use_compile name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:complex -> Python:user.py:function:use_complex name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:delattr -> Python:user.py:function:use_delattr name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:dict -> Python:user.py:function:use_dict name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:dir -> Python:user.py:function:use_dir name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:divmod -> Python:user.py:function:use_divmod name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:enumerate -> Python:user.py:function:use_enumerate name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:eval -> Python:user.py:function:use_eval name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:exec -> Python:user.py:function:use_exec name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:exit -> Python:user.py:function:use_exit name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:filter -> Python:user.py:function:use_filter name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:float -> Python:user.py:function:use_float name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:format -> Python:user.py:function:use_format name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:frozenset -> Python:user.py:function:use_frozenset name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:getattr -> Python:user.py:function:use_getattr name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:globals -> Python:user.py:function:use_globals name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:hasattr -> Python:user.py:function:use_hasattr name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:hash -> Python:user.py:function:use_hash name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:help -> Python:user.py:function:use_help name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:hex -> Python:user.py:function:use_hex name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:id -> Python:user.py:function:use_id name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:input -> Python:user.py:function:use_input name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:int -> Python:user.py:function:use_int name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:isinstance -> Python:user.py:function:use_isinstance name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:issubclass -> Python:user.py:function:use_issubclass name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:iter -> Python:user.py:function:use_iter name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:len -> Python:user.py:function:use_len name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:list -> Python:user.py:function:use_list name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:locals -> Python:user.py:function:use_locals name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:map -> Python:user.py:function:use_map name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:max -> Python:user.py:function:use_max name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:memoryview -> Python:user.py:function:use_memoryview name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:min -> Python:user.py:function:use_min name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:next -> Python:user.py:function:use_next name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:object -> Python:user.py:function:use_object name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:oct -> Python:user.py:function:use_oct name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:open -> Python:user.py:function:use_open name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:ord -> Python:user.py:function:use_ord name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:pow -> Python:user.py:function:use_pow name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:print -> Python:user.py:function:use_print name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:property -> Python:user.py:function:use_property name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:quit -> Python:user.py:function:use_quit name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:range -> Python:user.py:function:use_range name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:repr -> Python:user.py:function:use_repr name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:reversed -> Python:user.py:function:use_reversed name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:round -> Python:user.py:function:use_round name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:setattr -> Python:user.py:function:use_setattr name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:set -> Python:user.py:function:use_set name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:slice -> Python:user.py:function:use_slice name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:sorted -> Python:user.py:function:use_sorted name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:staticmethod -> Python:user.py:function:use_staticmethod name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:str -> Python:user.py:function:use_str name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:sum -> Python:user.py:function:use_sum name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:super -> Python:user.py:function:use_super name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:tuple -> Python:user.py:function:use_tuple name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:type -> Python:user.py:function:use_type name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:vars -> Python:user.py:function:use_vars name_only 0.68 workspace/symbol
+DATA_FLOWS Python:shadow.py:function:zip -> Python:user.py:function:use_zip name_only 0.68 workspace/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:abs exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:all exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:any exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:ascii exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bin exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bool exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:breakpoint exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bytearray exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:bytes exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:callable exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:chr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:classmethod exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:compile exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:complex exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:delattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:dict exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:dir exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:divmod exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:enumerate exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:eval exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:exec exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:exit exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:filter exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:float exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:format exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:frozenset exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:getattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:globals exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:hasattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:hash exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:help exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:hex exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:id exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:input exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:int exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:isinstance exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:issubclass exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:iter exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:len exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:list exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:locals exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:map exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:max exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:memoryview exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:min exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:next exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:object exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:oct exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:open exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:ord exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:pow exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:print exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:property exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:quit exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:range exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:repr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:reversed exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:round exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:set exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:setattr exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:slice exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:sorted exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:staticmethod exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:str exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:sum exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:super exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:tuple exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:type exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:vars exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:zip exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_abs exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_all exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_any exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_ascii exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bin exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bool exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_breakpoint exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bytearray exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_bytes exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_callable exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_chr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_classmethod exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_compile exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_complex exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_delattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_dict exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_dir exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_divmod exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_enumerate exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_eval exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_exec exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_exit exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_filter exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_float exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_format exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_frozenset exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_getattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_globals exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_hasattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_hash exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_help exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_hex exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_id exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_input exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_int exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_isinstance exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_issubclass exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_iter exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_len exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_list exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_locals exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_map exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_max exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_memoryview exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_min exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_next exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_object exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_oct exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_open exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_ord exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_pow exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_print exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_property exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_quit exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_range exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_repr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_reversed exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_round exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_set exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_setattr exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_slice exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_sorted exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_staticmethod exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_str exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_sum exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_super exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_tuple exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_type exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_vars exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:use_zip exact 1 file/symbol
+records sha256 755ff36f50d578d97f43638bf4e09c744ecec5f34e29c4377782d4a110491ce6

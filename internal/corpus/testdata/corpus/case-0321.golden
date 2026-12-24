@@ -8,8 +8,9 @@ file "packages/lib/package.json" JSON
 file "tsconfig.json" JSON
 symbol TypeScript:packages/app/src/main.ts:function:main 2-2 "function main()"
 symbol TypeScript:packages/lib/code/index.ts:function:root 1-1 "function root()"
-CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/code/index.ts:function:root import_resolved 0.86
-DATA_FLOWS TypeScript:packages/lib/code/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75
-DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1
-DEFINES file:packages/lib/code/index.ts -> TypeScript:packages/lib/code/index.ts:function:root exact 1
-IMPORTS file:packages/app/src/main.ts -> file:packages/lib/code/index.ts import_resolved 0.91
+CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/code/index.ts:function:root import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:packages/lib/code/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1 file/symbol
+DEFINES file:packages/lib/code/index.ts -> TypeScript:packages/lib/code/index.ts:function:root exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> file:packages/lib/code/index.ts import_resolved 0.91 module/file
+records sha256 3d2b6c11619468d0b0e7d5c96142a88b9eff5f6060ecb33e15ea663ae6c310b2

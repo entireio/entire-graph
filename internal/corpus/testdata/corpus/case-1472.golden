@@ -8,15 +8,16 @@ symbol TypeScript:bad.ts:function:bad 1-1 "function bad()"
 symbol TypeScript:good.ts:function:good 1-1 "function good()"
 symbol TypeScript:good.ts:function:target 2-2 "function target()"
 symbol TypeScript:user.ts:function:user2 2-2 "function user2()"
-CALLS TypeScript:bad.ts:function:bad -> TypeScript:good.ts:function:target name_only 0.68
-CALLS TypeScript:good.ts:function:good -> TypeScript:good.ts:function:target exact 0.92
-CALLS TypeScript:user.ts:function:user2 -> TypeScript:good.ts:function:target import_resolved 0.86
-CALLS file:bad.ts -> TypeScript:good.ts:function:target name_only 0.68
-DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:bad.ts:function:bad name_only 0.68
-DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:good.ts:function:good exact 0.75
-DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:user.ts:function:user2 import_resolved 0.75
-DEFINES file:bad.ts -> TypeScript:bad.ts:function:bad exact 1
-DEFINES file:good.ts -> TypeScript:good.ts:function:good exact 1
-DEFINES file:good.ts -> TypeScript:good.ts:function:target exact 1
-DEFINES file:user.ts -> TypeScript:user.ts:function:user2 exact 1
-IMPORTS file:user.ts -> file:good.ts import_resolved 0.95
+CALLS TypeScript:bad.ts:function:bad -> TypeScript:good.ts:function:target name_only 0.68 workspace/symbol
+CALLS TypeScript:good.ts:function:good -> TypeScript:good.ts:function:target exact 0.92 file/symbol
+CALLS TypeScript:user.ts:function:user2 -> TypeScript:good.ts:function:target import_resolved 0.86 module/symbol
+CALLS file:bad.ts -> TypeScript:good.ts:function:target name_only 0.68 workspace/symbol
+DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:bad.ts:function:bad name_only 0.68 workspace/symbol
+DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:good.ts:function:good exact 0.75 file/symbol
+DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:user.ts:function:user2 import_resolved 0.75 module/symbol
+DEFINES file:bad.ts -> TypeScript:bad.ts:function:bad exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:function:good exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:function:target exact 1 file/symbol
+DEFINES file:user.ts -> TypeScript:user.ts:function:user2 exact 1 file/symbol
+IMPORTS file:user.ts -> file:good.ts import_resolved 0.95 module/file
+records sha256 8820b9360f539ca85de584fcc96a84d570322341011a3fc8506c1f079bbd36df

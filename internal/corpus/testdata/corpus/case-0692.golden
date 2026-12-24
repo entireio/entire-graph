@@ -7,5 +7,6 @@ file "broken.js" JavaScript
 file "ok.js" JavaScript
 symbol JavaScript:broken.js:method:after 2-2 "after()"
 symbol JavaScript:ok.js:function:ok 1-1 "function ok()"
-DEFINES file:broken.js -> JavaScript:broken.js:method:after exact 1
-DEFINES file:ok.js -> JavaScript:ok.js:function:ok exact 1
+DEFINES file:broken.js -> JavaScript:broken.js:method:after exact 1 file/symbol
+DEFINES file:ok.js -> JavaScript:ok.js:function:ok exact 1 file/symbol
+records sha256 3b9af92b3ed0ab535ceccde367e1946af310261f7b6db0418de496a17fc74152

@@ -4,5 +4,6 @@ failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ER
 file "s.sql" SQL
 symbol SQL:s.sql:table:emp 1-1 "CREATE TABLE emp (id INT)"
 symbol SQL:s.sql:function:hr_p 2-5 "CREATE OR REPLACE EDITIONABLE PROCEDURE hr_p IS BEGIN NULL; END"
-DEFINES file:s.sql -> SQL:s.sql:function:hr_p exact 1
-DEFINES file:s.sql -> SQL:s.sql:table:emp exact 1
+DEFINES file:s.sql -> SQL:s.sql:function:hr_p exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:emp exact 1 file/symbol
+records sha256 ddcbff97d7f367cafe8db4d3689dead2ce96cdbb692963d047a794562da29a9c

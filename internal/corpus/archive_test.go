@@ -60,7 +60,7 @@ func TestArchiveRoundTripIsByteExact(t *testing.T) {
 }
 
 func TestArchiveRefusesPathsOutsideTheFixture(t *testing.T) {
-	for _, name := range []string{"", "/etc/passwd", "../up", "a/../../up", "a//b", "./a", `a\b`, ".git/config", "sub/.git/HEAD"} {
+	for _, name := range []string{"", "/etc/passwd", "../up", "a/../../up", "a//b", "./a", `a\b`, ".git/config", "sub/.git/HEAD", ".GIT/hooks/pre-commit", "sub/.Git/HEAD"} {
 		if _, err := Format([]File{{Path: name, Data: []byte("x")}}); err == nil {
 			t.Errorf("Format accepted %q", name)
 		}

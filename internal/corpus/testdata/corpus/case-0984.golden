@@ -6,8 +6,9 @@ file "v.sql" SQL
 symbol SQL:ctl.sql:table:c1 1-1 "CREATE TABLE c1 (id int)"
 symbol SQL:ctl.sql:view:flat 2-2 "CREATE VIEW flat AS SELECT a.id FROM c1 a JOIN c1 b ON a.id = b.id JOIN c1 c ON c.id = b.id"
 symbol SQL:v.sql:table:t1 1-1 "CREATE TABLE t1 (id int)"
-DEFINES file:ctl.sql -> SQL:ctl.sql:table:c1 exact 1
-DEFINES file:ctl.sql -> SQL:ctl.sql:view:flat exact 1
-DEFINES file:v.sql -> SQL:v.sql:table:t1 exact 1
-USES_TYPE SQL:ctl.sql:view:flat -> SQL:ctl.sql:table:c1 name_only 0.8
-USES_TYPE file:v.sql -> SQL:v.sql:table:t1 name_only 0.8
+DEFINES file:ctl.sql -> SQL:ctl.sql:table:c1 exact 1 file/symbol
+DEFINES file:ctl.sql -> SQL:ctl.sql:view:flat exact 1 file/symbol
+DEFINES file:v.sql -> SQL:v.sql:table:t1 exact 1 file/symbol
+USES_TYPE SQL:ctl.sql:view:flat -> SQL:ctl.sql:table:c1 name_only 0.8 file/symbol
+USES_TYPE file:v.sql -> SQL:v.sql:table:t1 name_only 0.8 file/symbol
+records sha256 22362895f879670462692e1f50c8cbf7cab6f4d1f576c78acf6c08bfff14ab9d

@@ -7,11 +7,12 @@ symbol Go:a.go:variable:MaxRetries 5-5 "MaxRetries Limit = 3"
 symbol Go:a.go:variable:Default 7-7 "Default = Limit(1)"
 symbol Go:a.go:function:Use 9-9 "func Use() Limit"
 symbol Go Module:go.mod:module:example.com/demo 1-1 "module example.com/demo"
-CONSTRUCTS file:a.go -> Go:a.go:type:Limit exact 0.8
-DEFINES file:a.go -> Go:a.go:function:Use exact 1
-DEFINES file:a.go -> Go:a.go:type:Limit exact 1
-DEFINES file:a.go -> Go:a.go:variable:Default exact 1
-DEFINES file:a.go -> Go:a.go:variable:MaxRetries exact 1
-DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1
-RETURNS_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85
-USES_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85
+CONSTRUCTS file:a.go -> Go:a.go:type:Limit exact 0.8 file/symbol
+DEFINES file:a.go -> Go:a.go:function:Use exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Limit exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:variable:Default exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:variable:MaxRetries exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1 file/symbol
+RETURNS_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85 file/symbol
+USES_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85 file/symbol
+records sha256 98d999fb3439f37fd3ccb0f793494a48047ea352cfaadd35b42b6c08e184e4d5

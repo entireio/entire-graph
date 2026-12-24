@@ -18,18 +18,19 @@ symbol C++:k.cpp:macro:AFFINE_KERNEL 1-1 "#define AFFINE_KERNEL(NAME, TYPE) \\"
 symbol C++:k.cpp:macro:DEFINE_HANDLER 6-6 "#define DEFINE_HANDLER(NAME) void handle_##NAME() { }"
 symbol C++:k.cpp:function:plain 9-9 "void plain()"
 symbol C++:k.cpp:function:caller 11-15 "void caller()"
-CALLS C++:cudaq.cpp:function:launch3 -> C++:cudaq.cpp:function:saxpy2 exact 0.92
-CALLS C++:cudaq.cpp:function:saxpy2 -> C++:cudaq.cpp:function:sq exact 0.92
-CALLS C++:k.cpp:function:caller -> C++:k.cpp:function:plain exact 0.92
-DEFINES file:cuda.cu -> C++:cuda.cu:function:launch exact 1
-DEFINES file:cuda.cu -> C++:cuda.cu:function:saxpy exact 1
-DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:launch2 exact 1
-DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:launch3 exact 1
-DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:saxpy2 exact 1
-DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:sq exact 1
-DEFINES file:cudaq.cpp -> C++:cudaq.cpp:macro:__device__ exact 1
-DEFINES file:cudaq.cpp -> C++:cudaq.cpp:macro:__global__ exact 1
-DEFINES file:k.cpp -> C++:k.cpp:function:caller exact 1
-DEFINES file:k.cpp -> C++:k.cpp:function:plain exact 1
-DEFINES file:k.cpp -> C++:k.cpp:macro:AFFINE_KERNEL exact 1
-DEFINES file:k.cpp -> C++:k.cpp:macro:DEFINE_HANDLER exact 1
+CALLS C++:cudaq.cpp:function:launch3 -> C++:cudaq.cpp:function:saxpy2 exact 0.92 file/symbol
+CALLS C++:cudaq.cpp:function:saxpy2 -> C++:cudaq.cpp:function:sq exact 0.92 file/symbol
+CALLS C++:k.cpp:function:caller -> C++:k.cpp:function:plain exact 0.92 file/symbol
+DEFINES file:cuda.cu -> C++:cuda.cu:function:launch exact 1 file/symbol
+DEFINES file:cuda.cu -> C++:cuda.cu:function:saxpy exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:launch2 exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:launch3 exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:saxpy2 exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:function:sq exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:macro:__device__ exact 1 file/symbol
+DEFINES file:cudaq.cpp -> C++:cudaq.cpp:macro:__global__ exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:function:caller exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:function:plain exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:macro:AFFINE_KERNEL exact 1 file/symbol
+DEFINES file:k.cpp -> C++:k.cpp:macro:DEFINE_HANDLER exact 1 file/symbol
+records sha256 53056e7d4c949a6340cb7714bae19e20278a8586c42631f09db493dc6a2476e6

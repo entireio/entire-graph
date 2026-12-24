@@ -2,14 +2,17 @@ stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
 languages Protocol Buffers=semantic
 file "money.proto" Protocol Buffers
 file "orders.proto" Protocol Buffers
+external external:grpc:S/Get grpc "S/Get"
+external external:import:money.proto import "money.proto"
 symbol Protocol Buffers:money.proto:message:Money 3-3 "message Money"
 symbol Protocol Buffers:orders.proto:message:Order 4-4 "message Order"
 symbol Protocol Buffers:orders.proto:service:S 5-5 "service S { rpc Get(Order) returns (Money); }"
-symbol Protocol Buffers:orders.proto:rpc:S.Get 5-5 "rpc Get(Order) returns (Money)" in Protocol Buffers:orders.proto:service:S
-CONTAINS Protocol Buffers:orders.proto:service:S -> Protocol Buffers:orders.proto:rpc:S.Get exact 1
-DEFINES file:money.proto -> Protocol Buffers:money.proto:message:Money exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Order exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:S.Get exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:service:S exact 1
-HANDLES_GRPC Protocol Buffers:orders.proto:rpc:S.Get -> external:grpc:S/Get pattern 0.95
-IMPORTS file:orders.proto -> external:import:money.proto name_only 0.8
+symbol Protocol Buffers:orders.proto:rpc:S.Get 5-5 "rpc Get(Order) returns (Money)" qualified "S.Get" in Protocol Buffers:orders.proto:service:S
+CONTAINS Protocol Buffers:orders.proto:service:S -> Protocol Buffers:orders.proto:rpc:S.Get exact 1 file/symbol
+DEFINES file:money.proto -> Protocol Buffers:money.proto:message:Money exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Order exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:S.Get exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:service:S exact 1 file/symbol
+HANDLES_GRPC Protocol Buffers:orders.proto:rpc:S.Get -> external:grpc:S/Get pattern 0.95 external/grpc
+IMPORTS file:orders.proto -> external:import:money.proto name_only 0.8 external/external
+records sha256 7713c12cb101c275aa5297a6f210665178e6b6fc37bb4e8d227898df370b4549

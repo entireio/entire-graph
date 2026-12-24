@@ -5,8 +5,9 @@ file "pkg/__init__.py" Python
 file "pkg/m.py" Python
 symbol Python:main.py:function:g 2-3 "def g()"
 symbol Python:pkg/m.py:function:f 1-2 "def f()"
-CALLS Python:main.py:function:g -> Python:pkg/m.py:function:f import_resolved 0.86
-DEFINES file:main.py -> Python:main.py:function:g exact 1
-DEFINES file:pkg/m.py -> Python:pkg/m.py:function:f exact 1
-IMPORTS file:main.py -> file:pkg/__init__.py import_resolved 0.88
-IMPORTS file:main.py -> file:pkg/m.py import_resolved 0.88
+CALLS Python:main.py:function:g -> Python:pkg/m.py:function:f import_resolved 0.86 module/symbol
+DEFINES file:main.py -> Python:main.py:function:g exact 1 file/symbol
+DEFINES file:pkg/m.py -> Python:pkg/m.py:function:f exact 1 file/symbol
+IMPORTS file:main.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:main.py -> file:pkg/m.py import_resolved 0.88 module/file
+records sha256 32818dc602abedc475324c6b3ec68794709d785cdaec1497b11b1eb288fec1cd

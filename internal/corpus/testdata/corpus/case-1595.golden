@@ -4,5 +4,6 @@ file "Loader.res" ReScript
 file "Model.res" ReScript
 symbol ReScript:Loader.res:document:Loader 1-2 "rescript document Loader"
 symbol ReScript:Model.res:document:Model 1-4 "rescript document Model"
-DEFINES file:Loader.res -> ReScript:Loader.res:document:Loader exact 1
-DEFINES file:Model.res -> ReScript:Model.res:document:Model exact 1
+DEFINES file:Loader.res -> ReScript:Loader.res:document:Loader exact 1 file/symbol
+DEFINES file:Model.res -> ReScript:Model.res:document:Model exact 1 file/symbol
+records sha256 521b895d7f1fd8ec92c46622669915a3eee9aa0c80c93b1d515651f9f2389518

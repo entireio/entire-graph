@@ -6,10 +6,11 @@ symbol JavaScript:consumer.js:function:findNamed 1-8 "function findNamed(entries
 symbol JavaScript:consumer.js:function:ctl 9-11 "function ctl()"
 symbol JavaScript:declaration.js:function:entry 1-1 "function entry()"
 symbol JavaScript:declaration.js:function:other 2-2 "function other()"
-CALLS JavaScript:consumer.js:function:ctl -> JavaScript:declaration.js:function:other name_only 0.68
-CALLS JavaScript:consumer.js:function:findNamed -> JavaScript:declaration.js:function:entry name_only 0.68
-DATA_FLOWS JavaScript:declaration.js:function:other -> JavaScript:consumer.js:function:ctl name_only 0.68
-DEFINES file:consumer.js -> JavaScript:consumer.js:function:ctl exact 1
-DEFINES file:consumer.js -> JavaScript:consumer.js:function:findNamed exact 1
-DEFINES file:declaration.js -> JavaScript:declaration.js:function:entry exact 1
-DEFINES file:declaration.js -> JavaScript:declaration.js:function:other exact 1
+CALLS JavaScript:consumer.js:function:ctl -> JavaScript:declaration.js:function:other name_only 0.68 workspace/symbol
+CALLS JavaScript:consumer.js:function:findNamed -> JavaScript:declaration.js:function:entry name_only 0.68 workspace/symbol
+DATA_FLOWS JavaScript:declaration.js:function:other -> JavaScript:consumer.js:function:ctl name_only 0.68 workspace/symbol
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:ctl exact 1 file/symbol
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:findNamed exact 1 file/symbol
+DEFINES file:declaration.js -> JavaScript:declaration.js:function:entry exact 1 file/symbol
+DEFINES file:declaration.js -> JavaScript:declaration.js:function:other exact 1 file/symbol
+records sha256 90357aeba95d8d66599c88b4cf6fb0a4431ba37bcbc79ccd4b39d9d1b59f0e33

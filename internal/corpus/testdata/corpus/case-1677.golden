@@ -7,5 +7,6 @@ file "bad.py" Python
 file "ok.py" Python
 symbol Python:bad.py:function:broken 1-4 "def broken(: return (((( class X( def y(self"
 symbol Python:ok.py:function:ok 1-2 "def ok()"
-DEFINES file:bad.py -> Python:bad.py:function:broken exact 1
-DEFINES file:ok.py -> Python:ok.py:function:ok exact 1
+DEFINES file:bad.py -> Python:bad.py:function:broken exact 1 file/symbol
+DEFINES file:ok.py -> Python:ok.py:function:ok exact 1 file/symbol
+records sha256 2d49476a5977474e6e48088fa61b4b126646c5973cdbaf52e60dea03c44a8e24

@@ -10,20 +10,21 @@ symbol Dart:lib/t.dart:type:Compare 6-6 "typedef int Compare(Object a, Object b)
 symbol Dart:lib/t.dart:type:Make 7-7 "typedef int Function(int) Make()"
 symbol Dart:lib/t.dart:function:twice 9-11 "int twice()"
 symbol Dart:lib/t.dart:type:Named 13-17 "extension Named on Repo"
-symbol Dart:lib/t.dart:method:Named.thrice 14-16 "int thrice()" in Dart:lib/t.dart:type:Named
+symbol Dart:lib/t.dart:method:Named.thrice 14-16 "int thrice()" qualified "Named.thrice" in Dart:lib/t.dart:type:Named
 symbol Dart:lib/t.dart:function:use 18-19 "void use(Callback c, Lookup l)"
-CONTAINS Dart:lib/t.dart:type:Named -> Dart:lib/t.dart:method:Named.thrice exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:class:Repo exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:function:twice exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:function:use exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:method:Named.thrice exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Callback exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Compare exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:JsonMap exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Lookup exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Make exact 1
-DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Named exact 1
-PARAM_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Callback exact 0.85
-PARAM_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Lookup exact 0.85
-USES_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Callback exact 0.85
-USES_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Lookup exact 0.85
+CONTAINS Dart:lib/t.dart:type:Named -> Dart:lib/t.dart:method:Named.thrice exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:class:Repo exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:function:twice exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:function:use exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:method:Named.thrice exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Callback exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Compare exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:JsonMap exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Lookup exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Make exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Named exact 1 file/symbol
+PARAM_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Callback exact 0.85 file/symbol
+PARAM_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Lookup exact 0.85 file/symbol
+USES_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Callback exact 0.85 file/symbol
+USES_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Lookup exact 0.85 file/symbol
+records sha256 a139a4eff5ab0a9facd676885638288e964da2142f891e5d174083dd54ad3932

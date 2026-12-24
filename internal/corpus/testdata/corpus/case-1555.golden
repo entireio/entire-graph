@@ -7,8 +7,9 @@ symbol TypeScript:a.ts:function:isReady 2-2 "function isReady(n: number)"
 symbol Go:b.go:variable:KThreshold 2-2 "KThreshold = 3"
 symbol Go:b.go:variable:Name 3-3 "Name = \"x\""
 symbol Go:b.go:function:IsReady 4-4 "func IsReady(n int) bool"
-DEFINES file:a.ts -> TypeScript:a.ts:function:isReady exact 1
-DEFINES file:a.ts -> TypeScript:a.ts:variable:K_THRESHOLD exact 1
-DEFINES file:b.go -> Go:b.go:function:IsReady exact 1
-DEFINES file:b.go -> Go:b.go:variable:KThreshold exact 1
-DEFINES file:b.go -> Go:b.go:variable:Name exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:function:isReady exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:variable:K_THRESHOLD exact 1 file/symbol
+DEFINES file:b.go -> Go:b.go:function:IsReady exact 1 file/symbol
+DEFINES file:b.go -> Go:b.go:variable:KThreshold exact 1 file/symbol
+DEFINES file:b.go -> Go:b.go:variable:Name exact 1 file/symbol
+records sha256 c689fc6bdd81ae88fb1ca746e368fa7fb325be13de584362c56c775b54192e97

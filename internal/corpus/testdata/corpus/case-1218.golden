@@ -5,9 +5,10 @@ file "lib2/z.ts" TypeScript
 file "main.ts" TypeScript
 symbol TypeScript:lib2/z.ts:function:q 1-1 "function q()"
 symbol TypeScript:main.ts:function:run 2-2 "function run()"
-CALLS TypeScript:main.ts:function:run -> TypeScript:lib2/z.ts:function:q import_resolved 0.86
-DATA_FLOWS TypeScript:lib2/z.ts:function:q -> TypeScript:main.ts:function:run import_resolved 0.75
-DEFINES file:lib2/z.ts -> TypeScript:lib2/z.ts:function:q exact 1
-DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1
-IMPORTS file:lib2/index.ts -> file:lib2/z.ts import_resolved 0.95
-IMPORTS file:main.ts -> file:lib2/index.ts import_resolved 0.95
+CALLS TypeScript:main.ts:function:run -> TypeScript:lib2/z.ts:function:q import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:lib2/z.ts:function:q -> TypeScript:main.ts:function:run import_resolved 0.75 module/symbol
+DEFINES file:lib2/z.ts -> TypeScript:lib2/z.ts:function:q exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+IMPORTS file:lib2/index.ts -> file:lib2/z.ts import_resolved 0.95 module/file
+IMPORTS file:main.ts -> file:lib2/index.ts import_resolved 0.95 module/file
+records sha256 cd4a2eef283e310f6587ea30f6e922b3b5cfc31b0575983425bcb6597daca96e

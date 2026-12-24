@@ -4,5 +4,6 @@ failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ER
 file "s.sql" SQL
 symbol SQL:s.sql:table:users 1-1 "CREATE TABLE users (id INT)"
 symbol SQL:s.sql:table:stats 2-2 "CREATE TABLE stats (cnt INT)"
-DEFINES file:s.sql -> SQL:s.sql:table:stats exact 1
-DEFINES file:s.sql -> SQL:s.sql:table:users exact 1
+DEFINES file:s.sql -> SQL:s.sql:table:stats exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:users exact 1 file/symbol
+records sha256 83183d0794ae013e80029b840b687858427751e8bd05cbd208e3af959ed4d617

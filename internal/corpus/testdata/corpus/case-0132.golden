@@ -8,11 +8,12 @@ symbol SQL:schema.sql:policy:tenant_isolation#sig:16402a57bf5a4e66 4-4 "CREATE P
 symbol SQL:schema.sql:policy:tenant_isolation#sig:307c67fe08c3434f 5-5 "CREATE POLICY tenant_isolation ON orders FOR SELECT USING (tenant_id = 1)"
 symbol SQL:schema.sql:function:after_policy 6-6 "CREATE FUNCTION after_policy() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql"
 symbol SQL:schema.sql:table:after_table 7-7 "CREATE TABLE after_table (id int)"
-DEFINES file:schema.sql -> SQL:schema.sql:function:after_policy exact 1
-DEFINES file:schema.sql -> SQL:schema.sql:policy:tenant_isolation#sig:16402a57bf5a4e66 exact 1
-DEFINES file:schema.sql -> SQL:schema.sql:policy:tenant_isolation#sig:307c67fe08c3434f exact 1
-DEFINES file:schema.sql -> SQL:schema.sql:table:after_table exact 1
-DEFINES file:schema.sql -> SQL:schema.sql:table:employees exact 1
-DEFINES file:schema.sql -> SQL:schema.sql:table:orders exact 1
-DEFINES file:schema.sql -> SQL:schema.sql:view:active_employees exact 1
-USES_TYPE SQL:schema.sql:view:active_employees -> SQL:schema.sql:table:employees name_only 0.8
+DEFINES file:schema.sql -> SQL:schema.sql:function:after_policy exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:policy:tenant_isolation#sig:16402a57bf5a4e66 exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:policy:tenant_isolation#sig:307c67fe08c3434f exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:after_table exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:employees exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:orders exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:active_employees exact 1 file/symbol
+USES_TYPE SQL:schema.sql:view:active_employees -> SQL:schema.sql:table:employees name_only 0.8 file/symbol
+records sha256 ad75c2db2be496f504e528629f8eb1611271230b9cbe715762889a51c7ac82e8

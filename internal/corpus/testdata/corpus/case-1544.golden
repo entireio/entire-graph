@@ -17,16 +17,17 @@ symbol TypeScript:src/tokens.ts:function:parseToken5 25-29 "function parseToken5
 symbol TypeScript:src/tokens.ts:function:parseToken6 31-35 "function parseToken6(raw: string): string"
 symbol TypeScript:src/tokens.ts:function:parseToken7 37-41 "function parseToken7(raw: string): string"
 symbol TypeScript:src/tokens.ts:function:parseToken8 43-47 "function parseToken8(raw: string): string"
-DEFINES file:src/expiry.ts -> TypeScript:src/expiry.ts:function:validateExpiry exact 1
-DEFINES file:src/header.ts -> TypeScript:src/header.ts:function:readHeader exact 1
-DEFINES file:src/logout.ts -> TypeScript:src/logout.ts:function:logout exact 1
-DEFINES file:src/session.ts -> TypeScript:src/session.ts:function:refreshSession exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken1 exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken2 exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken3 exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken4 exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken5 exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken6 exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken7 exact 1
-DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken8 exact 1
-SIMILAR_TO TypeScript:src/tokens.ts:function:parseToken4 -> TypeScript:src/tokens.ts:function:parseToken7 pattern 0.84
+DEFINES file:src/expiry.ts -> TypeScript:src/expiry.ts:function:validateExpiry exact 1 file/symbol
+DEFINES file:src/header.ts -> TypeScript:src/header.ts:function:readHeader exact 1 file/symbol
+DEFINES file:src/logout.ts -> TypeScript:src/logout.ts:function:logout exact 1 file/symbol
+DEFINES file:src/session.ts -> TypeScript:src/session.ts:function:refreshSession exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken1 exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken2 exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken3 exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken4 exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken5 exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken6 exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken7 exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:parseToken8 exact 1 file/symbol
+SIMILAR_TO TypeScript:src/tokens.ts:function:parseToken4 -> TypeScript:src/tokens.ts:function:parseToken7 pattern 0.84 workspace/symbol
+records sha256 73278ee6e3c3bdd9bab0812049e4fa6c482d26c7e938e2db2ac1c086a4ab0a2d

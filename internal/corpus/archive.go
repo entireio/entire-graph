@@ -136,7 +136,8 @@ func validPath(name string) error {
 		return fmt.Errorf("entry path %q is not a relative slash-separated path", name)
 	}
 	for _, part := range strings.Split(name, "/") {
-		if part == "" || part == "." || part == ".." || part == ".git" {
+		// Case-insensitive file systems would map .GIT onto .git.
+		if part == "" || part == "." || part == ".." || strings.EqualFold(part, ".git") {
 			return fmt.Errorf("entry path %q has an empty, dot, dot-dot or .git segment", name)
 		}
 	}

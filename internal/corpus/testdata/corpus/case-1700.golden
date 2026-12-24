@@ -16,4 +16,5 @@ file "deep.ts" TypeScript
 file "deep.yaml" YAML
 file "ok.py" Python
 symbol Python:ok.py:function:fine 1-2 "def fine()"
-DEFINES file:ok.py -> Python:ok.py:function:fine exact 1
+DEFINES file:ok.py -> Python:ok.py:function:fine exact 1 file/symbol
+records sha256 ddc97490562c13b0e42bcf9c0d46c34032d0b981a59125b4762aab9dd3e48c44

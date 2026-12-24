@@ -2,23 +2,24 @@ stats files=1 parsed=1 symbols=8 relations=13 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:enum:Suit 2-2 "enum Suit: string"
-symbol PHP:a.php:field:Suit.Hearts 2-2 "Hearts" in PHP:a.php:enum:Suit
-symbol PHP:a.php:field:Suit.Spades 2-2 "Spades" in PHP:a.php:enum:Suit
-symbol PHP:a.php:method:Suit.label 2-2 "public function label()" in PHP:a.php:enum:Suit
+symbol PHP:a.php:field:Suit.Hearts 2-2 "Hearts" qualified "Suit.Hearts" in PHP:a.php:enum:Suit
+symbol PHP:a.php:field:Suit.Spades 2-2 "Spades" qualified "Suit.Spades" in PHP:a.php:enum:Suit
+symbol PHP:a.php:method:Suit.label 2-2 "public function label()" qualified "Suit.label" in PHP:a.php:enum:Suit
 symbol PHP:a.php:enum:Pure 3-3 "enum Pure"
-symbol PHP:a.php:field:Pure.A 3-3 "A" in PHP:a.php:enum:Pure
-symbol PHP:a.php:field:Pure.B 3-3 "B" in PHP:a.php:enum:Pure
+symbol PHP:a.php:field:Pure.A 3-3 "A" qualified "Pure.A" in PHP:a.php:enum:Pure
+symbol PHP:a.php:field:Pure.B 3-3 "B" qualified "Pure.B" in PHP:a.php:enum:Pure
 symbol PHP:a.php:function:f 4-4 "function f()"
-CONTAINS PHP:a.php:enum:Pure -> PHP:a.php:field:Pure.A exact 1
-CONTAINS PHP:a.php:enum:Pure -> PHP:a.php:field:Pure.B exact 1
-CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:field:Suit.Hearts exact 1
-CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:field:Suit.Spades exact 1
-CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:method:Suit.label exact 1
-DEFINES file:a.php -> PHP:a.php:enum:Pure exact 1
-DEFINES file:a.php -> PHP:a.php:enum:Suit exact 1
-DEFINES file:a.php -> PHP:a.php:field:Pure.A exact 1
-DEFINES file:a.php -> PHP:a.php:field:Pure.B exact 1
-DEFINES file:a.php -> PHP:a.php:field:Suit.Hearts exact 1
-DEFINES file:a.php -> PHP:a.php:field:Suit.Spades exact 1
-DEFINES file:a.php -> PHP:a.php:function:f exact 1
-DEFINES file:a.php -> PHP:a.php:method:Suit.label exact 1
+CONTAINS PHP:a.php:enum:Pure -> PHP:a.php:field:Pure.A exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Pure -> PHP:a.php:field:Pure.B exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:field:Suit.Hearts exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:field:Suit.Spades exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:method:Suit.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Pure exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Suit exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Pure.A exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Pure.B exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Suit.Hearts exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Suit.Spades exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:f exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Suit.label exact 1 file/symbol
+records sha256 d5c9d543bc78397f8034f8597d5daafbee0b79270d585c52fb8bdbf709b0d8f8

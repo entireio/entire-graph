@@ -4,5 +4,6 @@ failure E_PARSE_ERROR "a.dart"  "tree-sitter syntax error nodes present: error E
 file "a.dart" Dart
 symbol Dart:a.dart:function:g 2-2 "int g()"
 symbol Dart:a.dart:function:area 6-6 "int area(Shape s)"
-DEFINES file:a.dart -> Dart:a.dart:function:area exact 1
-DEFINES file:a.dart -> Dart:a.dart:function:g exact 1
+DEFINES file:a.dart -> Dart:a.dart:function:area exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:g exact 1 file/symbol
+records sha256 7563eabf40cbaa53e3f22a91181a587b093a5e8f96fda333a1a9ba4d720f6ee0

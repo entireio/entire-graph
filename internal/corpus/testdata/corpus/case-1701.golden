@@ -5,12 +5,13 @@ file "bad.ts" TypeScript
 file "big.ts" TypeScript
 file "good.ts" TypeScript
 symbol TypeScript:big.ts:class:Foo2 1-1 "class Foo2"
-symbol TypeScript:big.ts:method:Foo2.run 1-1 "run()" in TypeScript:big.ts:class:Foo2
+symbol TypeScript:big.ts:method:Foo2.run 1-1 "run()" qualified "Foo2.run" in TypeScript:big.ts:class:Foo2
 symbol TypeScript:good.ts:class:Good 1-1 "class Good"
-symbol TypeScript:good.ts:method:Good.run 1-1 "run()" in TypeScript:good.ts:class:Good
-CONTAINS TypeScript:big.ts:class:Foo2 -> TypeScript:big.ts:method:Foo2.run exact 1
-CONTAINS TypeScript:good.ts:class:Good -> TypeScript:good.ts:method:Good.run exact 1
-DEFINES file:big.ts -> TypeScript:big.ts:class:Foo2 exact 1
-DEFINES file:big.ts -> TypeScript:big.ts:method:Foo2.run exact 1
-DEFINES file:good.ts -> TypeScript:good.ts:class:Good exact 1
-DEFINES file:good.ts -> TypeScript:good.ts:method:Good.run exact 1
+symbol TypeScript:good.ts:method:Good.run 1-1 "run()" qualified "Good.run" in TypeScript:good.ts:class:Good
+CONTAINS TypeScript:big.ts:class:Foo2 -> TypeScript:big.ts:method:Foo2.run exact 1 file/symbol
+CONTAINS TypeScript:good.ts:class:Good -> TypeScript:good.ts:method:Good.run exact 1 file/symbol
+DEFINES file:big.ts -> TypeScript:big.ts:class:Foo2 exact 1 file/symbol
+DEFINES file:big.ts -> TypeScript:big.ts:method:Foo2.run exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:class:Good exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:method:Good.run exact 1 file/symbol
+records sha256 848d443cc8fcf31859942f67c2a664ec23ea288983ef134ef2baa5a09aa1a6db

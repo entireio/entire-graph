@@ -62,4 +62,5 @@ file "f7.cls" Apex
 file "f8.cls" Apex
 file "f9.cls" Apex
 symbol Python:app.py:function:app 1-2 "def app()"
-DEFINES file:app.py -> Python:app.py:function:app exact 1
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+records sha256 d631081e0999bf681f072213e796643f8045065db1619903d1385ba96d176acb

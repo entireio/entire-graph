@@ -6,6 +6,10 @@ file "src/main.rs" Rust
 file "web/q.js" JavaScript
 file "web/q.py" Python
 file "web/queue.ts" TypeScript
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
 symbol TOML:Cargo.toml:section:package 1-1 "section package"
 symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
@@ -17,21 +21,22 @@ symbol JavaScript:web/q.js:function:go 1-1 "function go()"
 symbol Python:web/q.py:function:go 1-3 "def go()"
 symbol TypeScript:web/queue.ts:function:enqueue 1-1 "function enqueue(x: number): void"
 symbol TypeScript:web/queue.ts:function:schedule 2-2 "function schedule()"
-CALLS JavaScript:web/q.js:function:go -> TypeScript:web/queue.ts:function:enqueue name_only 0.68
-CALLS Rust:src/main.rs:function:main -> Rust:src/jobs.rs:function:enqueue name_only 0.68
-CALLS TypeScript:web/queue.ts:function:schedule -> TypeScript:web/queue.ts:function:enqueue exact 0.92
-CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7
-CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7
-CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7
-CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7
-DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1
-DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1
-DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1
-DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1
-DEFINES file:src/jobs.rs -> Rust:src/jobs.rs:function:enqueue exact 1
-DEFINES file:src/jobs.rs -> Rust:src/jobs.rs:function:verify_sig exact 1
-DEFINES file:src/main.rs -> Rust:src/main.rs:function:main exact 1
-DEFINES file:web/q.js -> JavaScript:web/q.js:function:go exact 1
-DEFINES file:web/q.py -> Python:web/q.py:function:go exact 1
-DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:enqueue exact 1
-DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:schedule exact 1
+CALLS JavaScript:web/q.js:function:go -> TypeScript:web/queue.ts:function:enqueue name_only 0.68 workspace/symbol
+CALLS Rust:src/main.rs:function:main -> Rust:src/jobs.rs:function:enqueue name_only 0.68 workspace/symbol
+CALLS TypeScript:web/queue.ts:function:schedule -> TypeScript:web/queue.ts:function:enqueue exact 0.92 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/jobs.rs -> Rust:src/jobs.rs:function:enqueue exact 1 file/symbol
+DEFINES file:src/jobs.rs -> Rust:src/jobs.rs:function:verify_sig exact 1 file/symbol
+DEFINES file:src/main.rs -> Rust:src/main.rs:function:main exact 1 file/symbol
+DEFINES file:web/q.js -> JavaScript:web/q.js:function:go exact 1 file/symbol
+DEFINES file:web/q.py -> Python:web/q.py:function:go exact 1 file/symbol
+DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:enqueue exact 1 file/symbol
+DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:schedule exact 1 file/symbol
+records sha256 2bb8b449ba052fd5704547a392fc4c4b935967ab4d76b81388ad6e50b42900ce

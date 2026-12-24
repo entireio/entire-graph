@@ -6,8 +6,9 @@ file "x.js" JavaScript
 symbol JavaScript:lazy.js:function:f 1-4 "function f()"
 symbol JavaScript:top.js:function:ctl 2-4 "function ctl()"
 symbol JavaScript:x.js:function:go 1-1 "function go()"
-DEFINES file:lazy.js -> JavaScript:lazy.js:function:f exact 1
-DEFINES file:top.js -> JavaScript:top.js:function:ctl exact 1
-DEFINES file:x.js -> JavaScript:x.js:function:go exact 1
-IMPORTS file:lazy.js -> file:x.js import_resolved 0.95
-IMPORTS file:top.js -> file:x.js import_resolved 0.95
+DEFINES file:lazy.js -> JavaScript:lazy.js:function:f exact 1 file/symbol
+DEFINES file:top.js -> JavaScript:top.js:function:ctl exact 1 file/symbol
+DEFINES file:x.js -> JavaScript:x.js:function:go exact 1 file/symbol
+IMPORTS file:lazy.js -> file:x.js import_resolved 0.95 module/file
+IMPORTS file:top.js -> file:x.js import_resolved 0.95 module/file
+records sha256 d113d97d8a54f81c6d1828d4e19e55b00586fd016977950496935a9cb2464afa

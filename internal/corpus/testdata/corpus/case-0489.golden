@@ -6,18 +6,19 @@ file "nested.h" C++
 symbol C++:cli.hpp:function:Wrapper 2-6 "public ref class Wrapper"
 symbol C++:cli.hpp:function:Name 5-5 "static System::String^ Name()" in C++:cli.hpp:function:Wrapper
 symbol C++:nested.h:class:Inner 1-1 "class Inner"
-symbol C++:nested.h:method:Inner.Method 1-1 "static void Method()" in C++:nested.h:class:Inner
+symbol C++:nested.h:method:Inner.Method 1-1 "static void Method()" qualified "Inner.Method" in C++:nested.h:class:Inner
 symbol C++:nested.h:class:Outer 1-1 "class Outer"
-symbol C++:nested.h:method:Outer.om 1-1 "void om()" in C++:nested.h:class:Outer
-CALLS C++:nested.h:method:Inner.Method -> C++:nested.h:method:Outer.om exact 0.92
-CALLS C++:nested.h:method:Outer.om -> C++:nested.h:method:Inner.Method exact 0.92
-CONTAINS C++:cli.hpp:function:Wrapper -> C++:cli.hpp:function:Name exact 1
-CONTAINS C++:nested.h:class:Inner -> C++:nested.h:method:Inner.Method exact 1
-CONTAINS C++:nested.h:class:Outer -> C++:nested.h:method:Outer.om exact 1
-DEFINES file:cli.hpp -> C++:cli.hpp:function:Name exact 1
-DEFINES file:cli.hpp -> C++:cli.hpp:function:Wrapper exact 1
-DEFINES file:nested.h -> C++:nested.h:class:Inner exact 1
-DEFINES file:nested.h -> C++:nested.h:class:Outer exact 1
-DEFINES file:nested.h -> C++:nested.h:method:Inner.Method exact 1
-DEFINES file:nested.h -> C++:nested.h:method:Outer.om exact 1
-SIMILAR_TO C++:nested.h:method:Inner.Method -> C++:nested.h:method:Outer.om pattern 1
+symbol C++:nested.h:method:Outer.om 1-1 "void om()" qualified "Outer.om" in C++:nested.h:class:Outer
+CALLS C++:nested.h:method:Inner.Method -> C++:nested.h:method:Outer.om exact 0.92 file/symbol
+CALLS C++:nested.h:method:Outer.om -> C++:nested.h:method:Inner.Method exact 0.92 file/symbol
+CONTAINS C++:cli.hpp:function:Wrapper -> C++:cli.hpp:function:Name exact 1 file/symbol
+CONTAINS C++:nested.h:class:Inner -> C++:nested.h:method:Inner.Method exact 1 file/symbol
+CONTAINS C++:nested.h:class:Outer -> C++:nested.h:method:Outer.om exact 1 file/symbol
+DEFINES file:cli.hpp -> C++:cli.hpp:function:Name exact 1 file/symbol
+DEFINES file:cli.hpp -> C++:cli.hpp:function:Wrapper exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:class:Inner exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:class:Outer exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:method:Inner.Method exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:method:Outer.om exact 1 file/symbol
+SIMILAR_TO C++:nested.h:method:Inner.Method -> C++:nested.h:method:Outer.om pattern 1 workspace/symbol
+records sha256 7965b0487d7c0908c68a70bd2d57d94ed257d9e641c61ac6d5279a42726e879a

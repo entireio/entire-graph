@@ -10,19 +10,20 @@ symbol TypeScript:y.ts:function:first 1-4 "function first()"
 symbol TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5 2-2 "function run()" in TypeScript:y.ts:function:first
 symbol TypeScript:y.ts:function:second 5-8 "function second()"
 symbol TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5#2 6-6 "function run()" in TypeScript:y.ts:function:second
-CALLS TypeScript:x.ts:function:b -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6 exact 0.92
-CONTAINS TypeScript:x.ts:function:a -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6#2 exact 1
-CONTAINS TypeScript:y.ts:function:first -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5 exact 1
-CONTAINS TypeScript:y.ts:function:second -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5#2 exact 1
-DATA_FLOWS TypeScript:x.ts:function:helper#sig:92b006754af76ca6 -> TypeScript:x.ts:function:a name_only 0.62
-DATA_FLOWS TypeScript:x.ts:function:helper#sig:92b006754af76ca6 -> TypeScript:x.ts:function:b exact 0.75
-DATA_FLOWS TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5#2 -> TypeScript:y.ts:function:second exact 0.75
-DATA_FLOWS TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5 -> TypeScript:y.ts:function:first exact 0.75
-DEFINES file:x.ts -> TypeScript:x.ts:function:a exact 1
-DEFINES file:x.ts -> TypeScript:x.ts:function:b exact 1
-DEFINES file:x.ts -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6 exact 1
-DEFINES file:x.ts -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6#2 exact 1
-DEFINES file:y.ts -> TypeScript:y.ts:function:first exact 1
-DEFINES file:y.ts -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5 exact 1
-DEFINES file:y.ts -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5#2 exact 1
-DEFINES file:y.ts -> TypeScript:y.ts:function:second exact 1
+CALLS TypeScript:x.ts:function:b -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6 exact 0.92 file/symbol
+CONTAINS TypeScript:x.ts:function:a -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6#2 exact 1 file/symbol
+CONTAINS TypeScript:y.ts:function:first -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5 exact 1 file/symbol
+CONTAINS TypeScript:y.ts:function:second -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5#2 exact 1 file/symbol
+DATA_FLOWS TypeScript:x.ts:function:helper#sig:92b006754af76ca6 -> TypeScript:x.ts:function:a name_only 0.62 file/symbol
+DATA_FLOWS TypeScript:x.ts:function:helper#sig:92b006754af76ca6 -> TypeScript:x.ts:function:b exact 0.75 file/symbol
+DATA_FLOWS TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5#2 -> TypeScript:y.ts:function:second exact 0.75 file/symbol
+DATA_FLOWS TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5 -> TypeScript:y.ts:function:first exact 0.75 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:function:a exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:function:b exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6 exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:function:helper#sig:92b006754af76ca6#2 exact 1 file/symbol
+DEFINES file:y.ts -> TypeScript:y.ts:function:first exact 1 file/symbol
+DEFINES file:y.ts -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5 exact 1 file/symbol
+DEFINES file:y.ts -> TypeScript:y.ts:function:run#sig:bf9a8f8a61515fa5#2 exact 1 file/symbol
+DEFINES file:y.ts -> TypeScript:y.ts:function:second exact 1 file/symbol
+records sha256 8e37ed4ebc88de980ee8ceb8d3d5b35a4981b280dd3ec3005014dd2989f4b5fa

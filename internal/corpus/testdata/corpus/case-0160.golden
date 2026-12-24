@@ -4,7 +4,8 @@ file "main.py" Python
 file "док/модуль.py" Python
 symbol Python:main.py:function:go 2-3 "def go()"
 symbol Python:док/модуль.py:function:privet 1-2 "def privet()"
-CALLS Python:main.py:function:go -> Python:док/модуль.py:function:privet import_resolved 0.86
-DATA_FLOWS Python:док/модуль.py:function:privet -> Python:main.py:function:go import_resolved 0.75
-DEFINES file:main.py -> Python:main.py:function:go exact 1
-DEFINES file:док/модуль.py -> Python:док/модуль.py:function:privet exact 1
+CALLS Python:main.py:function:go -> Python:док/модуль.py:function:privet import_resolved 0.86 module/symbol
+DATA_FLOWS Python:док/модуль.py:function:privet -> Python:main.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+DEFINES file:док/модуль.py -> Python:док/модуль.py:function:privet exact 1 file/symbol
+records sha256 6b9662b03b7023936d591f638e1aca106e3671fdfa743799a7e8a60c7584340d

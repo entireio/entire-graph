@@ -13,19 +13,20 @@ symbol Python:use.py:function:b 9-10 "def b()"
 symbol Python:use.py:function:c 12-13 "def c()"
 symbol Python:use.py:function:d 15-16 "def d()"
 symbol Python:use.py:function:e 18-19 "def e()"
-CALLS Python:use.py:function:a -> Python:pkg/mod.py:function:f import_resolved 0.86
-CALLS Python:use.py:function:b -> Python:pkg/mod.py:function:f import_resolved 0.86
-CALLS Python:use.py:function:c -> Python:pkg/mod.py:function:f import_resolved 0.86
-CALLS Python:use.py:function:d -> Python:pkg/sub/deep.py:function:g import_resolved 0.86
-CONSTRUCTS Python:use.py:function:e -> Python:pkg/mod.py:class:C import_resolved 0.86
-DEFINES file:pkg/mod.py -> Python:pkg/mod.py:class:C exact 1
-DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:f exact 1
-DEFINES file:pkg/sub/deep.py -> Python:pkg/sub/deep.py:function:g exact 1
-DEFINES file:use.py -> Python:use.py:function:a exact 1
-DEFINES file:use.py -> Python:use.py:function:b exact 1
-DEFINES file:use.py -> Python:use.py:function:c exact 1
-DEFINES file:use.py -> Python:use.py:function:d exact 1
-DEFINES file:use.py -> Python:use.py:function:e exact 1
-IMPORTS file:use.py -> file:pkg/__init__.py import_resolved 0.88
-IMPORTS file:use.py -> file:pkg/mod.py import_resolved 0.88
-IMPORTS file:use.py -> file:pkg/sub/deep.py import_resolved 0.88
+CALLS Python:use.py:function:a -> Python:pkg/mod.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:b -> Python:pkg/mod.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:c -> Python:pkg/mod.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:d -> Python:pkg/sub/deep.py:function:g import_resolved 0.86 module/symbol
+CONSTRUCTS Python:use.py:function:e -> Python:pkg/mod.py:class:C import_resolved 0.86 module/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:class:C exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:f exact 1 file/symbol
+DEFINES file:pkg/sub/deep.py -> Python:pkg/sub/deep.py:function:g exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:a exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:b exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:c exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:d exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:e exact 1 file/symbol
+IMPORTS file:use.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:use.py -> file:pkg/mod.py import_resolved 0.88 module/file
+IMPORTS file:use.py -> file:pkg/sub/deep.py import_resolved 0.88 module/file
+records sha256 81d957c54d203d8d4fde154ffb3ab0f9b6dd8a43dafe71b607070c1f13f62ec1

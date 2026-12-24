@@ -7,15 +7,16 @@ symbol Rust:src/lib.rs:struct:Config 3-3 "pub struct Config"
 symbol Rust:src/lib.rs:enum:Event 4-7 "pub enum Event"
 symbol Rust:src/lib.rs:struct:TupleWrap 8-8 "pub struct TupleWrap"
 symbol Rust:src/lib.rs:struct:NamedWrap 9-9 "pub struct NamedWrap"
-symbol Rust:src/lib.rs:field:NamedWrap.cf 9-9 "cf Config" in Rust:src/lib.rs:struct:NamedWrap
-symbol Rust:src/lib.rs:field:NamedWrap.lg 9-9 "lg Logger" in Rust:src/lib.rs:struct:NamedWrap
-CONTAINS Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:field:NamedWrap.cf exact 1
-CONTAINS Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:field:NamedWrap.lg exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:enum:Event exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:NamedWrap.cf exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:NamedWrap.lg exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Config exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Dim exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Logger exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:NamedWrap exact 1
-DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:TupleWrap exact 1
+symbol Rust:src/lib.rs:field:NamedWrap.cf 9-9 "cf Config" qualified "NamedWrap.cf" in Rust:src/lib.rs:struct:NamedWrap
+symbol Rust:src/lib.rs:field:NamedWrap.lg 9-9 "lg Logger" qualified "NamedWrap.lg" in Rust:src/lib.rs:struct:NamedWrap
+CONTAINS Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:field:NamedWrap.cf exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:field:NamedWrap.lg exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:enum:Event exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:NamedWrap.cf exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:NamedWrap.lg exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Config exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Dim exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Logger exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:NamedWrap exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:TupleWrap exact 1 file/symbol
+records sha256 0df387bef99035fc3f04107cea2a911bce89f6f5bfb7ee137dcb687e9b648b06

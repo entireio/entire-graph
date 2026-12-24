@@ -3,7 +3,8 @@ languages JavaScript=semantic
 file "util.js" JavaScript
 symbol JavaScript:util.js:function:helperJs 1-1 "function helperJs()"
 symbol JavaScript:util.js:function:controlCaller 2-2 "function controlCaller()"
-CALLS JavaScript:util.js:function:controlCaller -> JavaScript:util.js:function:helperJs exact 0.92
-DATA_FLOWS JavaScript:util.js:function:helperJs -> JavaScript:util.js:function:controlCaller exact 0.75
-DEFINES file:util.js -> JavaScript:util.js:function:controlCaller exact 1
-DEFINES file:util.js -> JavaScript:util.js:function:helperJs exact 1
+CALLS JavaScript:util.js:function:controlCaller -> JavaScript:util.js:function:helperJs exact 0.92 file/symbol
+DATA_FLOWS JavaScript:util.js:function:helperJs -> JavaScript:util.js:function:controlCaller exact 0.75 file/symbol
+DEFINES file:util.js -> JavaScript:util.js:function:controlCaller exact 1 file/symbol
+DEFINES file:util.js -> JavaScript:util.js:function:helperJs exact 1 file/symbol
+records sha256 a21756eabf9e701b194bb8f09bb34830cdd61d310b4e5dc37fd5fbcf38f9e176

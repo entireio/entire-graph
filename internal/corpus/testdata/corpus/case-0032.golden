@@ -3,5 +3,6 @@ languages Clojure=semantic
 file "q.clj" Clojure
 symbol Clojure:q.clj:function:local 2-2 "(defn local [x]"
 symbol Clojure:q.clj:variable:quoted 3-3 "(def quoted"
-DEFINES file:q.clj -> Clojure:q.clj:function:local exact 1
-DEFINES file:q.clj -> Clojure:q.clj:variable:quoted exact 1
+DEFINES file:q.clj -> Clojure:q.clj:function:local exact 1 file/symbol
+DEFINES file:q.clj -> Clojure:q.clj:variable:quoted exact 1 file/symbol
+records sha256 fb2f2c5bf443e5abe538519167f5ffb0614eaac5f92735c1a29970dad84ddd94

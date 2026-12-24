@@ -16,20 +16,21 @@ symbol Clojure:src/app/shared.cljc:function:shared-fn 2-4 "(defn shared-fn [x]"
 symbol Clojure:src/app/util.clj:function:helper 3-3 "(defn helper [x]"
 symbol Clojure:src/app/util.clj:function:private-helper 4-4 "(defn- private-helper [x]"
 symbol Clojure:src/app/util.clj:variable:answer 5-5 "(def answer"
-CALLS Clojure:src/app/core.clj:function:caller -> Clojure:src/app/core.clj:function:local-callee exact 0.92
-CALLS Clojure:src/app/core.clj:function:caller -> Clojure:src/app/util.clj:function:helper name_only 0.68
-CALLS Clojure:src/app/core.clj:function:render#sig:a373268b4fb60803 -> Clojure:src/app/util.clj:function:helper name_only 0.68
-CALLS Clojure:src/app/util.clj:function:private-helper -> Clojure:src/app/util.clj:function:helper exact 0.92
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:class:Circle exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:caller exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:commented exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:local-callee exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:my-macro exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:quoted-only exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:render#sig:a373268b4fb60803 exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:render#sig:c6e0acb21bed12a7 exact 1
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:interface:Shape exact 1
-DEFINES file:src/app/shared.cljc -> Clojure:src/app/shared.cljc:function:shared-fn exact 1
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:helper exact 1
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:private-helper exact 1
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:variable:answer exact 1
+CALLS Clojure:src/app/core.clj:function:caller -> Clojure:src/app/core.clj:function:local-callee exact 0.92 file/symbol
+CALLS Clojure:src/app/core.clj:function:caller -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/core.clj:function:render#sig:a373268b4fb60803 -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/util.clj:function:private-helper -> Clojure:src/app/util.clj:function:helper exact 0.92 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:class:Circle exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:caller exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:commented exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:local-callee exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:my-macro exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:quoted-only exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:render#sig:a373268b4fb60803 exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:render#sig:c6e0acb21bed12a7 exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:interface:Shape exact 1 file/symbol
+DEFINES file:src/app/shared.cljc -> Clojure:src/app/shared.cljc:function:shared-fn exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:helper exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:private-helper exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:variable:answer exact 1 file/symbol
+records sha256 d3b73943f4fd46ca3994ffdef8c70fc9678391b60d421b0f344889d5e0329d3d

@@ -8,7 +8,8 @@ symbol Python:a.py:function:base_fn 1-2 "def base_fn()"
 symbol Python:f.py:function:feat_fn 1-2 "def feat_fn()"
 symbol Python:l.py:function:later 1-2 "def later()"
 symbol Python:m.py:function:main_only 1-2 "def main_only()"
-DEFINES file:a.py -> Python:a.py:function:base_fn exact 1
-DEFINES file:f.py -> Python:f.py:function:feat_fn exact 1
-DEFINES file:l.py -> Python:l.py:function:later exact 1
-DEFINES file:m.py -> Python:m.py:function:main_only exact 1
+DEFINES file:a.py -> Python:a.py:function:base_fn exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:function:feat_fn exact 1 file/symbol
+DEFINES file:l.py -> Python:l.py:function:later exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:main_only exact 1 file/symbol
+records sha256 081079f75845b487313f01eed28781fc373da7556a915448bd546f31a7ba3353

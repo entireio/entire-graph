@@ -4,4 +4,5 @@ file "data.json" JSON
 file "events.schema.json" JSON
 file "m.py" Python
 symbol Python:m.py:function:f 1-1 "def f()"
-DEFINES file:m.py -> Python:m.py:function:f exact 1
+DEFINES file:m.py -> Python:m.py:function:f exact 1 file/symbol
+records sha256 84dce8f53665935771c17e637b579618f55142800af7c0cefd1acb0a9ae976db

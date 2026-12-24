@@ -3,6 +3,7 @@ package corpus_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -39,6 +40,11 @@ const maxSectionLines = 500
 func TestCorpus(t *testing.T) {
 	if *pack != "" {
 		packFixtures(t, *pack, filepath.Join("testdata", *packTo))
+	}
+	// Without the companion every fixture would fail to build, and -update
+	// would record that failure as each fixture's output.
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		t.Fatal("set ENTIRE_GRAPH_RUST_BINARY to the absolute path of the standalone-graph companion (mise run build:rust builds it)")
 	}
 	fixtures := listFixtures(t)
 	if len(fixtures) < 1800 {
@@ -132,6 +138,9 @@ func runFixture(t *testing.T, name string) {
 	var got string
 	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{})
 	if err != nil {
+		if engineFailure(err) {
+			t.Fatalf("the Rust engine is unavailable, so there is no output to compare: %v", err)
+		}
 		got = "error " + newCleaner(dir).quote(err.Error()) + "\n"
 	} else {
 		got = render(snapshot, newCleaner(dir))
@@ -154,7 +163,8 @@ func runFixture(t *testing.T, name string) {
 			gap = "\nThis fixture has a recorded known gap; if the change closes it, delete the .gap file:\n" + string(note)
 		}
 		t.Fatalf("output for testdata/%s.fixture differs from its golden file.\n"+
-			"Review the difference; if it is intended, run\n\tgo test ./internal/corpus -run 'TestCorpus/%s$' -update\n%s\n%s",
+			"Review the difference (a records digest that differs alone means a field not spelled out line by line changed,\n"+
+			"such as a relation's reason or evidence); if it is intended, run\n\tgo test ./internal/corpus -run 'TestCorpus/%s$' -update\n%s\n%s",
 			name, name, gap, lineDiff(string(want), got))
 	}
 }
@@ -176,11 +186,19 @@ func commitFixture(t *testing.T, dir string, files []corpus.File) {
 	git(t, dir, "commit", "-q", "--allow-empty", "-m", "fixture")
 }
 
+// engineFailure reports whether a build failed because the engine itself
+// could not be started, which says nothing about the fixture.
+func engineFailure(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "Rust graph engine") || strings.Contains(msg, "ENTIRE_GRAPH_RUST_BINARY")
+}
+
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	// No user configuration may decide what is committed: the per-user
-	// excludes file applies even with GIT_CONFIG_GLOBAL unset, so name none.
-	cmd := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "core.excludesFile=" + os.DevNull}, args...)...)
+	// excludes and attributes files apply even with GIT_CONFIG_GLOBAL set to
+	// nothing, so name none.
+	cmd := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "core.excludesFile=" + os.DevNull, "-c", "core.attributesFile=" + os.DevNull}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
@@ -192,8 +210,11 @@ func git(t *testing.T, dir string, args ...string) string {
 }
 
 // render reduces a snapshot to the behaviour a fixture exercises: totals,
-// warnings and partial failures, the files the graph saw, every symbol and
-// every relation. Repository identity, hashes and timing are left out.
+// warnings and partial failures, the files the graph saw, external endpoints,
+// every symbol and every relation, one line each. Repository identity, hashes
+// and timing are left out. A closing digest covers every wire field of those
+// records, including the ones not spelled out on a line (relation reasons and
+// evidence, for example), so a change to any of them fails too.
 func render(s sem.ProviderSnapshot, c cleaner) string {
 	prefix := s.Header.RepoKey + ":"
 	id := func(v string) string { return strings.TrimPrefix(v, prefix) }
@@ -225,21 +246,60 @@ func render(s sem.ProviderSnapshot, c cleaner) string {
 	}
 	section(&b, "files", lines)
 	lines = lines[:0]
+	for _, e := range s.Externals {
+		lines = append(lines, fmt.Sprintf("external %s %s %s", id(e.ID), e.Kind, clean(e.Value)))
+	}
+	section(&b, "externals", lines)
+	lines = lines[:0]
 	for _, sym := range s.Symbols {
 		line := fmt.Sprintf("symbol %s %d-%d %s", id(sym.ID), sym.StartLine, sym.EndLine, clean(sym.Signature))
+		if sym.QualifiedName != sym.Name {
+			line += " qualified " + clean(sym.QualifiedName)
+		}
 		if sym.ContainerID != "" {
 			line += " in " + id(sym.ContainerID)
+		}
+		if len(sym.Aliases) > 0 {
+			line += " aliases " + clean(strings.Join(sym.Aliases, ","))
 		}
 		lines = append(lines, line)
 	}
 	section(&b, "symbols", lines)
 	lines = lines[:0]
 	for _, r := range s.Relations {
-		lines = append(lines, fmt.Sprintf("%s %s -> %s %s %s", r.Type, id(r.FromID), id(r.ToID), r.Resolution,
-			strconv.FormatFloat(r.Confidence, 'g', -1, 64)))
+		lines = append(lines, fmt.Sprintf("%s %s -> %s %s %s %s/%s", r.Type, id(r.FromID), id(r.ToID), r.Resolution,
+			strconv.FormatFloat(r.Confidence, 'g', -1, 64), r.RelationScope, r.TargetKind))
 	}
 	section(&b, "relations", lines)
+	fmt.Fprintf(&b, "records sha256 %s\n", recordsDigest(s, c))
 	return b.String()
+}
+
+// recordsDigest hashes the JSON of every file, external, symbol and relation
+// record, with the fixture directory replaced wherever it appears.
+func recordsDigest(s sem.ProviderSnapshot, c cleaner) string {
+	digest := sha256.New()
+	add := func(record any) {
+		data, err := json.Marshal(record)
+		if err != nil {
+			panic(err)
+		}
+		digest.Write([]byte(c.replace(string(data))))
+		digest.Write([]byte{'\n'})
+	}
+	for _, r := range s.Files {
+		add(r)
+	}
+	for _, r := range s.Externals {
+		add(r)
+	}
+	for _, r := range s.Symbols {
+		add(r)
+	}
+	for _, r := range s.Relations {
+		add(r)
+	}
+	return hex.EncodeToString(digest.Sum(nil))
 }
 
 // cleaner replaces every spelling of the fixture's temporary directory.
@@ -268,6 +328,11 @@ func newCleaner(dir string) cleaner {
 
 // quote returns v Go-quoted, with the fixture directory written <repo>.
 func (c cleaner) quote(v string) string {
+	return strconv.Quote(c.replace(v))
+}
+
+// replace writes the fixture directory as <repo>.
+func (c cleaner) replace(v string) string {
 	for _, root := range c {
 		v = strings.ReplaceAll(v, root, "<repo>")
 	}
@@ -275,7 +340,7 @@ func (c cleaner) quote(v string) string {
 		// Goldens spell a path below the fixture root the Unix way.
 		v = strings.NewReplacer(`<repo>\\`, "<repo>/", `<repo>\`, "<repo>/").Replace(v)
 	}
-	return strconv.Quote(v)
+	return v
 }
 
 func section(b *strings.Builder, name string, lines []string) {

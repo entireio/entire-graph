@@ -3,15 +3,16 @@ languages Dart=semantic
 file "lib/entry.dart" Dart
 file "lib/runtime.dart" Dart
 symbol Dart:lib/entry.dart:class:Entry 2-6 "class Entry"
-symbol Dart:lib/entry.dart:method:Entry.start 3-5 "void start()" in Dart:lib/entry.dart:class:Entry
+symbol Dart:lib/entry.dart:method:Entry.start 3-5 "void start()" qualified "Entry.start" in Dart:lib/entry.dart:class:Entry
 symbol Dart:lib/runtime.dart:function:boot 2-3 "void boot()"
 symbol Dart:lib/runtime.dart:class:Runtime 4-7 "class Runtime"
-symbol Dart:lib/runtime.dart:method:Runtime.go 5-6 "void go()" in Dart:lib/runtime.dart:class:Runtime
-CALLS Dart:lib/entry.dart:method:Entry.start -> Dart:lib/runtime.dart:function:boot package 0.8
-CONTAINS Dart:lib/entry.dart:class:Entry -> Dart:lib/entry.dart:method:Entry.start exact 1
-CONTAINS Dart:lib/runtime.dart:class:Runtime -> Dart:lib/runtime.dart:method:Runtime.go exact 1
-DEFINES file:lib/entry.dart -> Dart:lib/entry.dart:class:Entry exact 1
-DEFINES file:lib/entry.dart -> Dart:lib/entry.dart:method:Entry.start exact 1
-DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:class:Runtime exact 1
-DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:function:boot exact 1
-DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:method:Runtime.go exact 1
+symbol Dart:lib/runtime.dart:method:Runtime.go 5-6 "void go()" qualified "Runtime.go" in Dart:lib/runtime.dart:class:Runtime
+CALLS Dart:lib/entry.dart:method:Entry.start -> Dart:lib/runtime.dart:function:boot package 0.8 module/symbol
+CONTAINS Dart:lib/entry.dart:class:Entry -> Dart:lib/entry.dart:method:Entry.start exact 1 file/symbol
+CONTAINS Dart:lib/runtime.dart:class:Runtime -> Dart:lib/runtime.dart:method:Runtime.go exact 1 file/symbol
+DEFINES file:lib/entry.dart -> Dart:lib/entry.dart:class:Entry exact 1 file/symbol
+DEFINES file:lib/entry.dart -> Dart:lib/entry.dart:method:Entry.start exact 1 file/symbol
+DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:class:Runtime exact 1 file/symbol
+DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:function:boot exact 1 file/symbol
+DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:method:Runtime.go exact 1 file/symbol
+records sha256 af3aa0be9b0f76c3d5c477e1ae18394268178aa7f508fff9bb59d86c397f17d1

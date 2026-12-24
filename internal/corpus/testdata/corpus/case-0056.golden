@@ -10,8 +10,9 @@ symbol Python:beta.py:function:credential_store 1-2 "def credential_store()"
 symbol Python:delta.py:function:render_widget 1-2 "def render_widget(widget)"
 symbol Python:eps.py:function:compute_total 1-2 "def compute_total(values)"
 symbol Python:gamma.py:function:unrelated_parser 1-2 "def unrelated_parser(text)"
-DEFINES file:alpha.py -> Python:alpha.py:function:request_handler exact 1
-DEFINES file:beta.py -> Python:beta.py:function:credential_store exact 1
-DEFINES file:delta.py -> Python:delta.py:function:render_widget exact 1
-DEFINES file:eps.py -> Python:eps.py:function:compute_total exact 1
-DEFINES file:gamma.py -> Python:gamma.py:function:unrelated_parser exact 1
+DEFINES file:alpha.py -> Python:alpha.py:function:request_handler exact 1 file/symbol
+DEFINES file:beta.py -> Python:beta.py:function:credential_store exact 1 file/symbol
+DEFINES file:delta.py -> Python:delta.py:function:render_widget exact 1 file/symbol
+DEFINES file:eps.py -> Python:eps.py:function:compute_total exact 1 file/symbol
+DEFINES file:gamma.py -> Python:gamma.py:function:unrelated_parser exact 1 file/symbol
+records sha256 c044620f6aac10711e075409d3583d89938dbd7adb35b4e92574a13a15afcea5

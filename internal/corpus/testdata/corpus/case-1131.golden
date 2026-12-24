@@ -5,6 +5,7 @@ file "s.sql" SQL
 symbol SQL:s.sql:table:_ 1-1 "CREATE TABLE заказы_клиентов (id INT PRIMARY KEY)"
 symbol SQL:s.sql:table:plain_orders 2-2 "CREATE TABLE plain_orders (id INT PRIMARY KEY)"
 symbol SQL:s.sql:view:_ 3-3 "CREATE VIEW в_заказы AS SELECT id FROM заказы_"
-DEFINES file:s.sql -> SQL:s.sql:table:_ exact 1
-DEFINES file:s.sql -> SQL:s.sql:table:plain_orders exact 1
-DEFINES file:s.sql -> SQL:s.sql:view:_ exact 1
+DEFINES file:s.sql -> SQL:s.sql:table:_ exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:plain_orders exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:view:_ exact 1 file/symbol
+records sha256 26350fa640b60861fd1295de2cc1d29a99f0aa7602e728491640bcbfb85bcf14

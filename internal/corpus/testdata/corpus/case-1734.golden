@@ -27,29 +27,30 @@ symbol JavaScript:lib/config.js:function:load 1-1 "function load()"
 symbol TypeScript:pages/Page.tsx:function:Page 1-1 "function Page()"
 symbol JavaScript:server.js:function:start 2-2 "function start()"
 symbol TypeScript:static.ts:variable:x 2-2 "x = Page"
-CALLS JavaScript:h_inner.js:function:late -> JavaScript:lib/config.js:function:load import_resolved 0.84
-CALLS JavaScript:server.js:function:start -> JavaScript:lib/config.js:function:load import_resolved 0.84
-DEFINES file:a_lazy.tsx -> TypeScript:a_lazy.tsx:function:Lazy exact 1
-DEFINES file:b_await.ts -> TypeScript:b_await.ts:function:boot exact 1
-DEFINES file:c_tmpl.ts -> TypeScript:c_tmpl.ts:function:boot2 exact 1
-DEFINES file:d_type.ts -> TypeScript:d_type.ts:type:P exact 1
-DEFINES file:e_then.ts -> TypeScript:e_then.ts:function:go exact 1
-DEFINES file:eq.ts -> TypeScript:eq.ts:variable:y exact 1
-DEFINES file:f_shadow.js -> JavaScript:f_shadow.js:function:wrap exact 1
-DEFINES file:g_dyn.js -> JavaScript:g_dyn.js:function:dyn exact 1
-DEFINES file:g_dyn.js -> JavaScript:g_dyn.js:function:res exact 1
-DEFINES file:h_inner.js -> JavaScript:h_inner.js:function:late exact 1
-DEFINES file:lib/config.js -> JavaScript:lib/config.js:function:load exact 1
-DEFINES file:pages/Page.tsx -> TypeScript:pages/Page.tsx:function:Page exact 1
-DEFINES file:server.js -> JavaScript:server.js:function:start exact 1
-DEFINES file:static.ts -> TypeScript:static.ts:variable:x exact 1
-IMPORTS file:a_lazy.tsx -> file:pages/Page.tsx import_resolved 0.95
-IMPORTS file:b_await.ts -> file:pages/Page.tsx import_resolved 0.95
-IMPORTS file:c_tmpl.ts -> file:pages/Page.tsx import_resolved 0.95
-IMPORTS file:d_type.ts -> file:pages/Page.tsx import_resolved 0.95
-IMPORTS file:e_then.ts -> file:pages/Page.tsx import_resolved 0.95
-IMPORTS file:eq.ts -> file:lib/config.js import_resolved 0.95
-IMPORTS file:f_shadow.js -> file:lib/config.js import_resolved 0.95
-IMPORTS file:h_inner.js -> file:lib/config.js import_resolved 0.95
-IMPORTS file:server.js -> file:lib/config.js import_resolved 0.95
-IMPORTS file:static.ts -> file:pages/Page.tsx import_resolved 0.95
+CALLS JavaScript:h_inner.js:function:late -> JavaScript:lib/config.js:function:load import_resolved 0.84 module/symbol
+CALLS JavaScript:server.js:function:start -> JavaScript:lib/config.js:function:load import_resolved 0.84 module/symbol
+DEFINES file:a_lazy.tsx -> TypeScript:a_lazy.tsx:function:Lazy exact 1 file/symbol
+DEFINES file:b_await.ts -> TypeScript:b_await.ts:function:boot exact 1 file/symbol
+DEFINES file:c_tmpl.ts -> TypeScript:c_tmpl.ts:function:boot2 exact 1 file/symbol
+DEFINES file:d_type.ts -> TypeScript:d_type.ts:type:P exact 1 file/symbol
+DEFINES file:e_then.ts -> TypeScript:e_then.ts:function:go exact 1 file/symbol
+DEFINES file:eq.ts -> TypeScript:eq.ts:variable:y exact 1 file/symbol
+DEFINES file:f_shadow.js -> JavaScript:f_shadow.js:function:wrap exact 1 file/symbol
+DEFINES file:g_dyn.js -> JavaScript:g_dyn.js:function:dyn exact 1 file/symbol
+DEFINES file:g_dyn.js -> JavaScript:g_dyn.js:function:res exact 1 file/symbol
+DEFINES file:h_inner.js -> JavaScript:h_inner.js:function:late exact 1 file/symbol
+DEFINES file:lib/config.js -> JavaScript:lib/config.js:function:load exact 1 file/symbol
+DEFINES file:pages/Page.tsx -> TypeScript:pages/Page.tsx:function:Page exact 1 file/symbol
+DEFINES file:server.js -> JavaScript:server.js:function:start exact 1 file/symbol
+DEFINES file:static.ts -> TypeScript:static.ts:variable:x exact 1 file/symbol
+IMPORTS file:a_lazy.tsx -> file:pages/Page.tsx import_resolved 0.95 module/file
+IMPORTS file:b_await.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
+IMPORTS file:c_tmpl.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
+IMPORTS file:d_type.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
+IMPORTS file:e_then.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
+IMPORTS file:eq.ts -> file:lib/config.js import_resolved 0.95 module/file
+IMPORTS file:f_shadow.js -> file:lib/config.js import_resolved 0.95 module/file
+IMPORTS file:h_inner.js -> file:lib/config.js import_resolved 0.95 module/file
+IMPORTS file:server.js -> file:lib/config.js import_resolved 0.95 module/file
+IMPORTS file:static.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
+records sha256 53ddb687e3aa2ab177e71da5d1799c0416cfac19f7d372d46942df07ffadc8bb

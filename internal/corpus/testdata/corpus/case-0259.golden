@@ -10,11 +10,12 @@ symbol Go:policy/policy.go:variable:AltName 6-6 "DefaultName, AltName = \"a\", \
 symbol Go:policy/policy.go:variable:DefaultName 6-6 "DefaultName, AltName = \"a\", \"b\""
 symbol Go:policy/policy.go:variable:Limits 7-7 "Limits = map[string]int{\"x\": 1}"
 symbol Go:policy/policy.go:function:Use 12-14 "func Use() int"
-DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1
-DEFINES file:main.go -> Go:main.go:function:main exact 1
-DEFINES file:policy/policy.go -> Go:policy/policy.go:function:Use exact 1
-DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:AltName exact 1
-DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:DefaultName exact 1
-DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:Limits exact 1
-DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:MaxRetries exact 1
-IMPORTS file:main.go -> file:policy/policy.go import_resolved 0.93
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1 file/symbol
+DEFINES file:main.go -> Go:main.go:function:main exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:function:Use exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:AltName exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:DefaultName exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:Limits exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:MaxRetries exact 1 file/symbol
+IMPORTS file:main.go -> file:policy/policy.go import_resolved 0.93 module/file
+records sha256 0f70e2a98e6b5106e6a20a593d59050847dac3fe5f6b850f206e01b5a380c667

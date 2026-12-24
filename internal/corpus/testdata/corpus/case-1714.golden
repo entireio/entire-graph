@@ -5,7 +5,8 @@ symbol TypeScript:a.ts:function:野 1-1 "function 野()"
 symbol TypeScript:a.ts:function:𠮷野家 2-2 "function 𠮷野家()"
 symbol TypeScript:a.ts:function:東京タワー 3-3 "function 東京タワー()"
 symbol TypeScript:a.ts:function:plainName 4-4 "function plainName()"
-DEFINES file:a.ts -> TypeScript:a.ts:function:plainName exact 1
-DEFINES file:a.ts -> TypeScript:a.ts:function:東京タワー exact 1
-DEFINES file:a.ts -> TypeScript:a.ts:function:野 exact 1
-DEFINES file:a.ts -> TypeScript:a.ts:function:𠮷野家 exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:function:plainName exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:東京タワー exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:野 exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:𠮷野家 exact 1 file/symbol
+records sha256 50ae51bf8c9dcd95920c6d46afefd5b610c215918136010253a677d185739440

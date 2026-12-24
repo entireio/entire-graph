@@ -4,6 +4,7 @@ failure E_PARSE_ERROR "f.py"  "tree-sitter syntax error nodes present: error ERR
 file "f.py" Python
 symbol Python:f.py:function:base 1-1 "def base()"
 symbol Python:f.py:function:main_fn 5-5 "def main_fn()"
-CALLS file:f.py -> Python:f.py:function:base exact 0.8
-DEFINES file:f.py -> Python:f.py:function:base exact 1
-DEFINES file:f.py -> Python:f.py:function:main_fn exact 1
+CALLS file:f.py -> Python:f.py:function:base exact 0.8 file/symbol
+DEFINES file:f.py -> Python:f.py:function:base exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:function:main_fn exact 1 file/symbol
+records sha256 a26a2237d2247d444487eedfe6986e36faeff507b6cc25e914e003b8a9c5581a

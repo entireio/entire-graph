@@ -4,17 +4,18 @@ file "base.ts" TypeScript
 file "dog.ts" TypeScript
 file "zoo.ts" TypeScript
 symbol TypeScript:base.ts:class:Animal 1-1 "class Animal"
-symbol TypeScript:base.ts:method:Animal.speak 1-1 "speak()" in TypeScript:base.ts:class:Animal
+symbol TypeScript:base.ts:method:Animal.speak 1-1 "speak()" qualified "Animal.speak" in TypeScript:base.ts:class:Animal
 symbol TypeScript:dog.ts:class:Dog 2-2 "class Dog extends Animal"
 symbol TypeScript:zoo.ts:class:Animal 1-1 "class Animal"
-symbol TypeScript:zoo.ts:method:Animal.other 1-1 "other()" in TypeScript:zoo.ts:class:Animal
-CONTAINS TypeScript:base.ts:class:Animal -> TypeScript:base.ts:method:Animal.speak exact 1
-CONTAINS TypeScript:zoo.ts:class:Animal -> TypeScript:zoo.ts:method:Animal.other exact 1
-DEFINES file:base.ts -> TypeScript:base.ts:class:Animal exact 1
-DEFINES file:base.ts -> TypeScript:base.ts:method:Animal.speak exact 1
-DEFINES file:dog.ts -> TypeScript:dog.ts:class:Dog exact 1
-DEFINES file:zoo.ts -> TypeScript:zoo.ts:class:Animal exact 1
-DEFINES file:zoo.ts -> TypeScript:zoo.ts:method:Animal.other exact 1
-EXTENDS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85
-IMPORTS file:dog.ts -> file:base.ts import_resolved 0.95
-INHERITS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85
+symbol TypeScript:zoo.ts:method:Animal.other 1-1 "other()" qualified "Animal.other" in TypeScript:zoo.ts:class:Animal
+CONTAINS TypeScript:base.ts:class:Animal -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+CONTAINS TypeScript:zoo.ts:class:Animal -> TypeScript:zoo.ts:method:Animal.other exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Animal exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+DEFINES file:dog.ts -> TypeScript:dog.ts:class:Dog exact 1 file/symbol
+DEFINES file:zoo.ts -> TypeScript:zoo.ts:class:Animal exact 1 file/symbol
+DEFINES file:zoo.ts -> TypeScript:zoo.ts:method:Animal.other exact 1 file/symbol
+EXTENDS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+IMPORTS file:dog.ts -> file:base.ts import_resolved 0.95 module/file
+INHERITS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+records sha256 620e992528617f1d33c5abd44962153438ad39f530d1dcd70683f2ea57486688

@@ -16,7 +16,10 @@ checkout.
 For every fixture the test writes the files into a temporary directory,
 commits them as the one commit of a new Git repository, builds the
 committed-tree snapshot with the full profile and renders it as text: totals,
-warnings and partial failures, files, symbols and relations. That text must equal `NAME.golden`. A fixture with its own
+warnings and partial failures, files, external endpoints, symbols and
+relations, closed by a digest of every field of those records, so a change to
+a field not spelled out line by line (a relation's reason or evidence) fails
+too. That text must equal `NAME.golden`. A fixture with its own
 `.gitignore` or `.gitattributes` is committed by Git, so those rules decide
 what the commit holds; any other is written straight to the object store,
 which `TestWriteRepoMatchesGit` checks yields the tree Git would commit.
@@ -25,9 +28,11 @@ which `TestWriteRepoMatchesGit` checks yields the tree Git would commit.
 
 A golden file is the reviewed baseline, not a claim that the output is right.
 When a change alters a fixture's output the test fails and prints the lines
-that differ. Review them. If the new output is intended, regenerate:
+that differ. Review them. If the new output is intended, regenerate with the
+companion the change builds (`mise run build:rust`):
 
-    go test ./internal/corpus -run 'TestCorpus/corpus/case-0042$' -update
+    ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" \
+      go test ./internal/corpus -run 'TestCorpus/corpus/case-0042$' -update
 
 Leave out the pattern after `TestCorpus` to regenerate every golden file, and
 commit the goldens together with the change that moved them.
@@ -43,6 +48,8 @@ change that fixes the gap updates the golden and deletes the `.gap` file.
 
 Put each new fixture in its own directory under one parent and pack them:
 
-    go test ./internal/corpus -run 'TestCorpus/^$' -pack /path/to/parent -pack-into cases
+    ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" \
+      go test ./internal/corpus -run 'TestCorpus/^$' -pack /path/to/parent -pack-into cases
 
-then generate their golden files with `-update` as above.
+then generate their golden files with `-update` as above. The test fails
+rather than record anything when the companion is missing.

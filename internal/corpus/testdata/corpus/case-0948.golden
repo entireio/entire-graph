@@ -3,10 +3,11 @@ languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:OrderPlaced 2-2 "class OrderPlaced"
 symbol PHP:a.php:class:SendReceipt 3-3 "class SendReceipt"
-symbol PHP:a.php:method:SendReceipt.handle 3-3 "public function handle()" in PHP:a.php:class:SendReceipt
+symbol PHP:a.php:method:SendReceipt.handle 3-3 "public function handle()" qualified "SendReceipt.handle" in PHP:a.php:class:SendReceipt
 symbol PHP:a.php:class:EventServiceProvider 4-4 "class EventServiceProvider"
-CONTAINS PHP:a.php:class:SendReceipt -> PHP:a.php:method:SendReceipt.handle exact 1
-DEFINES file:a.php -> PHP:a.php:class:EventServiceProvider exact 1
-DEFINES file:a.php -> PHP:a.php:class:OrderPlaced exact 1
-DEFINES file:a.php -> PHP:a.php:class:SendReceipt exact 1
-DEFINES file:a.php -> PHP:a.php:method:SendReceipt.handle exact 1
+CONTAINS PHP:a.php:class:SendReceipt -> PHP:a.php:method:SendReceipt.handle exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:EventServiceProvider exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:OrderPlaced exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:SendReceipt exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:SendReceipt.handle exact 1 file/symbol
+records sha256 314d4b54e0dfcc56538b24ccc23593cbf003b9d6e424b237affb3395a1e8ef80

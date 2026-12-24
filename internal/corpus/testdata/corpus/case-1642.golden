@@ -3,12 +3,16 @@ languages Python=semantic
 file "build/x.py" Python
 file "gen/keep.py" Python
 file "src/main.py" Python
+external external:import:secret import "secret"
+external external:import:secret.secret_fn import "secret.secret_fn"
+external external:symbol:secret.secret_fn symbol "secret.secret_fn"
 symbol Python:build/x.py:function:bx 1-1 "def bx()"
 symbol Python:gen/keep.py:function:kept 1-1 "def kept()"
 symbol Python:src/main.py:function:main 2-3 "def main()"
-CALLS Python:src/main.py:function:main -> external:symbol:secret.secret_fn import_external 0.78
-DEFINES file:build/x.py -> Python:build/x.py:function:bx exact 1
-DEFINES file:gen/keep.py -> Python:gen/keep.py:function:kept exact 1
-DEFINES file:src/main.py -> Python:src/main.py:function:main exact 1
-IMPORTS file:src/main.py -> external:import:secret name_only 0.8
-IMPORTS file:src/main.py -> external:import:secret.secret_fn name_only 0.8
+CALLS Python:src/main.py:function:main -> external:symbol:secret.secret_fn import_external 0.78 external/external
+DEFINES file:build/x.py -> Python:build/x.py:function:bx exact 1 file/symbol
+DEFINES file:gen/keep.py -> Python:gen/keep.py:function:kept exact 1 file/symbol
+DEFINES file:src/main.py -> Python:src/main.py:function:main exact 1 file/symbol
+IMPORTS file:src/main.py -> external:import:secret name_only 0.8 external/external
+IMPORTS file:src/main.py -> external:import:secret.secret_fn name_only 0.8 external/external
+records sha256 72593e8d9b866a0f8f7d6fdb5f03940ef4274bfd62a6aa31fb54a6504308b656

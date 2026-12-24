@@ -3,5 +3,6 @@ languages SQL=semantic
 file "emp.sql" SQL
 symbol SQL:emp.sql:table:employees 1-1 "CREATE TABLE employees (id INT, name TEXT)"
 symbol SQL:emp.sql:function:get_emp 2-2 "CREATE FUNCTION get_emp(p_id INT) RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql"
-DEFINES file:emp.sql -> SQL:emp.sql:function:get_emp exact 1
-DEFINES file:emp.sql -> SQL:emp.sql:table:employees exact 1
+DEFINES file:emp.sql -> SQL:emp.sql:function:get_emp exact 1 file/symbol
+DEFINES file:emp.sql -> SQL:emp.sql:table:employees exact 1 file/symbol
+records sha256 8740be0e1b22a198d2d1adda428222bd224516316a5ad9a7478702e809c29397

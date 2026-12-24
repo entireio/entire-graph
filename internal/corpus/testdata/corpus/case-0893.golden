@@ -11,12 +11,13 @@ file "packages/shared/src/util.ts" TypeScript
 symbol TypeScript:apps/api/handler.ts:function:handle 2-2 "function handle(): string"
 symbol TypeScript:apps/web/page.ts:function:label 2-2 "function label(): string"
 symbol TypeScript:packages/shared/src/util.ts:function:formatPrice 1-1 "function formatPrice(n: number): string"
-CALLS TypeScript:apps/api/handler.ts:function:handle -> TypeScript:packages/shared/src/util.ts:function:formatPrice import_resolved 0.86
-CALLS TypeScript:apps/web/page.ts:function:label -> TypeScript:packages/shared/src/util.ts:function:formatPrice import_resolved 0.86
-DATA_FLOWS TypeScript:packages/shared/src/util.ts:function:formatPrice -> TypeScript:apps/api/handler.ts:function:handle import_resolved 0.75
-DATA_FLOWS TypeScript:packages/shared/src/util.ts:function:formatPrice -> TypeScript:apps/web/page.ts:function:label import_resolved 0.75
-DEFINES file:apps/api/handler.ts -> TypeScript:apps/api/handler.ts:function:handle exact 1
-DEFINES file:apps/web/page.ts -> TypeScript:apps/web/page.ts:function:label exact 1
-DEFINES file:packages/shared/src/util.ts -> TypeScript:packages/shared/src/util.ts:function:formatPrice exact 1
-IMPORTS file:apps/api/handler.ts -> file:packages/shared/src/util.ts import_resolved 0.91
-IMPORTS file:apps/web/page.ts -> file:packages/shared/src/util.ts import_resolved 0.91
+CALLS TypeScript:apps/api/handler.ts:function:handle -> TypeScript:packages/shared/src/util.ts:function:formatPrice import_resolved 0.86 module/symbol
+CALLS TypeScript:apps/web/page.ts:function:label -> TypeScript:packages/shared/src/util.ts:function:formatPrice import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:packages/shared/src/util.ts:function:formatPrice -> TypeScript:apps/api/handler.ts:function:handle import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:packages/shared/src/util.ts:function:formatPrice -> TypeScript:apps/web/page.ts:function:label import_resolved 0.75 module/symbol
+DEFINES file:apps/api/handler.ts -> TypeScript:apps/api/handler.ts:function:handle exact 1 file/symbol
+DEFINES file:apps/web/page.ts -> TypeScript:apps/web/page.ts:function:label exact 1 file/symbol
+DEFINES file:packages/shared/src/util.ts -> TypeScript:packages/shared/src/util.ts:function:formatPrice exact 1 file/symbol
+IMPORTS file:apps/api/handler.ts -> file:packages/shared/src/util.ts import_resolved 0.91 module/file
+IMPORTS file:apps/web/page.ts -> file:packages/shared/src/util.ts import_resolved 0.91 module/file
+records sha256 413aac3fba60bc96f80a3aedbb185418859bdaed72a22ab07ff37e0c2079f626

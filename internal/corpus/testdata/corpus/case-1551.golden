@@ -5,6 +5,7 @@ file "q.sql" SQL
 file "src/lim.ts" TypeScript
 file "src/math.ts" TypeScript
 file "src/total.ts" TypeScript
+external external:config:github-actions/ci config "github-actions/ci"
 symbol YAML:.github/workflows/ci.yml:workflow:ci 1-2 "workflow ci2"
 symbol SQL:q.sql:table:users 1-1 "CREATE TABLE users (id int)"
 symbol SQL:q.sql:table:orders 2-2 "CREATE TABLE orders (id int)"
@@ -13,15 +14,16 @@ symbol TypeScript:src/math.ts:variable:LIMIT 1-1 "LIMIT = 11"
 symbol TypeScript:src/math.ts:function:add 2-4 "function add(a: number, b: number): number"
 symbol TypeScript:src/math.ts:function:area 5-7 "function area(w: number, h: number): number"
 symbol TypeScript:src/total.ts:function:total 2-4 "function total(xs: number[]): number"
-CALLS TypeScript:src/total.ts:function:total -> TypeScript:src/math.ts:function:add import_resolved 0.86
-CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85
-DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1
-DEFINES file:q.sql -> SQL:q.sql:table:orders exact 1
-DEFINES file:q.sql -> SQL:q.sql:table:users exact 1
-DEFINES file:src/lim.ts -> TypeScript:src/lim.ts:function:capped exact 1
-DEFINES file:src/math.ts -> TypeScript:src/math.ts:function:add exact 1
-DEFINES file:src/math.ts -> TypeScript:src/math.ts:function:area exact 1
-DEFINES file:src/math.ts -> TypeScript:src/math.ts:variable:LIMIT exact 1
-DEFINES file:src/total.ts -> TypeScript:src/total.ts:function:total exact 1
-IMPORTS file:src/lim.ts -> file:src/math.ts import_resolved 0.95
-IMPORTS file:src/total.ts -> file:src/math.ts import_resolved 0.95
+CALLS TypeScript:src/total.ts:function:total -> TypeScript:src/math.ts:function:add import_resolved 0.86 module/symbol
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:table:orders exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:table:users exact 1 file/symbol
+DEFINES file:src/lim.ts -> TypeScript:src/lim.ts:function:capped exact 1 file/symbol
+DEFINES file:src/math.ts -> TypeScript:src/math.ts:function:add exact 1 file/symbol
+DEFINES file:src/math.ts -> TypeScript:src/math.ts:function:area exact 1 file/symbol
+DEFINES file:src/math.ts -> TypeScript:src/math.ts:variable:LIMIT exact 1 file/symbol
+DEFINES file:src/total.ts -> TypeScript:src/total.ts:function:total exact 1 file/symbol
+IMPORTS file:src/lim.ts -> file:src/math.ts import_resolved 0.95 module/file
+IMPORTS file:src/total.ts -> file:src/math.ts import_resolved 0.95 module/file
+records sha256 7fa653c2dcbe436abec4b5fee77bf9ef211ccbe0a1df3f38f1323f3befbeceed

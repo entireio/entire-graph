@@ -14,10 +14,11 @@ symbol Python:dist/m.py:function:fn_dist 1-1 "def fn_dist()"
 symbol Python:out/m.py:function:fn_out 1-1 "def fn_out()"
 symbol Python:src/m.py:function:fn_src 1-1 "def fn_src()"
 symbol Python:target/m.py:function:fn_target 1-1 "def fn_target()"
-DEFINES file:.venv/m.py -> Python:.venv/m.py:function:fn_venv exact 1
-DEFINES file:_build/m.py -> Python:_build/m.py:function:fn_build exact 1
-DEFINES file:build/m.py -> Python:build/m.py:function:fn_build exact 1
-DEFINES file:dist/m.py -> Python:dist/m.py:function:fn_dist exact 1
-DEFINES file:out/m.py -> Python:out/m.py:function:fn_out exact 1
-DEFINES file:src/m.py -> Python:src/m.py:function:fn_src exact 1
-DEFINES file:target/m.py -> Python:target/m.py:function:fn_target exact 1
+DEFINES file:.venv/m.py -> Python:.venv/m.py:function:fn_venv exact 1 file/symbol
+DEFINES file:_build/m.py -> Python:_build/m.py:function:fn_build exact 1 file/symbol
+DEFINES file:build/m.py -> Python:build/m.py:function:fn_build exact 1 file/symbol
+DEFINES file:dist/m.py -> Python:dist/m.py:function:fn_dist exact 1 file/symbol
+DEFINES file:out/m.py -> Python:out/m.py:function:fn_out exact 1 file/symbol
+DEFINES file:src/m.py -> Python:src/m.py:function:fn_src exact 1 file/symbol
+DEFINES file:target/m.py -> Python:target/m.py:function:fn_target exact 1 file/symbol
+records sha256 fa155b98052a9343e865995a038b8f770dfe43eff092c14917dbee99d1aea9f8

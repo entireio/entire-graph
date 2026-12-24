@@ -10,12 +10,13 @@ symbol C++:control.cpp:function:real2 1-1 "void real2()"
 symbol C++:control.cpp:function:callerc 2-4 "void callerc()"
 symbol C++:lam.cpp:function:process 1-1 "void process()"
 symbol C++:lam.cpp:function:lamcaller 2-5 "void lamcaller()"
-CALLS C++:control.cpp:function:callerc -> C++:control.cpp:function:real2 exact 0.92
-CALLS C++:lam.cpp:function:lamcaller -> C++:lam.cpp:function:process exact 0.92
-DEFINES file:a.cpp -> C++:a.cpp:function:caller exact 1
-DEFINES file:a.cpp -> C++:a.cpp:function:caller2 exact 1
-DEFINES file:a.cpp -> C++:a.cpp:function:real exact 1
-DEFINES file:control.cpp -> C++:control.cpp:function:callerc exact 1
-DEFINES file:control.cpp -> C++:control.cpp:function:real2 exact 1
-DEFINES file:lam.cpp -> C++:lam.cpp:function:lamcaller exact 1
-DEFINES file:lam.cpp -> C++:lam.cpp:function:process exact 1
+CALLS C++:control.cpp:function:callerc -> C++:control.cpp:function:real2 exact 0.92 file/symbol
+CALLS C++:lam.cpp:function:lamcaller -> C++:lam.cpp:function:process exact 0.92 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:caller exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:caller2 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:real exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:function:callerc exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:function:real2 exact 1 file/symbol
+DEFINES file:lam.cpp -> C++:lam.cpp:function:lamcaller exact 1 file/symbol
+DEFINES file:lam.cpp -> C++:lam.cpp:function:process exact 1 file/symbol
+records sha256 a4a2a0baa5a19e2d6cf65e8d2b08c749440702494a1f4e48be5e5139b2d624c6

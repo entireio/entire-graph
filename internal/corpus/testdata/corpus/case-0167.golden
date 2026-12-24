@@ -6,14 +6,15 @@ symbol JavaScript:public/app.bundle.js:function:addItem 5-5 "function addItem(ca
 symbol JavaScript:public/app.bundle.js:function:total 6-6 "function total(cart)"
 symbol JavaScript:src/cart.js:function:addItem 1-1 "function addItem(cart, item)"
 symbol JavaScript:src/cart.js:function:total 2-2 "function total(cart)"
-CALLS JavaScript:public/app.bundle.js:function:addItem -> JavaScript:src/cart.js:function:total name_only 0.68
-CALLS JavaScript:src/cart.js:function:addItem -> JavaScript:src/cart.js:function:total exact 0.92
-DATA_FLOWS JavaScript:src/cart.js:function:addItem -> JavaScript:src/cart.js:function:total exact 0.7
-DATA_FLOWS JavaScript:src/cart.js:function:total -> JavaScript:public/app.bundle.js:function:addItem name_only 0.68
-DATA_FLOWS JavaScript:src/cart.js:function:total -> JavaScript:src/cart.js:function:addItem exact 0.75
-DEFINES file:public/app.bundle.js -> JavaScript:public/app.bundle.js:function:addItem exact 1
-DEFINES file:public/app.bundle.js -> JavaScript:public/app.bundle.js:function:total exact 1
-DEFINES file:src/cart.js -> JavaScript:src/cart.js:function:addItem exact 1
-DEFINES file:src/cart.js -> JavaScript:src/cart.js:function:total exact 1
-SIMILAR_TO JavaScript:public/app.bundle.js:function:addItem -> JavaScript:src/cart.js:function:addItem pattern 0.98
-SIMILAR_TO JavaScript:public/app.bundle.js:function:total -> JavaScript:src/cart.js:function:total pattern 0.97
+CALLS JavaScript:public/app.bundle.js:function:addItem -> JavaScript:src/cart.js:function:total name_only 0.68 workspace/symbol
+CALLS JavaScript:src/cart.js:function:addItem -> JavaScript:src/cart.js:function:total exact 0.92 file/symbol
+DATA_FLOWS JavaScript:src/cart.js:function:addItem -> JavaScript:src/cart.js:function:total exact 0.7 file/symbol
+DATA_FLOWS JavaScript:src/cart.js:function:total -> JavaScript:public/app.bundle.js:function:addItem name_only 0.68 workspace/symbol
+DATA_FLOWS JavaScript:src/cart.js:function:total -> JavaScript:src/cart.js:function:addItem exact 0.75 file/symbol
+DEFINES file:public/app.bundle.js -> JavaScript:public/app.bundle.js:function:addItem exact 1 file/symbol
+DEFINES file:public/app.bundle.js -> JavaScript:public/app.bundle.js:function:total exact 1 file/symbol
+DEFINES file:src/cart.js -> JavaScript:src/cart.js:function:addItem exact 1 file/symbol
+DEFINES file:src/cart.js -> JavaScript:src/cart.js:function:total exact 1 file/symbol
+SIMILAR_TO JavaScript:public/app.bundle.js:function:addItem -> JavaScript:src/cart.js:function:addItem pattern 0.98 workspace/symbol
+SIMILAR_TO JavaScript:public/app.bundle.js:function:total -> JavaScript:src/cart.js:function:total pattern 0.97 workspace/symbol
+records sha256 8aed74b68501586b266297caa0cff3aeff5479d324a69e4638ee6b2306a1d664

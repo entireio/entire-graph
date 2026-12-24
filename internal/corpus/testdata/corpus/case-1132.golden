@@ -5,6 +5,7 @@ file "s.sql" SQL
 symbol SQL:s.sql:table:id 1-2 "CREATE TABLE заказы (id INT PRIMARY KEY); CREATE TABLE клиенты (id INT PRIMARY KEY)"
 symbol SQL:s.sql:table:_#sig:1598de4d86edafd7 3-3 "CREATE TABLE товары_склад (id INT PRIMARY KEY)"
 symbol SQL:s.sql:table:_#sig:97a6d56442f2d002 4-4 "CREATE TABLE счета_клиент (id INT PRIMARY KEY)"
-DEFINES file:s.sql -> SQL:s.sql:table:_#sig:1598de4d86edafd7 exact 1
-DEFINES file:s.sql -> SQL:s.sql:table:_#sig:97a6d56442f2d002 exact 1
-DEFINES file:s.sql -> SQL:s.sql:table:id exact 1
+DEFINES file:s.sql -> SQL:s.sql:table:_#sig:1598de4d86edafd7 exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:_#sig:97a6d56442f2d002 exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:id exact 1 file/symbol
+records sha256 4f8ce6b9d844e47751a7af7350c535b019bbff16da9b9f37cd1f4ca2870d5f2f

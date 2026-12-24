@@ -6,4 +6,5 @@ file "empty.py" Python
 file "pkg/__init__.py" Python
 file "pkg/a.py" Python
 symbol Python:pkg/a.py:function:f 1-2 "def f()"
-DEFINES file:pkg/a.py -> Python:pkg/a.py:function:f exact 1
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:f exact 1 file/symbol
+records sha256 c2a0b21c0c1e8e0508928ccb6405215d38c19b7d6eac449cf7505f8e21af2259

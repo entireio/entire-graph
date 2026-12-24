@@ -3,5 +3,6 @@ languages Dart=semantic
 file "a.dart" Dart
 symbol Dart:a.dart:function:pair 1-1 "List<int> pair()"
 symbol Dart:a.dart:function:g 2-2 "int g()"
-DEFINES file:a.dart -> Dart:a.dart:function:g exact 1
-DEFINES file:a.dart -> Dart:a.dart:function:pair exact 1
+DEFINES file:a.dart -> Dart:a.dart:function:g exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:pair exact 1 file/symbol
+records sha256 82ec614ab0ce93453f6b8390de63a79642d7da54013393a70869568b4e0c6c3c

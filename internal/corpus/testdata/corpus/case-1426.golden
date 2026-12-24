@@ -7,9 +7,10 @@ file "apps/web/tsconfig.json" JSON
 symbol TypeScript:apps/admin/src/lib/helper.ts:function:tsHelper 1-1 "function tsHelper()"
 symbol TypeScript:apps/web/src/lib/helper.ts:function:tsHelper 1-1 "function tsHelper()"
 symbol TypeScript:apps/web/src/main.ts:function:boot 2-2 "function boot()"
-CALLS TypeScript:apps/web/src/main.ts:function:boot -> TypeScript:apps/web/src/lib/helper.ts:function:tsHelper import_resolved 0.86
-DATA_FLOWS TypeScript:apps/web/src/lib/helper.ts:function:tsHelper -> TypeScript:apps/web/src/main.ts:function:boot import_resolved 0.75
-DEFINES file:apps/admin/src/lib/helper.ts -> TypeScript:apps/admin/src/lib/helper.ts:function:tsHelper exact 1
-DEFINES file:apps/web/src/lib/helper.ts -> TypeScript:apps/web/src/lib/helper.ts:function:tsHelper exact 1
-DEFINES file:apps/web/src/main.ts -> TypeScript:apps/web/src/main.ts:function:boot exact 1
-IMPORTS file:apps/web/src/main.ts -> file:apps/web/src/lib/helper.ts import_resolved 0.9
+CALLS TypeScript:apps/web/src/main.ts:function:boot -> TypeScript:apps/web/src/lib/helper.ts:function:tsHelper import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:apps/web/src/lib/helper.ts:function:tsHelper -> TypeScript:apps/web/src/main.ts:function:boot import_resolved 0.75 module/symbol
+DEFINES file:apps/admin/src/lib/helper.ts -> TypeScript:apps/admin/src/lib/helper.ts:function:tsHelper exact 1 file/symbol
+DEFINES file:apps/web/src/lib/helper.ts -> TypeScript:apps/web/src/lib/helper.ts:function:tsHelper exact 1 file/symbol
+DEFINES file:apps/web/src/main.ts -> TypeScript:apps/web/src/main.ts:function:boot exact 1 file/symbol
+IMPORTS file:apps/web/src/main.ts -> file:apps/web/src/lib/helper.ts import_resolved 0.9 module/file
+records sha256 10c0286306d39bb9e9d26ba35ac28da98cc4f004e07a500dd6a84e3d4fc70096

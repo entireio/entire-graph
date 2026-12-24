@@ -5,6 +5,7 @@ file "док/модуль.py" Python
 symbol Python:main.py:function:go 2-3 "def go()"
 symbol Python:док/модуль.py:function:привет 1-2 "def привет()"
 symbol Python:док/модуль.py:function:вызов 4-5 "def вызов()"
-DEFINES file:main.py -> Python:main.py:function:go exact 1
-DEFINES file:док/модуль.py -> Python:док/модуль.py:function:вызов exact 1
-DEFINES file:док/модуль.py -> Python:док/модуль.py:function:привет exact 1
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+DEFINES file:док/модуль.py -> Python:док/модуль.py:function:вызов exact 1 file/symbol
+DEFINES file:док/модуль.py -> Python:док/модуль.py:function:привет exact 1 file/symbol
+records sha256 a3b9286c9d8aabe16d21a3ae1f3453d8e3c04953805d9b146a78f24bb97996a3

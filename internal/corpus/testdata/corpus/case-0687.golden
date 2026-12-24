@@ -7,13 +7,14 @@ symbol TypeScript:App.tsx:function:Plain 3-3 "function Plain()"
 symbol TypeScript:Bubble.tsx:function:Bubble 1-1 "function Bubble()"
 symbol TypeScript:Bubble.tsx:function:Card 2-2 "function Card(props: any)"
 symbol TypeScript:Bubble.tsx:function:div 3-3 "function div()"
-CALLS TypeScript:App.tsx:function:App -> TypeScript:Bubble.tsx:function:Bubble import_resolved 0.95
-CALLS TypeScript:App.tsx:function:App -> TypeScript:Bubble.tsx:function:Card import_resolved 0.95
-CALLS TypeScript:App.tsx:function:Plain -> TypeScript:Bubble.tsx:function:Bubble import_resolved 0.86
-DATA_FLOWS TypeScript:Bubble.tsx:function:Bubble -> TypeScript:App.tsx:function:Plain import_resolved 0.75
-DEFINES file:App.tsx -> TypeScript:App.tsx:function:App exact 1
-DEFINES file:App.tsx -> TypeScript:App.tsx:function:Plain exact 1
-DEFINES file:Bubble.tsx -> TypeScript:Bubble.tsx:function:Bubble exact 1
-DEFINES file:Bubble.tsx -> TypeScript:Bubble.tsx:function:Card exact 1
-DEFINES file:Bubble.tsx -> TypeScript:Bubble.tsx:function:div exact 1
-IMPORTS file:App.tsx -> file:Bubble.tsx import_resolved 0.95
+CALLS TypeScript:App.tsx:function:App -> TypeScript:Bubble.tsx:function:Bubble import_resolved 0.95 module/symbol
+CALLS TypeScript:App.tsx:function:App -> TypeScript:Bubble.tsx:function:Card import_resolved 0.95 module/symbol
+CALLS TypeScript:App.tsx:function:Plain -> TypeScript:Bubble.tsx:function:Bubble import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:Bubble.tsx:function:Bubble -> TypeScript:App.tsx:function:Plain import_resolved 0.75 module/symbol
+DEFINES file:App.tsx -> TypeScript:App.tsx:function:App exact 1 file/symbol
+DEFINES file:App.tsx -> TypeScript:App.tsx:function:Plain exact 1 file/symbol
+DEFINES file:Bubble.tsx -> TypeScript:Bubble.tsx:function:Bubble exact 1 file/symbol
+DEFINES file:Bubble.tsx -> TypeScript:Bubble.tsx:function:Card exact 1 file/symbol
+DEFINES file:Bubble.tsx -> TypeScript:Bubble.tsx:function:div exact 1 file/symbol
+IMPORTS file:App.tsx -> file:Bubble.tsx import_resolved 0.95 module/file
+records sha256 3c793a03dd9bc3a99d71cb21822b7abd88d454d390ebfd5928044279310dc958

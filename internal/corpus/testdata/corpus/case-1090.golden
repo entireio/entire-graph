@@ -3,28 +3,29 @@ languages Scala=semantic
 file "Point.scala" Scala
 file "Use.scala" Scala
 symbol Scala:Point.scala:class:Point 2-5 "class Point(val x: Int, val y: Int)"
-symbol Scala:Point.scala:method:Point.norm 3-3 "def norm: Int =" in Scala:Point.scala:class:Point
-symbol Scala:Point.scala:method:Point.scaled 4-4 "def scaled(k: Int): Point =" in Scala:Point.scala:class:Point
+symbol Scala:Point.scala:method:Point.norm 3-3 "def norm: Int =" qualified "Point.norm" in Scala:Point.scala:class:Point
+symbol Scala:Point.scala:method:Point.scaled 4-4 "def scaled(k: Int): Point =" qualified "Point.scaled" in Scala:Point.scala:class:Point
 symbol Scala:Use.scala:class:Use 2-5 "object Use"
-symbol Scala:Use.scala:method:Use.run 3-3 "def run(p: Point): Int =" in Scala:Use.scala:class:Use
-symbol Scala:Use.scala:method:Use.run2 4-4 "def run2(p: Point): Point =" in Scala:Use.scala:class:Use
-CALLS Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:method:Point.scaled type_inferred 0.83
-CALLS Scala:Use.scala:method:Use.run -> Scala:Point.scala:method:Point.scaled type_inferred 0.83
-CONSTRUCTS Scala:Point.scala:method:Point.scaled -> Scala:Point.scala:class:Point exact 0.92
-CONTAINS Scala:Point.scala:class:Point -> Scala:Point.scala:method:Point.norm exact 1
-CONTAINS Scala:Point.scala:class:Point -> Scala:Point.scala:method:Point.scaled exact 1
-CONTAINS Scala:Use.scala:class:Use -> Scala:Use.scala:method:Use.run exact 1
-CONTAINS Scala:Use.scala:class:Use -> Scala:Use.scala:method:Use.run2 exact 1
-DEFINES file:Point.scala -> Scala:Point.scala:class:Point exact 1
-DEFINES file:Point.scala -> Scala:Point.scala:method:Point.norm exact 1
-DEFINES file:Point.scala -> Scala:Point.scala:method:Point.scaled exact 1
-DEFINES file:Use.scala -> Scala:Use.scala:class:Use exact 1
-DEFINES file:Use.scala -> Scala:Use.scala:method:Use.run exact 1
-DEFINES file:Use.scala -> Scala:Use.scala:method:Use.run2 exact 1
-PARAM_TYPE Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:class:Point name_only 0.75
-PARAM_TYPE Scala:Use.scala:method:Use.run -> Scala:Point.scala:class:Point name_only 0.75
-RETURNS_TYPE Scala:Point.scala:method:Point.scaled -> Scala:Point.scala:class:Point exact 0.85
-RETURNS_TYPE Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:class:Point name_only 0.75
-USES_TYPE Scala:Point.scala:method:Point.scaled -> Scala:Point.scala:class:Point exact 0.85
-USES_TYPE Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:class:Point name_only 0.75
-USES_TYPE Scala:Use.scala:method:Use.run -> Scala:Point.scala:class:Point name_only 0.75
+symbol Scala:Use.scala:method:Use.run 3-3 "def run(p: Point): Int =" qualified "Use.run" in Scala:Use.scala:class:Use
+symbol Scala:Use.scala:method:Use.run2 4-4 "def run2(p: Point): Point =" qualified "Use.run2" in Scala:Use.scala:class:Use
+CALLS Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:method:Point.scaled type_inferred 0.83 module/symbol
+CALLS Scala:Use.scala:method:Use.run -> Scala:Point.scala:method:Point.scaled type_inferred 0.83 module/symbol
+CONSTRUCTS Scala:Point.scala:method:Point.scaled -> Scala:Point.scala:class:Point exact 0.92 file/symbol
+CONTAINS Scala:Point.scala:class:Point -> Scala:Point.scala:method:Point.norm exact 1 file/symbol
+CONTAINS Scala:Point.scala:class:Point -> Scala:Point.scala:method:Point.scaled exact 1 file/symbol
+CONTAINS Scala:Use.scala:class:Use -> Scala:Use.scala:method:Use.run exact 1 file/symbol
+CONTAINS Scala:Use.scala:class:Use -> Scala:Use.scala:method:Use.run2 exact 1 file/symbol
+DEFINES file:Point.scala -> Scala:Point.scala:class:Point exact 1 file/symbol
+DEFINES file:Point.scala -> Scala:Point.scala:method:Point.norm exact 1 file/symbol
+DEFINES file:Point.scala -> Scala:Point.scala:method:Point.scaled exact 1 file/symbol
+DEFINES file:Use.scala -> Scala:Use.scala:class:Use exact 1 file/symbol
+DEFINES file:Use.scala -> Scala:Use.scala:method:Use.run exact 1 file/symbol
+DEFINES file:Use.scala -> Scala:Use.scala:method:Use.run2 exact 1 file/symbol
+PARAM_TYPE Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+PARAM_TYPE Scala:Use.scala:method:Use.run -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+RETURNS_TYPE Scala:Point.scala:method:Point.scaled -> Scala:Point.scala:class:Point exact 0.85 file/symbol
+RETURNS_TYPE Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+USES_TYPE Scala:Point.scala:method:Point.scaled -> Scala:Point.scala:class:Point exact 0.85 file/symbol
+USES_TYPE Scala:Use.scala:method:Use.run2 -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+USES_TYPE Scala:Use.scala:method:Use.run -> Scala:Point.scala:class:Point name_only 0.75 module/symbol
+records sha256 4a9929effeb61320154c7e61bcb86ca7ac23e45231ed29ca726847ad5b8b9883

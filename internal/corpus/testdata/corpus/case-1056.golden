@@ -9,9 +9,10 @@ file "packages/lib/src/index.ts" TypeScript
 symbol TypeScript:packages/app/src/a.ts:function:run 2-2 "function run()"
 symbol JavaScript:packages/lib/dist/index.js:function:libFn 1-1 "function libFn()"
 symbol TypeScript:packages/lib/src/index.ts:function:libFn 1-1 "function libFn(): number"
-CALLS TypeScript:packages/app/src/a.ts:function:run -> TypeScript:packages/lib/src/index.ts:function:libFn import_resolved 0.86
-DATA_FLOWS TypeScript:packages/lib/src/index.ts:function:libFn -> TypeScript:packages/app/src/a.ts:function:run import_resolved 0.75
-DEFINES file:packages/app/src/a.ts -> TypeScript:packages/app/src/a.ts:function:run exact 1
-DEFINES file:packages/lib/dist/index.js -> JavaScript:packages/lib/dist/index.js:function:libFn exact 1
-DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:libFn exact 1
-IMPORTS file:packages/app/src/a.ts -> file:packages/lib/src/index.ts import_resolved 0.89
+CALLS TypeScript:packages/app/src/a.ts:function:run -> TypeScript:packages/lib/src/index.ts:function:libFn import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:packages/lib/src/index.ts:function:libFn -> TypeScript:packages/app/src/a.ts:function:run import_resolved 0.75 module/symbol
+DEFINES file:packages/app/src/a.ts -> TypeScript:packages/app/src/a.ts:function:run exact 1 file/symbol
+DEFINES file:packages/lib/dist/index.js -> JavaScript:packages/lib/dist/index.js:function:libFn exact 1 file/symbol
+DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:libFn exact 1 file/symbol
+IMPORTS file:packages/app/src/a.ts -> file:packages/lib/src/index.ts import_resolved 0.89 module/file
+records sha256 6196e43a8d39b3da45e9d893c52a9780661bc470723affc22cf554b425b35a8b

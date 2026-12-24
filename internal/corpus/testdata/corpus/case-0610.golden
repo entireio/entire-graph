@@ -16,11 +16,12 @@ symbol Ruby:s_ruby:function:s_ruby 2-4 "def s_ruby"
 symbol Ruby:s_ruby32:function:s_ruby32 2-4 "def s_ruby32"
 symbol Bash:s_sh:function:s_sh 2-2 "s_sh()"
 symbol Zsh:s_zsh:function:s_zsh 2-2 "s_zsh()"
-DEFINES file:app.py -> Python:app.py:function:app exact 1
-DEFINES file:s_node20 -> JavaScript:s_node20:function:s_node20 exact 1
-DEFINES file:s_node -> JavaScript:s_node:function:s_node exact 1
-DEFINES file:s_perl -> Perl:s_perl:function:s_perl exact 1
-DEFINES file:s_ruby32 -> Ruby:s_ruby32:function:s_ruby32 exact 1
-DEFINES file:s_ruby -> Ruby:s_ruby:function:s_ruby exact 1
-DEFINES file:s_sh -> Bash:s_sh:function:s_sh exact 1
-DEFINES file:s_zsh -> Zsh:s_zsh:function:s_zsh exact 1
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+DEFINES file:s_node20 -> JavaScript:s_node20:function:s_node20 exact 1 file/symbol
+DEFINES file:s_node -> JavaScript:s_node:function:s_node exact 1 file/symbol
+DEFINES file:s_perl -> Perl:s_perl:function:s_perl exact 1 file/symbol
+DEFINES file:s_ruby32 -> Ruby:s_ruby32:function:s_ruby32 exact 1 file/symbol
+DEFINES file:s_ruby -> Ruby:s_ruby:function:s_ruby exact 1 file/symbol
+DEFINES file:s_sh -> Bash:s_sh:function:s_sh exact 1 file/symbol
+DEFINES file:s_zsh -> Zsh:s_zsh:function:s_zsh exact 1 file/symbol
+records sha256 804e3f09632f80ccefd4fdfb1406c984b44810d273d3c892cce9450f93e586de

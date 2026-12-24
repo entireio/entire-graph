@@ -2,27 +2,31 @@ stats files=2 parsed=2 symbols=9 relations=15 partial_failures=0 completeness=ok
 languages Protocol Buffers=semantic
 file "common/money.proto" Protocol Buffers
 file "orders.proto" Protocol Buffers
+external external:grpc:OrderService/GetOrder grpc "OrderService/GetOrder"
+external external:grpc:OrderService/Watch grpc "OrderService/Watch"
+external external:import:common/money.proto import "common/money.proto"
 symbol Protocol Buffers:common/money.proto:message:Money 4-7 "message Money"
 symbol Protocol Buffers:common/money.proto:enum:Status 8-11 "enum Status"
 symbol Protocol Buffers:orders.proto:message:Order 6-18 "message Order"
-symbol Protocol Buffers:orders.proto:message:Order.Line 7-10 "message Line" in Protocol Buffers:orders.proto:message:Order
+symbol Protocol Buffers:orders.proto:message:Order.Line 7-10 "message Line" qualified "Order.Line" in Protocol Buffers:orders.proto:message:Order
 symbol Protocol Buffers:orders.proto:message:Card 19-19 "message Card"
 symbol Protocol Buffers:orders.proto:message:GetOrderRequest 20-20 "message GetOrderRequest"
 symbol Protocol Buffers:orders.proto:service:OrderService 22-25 "service OrderService { rpc GetOrder(GetOrderRequest) returns (Order); rpc Watch(GetOrderRequest) returns (stream Order); }"
-symbol Protocol Buffers:orders.proto:rpc:OrderService.GetOrder 23-23 "rpc GetOrder(GetOrderRequest) returns (Order)" in Protocol Buffers:orders.proto:service:OrderService
-symbol Protocol Buffers:orders.proto:rpc:OrderService.Watch 24-24 "rpc Watch(GetOrderRequest) returns (stream Order)" in Protocol Buffers:orders.proto:service:OrderService
-CONTAINS Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:orders.proto:message:Order.Line exact 1
-CONTAINS Protocol Buffers:orders.proto:service:OrderService -> Protocol Buffers:orders.proto:rpc:OrderService.GetOrder exact 1
-CONTAINS Protocol Buffers:orders.proto:service:OrderService -> Protocol Buffers:orders.proto:rpc:OrderService.Watch exact 1
-DEFINES file:common/money.proto -> Protocol Buffers:common/money.proto:enum:Status exact 1
-DEFINES file:common/money.proto -> Protocol Buffers:common/money.proto:message:Money exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Card exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:GetOrderRequest exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Order exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Order.Line exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:OrderService.GetOrder exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:OrderService.Watch exact 1
-DEFINES file:orders.proto -> Protocol Buffers:orders.proto:service:OrderService exact 1
-HANDLES_GRPC Protocol Buffers:orders.proto:rpc:OrderService.GetOrder -> external:grpc:OrderService/GetOrder pattern 0.95
-HANDLES_GRPC Protocol Buffers:orders.proto:rpc:OrderService.Watch -> external:grpc:OrderService/Watch pattern 0.95
-IMPORTS file:orders.proto -> external:import:common/money.proto name_only 0.8
+symbol Protocol Buffers:orders.proto:rpc:OrderService.GetOrder 23-23 "rpc GetOrder(GetOrderRequest) returns (Order)" qualified "OrderService.GetOrder" in Protocol Buffers:orders.proto:service:OrderService
+symbol Protocol Buffers:orders.proto:rpc:OrderService.Watch 24-24 "rpc Watch(GetOrderRequest) returns (stream Order)" qualified "OrderService.Watch" in Protocol Buffers:orders.proto:service:OrderService
+CONTAINS Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:orders.proto:message:Order.Line exact 1 file/symbol
+CONTAINS Protocol Buffers:orders.proto:service:OrderService -> Protocol Buffers:orders.proto:rpc:OrderService.GetOrder exact 1 file/symbol
+CONTAINS Protocol Buffers:orders.proto:service:OrderService -> Protocol Buffers:orders.proto:rpc:OrderService.Watch exact 1 file/symbol
+DEFINES file:common/money.proto -> Protocol Buffers:common/money.proto:enum:Status exact 1 file/symbol
+DEFINES file:common/money.proto -> Protocol Buffers:common/money.proto:message:Money exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Card exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:GetOrderRequest exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Order exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Order.Line exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:OrderService.GetOrder exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:OrderService.Watch exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:service:OrderService exact 1 file/symbol
+HANDLES_GRPC Protocol Buffers:orders.proto:rpc:OrderService.GetOrder -> external:grpc:OrderService/GetOrder pattern 0.95 external/grpc
+HANDLES_GRPC Protocol Buffers:orders.proto:rpc:OrderService.Watch -> external:grpc:OrderService/Watch pattern 0.95 external/grpc
+IMPORTS file:orders.proto -> external:import:common/money.proto name_only 0.8 external/external
+records sha256 d8821dff360ca7487345ea16d77076f49ed35daabe43e06980ecb68ec6b46014

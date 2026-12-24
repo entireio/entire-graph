@@ -11,13 +11,14 @@ symbol Python:src/a.py:function:caller 5-6 "def caller()"
 symbol Rust:src/core.rs:function:helper 1-1 "fn helper()"
 symbol Rust:src/core.rs:function:main_fn 2-2 "fn main_fn()"
 symbol Rust:src/ws.rs:function:render 1-3 "fn render()"
-CALLS Python:src/a.py:function:caller -> Python:src/a.py:function:keep exact 0.92
-CALLS Rust:src/core.rs:function:main_fn -> Rust:src/core.rs:function:helper exact 0.92
-DATA_FLOWS Python:src/a.py:function:keep -> Python:src/a.py:function:caller exact 0.75
-DEFINES file:gen/x.pb.go -> Go:gen/x.pb.go:function:Gen exact 1
-DEFINES file:gen/x.pb.go -> Go:gen/x.pb.go:function:Gen2 exact 1
-DEFINES file:src/a.py -> Python:src/a.py:function:caller exact 1
-DEFINES file:src/a.py -> Python:src/a.py:function:keep exact 1
-DEFINES file:src/core.rs -> Rust:src/core.rs:function:helper exact 1
-DEFINES file:src/core.rs -> Rust:src/core.rs:function:main_fn exact 1
-DEFINES file:src/ws.rs -> Rust:src/ws.rs:function:render exact 1
+CALLS Python:src/a.py:function:caller -> Python:src/a.py:function:keep exact 0.92 file/symbol
+CALLS Rust:src/core.rs:function:main_fn -> Rust:src/core.rs:function:helper exact 0.92 file/symbol
+DATA_FLOWS Python:src/a.py:function:keep -> Python:src/a.py:function:caller exact 0.75 file/symbol
+DEFINES file:gen/x.pb.go -> Go:gen/x.pb.go:function:Gen exact 1 file/symbol
+DEFINES file:gen/x.pb.go -> Go:gen/x.pb.go:function:Gen2 exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:caller exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:keep exact 1 file/symbol
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:helper exact 1 file/symbol
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:main_fn exact 1 file/symbol
+DEFINES file:src/ws.rs -> Rust:src/ws.rs:function:render exact 1 file/symbol
+records sha256 d3ba61394315b7c61406f86f496ee877cf4bb1b196940d14554c257970bd2190

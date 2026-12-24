@@ -6,4 +6,5 @@ file "bom.py" Python
 file "c.py" Python
 file "le.py" Python
 symbol Python:c.py:function:control 1-2 "def control()"
-DEFINES file:c.py -> Python:c.py:function:control exact 1
+DEFINES file:c.py -> Python:c.py:function:control exact 1 file/symbol
+records sha256 8bac9854837c0f5408a8cf855041aa695e21049041daa01bfe8f107efed0afd6

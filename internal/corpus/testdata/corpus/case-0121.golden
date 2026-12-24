@@ -6,4 +6,5 @@ file "ok.py" Python
 file "shader.fs" F#
 file "words.fs" F#
 symbol Python:ok.py:function:f 1-1 "def f()"
-DEFINES file:ok.py -> Python:ok.py:function:f exact 1
+DEFINES file:ok.py -> Python:ok.py:function:f exact 1 file/symbol
+records sha256 feb2d5a381c44b46cb37081484a501d9d1697c822d7e43ed42de007125f3882b
