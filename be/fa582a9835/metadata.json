@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "befa582a9835",
+  "strategy": "manual-commit",
+  "branch": "codex/3471-head-drift-notice",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "docs/operations.md",
+    "internal/cli/answer_disclosure_test.go",
+    "internal/cli/callsite.go",
+    "internal/cli/def.go",
+    "internal/cli/evidence_cap.go",
+    "internal/cli/health.go",
+    "internal/cli/impact.go",
+    "internal/cli/index.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/search.go",
+    "internal/sem/answer_disclosure_test.go",
+    "internal/sem/evidence.go",
+    "internal/sem/health.go",
+    "internal/sem/skipped_paths.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/be/fa582a9835/0/metadata.json",
+      "transcript": "/be/fa582a9835/0/full.jsonl",
+      "compact_transcript": "/be/fa582a9835/0/transcript.jsonl",
+      "content_hash": "/be/fa582a9835/0/content_hash.txt",
+      "prompt": "/be/fa582a9835/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 168,
+    "cache_creation_tokens": 130593,
+    "cache_read_tokens": 30531666,
+    "output_tokens": 61927,
+    "api_call_count": 84
+  },
+  "redaction": {
+    "replacements": 36,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 47,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a35fdc627cb3b4e958dd3cb30bcaf2342dc96c6e"
+  ]
+}
