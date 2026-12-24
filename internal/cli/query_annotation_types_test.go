@@ -42,7 +42,8 @@ func TestQueryRanksAsIfAnnotationTypesWereAbsent(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		write(t, repo, filepath.ToSlash(rel), string(content))
+		// A Windows checkout can turn the fixture's line endings into CRLF.
+		write(t, repo, filepath.ToSlash(rel), strings.ReplaceAll(string(content), "\r\n", "\n"))
 		return nil
 	})
 	if err != nil {

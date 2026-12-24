@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -89,7 +90,8 @@ func impactMembersRepo(t *testing.T, fixture string) string {
 		if err != nil {
 			return err
 		}
-		write(t, repo, filepath.ToSlash(rel), string(content))
+		// A Windows checkout can turn the fixture's line endings into CRLF.
+		write(t, repo, filepath.ToSlash(rel), strings.ReplaceAll(string(content), "\r\n", "\n"))
 		return nil
 	})
 	if err != nil {
