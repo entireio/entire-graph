@@ -1634,10 +1634,11 @@ pub(crate) mod lexical {
         false
     }
 
-    // DreamMaker raw strings take any delimiter after `@`.
+    // DreamMaker raw strings take any delimiter after `@` (`@"`, `@{`,
+    // `@|`, ...), so any `@` before a non-space byte may open one.
     fn dream_maker_ambiguous(src: &[u8]) -> bool {
         src.windows(2)
-            .any(|w| w[0] == b'@' && matches!(w[1], b'"' | b'{' | b'\''))
+            .any(|w| w[0] == b'@' && !w[1].is_ascii_whitespace())
     }
 
     // COBOL with `DECIMAL-POINT IS COMMA` writes `1,5` for one number, so a

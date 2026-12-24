@@ -1406,6 +1406,14 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     ));
     let keyed = try_parse("DreamMaker", "a.dm", &[dm.to_owned()]);
     assert!(keyed[0].is_some(), "DreamMaker hole comment keeps keys");
+    // A raw string may take any delimiter.
+    let raw = "/proc/f()\n\treturn @| // old|\n";
+    assert!(reported(
+        "DreamMaker",
+        "a.dm",
+        raw,
+        &raw.replacen("old", "new", 1)
+    ));
     // A nested block comment in a hole is not modelled.
     let nested = "/proc/f()\n\treturn \"[world.name /* /* */ ] */ + \" // old \" ]\"\n";
     assert!(
