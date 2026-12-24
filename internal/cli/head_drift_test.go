@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -251,5 +252,70 @@ func TestHeadDriftUncheckedLineGivesTheCount(t *testing.T) {
 	want := "- warning " + sem.HeadDriftUncheckedCode + ": 3 answered file(s) not compared with the working tree; any of them may have changed since HEAD, rerun without --head to read them\n"
 	if got != want {
 		t.Fatalf("line = %q, want %q", got, want)
+	}
+}
+
+// Every --head command, in every output mode, carries both drift warnings:
+// W_HEAD_WORKTREE_DIFFERS for an edited answer file and W_HEAD_DRIFT_UNCHECKED
+// for one it could not compare. b.go is hard-linked, and a file with a second
+// link is never opened for comparison (sem.openHeadKeyInput), so it is counted
+// as unchecked.
+func TestHeadDriftWarningsInEveryCommandAndOutputMode(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"go.mod": "module example.com/drift\n\ngo 1.22\n",
+		"a.go":   "package drift\n\nfunc Alpha() int { return Beta() }\n",
+		"b.go":   "package drift\n\nfunc Beta() int { return 1 }\n",
+	})
+	write(t, repo, "a.go", "package drift\n\nfunc Alpha() int { return Beta() + 40 }\n")
+	if err := os.Link(filepath.Join(repo, "b.go"), filepath.Join(t.TempDir(), "b-link.go")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	const buildOutput = "./a.go:3:1: undefined: Alpha\n./b.go:3:1: undefined: Beta\n"
+	type command struct {
+		name  string
+		stdin string
+		args  []string
+		modes []string
+	}
+	commands := []command{
+		{name: "query", args: []string{"query", "--head", "--query", "Alpha returns Beta"}, modes: []string{"text", "agent", "json"}},
+		{name: "def", args: []string{"def", "--head", "Alpha", "Beta"}, modes: []string{"text", "agent", "json"}},
+		{name: "explain", stdin: buildOutput, args: []string{"explain", "--head", "--no-echo"}, modes: []string{"text", "agent", "json"}},
+		{name: "neighbors", args: []string{"neighbors", "--head", "--symbol", "Alpha", "--direction", "out"}, modes: []string{"text", "agent", "json"}},
+		{name: "impact", args: []string{"impact", "--head", "--symbol", "Beta"}, modes: []string{"text", "json"}},
+	}
+	for _, cmd := range commands {
+		for _, mode := range cmd.modes {
+			t.Run(cmd.name+"/"+mode, func(t *testing.T) {
+				out := runHeadDriftCLI(t, repo, cmd.stdin, append(append([]string{}, cmd.args...), "--format", mode)...)
+				if mode == "json" {
+					// def prints one JSON document per name; every one must carry its own warnings.
+					seen := map[string]bool{}
+					decoder := json.NewDecoder(strings.NewReader(out))
+					for decoder.More() {
+						var payload struct {
+							Warnings []sem.ProviderWarning `json:"warnings"`
+						}
+						if err := decoder.Decode(&payload); err != nil {
+							t.Fatalf("decode: %v\n%s", err, out)
+						}
+						for _, warning := range payload.Warnings {
+							seen[warning.Code+":"+warning.FilePath] = true
+						}
+					}
+					for _, want := range []string{sem.HeadWorktreeDiffersCode + ":a.go", sem.HeadDriftUncheckedCode + ":"} {
+						if !seen[want] {
+							t.Errorf("JSON lacks %s:\n%s", want, out)
+						}
+					}
+					return
+				}
+				for _, want := range []string{headDriftLine("a.go"), "- warning " + sem.HeadDriftUncheckedCode + ": 1 answered file(s) not compared"} {
+					if !strings.Contains(out, want) {
+						t.Errorf("%s output lacks %q:\n%s", mode, want, out)
+					}
+				}
+			})
+		}
 	}
 }

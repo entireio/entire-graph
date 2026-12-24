@@ -231,8 +231,11 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		}
 		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 		for _, warning := range response.Warnings {
-			if warning.Code == sem.HeadWorktreeDiffersCode && !driftSeen[warning.FilePath] {
-				driftSeen[warning.FilePath] = true
+			if warning.Code != sem.HeadWorktreeDiffersCode && warning.Code != sem.HeadDriftUncheckedCode {
+				continue
+			}
+			if key := warning.Code + "\x00" + warning.FilePath + "\x00" + warning.Detail; !driftSeen[key] {
+				driftSeen[key] = true
 				drift = append(drift, warning)
 			}
 		}
