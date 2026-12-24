@@ -1,0 +1,22 @@
+{
+  "tool_use_id": "01a2a56c-0672-7682-8d8d-f3017f27f8b4",
+  "agent_id": "01a2a56c-0672-7682-8d8d-f3017f27f8b4",
+  "files": [
+    "rust/graph-core/src/edges/full_c.rs",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/edges/call_forms.rs",
+    "rust/graph-core/src/syntax/python_scopes.rs",
+    "rust/graph-core/src/edges/full_calls/python_calls.rs",
+    "rust/graph-core/src/edges/fsharp.rs",
+    "rust/graph-core/src/edges/fsharp/application.rs",
+    "rust/graph-core/src/edges/shell.rs"
+  ],
+  "token_usage": {
+    "input_tokens": 295220,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 22452416,
+    "output_tokens": 39879,
+    "api_call_count": 178
+  },
+  "completed_at": "2026-12-23T20:28:43.037847-08:00"
+}

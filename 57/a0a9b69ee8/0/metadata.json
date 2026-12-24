@@ -1,0 +1,102 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "57a0a9b69ee8",
+  "session_id": "01a2a546-4cb1-7a43-a671-98eaffae529a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T04:28:52.018589Z",
+  "branch": "rfd/reference-positions",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/snapshot-format.md",
+    "internal/cli/scip_families_test.go",
+    "internal/cli/scip_sites_test.go",
+    "internal/sem/scip_sites.go",
+    "internal/sem/scip_sites_test.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/fsharp.rs",
+    "rust/graph-core/src/edges/full_c.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/full_calls/python_calls.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/positions.rs",
+    "rust/graph-core/src/edges/full_calls/sites_tests.rs",
+    "rust/graph-core/src/edges/full_go/dispatch.rs",
+    "rust/graph-core/src/edges/full_go/receivers.rs",
+    "rust/graph-core/src/edges/full_go/tests.rs",
+    "rust/graph-core/src/edges/full_go/values.rs",
+    "rust/graph-core/src/edges/jsx.rs",
+    "rust/graph-core/src/edges/julia.rs",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/edges/python.rs",
+    "rust/graph-core/src/edges/scip.rs",
+    "rust/graph-core/src/edges/signature.rs",
+    "rust/graph-core/src/edges/specialists.rs",
+    "rust/graph-core/src/edges/vue/templates.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/shared/relations.rs",
+    "rust/graph-core/src/syntax/call_sites.rs",
+    "rust/graph-core/src/syntax/call_sites/specialists.rs",
+    "rust/graph-core/src/syntax/call_sites/types.rs",
+    "rust/graph-core/src/syntax/go_dispatch.rs",
+    "rust/graph-core/src/syntax/go_dispatch/sites.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/python_scopes.rs",
+    "rust/graph-core/tests/scip_positions.rs",
+    "rust/graph-core/tests/scip_positions/specialists.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "98314f101077",
+  "previous_checkpoint_id": "ca2e337aeb6e",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 63279,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 15011148,
+    "output_tokens": 11660,
+    "api_call_count": 121,
+    "subagent_tokens": {
+      "input_tokens": 1117379,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 79647144,
+      "output_tokens": 153348,
+      "api_call_count": 721
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 576551,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 80005617,
+    "output_tokens": 65307,
+    "api_call_count": 491,
+    "subagent_tokens": {
+      "input_tokens": 2895279,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 202950415,
+      "output_tokens": 348875,
+      "api_call_count": 1701
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 605,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 605,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  }
+}

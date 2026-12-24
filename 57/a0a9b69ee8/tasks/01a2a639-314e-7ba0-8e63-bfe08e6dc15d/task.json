@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "01a2a639-314e-7ba0-8e63-bfe08e6dc15d",
+  "agent_id": "01a2a639-314e-7ba0-8e63-bfe08e6dc15d",
+  "subagent_type": "worker",
+  "files": [
+    "rust/graph-core/src/syntax/call_sites.rs"
+  ],
+  "token_usage": {
+    "input_tokens": 82342,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4562618,
+    "output_tokens": 14550,
+    "api_call_count": 71
+  },
+  "started_at": "2026-12-23T20:04:57.66671-08:00",
+  "completed_at": "2026-12-23T20:28:43.103671-08:00"
+}
