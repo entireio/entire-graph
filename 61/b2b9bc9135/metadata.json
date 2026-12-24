@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "61b2b9bc9135",
+  "strategy": "manual-commit",
+  "branch": "codex/incremental-store-3589",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "docs/store-contract.md",
+    "internal/cli/index.go",
+    "internal/cli/index_run_warning_test.go",
+    "internal/sem/index_extraction_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_store.go",
+    "internal/sem/search_store_delta.go",
+    "internal/sem/search_store_delta_test.go",
+    "internal/sem/search_store_retention.go",
+    "internal/sem/store_clone_darwin.go",
+    "internal/sem/store_clone_linux.go",
+    "internal/sem/store_clone_other.go",
+    "scripts/benchmark-commit-index.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/61/b2b9bc9135/0/metadata.json",
+      "transcript": "/61/b2b9bc9135/0/full.jsonl",
+      "compact_transcript": "/61/b2b9bc9135/0/transcript.jsonl",
+      "content_hash": "/61/b2b9bc9135/0/content_hash.txt",
+      "prompt": "/61/b2b9bc9135/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18856,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3251935,
+    "output_tokens": 3585,
+    "api_call_count": 38,
+    "subagent_tokens": {
+      "input_tokens": 81364,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 12707807,
+      "output_tokens": 21950,
+      "api_call_count": 91
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 433,
+    "layers": {
+      "betterleaks": 102,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 24,
+      "entropy": 401,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
