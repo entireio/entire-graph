@@ -33,6 +33,7 @@ pub(crate) mod rust_tests;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
+mod specialists;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
@@ -225,7 +226,7 @@ pub(crate) fn resolve_masked_with_sites(
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
     let go = inv.full.then(|| {
         let mut go = full_go::Index::new(inv);
-        go.index_dispatch(inv, masks, emit);
+        go.index_dispatch(inv, masks, emit, site_sink);
         go
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
@@ -272,6 +273,12 @@ pub(crate) fn resolve_masked_with_sites(
             && (re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
                 .is_match(source)
                 || source.contains("class") && source.contains("function"));
+        // Components are resolved against byte-preserving script masks,
+        // including separate views for module and instance code in Svelte.
+        let mut validation = (site_sink.is_some()
+            && matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro")
+            && !f.content.trim_ascii().is_empty())
+        .then(Box::<crate::syntax::call_sites::Validation>::default);
         let scan = if !skip_scope
             && (namespace
                 || aliases
@@ -280,7 +287,7 @@ pub(crate) fn resolve_masked_with_sites(
                 || tests.is_some())
         {
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
-            Scan::new(
+            Scan::new_with_validation(
                 f,
                 ScopeRequest {
                     collisions: &collisions,
@@ -298,11 +305,15 @@ pub(crate) fn resolve_masked_with_sites(
                 track,
                 tests.as_mut(),
                 script,
+                validation.as_deref_mut(),
             )
         } else {
+            if let Some(facts) = validation.as_deref_mut() {
+                Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            }
             None
         };
-        (stores, tests, scan)
+        (stores, tests, scan, validation)
     };
     let mut js_scans = js_calls::Scans::new();
     // Reopened namespaces, JSX and Vue need a workspace-wide index.
@@ -343,7 +354,7 @@ pub(crate) fn resolve_masked_with_sites(
         let mut imports = Vec::new();
         let source = edge_source(f);
         let bindings = imports::scan(f, &source, &modules, &mut |r| imports.push(r));
-        let (stores, tests, scan) = prepare(
+        let (stores, tests, scan, validation) = prepare(
             f,
             &source,
             true,
@@ -361,7 +372,10 @@ pub(crate) fn resolve_masked_with_sites(
             }
             js_scans.insert(f.path.as_str(), scan);
         }
-        prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
+        prepared.insert(
+            f.path.as_str(),
+            (bindings, stores, tests, imports, validation),
+        );
     }
 
     let mut extra = inv.full.then(|| {
@@ -426,6 +440,7 @@ pub(crate) fn resolve_masked_with_sites(
             .chain(split.then_some(false))
             .map(move |module| (i, file, module))
     });
+    let mut module_sites = None;
     let mut module_bindings: Option<imports::Bindings<'_>> = None;
     let mut template_imports = Vec::new();
     for (index_file, original, module) in files {
@@ -475,48 +490,50 @@ pub(crate) fn resolve_masked_with_sites(
             templates.resolve(f, &source, inv.full, emit);
             continue;
         }
-        let (bindings, mut stores, tests) = if let Some((bindings, stores, tests, imports)) =
-            prepared.remove(f.path.as_str())
-        {
-            imports.into_iter().for_each(&mut *emit);
-            (bindings, stores, tests)
-        } else {
-            let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str()) {
-                imports::emit_specs(f, &modules, specs, emit);
-                bindings
+        let (bindings, mut stores, tests, validation) =
+            if let Some((bindings, stores, tests, imports, validation)) =
+                prepared.remove(f.path.as_str())
+            {
+                imports.into_iter().for_each(&mut *emit);
+                (bindings, stores, tests, validation)
             } else {
-                imports::scan(f, &source, &modules, emit)
-            };
-            if let Some(outer) = module_bindings.take() {
-                for (local, binding) in outer {
-                    bindings.entry(local).or_insert(binding);
-                }
-            }
-            if scope.is_some() {
-                js_scans.remove(original.path.as_str());
-            }
-            let (stores, tests, scan) = prepare(
-                f,
-                &source,
-                scope.is_some(),
-                false,
-                &mut failures,
-                timed_out.contains(f.path.as_str()),
-                scope.as_ref().map(|_| {
-                    if module {
-                        template_imports.clear();
-                        ComponentScript::SvelteModule(&mut template_imports)
-                    } else {
-                        ComponentScript::SvelteInstance(&template_imports, &inherited)
+                let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str())
+                {
+                    imports::emit_specs(f, &modules, specs, emit);
+                    bindings
+                } else {
+                    imports::scan(f, &source, &modules, emit)
+                };
+                if let Some(outer) = module_bindings.take() {
+                    for (local, binding) in outer {
+                        bindings.entry(local).or_insert(binding);
                     }
-                }),
-                &bindings,
-            );
-            if let Some(scan) = scan {
-                js_scans.insert(original.path.as_str(), scan);
-            }
-            (bindings, stores, tests)
-        };
+                }
+                if scope.is_some() {
+                    js_scans.remove(original.path.as_str());
+                }
+                let (stores, tests, scan, validation) = prepare(
+                    f,
+                    &source,
+                    scope.is_some(),
+                    false,
+                    &mut failures,
+                    timed_out.contains(f.path.as_str()),
+                    scope.as_ref().map(|_| {
+                        if module {
+                            template_imports.clear();
+                            ComponentScript::SvelteModule(&mut template_imports)
+                        } else {
+                            ComponentScript::SvelteInstance(&template_imports, &inherited)
+                        }
+                    }),
+                    &bindings,
+                );
+                if let Some(scan) = scan {
+                    js_scans.insert(original.path.as_str(), scan);
+                }
+                (bindings, stores, tests, validation)
+            };
         let lines = std::cell::OnceCell::new();
         let offsets = || {
             lines.get_or_init(|| {
@@ -529,13 +546,19 @@ pub(crate) fn resolve_masked_with_sites(
         // their normal relations but cannot substantiate byte ranges.
         let sink = site_sink.filter(|_| {
             (scans(&f.language) || matches!(f.language.as_str(), "C" | "C++"))
-                && !matches!(
-                    f.language.as_str(),
-                    "Erlang" | "Haskell" | "Julia" | "OCaml"
-                )
                 && std::str::from_utf8(&f.content).is_ok()
+                && (f.bytes == 0 || f.bytes == source.len())
         });
-        let positions = sink.map(|_| scip::Sites::new(f, &source, offsets()));
+        let positions = sink.map(|_| {
+            let mut sites = scip::Sites::new(f, &source, offsets());
+            if let Some(facts) = validation.as_deref() {
+                sites.component_validation(facts);
+            }
+            if let Some(batch) = module_sites.take() {
+                sites.resume(batch);
+            }
+            sites
+        });
         let sites = positions.as_ref();
         let direct = modules.module_calls(f, &global, &source, emit, sites);
         let store = vue.bindings(f);
@@ -551,7 +574,7 @@ pub(crate) fn resolve_masked_with_sites(
             .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
         let go = go.as_ref().filter(|_| f.language == "Go");
         if let Some(index) = go {
-            index.values(f, &source, emit);
+            index.values(f, &source, emit, sites);
         }
         if !scans(&f.language) && !inv.full {
             continue;
@@ -578,7 +601,16 @@ pub(crate) fn resolve_masked_with_sites(
         }
         let mut vue_renders = vue::templates::Renders::default();
         if f.language == "Vue" {
-            vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
+            vue_renders = vue.templates(
+                inv,
+                &modules,
+                f,
+                &bindings,
+                &stores,
+                &vue_scripts,
+                emit,
+                sites,
+            );
         }
         let offsets = offsets();
         let calls = Calls {
@@ -615,7 +647,7 @@ pub(crate) fn resolve_masked_with_sites(
         };
         let mut renders = js_scans
             .get(f.path.as_str())
-            .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules))
+            .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules, sites))
             .unwrap_or_default();
         // All call producers, including the full-profile receiver pass,
         // must see pending render sites before the stream drops duplicates.
@@ -718,11 +750,17 @@ pub(crate) fn resolve_masked_with_sites(
                 .unwrap_or(block);
             let call_block = owner.as_deref().unwrap_or(executable);
             if f.language == "Erlang" {
-                erlang::scan(from, block, &global, &erlang_modules, emit);
+                specialists::scan(f, range.clone(), sites, emit, |emit| {
+                    erlang::scan(from, block, &global, &erlang_modules, emit)
+                });
             } else if let Some(imports) = &haskell_imports {
-                imports.scan(from, block, &global, emit);
+                specialists::scan(f, range.clone(), sites, emit, |emit| {
+                    imports.scan(from, block, &global, emit)
+                });
             } else if let Some(opens) = &opens {
-                ocaml::scan(from, block, &global, opens, inv.full, emit);
+                specialists::scan(f, range.clone(), sites, emit, |emit| {
+                    ocaml::scan(from, block, &global, opens, inv.full, emit)
+                });
             } else if f.language == "Python" && from.kind == "class" {
                 if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {
                     calls.scan_profile(extra.as_ref(), Some(from), body, range.start, emit);
@@ -828,7 +866,7 @@ pub(crate) fn resolve_masked_with_sites(
                     emit,
                 );
                 if let Some(go) = go {
-                    go.receivers(f, from, block, range.start, &bindings, emit);
+                    go.receivers(f, from, block, range.start, &bindings, emit, sites);
                 } else if f.language == "C++" || c.is_none() && scans(&f.language) {
                     // A scoped Elixir alias can also name an unrelated
                     // module. Do not re-resolve a consumed call by spelling.
@@ -861,6 +899,9 @@ pub(crate) fn resolve_masked_with_sites(
             }
         }
         if matches!(f.language.as_str(), "Erlang" | "Haskell" | "OCaml") {
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
             continue;
         }
         let mut top = String::from_utf8(top).unwrap();
@@ -927,7 +968,13 @@ pub(crate) fn resolve_masked_with_sites(
         }
         renders.flush(downstream);
         if let Some((sites, sink)) = positions.zip(sink) {
-            sites.flush(sink);
+            if module {
+                // Both script masks preserve original byte offsets. The paired
+                // Svelte scopes must share one cap per component edge.
+                module_sites = Some(sites.pause());
+            } else {
+                sites.flush(sink);
+            }
         }
         if module {
             // The paired instance is next in the same file. Its own

@@ -86,7 +86,9 @@ func (p *rustProvider) decodeSCIPRelation(ctx context.Context, row *rustRelation
 		key := scipEdge{rustHostPath(frame.FromID), rustHostPath(frame.ToID), frame.Type}
 		path := rustHostPath(frame.FilePath)
 		file, ok := p.scip.files[path]
-		if !ok || path == "" || key.from == "" || key.to == "" || (key.kind != "CALLS" && key.kind != "ASYNC_CALLS") ||
+		// The projection defines which relation families can carry measured
+		// sites. External targets arrive later in the stream.
+		if !ok || path == "" || key.from == "" || key.to == "" || !scipReferenceRelation(key.kind) ||
 			(len(frame.Sites) == 0 && frame.Dropped == 0 && frame.Omitted == 0) {
 			return errors.New("invalid Rust SCIP site frame")
 		}

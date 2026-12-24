@@ -1,4 +1,4 @@
-//! Opt-in call occurrences on the private provider wire. Positions never
+//! Opt-in reference occurrences on the private provider wire. Positions never
 //! enter public Relation/Evidence, cached declarations or search snapshots.
 use super::*;
 use serde::Serialize;
@@ -11,40 +11,124 @@ pub(crate) type Sink<'a> = dyn Fn(Frame<'_>) + 'a;
 
 #[derive(Serialize)]
 pub(crate) struct Frame<'a> {
-    record_type: &'static str,
-    file_path: &'a str,
-    from_id: &'a str,
-    to_id: &'a str,
+    pub(super) record_type: &'static str,
+    pub(super) file_path: &'a str,
+    pub(super) from_id: &'a str,
+    pub(super) to_id: &'a str,
     #[serde(rename = "type")]
-    kind: &'a str,
-    sites: Vec<[usize; 4]>,
-    sites_dropped: usize,
-    sites_omitted: usize,
+    pub(super) kind: &'a str,
+    pub(super) sites: Vec<[usize; 4]>,
+    pub(super) sites_dropped: usize,
+    pub(super) sites_omitted: usize,
+}
+
+// Signature and hierarchy edges are resolved outside the per-file call
+// pass. Project only written type identifiers from the matching declaration,
+// after checking the actual qualifier against that pass's selected target.
+pub(super) fn declared_type(
+    file: &File,
+    from: &Symbol,
+    to: &Symbol,
+    edge: &Relation,
+    sink: &Sink<'_>,
+    matches: impl Fn(Option<&str>) -> bool,
+) {
+    let Some(tokens) = file.call_exclusions.validation().and_then(|facts| {
+        let owner = from.source_start_byte as u32;
+        match &facts.go {
+            Some(go) => go.types.get(&owner).map(Vec::as_slice),
+            None => facts.types.get(from.source_start_byte),
+        }
+    }) else {
+        return;
+    };
+    let mut sites = Vec::new();
+    let mut dropped = 0;
+    for token in tokens {
+        let role = match edge.kind.as_str() {
+            "EXTENDS" | "INHERITS" => token.kind == "embedded",
+            "USES_TYPE" => matches!(token.kind, "USES_TYPE" | "PARAM_TYPE" | "RETURNS_TYPE"),
+            other => token.kind == other,
+        };
+        if !role
+            || file.content.get(token.start as usize..token.end as usize)
+                != Some(to.name.as_bytes())
+        {
+            continue;
+        }
+        let qualifier = match token.qualifier {
+            Some((start, end)) => {
+                let Some(module) = file
+                    .content
+                    .get(start as usize..end as usize)
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                else {
+                    continue;
+                };
+                Some(module)
+            }
+            None => None,
+        };
+        if !matches(qualifier) {
+            continue;
+        }
+        if sites.len() == LIMIT {
+            dropped += 1;
+            continue;
+        }
+        let line = token.line as usize;
+        let start = token.column as usize;
+        sites.push([line, start, line, start + to.name.len()]);
+    }
+    if !sites.is_empty() {
+        sink(Frame {
+            record_type: "scip_site",
+            file_path: &file.path,
+            from_id: &edge.from_id,
+            to_id: &edge.to_id,
+            kind: &edge.kind,
+            sites,
+            sites_dropped: dropped,
+            sites_omitted: 0,
+        });
+    }
 }
 
 // Scanner scratch lives for one source block only. Store byte offsets into
 // that block, not a copy of its text or a full evidence record per call.
 #[derive(Default)]
-pub(crate) struct Tokens(HashMap<String, Vec<usize>>);
+pub(crate) struct Tokens {
+    offsets: HashMap<String, Vec<usize>>,
+    callbacks: HashSet<usize>,
+}
 
 impl Tokens {
     pub(super) fn push(&mut self, name: &str, pos: usize) {
-        if let Some(offsets) = self.0.get_mut(name) {
+        if let Some(offsets) = self.offsets.get_mut(name) {
             offsets.push(pos);
         } else {
-            self.0.insert(name.to_owned(), vec![pos]);
+            self.offsets.insert(name.to_owned(), vec![pos]);
         }
     }
 
+    pub(super) fn push_callback(&mut self, name: &str, pos: usize) {
+        self.push(name, pos);
+        self.callbacks.insert(pos);
+    }
+
+    pub(super) fn callback(&self, pos: usize) -> bool {
+        self.callbacks.contains(&pos)
+    }
+
     pub(super) fn sort_dedup(&mut self) {
-        for offsets in self.0.values_mut() {
+        for offsets in self.offsets.values_mut() {
             offsets.sort_unstable();
             offsets.dedup();
         }
     }
 
     pub(super) fn offsets(&self, name: &str) -> &[usize] {
-        self.0.get(name).map_or(&[], Vec::as_slice)
+        self.offsets.get(name).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -66,6 +150,8 @@ impl Ranges {
 
 type Edge = (String, String, String);
 
+pub(super) struct Batch(BTreeMap<Edge, Ranges>);
+
 pub(crate) struct Sites<'a> {
     path: &'a str,
     source: &'a str,
@@ -74,6 +160,27 @@ pub(crate) struct Sites<'a> {
     validation: Option<&'a crate::syntax::call_sites::Validation>,
     component: Option<&'a str>,
     edges: RefCell<BTreeMap<Edge, Ranges>>,
+}
+
+fn supported(kind: &str) -> bool {
+    matches!(
+        kind,
+        "CALLS"
+            | "ASYNC_CALLS"
+            | "CONSTRUCTS"
+            | "READS_FIELD"
+            | "WRITES_FIELD"
+            | "ACCESSES"
+            | "USES_TYPE"
+            | "X-ENTIRE:REFERENCES"
+            | "PARAM_TYPE"
+            | "RETURNS_TYPE"
+            | "EXTENDS"
+            | "IMPLEMENTS"
+            | "INHERITS"
+            | "OVERRIDES"
+            | "IMPORTS"
+    )
 }
 
 impl<'a> Sites<'a> {
@@ -105,6 +212,17 @@ impl<'a> Sites<'a> {
         (from.into(), edge.to_id.clone(), edge.kind.clone())
     }
 
+    pub(super) fn component_validation(
+        &mut self,
+        validation: &'a crate::syntax::call_sites::Validation,
+    ) {
+        self.validation = Some(validation);
+    }
+
+    pub(super) fn receiver_scope(&self, pos: usize) -> Option<usize> {
+        self.validation?.receiver_scopes.get(&pos).copied()
+    }
+
     pub(super) fn excluded(&self, start: usize) -> bool {
         self.validation.is_some_and(|check| {
             let i = check.excluded.partition_point(|range| range.end <= start);
@@ -116,7 +234,16 @@ impl<'a> Sites<'a> {
     }
 
     pub(super) fn record(&self, edge: &Relation, name: &str, base: usize, tokens: &Tokens) {
-        self.record_offsets(edge, name, base, tokens.offsets(name).iter().copied());
+        self.record_offsets(
+            edge,
+            name,
+            base,
+            tokens
+                .offsets(name)
+                .iter()
+                .copied()
+                .filter(|&pos| edge.kind != "CONSTRUCTS" || !tokens.callback(pos)),
+        );
     }
 
     // Unscoped JS resolution can select one function for a whole caller.
@@ -134,7 +261,7 @@ impl<'a> Sites<'a> {
         };
         let mut omitted = 0;
         let offsets = tokens.offsets(name).iter().copied().filter(|pos| {
-            if self.excluded(base + pos) {
+            if self.excluded(base + pos) || edge.kind == "CONSTRUCTS" && tokens.callback(*pos) {
                 return false;
             }
             let valid = match check.bindings.get(&(base + pos)) {
@@ -150,7 +277,7 @@ impl<'a> Sites<'a> {
     }
 
     pub(super) fn omit(&self, edge: &Relation, count: usize) {
-        if count != 0 && edge.kind == "CALLS" {
+        if count != 0 && supported(&edge.kind) {
             self.edges
                 .borrow_mut()
                 .entry(self.key(edge))
@@ -159,8 +286,48 @@ impl<'a> Sites<'a> {
         }
     }
 
+    pub(super) fn base(&self, edge: &Relation, from: &Symbol, name: &str) {
+        let Some(tokens) = self
+            .validation
+            .and_then(|v| v.types.get(from.source_start_byte))
+        else {
+            return;
+        };
+        let kind = if edge.kind == "INHERITS" {
+            "EXTENDS"
+        } else {
+            edge.kind.as_str()
+        };
+        self.record_offsets(
+            edge,
+            name,
+            0,
+            tokens.iter().filter_map(|token| {
+                let start = token.start as usize;
+                (token.kind == kind && self.source.get(start..token.end as usize) == Some(name))
+                    .then_some(start)
+            }),
+        );
+    }
+
     pub(super) fn token(&self, edge: &Relation, name: &str, pos: usize) {
         self.record_offsets(edge, name, 0, [pos]);
+    }
+
+    // Svelte and Astro hand us the tag and its original '<' offset
+    // before blanking markup in the script view. Vue supplies a subslice
+    // of its byte-preserving markup view. Both share the script line index.
+    pub(super) fn markup(&self, edge: &Relation, token: &str, start: usize) {
+        let end = start.saturating_add(token.len());
+        if token.is_empty() || token.contains(['\r', '\n']) || end > self.source.len() {
+            self.omit(edge, 1);
+            return;
+        }
+        self.edges
+            .borrow_mut()
+            .entry(self.key(edge))
+            .or_default()
+            .insert((start, end));
     }
 
     pub(super) fn line_start(&self, line: usize) -> Option<usize> {
@@ -174,7 +341,7 @@ impl<'a> Sites<'a> {
         base: usize,
         offsets: impl IntoIterator<Item = usize>,
     ) {
-        if !matches!(edge.kind.as_str(), "CALLS" | "ASYNC_CALLS") || name.is_empty() {
+        if !supported(&edge.kind) || name.is_empty() {
             return;
         }
         let mut offsets = offsets.into_iter().peekable();
@@ -230,6 +397,14 @@ impl<'a> Sites<'a> {
                 found.insert(span);
             }
         }
+    }
+
+    pub(super) fn pause(self) -> Batch {
+        Batch(self.edges.into_inner())
+    }
+
+    pub(super) fn resume(&mut self, batch: Batch) {
+        *self.edges.get_mut() = batch.0;
     }
 
     pub(super) fn flush(self, sink: &Sink<'_>) {

@@ -429,7 +429,16 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
     )
 }
 
+#[cfg(test)]
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    resolve_with_sites(inv, emit, None)
+}
+
+pub(crate) fn resolve_with_sites(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+    site_sink: Option<&scip::Sink<'_>>,
+) {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -609,6 +618,15 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     };
                     let mut r = resolved_call(s, to, confidence, reason, scope, res);
                     r.kind = kind.into();
+                    if let Some(sink) = site_sink.filter(|_| !test) {
+                        scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                            _ if f.language != "Go" => spelling == to.name && qualified.is_none(),
+                            Some(module) => bindings
+                                .get(module)
+                                .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                            None => directory(&f.path) == directory(&to.file_path),
+                        });
+                    }
                     r.evidence.push(Evidence::symbol(
                         if test { "test_name" } else { "signature" },
                         s,

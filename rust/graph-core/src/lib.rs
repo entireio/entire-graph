@@ -430,7 +430,7 @@ fn resolve_with_sites(
         tests.finish(&mut emit);
     }
     if full {
-        edges::signature::resolve(inv, &mut emit);
+        edges::signature::resolve_with_sites(inv, &mut emit, sites);
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

@@ -284,16 +284,32 @@ impl Modules<'_> {
                     edge.resolution = "exact".into();
                 }
                 edge.to_id = to.id.clone();
-                // These tokens were just masked out of the generic scan. A Dart
-                // span can include whitespace or comments before the arguments.
-                // Only the leading, unqualified identifier is a direct call.
-                if let Some(output) = positions.filter(|_| rest.is_empty() || lang == "Bash") {
-                    let quoted =
-                        lang == "Bash" && matches!(source.as_bytes().get(at), Some(b'\'' | b'"'));
-                    let start = at + usize::from(quoted);
-                    output.token(&edge, member, start);
-                    if self.full() && call.awaited {
-                        output.asynchronous(&edge, member, 0, &[start]);
+                // These spans were consumed before the generic pass. Dart
+                // keeps comments between the selector and its arguments.
+                if let Some(output) = positions {
+                    let start = if lang == "Bash" {
+                        let quoted = matches!(source.as_bytes().get(at), Some(b'\'' | b'"'));
+                        Some(at + usize::from(quoted))
+                    } else if rest.is_empty() {
+                        Some(at)
+                    } else {
+                        let span = &source[call.span.clone()];
+                        let masked;
+                        let code = if lang == "Dart" {
+                            masked = resolver::masked(span);
+                            &masked
+                        } else {
+                            span
+                        };
+                        code.trim_end()
+                            .strip_suffix(member)
+                            .map(|prefix| at + prefix.len())
+                    };
+                    if let Some(start) = start {
+                        output.token(&edge, member, start);
+                        if self.full() && call.awaited {
+                            output.asynchronous(&edge, member, 0, &[start]);
+                        }
                     }
                 }
                 if self.full() && call.awaited && edge.kind == "CALLS" {

@@ -9,6 +9,8 @@ pub(super) use hierarchy::has_bases;
 mod nominal;
 mod python_calls;
 mod receivers;
+#[cfg(test)]
+mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use receivers::{php_mask, rank};
 pub(super) mod variables;
@@ -260,15 +262,16 @@ impl Calls<'_> {
                 continue;
             }
             let first = seen.insert((name, &to.id));
-            if !first && (self.sites.is_none() || kind != "CALLS") {
+            if !first && self.sites.is_none() {
                 continue;
             }
             let mut relation = self.php_target(from, name, to, kind);
             if let Some(sites) = self.sites {
+                let terminal = name.rsplit('\\').next().unwrap();
                 sites.token(
                     &relation,
-                    name,
-                    from.map_or(0, |s| s.source_start_byte) + site,
+                    terminal,
+                    from.map_or(0, |s| s.source_start_byte) + site + name.len() - terminal.len(),
                 );
             }
             if !first {
@@ -452,6 +455,22 @@ impl Calls<'_> {
         for (name, callback_only) in names {
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
+                    if let Some(output) = self.sites {
+                        if let Some(offsets) = self
+                            .js
+                            .get(self.source.path.as_str())
+                            .and_then(|scan| scan.call_sites.as_ref())
+                            .and_then(|owners| owners.get(id))
+                            .and_then(|names| names.get(name))
+                        {
+                            output.record_offsets(
+                                &r,
+                                name.rsplit('.').next().unwrap(),
+                                0,
+                                offsets.iter().copied(),
+                            );
+                        }
+                    }
                     self.call_site(&mut r, from, name);
                     emit(r)
                 });
@@ -477,6 +496,9 @@ impl Calls<'_> {
                             "exact",
                         );
                         evidence(&mut r, from, "call_site", name);
+                        if let Some(output) = self.sites {
+                            julia::record(self.source, output, &r, name, offset, block);
+                        }
                         emit(r);
                         continue;
                     }
@@ -492,7 +514,20 @@ impl Calls<'_> {
             if targets.is_empty() && !shadowed {
                 if let (Some(from), Some(binding)) = (from, self.bindings.get(name)) {
                     for module in &binding.raw {
-                        external(from, module, name, name, emit)
+                        external(from, module, name, name, &mut |edge| {
+                            if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
+                                // A merged import cannot identify which module a
+                                // particular argument or call belongs to.
+                                if binding.raw.len() == 1 {
+                                    if js(lang) {
+                                        output.javascript(&edge, name, offset, tokens, None);
+                                    } else {
+                                        output.record(&edge, name, offset, tokens);
+                                    }
+                                }
+                            }
+                            emit(edge)
+                        })
                     }
                 }
             }
@@ -515,11 +550,16 @@ impl Calls<'_> {
                         let mut found = false;
                         for candidate in self.targets_at(from, name, false, Some(&selected)) {
                             if let Some(target) = known.get(&candidate.to_id) {
+                                if callback_only && target.kind == "CONSTRUCTS" {
+                                    continue;
+                                }
                                 output.record_offsets(
                                     target,
                                     name,
                                     offset,
-                                    offsets.iter().copied(),
+                                    offsets.iter().copied().filter(|&pos| {
+                                        target.kind != "CONSTRUCTS" || !tokens.callback(pos)
+                                    }),
                                 );
                                 found = true;
                             }
@@ -528,12 +568,22 @@ impl Calls<'_> {
                             omitted += offsets.len();
                         }
                     }
-                    if let Some(first) = targets.first() {
+                    if let Some(first) = targets
+                        .iter()
+                        .find(|target| !callback_only || target.kind != "CONSTRUCTS")
+                    {
                         output.omit(first, omitted);
                     }
                 } else {
                     for r in &targets {
-                        if matches!(lang, "JavaScript" | "TypeScript") {
+                        if callback_only && r.kind == "CONSTRUCTS" {
+                            continue;
+                        }
+                        if lang == "Julia" {
+                            if targets.len() == 1 && r.kind == "CALLS" {
+                                julia::record(self.source, output, r, name, offset, block);
+                            }
+                        } else if matches!(lang, "JavaScript" | "TypeScript") {
                             let target = self.file.get(name).and_then(|items| {
                                 items.iter().copied().find(|sym| sym.id == r.to_id)
                             });

@@ -668,6 +668,9 @@ impl<'a> Index<'a> {
                     target_kind: kind.into(),
                     ..Default::default()
                 };
+                if let Some(sites) = calls.sites {
+                    sites.base(&r, from, &base.name);
+                }
                 evidence(&mut r, from, "type_declaration", &base.name);
                 emit(r)
             }

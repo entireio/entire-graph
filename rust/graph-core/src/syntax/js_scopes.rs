@@ -408,6 +408,9 @@ pub(crate) struct Scan {
     pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
     pub(crate) calls: HashMap<String, BTreeSet<String>>,
+    // Retained only for measured exports. Keep the original property token
+    // even when a namespace import expands into a longer qualified name.
+    pub(crate) call_sites: Option<Box<HashMap<String, HashMap<String, Vec<usize>>>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -930,7 +933,7 @@ pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sit
         },
     )];
     let mut hidden = vec![];
-    let mut calls = HashMap::<&str, Vec<usize>>::new();
+    let mut calls = HashMap::<&str, Vec<(usize, bool)>>::new();
     while let Some((node, mut ctx)) = stack.pop() {
         if matches!(
             node.ty(),
@@ -956,12 +959,28 @@ pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sit
             }
             _ => {}
         }
-        if node.ty() == b"call_expression" {
-            if let Some(id) = node
+        if matches!(node.ty(), b"call_expression" | b"new_expression") {
+            if let Some(mut id) = node
                 .field(b"function")
-                .filter(|id| id.ty() == b"identifier")
+                .or_else(|| node.field(b"constructor"))
             {
-                calls.entry(text(src, id)).or_default().push(id.start());
+                let receiver = id.ty() == b"member_expression";
+                if receiver {
+                    id = id.field(b"object").unwrap_or(id);
+                }
+                if id.ty() == b"identifier" {
+                    calls
+                        .entry(text(src, id))
+                        .or_default()
+                        .push((id.start(), receiver));
+                }
+            }
+        } else if node.ty() == b"arguments" {
+            for &id in children.iter().filter(|n| n.ty() == b"identifier") {
+                calls
+                    .entry(text(src, id))
+                    .or_default()
+                    .push((id.start(), false));
             }
         } else if matches!(
             node.ty(),
@@ -990,14 +1009,21 @@ pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sit
         scopes.sort_by_key(|(s, _)| (s.0, std::cmp::Reverse(s.1)));
         let mut scopes = scopes.into_iter().peekable();
         let mut active = vec![];
-        for &pos in &calls[name] {
+        // Bare arguments of an outer call can be visited before a
+        // nested call occurring earlier in its argument list.
+        let positions = calls.get_mut(name).unwrap();
+        positions.sort_unstable();
+        for &(pos, receiver) in positions.iter() {
             while let Some(item) = scopes.next_if(|(s, _)| s.0 < pos as isize) {
                 active.push(item);
             }
             while active.last().is_some_and(|(s, _)| !s.contains(pos)) {
                 active.pop();
             }
-            if let Some((_, target)) = active.last() {
+            if let Some((scope, target)) = active.last() {
+                if receiver {
+                    facts.receiver_scopes.insert(pos, scope.0 as usize);
+                }
                 facts.bindings.insert(pos, *target);
             }
         }
@@ -1650,7 +1676,33 @@ impl Scan {
         Some(tree)
     }
 
+    #[cfg(test)]
     pub(crate) fn new(
+        file: &File,
+        request: ScopeRequest<'_>,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+        stores: Option<&mut stores::Stores>,
+        specs: Option<&mut specs::Specs>,
+        script: Option<ComponentScript<'_>>,
+    ) -> Option<Self> {
+        Self::new_with_validation(file, request, budget, failures, stores, specs, script, None)
+    }
+
+    pub(crate) fn validate_component(
+        file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+        facts: &mut super::call_sites::Validation,
+    ) {
+        if let Some(tree) = Self::scope_tree(file, budget, failures) {
+            validate_calls(unsafe { ts_tree_root_node(tree.0) }, &file.content, facts);
+        } else {
+            facts.excluded.push(0..file.content.len());
+        }
+    }
+
+    pub(crate) fn new_with_validation(
         file: &File,
         request: ScopeRequest<'_>,
         budget: Option<&(u64, String)>,
@@ -1658,6 +1710,7 @@ impl Scan {
         mut stores: Option<&mut stores::Stores>,
         mut specs: Option<&mut specs::Specs>,
         script: Option<ComponentScript<'_>>,
+        validation: Option<&mut super::call_sites::Validation>,
     ) -> Option<Self> {
         let src = &file.content;
         let (mut vue, svelte) = match script {
@@ -1665,8 +1718,16 @@ impl Scan {
             other => (None, other),
         };
         let jsx = Self::is_jsx(file) || !file.template_tags.is_empty() || svelte.is_some();
-        let tree = Self::scope_tree(file, budget, failures)?;
+        let Some(tree) = Self::scope_tree(file, budget, failures) else {
+            if let Some(facts) = validation {
+                facts.excluded.push(0..src.len());
+            }
+            return None;
+        };
         let root = unsafe { ts_tree_root_node(tree.0) };
+        if let Some(facts) = validation {
+            validate_calls(root, src, facts);
+        }
         let mut setup = None;
         if let Some(script) = vue.as_deref_mut() {
             (script.components, setup) = script_options(root, src, file.vue_setup.as_ref());
@@ -2136,15 +2197,31 @@ impl Scan {
                 result.namespace.insert(symbol.id.clone(), scope.to_owned());
             }
         }
+        let measured = file.call_exclusions.validation().is_some();
         for (pos, parts, _) in calls {
             let (terminal, receiver) = parts.split_last().unwrap();
             let Some(path) = namespace_path(pos, receiver) else {
                 continue;
             };
             let full = qualify(&path, terminal);
+            let mut record = |id: &str| {
+                if measured {
+                    // member() returns source slices of the property identifiers.
+                    let start = terminal.as_ptr() as usize - src.as_ptr() as usize;
+                    result
+                        .call_sites
+                        .get_or_insert_with(Default::default)
+                        .entry(id.to_owned())
+                        .or_default()
+                        .entry(full.clone())
+                        .or_default()
+                        .push(start);
+                }
+            };
             let mut top = true;
             for symbol in &file.symbols {
                 if (symbol.source_start_byte..symbol.source_end_byte).contains(&pos) {
+                    record(&symbol.id);
                     result
                         .calls
                         .entry(symbol.id.clone())
@@ -2154,6 +2231,7 @@ impl Scan {
                 }
             }
             if top {
+                record(&file.id);
                 result
                     .calls
                     .entry(file.id.clone())

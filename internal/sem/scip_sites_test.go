@@ -62,7 +62,7 @@ func TestSCIPSiteProtocolRejectsMalformedFrames(t *testing.T) {
 	for name, bad := range map[string]string{
 		"wrong owner":        strings.Replace(siteFrame, `"a"`, `"other"`, 1),
 		"wrong document":     strings.Replace(siteFrame, "a.go", "b.go", 1),
-		"unsupported family": strings.Replace(siteFrame, "CALLS", "IMPORTS", 1),
+		"unsupported family": strings.Replace(siteFrame, "CALLS", "DATA_FLOWS", 1),
 		"missing range":      strings.Replace(siteFrame, "[0,0,0,1]", "", 1),
 		"short":              strings.Replace(siteFrame, "[0,0,0,1]", "[0,0,1]", 1),
 		"long":               strings.Replace(siteFrame, "[0,0,0,1]", "[0,0,0,1,0]", 1),
@@ -199,5 +199,47 @@ func TestSCIPSitesPreserveNativeRecords(t *testing.T) {
 		} else if !bytes.Equal(index.Bytes(), wantIndex) || !reflect.DeepEqual(note, wantNote) {
 			t.Error("parallel SCIP export changed")
 		}
+	}
+}
+
+// Test every family independently: at one position imports and field uses
+// carry roles, while construction and invocation use the plain reference role.
+func TestSCIPSiteReferenceFamilies(t *testing.T) {
+	for _, family := range []string{
+		"IMPORTS", "CALLS", "CONSTRUCTS", "ASYNC_CALLS", "EXTENDS", "INHERITS",
+		"IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE",
+		"READS_FIELD", "WRITES_FIELD", "ACCESSES", "X-ENTIRE:REFERENCES",
+	} {
+		t.Run(family, func(t *testing.T) {
+			wire := strings.Replace(siteFrame, "CALLS", family, 1)
+			p := siteProvider(t, wire)
+			if err := p.decodeSCIPRelation(t.Context(), new(rustRelationRow)); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.scip.Encode(RelationRecord{FromID: "a", ToID: "b", Type: family}); err != nil {
+				t.Fatal(err)
+			}
+			data, err := p.scip.marshalIndex()
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := decodeSCIPIndex(t, data).Documents[0]
+			note := p.scip.OmissionNote()
+			role := map[string]scippb.SymbolRole{
+				"IMPORTS":      scippb.SymbolRole_Import,
+				"READS_FIELD":  scippb.SymbolRole_ReadAccess,
+				"WRITES_FIELD": scippb.SymbolRole_WriteAccess,
+			}[family]
+			c := note.ReferenceSites.ByLanguage["Go"][family]
+			if c == nil || *c != (SCIPReferenceCoverage{Relations: 1, Emitted: 1}) || note.EmittedReferences != 1 {
+				t.Fatalf("unexpected %s coverage %+v", family, c)
+			}
+			for _, occ := range doc.Occurrences {
+				if occ.SymbolRoles&int32(scippb.SymbolRole_Definition) == 0 && occ.Symbol == doc.Symbols[1].Symbol && occ.SymbolRoles == int32(role) {
+					return
+				}
+			}
+			t.Errorf("missing %s occurrence with role %v", family, role)
+		})
 	}
 }

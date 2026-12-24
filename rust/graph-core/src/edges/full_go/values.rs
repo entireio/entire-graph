@@ -24,7 +24,13 @@ impl<'a> Index<'a> {
             }
         }))
     }
-    pub(in crate::edges) fn values(&self, f: &File, src: &str, emit: &mut dyn FnMut(Relation)) {
+    pub(in crate::edges) fn values(
+        &self,
+        f: &File,
+        src: &str,
+        emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
+    ) {
         let owners: HashMap<_, _> = f
             .symbols
             .iter()
@@ -94,7 +100,7 @@ impl<'a> Index<'a> {
                 ),
             };
             let same = f.path == to.file_path;
-            emit(Relation {
+            let edge = Relation {
                 record_type: "relation",
                 from_id: from.clone(),
                 to_id: to.id.clone(),
@@ -116,7 +122,19 @@ impl<'a> Index<'a> {
                 )],
                 provenance: "EXTRACTED".into(),
                 ..Default::default()
-            })
+            };
+            if let Some(sites) = sites {
+                // Both method values and initializer names borrow the
+                // parser's original source slice. Only the member is a use.
+                let token = site.text.rsplit('.').next().unwrap_or("").trim();
+                let pos = token.as_ptr() as usize - src.as_ptr() as usize;
+                if token == to.name {
+                    sites.token(&edge, token, pos);
+                } else {
+                    sites.omit(&edge, 1);
+                }
+            }
+            emit(edge);
         });
     }
 }

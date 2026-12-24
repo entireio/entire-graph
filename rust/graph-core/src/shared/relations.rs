@@ -728,9 +728,11 @@ pub(crate) fn scan_names_with_sites<'a>(
     if javascript {
         js_args(bytes, &mut spans);
         for token in spans {
-            names
-                .entry(&content[token.start..token.start + token.size])
-                .or_insert(true);
+            let name = &content[token.start..token.start + token.size];
+            if let Some(found) = tokens.as_deref_mut() {
+                found.push_callback(name, token.start);
+            }
+            names.entry(name).or_insert(true);
         }
     }
     names

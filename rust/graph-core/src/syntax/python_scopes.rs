@@ -30,6 +30,13 @@ pub(crate) struct NestedDefinition {
 type DirectSites = HashMap<String, HashMap<String, Vec<(Option<usize>, usize)>>>;
 
 #[derive(Default)]
+struct CallSites {
+    direct: DirectSites,
+    // Aligned with the resolved AttributeCall entries for each owner.
+    attributes: HashMap<String, Vec<usize>>,
+}
+
+#[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
     // Owner and absolute opening parenthesis identify a selector even
@@ -47,7 +54,7 @@ pub(crate) struct Scopes {
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
-    direct_sites: Option<Box<DirectSites>>,
+    sites: Option<Box<CallSites>>,
 }
 
 // Do not let tree-sitter nodes escape the lifetime of the parsed tree.
@@ -283,8 +290,8 @@ impl Scopes {
                 return state;
             }
             state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
-            state.direct_sites = sites.then(Box::default);
-            state.attribute_calls = walker.attribute_calls();
+            state.sites = sites.then(Box::default);
+            state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
             state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
             // Package attribute lookup uses the final binding in the module
             // frame. A later assignment or declaration replaces an import.
@@ -430,9 +437,10 @@ impl Scopes {
                 } else {
                     None
                 };
-                if let Some(output) = &mut state.direct_sites {
+                if let Some(output) = &mut state.sites {
                     if index.is_some() || generic {
                         output
+                            .direct
                             .entry(owner.to_owned())
                             .or_default()
                             .entry((*name).to_owned())
@@ -489,15 +497,24 @@ impl Scopes {
             .map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn attribute_site(&self, owner: &str, index: usize) -> Option<usize> {
+        self.sites
+            .as_ref()?
+            .attributes
+            .get(owner)?
+            .get(index)
+            .copied()
+    }
+
     pub(crate) fn direct_sites(
         &self,
         from: Option<&Symbol>,
         local: &str,
         binding: Option<usize>,
     ) -> impl Iterator<Item = usize> + '_ {
-        self.direct_sites
+        self.sites
             .as_ref()
-            .and_then(|m| m.get(from.map_or("", |s| s.id.as_str())))
+            .and_then(|m| m.direct.get(from.map_or("", |s| s.id.as_str())))
             .and_then(|names| names.get(local))
             .into_iter()
             .flatten()
@@ -842,7 +859,10 @@ impl<'a> Walker<'a> {
 
     // Only one write per class and field can infer a type. Outside __init__
     // a constructor only types later calls in its own method.
-    fn attribute_calls(&self) -> HashMap<String, Vec<AttributeCall>> {
+    fn attribute_calls(
+        &self,
+        mut sites: Option<&mut CallSites>,
+    ) -> HashMap<String, Vec<AttributeCall>> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
         for (frame_id, frame) in self.frames.iter().enumerate() {
@@ -903,7 +923,7 @@ impl<'a> Walker<'a> {
                             f.field(b"object").and_then(|o| self.self_field(o)),
                             f.field(b"attribute"),
                         ) {
-                            calls.push((from, field, self.text(method), n.start()));
+                            calls.push((from, field, method, n.start()));
                         }
                     }
                     continue;
@@ -995,11 +1015,18 @@ impl<'a> Walker<'a> {
                 if local.is_some_and(|(id, assigned_at)| id != &from.id || at < assigned_at) {
                     continue;
                 }
+                if let Some(sites) = sites.as_deref_mut() {
+                    sites
+                        .attributes
+                        .entry(from.id.clone())
+                        .or_default()
+                        .push(method.start());
+                }
                 out.entry(from.id.clone()).or_default().push(AttributeCall {
                     typ: (*typ).to_owned(),
                     module: (*module).to_owned(),
                     field: field.to_owned(),
-                    method: method.to_owned(),
+                    method: self.text(method).to_owned(),
                     same_method: local.is_some(),
                 });
             }
@@ -1381,7 +1408,7 @@ mod tests {
         }
         assert_eq!(sites.targets(None, "call").len(), 2);
         assert!(sites.direct_sites(None, "call", None).next().is_none());
-        assert!(Scopes::new(source, &[]).direct_sites.is_none());
+        assert!(Scopes::new(source, &[]).sites.is_none());
     }
 
     #[test]

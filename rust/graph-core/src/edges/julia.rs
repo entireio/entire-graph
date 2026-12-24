@@ -79,6 +79,31 @@ pub(super) enum Resolution<'a> {
     Method(&'a Symbol),
 }
 
+// The file-level pass blanks declarations. Intersect the original syntax
+// positions with the same masked block the resolver actually scanned.
+pub(super) fn record(
+    file: &File,
+    output: &scip::Sites,
+    edge: &Relation,
+    name: &str,
+    base: usize,
+    block: &str,
+) {
+    let Some(facts) = file.call_exclusions.validation() else {
+        return;
+    };
+    let offsets = facts.specialists.offsets(name, base..base + block.len());
+    output.record_offsets(
+        edge,
+        name,
+        0,
+        offsets.iter().copied().filter(|&i| {
+            let start = i - base;
+            block.get(start..start + name.len()) == Some(name)
+        }),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

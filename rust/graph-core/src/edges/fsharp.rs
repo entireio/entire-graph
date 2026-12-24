@@ -16,7 +16,7 @@ pub(super) struct Project<'a> {
     module_members: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
 }
 
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 enum Scope {
     Exact(String),
     Suffix(String),
@@ -346,6 +346,8 @@ impl<'a> Project<'a> {
                 application::scan(direct_code, &callable_names, &mut names, tokens.as_mut())
             };
             let mut sites = BTreeSet::new();
+            let mut qualified =
+                positions.map(|_| std::collections::BTreeMap::<_, Vec<usize>>::new());
             for name in names.keys() {
                 if !file.symbols.iter().any(|s| {
                     s.local
@@ -369,7 +371,17 @@ impl<'a> Project<'a> {
                 let current = before.rsplit('\n').next().unwrap();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
-                sites.insert((name, path.and_then(|q| self.scope(caller, &q))));
+                let scope = path.and_then(|q| self.scope(caller, &q));
+                if let (Some(measured), Some(scope)) = (&mut qualified, &scope) {
+                    let token = cap.get(2).unwrap();
+                    if code[token.end()..].trim_start().starts_with('(') {
+                        measured
+                            .entry((name, scope.clone()))
+                            .or_default()
+                            .push(token.start());
+                    }
+                }
+                sites.insert((name, scope));
             }
             for c in re!(r"(?:^|[^!%&*+./<=>?@^|~:$-])\|{1,3}>\s*([\w']+\b|``[^`\r\n]+``)")
                 .captures_iter(&code)
@@ -403,12 +415,18 @@ impl<'a> Project<'a> {
                 } else {
                     Evidence::symbol("call_site", from, name)
                 });
-                let direct = positions.filter(|_| {
-                    scope.is_none() && !bound.as_ref().is_some_and(|names| names.contains(name))
-                });
-                if let (Some(output), Some(starts), Some(tokens)) = (direct, &block_lines, &tokens)
+                if let (Some(output), Some(starts), Some(tokens)) =
+                    (positions, &block_lines, &tokens)
                 {
-                    let offsets = tokens.offsets(name).iter().filter_map(|&pos| {
+                    let positions = match scope {
+                        Some(scope) => qualified
+                            .as_ref()
+                            .and_then(|m| m.get(&(name, scope)))
+                            .map_or(&[][..], Vec::as_slice),
+                        None if bound.as_ref().is_some_and(|names| names.contains(name)) => &[],
+                        None => tokens.offsets(name),
+                    };
+                    let offsets = positions.iter().filter_map(|&pos| {
                         let row = starts.partition_point(|&start| start <= pos) - 1;
                         let base = output.line_start(from.start_line - 1 + row)?;
                         Some(base + (pos - starts[row]))

@@ -340,6 +340,7 @@ impl<'a> Index<'a> {
                             .find(|f| f.kind == "field" && f.container_id == id && f.name == name)
                     },
                     emit,
+                    sites.map(|output| (output, offset)),
                 );
             }
         }

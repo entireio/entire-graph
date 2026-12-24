@@ -336,8 +336,8 @@ are unchanged. The `fast` and `syntax-only` profiles do not request positions.
 Explicit rollback with `ENTIRE_GRAPH_ENGINE=go` retains the previous SCIP
 projection of native evidence as whole lines.
 
-Full Rust exports emit a reference for each measured direct callee token
-the graph resolves. Lines and UTF-8 byte columns are zero-based and the end
+Full Rust exports emit a reference for each measured identifier the graph
+resolves. Lines and UTF-8 byte columns are zero-based and the end
 is exclusive. Two calls to the same target can share one native relation and
 still produce two occurrences on the same line. Coincident occurrences with
 the same document, range, target and roles collapse into one, including a Go
@@ -348,11 +348,31 @@ does not increase confidence in the chosen target.
 Direct calls are covered in Go, Rust, Java, C#, Kotlin, Scala, Groovy, Swift,
 Zig, Lua, R, Perl, Ruby, Elixir, Objective-C, JavaScript, TypeScript, Vue,
 Svelte, Astro, C, C++, Python, F#, Dart, SQL, Bash, Zsh, Clojure,
-ClojureScript and PHP. Coverage varies by syntax and resolver. A relation
-without a measured token yields no reference occurrence, even if the
-evidence occupies just one line. This excludes unmeasured receiver,
-indirect, template and render calls and currently omits reference
-occurrences for imports, constructors, inheritance, field and type uses.
+ClojureScript and PHP. Coverage varies by syntax and resolver. Additional
+measured forms include the following.
+
+- Go receiver and interface calls, including qualified calls to local and
+  external packages. An interface call can refer to more than one target at
+  the same location. In `log.Print()` with `log` bound to `fmt`, the range
+  covers `Print` and the external symbol is `fmt.Print`. Go function and
+  method values can also carry positions outside a call.
+- JavaScript and TypeScript callbacks, namespace calls and awaited calls,
+  Python attributes, and constructor calls in Python and TypeScript.
+  Imported aliases use the spelling at the call site.
+- Julia and Erlang calls and Haskell and OCaml function applications.
+  Passing a function to `map` does not by itself count as an application.
+- JSX opening tags, Vue listeners and Vue, Svelte and Astro template
+  identifiers. A script call and two tags on the same relation produce
+  three distinct occurrences.
+- Go and C field accesses, including separate read and write roles.
+- Explicit hierarchy references and simple parameter and return types in
+  Go, TypeScript, Java, C#, Python, PHP and Rust, plus JavaScript base
+  classes. A single embedded type in Go can contribute to both `EXTENDS`
+  and `INHERITS` and still produce only one occurrence.
+
+A relation without a measured token yields no reference occurrence, even
+if the evidence occupies just one line. Measuring a call through an import
+does not imply that the import declaration has a measured position.
 Definitions and implementation relationships remain available.
 
 The single stderr note counts `missing_evidence_relations` once per

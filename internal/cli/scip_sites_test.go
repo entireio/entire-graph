@@ -58,7 +58,7 @@ func checkSCIPSites(t *testing.T, index *scippb.Index, path, target string, want
 	var symbol string
 	for _, doc := range index.Documents {
 		for _, info := range doc.Symbols {
-			if info.DisplayName == target {
+			if info.DisplayName == target || slices.Contains(info.Documentation, target) {
 				if symbol != "" {
 					t.Fatalf("ambiguous fixture target %s", target)
 				}
@@ -92,18 +92,24 @@ func checkSCIPSymbolSites(t *testing.T, index *scippb.Index, path, symbol string
 			}
 			got = append(got, span)
 		}
+		pending := make(map[scippb.Range]bool, len(want))
+		for _, r := range want {
+			pending[r] = true
+		}
+		var missing, misplaced []scippb.Range
+		for _, r := range got {
+			if !pending[r] {
+				misplaced = append(misplaced, r)
+			}
+			delete(pending, r)
+		}
+		for _, r := range want {
+			if pending[r] {
+				missing = append(missing, r)
+			}
+		}
+		t.Logf("%s %s: %d correct, %d missing, %d misplaced", path, symbol, len(got)-len(misplaced), len(missing), len(misplaced))
 		if !slices.Equal(got, want) {
-			var missing, misplaced []scippb.Range
-			for _, r := range want {
-				if !slices.Contains(got, r) {
-					missing = append(missing, r)
-				}
-			}
-			for _, r := range got {
-				if !slices.Contains(want, r) {
-					misplaced = append(misplaced, r)
-				}
-			}
 			t.Errorf("%s: %s references = %d, want %d in source order. Missing %d %v, misplaced %d %v",
 				path, symbol, len(got), len(want), len(missing), missing[:min(5, len(missing))], len(misplaced), misplaced[:min(5, len(misplaced))])
 		}
@@ -230,11 +236,10 @@ func TestSCIPCallSiteRepetitionLimit(t *testing.T) {
 func TestSCIPScriptCallAndRender(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
-	src, want := scipMarkedSource("function TARGET() { return null; }\nfunction View() {\n @TARGET();\n return <TARGET/>;\n}\n", "Icon")
+	src, want := scipMarkedSource("function TARGET() { return null; }\nfunction View() {\n @TARGET();\n return <div><@TARGET/><@TARGET/></div>;\n}\n", "Icon")
 	write(t, repo, "View.jsx", src)
 	index, _ := exportSCIPSites(t, repo, "--worktree")
-	// A render line on the same relation cannot stand in for a measured
-	// identifier. Preserve the explicit script call.
+	// Script calls and repeated opening tags share a single graph edge.
 	checkSCIPSites(t, index, "View.jsx", "Icon", want)
 }
 
@@ -247,12 +252,15 @@ func TestSCIPImportedAliasAndReceiver(t *testing.T) {
 	write(t, repo, "main.go", "package p\ntype S struct{}\nfunc (s S) Method() {}\nfunc call(s S) { s.Method() }\n")
 	index, note := exportSCIPSites(t, repo, "--worktree")
 	checkSCIPSites(t, index, "main.ts", "compute", want)
-	checkSCIPSites(t, index, "main.go", "Method", nil)
+	checkSCIPSites(t, index, "main.go", "Method", []scippb.Range{{
+		Start: scippb.Position{Line: 3, Character: 19},
+		End:   scippb.Position{Line: 3, Character: 25},
+	}})
 	if note.ReferenceSites == nil || !note.WorktreeSnapshot {
 		t.Fatal("expected measured worktree export")
 	}
-	if calls := note.ReferenceSites.ByLanguage["Go"]["CALLS"]; calls == nil || calls.MissingEvidence != 1 || calls.Emitted != 0 {
-		t.Errorf("unmeasured receiver call: %+v", calls)
+	if calls := note.ReferenceSites.ByLanguage["Go"]["CALLS"]; calls == nil || calls.MissingEvidence != 0 || calls.Emitted != 1 {
+		t.Errorf("receiver call: %+v", calls)
 	}
 }
 

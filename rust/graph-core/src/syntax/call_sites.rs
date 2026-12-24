@@ -2,6 +2,9 @@
 //! parser still owns the syntax tree. Never change declaration text or IDs.
 use super::*;
 use std::ops::Range;
+mod specialists;
+mod types;
+pub(crate) use types::TypeToken;
 
 // Private validation facts are allocated only on measured exports. Keep
 // the native case the size of its existing Vec and its masks unchanged.
@@ -40,12 +43,33 @@ pub(crate) struct Validation {
     // Only shadowed calls need an override. None means the binding is
     // a parameter, local value, or other unsupported target.
     pub bindings: std::collections::HashMap<usize, Option<usize>>,
+    // Parameters have no symbol ID. The lexical scope still distinguishes
+    // two same-spelling receivers in a group of calls.
+    pub receiver_scopes: std::collections::HashMap<usize, usize>,
+    pub go: Option<Box<go_dispatch::sites::Facts>>,
+    pub types: types::Index,
+    pub specialists: specialists::Index,
 }
 
 pub(crate) fn needs_validation(language: &str) -> bool {
     matches!(
         language,
-        "Go" | "Elixir" | "Lua" | "Perl" | "R" | "Rust" | "JavaScript" | "TypeScript"
+        "Python"
+            | "Erlang"
+            | "Haskell"
+            | "Julia"
+            | "OCaml"
+            | "Java"
+            | "PHP"
+            | "C#"
+            | "Go"
+            | "Elixir"
+            | "Lua"
+            | "Perl"
+            | "R"
+            | "Rust"
+            | "JavaScript"
+            | "TypeScript"
     )
 }
 
@@ -60,8 +84,12 @@ pub(super) fn scip_exclusions(root: Node, src: &[u8], lang: Language) -> Exclusi
             js_scopes::validate_calls(root, src, &mut facts)
         }
         Language::Rust => rust_calls(root, src, &mut facts),
+        Language::Erlang | Language::Haskell | Language::OCaml | Language::Julia => {
+            facts.specialists.collect(root, src, lang)
+        }
         _ => facts.excluded = trivia(root),
     }
+    facts.types.collect(root, src, lang);
     Exclusions::Measured(Box::new(facts))
 }
 
@@ -101,6 +129,25 @@ fn rust_calls(root: Node, src: &[u8], facts: &mut Validation) {
             b"let_declaration" => {
                 if let Some(pattern) = node.field(b"pattern") {
                     bind(pattern, node.end()..end);
+                }
+            }
+            b"let_condition" => {
+                // The initializer can still call the outer name. A successful
+                // match binds the rest of a let chain and the true branch,
+                // never the else branch or code following the loop.
+                let Some(pattern) = node.field(b"pattern") else {
+                    continue;
+                };
+                let mut parent = node.parent();
+                if parent.is_some_and(|n| n.ty() == b"let_chain") {
+                    parent = parent.and_then(Node::parent);
+                }
+                if let Some(body) = parent.and_then(|n| match n.ty() {
+                    b"if_expression" => n.field(b"consequence"),
+                    b"while_expression" => n.field(b"body"),
+                    _ => None,
+                }) {
+                    bind(pattern, node.end()..body.end());
                 }
             }
             b"for_expression" | b"match_arm" => {
