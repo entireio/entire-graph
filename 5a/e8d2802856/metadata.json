@@ -1,0 +1,78 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "5ae8d2802856",
+  "strategy": "manual-commit",
+  "branch": "codex/3472-signature-secrets",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/commands.md",
+    "docs/language-support.md",
+    "docs/rust-engine.md",
+    "docs/snapshot-format.md",
+    "internal/cli/impact.go",
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_through.go",
+    "internal/cli/impact_through_test.go",
+    "internal/cli/lookup_snapshot.go",
+    "internal/cli/risk.go",
+    "internal/cli/risk_partial_failures_test.go",
+    "internal/sem/diagnostic_scope.go",
+    "internal/sem/golden_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/rust_tsconfig.go",
+    "internal/sem/rust_tsconfig_test.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_store_focus.go",
+    "internal/sem/search_store_focus_test.go",
+    "internal/sem/search_worktree.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-provider.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/dispatch_tests.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/js_maps.rs",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/syntax/c_family.rs",
+    "rust/graph-core/src/syntax/c_family/mask.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/5a/e8d2802856/0/metadata.json",
+      "transcript": "/5a/e8d2802856/0/full.jsonl",
+      "compact_transcript": "/5a/e8d2802856/0/transcript.jsonl",
+      "content_hash": "/5a/e8d2802856/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 9017,
+    "cache_read_tokens": 1640983,
+    "output_tokens": 3446,
+    "api_call_count": 8
+  },
+  "redaction": {
+    "replacements": 107,
+    "layers": {
+      "betterleaks": 78,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 29,
+      "credentialed_uri": 30,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "8b0e5026501ac5b20fcb81cd3be929d80f351b09"
+  ]
+}
