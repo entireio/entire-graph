@@ -79,19 +79,53 @@ func inventoryOnlyWarnings(deltas []*fileDelta) []ProviderWarning {
 }
 
 // capChangedNotAnalyzed keeps the first maxChangedNotAnalyzedListed records and replaces the
-// rest with one record that counts them.
+// rest with one record that counts them, and counts how many of those were skipped outright
+// (see ChangedNotAnalyzedOmitted).
 func capChangedNotAnalyzed(warnings []ProviderWarning) []ProviderWarning {
 	if len(warnings) <= maxChangedNotAnalyzedListed {
 		return warnings
 	}
-	omitted := len(warnings) - maxChangedNotAnalyzedListed
+	omitted := warnings[maxChangedNotAnalyzedListed:]
+	skipped := 0
+	for _, warning := range omitted {
+		if IsFileSkipped(warning) {
+			skipped++
+		}
+	}
 	capped := append([]ProviderWarning(nil), warnings[:maxChangedNotAnalyzedListed]...)
 	return append(capped, ProviderWarning{
 		Code:                 ChangedNotAnalyzedCode,
 		Severity:             "info",
-		EffectOnCompleteness: fmt.Sprintf("%d more changed file(s) not analyzed and not listed", omitted),
-		Detail:               fmt.Sprintf("only the first %d changed files that are not analyzed are named", maxChangedNotAnalyzedListed),
+		EffectOnCompleteness: fmt.Sprintf(omittedEffectFormat, len(omitted)),
+		Detail:               fmt.Sprintf(omittedDetailFormat, maxChangedNotAnalyzedListed, skipped),
 	})
+}
+
+// The summary record's wording, shared by capChangedNotAnalyzed and ChangedNotAnalyzedOmitted.
+const (
+	omittedEffectFormat = "%d more changed file(s) not analyzed and not listed"
+	omittedDetailFormat = "only the first %d changed files that are not analyzed are named; %d of the rest were skipped outright"
+)
+
+// ChangedNotAnalyzedOmitted reads the summary record capChangedNotAnalyzed leaves: how many
+// changed files that are not analyzed went unnamed, and how many of those were skipped
+// outright rather than compared by declaration only. Both are 0 without a summary.
+func ChangedNotAnalyzedOmitted(warnings []ProviderWarning) (omitted, skipped int) {
+	for _, warning := range warnings {
+		if warning.Code != ChangedNotAnalyzedCode || warning.FilePath != "" {
+			continue
+		}
+		var count, listed, skippedCount int
+		if _, err := fmt.Sscanf(warning.EffectOnCompleteness, omittedEffectFormat, &count); err != nil {
+			continue
+		}
+		if _, err := fmt.Sscanf(warning.Detail, omittedDetailFormat, &listed, &skippedCount); err != nil {
+			continue
+		}
+		omitted += count
+		skipped += skippedCount
+	}
+	return omitted, skipped
 }
 
 // ChangedNotAnalyzed returns the warnings that name a changed file the diff did not analyze,
@@ -99,22 +133,44 @@ func capChangedNotAnalyzed(warnings []ProviderWarning) []ProviderWarning {
 // whose effect says the file was skipped (no parser, too large, no blob content, budget). A
 // record without a file path is not returned; it stays an ordinary warning.
 func ChangedNotAnalyzed(warnings []ProviderWarning) []ProviderWarning {
-	var listed []ProviderWarning
+	listed, _ := SplitChangedNotAnalyzed(warnings)
+	return listed
+}
+
+// SplitChangedNotAnalyzed separates the records ChangedNotAnalyzed lists from every other
+// warning, so a renderer can list the first group once and keep it out of its warnings.
+func SplitChangedNotAnalyzed(warnings []ProviderWarning) (listed, rest []ProviderWarning) {
 	seen := map[string]bool{}
 	for _, warning := range warnings {
-		if !IsChangedNotAnalyzed(warning) || seen[warning.FilePath] {
+		if !IsChangedNotAnalyzed(warning) {
+			rest = append(rest, warning)
+			continue
+		}
+		if seen[warning.FilePath] {
 			continue
 		}
 		seen[warning.FilePath] = true
 		listed = append(listed, warning)
 	}
-	return listed
+	return listed, rest
+}
+
+// ChangedNotAnalyzedReason is the reason a listed file is given: the record's detail, or its
+// effect when it has none.
+func ChangedNotAnalyzedReason(warning ProviderWarning) string {
+	if warning.Detail != "" {
+		return warning.Detail
+	}
+	return warning.EffectOnCompleteness
 }
 
 // IsChangedNotAnalyzed reports whether warning names a changed file the diff did not analyze.
 func IsChangedNotAnalyzed(warning ProviderWarning) bool {
-	if warning.FilePath == "" {
-		return false
-	}
-	return warning.Code == ChangedNotAnalyzedCode || strings.HasPrefix(warning.EffectOnCompleteness, fileSkippedEffectPrefix)
+	return warning.FilePath != "" && (warning.Code == ChangedNotAnalyzedCode || IsFileSkipped(warning))
+}
+
+// IsFileSkipped reports whether warning names a changed file that was not read at all, as
+// opposed to one whose declarations were compared without relations (inventory-only).
+func IsFileSkipped(warning ProviderWarning) bool {
+	return warning.FilePath != "" && strings.HasPrefix(warning.EffectOnCompleteness, fileSkippedEffectPrefix)
 }

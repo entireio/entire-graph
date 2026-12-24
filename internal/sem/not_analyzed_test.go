@@ -45,3 +45,45 @@ func TestPolicyExcludedWarningsKeepsRenamesWithAnIndexedSide(t *testing.T) {
 		t.Fatalf("warnings = %#v", warnings)
 	}
 }
+
+// The renderers move a record into "Changed, not analysed" by its effect wording. Pin that the
+// existing skip records keep the wording that puts them there, and that a record for a file
+// whose other side was still read does not.
+func TestSkipWarningsAreListedAsChangedNotAnalyzed(t *testing.T) {
+	t.Parallel()
+	for _, warning := range []ProviderWarning{
+		budgetSkippedFileWarning("a.go", 1, 2, 0),
+		diffFileTooLargeWarning("big.go", "head version"),
+		diffNonBlobWarning("sub", "gitlink"),
+	} {
+		if !IsChangedNotAnalyzed(warning) || !IsFileSkipped(warning) {
+			t.Errorf("%s %s is not listed as changed, not analysed (effect %q)", warning.Code, warning.FilePath, warning.EffectOnCompleteness)
+		}
+	}
+	oneSided := ProviderWarning{Code: "W_UNSUPPORTED_FILE", FilePath: "link.go",
+		EffectOnCompleteness: "symbolic-link side skipped; the file side is analyzed as a one-sided change"}
+	if IsChangedNotAnalyzed(oneSided) {
+		t.Error("a one-sided symlink change, whose file side was analysed, is listed as not analysed")
+	}
+	inventory := ProviderWarning{Code: ChangedNotAnalyzedCode, FilePath: "s.css",
+		EffectOnCompleteness: "declarations are compared, but no relations or dependents are resolved in this language"}
+	if !IsChangedNotAnalyzed(inventory) || IsFileSkipped(inventory) {
+		t.Error("an inventory-only file must be listed but not counted as skipped")
+	}
+}
+
+func TestChangedNotAnalyzedOmittedReadsTheSummary(t *testing.T) {
+	t.Parallel()
+	var changed []gitutil.ChangedFile
+	for i := range maxChangedNotAnalyzedListed + 7 {
+		changed = append(changed, gitutil.ChangedFile{Status: "M", Path: fmt.Sprintf("vendor/p%d.go", i)})
+	}
+	warnings := capChangedNotAnalyzed(policyExcludedWarnings(changed, nil))
+	if omitted, skipped := ChangedNotAnalyzedOmitted(warnings); omitted != 7 || skipped != 7 {
+		t.Errorf("omitted, skipped = %d, %d; want 7, 7", omitted, skipped)
+	}
+	// Control: no summary, nothing omitted.
+	if omitted, skipped := ChangedNotAnalyzedOmitted(warnings[:3]); omitted != 0 || skipped != 0 {
+		t.Errorf("uncapped list reports %d, %d omitted", omitted, skipped)
+	}
+}

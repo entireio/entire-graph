@@ -1328,7 +1328,7 @@ func runCommit(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return explainMissingHead(ctx, repo, err)
 	}
-	return analyzeAndPrint(ctx, opts, repo, base, rev, nil, flags)
+	return analyzeAndPrint(ctx, opts, repo, comparison{base: base, head: rev}, nil, flags)
 }
 
 func runCheckpoint(ctx context.Context, opts Options, args []string) error {
@@ -1412,6 +1412,9 @@ type diffFlags struct {
 	// mergeBase compares head with the merge base of base and head instead of with base's tip:
 	// set by --merge-base or by an A...B range.
 	mergeBase bool
+	// compared is the merge-base comparison when resolveDiffPositionals already selected it to
+	// check path arguments against the range that will be compared.
+	compared *comparison
 }
 
 // parseDiffFlags parses `diff`/`analyze` arguments, returning any flag-shaped argument it does
@@ -1524,11 +1527,15 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	}
 	// A revision that does not resolve in a repository with no commits at all is that, not a
 	// typo in the revision. explainMissingHead leaves every error alone while HEAD resolves.
-	compared, err := resolveComparison(ctx, repo, parsed.base, parsed.head, parsed.mergeBase)
-	if err != nil {
-		return explainMissingHead(ctx, repo, err)
+	compared := parsed.compared
+	if compared == nil {
+		resolved, err := resolveComparison(ctx, repo, parsed.base, parsed.head, parsed.mergeBase)
+		if err != nil {
+			return explainMissingHead(ctx, repo, err)
+		}
+		compared = &resolved
 	}
-	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, compared.base, compared.head, parsed.paths, parsed.common, compared.notes...))
+	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, *compared, parsed.paths, parsed.common))
 }
 
 // resolveDiffPositionals decides what the arguments before `--` mean.
@@ -1595,15 +1602,28 @@ func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags)
 		// The analysis reports an unresolvable --base or --head with its own error.
 		return nil
 	}
+	// A path filter must match the range that will be compared. With --merge-base that range
+	// starts at the merge base, where a path both tips have since deleted still exists.
+	rangeBase, rangeHead := parsed.base, parsed.head
+	namingRevisions := []string{parsed.base, parsed.head}
+	if parsed.mergeBase {
+		compared, err := resolveComparison(ctx, repo, parsed.base, parsed.head, true)
+		if err != nil {
+			return err
+		}
+		parsed.compared = &compared
+		rangeBase, rangeHead = compared.base, compared.head
+		namingRevisions = append(namingRevisions, compared.base)
+	}
 	for _, arg := range parsed.positional {
-		named, err := diffArgumentNamesPath(ctx, repo, arg, parsed.base, parsed.head)
+		named, err := diffArgumentNamesPath(ctx, repo, arg, namingRevisions...)
 		if err != nil {
 			return err
 		}
 		if named {
 			continue
 		}
-		changed, err := gitutil.ChangedFiles(ctx, repo, parsed.base, parsed.head, []string{arg})
+		changed, err := gitutil.ChangedFiles(ctx, repo, rangeBase, rangeHead, []string{arg})
 		if err != nil {
 			return err
 		}
@@ -1844,9 +1864,9 @@ func preferredCheckoutRootSpelling(resolver *sem.GitCeilingPathResolver, namedSt
 	}
 }
 
-// analyzeAndPrint analyzes base..head and prints the result. notes describe how the two
-// revisions were chosen and lead the result's warnings.
-func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string, paths []string, flags commonFlags, notes ...sem.ProviderWarning) error {
+// analyzeAndPrint analyzes the compared range and prints the result. The comparison's notes
+// describe how the two revisions were chosen and lead the result's warnings.
+func analyzeAndPrint(ctx context.Context, opts Options, repo string, compared comparison, paths []string, flags commonFlags) error {
 	maxSeconds := flags.MaxSeconds
 	if maxSeconds < 0 {
 		maxSeconds = defaultMaxSeconds
@@ -1861,12 +1881,13 @@ func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string,
 			fmt.Fprintln(opts.Stderr, diffProgressLine(event))
 		}
 	}
-	result, err := sem.AnalyzeGitRangeWithOptions(ctx, repo, base, head, paths, analyzeOptions)
+	result, err := sem.AnalyzeGitRangeWithOptions(ctx, repo, compared.base, compared.head, paths, analyzeOptions)
 	if err != nil {
 		return err
 	}
-	if len(notes) > 0 {
-		result.Warnings = append(append([]sem.ProviderWarning(nil), notes...), result.Warnings...)
+	result.Head = compared.displayHead()
+	if len(compared.notes) > 0 {
+		result.Warnings = append(append([]sem.ProviderWarning(nil), compared.notes...), result.Warnings...)
 	}
 	return printResult(ctx, opts.Stdout, result, flags.JSON, opts.Version)
 }

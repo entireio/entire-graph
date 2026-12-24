@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -333,5 +334,114 @@ func TestRiskMergeBaseComparesTheBranchOnly(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("risk lacks the merge-base note: %#v", report.Warnings)
+	}
+}
+
+// A head on the base's first-parent history has no commits of its own: a branch just cut from
+// trunk, one behind it, or trunk itself. git diff base...head is empty for it, and so is this
+// comparison; it must not report the head's tip, which belongs to trunk, as a merged branch.
+func TestDiffMergeBaseHeadWithoutOwnCommitsComparesNothing(t *testing.T) {
+	t.Parallel()
+	repo := mergeBaseRepo(t)
+	git(t, repo, "branch", "fresh", "mergebase-trunk~1")
+	for _, arg := range []string{"mergebase-trunk...fresh", "mergebase-trunk...mergebase-trunk"} {
+		out, err := runDiffCommand(t, repo, "--json", arg)
+		if err != nil {
+			t.Fatalf("diff %s: %v", arg, err)
+		}
+		result := decodeDiff(t, out)
+		if len(result.Files) != 0 {
+			t.Errorf("diff %s lists changes %q, want none", arg, diffChangeSummary(result))
+		}
+		if _, ok := warningByCode(result, mergedBranchFallbackCode); ok {
+			t.Errorf("diff %s says the head was merged: %#v", arg, result.Warnings)
+		}
+		if note, ok := warningByCode(result, mergeBaseComparisonCode); !ok || note.EffectOnCompleteness != "nothing is compared" {
+			t.Errorf("diff %s does not say nothing is compared: %#v", arg, result.Warnings)
+		}
+	}
+}
+
+// The merge-base selection pins the head commit it used; the result still names the head as
+// the caller spelled it.
+func TestResolveComparisonPinsTheHeadCommit(t *testing.T) {
+	t.Parallel()
+	repo := mergeBaseRepo(t)
+	compared, err := resolveComparison(t.Context(), repo, "mergebase-trunk", "feature", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if compared.head != rev(t, repo, "feature") || compared.displayHead() != "feature" || compared.base != rev(t, repo, "feature~1") {
+		t.Errorf("comparison = %#v", compared)
+	}
+	// Control: tip-to-tip keeps both labels as given.
+	compared, err = resolveComparison(t.Context(), repo, "mergebase-trunk", "feature", false)
+	if err != nil || compared.base != "mergebase-trunk" || compared.head != "feature" || compared.displayHead() != "feature" {
+		t.Errorf("tip-to-tip comparison = %#v, %v", compared, err)
+	}
+}
+
+// The merge-base selection runs Git before the analysis does, so it applies the same metadata
+// guard first: risk --repo takes the path as given and reaches it unguarded.
+func TestResolveComparisonRefusesUnsafeMetadataFirst(t *testing.T) {
+	t.Parallel()
+	repo := mergeBaseRepo(t)
+	write(t, repo, ".git/config", "[core\n")
+	_, err := resolveComparison(t.Context(), repo, "mergebase-trunk", "feature", true)
+	if err == nil || !strings.Contains(err.Error(), "refuse Git subprocesses") {
+		t.Fatalf("resolveComparison on unsafe metadata = %v, want the metadata refusal", err)
+	}
+}
+
+// A path both tips deleted after the branch point still changed in the merge-base range, so it
+// is a valid filter there even though neither tip, the index nor the checkout has it.
+func TestDiffMergeBaseChecksPathFiltersAgainstTheComparedRange(t *testing.T) {
+	t.Parallel()
+	repo := mergeBaseRepo(t)
+	git(t, repo, "checkout", "-q", "-b", "old-base", "feature~1")
+	write(t, repo, "old.go", "package p\n\nfunc Old() {}\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "old")
+	git(t, repo, "checkout", "-q", "-b", "topic")
+	git(t, repo, "rm", "-q", "old.go")
+	git(t, repo, "commit", "-q", "-m", "topic drops old")
+	git(t, repo, "checkout", "-q", "-b", "trunk2", "old-base")
+	git(t, repo, "rm", "-q", "old.go")
+	write(t, repo, "n.go", "package p\n\nfunc N() {}\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "trunk drops old")
+
+	out, err := runDiffCommand(t, repo, "--json", "--base", "trunk2", "--head", "topic", "--merge-base", "old.go")
+	if err != nil {
+		t.Fatalf("diff --merge-base old.go: %v", err)
+	}
+	if got := diffChangeSummary(decodeDiff(t, out)); !slices.Equal(got, []string{"removed Old old.go"}) {
+		t.Errorf("changes = %q, want Old removed", got)
+	}
+	// Control: in the tip-to-tip range old.go matches nothing and is rejected.
+	if _, err := runDiffCommand(t, repo, "--json", "--base", "trunk2", "--head", "topic", "old.go"); err == nil {
+		t.Error("tip-to-tip diff accepted a path neither tip has")
+	}
+}
+
+// More excluded files than are named one by one are still all counted by risk.
+func TestRiskCountsUnnamedSkippedFiles(t *testing.T) {
+	t.Parallel()
+	repo := twoCommitRepo(t)
+	const files = 205
+	for i := range files {
+		write(t, repo, fmt.Sprintf("vendor/v%03d.go", i), "package v\n")
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "vendor")
+	for i := range files {
+		write(t, repo, fmt.Sprintf("vendor/v%03d.go", i), "package v\n\nfunc F() {}\n")
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "vendor update")
+
+	report := riskJSON(t, repo)
+	if want := "205 changed files were skipped because Entire Graph does not analyze them (listed as changed, not analysed)"; report.NotAssessedReason != want {
+		t.Errorf("reason = %q, want %q", report.NotAssessedReason, want)
 	}
 }

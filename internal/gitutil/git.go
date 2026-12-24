@@ -214,6 +214,25 @@ func MergeBases(ctx context.Context, repo, a, b string) ([]string, error) {
 	return strings.Fields(stdout), nil
 }
 
+// OnFirstParentChain reports whether commit is on tip's first-parent history: tip itself, its
+// first parent, that commit's first parent, and so on. A commit that reached tip only through
+// a merge's other parent is not. The walk stops at history commit's own parents already
+// reach, so it lists at most the first-parent commits between tip and commit's branch point.
+// commit must have a parent: for a root commit the walk would cover tip's whole history.
+func OnFirstParentChain(ctx context.Context, repo, tip, commit string) (bool, error) {
+	// ^<commit>^@ excludes everything commit's parents reach; commit itself stays listable.
+	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--end-of-options", tip, "^"+commit+"^@")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Fields(out) {
+		if line == commit {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func FindCommitWithCheckpoint(ctx context.Context, repo, checkpointID string) (string, error) {
 	// --all includes detached HEADs from every linked worktree because a
 	// checkpoint commit can be reachable only from one of them. --ignore-missing

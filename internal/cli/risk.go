@@ -237,6 +237,7 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	}
 
 	var diff sem.Result
+	headLabel := flags.Head
 	if flags.Checkpoint != "" {
 		diff, err = sem.AnalyzeCheckpointWithOptions(ctx, repo, flags.Checkpoint, sem.AnalyzeOptions{
 			IgnoreFiles:  flags.IgnoreFiles,
@@ -248,7 +249,7 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 		if err != nil {
 			return err
 		}
-		flags.Base, flags.Head = compared.base, compared.head
+		flags.Base, flags.Head, headLabel = compared.base, compared.head, compared.displayHead()
 		// Match the normal diff command's default budget. The report preserves
 		// the semantic diff's explicit budget warning rather than silently
 		// treating a partial result as a complete changeset.
@@ -285,7 +286,7 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 		report.Checkpoint = flags.Checkpoint
 		report.Limitations = append(report.Limitations, "checkpoint impact evidence is resolved against the current committed checkout; verify it if the checkpoint commit is not checked out")
 	} else {
-		report.Base, report.Head = flags.Base, flags.Head
+		report.Base, report.Head = flags.Base, headLabel
 	}
 	if profile != sem.ProfileFull {
 		report.Limitations = append(report.Limitations, "the selected graph profile may omit relationship families; use --profile full for the most complete risk evidence")
@@ -451,7 +452,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 		report.OverallRisk = riskNotAssessed
 		// diff.Files holds only analyzed files; a skipped one is a warning.
 		if skipped := skippedRiskFiles(diff.Warnings); skipped > 0 {
-			report.NotAssessedReason = fmt.Sprintf("%d changed file%s %s skipped because Entire Graph does not analyze %s (see warnings)", skipped, plural(skipped), wasWere(skipped), itThem(skipped))
+			report.NotAssessedReason = fmt.Sprintf("%d changed file%s %s skipped because Entire Graph does not analyze %s (listed as changed, not analysed)", skipped, plural(skipped), wasWere(skipped), itThem(skipped))
 		} else {
 			report.NotAssessedReason = "no files changed between base and head"
 		}
@@ -719,17 +720,22 @@ func riskInference(change sem.EntityChange, level riskLevel, evidence riskEviden
 	return fmt.Sprintf("%s change has no resolved graph callers or dependents → %s risk.", change.Type, strings.ToUpper(string(level)))
 }
 
-// skippedRiskFiles counts the changed files the diff skipped for having no
-// parser, which it reports as warnings rather than as files.
+// skippedRiskFiles counts the changed files the diff skipped, which it reports
+// as warnings rather than as files: those with no parser, and those outside the
+// graph index such as lockfiles, including the ones the diff counted without
+// naming. An inventory-only file was compared by declaration and is not counted.
 func skippedRiskFiles(warnings []sem.ProviderWarning) int {
 	paths := map[string]bool{}
 	for _, warning := range warnings {
-		// A lockfile or other file outside the index is skipped the same way.
-		if (warning.Code == "W_UNSUPPORTED_FILE" || warning.Code == sem.ChangedNotAnalyzedCode) && warning.FilePath != "" {
+		if warning.FilePath == "" {
+			continue
+		}
+		if warning.Code == "W_UNSUPPORTED_FILE" || (warning.Code == sem.ChangedNotAnalyzedCode && sem.IsFileSkipped(warning)) {
 			paths[warning.FilePath] = true
 		}
 	}
-	return len(paths)
+	_, unnamed := sem.ChangedNotAnalyzedOmitted(warnings)
+	return len(paths) + unnamed
 }
 
 func wasWere(count int) string {
@@ -814,20 +820,11 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	if len(report.RecommendedTests) > 0 {
 		fmt.Fprintln(out, "  Verify by running the relevant test files; recommendations are path-based, not coverage-based.")
 	}
-	if listed := sem.ChangedNotAnalyzed(report.Warnings); len(listed) > 0 {
+	listed, warnings := sem.SplitChangedNotAnalyzed(report.Warnings)
+	if len(listed) > 0 {
 		fmt.Fprintln(out, "\nCHANGED, NOT ANALYSED")
 		for _, warning := range listed {
-			reason := warning.Detail
-			if reason == "" {
-				reason = warning.EffectOnCompleteness
-			}
-			fmt.Fprintf(out, "  %s: %s [%s]\n", warning.FilePath, reason, warning.Code)
-		}
-	}
-	var warnings []sem.ProviderWarning
-	for _, warning := range report.Warnings {
-		if !sem.IsChangedNotAnalyzed(warning) {
-			warnings = append(warnings, warning)
+			fmt.Fprintf(out, "  %s: %s [%s]\n", warning.FilePath, sem.ChangedNotAnalyzedReason(warning), warning.Code)
 		}
 	}
 	if len(warnings) > 0 {
@@ -864,15 +861,24 @@ func writeRiskPartialFailures(out io.Writer, report riskReport) {
 		fmt.Fprintf(out, "PARTIAL FAILURES (%d file%s the graph could not fully read)\n", total, plural(total))
 	}
 	// A file the diff read with the same failure is named, with its
-	// diff-specific effect, under WARNINGS; do not name it twice.
-	named := map[[2]string]bool{}
+	// diff-specific effect, under WARNINGS or CHANGED, NOT ANALYSED; do not
+	// name it twice.
+	named := map[[2]string]string{}
 	for _, warning := range report.Warnings {
-		named[[2]string{warning.Code, filepath.ToSlash(warning.FilePath)}] = true
+		section := "WARNINGS"
+		if sem.IsChangedNotAnalyzed(warning) {
+			section = "CHANGED, NOT ANALYSED"
+		}
+		named[[2]string{warning.Code, filepath.ToSlash(warning.FilePath)}] = section
 	}
-	underWarnings := 0
+	underWarnings, underNotAnalyzed := 0, 0
 	for _, failure := range report.PartialFailures {
-		if failure.FilePath != "" && named[[2]string{failure.Code, filepath.ToSlash(failure.FilePath)}] {
-			underWarnings++
+		if section := named[[2]string{failure.Code, filepath.ToSlash(failure.FilePath)}]; failure.FilePath != "" && section != "" {
+			if section == "WARNINGS" {
+				underWarnings++
+			} else {
+				underNotAnalyzed++
+			}
 			continue
 		}
 		fmt.Fprintf(out, "  %s", failure.Code)
@@ -888,6 +894,9 @@ func writeRiskPartialFailures(out io.Writer, report riskReport) {
 	}
 	if underWarnings > 0 {
 		fmt.Fprintf(out, "  %d more listed under WARNINGS\n", underWarnings)
+	}
+	if underNotAnalyzed > 0 {
+		fmt.Fprintf(out, "  %d more listed under CHANGED, NOT ANALYSED\n", underNotAnalyzed)
 	}
 	if report.PartialFailuresOmitted > 0 {
 		fmt.Fprintf(out, "  ... and %d more not listed\n", report.PartialFailuresOmitted)
