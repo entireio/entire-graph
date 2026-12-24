@@ -302,8 +302,7 @@ impl Calls<'_> {
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
         let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
-        // C# member lookup finds the caller's own and inherited members first.
-        if lang == "C#" && !from.is_some_and(|f| self.csharp_hierarchy_declares(f, all)) {
+        if lang == "C#" {
             // `using static T;` makes T's static members callable unqualified.
             // Every match must belong to one imported type; overloads share it.
             let at = from.map_or(0, |s| s.source_start_byte);
@@ -311,7 +310,9 @@ impl Calls<'_> {
                 .type_imports
                 .csharp_static_types(&self.source.path, at)
                 .collect();
-            if !types.is_empty() {
+            // C# member lookup finds the caller's own and inherited members
+            // first. Walk the hierarchy only when a static import exists.
+            if !types.is_empty() && !from.is_some_and(|f| self.csharp_hierarchy_declares(f, all)) {
                 let members: Vec<_> = all
                     .iter()
                     .copied()

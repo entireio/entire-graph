@@ -9,6 +9,7 @@ fn language(path: &str) -> &'static str {
         "rs" => "Rust",
         "dart" => "Dart",
         "js" => "JavaScript",
+        "py" => "Python",
         "toml" => "TOML",
         "yaml" => "YAML",
         _ => "",
@@ -645,4 +646,63 @@ fn a_rename_to_an_absent_package_binds_no_other_crate() {
         "nick/src/lib.rs:function:assist"
     )
     .is_none_or(|r| r.resolution != "import_resolved"));
+}
+
+#[test]
+fn a_php_include_after_a_comment_line_is_a_statement() {
+    let index = "<?php\n// bootstrap\nrequire 'lib.php';\n# more\ninclude 'more.php';\nfunction page() { loaded(); more(); }";
+    let files = [
+        ("index.php", index),
+        ("lib.php", "<?php\nfunction loaded() {}"),
+        ("more.php", "<?php\nfunction more() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "index.php"),
+        ["file:lib.php", "file:more.php"]
+    );
+    resolved(&rows, "CALLS", "function:page", "lib.php:function:loaded");
+}
+
+#[test]
+fn rust_child_names_an_inline_module_redeclares_stay_unresolved() {
+    // `use wrap::Wrapper` inside `mod inner` names src/inner/wrap.rs, but the
+    // line scan has no lexical module, so neither file may be claimed.
+    let lib = "mod wrap;\nmod inner {\n    mod wrap;\n    use wrap::Wrapper;\n}\nmod jobs;\nuse jobs::run;";
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/wrap.rs", "pub struct Wrapper;"),
+        ("src/inner/wrap.rs", "pub struct Wrapper;"),
+        ("src/jobs.rs", "pub fn run() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "src/lib.rs"),
+        ["external:import:wrap::Wrapper", "file:src/jobs.rs"]
+    );
+}
+
+// Delivered by trail #3459 (Python star imports bound through `__all__`, or
+// public names without it). Remove the ignore once origin/main carries it.
+#[test]
+#[ignore = "Python star-import calls are delivered by trail #3459, not yet on this base"]
+fn python_star_import_calls_resolve_through_the_module() {
+    let files = [
+        ("pkg/__init__.py", ""),
+        ("pkg/util.py", "def helper():\n    return 1\n"),
+        (
+            "main.py",
+            "from pkg.util import *\n\ndef run():\n    return helper()\n",
+        ),
+        ("other/util.py", "def unrelated():\n    return 2\n"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(imports(&rows, "main.py"), ["file:pkg/util.py"]);
+    resolved(
+        &rows,
+        "CALLS",
+        "function:run",
+        "pkg/util.py:function:helper",
+    );
 }

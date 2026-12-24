@@ -896,17 +896,22 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
             if masked.get(start..start + 7) != content.get(start..start + 7) {
                 return None;
             }
-            let before = content[..start].trim_end();
-            let statement = before.is_empty()
-                || before.ends_with([';', '{', '}', ')'])
-                || (before.ends_with(':') && !before.ends_with("::"))
-                || before.ends_with("<?php")
-                || before.ends_with("?>")
-                || before
-                    .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
-                    .next()
-                    .is_some_and(|word| word.eq_ignore_ascii_case("else"));
-            if !statement {
+            // The raw prefix keeps a heredoc terminator's `;`, the masked one
+            // drops a preceding comment; a line start is a statement either way.
+            let statement = |before: &str| {
+                let before = before.trim_end_matches([' ', '\t', '\r']);
+                before.is_empty()
+                    || before.ends_with('\n')
+                    || before.ends_with([';', '{', '}', ')'])
+                    || (before.ends_with(':') && !before.ends_with("::"))
+                    || before.ends_with("<?php")
+                    || before.ends_with("?>")
+                    || before
+                        .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
+                        .next()
+                        .is_some_and(|word| word.eq_ignore_ascii_case("else"))
+            };
+            if !statement(&content[..start]) && !statement(masked.get(..start)?.trim_end()) {
                 return None;
             }
             let path = c.get(2).or_else(|| c.get(3))?.as_str().trim();

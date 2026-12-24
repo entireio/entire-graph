@@ -196,15 +196,32 @@ impl Registry {
                     .iter()
                     .any(|(root, _)| file.path.starts_with(root));
             let masked = (rooted && source.contains("mod ")).then(|| resolver::masked(&source));
-            for c in re!(
-                r"(?m)^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
-            )
-            .captures_iter(masked.as_deref().unwrap_or_default())
+            // Only a file-level `mod name;` is a child of this module. A name
+            // an inline `mod outer { mod name; }` also declares is ambiguous
+            // without the use statement's lexical module, so it stays unresolved.
+            let mut top = HashSet::new();
+            let mut nested = HashSet::new();
+            let mut blocks: Vec<bool> = vec![];
+            for c in re!(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])|[{}]")
+                .captures_iter(masked.as_deref().unwrap_or_default())
             {
+                let inline = blocks.iter().any(|&module| module);
+                match (c.get(1), &c[0]) {
+                    (Some(name), _) if &c[2] == ";" => {
+                        if inline { &mut nested } else { &mut top }.insert(name.as_str());
+                    }
+                    (Some(_), _) => blocks.push(true),
+                    (None, "{") => blocks.push(false),
+                    _ => {
+                        blocks.pop();
+                    }
+                }
+            }
+            for name in top.difference(&nested) {
                 this.children
                     .entry(current.clone())
                     .or_default()
-                    .insert(c[1].to_owned());
+                    .insert((*name).to_owned());
             }
             for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
                 let (target,_) = this.context(&clean(directory(&file.path),&c[1]));
