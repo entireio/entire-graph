@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.kt" 216
+package p
+class Provider { fun value(): Int = 1 }
+class Router {
+    fun active(): Provider = Provider()
+    fun value(): Int = active().value()
+    fun countdown(n: Int): Int = if (n == 0) 0 else countdown(n - 1)
+}
+

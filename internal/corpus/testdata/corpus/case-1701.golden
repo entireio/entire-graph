@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=4 relations=6 partial_failures=1 completeness=unsafe
+languages TypeScript=semantic
+failure E_PARSE_ERROR "bad.ts"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"export class Foo {\\n  run( { {{{ ((( \\n  broken ===\"; error ERROR at line 2 column 14 near \"(((\""
+file "bad.ts" TypeScript
+file "big.ts" TypeScript
+file "good.ts" TypeScript
+symbol TypeScript:big.ts:class:Foo2 1-1 "class Foo2"
+symbol TypeScript:big.ts:method:Foo2.run 1-1 "run()" qualified "Foo2.run" in TypeScript:big.ts:class:Foo2
+symbol TypeScript:good.ts:class:Good 1-1 "class Good"
+symbol TypeScript:good.ts:method:Good.run 1-1 "run()" qualified "Good.run" in TypeScript:good.ts:class:Good
+CONTAINS TypeScript:big.ts:class:Foo2 -> TypeScript:big.ts:method:Foo2.run exact 1 file/symbol
+CONTAINS TypeScript:good.ts:class:Good -> TypeScript:good.ts:method:Good.run exact 1 file/symbol
+DEFINES file:big.ts -> TypeScript:big.ts:class:Foo2 exact 1 file/symbol
+DEFINES file:big.ts -> TypeScript:big.ts:method:Foo2.run exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:class:Good exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:method:Good.run exact 1 file/symbol
+records sha256 848d443cc8fcf31859942f67c2a664ec23ea288983ef134ef2baa5a09aa1a6db

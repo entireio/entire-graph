@@ -1,0 +1,56 @@
+fixture-archive v1
+file "a.js" 101
+function _save() { return 1 }
+function save() { return _save() }
+function caller() { return save() }
+
+file "b.ts" 91
+const _store = () => 1
+const store = () => _store()
+export const callStore = () => store()
+
+file "c.c" 98
+int _put(void) { return 1; }
+int put(void) { return _put(); }
+int callput(void) { return put(); }
+
+file "d.php" 112
+<?php
+function _keep() { return 1; }
+function keep() { return _keep(); }
+function callkeep() { return keep(); }
+
+file "e.rb" 67
+def _hold
+  1
+end
+def hold
+  _hold()
+end
+def callhold
+  hold()
+end
+
+file "f.kt" 108
+fun _stash(): Int { return 1 }
+fun stash(): Int { return _stash() }
+fun callstash(): Int { return stash() }
+
+file "g.swift" 112
+func _park() -> Int { return 1 }
+func park() -> Int { return _park() }
+func callpark() -> Int { return park() }
+
+file "h.lua" 121
+local function _dump() return 1 end
+local function dump() return _dump() end
+local function calldump() return dump() end
+
+file "i.py" 91
+def _load():
+    return 1
+def load():
+    return _load()
+def callload():
+    return load()
+

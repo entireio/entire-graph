@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "app/app.ts" TypeScript
+file "lib/src/main.ts" TypeScript
+external external:import:./vendor/lib/src/main import "./vendor/lib/src/main"
+symbol TypeScript:app/app.ts:function:appMain 2-2 "function appMain()"
+symbol TypeScript:lib/src/main.ts:function:libHelper 1-1 "function libHelper()"
+DEFINES file:app/app.ts -> TypeScript:app/app.ts:function:appMain exact 1 file/symbol
+DEFINES file:lib/src/main.ts -> TypeScript:lib/src/main.ts:function:libHelper exact 1 file/symbol
+IMPORTS file:app/app.ts -> external:import:./vendor/lib/src/main name_only 0.8 external/external
+records sha256 bcff6837ed67e1586bfc46eef18b88c050b58cc4def4446556c20388c9e3d376

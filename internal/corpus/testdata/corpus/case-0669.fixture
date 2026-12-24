@@ -1,0 +1,5 @@
+fixture-archive v1
+file "ok.py" 23
+def ok():
+    return 1
+

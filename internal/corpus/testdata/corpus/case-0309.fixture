@@ -1,0 +1,14 @@
+fixture-archive v1
+file "main.ts" 347
+export class Animal { speak() { return 1; } }
+type Ctor = new (...a: any[]) => {};
+export function Walker<T extends Ctor>(Base: T) {
+  return class extends Base { walk() { return 2; } };
+}
+export class Dog extends Walker(Animal) {
+  go() { return this.walk() + this.speak(); }
+}
+export class Cat extends Animal {
+  go() { return this.speak(); }
+}
+

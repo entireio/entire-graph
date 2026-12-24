@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Jenkinsfile" 231
+@Library('shared-lib') _
+def buildApp() { sh 'make' }
+def deploy() { buildApp() }
+pipeline {
+  agent any
+  stages {
+    stage('Build') { steps { script { buildApp() } } }
+    stage('Deploy') { steps { script { deploy() } } }
+  }
+}
+
+file "ctl.groovy" 59
+def buildApp() { println 'x' }
+def deploy() { buildApp() }
+

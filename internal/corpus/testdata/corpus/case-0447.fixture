@@ -1,0 +1,19 @@
+fixture-archive v1
+file "s.sh" 152
+#!/bin/bash
+helper() {
+  echo 1
+}
+unq() {
+  x=$(helper)
+  echo "$x"
+}
+quo() {
+  y="$(helper)"
+  echo "$y"
+}
+loc() {
+  local z="$(helper)"
+  echo "$z"
+}
+

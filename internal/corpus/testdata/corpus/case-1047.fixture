@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/lib.rs" 394
+pub struct Limit(u32);
+pub struct Graph;
+pub static RETRY_LIMIT: u32 = 3;
+pub const DEFAULT_MODE: &str = "x";
+const NODE_LIMIT: Limit = Limit(3);
+impl Graph { const CAPACITY: usize = 4; }
+pub fn uses() -> u32 { RETRY_LIMIT + NODE_LIMIT.0 }
+pub type Res<T> = std::result::Result<T, Limit>;
+pub union IntOrFloat { i: u32, f: f32 }
+pub fn parse() -> Res<u8> { Ok(1) }
+const _: () = assert!(true);
+

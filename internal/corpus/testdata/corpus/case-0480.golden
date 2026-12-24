@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "b.py" Python
+file "c.py" Python
+external external:import:b.target import "b.target"
+symbol Python:b.py:function:target 1-2 "def target()"
+symbol Python:c.py:function:use 2-3 "def use()"
+CALLS Python:c.py:function:use -> Python:b.py:function:target import_resolved 0.86 module/symbol
+DATA_FLOWS Python:b.py:function:target -> Python:c.py:function:use import_resolved 0.75 module/symbol
+DEFINES file:b.py -> Python:b.py:function:target exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:use exact 1 file/symbol
+IMPORTS file:c.py -> external:import:b.target name_only 0.8 external/external
+IMPORTS file:c.py -> file:b.py import_resolved 0.88 module/file
+records sha256 dd0fb958a6975a96526b5f709490ec5ac9863313f1a7363529a379cb294bb3c6

@@ -1,0 +1,23 @@
+stats files=4 parsed=4 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Bash=semantic Python=semantic
+file "bin/pytool" Python
+file "bin/tool" Bash
+file "lib.sh" Bash
+file "run.sh" Bash
+symbol Python:bin/pytool:function:py_main 2-3 "def py_main()"
+symbol Bash:bin/tool:function:tool_main 2-4 "tool_main()"
+symbol Bash:lib.sh:function:hx_app_user 2-4 "hx_app_user()"
+symbol Bash:lib.sh:function:hx_app_done 5-7 "hx_app_done()"
+symbol Bash:run.sh:function:main 3-5 "main()"
+CALLS Bash:lib.sh:function:hx_app_done -> Bash:lib.sh:function:hx_app_user exact 0.92 file/symbol
+CALLS Bash:run.sh:function:main -> Bash:lib.sh:function:hx_app_done import_resolved 0.9 module/symbol
+CALLS file:bin/pytool -> Python:bin/pytool:function:py_main exact 0.8 file/symbol
+CALLS file:bin/tool -> Bash:bin/tool:function:tool_main exact 0.92 file/symbol
+CALLS file:run.sh -> Bash:run.sh:function:main exact 0.92 file/symbol
+DEFINES file:bin/pytool -> Python:bin/pytool:function:py_main exact 1 file/symbol
+DEFINES file:bin/tool -> Bash:bin/tool:function:tool_main exact 1 file/symbol
+DEFINES file:lib.sh -> Bash:lib.sh:function:hx_app_done exact 1 file/symbol
+DEFINES file:lib.sh -> Bash:lib.sh:function:hx_app_user exact 1 file/symbol
+DEFINES file:run.sh -> Bash:run.sh:function:main exact 1 file/symbol
+IMPORTS file:run.sh -> file:lib.sh import_resolved 0.9 module/file
+records sha256 b882ad57a96046a5ef012d6cc2589d2571c8e33e8f64c849c17a639bd913533b

@@ -1,0 +1,42 @@
+stats files=1 parsed=1 symbols=10 relations=28 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "store.ts" TypeScript
+symbol TypeScript:store.ts:interface:Store 1-5 "interface Store"
+symbol TypeScript:store.ts:interface:LockingStore 6-8 "interface LockingStore extends Store"
+symbol TypeScript:store.ts:class:MemStore 9-13 "class MemStore implements LockingStore"
+symbol TypeScript:store.ts:method:MemStore.save 10-10 "save(key: string): void" qualified "MemStore.save" in TypeScript:store.ts:class:MemStore
+symbol TypeScript:store.ts:method:MemStore.get 11-11 "get(a: any): string" qualified "MemStore.get" in TypeScript:store.ts:class:MemStore
+symbol TypeScript:store.ts:method:MemStore.lock 12-12 "lock(): void" qualified "MemStore.lock" in TypeScript:store.ts:class:MemStore
+symbol TypeScript:store.ts:function:persist 14-16 "function persist(store: Store)"
+symbol TypeScript:store.ts:function:guarded 17-20 "function guarded(store: LockingStore)"
+symbol TypeScript:store.ts:function:concrete 21-23 "function concrete(m: MemStore)"
+symbol TypeScript:store.ts:function:generic 24-26 "function generic(s: Array<Store>, t: Store | null)"
+CALLS TypeScript:store.ts:function:concrete -> TypeScript:store.ts:method:MemStore.save type_inferred 0.83 file/symbol
+CALLS TypeScript:store.ts:function:guarded -> TypeScript:store.ts:method:MemStore.lock type_inferred 0.72 file/symbol
+CALLS TypeScript:store.ts:function:guarded -> TypeScript:store.ts:method:MemStore.save type_inferred 0.72 file/symbol
+CALLS TypeScript:store.ts:function:persist -> TypeScript:store.ts:method:MemStore.save type_inferred 0.72 file/symbol
+CONTAINS TypeScript:store.ts:class:MemStore -> TypeScript:store.ts:method:MemStore.get exact 1 file/symbol
+CONTAINS TypeScript:store.ts:class:MemStore -> TypeScript:store.ts:method:MemStore.lock exact 1 file/symbol
+CONTAINS TypeScript:store.ts:class:MemStore -> TypeScript:store.ts:method:MemStore.save exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:class:MemStore exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:function:concrete exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:function:generic exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:function:guarded exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:function:persist exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:interface:LockingStore exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:interface:Store exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:method:MemStore.get exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:method:MemStore.lock exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:method:MemStore.save exact 1 file/symbol
+EXTENDS TypeScript:store.ts:interface:LockingStore -> TypeScript:store.ts:interface:Store exact 0.9 file/symbol
+IMPLEMENTS TypeScript:store.ts:class:MemStore -> TypeScript:store.ts:interface:LockingStore exact 0.9 file/symbol
+INHERITS TypeScript:store.ts:interface:LockingStore -> TypeScript:store.ts:interface:Store exact 0.9 file/symbol
+PARAM_TYPE TypeScript:store.ts:function:concrete -> TypeScript:store.ts:class:MemStore exact 0.85 file/symbol
+PARAM_TYPE TypeScript:store.ts:function:generic -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
+PARAM_TYPE TypeScript:store.ts:function:guarded -> TypeScript:store.ts:interface:LockingStore exact 0.85 file/symbol
+PARAM_TYPE TypeScript:store.ts:function:persist -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
+USES_TYPE TypeScript:store.ts:function:concrete -> TypeScript:store.ts:class:MemStore exact 0.85 file/symbol
+USES_TYPE TypeScript:store.ts:function:generic -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
+USES_TYPE TypeScript:store.ts:function:guarded -> TypeScript:store.ts:interface:LockingStore exact 0.85 file/symbol
+USES_TYPE TypeScript:store.ts:function:persist -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
+records sha256 24cc678aaf6f5fd13347af4dc0b30aa471ba3a678fe42530f3f8ba455c6b2424

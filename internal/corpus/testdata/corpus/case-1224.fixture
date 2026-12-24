@@ -1,0 +1,23 @@
+fixture-archive v1
+file "b.py" 131
+from pkg import mod
+from pkg import sub
+from pkg.mod import f as ctl
+
+def run():
+    mod.f()
+    sub.g()
+
+def control():
+    ctl()
+
+file "pkg/__init__.py" 0
+
+file "pkg/mod.py" 22
+def f():
+    return 1
+
+file "pkg/sub/__init__.py" 22
+def g():
+    return 2
+

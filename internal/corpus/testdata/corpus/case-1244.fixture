@@ -1,0 +1,25 @@
+fixture-archive v1
+file "consumer.ts" 174
+import { alpha, Gamma, renamedBeta, delta } from './lib';
+export function consume(): number {
+  const g = new Gamma();
+  return alpha() + g.go() + renamedBeta() + delta();
+}
+
+file "direct.ts" 88
+import { alpha } from './lib/mod';
+export function direct(): number { return alpha(); }
+
+file "lib/index.ts" 108
+export { alpha, Gamma } from './mod';
+export { beta as renamedBeta } from './mod';
+export * from './other';
+
+file "lib/mod.ts" 141
+export function alpha(): number { return 1; }
+export function beta(): number { return 2; }
+export class Gamma { go(): number { return 3; } }
+
+file "lib/other.ts" 46
+export function delta(): number { return 4; }
+

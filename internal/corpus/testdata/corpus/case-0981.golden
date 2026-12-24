@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=4 relations=14 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "app/UserController.php" PHP
+file "routes/web.php" PHP
+external external:route:/api/users route "/api/users"
+external external:route:/late route "/late"
+external external:route:/plain route "/plain"
+symbol PHP:app/UserController.php:class:UserController 3-3 "class UserController"
+symbol PHP:app/UserController.php:method:UserController.index 3-3 "public function index()" qualified "UserController.index" in PHP:app/UserController.php:class:UserController
+symbol PHP:app/UserController.php:method:UserController.plain 3-3 "public function plain()" qualified "UserController.plain" in PHP:app/UserController.php:class:UserController
+symbol PHP:app/UserController.php:method:UserController.show 3-3 "public function show()" qualified "UserController.show" in PHP:app/UserController.php:class:UserController
+CONTAINS PHP:app/UserController.php:class:UserController -> PHP:app/UserController.php:method:UserController.index exact 1 file/symbol
+CONTAINS PHP:app/UserController.php:class:UserController -> PHP:app/UserController.php:method:UserController.plain exact 1 file/symbol
+CONTAINS PHP:app/UserController.php:class:UserController -> PHP:app/UserController.php:method:UserController.show exact 1 file/symbol
+DEFINES file:app/UserController.php -> PHP:app/UserController.php:class:UserController exact 1 file/symbol
+DEFINES file:app/UserController.php -> PHP:app/UserController.php:method:UserController.index exact 1 file/symbol
+DEFINES file:app/UserController.php -> PHP:app/UserController.php:method:UserController.plain exact 1 file/symbol
+DEFINES file:app/UserController.php -> PHP:app/UserController.php:method:UserController.show exact 1 file/symbol
+HANDLES_ROUTE PHP:app/UserController.php:method:UserController.index -> external:route:/api/users exact 0.82 external/route
+HANDLES_ROUTE PHP:app/UserController.php:method:UserController.plain -> external:route:/plain exact 0.82 external/route
+HANDLES_ROUTE PHP:app/UserController.php:method:UserController.show -> external:route:/late exact 0.82 external/route
+IMPORTS file:routes/web.php -> file:app/UserController.php import_resolved 0.87 module/file
+SIMILAR_TO PHP:app/UserController.php:method:UserController.index -> PHP:app/UserController.php:method:UserController.plain pattern 1 workspace/symbol
+SIMILAR_TO PHP:app/UserController.php:method:UserController.index -> PHP:app/UserController.php:method:UserController.show pattern 1 workspace/symbol
+SIMILAR_TO PHP:app/UserController.php:method:UserController.plain -> PHP:app/UserController.php:method:UserController.show pattern 1 workspace/symbol
+records sha256 08005a803010bd3f03307da89fa7a90492cdac2b43a99a484188a32682d4618e

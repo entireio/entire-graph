@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Rule.kt" 104
+package support
+object Rule { fun ready(): Boolean = true }
+class Typed { fun ready(): Boolean = true }
+
+file "use.kt" 302
+package app
+import support.Rule
+import support.Typed
+class Entry {
+    fun positive(): Boolean = Rule.ready()
+    fun negative(): Boolean = !Rule.ready()
+    fun explicit(): Boolean = Rule.ready().not()
+    fun typedNeg(t: Typed): Boolean = !t.ready()
+    fun typedPos(t: Typed): Boolean = t.ready()
+}
+

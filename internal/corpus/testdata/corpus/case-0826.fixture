@@ -1,0 +1,20 @@
+fixture-archive v1
+file "a.test.ts" 122
+import { target, inner } from './target';
+it("works", async () => {
+  target();
+  register(() => {
+    inner();
+  });
+});
+
+file "ctl.ts" 99
+import { target } from './target';
+export function named() {
+  [1].forEach(() => { target(); });
+}
+
+file "target.ts" 77
+export function target() { return 1; }
+export function inner() { return 1; }
+

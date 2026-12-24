@@ -1,0 +1,15 @@
+fixture-archive v1
+file "base.py" 21
+class Base:
+    pass
+
+file "child.py" 52
+from other import Base
+
+class Child(Base):
+    pass
+
+file "other.py" 21
+class Base:
+    pass
+

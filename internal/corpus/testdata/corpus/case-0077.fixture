@@ -1,0 +1,52 @@
+fixture-archive v1
+file "deps.edn" 11
+{:deps {}}
+
+file "src/app/core.clj" 508
+(ns app.core
+  (:require [app.util :as u]
+            [clojure.string :as str])
+  (:import (java.util Date)))
+
+(defprotocol Shape
+  (area [this]))
+
+(defrecord Circle [r]
+  Shape
+  (area [this] (* 3 r r)))
+
+(defmulti render :kind)
+(defmethod render :a [m] (u/helper 1))
+
+(defn local-callee [x] x)
+(defn caller [x]
+  (local-callee (u/helper x)))
+
+(defn quoted-only [x]
+  '(local-callee 1))
+
+(defn commented [x]
+  (comment (local-callee 2))
+  #_(local-callee 3)
+  x)
+
+(defmacro my-macro [x] `(local-callee ~x))
+
+file "src/app/shared.cljc" 75
+(ns app.shared)
+(defn shared-fn [x]
+  #?(:clj (inc x)
+     :cljs (dec x)))
+
+file "src/app/util.clj" 95
+(ns app.util)
+
+(defn helper [x] (inc x))
+(defn- private-helper [x] (helper x))
+(def answer 42)
+
+file "task.bb" 49
+#!/usr/bin/env bb
+(ns script)
+(defn bb-fn [x] x)
+

@@ -1,0 +1,18 @@
+fixture-archive v1
+file "lazy.ts" 86
+export async function load() {
+  const m = await import('./x');
+  return m.heavy();
+}
+
+file "stat.ts" 72
+import { heavy } from './x';
+export function ctl2() { return heavy(); }
+
+file "top.ts" 61
+const p = import('./x');
+export function ctl() { return p; }
+
+file "x.ts" 38
+export function heavy() { return 1; }
+

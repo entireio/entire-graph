@@ -1,0 +1,11 @@
+fixture-archive v1
+file "s.py" 142
+#!/usr/bin/env python3
+# license
+"""Module docstring here."""
+
+def f():
+    # leading comment
+    """Function docstring here."""
+    return 1
+

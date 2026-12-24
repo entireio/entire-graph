@@ -1,0 +1,47 @@
+stats files=4 parsed=4 symbols=12 relations=28 partial_failures=0 completeness=ok
+languages C++=semantic Dart=semantic Java=semantic
+file "A.java" Java
+file "B.java" Java
+file "shape.cpp" C++
+file "w.dart" Dart
+symbol Java:A.java:class:A 1-3 "public class A"
+symbol Java:A.java:method:A.A 2-2 "public A()" qualified "A.A" in Java:A.java:class:A
+symbol Java:B.java:class:B 1-5 "public class B extends A"
+symbol Java:B.java:method:B.make 2-4 "public static A make()" qualified "B.make" in Java:B.java:class:B
+symbol C++:shape.cpp:class:Shape 1-4 "class Shape"
+symbol C++:shape.cpp:method:Shape.area 3-3 "virtual double area() const = 0" qualified "Shape.area" in C++:shape.cpp:class:Shape
+symbol C++:shape.cpp:class:Square 6-11 "class Square : public Shape"
+symbol C++:shape.cpp:method:Square.area 8-10 "double area() const override" qualified "Square.area" in C++:shape.cpp:class:Square
+symbol Dart:w.dart:class:Widget 1-5 "class Widget"
+symbol Dart:w.dart:method:Widget.build 2-4 "String build()" qualified "Widget.build" in Dart:w.dart:class:Widget
+symbol Dart:w.dart:class:Button 7-12 "class Button extends Widget"
+symbol Dart:w.dart:method:Button.build 9-11 "String build()" qualified "Button.build" in Dart:w.dart:class:Button
+CONTAINS C++:shape.cpp:class:Shape -> C++:shape.cpp:method:Shape.area exact 1 file/symbol
+CONTAINS C++:shape.cpp:class:Square -> C++:shape.cpp:method:Square.area exact 1 file/symbol
+CONTAINS Dart:w.dart:class:Button -> Dart:w.dart:method:Button.build exact 1 file/symbol
+CONTAINS Dart:w.dart:class:Widget -> Dart:w.dart:method:Widget.build exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.A exact 1 file/symbol
+CONTAINS Java:B.java:class:B -> Java:B.java:method:B.make exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:A exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.A exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:class:B exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:method:B.make exact 1 file/symbol
+DEFINES file:shape.cpp -> C++:shape.cpp:class:Shape exact 1 file/symbol
+DEFINES file:shape.cpp -> C++:shape.cpp:class:Square exact 1 file/symbol
+DEFINES file:shape.cpp -> C++:shape.cpp:method:Shape.area exact 1 file/symbol
+DEFINES file:shape.cpp -> C++:shape.cpp:method:Square.area exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:class:Button exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:class:Widget exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:method:Button.build exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:method:Widget.build exact 1 file/symbol
+EXTENDS C++:shape.cpp:class:Square -> C++:shape.cpp:class:Shape exact 0.9 file/symbol
+EXTENDS Dart:w.dart:class:Button -> Dart:w.dart:class:Widget exact 0.9 file/symbol
+EXTENDS Java:B.java:class:B -> Java:A.java:class:A name_only 0.85 module/symbol
+INHERITS C++:shape.cpp:class:Square -> C++:shape.cpp:class:Shape exact 0.9 file/symbol
+INHERITS Dart:w.dart:class:Button -> Dart:w.dart:class:Widget exact 0.9 file/symbol
+INHERITS Java:B.java:class:B -> Java:A.java:class:A name_only 0.85 module/symbol
+OVERRIDES C++:shape.cpp:method:Square.area -> C++:shape.cpp:method:Shape.area exact 0.85 module/symbol
+OVERRIDES Dart:w.dart:method:Button.build -> Dart:w.dart:method:Widget.build exact 0.85 module/symbol
+RETURNS_TYPE Java:B.java:method:B.make -> Java:A.java:class:A name_only 0.75 module/symbol
+USES_TYPE Java:B.java:method:B.make -> Java:A.java:class:A name_only 0.75 module/symbol
+records sha256 71e6641f4f371aea6bd0f70ee26e947271ed88eb6447402362ae825cf7a8712c

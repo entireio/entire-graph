@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.kt" 177
+package p
+class Vm {
+    val city: StateFlow<String>
+        field = MutableStateFlow("")
+    fun update(v: String) { helper(v) }
+    fun second() {}
+}
+fun helper(v: String) {}
+
+file "ctl.kt" 128
+package p
+class Vm2 {
+    var name: String = ""
+        set(value) { field = value }
+    fun update2(v: String) { helper(v) }
+}
+

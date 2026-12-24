@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:target 1-2 "def target()"
+symbol Python:a.py:function:dirty_caller 4-5 "def dirty_caller()"
+CALLS Python:a.py:function:dirty_caller -> Python:a.py:function:target exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:target -> Python:a.py:function:dirty_caller exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:dirty_caller exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:target exact 1 file/symbol
+records sha256 19b68e2784dea9d7e67a79a692d4408205192db8327ee10e7f935a0f1c0094e9

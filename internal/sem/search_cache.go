@@ -123,6 +123,11 @@ type cachedSearchSnapshot struct {
 	// consumes them. Preserve those internal fields so a complete preindex can
 	// derive an exact selective view without reparsing source files.
 	FileLines map[string]int `json:"file_lines,omitempty"`
+	// ByteOrderMarkedFiles are the IDs of files recorded as starting with a
+	// byte-order mark (FileRecord.ByteOrderMarked); ByteOrderMarksRecorded
+	// says the list is complete, so a warm query need not scan for them.
+	ByteOrderMarkedFiles   []string `json:"byte_order_marked_files,omitempty"`
+	ByteOrderMarksRecorded bool     `json:"byte_order_marks_recorded,omitempty"`
 	// GeneratedFiles lists the IDs of files whose opening comments carry a
 	// code generator's notice (FileRecord.Generated).
 	GeneratedFiles   []string                         `json:"generated_files,omitempty"`
@@ -215,6 +220,9 @@ type preloadedCompleteSnapshot struct {
 	// Only query may defer materializing the records until preselection.
 	// When set, snapshot contains the full header, files and fresh history.
 	store *searchSelectionStore
+	// byteOrderMarksRecorded says the cache recorded FileRecord.ByteOrderMarked
+	// for every file of snapshot, so search need not scan for the marks.
+	byteOrderMarksRecorded bool
 }
 
 func loadCachedCompleteSearchSnapshot(
@@ -304,9 +312,10 @@ func loadSearchPreindex(
 		return preloadedCompleteSnapshot{}, false, nil
 	}
 	return preloadedCompleteSnapshot{
-		snapshot:        cached.Snapshot,
-		generation:      generation,
-		generationKnown: generationErr == nil,
+		snapshot:               cached.Snapshot,
+		generation:             generation,
+		generationKnown:        generationErr == nil,
+		byteOrderMarksRecorded: cached.ByteOrderMarksRecorded,
 	}, true, nil
 }
 
@@ -1070,7 +1079,11 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 	cache.Worktree = options.Worktree
 	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
 	cache.Snapshot = snapshot
+	cache.ByteOrderMarksRecorded = true
 	for _, file := range snapshot.Files {
+		if file.ByteOrderMarked {
+			cache.ByteOrderMarkedFiles = append(cache.ByteOrderMarkedFiles, file.ID)
+		}
 		if file.Generated {
 			cache.GeneratedFiles = append(cache.GeneratedFiles, file.ID)
 		}
@@ -1161,14 +1174,20 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 }
 
 func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
+	marked := make(map[string]bool, len(cache.ByteOrderMarkedFiles))
+	for _, id := range cache.ByteOrderMarkedFiles {
+		marked[id] = true
+	}
 	generated := make(map[string]bool, len(cache.GeneratedFiles))
 	for _, id := range cache.GeneratedFiles {
 		generated[id] = true
 	}
 	for index := range cache.Snapshot.Files {
 		cache.Snapshot.Files[index].Lines = cache.FileLines[cache.Snapshot.Files[index].ID]
+		cache.Snapshot.Files[index].ByteOrderMarked = marked[cache.Snapshot.Files[index].ID]
 		cache.Snapshot.Files[index].Generated = generated[cache.Snapshot.Files[index].ID]
 	}
+
 	localIDs := make(map[string]bool, len(cache.LocalSymbolIDs))
 	for _, id := range cache.LocalSymbolIDs {
 		localIDs[id] = true

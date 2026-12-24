@@ -1,0 +1,13 @@
+fixture-archive v1
+file ".github/tool.py" 27
+def ghfunc():
+    return 1
+
+file ".kb/notes.py" 27
+def kbfunc():
+    return 1
+
+file "src/m.py" 25
+def main():
+    return 1
+

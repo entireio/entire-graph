@@ -1,0 +1,33 @@
+stats files=5 parsed=5 symbols=8 relations=17 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "src/Other/Pivot.php" PHP
+file "src/Pivot.php" PHP
+file "src/PivotRow.php" PHP
+file "src/PivotTable.php" PHP
+file "src/Use.php" PHP
+symbol PHP:src/Other/Pivot.php:class:Pivot 3-3 "class Pivot"
+symbol PHP:src/Other/Pivot.php:method:Pivot.go 3-3 "public function go()" qualified "Pivot.go" in PHP:src/Other/Pivot.php:class:Pivot
+symbol PHP:src/Pivot.php:class:Pivot 3-3 "class Pivot"
+symbol PHP:src/Pivot.php:method:Pivot.go 3-3 "public function go()" qualified "Pivot.go" in PHP:src/Pivot.php:class:Pivot
+symbol PHP:src/PivotRow.php:class:PivotRow 3-3 "class PivotRow"
+symbol PHP:src/PivotTable.php:class:PivotTable 3-3 "class PivotTable"
+symbol PHP:src/Use.php:class:UseIt 4-6 "class UseIt extends Pivot"
+symbol PHP:src/Use.php:method:UseIt.run 5-5 "public function run()" qualified "UseIt.run" in PHP:src/Use.php:class:UseIt
+CALLS PHP:src/Use.php:method:UseIt.run -> PHP:src/Pivot.php:method:Pivot.go type_inferred 0.85 module/symbol
+CONSTRUCTS PHP:src/Use.php:method:UseIt.run -> PHP:src/Pivot.php:class:Pivot import_resolved 0.86 module/symbol
+CONTAINS PHP:src/Other/Pivot.php:class:Pivot -> PHP:src/Other/Pivot.php:method:Pivot.go exact 1 file/symbol
+CONTAINS PHP:src/Pivot.php:class:Pivot -> PHP:src/Pivot.php:method:Pivot.go exact 1 file/symbol
+CONTAINS PHP:src/Use.php:class:UseIt -> PHP:src/Use.php:method:UseIt.run exact 1 file/symbol
+DEFINES file:src/Other/Pivot.php -> PHP:src/Other/Pivot.php:class:Pivot exact 1 file/symbol
+DEFINES file:src/Other/Pivot.php -> PHP:src/Other/Pivot.php:method:Pivot.go exact 1 file/symbol
+DEFINES file:src/Pivot.php -> PHP:src/Pivot.php:class:Pivot exact 1 file/symbol
+DEFINES file:src/Pivot.php -> PHP:src/Pivot.php:method:Pivot.go exact 1 file/symbol
+DEFINES file:src/PivotRow.php -> PHP:src/PivotRow.php:class:PivotRow exact 1 file/symbol
+DEFINES file:src/PivotTable.php -> PHP:src/PivotTable.php:class:PivotTable exact 1 file/symbol
+DEFINES file:src/Use.php -> PHP:src/Use.php:class:UseIt exact 1 file/symbol
+DEFINES file:src/Use.php -> PHP:src/Use.php:method:UseIt.run exact 1 file/symbol
+EXTENDS PHP:src/Use.php:class:UseIt -> PHP:src/Pivot.php:class:Pivot name_only 0.85 module/symbol
+IMPORTS file:src/Use.php -> file:src/Pivot.php import_resolved 0.87 module/file
+INHERITS PHP:src/Use.php:class:UseIt -> PHP:src/Pivot.php:class:Pivot name_only 0.85 module/symbol
+SIMILAR_TO PHP:src/Other/Pivot.php:method:Pivot.go -> PHP:src/Pivot.php:method:Pivot.go pattern 1 workspace/symbol
+records sha256 cf67ded8cb4d469daba0ff8367b50bd10ff6160b1cadc1c708c4a3303b81fb62

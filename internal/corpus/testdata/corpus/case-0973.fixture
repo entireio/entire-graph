@@ -1,0 +1,23 @@
+fixture-archive v1
+file "base.py" 145
+class Base:
+    def helper(self):
+        return 1
+    @classmethod
+    def make(cls):
+        return cls()
+    def over(self):
+        return 0
+
+file "child.py" 203
+from base import Base
+
+class Child(Base):
+    def run(self):
+        return self.helper()
+    @classmethod
+    def build(cls):
+        return cls.make()
+    def over(self):
+        return super().over()
+

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "src/impl/real.ts" 46
+export function realFn(): number { return 1 }
+
+file "src/rel.ts" 137
+import { fetchUser } from './types/api';
+import { realFn } from './impl/real';
+export function go() { realFn(); return fetchUser('1'); }
+
+file "src/types/api.d.ts" 96
+export interface ApiUser { id: string }
+export declare function fetchUser(id: string): ApiUser;
+
+file "src/view.ts" 142
+import type { ApiUser } from '#app/types/api';
+import { realFn } from '#app/impl/real';
+export function show(u: ApiUser) { return realFn(); }
+
+file "tsconfig.json" 76
+{ "compilerOptions": { "baseUrl": ".", "paths": { "#app/*": ["src/*"] } } }
+

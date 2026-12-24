@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Ctl.java" 155
+class JBase { void hello() {} }
+interface JRepo { void save(); }
+class JUserService extends JBase implements JRepo {
+    public void save() { hello(); }
+}
+
+file "S.groovy" 149
+class Base {
+    void hello() {}
+}
+interface Repo {
+    void save()
+}
+class UserService extends Base implements Repo {
+    void save() { hello() }
+}
+

@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "m.sql" SQL
+symbol SQL:m.sql:table:users 1-3 "CREATE TABLE \"users\" ( \"id\" serial PRIMARY KEY NOT NULL )"
+symbol SQL:m.sql:table:public.companies 4-6 "CREATE TABLE \"public\".\"companies\" ( \"id\" serial PRIMARY KEY NOT NULL )" qualified "public.companies"
+symbol SQL:m.sql:table:archive.users 7-9 "CREATE TABLE archive.users ( id integer PRIMARY KEY )" qualified "archive.users"
+symbol SQL:m.sql:table:posts 10-13 "CREATE TABLE \"posts\" ( \"id\" serial PRIMARY KEY NOT NULL, \"user_id\" integer NOT NULL )"
+DEFINES file:m.sql -> SQL:m.sql:table:archive.users exact 1 file/symbol
+DEFINES file:m.sql -> SQL:m.sql:table:posts exact 1 file/symbol
+DEFINES file:m.sql -> SQL:m.sql:table:public.companies exact 1 file/symbol
+DEFINES file:m.sql -> SQL:m.sql:table:users exact 1 file/symbol
+records sha256 ab15daa2c30371d93811c65364686917e4bb8bdc1a2c386ffe81b465d55390f4

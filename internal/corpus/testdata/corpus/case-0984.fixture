@@ -1,0 +1,11 @@
+fixture-archive v1
+file "ctl.sql" 119
+CREATE TABLE c1 (id int);
+CREATE VIEW flat AS SELECT a.id FROM c1 a JOIN c1 b ON a.id = b.id JOIN c1 c ON c.id = b.id;
+
+file "v.sql" 399
+CREATE TABLE t1 (id int);
+CREATE VIEW big AS SELECT a.id FROM ((((((((t1 a JOIN t1 b ON (a.id = b.id)) JOIN t1 c ON (c.id = b.id)) JOIN t1 d ON (d.id = c.id)) JOIN t1 e ON (e.id = d.id)) JOIN t1 f ON (f.id = e.id)) JOIN t1 g ON (g.id = f.id)) JOIN t1 h ON (h.id = g.id)) JOIN t1 i ON (i.id = h.id));
+CREATE VIEW small AS SELECT a.id FROM (t1 a JOIN t1 b ON (a.id = b.id));
+CREATE TABLE t2 (id int);
+

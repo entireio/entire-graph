@@ -1,0 +1,19 @@
+fixture-archive v1
+file "lib.php" 706
+<?php
+namespace App;
+interface Cache { public function get($k); }
+trait Logs { public function log($m) {} }
+enum Suit { case Hearts; }
+class Base { public function boot() {} protected function hidden() {} }
+class FileCache extends Base implements Cache {
+  use Logs;
+  public function get($k) { $this->log($k); self::make(); parent::boot(); return static::make(); }
+  public static function make() { return new FileCache(); }
+}
+function typed(FileCache $c, ?FileCache $n) { $c->get(1); $n?->get(2); $x = new FileCache(); $x->get(3); FileCache::make(); }
+$h = fn($x) => typed($x, null);
+$g = function () { return helper_fn(); };
+function helper_fn() {}
+array_map(function ($v) { return helper_fn(); }, []);
+

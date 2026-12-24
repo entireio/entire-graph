@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.ts" 243
+export function target(x: number): number { return x + 1; }
+
+export function caller(): number {
+  const a = target(1);
+  const b = target(2);
+  const c = target(3);
+  return a + b + c;
+}
+
+export function once(): number {
+  return target(9);
+}
+

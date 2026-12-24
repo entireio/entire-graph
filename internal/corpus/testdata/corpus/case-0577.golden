@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic
+file "led.cpp" C++
+file "led.h" C
+file "sketch.ino" C++
+symbol C++:led.cpp:function:led_init 2-3 "void led_init()"
+symbol C++:led.cpp:function:led_toggle 4-5 "void led_toggle()"
+symbol C++:sketch.ino:function:setup 2-4 "void setup()"
+symbol C++:sketch.ino:function:loop 5-7 "void loop()"
+CALLS C++:sketch.ino:function:loop -> C++:led.cpp:function:led_toggle name_only 0.68 workspace/symbol
+CALLS C++:sketch.ino:function:setup -> C++:led.cpp:function:led_init name_only 0.68 workspace/symbol
+DEFINES file:led.cpp -> C++:led.cpp:function:led_init exact 1 file/symbol
+DEFINES file:led.cpp -> C++:led.cpp:function:led_toggle exact 1 file/symbol
+DEFINES file:sketch.ino -> C++:sketch.ino:function:loop exact 1 file/symbol
+DEFINES file:sketch.ino -> C++:sketch.ino:function:setup exact 1 file/symbol
+IMPORTS file:led.cpp -> file:led.h import_resolved 0.95 module/file
+IMPORTS file:sketch.ino -> file:led.h import_resolved 0.95 module/file
+records sha256 959010b6febc7eecd470aeb6216ca1669c47b6da62b344a386538c69270c7f37

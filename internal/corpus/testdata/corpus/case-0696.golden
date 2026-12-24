@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Alias.scala" Scala
+symbol Scala:Alias.scala:class:Payload 1-1 "class Payload"
+symbol Scala:Alias.scala:class:Token 2-2 "class Token"
+symbol Scala:Alias.scala:trait:Repo 3-6 "trait Repo"
+symbol Scala:Alias.scala:type:Alias 4-4 "type Alias = List[Payload]" in Scala:Alias.scala:trait:Repo
+CONTAINS Scala:Alias.scala:trait:Repo -> Scala:Alias.scala:type:Alias exact 1 file/symbol
+DEFINES file:Alias.scala -> Scala:Alias.scala:class:Payload exact 1 file/symbol
+DEFINES file:Alias.scala -> Scala:Alias.scala:class:Token exact 1 file/symbol
+DEFINES file:Alias.scala -> Scala:Alias.scala:trait:Repo exact 1 file/symbol
+DEFINES file:Alias.scala -> Scala:Alias.scala:type:Alias exact 1 file/symbol
+records sha256 e879f73889729a5421a8b4147f24e9eec8d8afffcd5f0e2c077f3c6449f68566

@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages YAML=semantic
+file "template.yaml" YAML
+symbol YAML:template.yaml:section:AWSTemplateFormatVersion 1-1 "section AWSTemplateFormatVersion"
+symbol YAML:template.yaml:section:Resources 2-11 "section Resources"
+DEFINES file:template.yaml -> YAML:template.yaml:section:AWSTemplateFormatVersion exact 1 file/symbol
+DEFINES file:template.yaml -> YAML:template.yaml:section:Resources exact 1 file/symbol
+records sha256 b193e88b8684add7311db3822c2e09d7e53c01c7e2326a557791ed1a62966364

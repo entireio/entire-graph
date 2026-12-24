@@ -1,0 +1,63 @@
+fixture-archive v1
+file "a/base.ts" 58
+export class Base {
+  run(): number {
+    return 1;
+  }
+}
+
+file "a/child.ts" 111
+import { Base } from "./base";
+export class Child extends Base {
+  go(): number {
+    return this.run();
+  }
+}
+
+file "b/base.ts" 95
+export class Base {
+  run(): number {
+    return 2;
+  }
+  only(): number {
+    return 3;
+  }
+}
+
+file "b/child.ts" 126
+import { Base } from "./base";
+export class Child2 extends Base {
+  go(): number {
+    return this.run() + this.only();
+  }
+}
+
+file "bom.go" 48
+﻿package main
+
+func BomGo() int {
+	return 1
+}
+
+file "bom.py" 30
+﻿def bom_py():
+    return 1
+
+file "bom.ts" 107
+﻿export function bomFn(): number {
+  return 1;
+}
+export class BomC {
+  m(): number { return bomFn(); }
+}
+
+file "iface.ts" 76
+export interface Y { y(): void }
+export interface X extends Y { x(): void }
+
+file "usebom.ts" 81
+import { bomFn } from "./bom";
+export function u(): number {
+  return bomFn();
+}
+

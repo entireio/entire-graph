@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=7 relations=20 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:Mode 1-1 "public class Mode"
+symbol C#:A.cs:class:Label 2-2 "public class Label"
+symbol C#:A.cs:class:Real 3-3 "public class Real"
+symbol C#:A.cs:class:T 4-8 "public class T"
+symbol C#:A.cs:method:T.Get 5-5 "public (int Mode, string Label) Get()" qualified "T.Get" in C#:A.cs:class:T
+symbol C#:A.cs:method:T.Get2 6-6 "public (Real r, int n) Get2()" qualified "T.Get2" in C#:A.cs:class:T
+symbol C#:A.cs:method:T.Take 7-7 "public void Take((int Mode, string Label) p)" qualified "T.Take" in C#:A.cs:class:T
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T.Get exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T.Get2 exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T.Take exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Label exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Mode exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Real exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:T exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T.Get exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T.Get2 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T.Take exact 1 file/symbol
+PARAM_TYPE C#:A.cs:method:T.Take -> C#:A.cs:class:Label exact 0.85 file/symbol
+PARAM_TYPE C#:A.cs:method:T.Take -> C#:A.cs:class:Mode exact 0.85 file/symbol
+RETURNS_TYPE C#:A.cs:method:T.Get2 -> C#:A.cs:class:Real exact 0.85 file/symbol
+RETURNS_TYPE C#:A.cs:method:T.Get -> C#:A.cs:class:Label exact 0.85 file/symbol
+RETURNS_TYPE C#:A.cs:method:T.Get -> C#:A.cs:class:Mode exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:T.Get2 -> C#:A.cs:class:Real exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:T.Get -> C#:A.cs:class:Label exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:T.Get -> C#:A.cs:class:Mode exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:T.Take -> C#:A.cs:class:Label exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:T.Take -> C#:A.cs:class:Mode exact 0.85 file/symbol
+records sha256 2e31060cebedc2603e7c071d8dfb3f4642a169eb9bababa342d8f50a7cb4c7e2

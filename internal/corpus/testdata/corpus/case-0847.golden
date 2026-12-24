@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "frames.ts" TypeScript
+symbol TypeScript:frames.ts:function:appendFrame 1-3 "function appendFrame(e: any)"
+symbol TypeScript:frames.ts:function:confirm 4-4 "function confirm()"
+symbol TypeScript:frames.ts:function:ask 5-7 "function ask()"
+symbol TypeScript:frames.ts:function:ctl 8-10 "function ctl()"
+CALLS TypeScript:frames.ts:function:ctl -> TypeScript:frames.ts:function:confirm exact 0.92 file/symbol
+DATA_FLOWS TypeScript:frames.ts:function:confirm -> TypeScript:frames.ts:function:ctl exact 0.75 file/symbol
+DEFINES file:frames.ts -> TypeScript:frames.ts:function:appendFrame exact 1 file/symbol
+DEFINES file:frames.ts -> TypeScript:frames.ts:function:ask exact 1 file/symbol
+DEFINES file:frames.ts -> TypeScript:frames.ts:function:confirm exact 1 file/symbol
+DEFINES file:frames.ts -> TypeScript:frames.ts:function:ctl exact 1 file/symbol
+records sha256 6fbb969d4d28d0eaed9966a217b9758ccd694c46078b19c320fe1c83b0b44a06

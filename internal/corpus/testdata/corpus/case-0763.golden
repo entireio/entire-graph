@@ -1,0 +1,48 @@
+stats files=2 parsed=2 symbols=13 relations=30 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/p.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/p.go:type:Item 3-3 "Item struct{}"
+symbol Go:p/p.go:type:Box 5-5 "Box[T any] struct{ val T }"
+symbol Go:p/p.go:field:Box.val 5-5 "val T" qualified "Box.val" in Go:p/p.go:type:Box
+symbol Go:p/p.go:method:Box.Get 7-7 "func (b *Box[T]) Get() T" qualified "Box.Get" in Go:p/p.go:type:Box
+symbol Go:p/p.go:type:Plain 9-9 "Plain struct{}"
+symbol Go:p/p.go:method:Plain.Get 11-11 "func (p *Plain) Get() int" qualified "Plain.Get" in Go:p/p.go:type:Plain
+symbol Go:p/p.go:function:UseBox 13-13 "func UseBox(b *Box[Item]) Item"
+symbol Go:p/p.go:function:UsePlain 15-15 "func UsePlain(p *Plain) int"
+symbol Go:p/p.go:type:K 17-17 "K struct{}"
+symbol Go:p/p.go:function:Ident 19-19 "func Ident[K comparable](k K) K"
+symbol Go:p/p.go:type:Pair 21-21 "Pair[A, B any] struct{}"
+symbol Go:p/p.go:method:Pair.Swap 23-23 "func (p Pair[A, B]) Swap()" qualified "Pair.Swap" in Go:p/p.go:type:Pair
+CALLS Go:p/p.go:function:UseBox -> Go:p/p.go:method:Box.Get type_inferred 0.85 file/symbol
+CALLS Go:p/p.go:function:UsePlain -> Go:p/p.go:method:Plain.Get type_inferred 0.85 file/symbol
+CONTAINS Go:p/p.go:type:Box -> Go:p/p.go:field:Box.val exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Box -> Go:p/p.go:method:Box.Get exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Pair -> Go:p/p.go:method:Pair.Swap exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Plain -> Go:p/p.go:method:Plain.Get exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:field:Box.val exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:Ident exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:UseBox exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:UsePlain exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Box.Get exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Pair.Swap exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Plain.Get exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Box exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Item exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:K exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Pair exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Plain exact 1 file/symbol
+PARAM_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Box exact 0.85 file/symbol
+PARAM_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Item exact 0.85 file/symbol
+PARAM_TYPE Go:p/p.go:function:UsePlain -> Go:p/p.go:type:Plain exact 0.85 file/symbol
+READS_FIELD Go:p/p.go:method:Box.Get -> Go:p/p.go:field:Box.val type_inferred 0.9 file/symbol
+RETURNS_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Item exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Box exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Item exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:function:UsePlain -> Go:p/p.go:type:Plain exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Box.Get -> Go:p/p.go:type:Box exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Pair.Swap -> Go:p/p.go:type:Pair exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Plain.Get -> Go:p/p.go:type:Plain exact 0.85 file/symbol
+records sha256 1d7d5e04a6a95694325a7f1318ef0d0b52d77d8dc17e26ba72005080e34c0dbd

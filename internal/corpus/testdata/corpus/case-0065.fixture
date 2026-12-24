@@ -1,0 +1,24 @@
+fixture-archive v1
+file "Geometry.hs" 73
+module Geometry (scale) where
+
+scale :: Double -> Double
+scale x = x * 2
+
+file "Shapes.hs" 287
+module Shapes where
+
+import Geometry (scale)
+
+data Shape = Circle Double | Square Double
+
+area :: Shape -> Double
+area (Circle r) = 3.14 * r * r
+area (Square s) = s * s
+
+totalArea :: [Shape] -> Double
+totalArea xs = sum (map area xs)
+
+bigger :: Shape -> Double
+bigger s = scale (area s)
+

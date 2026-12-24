@@ -1,0 +1,13 @@
+fixture-archive v1
+file "A.cs" 380
+public class Base { public Base(int a) { BaseInit(); } void BaseInit() {} }
+public class X : Base {
+    public X() : this(1, 2) {}
+    public X(int a, int b) : base(Compute(a)) { Init(); }
+    static X() { StaticInit(); }
+    static int Compute(int a) { return a; }
+    void Init() {}
+    static void StaticInit() {}
+}
+public class U { public void Go() { var x = new X(1, 2); } }
+

@@ -1,0 +1,27 @@
+fixture-archive v1
+file "liba/aaa_other.cc" 67
+namespace other {
+struct Conn {
+    int fd;
+    void close();
+};
+}
+
+file "liba/net.cc" 65
+namespace net {
+struct Conn {
+    int fd;
+    void close();
+};
+}
+
+file "liba/use.cc" 122
+#include "net.h"
+net::Conn open_conn() {
+    net::Conn c;
+    return c;
+}
+void use_conn(net::Conn* c) {
+    c->close();
+}
+

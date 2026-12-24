@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Over.java" Java
+symbol Java:Over.java:class:Over 1-8 "class Over"
+symbol Java:Over.java:method:Over.run#sig:cbc16e1a7dbd6b29 2-2 "void run(String s)" qualified "Over.run" in Java:Over.java:class:Over
+symbol Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4 3-3 "void run(int x, int y)" qualified "Over.run" in Java:Over.java:class:Over
+symbol Java:Over.java:method:Over.a 4-4 "void a()" qualified "Over.a" in Java:Over.java:class:Over
+symbol Java:Over.java:method:Over.b 5-5 "void b()" qualified "Over.b" in Java:Over.java:class:Over
+symbol Java:Over.java:method:Over.c1 6-6 "void c1()" qualified "Over.c1" in Java:Over.java:class:Over
+symbol Java:Over.java:method:Over.c2 7-7 "void c2()" qualified "Over.c2" in Java:Over.java:class:Over
+CALLS Java:Over.java:method:Over.c1 -> Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4 name_only 0.62 file/symbol
+CALLS Java:Over.java:method:Over.c2 -> Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4 name_only 0.62 file/symbol
+CALLS Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4 -> Java:Over.java:method:Over.b exact 0.92 file/symbol
+CALLS Java:Over.java:method:Over.run#sig:cbc16e1a7dbd6b29 -> Java:Over.java:method:Over.a exact 0.92 file/symbol
+CONTAINS Java:Over.java:class:Over -> Java:Over.java:method:Over.a exact 1 file/symbol
+CONTAINS Java:Over.java:class:Over -> Java:Over.java:method:Over.b exact 1 file/symbol
+CONTAINS Java:Over.java:class:Over -> Java:Over.java:method:Over.c1 exact 1 file/symbol
+CONTAINS Java:Over.java:class:Over -> Java:Over.java:method:Over.c2 exact 1 file/symbol
+CONTAINS Java:Over.java:class:Over -> Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4 exact 1 file/symbol
+CONTAINS Java:Over.java:class:Over -> Java:Over.java:method:Over.run#sig:cbc16e1a7dbd6b29 exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:class:Over exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:Over.a exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:Over.b exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:Over.c1 exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:Over.c2 exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4 exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:Over.run#sig:cbc16e1a7dbd6b29 exact 1 file/symbol
+records sha256 ae3ffd44f71714e4a555f340fe7328a538d231d8d9565ee46929443e682953af

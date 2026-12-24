@@ -1,0 +1,26 @@
+stats files=6 parsed=6 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages C=semantic JavaScript=semantic TypeScript=semantic
+file "foo.c" C
+file "foo.h" C
+file "main.c" C
+file "src/index.js" JavaScript
+file "src/index.ts" TypeScript
+file "src/use.ts" TypeScript
+symbol C:foo.c:function:foo_fn 2-2 "int foo_fn(int x)"
+symbol C:main.c:function:main 2-2 "int main(void)"
+symbol JavaScript:src/index.js:function:b 1-1 "function b()"
+symbol TypeScript:src/index.ts:function:a 1-1 "function a()"
+symbol TypeScript:src/use.ts:function:u 2-2 "function u()"
+CALLS C:main.c:function:main -> C:foo.c:function:foo_fn name_only 0.68 workspace/symbol
+CALLS TypeScript:src/use.ts:function:u -> TypeScript:src/index.ts:function:a import_resolved 0.86 module/symbol
+DATA_FLOWS C:foo.c:function:foo_fn -> C:main.c:function:main name_only 0.68 workspace/symbol
+DATA_FLOWS TypeScript:src/index.ts:function:a -> TypeScript:src/use.ts:function:u import_resolved 0.75 module/symbol
+DEFINES file:foo.c -> C:foo.c:function:foo_fn exact 1 file/symbol
+DEFINES file:main.c -> C:main.c:function:main exact 1 file/symbol
+DEFINES file:src/index.js -> JavaScript:src/index.js:function:b exact 1 file/symbol
+DEFINES file:src/index.ts -> TypeScript:src/index.ts:function:a exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:u exact 1 file/symbol
+IMPORTS file:foo.c -> file:foo.h import_resolved 0.95 module/file
+IMPORTS file:main.c -> file:foo.h import_resolved 0.95 module/file
+IMPORTS file:src/use.ts -> file:src/index.ts import_resolved 0.95 module/file
+records sha256 ef1cd446c9b9111c77488b206784ea7ff3f48aaf0e59175b55f1d3e875924c84

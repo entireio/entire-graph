@@ -1,0 +1,33 @@
+fixture-archive v1
+file "a.py" 256
+def log_call(fn):
+    return fn
+
+def retry(times):
+    def deco(fn):
+        return fn
+    return deco
+
+class Svc:
+    @log_call
+    def plain(self):
+        return 1
+
+    @retry(3)
+    def flaky(self):
+        return 2
+
+@log_call
+def free():
+    return 3
+
+file "b.ts" 292
+export function Log(t: any, k?: any, d?: any): any { return d; }
+export function Auth(role: string) { return function (t: any, k?: any, d?: any): any { return d; }; }
+export function Entity(c: any): any { return c; }
+@Entity
+export class TSvc {
+  @Log other() {}
+  @Auth('admin') doIt() {}
+}
+

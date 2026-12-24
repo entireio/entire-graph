@@ -1,0 +1,20 @@
+fixture-archive v1
+file "src/a/Foo.java" 62
+package a;
+public class Foo {
+  public static void run() {}
+}
+
+file "src/app/Main.java" 76
+package app;
+import a.Foo;
+public class Main {
+  void go() { Foo.run(); }
+}
+
+file "src/b/Foo.java" 62
+package b;
+public class Foo {
+  public static void run() {}
+}
+

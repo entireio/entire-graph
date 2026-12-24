@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "lib/foo.js" JavaScript
+file "main.js" JavaScript
+external external:import:./lib/foo.js#frag import "./lib/foo.js#frag"
+external external:import:./lib/foo.js?v=134 import "./lib/foo.js?v=134"
+symbol JavaScript:lib/foo.js:function:foo 1-1 "function foo()"
+symbol JavaScript:main.js:function:m 3-3 "function m()"
+DEFINES file:lib/foo.js -> JavaScript:lib/foo.js:function:foo exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:m exact 1 file/symbol
+IMPORTS file:main.js -> external:import:./lib/foo.js#frag name_only 0.8 external/external
+IMPORTS file:main.js -> external:import:./lib/foo.js?v=134 name_only 0.8 external/external
+records sha256 809fa27d21a47995801e2f59594b1166122e4d0e4682f0134445940aaba6ff0d

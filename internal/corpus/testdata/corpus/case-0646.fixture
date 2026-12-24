@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/lib/foo.ts" 36
+export function foo() { return 1; }
+
+file "src/lib/index.ts" 52
+export * as ns from "./foo";
+export * from "./foo";
+
+file "src/routes/page.ts" 145
+import { ns } from "../lib";
+import { foo } from "../lib";
+export function page() { return ns.foo(); }
+export function page2() { return foo(); }
+

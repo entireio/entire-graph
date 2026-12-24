@@ -1,0 +1,9 @@
+fixture-archive v1
+file "f.jl" 103
+struct Box{T}
+    v::T
+end
+helper(x) = x
+(b::Box)(x, y) = helper(x)
+(b::Box{T})(x) where T = helper(x)
+

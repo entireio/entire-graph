@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "aliased.py" Python
+file "control.py" Python
+file "ws.py" Python
+external external:import:ws.Workspace import "ws.Workspace"
+symbol Python:aliased.py:function:aliased 4-5 "def aliased()"
+symbol Python:control.py:function:control 4-5 "def control()"
+symbol Python:ws.py:class:Workspace 1-4 "class Workspace"
+symbol Python:ws.py:method:Workspace.open 2-4 "def open(cls)" qualified "Workspace.open" in Python:ws.py:class:Workspace
+symbol Python:ws.py:class:Door 6-8 "class Door"
+symbol Python:ws.py:method:Door.open 7-8 "def open(self)" qualified "Door.open" in Python:ws.py:class:Door
+CALLS Python:aliased.py:function:aliased -> Python:ws.py:method:Door.open import_resolved 0.84 module/symbol
+CALLS Python:aliased.py:function:aliased -> Python:ws.py:method:Workspace.open import_resolved 0.84 module/symbol
+CALLS Python:control.py:function:control -> Python:ws.py:method:Workspace.open type_inferred 0.82 module/symbol
+CONTAINS Python:ws.py:class:Door -> Python:ws.py:method:Door.open exact 1 file/symbol
+CONTAINS Python:ws.py:class:Workspace -> Python:ws.py:method:Workspace.open exact 1 file/symbol
+DEFINES file:aliased.py -> Python:aliased.py:function:aliased exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:function:control exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:class:Door exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:class:Workspace exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:method:Door.open exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:method:Workspace.open exact 1 file/symbol
+IMPORTS file:aliased.py -> external:import:ws.Workspace name_only 0.8 external/external
+IMPORTS file:aliased.py -> file:ws.py import_resolved 0.88 module/file
+IMPORTS file:control.py -> external:import:ws.Workspace name_only 0.8 external/external
+IMPORTS file:control.py -> file:ws.py import_resolved 0.88 module/file
+records sha256 0b9f03c8e94ad27ea97f54338957556389bd2616cafe8c0e8f4469bcd45cf52c

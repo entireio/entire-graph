@@ -1,0 +1,25 @@
+stats files=4 parsed=4 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a/context.ts" TypeScript
+file "b/context.ts" TypeScript
+file "use.ts" TypeScript
+file "z/context.ts" TypeScript
+symbol TypeScript:a/context.ts:class:Context 1-1 "class Context"
+symbol TypeScript:a/context.ts:method:Context.text 1-1 "text()" qualified "Context.text" in TypeScript:a/context.ts:class:Context
+symbol TypeScript:b/context.ts:interface:Context 1-1 "interface Context"
+symbol TypeScript:use.ts:function:handler 2-2 "function handler(c: Context)"
+symbol TypeScript:z/context.ts:class:Context 1-1 "class Context"
+symbol TypeScript:z/context.ts:method:Context.text 1-1 "text()" qualified "Context.text" in TypeScript:z/context.ts:class:Context
+CALLS TypeScript:use.ts:function:handler -> TypeScript:z/context.ts:method:Context.text type_inferred 0.83 module/symbol
+CONTAINS TypeScript:a/context.ts:class:Context -> TypeScript:a/context.ts:method:Context.text exact 1 file/symbol
+CONTAINS TypeScript:z/context.ts:class:Context -> TypeScript:z/context.ts:method:Context.text exact 1 file/symbol
+DEFINES file:a/context.ts -> TypeScript:a/context.ts:class:Context exact 1 file/symbol
+DEFINES file:a/context.ts -> TypeScript:a/context.ts:method:Context.text exact 1 file/symbol
+DEFINES file:b/context.ts -> TypeScript:b/context.ts:interface:Context exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:handler exact 1 file/symbol
+DEFINES file:z/context.ts -> TypeScript:z/context.ts:class:Context exact 1 file/symbol
+DEFINES file:z/context.ts -> TypeScript:z/context.ts:method:Context.text exact 1 file/symbol
+IMPORTS file:use.ts -> file:z/context.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:a/context.ts:method:Context.text -> TypeScript:z/context.ts:method:Context.text pattern 1 workspace/symbol
+USES_TYPE TypeScript:use.ts:function:handler -> TypeScript:z/context.ts:class:Context import_resolved 0.85 module/symbol
+records sha256 9101d68492572e13a802af80383a3aa27267d31d155aa0436910d415e9cc7e5a

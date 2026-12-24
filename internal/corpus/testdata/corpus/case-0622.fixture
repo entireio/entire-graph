@@ -1,0 +1,39 @@
+fixture-archive v1
+file "lib/brace.ex" 98
+defmodule Brace do
+  alias Foo.{Bar, Baz}
+  def call(x) do
+    Bar.run(x)
+    Baz.go(x)
+  end
+end
+
+file "lib/foo/bar.ex" 53
+defmodule Foo.Bar do
+  def run(x) do
+    x
+  end
+end
+
+file "lib/foo/baz.ex" 52
+defmodule Foo.Baz do
+  def go(x) do
+    x
+  end
+end
+
+file "lib/full.ex" 64
+defmodule Full do
+  def call(x) do
+    Foo.Bar.run(x)
+  end
+end
+
+file "lib/single.ex" 78
+defmodule Single do
+  alias Foo.Bar
+  def call(x) do
+    Bar.run(x)
+  end
+end
+

@@ -1,0 +1,16 @@
+fixture-archive v1
+file "castmatch.php" 102
+<?php
+function b($x) { return (string) match ($x) { 1 => 'a', default => 'b' }; }
+function tail2() {}
+
+file "ctl.php" 91
+<?php
+function c($x) { $r = match ($x) { 1 => 'a', default => 'b' }; return (string) $r; }
+
+file "void.php" 76
+<?php
+function warm() {}
+function a() { (void) warm(); }
+function tail() {}
+

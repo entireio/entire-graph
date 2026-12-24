@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "services/chat/metrics.port.ts" TypeScript
+file "services/scraping/metrics.port.ts" TypeScript
+symbol TypeScript:services/chat/metrics.port.ts:class:MetricsPort 1-3 "class MetricsPort"
+symbol TypeScript:services/chat/metrics.port.ts:method:MetricsPort.track 2-2 "track()" qualified "MetricsPort.track" in TypeScript:services/chat/metrics.port.ts:class:MetricsPort
+symbol TypeScript:services/scraping/metrics.port.ts:class:MetricsPort 1-3 "class MetricsPort"
+symbol TypeScript:services/scraping/metrics.port.ts:method:MetricsPort.track 2-2 "track()" qualified "MetricsPort.track" in TypeScript:services/scraping/metrics.port.ts:class:MetricsPort
+CONTAINS TypeScript:services/chat/metrics.port.ts:class:MetricsPort -> TypeScript:services/chat/metrics.port.ts:method:MetricsPort.track exact 1 file/symbol
+CONTAINS TypeScript:services/scraping/metrics.port.ts:class:MetricsPort -> TypeScript:services/scraping/metrics.port.ts:method:MetricsPort.track exact 1 file/symbol
+DEFINES file:services/chat/metrics.port.ts -> TypeScript:services/chat/metrics.port.ts:class:MetricsPort exact 1 file/symbol
+DEFINES file:services/chat/metrics.port.ts -> TypeScript:services/chat/metrics.port.ts:method:MetricsPort.track exact 1 file/symbol
+DEFINES file:services/scraping/metrics.port.ts -> TypeScript:services/scraping/metrics.port.ts:class:MetricsPort exact 1 file/symbol
+DEFINES file:services/scraping/metrics.port.ts -> TypeScript:services/scraping/metrics.port.ts:method:MetricsPort.track exact 1 file/symbol
+records sha256 8a660d6d24fda8b53a832b1a2aad1be95ba5936ea450f4aa777b5df9746cd351

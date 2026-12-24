@@ -1,0 +1,27 @@
+fixture-archive v1
+file "main.tf" 360
+variable "region" { default = "us-east-1" }
+locals { cidr = "10.0.0.0/16" }
+data "aws_ami" "ubuntu" { most_recent = true }
+resource "aws_instance" "web" {
+  ami    = data.aws_ami.ubuntu.id
+  region = var.region
+  depends_on = [aws_vpc.main]
+}
+module "vpc" {
+  source = "./modules/vpc"
+  cidr   = local.cidr
+}
+output "ip" { value = aws_instance.web.public_ip }
+
+file "modules/vpc/main.tf" 72
+variable "cidr" {}
+resource "aws_vpc" "inner" { cidr_block = var.cidr }
+
+file "net.tf" 109
+resource "aws_vpc" "main" { cidr_block = local.cidr }
+resource "aws_subnet" "a" { vpc_id = aws_vpc.main.id }
+
+file "prod.tfvars" 21
+region = "eu-west-1"
+

@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "app/models/other.rb" Ruby
+file "app/services/thing.rb" Ruby
+symbol Ruby:app/models/other.rb:class:Other 1-5 "class Other"
+symbol Ruby:app/models/other.rb:method:Other.work 2-2 "def work =" qualified "Other.work" in Ruby:app/models/other.rb:class:Other
+symbol Ruby:app/models/other.rb:method:Other.more 3-3 "def more =" qualified "Other.more" in Ruby:app/models/other.rb:class:Other
+symbol Ruby:app/models/other.rb:method:Other.ok 4-4 "def ok =" qualified "Other.ok" in Ruby:app/models/other.rb:class:Other
+symbol Ruby:app/services/thing.rb:class:Thing 1-7 "class Thing"
+symbol Ruby:app/services/thing.rb:class:Base 2-6 "class Base" in Ruby:app/services/thing.rb:class:Thing
+symbol Ruby:app/services/thing.rb:method:Base.call 3-3 "def self.call(x) =" qualified "Base.call" in Ruby:app/services/thing.rb:class:Base
+symbol Ruby:app/services/thing.rb:method:Base.transaction 4-4 "def self.transaction; end" qualified "Base.transaction" in Ruby:app/services/thing.rb:class:Base
+symbol Ruby:app/services/thing.rb:method:Base.default_queue_name 5-5 "def self.default_queue_name; end" qualified "Base.default_queue_name" in Ruby:app/services/thing.rb:class:Base
+CALLS Ruby:app/models/other.rb:method:Other.more -> Ruby:app/services/thing.rb:method:Base.default_queue_name name_only 0.66 module/symbol
+CALLS Ruby:app/models/other.rb:method:Other.ok -> Ruby:app/services/thing.rb:method:Base.call name_only 0.66 module/symbol
+CALLS Ruby:app/models/other.rb:method:Other.work -> Ruby:app/services/thing.rb:method:Base.transaction name_only 0.66 module/symbol
+CONTAINS Ruby:app/models/other.rb:class:Other -> Ruby:app/models/other.rb:method:Other.more exact 1 file/symbol
+CONTAINS Ruby:app/models/other.rb:class:Other -> Ruby:app/models/other.rb:method:Other.ok exact 1 file/symbol
+CONTAINS Ruby:app/models/other.rb:class:Other -> Ruby:app/models/other.rb:method:Other.work exact 1 file/symbol
+CONTAINS Ruby:app/services/thing.rb:class:Base -> Ruby:app/services/thing.rb:method:Base.call exact 1 file/symbol
+CONTAINS Ruby:app/services/thing.rb:class:Base -> Ruby:app/services/thing.rb:method:Base.default_queue_name exact 1 file/symbol
+CONTAINS Ruby:app/services/thing.rb:class:Base -> Ruby:app/services/thing.rb:method:Base.transaction exact 1 file/symbol
+CONTAINS Ruby:app/services/thing.rb:class:Thing -> Ruby:app/services/thing.rb:class:Base exact 1 file/symbol
+DEFINES file:app/models/other.rb -> Ruby:app/models/other.rb:class:Other exact 1 file/symbol
+DEFINES file:app/models/other.rb -> Ruby:app/models/other.rb:method:Other.more exact 1 file/symbol
+DEFINES file:app/models/other.rb -> Ruby:app/models/other.rb:method:Other.ok exact 1 file/symbol
+DEFINES file:app/models/other.rb -> Ruby:app/models/other.rb:method:Other.work exact 1 file/symbol
+DEFINES file:app/services/thing.rb -> Ruby:app/services/thing.rb:class:Base exact 1 file/symbol
+DEFINES file:app/services/thing.rb -> Ruby:app/services/thing.rb:class:Thing exact 1 file/symbol
+DEFINES file:app/services/thing.rb -> Ruby:app/services/thing.rb:method:Base.call exact 1 file/symbol
+DEFINES file:app/services/thing.rb -> Ruby:app/services/thing.rb:method:Base.default_queue_name exact 1 file/symbol
+DEFINES file:app/services/thing.rb -> Ruby:app/services/thing.rb:method:Base.transaction exact 1 file/symbol
+records sha256 bbcd41df4fddbe6a6922e927e6ea8cb28fa91cd4514ae6157b654e7ea7aa9b16

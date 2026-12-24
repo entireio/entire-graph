@@ -1,0 +1,42 @@
+stats files=2 parsed=2 symbols=10 relations=25 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "comp.ts" TypeScript
+file "user.service.ts" TypeScript
+external external:import:@angular/core import "@angular/core"
+external external:symbol:@angular/core.inject symbol "@angular/core.inject"
+symbol TypeScript:comp.ts:class:MyComponent 3-6 "class MyComponent"
+symbol TypeScript:comp.ts:field:MyComponent.svc 4-4 "svc" qualified "MyComponent.svc" in TypeScript:comp.ts:class:MyComponent
+symbol TypeScript:comp.ts:method:MyComponent.load 5-5 "load()" qualified "MyComponent.load" in TypeScript:comp.ts:class:MyComponent
+symbol TypeScript:comp.ts:class:Ctl 7-10 "class Ctl"
+symbol TypeScript:comp.ts:method:Ctl.constructor 8-8 "constructor(private svc: UserService)" qualified "Ctl.constructor" in TypeScript:comp.ts:class:Ctl
+symbol TypeScript:comp.ts:method:Ctl.load 9-9 "load()" qualified "Ctl.load" in TypeScript:comp.ts:class:Ctl
+symbol TypeScript:user.service.ts:class:UserService 1-1 "class UserService"
+symbol TypeScript:user.service.ts:method:UserService.getUser 1-1 "getUser()" qualified "UserService.getUser" in TypeScript:user.service.ts:class:UserService
+symbol TypeScript:user.service.ts:class:OtherService 2-2 "class OtherService"
+symbol TypeScript:user.service.ts:method:OtherService.getUser 2-2 "getUser()" qualified "OtherService.getUser" in TypeScript:user.service.ts:class:OtherService
+CALLS TypeScript:comp.ts:field:MyComponent.svc -> external:symbol:@angular/core.inject import_external 0.78 external/external
+CALLS TypeScript:comp.ts:method:Ctl.load -> TypeScript:user.service.ts:method:UserService.getUser type_inferred 0.8 module/symbol
+CALLS TypeScript:comp.ts:method:MyComponent.load -> TypeScript:user.service.ts:method:UserService.getUser type_inferred 0.8 module/symbol
+CONTAINS TypeScript:comp.ts:class:Ctl -> TypeScript:comp.ts:method:Ctl.constructor exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Ctl -> TypeScript:comp.ts:method:Ctl.load exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:MyComponent -> TypeScript:comp.ts:field:MyComponent.svc exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:MyComponent -> TypeScript:comp.ts:method:MyComponent.load exact 1 file/symbol
+CONTAINS TypeScript:user.service.ts:class:OtherService -> TypeScript:user.service.ts:method:OtherService.getUser exact 1 file/symbol
+CONTAINS TypeScript:user.service.ts:class:UserService -> TypeScript:user.service.ts:method:UserService.getUser exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:class:Ctl exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:class:MyComponent exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:field:MyComponent.svc exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Ctl.constructor exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Ctl.load exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:MyComponent.load exact 1 file/symbol
+DEFINES file:user.service.ts -> TypeScript:user.service.ts:class:OtherService exact 1 file/symbol
+DEFINES file:user.service.ts -> TypeScript:user.service.ts:class:UserService exact 1 file/symbol
+DEFINES file:user.service.ts -> TypeScript:user.service.ts:method:OtherService.getUser exact 1 file/symbol
+DEFINES file:user.service.ts -> TypeScript:user.service.ts:method:UserService.getUser exact 1 file/symbol
+IMPORTS file:comp.ts -> external:import:@angular/core name_only 0.8 external/external
+IMPORTS file:comp.ts -> file:user.service.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:comp.ts:method:Ctl.constructor -> TypeScript:user.service.ts:class:UserService import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:comp.ts:method:MyComponent.load -> TypeScript:comp.ts:field:MyComponent.svc type_inferred 0.9 file/symbol
+SIMILAR_TO TypeScript:comp.ts:method:Ctl.load -> TypeScript:comp.ts:method:MyComponent.load pattern 1 workspace/symbol
+USES_TYPE TypeScript:comp.ts:method:Ctl.constructor -> TypeScript:user.service.ts:class:UserService import_resolved 0.85 module/symbol
+records sha256 326e4108250dce146ae4e4689ec73f4e460bbb2a5099859e52f068ba80d57768

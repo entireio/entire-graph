@@ -1,0 +1,29 @@
+stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "bindings.ts" TypeScript
+file "other.ts" TypeScript
+symbol TypeScript:bindings.ts:class:Bindings 1-5 "class Bindings"
+symbol TypeScript:bindings.ts:field:Bindings.m 2-2 "m : Record<string, number>" qualified "Bindings.m" in TypeScript:bindings.ts:class:Bindings
+symbol TypeScript:bindings.ts:method:Bindings.set 3-3 "set(k: string, v: number)" qualified "Bindings.set" in TypeScript:bindings.ts:class:Bindings
+symbol TypeScript:bindings.ts:method:Bindings.uniqueFrob 4-4 "uniqueFrob(k: string)" qualified "Bindings.uniqueFrob" in TypeScript:bindings.ts:class:Bindings
+symbol TypeScript:other.ts:function:f 2-2 "function f()"
+symbol TypeScript:other.ts:function:g 3-3 "function g(x: any)"
+symbol TypeScript:other.ts:function:h 4-4 "function h(arr: Set<number>)"
+symbol TypeScript:other.ts:function:real 5-5 "function real()"
+CALLS TypeScript:other.ts:function:real -> TypeScript:bindings.ts:method:Bindings.set type_inferred 0.85 module/symbol
+CONSTRUCTS TypeScript:other.ts:function:real -> TypeScript:bindings.ts:class:Bindings import_resolved 0.86 module/symbol
+CONTAINS TypeScript:bindings.ts:class:Bindings -> TypeScript:bindings.ts:field:Bindings.m exact 1 file/symbol
+CONTAINS TypeScript:bindings.ts:class:Bindings -> TypeScript:bindings.ts:method:Bindings.set exact 1 file/symbol
+CONTAINS TypeScript:bindings.ts:class:Bindings -> TypeScript:bindings.ts:method:Bindings.uniqueFrob exact 1 file/symbol
+DEFINES file:bindings.ts -> TypeScript:bindings.ts:class:Bindings exact 1 file/symbol
+DEFINES file:bindings.ts -> TypeScript:bindings.ts:field:Bindings.m exact 1 file/symbol
+DEFINES file:bindings.ts -> TypeScript:bindings.ts:method:Bindings.set exact 1 file/symbol
+DEFINES file:bindings.ts -> TypeScript:bindings.ts:method:Bindings.uniqueFrob exact 1 file/symbol
+DEFINES file:other.ts -> TypeScript:other.ts:function:f exact 1 file/symbol
+DEFINES file:other.ts -> TypeScript:other.ts:function:g exact 1 file/symbol
+DEFINES file:other.ts -> TypeScript:other.ts:function:h exact 1 file/symbol
+DEFINES file:other.ts -> TypeScript:other.ts:function:real exact 1 file/symbol
+IMPORTS file:other.ts -> file:bindings.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:bindings.ts:method:Bindings.set -> TypeScript:bindings.ts:field:Bindings.m type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:bindings.ts:method:Bindings.uniqueFrob -> TypeScript:bindings.ts:field:Bindings.m type_inferred 0.9 file/symbol
+records sha256 27a1314b8f148c14a4b204594e9d4778516aab8dda9d1e52cf851a6a8d399a40

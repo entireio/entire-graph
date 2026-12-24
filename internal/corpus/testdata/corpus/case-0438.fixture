@@ -1,0 +1,7 @@
+fixture-archive v1
+file "v.sql" 181
+CREATE TABLE emp (id NUMBER, name VARCHAR2(50));
+CREATE OR REPLACE FORCE EDITIONABLE VIEW emp_v AS
+SELECT id, name FROM emp;
+CREATE OR REPLACE VIEW emp_plain AS SELECT id FROM emp;
+

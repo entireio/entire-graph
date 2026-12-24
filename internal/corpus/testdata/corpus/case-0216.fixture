@@ -1,0 +1,33 @@
+fixture-archive v1
+file "a.cs" 141
+namespace App.Models {
+    public class Holder {
+        public Widget Widget { get; set; }
+        public Color Color { get; set; }
+    }
+}
+
+file "b.cs" 124
+namespace App.Models {
+    public class Widget {
+        public void Spin() {}
+    }
+    public enum Color { Red, Green }
+}
+
+file "c.cs" 270
+using App.Models;
+namespace App {
+    public class User {
+        public void F(Widget w) {
+            w.Spin();
+        }
+        public Widget G() {
+            return new Widget();
+        }
+        public Color H() {
+            return Color.Red;
+        }
+    }
+}
+

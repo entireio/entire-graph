@@ -1,0 +1,30 @@
+stats files=4 parsed=4 symbols=4 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a/bin/lib.py" Python
+file "a/skills/x/run.py" Python
+file "b/bin/lib.py" Python
+file "b/skills/y/run.py" Python
+external external:import:lib import "lib"
+external external:import:pathlib import "pathlib"
+external external:import:pathlib.Path import "pathlib.Path"
+external external:import:sys import "sys"
+symbol Python:a/bin/lib.py:function:f 1-2 "def f()"
+symbol Python:a/skills/x/run.py:function:go 6-7 "def go()"
+symbol Python:b/bin/lib.py:function:f 1-2 "def f()"
+symbol Python:b/skills/y/run.py:function:go 7-8 "def go()"
+CALLS Python:a/skills/x/run.py:function:go -> Python:a/bin/lib.py:function:f import_resolved 0.84 module/symbol
+CALLS Python:a/skills/x/run.py:function:go -> Python:b/bin/lib.py:function:f import_resolved 0.84 module/symbol
+CALLS Python:b/skills/y/run.py:function:go -> Python:a/bin/lib.py:function:f import_resolved 0.84 module/symbol
+CALLS Python:b/skills/y/run.py:function:go -> Python:b/bin/lib.py:function:f import_resolved 0.84 module/symbol
+DEFINES file:a/bin/lib.py -> Python:a/bin/lib.py:function:f exact 1 file/symbol
+DEFINES file:a/skills/x/run.py -> Python:a/skills/x/run.py:function:go exact 1 file/symbol
+DEFINES file:b/bin/lib.py -> Python:b/bin/lib.py:function:f exact 1 file/symbol
+DEFINES file:b/skills/y/run.py -> Python:b/skills/y/run.py:function:go exact 1 file/symbol
+IMPORTS file:a/skills/x/run.py -> external:import:lib name_only 0.8 external/external
+IMPORTS file:a/skills/x/run.py -> external:import:sys name_only 0.8 external/external
+IMPORTS file:b/skills/y/run.py -> external:import:lib name_only 0.8 external/external
+IMPORTS file:b/skills/y/run.py -> external:import:pathlib name_only 0.8 external/external
+IMPORTS file:b/skills/y/run.py -> external:import:pathlib.Path name_only 0.8 external/external
+IMPORTS file:b/skills/y/run.py -> external:import:sys name_only 0.8 external/external
+SIMILAR_TO Python:a/skills/x/run.py:function:go -> Python:b/skills/y/run.py:function:go pattern 1 workspace/symbol
+records sha256 ce0547ead4120a4573207fa2bfa96fb105ac65efdbfc3086e4c231d8929c0728

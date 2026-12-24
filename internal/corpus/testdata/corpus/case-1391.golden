@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "server/src/engine/fallback-set.ts" TypeScript
+file "server/src/engine/select.ts" TypeScript
+file "server/tests/test_concurrent_engine.py" Python
+file "server/tests/test_engine_selected_for_request_fallback_chain.test.ts" TypeScript
+symbol TypeScript:server/src/engine/fallback-set.ts:function:computeFallbackSet 1-1 "function computeFallbackSet(kind: string): string[]"
+symbol TypeScript:server/src/engine/select.ts:function:pickEngine 2-5 "function pickEngine(req: { kind: string }): string"
+symbol Python:server/tests/test_concurrent_engine.py:function:test_engine_selected_for_request_fallback_chain 1-2 "def test_engine_selected_for_request_fallback_chain()"
+symbol Python:server/tests/test_concurrent_engine.py:function:test_engine_concurrent_no_cross_request_bleed 3-4 "def test_engine_concurrent_no_cross_request_bleed()"
+CALLS TypeScript:server/src/engine/select.ts:function:pickEngine -> TypeScript:server/src/engine/fallback-set.ts:function:computeFallbackSet import_resolved 0.86 module/symbol
+CALLS file:server/tests/test_engine_selected_for_request_fallback_chain.test.ts -> TypeScript:server/src/engine/select.ts:function:pickEngine import_resolved 0.8 module/symbol
+DATA_FLOWS TypeScript:server/src/engine/select.ts:function:pickEngine -> TypeScript:server/src/engine/fallback-set.ts:function:computeFallbackSet import_resolved 0.7 module/symbol
+DEFINES file:server/src/engine/fallback-set.ts -> TypeScript:server/src/engine/fallback-set.ts:function:computeFallbackSet exact 1 file/symbol
+DEFINES file:server/src/engine/select.ts -> TypeScript:server/src/engine/select.ts:function:pickEngine exact 1 file/symbol
+DEFINES file:server/tests/test_concurrent_engine.py -> Python:server/tests/test_concurrent_engine.py:function:test_engine_concurrent_no_cross_request_bleed exact 1 file/symbol
+DEFINES file:server/tests/test_concurrent_engine.py -> Python:server/tests/test_concurrent_engine.py:function:test_engine_selected_for_request_fallback_chain exact 1 file/symbol
+IMPORTS file:server/src/engine/select.ts -> file:server/src/engine/fallback-set.ts import_resolved 0.95 module/file
+IMPORTS file:server/tests/test_engine_selected_for_request_fallback_chain.test.ts -> file:server/src/engine/select.ts import_resolved 0.95 module/file
+TESTS file:server/tests/test_engine_selected_for_request_fallback_chain.test.ts -> TypeScript:server/src/engine/select.ts:function:pickEngine import_resolved 0.9 module/symbol
+records sha256 a9b822aaf367ed296133b6705af7fff38bf32de056debd389a99ee7b46b5185e

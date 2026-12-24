@@ -1,0 +1,15 @@
+fixture-archive v1
+file "Foo.m" 132
+@implementation Foo
+- (void)setup {
+  [self _setup];
+}
+- (void)_setup {
+  [self other];
+}
+- (void)helper {
+}
+- (void)other {
+}
+@end
+

@@ -1,0 +1,24 @@
+fixture-archive v1
+file "a.rb" 155
+module Alpha
+  class Base
+    def self.call(x) = x
+  end
+end
+module Beta
+  class Base
+    def self.call(x) = x
+  end
+end
+class Solo
+  def self.go; end
+end
+
+file "use.rb" 130
+class Other
+  def a = Alpha::Base.call(1)
+  def b = Beta::Base.call(2)
+  def c = ActiveRecord::Base.call(3)
+  def d = Solo.go
+end
+

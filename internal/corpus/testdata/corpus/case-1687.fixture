@@ -1,0 +1,29 @@
+fixture-archive v1
+file "go.mod" 29
+module example.com/m
+go 1.22
+
+file "handler.go" 224
+package m
+func shadow(s *Server) {
+	if true {
+		s := other()
+		s.Start()
+	}
+}
+func lit(s *Server) {
+	f := func(s *Client) { s.Start() }
+	f(nil)
+}
+func ok(s *Server) { s.Stop() }
+func named() (s *Server) { s.Stop(); return }
+
+file "server.go" 178
+package m
+type Server struct{}
+func (s *Server) Start() {}
+func (s *Server) Stop()  {}
+type Client struct{}
+func (c *Client) Start() {}
+func other() *Client { return &Client{} }
+

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "F.cs" 306
+public interface IReport { void Build(); }
+public class Widget { public void Spin() {} }
+public class Other { public void Build() {} public void Spin() {} }
+public static class ServiceFactory {
+    public static T Get<T>(object scope) { return default; }
+    public static Widget Make() { return null; }
+}
+
+file "U.cs" 304
+public class Consumer {
+    public void Run(object scope) { var report = ServiceFactory.Get<IReport>(scope); report.Build(); }
+    public void Run2() { var w = ServiceFactory.Make(); w.Spin(); }
+    public void Ctl(object scope) { IReport report = ServiceFactory.Get<IReport>(scope); report.Build(); }
+}
+

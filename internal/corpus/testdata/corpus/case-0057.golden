@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "docs/api.md" Markdown
+file "docs/guide.md" Markdown
+file "src/app.py" Python
+symbol Markdown:docs/api.md:section:API 1-1 "markdown heading API"
+symbol Markdown:docs/guide.md:section:Guide 1-2 "markdown heading Guide"
+symbol Python:src/app.py:function:stop_motor 1-3 "def stop_motor()"
+DEFINES file:docs/api.md -> Markdown:docs/api.md:section:API exact 1 file/symbol
+DEFINES file:docs/guide.md -> Markdown:docs/guide.md:section:Guide exact 1 file/symbol
+DEFINES file:src/app.py -> Python:src/app.py:function:stop_motor exact 1 file/symbol
+X-ENTIRE:REFERENCES Markdown:docs/guide.md:section:Guide -> Markdown:docs/api.md:section:API exact 1 workspace/symbol
+records sha256 dc99181222b630ee99cdfcd1bc1769b4a8c35fa0bdd41f74e05dab9b1c9510a2

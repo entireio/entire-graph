@@ -1,0 +1,13 @@
+fixture-archive v1
+file "cmp.ts" 155
+import { inject } from '@angular/core';
+import { Api } from './svc';
+export class Cmp {
+  private api = inject(Api);
+  run() { return this.api.load(); }
+}
+
+file "svc.ts" 100
+export class Api { load(): number { return 1; } }
+export class Zed { load(): number { return 2; } }
+

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "Mixed.m" 219
+static int localProbe(int x) { return x + 1; }
+static int localCaller(void) { return localProbe(1); }
+__attribute__((objc_root_class))
+@interface Box
+@end
+@implementation Box
+- (int)value { return localCaller(); }
+@end
+

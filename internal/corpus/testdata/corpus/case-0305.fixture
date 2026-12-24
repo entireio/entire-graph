@@ -1,0 +1,11 @@
+fixture-archive v1
+file "fake.ts" 37
+export function fake() { return 1; }
+
+file "main.ts" 76
+const t = `text import("./fake") more`;
+export function run() { return 1; }
+
+file "real.ts" 37
+export function real() { return 1; }
+

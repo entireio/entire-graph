@@ -17,6 +17,14 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
 
+# The fixture corpus alone. check replays it once, inside the plain suite
+# (test); test:race skips it under -race.
+[tasks."test:corpus"]
+description = "Replay the fixture corpus against its golden files"
+depends = ["build:rust"]
+env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "go test -timeout 30m ./internal/corpus"
+
 [tasks.vet]
 description = "Run go vet"
 run = "go vet ./..."
@@ -28,7 +36,9 @@ run = "go vet ./..."
 [tasks."test:race"]
 description = "Run the Go suite with race detection (opt-in, not part of check)"
 depends = ["build:rust"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+# The corpus shards skip under -race; the plain suite (test) replays them.
+# Under CI=true that skip must name the replay or the shards fail.
+env = { ENTIRE_GRAPH_CORPUS_REPLAYED_BY = "mise test", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -race -timeout 30m ./..."
 
 # The one race test CI runs (the equivalence-guard-race job): every lookup verb

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "call_alias.py" 63
+from util import acquire_lock as g
+
+def run2():
+    return g()
+
+file "call_direct.py" 68
+from util import acquire_lock
+
+def run():
+    return acquire_lock()
+
+file "other.py" 29
+def acquire_lock():
+    pass
+
+file "util.py" 29
+def acquire_lock():
+    pass
+

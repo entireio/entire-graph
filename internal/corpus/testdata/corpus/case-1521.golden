@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=8 relations=13 partial_failures=0 completeness=ok
+languages R=semantic
+file "a.R" R
+file "b.R" R
+symbol R:a.R:function:add 4-4 "add <- function(x, y) { helper(x) + y }"
+symbol R:a.R:function:sub 5-5 "sub = function(x, y) x - y"
+symbol R:a.R:class:Animal 7-13 "Animal <- R6::R6Class(\"Animal\", public = list( speak = function() { private$noise(); self$name() }, name = function() \"a\" ), private = list(noise = function() add(1, 2)) )"
+symbol R:a.R:class:Dog 14-16 "Dog <- R6Class(\"Dog\", inherit = Animal, public = list( speak = function() { super$speak(); helper(1) } ))"
+symbol R:a.R:function:print.Animal 21-21 "print.Animal <- function(x, ...) { add(1, 2) }" qualified "print.Animal"
+symbol R:a.R:function:read.thing 22-22 "read.thing <- function(p) p" qualified "read.thing"
+symbol R:a.R:function:exported_fn 24-24 "exported_fn <- function() helper(1)"
+symbol R:b.R:function:helper 1-1 "helper <- function(x) x"
+CALLS R:a.R:function:add -> R:b.R:function:helper name_only 0.68 workspace/symbol
+CALLS R:a.R:function:exported_fn -> R:b.R:function:helper name_only 0.68 workspace/symbol
+CALLS R:a.R:function:print.Animal -> R:a.R:function:add exact 0.92 file/symbol
+CALLS file:a.R -> R:a.R:function:add exact 0.8 file/symbol
+DATA_FLOWS R:a.R:function:print.Animal -> R:a.R:function:add exact 0.7 file/symbol
+DEFINES file:a.R -> R:a.R:class:Animal exact 1 file/symbol
+DEFINES file:a.R -> R:a.R:class:Dog exact 1 file/symbol
+DEFINES file:a.R -> R:a.R:function:add exact 1 file/symbol
+DEFINES file:a.R -> R:a.R:function:exported_fn exact 1 file/symbol
+DEFINES file:a.R -> R:a.R:function:print.Animal exact 1 file/symbol
+DEFINES file:a.R -> R:a.R:function:read.thing exact 1 file/symbol
+DEFINES file:a.R -> R:a.R:function:sub exact 1 file/symbol
+DEFINES file:b.R -> R:b.R:function:helper exact 1 file/symbol
+records sha256 a7d1a0b283393a1e7476f7d381e5a54b120c232f87c77be096703de29365af54

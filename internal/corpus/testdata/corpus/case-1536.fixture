@@ -1,0 +1,47 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/a_rel.py" 57
+from .sub import deep
+
+def rel():
+    return deep.dive()
+
+file "pkg/b_abs.py" 65
+from pkg.sub import deep
+
+def absolute():
+    return deep.dive()
+
+file "pkg/c_alias.py" 61
+import pkg.sub.pool as p
+
+def aliased():
+    return p.swim()
+
+file "pkg/d_control.py" 57
+from . import flat
+
+def control():
+    return flat.top()
+
+file "pkg/e_direct.py" 60
+from .sub.deep import dive
+
+def direct():
+    return dive()
+
+file "pkg/flat.py" 24
+def top():
+    return 1
+
+file "pkg/sub/__init__.py" 0
+
+file "pkg/sub/deep.py" 25
+def dive():
+    return 1
+
+file "pkg/sub/pool.py" 25
+def swim():
+    return 1
+

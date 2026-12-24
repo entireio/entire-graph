@@ -1,0 +1,28 @@
+fixture-archive v1
+file "cp8.py" 69
+def café_order():
+    return 1
+
+def use():
+    return café_order()
+
+file "u8.cs" 82
+public class Svc {
+    public void Run() { Help(); }
+    public void Help() { }
+}
+
+file "u8.java" 67
+public class Jv {
+    void run() { help(); }
+    void help() { }
+}
+
+file "u8.py" 86
+class Order:
+    def total(self):
+        return helper()
+
+def helper():
+    return 1
+

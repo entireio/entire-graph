@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Ext.scala" 205
+package demo
+extension (p: Point)
+  def norm: Int = p.x + p.y
+  def scaled(k: Int): Point = new Point(p.x * k, p.y * k)
+
+object Use {
+  def run(p: Point): Int = p.norm + helper()
+  def helper(): Int = 1
+}
+
+file "Point.scala" 49
+package demo
+class Point(val x: Int, val y: Int)
+
+file "Use2.scala" 71
+package demo
+object Use2 {
+  def run2(p: Point): Point = p.scaled(3)
+}
+

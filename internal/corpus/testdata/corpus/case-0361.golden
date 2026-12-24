@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "a.dart" Dart
+file "b.dart" Dart
+symbol Dart:a.dart:function:run 3-3 "int run()"
+symbol Dart:b.dart:function:other 1-1 "int other()"
+CALLS Dart:a.dart:function:run -> Dart:b.dart:function:other import_resolved 0.9 module/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:run exact 1 file/symbol
+DEFINES file:b.dart -> Dart:b.dart:function:other exact 1 file/symbol
+IMPORTS file:a.dart -> file:b.dart import_resolved 0.9 module/file
+records sha256 00f58ed21acb31ff4770a08ecce40e9d612c6b955661c8a1cd75c0751b339456

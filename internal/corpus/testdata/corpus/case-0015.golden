@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages C#=semantic F#=semantic
+file "Control.cs" C#
+file "Interfaces.fs" F#
+file "Store.cs" C#
+symbol C#:Control.cs:class:Base2 1-1 "public class Base2"
+symbol C#:Control.cs:class:Derived2 2-2 "public class Derived2 : Base2"
+symbol F#:Interfaces.fs:module:Interfaces 1-5 "module Interfaces"
+symbol F#:Interfaces.fs:type:BookStore 3-5 "[<AbstractClass>] type BookStore()" in F#:Interfaces.fs:module:Interfaces
+symbol F#:Interfaces.fs:method:BookStore.Find 5-5 "abstract member Find : string -> string" qualified "BookStore.Find" in F#:Interfaces.fs:type:BookStore
+symbol C#:Store.cs:class:SqliteBookStore 1-3 "public class SqliteBookStore : BookStore"
+symbol C#:Store.cs:method:SqliteBookStore.Find 2-2 "public override string Find(string id)" qualified "SqliteBookStore.Find" in C#:Store.cs:class:SqliteBookStore
+CONTAINS C#:Store.cs:class:SqliteBookStore -> C#:Store.cs:method:SqliteBookStore.Find exact 1 file/symbol
+CONTAINS F#:Interfaces.fs:module:Interfaces -> F#:Interfaces.fs:type:BookStore exact 1 file/symbol
+CONTAINS F#:Interfaces.fs:type:BookStore -> F#:Interfaces.fs:method:BookStore.Find exact 1 file/symbol
+DEFINES file:Control.cs -> C#:Control.cs:class:Base2 exact 1 file/symbol
+DEFINES file:Control.cs -> C#:Control.cs:class:Derived2 exact 1 file/symbol
+DEFINES file:Interfaces.fs -> F#:Interfaces.fs:method:BookStore.Find exact 1 file/symbol
+DEFINES file:Interfaces.fs -> F#:Interfaces.fs:module:Interfaces exact 1 file/symbol
+DEFINES file:Interfaces.fs -> F#:Interfaces.fs:type:BookStore exact 1 file/symbol
+DEFINES file:Store.cs -> C#:Store.cs:class:SqliteBookStore exact 1 file/symbol
+DEFINES file:Store.cs -> C#:Store.cs:method:SqliteBookStore.Find exact 1 file/symbol
+EXTENDS C#:Control.cs:class:Derived2 -> C#:Control.cs:class:Base2 exact 0.7 file/symbol
+EXTENDS C#:Store.cs:class:SqliteBookStore -> F#:Interfaces.fs:type:BookStore name_only 0.7 module/symbol
+INHERITS C#:Control.cs:class:Derived2 -> C#:Control.cs:class:Base2 exact 0.7 file/symbol
+INHERITS C#:Store.cs:class:SqliteBookStore -> F#:Interfaces.fs:type:BookStore name_only 0.7 module/symbol
+OVERRIDES C#:Store.cs:method:SqliteBookStore.Find -> F#:Interfaces.fs:method:BookStore.Find exact 0.85 module/symbol
+records sha256 aa16c9890bc4b92a59f2dcb75beadd63c0a32cdaf7315f5d00c6a1e2f5e47e93

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "cjs.js" 162
+const helpers = require('./helpers_cjs');
+function go(x) { return helpers.format(x); }
+function bad() { return helpers.handler(); }
+module.exports = { go, bad };
+
+file "helpers.ts" 89
+export function format(x: string): string { return x; }
+export const handler = { a: 1 };
+
+file "helpers_cjs.js" 97
+function format(x) { return x; }
+const handler = { a: 1 };
+module.exports = { format, handler };
+
+file "named.ts" 89
+import { format } from './helpers';
+export function ctl(x: string) { return format(x); }
+
+file "user.ts" 159
+import * as helpers from './helpers';
+export function go(x: string) { return helpers.format(x); }
+export function bad() { return (helpers as any).handler(); }
+

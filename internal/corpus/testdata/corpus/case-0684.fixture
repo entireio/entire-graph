@@ -1,0 +1,33 @@
+fixture-archive v1
+file "Cargo.toml" 39
+[package]
+name = "b"
+version = "0.1.0"
+
+file "src/bucket.rs" 203
+pub struct Bucket<T> { pub v: Vec<T> }
+impl<T> Bucket<T> {
+    pub fn size(&self) -> usize { self.v.len() }
+}
+pub struct Plain { pub n: usize }
+impl Plain {
+    pub fn size2(&self) -> usize { self.n }
+}
+
+file "src/lib.rs" 44
+pub mod bucket;
+pub mod ops;
+pub mod plain;
+
+file "src/ops.rs" 103
+use crate::bucket::Bucket;
+impl<U> Bucket<U> {
+    pub fn double(&self) -> usize { self.size() * 2 }
+}
+
+file "src/plain.rs" 97
+use crate::bucket::Plain;
+impl Plain {
+    pub fn double2(&self) -> usize { self.size2() * 2 }
+}
+

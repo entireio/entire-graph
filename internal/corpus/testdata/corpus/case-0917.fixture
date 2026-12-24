@@ -1,0 +1,11 @@
+fixture-archive v1
+file "counter.ml" 183
+let log s = print_endline s
+class counter = object
+  val mutable count = 0
+  method get = count
+  method incr = count <- count + 1
+  method render = log "hi"
+end
+let top () = log "x"
+

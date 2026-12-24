@@ -1,0 +1,26 @@
+stats files=4 parsed=4 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "lib/index.ts" TypeScript
+file "lib/y.ts" TypeScript
+file "star.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:lib/y.ts:type:T1 1-1 "type T1 = number"
+symbol TypeScript:lib/y.ts:function:alpha 1-1 "function alpha()"
+symbol TypeScript:lib/y.ts:function:beta 1-1 "function beta()"
+symbol TypeScript:lib/y.ts:function:dflt 1-1 "function dflt()"
+symbol TypeScript:use.ts:function:user 3-3 "function user()"
+CALLS TypeScript:use.ts:function:user -> TypeScript:lib/y.ts:function:alpha import_resolved 0.86 module/symbol
+CALLS TypeScript:use.ts:function:user -> TypeScript:lib/y.ts:function:beta import_resolved 0.86 module/symbol
+DEFINES file:lib/y.ts -> TypeScript:lib/y.ts:function:alpha exact 1 file/symbol
+DEFINES file:lib/y.ts -> TypeScript:lib/y.ts:function:beta exact 1 file/symbol
+DEFINES file:lib/y.ts -> TypeScript:lib/y.ts:function:dflt exact 1 file/symbol
+DEFINES file:lib/y.ts -> TypeScript:lib/y.ts:type:T1 exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:user exact 1 file/symbol
+IMPORTS file:lib/index.ts -> file:lib/y.ts import_resolved 0.95 module/file
+IMPORTS file:star.ts -> file:lib/y.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:lib/index.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:star.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:lib/y.ts:function:alpha -> TypeScript:lib/y.ts:function:beta pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:lib/y.ts:function:alpha -> TypeScript:lib/y.ts:function:dflt pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:lib/y.ts:function:beta -> TypeScript:lib/y.ts:function:dflt pattern 1 workspace/symbol
+records sha256 9167045777b083f2745402c9b1583b985a43819b02ef6ce23221c61e9f4702b8

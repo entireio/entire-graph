@@ -1,0 +1,26 @@
+stats files=4 parsed=4 symbols=7 relations=12 partial_failures=0 completeness=ok
+languages C#=semantic Python=semantic TypeScript=semantic
+file "Form1.Designer.cs" C#
+file "Form1.cs" C#
+file "r.py" Python
+file "r.ts" TypeScript
+symbol C#:Form1.Designer.cs:class:Form1 1-1 "public partial class Form1"
+symbol C#:Form1.Designer.cs:method:Form1.B 1-1 "public void B()" qualified "Form1.B" in C#:Form1.Designer.cs:class:Form1
+symbol C#:Form1.cs:class:Form1 1-1 "public partial class Form1"
+symbol C#:Form1.cs:method:Form1.A 1-1 "public void A()" qualified "Form1.A" in C#:Form1.cs:class:Form1
+symbol C#:Form1.cs:method:Form1.Fact 1-1 "public int Fact(int n)" qualified "Form1.Fact" in C#:Form1.cs:class:Form1
+symbol Python:r.py:function:fact 1-2 "def fact(n)"
+symbol TypeScript:r.ts:function:tfact 1-1 "function tfact(n: number): number"
+CALLS C#:Form1.cs:method:Form1.A -> C#:Form1.Designer.cs:method:Form1.B name_only 0.68 workspace/symbol
+CONTAINS C#:Form1.Designer.cs:class:Form1 -> C#:Form1.Designer.cs:method:Form1.B exact 1 file/symbol
+CONTAINS C#:Form1.Designer.cs:class:Form1 -> C#:Form1.cs:method:Form1.A exact 1 module/symbol
+CONTAINS C#:Form1.Designer.cs:class:Form1 -> C#:Form1.cs:method:Form1.Fact exact 1 module/symbol
+DEFINES file:Form1.Designer.cs -> C#:Form1.Designer.cs:class:Form1 exact 1 file/symbol
+DEFINES file:Form1.Designer.cs -> C#:Form1.Designer.cs:method:Form1.B exact 1 file/symbol
+DEFINES file:Form1.cs -> C#:Form1.cs:class:Form1 exact 1 file/symbol
+DEFINES file:Form1.cs -> C#:Form1.cs:method:Form1.A exact 1 file/symbol
+DEFINES file:Form1.cs -> C#:Form1.cs:method:Form1.Fact exact 1 file/symbol
+DEFINES file:r.py -> Python:r.py:function:fact exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:function:tfact exact 1 file/symbol
+SIMILAR_TO C#:Form1.cs:method:Form1.A -> C#:Form1.cs:method:Form1.Fact pattern 1 workspace/symbol
+records sha256 2c7b88a3acc5e749f3c83283f7aee23fe8aefa8f5c05203896863eb145fbc80f

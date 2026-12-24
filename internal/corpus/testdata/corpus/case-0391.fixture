@@ -1,0 +1,31 @@
+fixture-archive v1
+file "t.py" 455
+def run_with_guard(fn):
+    return fn()
+
+
+def toplevel_cb():
+    return "top"
+
+
+def test_alpha_scope():
+    def read_then_mutate():
+        return "alpha"
+    return run_with_guard(read_then_mutate)
+
+
+def test_beta_scope():
+    def read_then_mutate():
+        return "beta"
+    return run_with_guard(read_then_mutate)
+
+
+def test_direct():
+    def local_fn():
+        return 1
+    return local_fn()
+
+
+def test_top():
+    return run_with_guard(toplevel_cb)
+

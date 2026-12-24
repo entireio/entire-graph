@@ -1,0 +1,39 @@
+stats files=1 parsed=1 symbols=9 relations=26 partial_failures=0 completeness=ok
+languages C++=semantic
+file "one.cpp" C++
+symbol C++:one.cpp:class:A 1-5 "class A"
+symbol C++:one.cpp:method:A.base 3-3 "void base()" qualified "A.base" in C++:one.cpp:class:A
+symbol C++:one.cpp:method:A.stat 4-4 "static void stat()" qualified "A.stat" in C++:one.cpp:class:A
+symbol C++:one.cpp:class:B 6-12 "class B : public A"
+symbol C++:one.cpp:method:B.run 8-11 "void run()" qualified "B.run" in C++:one.cpp:class:B
+symbol C++:one.cpp:struct:S 13-14 "struct S : A"
+symbol C++:one.cpp:function:nfree 16-16 "void nfree()"
+symbol C++:one.cpp:function:outer 18-22 "void outer(A& ref, A val, A* ptr)"
+symbol C++:one.cpp:function:outer2 23-25 "void outer2(A val)"
+CALLS C++:one.cpp:function:outer2 -> C++:one.cpp:method:A.base type_inferred 0.83 file/symbol
+CALLS C++:one.cpp:function:outer -> C++:one.cpp:function:nfree exact 0.92 file/symbol
+CALLS C++:one.cpp:function:outer -> C++:one.cpp:method:A.base type_inferred 0.83 file/symbol
+CALLS C++:one.cpp:function:outer -> C++:one.cpp:method:A.stat exact 0.92 file/symbol
+CALLS C++:one.cpp:method:B.run -> C++:one.cpp:method:A.base exact 0.92 file/symbol
+CALLS C++:one.cpp:method:B.run -> C++:one.cpp:method:A.stat exact 0.92 file/symbol
+CONTAINS C++:one.cpp:class:A -> C++:one.cpp:method:A.base exact 1 file/symbol
+CONTAINS C++:one.cpp:class:A -> C++:one.cpp:method:A.stat exact 1 file/symbol
+CONTAINS C++:one.cpp:class:B -> C++:one.cpp:method:B.run exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:class:A exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:class:B exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:function:nfree exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:function:outer exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:function:outer2 exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:method:A.base exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:method:A.stat exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:method:B.run exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:struct:S exact 1 file/symbol
+EXTENDS C++:one.cpp:class:B -> C++:one.cpp:class:A exact 0.9 file/symbol
+EXTENDS C++:one.cpp:struct:S -> C++:one.cpp:class:A exact 0.9 file/symbol
+INHERITS C++:one.cpp:class:B -> C++:one.cpp:class:A exact 0.9 file/symbol
+INHERITS C++:one.cpp:struct:S -> C++:one.cpp:class:A exact 0.9 file/symbol
+PARAM_TYPE C++:one.cpp:function:outer2 -> C++:one.cpp:class:A exact 0.85 file/symbol
+PARAM_TYPE C++:one.cpp:function:outer -> C++:one.cpp:class:A exact 0.85 file/symbol
+USES_TYPE C++:one.cpp:function:outer2 -> C++:one.cpp:class:A exact 0.85 file/symbol
+USES_TYPE C++:one.cpp:function:outer -> C++:one.cpp:class:A exact 0.85 file/symbol
+records sha256 551f87cef95bdb9968923a249049beaca6277df4827d724565bb37a411c7b7f3

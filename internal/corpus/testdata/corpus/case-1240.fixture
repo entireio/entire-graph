@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Game/Server/server.cpp" 53
+#include "ping.h"
+int serve() { return do_ping(1); }
+
+file "Tools/net/ping.cpp" 55
+#include "ping.h"
+int do_ping(int x) { return x + 1; }
+
+file "Tools/net/ping.h" 20
+int do_ping(int x);
+
+file "www/pages/ping.php" 42
+<?php
+function do_ping($x) { return $x; }
+
+file "www/pages/ping.py" 29
+def do_ping(x):
+    return x
+

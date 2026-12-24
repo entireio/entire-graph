@@ -1,0 +1,9 @@
+fixture-archive v1
+file "base.ts" 50
+export class Base { ping(): number { return 1 } }
+
+file "use.ts" 141
+import {Base} from './base';
+export function go(){ return new Base().ping() }
+export function ctl(){ const b = new Base(); return b.ping() }
+

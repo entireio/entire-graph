@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Animal 1-3 "class Animal"
+symbol Ruby:a.rb:method:Animal.speak 2-2 "def speak; end" qualified "Animal.speak" in Ruby:a.rb:class:Animal
+symbol Ruby:a.rb:class:Dog 4-6 "class Dog < Animal"
+symbol Ruby:a.rb:method:Dog.bark 5-5 "def bark; end" qualified "Dog.bark" in Ruby:a.rb:class:Dog
+symbol Ruby:a.rb:module:M 7-10 "module M"
+symbol Ruby:a.rb:class:Base 8-9 "class Base end" in Ruby:a.rb:module:M
+symbol Ruby:a.rb:class:Cat 11-12 "class Cat < M::Base end"
+CONTAINS Ruby:a.rb:class:Animal -> Ruby:a.rb:method:Animal.speak exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Dog -> Ruby:a.rb:method:Dog.bark exact 1 file/symbol
+CONTAINS Ruby:a.rb:module:M -> Ruby:a.rb:class:Base exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Animal exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Base exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Cat exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Dog exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Animal.speak exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Dog.bark exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:module:M exact 1 file/symbol
+records sha256 19afa606aad438566c672586e3cffe45d3b687e97ee76529774e96bfcf039495

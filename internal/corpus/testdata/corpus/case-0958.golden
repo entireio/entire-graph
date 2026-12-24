@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Helper.php" PHP
+symbol PHP:Helper.php:class:Helper 3-3 "class Helper"
+symbol PHP:Helper.php:method:Helper.format 3-3 "public static function format()" qualified "Helper.format" in PHP:Helper.php:class:Helper
+symbol PHP:Helper.php:method:Helper.other 3-3 "public static function other()" qualified "Helper.other" in PHP:Helper.php:class:Helper
+symbol PHP:Helper.php:class:P 4-4 "class P"
+symbol PHP:Helper.php:method:P.base 4-4 "public static function base()" qualified "P.base" in PHP:Helper.php:class:P
+symbol PHP:Helper.php:class:K 5-8 "class K extends P"
+symbol PHP:Helper.php:method:K.mine 6-6 "public static function mine()" qualified "K.mine" in PHP:Helper.php:class:K
+symbol PHP:Helper.php:method:K.run 7-7 "public function run()" qualified "K.run" in PHP:Helper.php:class:K
+CALLS PHP:Helper.php:method:K.run -> PHP:Helper.php:method:Helper.format type_inferred 0.82 file/symbol
+CALLS PHP:Helper.php:method:K.run -> PHP:Helper.php:method:K.mine type_inferred 0.9 file/symbol
+CALLS PHP:Helper.php:method:K.run -> PHP:Helper.php:method:P.base type_inferred 0.85 file/symbol
+CONTAINS PHP:Helper.php:class:Helper -> PHP:Helper.php:method:Helper.format exact 1 file/symbol
+CONTAINS PHP:Helper.php:class:Helper -> PHP:Helper.php:method:Helper.other exact 1 file/symbol
+CONTAINS PHP:Helper.php:class:K -> PHP:Helper.php:method:K.mine exact 1 file/symbol
+CONTAINS PHP:Helper.php:class:K -> PHP:Helper.php:method:K.run exact 1 file/symbol
+CONTAINS PHP:Helper.php:class:P -> PHP:Helper.php:method:P.base exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:class:Helper exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:class:K exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:class:P exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:method:Helper.format exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:method:Helper.other exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:method:K.mine exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:method:K.run exact 1 file/symbol
+DEFINES file:Helper.php -> PHP:Helper.php:method:P.base exact 1 file/symbol
+EXTENDS PHP:Helper.php:class:K -> PHP:Helper.php:class:P exact 0.9 file/symbol
+INHERITS PHP:Helper.php:class:K -> PHP:Helper.php:class:P exact 0.9 file/symbol
+SIMILAR_TO PHP:Helper.php:method:Helper.format -> PHP:Helper.php:method:Helper.other pattern 1 workspace/symbol
+records sha256 54445804bde96f6dfd1031aa20b6fdd48320dc82b7650d89ade4dbf6d9a4eb80

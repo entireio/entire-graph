@@ -1,0 +1,29 @@
+stats files=4 parsed=4 symbols=8 relations=14 partial_failures=0 completeness=ok
+languages Java=semantic
+file "app/MathUtil.java" Java
+file "other/MathUtil.java" Java
+file "web/Ctl.java" Java
+file "web/User.java" Java
+symbol Java:app/MathUtil.java:class:MathUtil 2-2 "public class MathUtil"
+symbol Java:app/MathUtil.java:method:MathUtil.add 2-2 "public static int add(int a, int b)" qualified "MathUtil.add" in Java:app/MathUtil.java:class:MathUtil
+symbol Java:other/MathUtil.java:class:MathUtil 2-2 "public class MathUtil"
+symbol Java:other/MathUtil.java:method:MathUtil.add 2-2 "public static int add(int a, int b)" qualified "MathUtil.add" in Java:other/MathUtil.java:class:MathUtil
+symbol Java:web/Ctl.java:class:Ctl 3-5 "public class Ctl"
+symbol Java:web/Ctl.java:method:Ctl.q 4-4 "int q()" qualified "Ctl.q" in Java:web/Ctl.java:class:Ctl
+symbol Java:web/User.java:class:User 2-4 "public class User"
+symbol Java:web/User.java:method:User.q 3-3 "int q()" qualified "User.q" in Java:web/User.java:class:User
+CALLS Java:web/Ctl.java:method:Ctl.q -> Java:app/MathUtil.java:method:MathUtil.add type_inferred 0.82 module/symbol
+CONTAINS Java:app/MathUtil.java:class:MathUtil -> Java:app/MathUtil.java:method:MathUtil.add exact 1 file/symbol
+CONTAINS Java:other/MathUtil.java:class:MathUtil -> Java:other/MathUtil.java:method:MathUtil.add exact 1 file/symbol
+CONTAINS Java:web/Ctl.java:class:Ctl -> Java:web/Ctl.java:method:Ctl.q exact 1 file/symbol
+CONTAINS Java:web/User.java:class:User -> Java:web/User.java:method:User.q exact 1 file/symbol
+DEFINES file:app/MathUtil.java -> Java:app/MathUtil.java:class:MathUtil exact 1 file/symbol
+DEFINES file:app/MathUtil.java -> Java:app/MathUtil.java:method:MathUtil.add exact 1 file/symbol
+DEFINES file:other/MathUtil.java -> Java:other/MathUtil.java:class:MathUtil exact 1 file/symbol
+DEFINES file:other/MathUtil.java -> Java:other/MathUtil.java:method:MathUtil.add exact 1 file/symbol
+DEFINES file:web/Ctl.java -> Java:web/Ctl.java:class:Ctl exact 1 file/symbol
+DEFINES file:web/Ctl.java -> Java:web/Ctl.java:method:Ctl.q exact 1 file/symbol
+DEFINES file:web/User.java -> Java:web/User.java:class:User exact 1 file/symbol
+DEFINES file:web/User.java -> Java:web/User.java:method:User.q exact 1 file/symbol
+IMPORTS file:web/Ctl.java -> file:app/MathUtil.java import_resolved 0.9 module/file
+records sha256 07691ca8c82af619748da0d18a7df86f2c9e324b20f11955adf073fb3b9654b1

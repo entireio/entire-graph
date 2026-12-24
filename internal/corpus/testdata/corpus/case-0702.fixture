@@ -1,0 +1,12 @@
+fixture-archive v1
+file "main.py" 44
+from pkg import m
+def g():
+    return m.f()
+
+file "pkg/__init__.py" 0
+
+file "pkg/m.py" 22
+def f():
+    return 1
+

@@ -1,0 +1,20 @@
+stats files=8 parsed=1 symbols=1 relations=1 partial_failures=7 completeness=unsafe
+languages Go=semantic JSON=inventory-only JavaScript=semantic Python=semantic Ruby=semantic TypeScript=semantic YAML=semantic
+failure E_MINIFIED "deep.go"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep.js"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep.json"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep.py"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep.rb"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep.ts"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep.yaml"  "file appears minified/bundled (very long lines); not analyzed as source"
+file "deep.go" Go
+file "deep.js" JavaScript
+file "deep.json" JSON
+file "deep.py" Python
+file "deep.rb" Ruby
+file "deep.ts" TypeScript
+file "deep.yaml" YAML
+file "ok.py" Python
+symbol Python:ok.py:function:fine 1-2 "def fine()"
+DEFINES file:ok.py -> Python:ok.py:function:fine exact 1 file/symbol
+records sha256 ddc97490562c13b0e42bcf9c0d46c34032d0b981a59125b4762aab9dd3e48c44

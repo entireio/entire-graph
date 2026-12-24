@@ -1,0 +1,20 @@
+fixture-archive v1
+file ".gitignore" 9
+*.gen.py
+
+file "main.py" 17
+def main(): pass
+
+file "sub/.gitignore" 27
+!keep.gen.py
+local_only.py
+
+file "sub/keep.gen.py" 21
+def sub_keep(): pass
+
+file "sub/local_only.py" 24
+def nested_only(): pass
+
+file "sub/one.gen.py" 21
+def sub_drop(): pass
+

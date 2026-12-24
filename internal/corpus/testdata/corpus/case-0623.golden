@@ -1,0 +1,32 @@
+stats files=1 parsed=1 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/demo.ex" Elixir
+symbol Elixir:lib/demo.ex:module:Demo 1-38 "defmodule Demo"
+symbol Elixir:lib/demo.ex:method:Demo.plain 2-4 "def plain(x)" qualified "Demo.plain" in Elixir:lib/demo.ex:module:Demo
+symbol Elixir:lib/demo.ex:method:Demo.guarded 6-8 "def guarded(x) when is_integer(x)" qualified "Demo.guarded" in Elixir:lib/demo.ex:module:Demo
+symbol Elixir:lib/demo.ex:method:Demo.gp 10-12 "defp gp(x) when is_binary(x)" qualified "Demo.gp" in Elixir:lib/demo.ex:module:Demo
+symbol Elixir:lib/demo.ex:method:Demo.helper 14-16 "def helper(x)" qualified "Demo.helper" in Elixir:lib/demo.ex:module:Demo
+symbol Elixir:lib/demo.ex:method:Demo.kw 18-18 "def kw(x), do: helper(x)" qualified "Demo.kw" in Elixir:lib/demo.ex:module:Demo
+symbol Elixir:lib/demo.ex:method:Demo.kwg 19-19 "def kwg(x) when is_integer(x), do: helper(x)" qualified "Demo.kwg" in Elixir:lib/demo.ex:module:Demo
+symbol Elixir:lib/demo.ex:method:Demo.usemac 34-37 "def usemac(x)" qualified "Demo.usemac" in Elixir:lib/demo.ex:module:Demo
+CALLS Elixir:lib/demo.ex:method:Demo.guarded -> Elixir:lib/demo.ex:method:Demo.helper exact 0.92 file/symbol
+CALLS Elixir:lib/demo.ex:method:Demo.kwg -> Elixir:lib/demo.ex:method:Demo.helper exact 0.92 file/symbol
+CALLS Elixir:lib/demo.ex:method:Demo.kw -> Elixir:lib/demo.ex:method:Demo.helper exact 0.92 file/symbol
+CALLS Elixir:lib/demo.ex:method:Demo.plain -> Elixir:lib/demo.ex:method:Demo.helper exact 0.92 file/symbol
+CONTAINS Elixir:lib/demo.ex:module:Demo -> Elixir:lib/demo.ex:method:Demo.gp exact 1 file/symbol
+CONTAINS Elixir:lib/demo.ex:module:Demo -> Elixir:lib/demo.ex:method:Demo.guarded exact 1 file/symbol
+CONTAINS Elixir:lib/demo.ex:module:Demo -> Elixir:lib/demo.ex:method:Demo.helper exact 1 file/symbol
+CONTAINS Elixir:lib/demo.ex:module:Demo -> Elixir:lib/demo.ex:method:Demo.kw exact 1 file/symbol
+CONTAINS Elixir:lib/demo.ex:module:Demo -> Elixir:lib/demo.ex:method:Demo.kwg exact 1 file/symbol
+CONTAINS Elixir:lib/demo.ex:module:Demo -> Elixir:lib/demo.ex:method:Demo.plain exact 1 file/symbol
+CONTAINS Elixir:lib/demo.ex:module:Demo -> Elixir:lib/demo.ex:method:Demo.usemac exact 1 file/symbol
+DATA_FLOWS Elixir:lib/demo.ex:method:Demo.plain -> Elixir:lib/demo.ex:method:Demo.helper exact 0.7 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:method:Demo.gp exact 1 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:method:Demo.guarded exact 1 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:method:Demo.helper exact 1 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:method:Demo.kw exact 1 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:method:Demo.kwg exact 1 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:method:Demo.plain exact 1 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:method:Demo.usemac exact 1 file/symbol
+DEFINES file:lib/demo.ex -> Elixir:lib/demo.ex:module:Demo exact 1 file/symbol
+records sha256 3a9f60d170d354847228951d64c6d96c73186e12cf032667594bf7c672e3a451

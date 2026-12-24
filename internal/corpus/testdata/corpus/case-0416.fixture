@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.swift" 208
+struct Rings {}
+func mint() async -> Rings? { return Rings() }
+func consume(_ r: Rings) {}
+func viaCall() async {
+    if let r = await mint() {
+        consume(r)
+    }
+}
+func tail() {
+    consume(Rings())
+}
+

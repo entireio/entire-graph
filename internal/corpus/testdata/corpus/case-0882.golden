@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "p.jl" Julia
+symbol Julia:p.jl:type:Shape 1-1 "abstract type Shape{T} end"
+symbol Julia:p.jl:struct:Box 2-4 "struct Box{T}"
+symbol Julia:p.jl:struct:Sq 5-7 "struct Sq{T} <: Shape{T}"
+symbol Julia:p.jl:struct:Plain 8-10 "struct Plain <: Shape{Int}"
+DEFINES file:p.jl -> Julia:p.jl:struct:Box exact 1 file/symbol
+DEFINES file:p.jl -> Julia:p.jl:struct:Plain exact 1 file/symbol
+DEFINES file:p.jl -> Julia:p.jl:struct:Sq exact 1 file/symbol
+DEFINES file:p.jl -> Julia:p.jl:type:Shape exact 1 file/symbol
+EXTENDS Julia:p.jl:struct:Plain -> Julia:p.jl:type:Shape exact 0.9 file/symbol
+EXTENDS Julia:p.jl:struct:Sq -> Julia:p.jl:type:Shape exact 0.9 file/symbol
+INHERITS Julia:p.jl:struct:Plain -> Julia:p.jl:type:Shape exact 0.9 file/symbol
+INHERITS Julia:p.jl:struct:Sq -> Julia:p.jl:type:Shape exact 0.9 file/symbol
+records sha256 bede2259fe0d34d5c66bda6f3883e13764a2e27d247476a18a8f47926613d5bd
