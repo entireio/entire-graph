@@ -15,6 +15,8 @@ pub(super) struct Registry {
     targets: Vec<Target>,
 }
 
+const TARGET_DIRS: [&str; 3] = ["tests", "examples", "benches"];
+
 struct Target {
     prefix: String,
     krate: String,
@@ -127,6 +129,7 @@ fn relative(current: &str, mut spec: &str) -> String {
 impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
+        let mut packages = HashMap::new();
         for (path, content) in manifest_sources(inv) {
             if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
                 continue;
@@ -144,32 +147,36 @@ impl Registry {
             if dir.is_empty() {
                 this.default_crate = package.clone();
             }
-            for kind in ["tests", "examples", "benches"] {
-                // The `#` keeps a target key from ever matching a crate name.
-                let prefix = format!("{}/", clean(dir, kind));
-                for file in &inv.files {
-                    let Some(name) = file
-                        .path
-                        .strip_prefix(&prefix)
-                        .and_then(|rest| rest.strip_suffix("/main.rs"))
-                        .filter(|name| !name.contains('/'))
-                    else {
-                        continue;
-                    };
-                    this.targets.push(Target {
-                        prefix: format!("{prefix}{name}/"),
-                        krate: format!("{package}#{kind}/{name}"),
-                        flat: false,
-                    });
-                }
+            // The `#` keeps a target key from ever matching a crate name.
+            for kind in TARGET_DIRS {
                 this.targets.push(Target {
-                    prefix,
+                    prefix: format!("{}/", clean(dir, kind)),
                     krate: format!("{package}#{kind}"),
                     flat: true,
                 });
             }
+            packages.insert(dir.to_owned(), package.clone());
             this.crates.insert(package.clone());
             this.roots.push((format!("{root}/"), package));
+        }
+        // One pass finds tests/name/main.rs targets of every package.
+        for file in &inv.files {
+            let Some((parent, name)) = file
+                .path
+                .strip_suffix("/main.rs")
+                .and_then(|rest| rest.rsplit_once('/'))
+            else {
+                continue;
+            };
+            let (dir, kind) = parent.rsplit_once('/').unwrap_or(("", parent));
+            let Some(package) = packages.get(dir).filter(|_| TARGET_DIRS.contains(&kind)) else {
+                continue;
+            };
+            this.targets.push(Target {
+                prefix: format!("{parent}/{name}/"),
+                krate: format!("{package}#{kind}/{name}"),
+                flat: false,
+            });
         }
         this.roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
         this.targets
