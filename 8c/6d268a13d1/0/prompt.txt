@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bsjnajf9p</task-id>
+<tool-use-id>toolu_01KaQqBRMR8nAhV6xdidBhV4</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/bsjnajf9p.output</output-file>
+<status>failed</status>
+<summary>Background command "for i in $(seq 1 10); do sleep 60; p=$(gh pr checks 528 2&gt;/dev/null | awk -F'\t' '$2=="pending"' | grep -v -e "Entire Gates" | wc -l); f=$(gh pr checks 528 2&gt;/dev/null | awk -F'\t' '$2=="fail"' | grep -v "Entire Gates" | wc -l); echo "$i $(date -u +%H:%M) pending=$p fail=$f"; [ "$i" -gt 2 ] &amp;&amp; [ "$p" -eq 0 ] &amp;&amp; break; [ "$f" -gt 0 ] &amp;&amp; break; done" failed with exit code 1</summary>
+</task-notification>
