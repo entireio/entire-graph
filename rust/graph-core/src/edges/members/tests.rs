@@ -576,3 +576,19 @@ fn namespace_reads_respect_javascript_imports_and_shadowing() {
     );
     assert_eq!(rows, want(&["read READS_FIELD LIMIT"]));
 }
+
+// A closure reads the parameter it captures, not the imported constant.
+#[test]
+fn a_captured_parameter_hides_the_constant() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT } from \"./c\";\nexport function outer(LIMIT: number) { const f = () => LIMIT; return f; }\nexport function plain() { const g = () => LIMIT; return g; }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["g READS_FIELD LIMIT"]));
+}

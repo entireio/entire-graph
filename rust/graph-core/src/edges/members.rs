@@ -1003,19 +1003,25 @@ impl<'p, 'a> Pass<'p, 'a> {
                 match lang.as_str() {
                     "Java" | "C#" => self.member_constant(from, owner, name, m.start()),
                     // A parameter or local named like the import hides it.
-                    _ if *hidden
-                        .entry((from.id.as_str(), owner))
-                        .or_insert_with(|| shadowed(&masked, from, owner)) =>
+                    _ if cursor.enclosing().any(|scope| {
+                        *hidden
+                            .entry((scope.id.as_str(), owner))
+                            .or_insert_with(|| shadowed(&masked, scope, owner))
+                    }) =>
                     {
                         continue;
                     }
                     _ => self.imported_constant(owner, name),
                 }
             } else {
+                // The reader or any declaration around it, such as the
+                // function a closure captures from, can declare the name.
                 if lang == "PHP"
-                    || *hidden
-                        .entry((from.id.as_str(), name))
-                        .or_insert_with(|| shadowed(&masked, from, name))
+                    || cursor.enclosing().any(|scope| {
+                        *hidden
+                            .entry((scope.id.as_str(), name))
+                            .or_insert_with(|| shadowed(&masked, scope, name))
+                    })
                 {
                     continue;
                 }
@@ -1329,6 +1335,16 @@ struct Cursor<'o, 'a> {
 }
 
 impl<'a> Cursor<'_, 'a> {
+    // The scopes that can declare a name around the last position visited,
+    // innermost first: the innermost declaration, and every callable around
+    // it. A type's body declares its members, not locals.
+    fn enclosing(&self) -> impl Iterator<Item = &'a Symbol> + '_ {
+        self.stack.iter().rev().enumerate().filter_map(|(i, s)| {
+            (i == 0 || matches!(s.kind.as_str(), "function" | "method" | "constructor"))
+                .then_some(*s)
+        })
+    }
+
     fn at(&mut self, at: usize) -> Option<&'a Symbol> {
         while let Some(&s) = self
             .spans
