@@ -269,6 +269,47 @@ const TOOL_WORDS: &[&str] = &[
     "lcov_excl_stop",
     "gcovr",
     "nocheck",
+    "global",
+    "globals",
+    "exported",
+    "nosonar",
+    "resharper",
+    "lgtm",
+    "codeql",
+    "coverity",
+    "nosemgrep",
+    "semgrep",
+    "cspell",
+    "jsx",
+    "jsximportsource",
+    "flow",
+];
+
+// Families of tool words matched by prefix (`eslint-disable-line`,
+// `ktlint-disable`, `deno-lint-ignore`, `biome-ignore`).
+const TOOL_PREFIXES: &[&str] = &[
+    "eslint",
+    "stylelint",
+    "ktlint",
+    "tslint",
+    "jshint",
+    "deno-",
+    "biome-",
+    "oxlint",
+    "nolint",
+    "noqa",
+    "rubocop",
+    "pylint",
+    "mypy",
+    "pyright",
+    "sonar",
+    "nosonar",
+    "phpstan",
+    "psalm",
+    "phpcs",
+    "clang-",
+    "markdownlint",
+    "prettier-",
 ];
 
 // Lowercase synthesis and tool pragmas that read as a single word.
@@ -392,6 +433,7 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
         || key.is_some()
         || word.iter().any(|b| matches!(b, b'$' | b'@' | b'+' | b'='))
         || TOOL_WORDS.iter().any(|t| t.as_bytes() == stem.as_slice())
+        || TOOL_PREFIXES.iter().any(|t| stem.starts_with(t.as_bytes()))
         || PRAGMAS.iter().any(|p| p.as_bytes() == word)
 }
 
@@ -1039,16 +1081,16 @@ pub(crate) mod lexical {
                 lines: true,
                 ..base
             },
-            // '...' and "..." with doubled quotes; *> comments and, in fixed
-            // format, column-7 * and / lines. A literal continued onto the
-            // next line is unclosed on its first line, so the file gets no
-            // keys.
+            // '...' and "..." with doubled quotes; *> comments. A column-7 *
+            // or / line is a comment only in fixed format, and a free-format
+            // file compiled with a flag gives no sign of which it is, so such
+            // lines stay code. A literal continued onto the next line is
+            // unclosed on its first line, so the file gets no keys.
             "COBOL" => Syntax {
                 line: &["*>"],
                 strings: &[("'", "'", false), ("\"", "\"", false)],
                 escape: Escape::Doubled,
                 lines: true,
-                column7: true,
                 word_extra: b"-",
                 ..base
             },
@@ -1210,11 +1252,14 @@ pub(crate) mod lexical {
                 *space = false;
             }
         };
-        // Whitespace between two tokens is kept as one empty separator token,
-        // whatever its length or kind, so splitting or merging tokens (`*x*`
-        // and `* x*`, `-1` and `- 1`) changes the key. It is dropped only
-        // between a bracket and a name, literal or bracket (`f(){` and
-        // `f() {`), where it cannot change how the source reads.
+        // Whitespace between two tokens is kept as one empty separator token
+        // only where removing it could merge or split tokens: between two
+        // name bytes, two operator bytes, a name and one of the language's
+        // extra name bytes (Lisp `* global*` against `*global*`, COBOL
+        // `A - 1` against `A-1`), or a literal and a name or literal (Visual
+        // Basic `"a"c`, doubled-quote `'a' 'b'`). Anywhere else, such as
+        // `r = 1` against `r=1` or next to a bracket, it cannot change how
+        // the source reads and leaves no trace.
         let separate = |out: &mut Vec<Range<usize>>, space: &mut bool, at: usize| {
             if !std::mem::take(space) {
                 return;
@@ -1225,16 +1270,23 @@ pub(crate) mod lexical {
             if src[prev.clone()] == *b"\n" {
                 return;
             }
-            let operator =
-                |b: u8| !word(b) && !bracket(b) && !matches!(b, b'"' | b'\'' | b'|' | b'#' | b'\\');
-            let last = src[prev.end - 1];
-            let next = src[at];
-            let prev_bracket = prev.len() == 1 && bracket(last);
-            let next_bracket = bracket(next);
-            if (prev_bracket && !operator(next)) || (next_bracket && !operator(last)) {
-                return;
+            let name = |b: u8| name_byte(syntax, b) || matches!(b, b'#' | b'\\' | b'|');
+            let extra = |b: u8| syntax.word_extra.contains(&b);
+            let operator = |b: u8| !name(b) && !bracket(b) && !b.is_ascii_whitespace();
+            let prev_literal = literal(prev.start).is_some();
+            let next_literal = literal(at).is_some();
+            let (last, next) = (src[prev.end - 1], src[at]);
+            let keep = if prev_literal || next_literal {
+                (prev_literal || name(last)) && (next_literal || name(next))
+            } else {
+                (name(last) && name(next))
+                    || (operator(last) && operator(next))
+                    || (name(last) && extra(next))
+                    || (extra(last) && name(next))
+            };
+            if keep {
+                out.push(at..at);
             }
-            out.push(at..at);
         };
         while i < src.len() {
             let rest = &src[i..];
@@ -1361,7 +1413,7 @@ pub(crate) mod lexical {
                 continue;
             }
             let start = i;
-            if word(b) {
+            if word(b) || syntax.word_extra.contains(&b) {
                 // A name runs over its language's name bytes, so Lisp's
                 // `foo-bar` is one token and `foo - bar` three.
                 while i < src.len() && name_byte(syntax, src[i]) {

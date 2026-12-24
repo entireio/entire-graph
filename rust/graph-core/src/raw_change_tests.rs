@@ -223,8 +223,8 @@ const CASES: &[Case] = &[
         edit: ("return 1", "return 3"), edited: "C.m" },
     Case { language: "COBOL", path: "a.cob",
         base: "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           DISPLAY \"ONE\".\n       OTHER-PARA.\n           DISPLAY \"TWO\".\n",
-        comment: &[("           DISPLAY \"ONE\".", "      * note\n           DISPLAY \"ONE\"."), ("       OTHER-PARA.", "           *> between\n       OTHER-PARA.")],
-        whitespace: &[("DISPLAY \"ONE\".", "DISPLAY    \"ONE\"."), ("       OTHER-PARA.", "\n       OTHER-PARA.")],
+        comment: &[("           DISPLAY \"ONE\".", "      *> note\n           DISPLAY \"ONE\"."), ("       OTHER-PARA.", "           *> between\n       OTHER-PARA.")],
+        whitespace: &[("DISPLAY \"ONE\".", "DISPLAY  \"ONE\" ."), ("       OTHER-PARA.", "\n       OTHER-PARA.")],
         edit: ("\"ONE\"", "\"THREE\""), edited: "DEMO.MAIN-PARA" },
     Case { language: "CUE", path: "a.cue",
         base: "package p\n\na: {\n\tx: 1\n}\n\nb: {\n\ty: 2\n}\n",
@@ -274,12 +274,12 @@ const CASES: &[Case] = &[
     Case { language: "Fortran", path: "a.f90",
         base: "module demo\ncontains\n  function m() result(r)\n    integer :: r\n    r = 1\n  end function m\n  function f() result(r)\n    integer :: r\n    r = 2\n  end function f\nend module demo\n",
         comment: &[("    r = 1", "    ! note\n    r = 1"), ("  function f", "  ! between\n\n  function f")],
-        whitespace: &[("r = 1", "r  =  1  "), ("integer :: r\n    r = 2", "integer  ::  r\n    r = 2")],
+        whitespace: &[("r = 1", "r=1"), ("integer :: r\n    r = 2", "integer  ::  r\n    r = 2")],
         edit: ("r = 1", "r = 3"), edited: "demo.m" },
     Case { language: "GDScript", path: "a.gd",
         base: "extends Node\n\nfunc m():\n\treturn 1\n\nfunc f():\n\treturn 2\n",
         comment: &[("\treturn 1", "\t# note\n\treturn 1"), ("\nfunc f", "\n# between\n\nfunc f")],
-        whitespace: &[("return 1", "return  1"), ("func f():", "func f( ):"), ("\nfunc f", "\n\nfunc f")],
+        whitespace: &[("return 1", "return  1"), ("func f():", "func f() :"), ("\nfunc f", "\n\nfunc f")],
         edit: ("return 1", "return 3"), edited: "a.m" },
     Case { language: "Go", path: "a.go",
         base: "package p\n\ntype T struct{}\n\nfunc (t T) M() int {\n\treturn 1\n}\n\nfunc F() int {\n\treturn 2\n}\n",
@@ -444,7 +444,7 @@ const CASES: &[Case] = &[
     Case { language: "Verilog", path: "a.v",
         base: "module a(input x);\n  wire y;\n  assign y = 1;\nendmodule\n\nmodule b(input z);\n  wire w;\nendmodule\n",
         comment: &[("  assign y = 1;", "  // note\n  assign y = 1;"), ("\nmodule b", "\n/* between */\n\nmodule b")],
-        whitespace: &[("assign y = 1;", "assign  y  =  1 ;"), ("module b(input z);", "module b ( input z ) ;")],
+        whitespace: &[("assign y = 1;", "assign  y=1 ;"), ("module b(input z);", "module b ( input z ) ;")],
         edit: ("y = 1", "y = 3"), edited: "a" },
     Case { language: "Visual Basic .NET", path: "a.vb",
         base: "Class C\n    Function M() As Integer\n        Return 1\n    End Function\n    Function F() As Integer\n        Return 2\n    End Function\nEnd Class\n",
@@ -835,7 +835,7 @@ fn hints_symbols_tool_words_and_prose_labels() {
         ("Common Lisp", "a.lisp", "(defun f () (g -1))\n", ("-1", "- 1")),
         ("Common Lisp", "a.lisp", "(defun f (&optional x) x)\n", ("&optional x", "& optional x")),
         ("COBOL", "a.cob", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           COMPUTE X = A-1.\n", ("A-1", "A - 1")),
-        ("Pascal", "a.pas", "unit A;\ninterface\nimplementation\nfunction M: Integer;\nbegin\n  Result := 2-1;\nend;\nend.\n", ("2-1", "2 -1")),
+        ("COBOL", "a.cob", "IDENTIFICATION DIVISION.\nPROGRAM-ID. DEMO.\nPROCEDURE DIVISION.\nMAIN-PARA.\n    COMPUTE X = A\n      * B.\n", ("* B", "* C")),
     ];
     for &(language, path, base, (from, to)) in real {
         assert!(
@@ -865,6 +865,13 @@ fn hints_symbols_tool_words_and_prose_labels() {
         "ruff: noqa",
         "yapf: disable",
         "c8 ignore next",
+        "global window",
+        "ktlint-disable",
+        "NOSONAR",
+        "ReSharper disable once x",
+        "deno-lint-ignore",
+        "biome-ignore lint",
+        "stylelint-disable",
     ];
     let base = "def f():\n    return 1\n";
     for word in tool_words {
@@ -888,6 +895,36 @@ fn hints_symbols_tool_words_and_prose_labels() {
             &[base.to_owned(), base.replacen("old", "new", 1)],
         );
         assert_eq!(replies[0].module, replies[1].module, "{language}: {base:?}");
+        assert_eq!(
+            changed(&replies[0], &replies[1]),
+            Vec::<&str>::new(),
+            "{language}"
+        );
+    }
+}
+
+// Spacing around an operator or next to a bracket is not a change in the
+// verified table languages; only whitespace that splits or joins a token is.
+#[test]
+fn operator_spacing_is_not_a_change() {
+    #[rustfmt::skip]
+    let cases: &[(&str, &str, &str, (&str, &str))] = &[
+        ("Pascal", "a.pas", "unit A;\ninterface\nimplementation\nfunction M: Integer;\nbegin\n  Result := 2-1;\nend;\nend.\n", ("2-1", "2 - 1")),
+        ("Visual Basic .NET", "a.vb", "Class C\n    Function M() As Integer\n        Return a+1\n    End Function\nEnd Class\n", ("a+1", "a + 1")),
+        ("Apex", "Foo.cls", "public class Foo {\n    public Integer m() {\n        return a*2;\n    }\n}\n", ("a*2", "a * 2")),
+        ("Fortran", "a.f90", "program p\n  x=y+1\nend program p\n", ("x=y+1", "x = y + 1")),
+        ("Common Lisp", "a.lisp", "(defun f (x) (+ x 1))\n", ("(+ x 1)", "( +  x   1 )")),
+    ];
+    for &(language, path, base, (from, to)) in cases {
+        let replies = parse(
+            language,
+            path,
+            &[base.to_owned(), base.replacen(from, to, 1)],
+        );
+        assert_eq!(
+            replies[0].module, replies[1].module,
+            "{language}: {from:?} -> {to:?}"
+        );
         assert_eq!(
             changed(&replies[0], &replies[1]),
             Vec::<&str>::new(),
