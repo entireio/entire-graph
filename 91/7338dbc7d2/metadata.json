@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "917338dbc7d2",
+  "strategy": "manual-commit",
+  "branch": "rfd/reference-positions",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/README.md",
+    "docs/adr/0006-reference-positions.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/91/7338dbc7d2/0/metadata.json",
+      "transcript": "/91/7338dbc7d2/0/full.jsonl",
+      "compact_transcript": "/91/7338dbc7d2/0/transcript.jsonl",
+      "content_hash": "/91/7338dbc7d2/0/content_hash.txt",
+      "prompt": "/91/7338dbc7d2/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 19614,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1957261,
+    "output_tokens": 8201,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 121,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 121,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "7c68221344d9f6aa0658e06251f5e2152e54ed2c"
+  ]
+}
