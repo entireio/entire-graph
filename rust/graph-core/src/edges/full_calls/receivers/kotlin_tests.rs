@@ -316,3 +316,23 @@ fn catch_parameters_when_subjects_and_function_values_are_bindings() {
         Vec::<&str>::new()
     );
 }
+
+#[test]
+fn a_qualified_constructor_names_the_type_beside_a_shadowing_parameter() {
+    let source = "package ui\nclass Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Panel {\n    fun f(Fallback: Other) { Fallback.icon(); ui.Fallback().icon() }\n    fun g(Fallback: () -> Other) = Fallback().icon()\n}\n";
+    let all = relations(&[("A.kt", source)]);
+    let calls = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && !r.ends_with("-> Fallback"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        calls("Panel.f"),
+        [
+            "CALLS Panel.f -> Fallback.icon",
+            "CALLS Panel.f -> Other.icon"
+        ]
+    );
+    assert_eq!(calls("Panel.g"), Vec::<&str>::new());
+}

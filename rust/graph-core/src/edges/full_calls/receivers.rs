@@ -1506,12 +1506,13 @@ impl<'a> Calls<'a> {
                     continue;
                 }
                 // A Kotlin value named like a type, such as a parameter of
-                // function type, is invoked here rather than constructed.
+                // function type, is invoked here rather than constructed. A
+                // qualified constructor such as ui.Fallback() names the type.
+                let start = c.get(1).unwrap().start();
                 if ctor
                     && from.language == "Kotlin"
-                    && vars
-                        .shadow_at(receiver, c.get(1).unwrap().start())
-                        .is_some()
+                    && !block[..start].trim_end().ends_with('.')
+                    && vars.shadow_at(receiver, start).is_some()
                 {
                     continue;
                 }
