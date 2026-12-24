@@ -484,15 +484,23 @@ impl<'a> Modules<'a> {
         near.or_else(|| self.local.file(&clean("", spec)))
     }
 
-    // The local file of the Rust module that a path names, if any.
+    // The file declaring a C# type, else the namespace of that name.
+    pub(super) fn csharp_type(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+        self.csharp
+            .resolve_type(spec)
+            .or_else(|| self.csharp.resolve(spec))
+    }
+
+    // The local file of the Rust module that a whole path names, if any.
     pub(super) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
-        self.rust.resolve(path, spec)
+        self.rust.module(path, spec)
     }
 
     // Files a PHP source includes. Their functions are global once loaded.
     pub(super) fn php_included(&self, f: &File) -> Vec<usize> {
         let content = String::from_utf8_lossy(&f.content);
         let mut found: Vec<_> = imports::php_includes(&content)
+            .into_iter()
             .filter_map(|spec| self.php_include(&f.path, &spec))
             .filter(|&i| self.inv.files[i].path != f.path)
             .collect();

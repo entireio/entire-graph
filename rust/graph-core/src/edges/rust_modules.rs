@@ -261,32 +261,43 @@ impl Registry {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
+        self.lookup(path, spec, false)
+    }
+
+    // The file of the module a path names, without dropping trailing
+    // segments: a missing module never falls back to an ancestor.
+    pub fn module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.lookup(path, spec, true)
+    }
+
+    fn lookup(&self, path: &str, spec: &str, exact: bool) -> Option<usize> {
         if self.modules.is_empty() {
             return None;
         }
         let spec = normalize(spec);
         let (current, package) = self.context(path);
-        let mut key = match spec.split_once("::").unwrap_or((spec, "")) {
-            ("crate", rest) => join(package, rest),
-            ("self" | "super", _) if spec.contains("::") => relative(&current, spec),
-            (head, rest)
-                if self
-                    .renames
-                    .get(package)
-                    .and_then(|renames| renames.get(head))
-                    .is_some_and(|real| self.crates.contains(real)) =>
-            {
-                join(&self.renames[package][head], rest)
-            }
-            (head, _) if self.crates.contains(head) => spec.to_owned(),
-            (head, _)
-                if self
-                    .children
-                    .get(&current)
-                    .is_some_and(|children| children.contains(head)) =>
+        let (head, rest) = spec.split_once("::").unwrap_or((spec, ""));
+        // A declared child module is local, ahead of any crate name. A
+        // dependency key that renames a package means only that package.
+        let renamed = self.renames.get(package).and_then(|r| r.get(head));
+        let mut key = match head {
+            "crate" => join(package, rest),
+            "self" | "super" if spec.contains("::") => relative(&current, spec),
+            _ if self
+                .children
+                .get(&current)
+                .is_some_and(|children| children.contains(head)) =>
             {
                 join(&current, spec)
             }
+            _ if renamed.is_some() => {
+                let real = renamed?;
+                if !self.crates.contains(real) {
+                    return None;
+                }
+                join(real, rest)
+            }
+            _ if self.crates.contains(head) => spec.to_owned(),
             _ => return None,
         };
         let mut seen = HashSet::new();
@@ -310,6 +321,8 @@ impl Registry {
             }
             if let Some(next) = expanded.filter(|next| *next != key) {
                 key = next;
+            } else if exact {
+                return None;
             } else {
                 let (parent, _) = key.rsplit_once("::")?;
                 key.truncate(parent.len());

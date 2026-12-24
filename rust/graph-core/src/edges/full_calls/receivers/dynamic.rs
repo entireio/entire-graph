@@ -138,14 +138,13 @@ impl Calls<'_> {
             if let Some(b) = bound {
                 spec.replace_range(..head.len(), &b.raw[0]);
             }
-            let owner = spec
-                .rsplit("::")
-                .next()
-                .filter(|s| s.starts_with(char::is_uppercase));
-            let Some(file) = self
-                .modules
-                .rust_module(&from.file_path, &format!("{spec}::{}", &c[2]))
-            else {
+            // The module is the whole path, or the path before a type name.
+            let (module, owner) = match spec.rsplit_once("::") {
+                Some((module, ty)) if ty.starts_with(char::is_uppercase) => (module, Some(ty)),
+                None if spec.starts_with(char::is_uppercase) => continue,
+                _ => (spec.as_str(), None),
+            };
+            let Some(file) = self.modules.rust_module(&from.file_path, module) else {
                 continue;
             };
             let path = self.modules.path(file);

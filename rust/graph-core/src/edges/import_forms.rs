@@ -441,3 +441,208 @@ fn rust_path_calls_precede_unique_name_matches() {
         "src/jobs.rs:function:start",
     );
 }
+
+#[test]
+fn php_include_text_in_strings_and_comments_is_not_an_include() {
+    let index = "<?php
+$s = \";require 'lib/ghost.php';\";
+/* setup; require 'lib/commented.php'; */
+$t = <<<EOT
+x; include 'lib/heredoc.php';
+EOT;
+require 'lib/real.php';
+function page() { ghost(); loaded(); }";
+    let files = [
+        ("index.php", index),
+        ("lib/ghost.php", "<?php\nfunction ghost() {}"),
+        ("lib/commented.php", "<?php\nfunction commented() {}"),
+        ("lib/heredoc.php", "<?php\nfunction heredoc() {}"),
+        ("lib/real.php", "<?php\nfunction loaded() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(imports(&rows, "index.php"), ["file:lib/real.php"]);
+    resolved(
+        &rows,
+        "CALLS",
+        "function:page",
+        "lib/real.php:function:loaded",
+    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:page",
+        "lib/ghost.php:function:ghost"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+}
+
+#[test]
+fn a_shadowed_require_is_not_the_commonjs_loader() {
+    let main = "function run(require) { const { foo } = require('./lib'); return foo(); }
+function other() { const require = make(); const { foo } = require('./lib'); return foo(); }
+module.exports = { run, other };";
+    let lib = "function foo() { return 1; }\nmodule.exports = { foo };";
+    for full in [false, true] {
+        let rows = snapshot(&[("main.js", main), ("lib.js", lib)], full);
+        absent(&rows, "CALLS", "function:run", "lib.js:function:foo");
+        absent(&rows, "CALLS", "function:other", "lib.js:function:foo");
+    }
+}
+
+#[test]
+fn a_csharp_alias_does_not_hide_a_method_of_its_spelling() {
+    let user = "using W = Acme.Util.Widget;
+namespace Acme.App {
+  public class User {
+    void W() {}
+    public void Run() { W(); }
+  }
+}";
+    let rows = snapshot(&[("A.cs", user), ("B.cs", CSHARP_UTIL)], true);
+    assert!(
+        edge(&rows, "CALLS", "method:User.Run", "A.cs:method:User.W").is_some(),
+        "{rows:#?}"
+    );
+    absent(&rows, "CONSTRUCTS", "method:User.Run", "class:Widget");
+}
+
+#[test]
+fn csharp_using_static_yields_to_inherited_and_instance_members() {
+    // Member lookup finds an inherited member first, and `using static`
+    // never exposes an instance member.
+    let user = "using static Acme.Util.Logger;
+namespace Acme.App {
+  public partial class User : BaseUser {
+    public void Go() { Log(); }
+    public void Other() { Inst(); Write(); }
+  }
+}";
+    let base = "namespace Acme.App { public class BaseUser { protected void Log() {} } }";
+    let logger = "namespace Acme.Util {
+  public static class Logger { public static void Log() {} public static void Write() {} }
+  public class Other { public void Inst() {} }
+  public class Logger2 { public void Inst() {} }
+}";
+    let instance = "namespace Acme.Util { public partial class Logger { public void Inst() {} } }";
+    let rows = snapshot(
+        &[
+            ("A.cs", user),
+            ("Base.cs", base),
+            ("Logger.cs", logger),
+            ("Partial.cs", instance),
+        ],
+        true,
+    );
+    absent(
+        &rows,
+        "CALLS",
+        "method:User.Go",
+        "Logger.cs:method:Logger.Log",
+    );
+    absent(
+        &rows,
+        "CALLS",
+        "method:User.Other",
+        "Partial.cs:method:Logger.Inst",
+    );
+    resolved(
+        &rows,
+        "CALLS",
+        "method:User.Other",
+        "Logger.cs:method:Logger.Write",
+    );
+}
+
+#[test]
+fn csharp_static_and_alias_targets_are_relative_to_their_namespace() {
+    let user = "namespace Acme {
+  using static Util.MathX;
+  using W = Util.Widget;
+  public class User {
+    public int Go() { return Twice(2); }
+    public void Mk() { var w = new W(); }
+  }
+}";
+    let global = "namespace Util {
+  public static class MathX { public static int Twice(int x) { return x; } }
+  public class Widget {}
+}";
+    let local = "namespace Acme.Util {
+  public static class MathX { public static int Twice(int x) { return x * 2; } }
+  public class Widget {}
+}";
+    let rows = snapshot(&[("A.cs", user), ("G.cs", global), ("L.cs", local)], true);
+    assert_eq!(imports(&rows, "A.cs"), ["file:L.cs"]);
+    resolved(&rows, "CALLS", "method:User.Go", "L.cs:method:MathX.Twice");
+    resolved(&rows, "CONSTRUCTS", "method:User.Mk", "L.cs:class:Widget");
+    absent(&rows, "CALLS", "method:User.Go", "G.cs:method:MathX.Twice");
+}
+
+#[test]
+fn a_csharp_static_import_prefers_the_type_over_a_namesake_namespace() {
+    let user = "using static Acme.Tools;\nnamespace App { class U { void G() { Run(); } } }";
+    let tools = "namespace Acme { public static class Tools { public static void Run() {} } }";
+    let namespace = "namespace Acme.Tools { public class Helper {} }";
+    let rows = snapshot(
+        &[("A.cs", user), ("T.cs", tools), ("N.cs", namespace)],
+        true,
+    );
+    assert_eq!(imports(&rows, "A.cs"), ["file:T.cs"]);
+}
+
+#[test]
+fn rust_path_calls_need_every_module_segment() {
+    // cfg.rs is absent: the call must not fall back to the crate root.
+    let lib = "mod jobs;\npub fn load() {}\npub fn run() { crate::cfg::load(); jobs::enqueue(); }";
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
+        ),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+        // A workspace crate with the child module's name.
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(
+        edge(&rows, "CALLS", "function:run", "src/lib.rs:function:load")
+            .is_none_or(|r| r.resolution != "import_resolved")
+    );
+    resolved(
+        &rows,
+        "CALLS",
+        "function:run",
+        "src/jobs.rs:function:enqueue",
+    );
+    absent(
+        &rows,
+        "CALLS",
+        "function:run",
+        "jobs/src/lib.rs:function:enqueue",
+    );
+}
+
+#[test]
+fn a_rename_to_an_absent_package_binds_no_other_crate() {
+    let manifest = "[package]\nname = \"app\"\n[dependencies]\nnick = { package = \"absent\", version = \"1\" }\n";
+    let files = [
+        ("Cargo.toml", manifest),
+        ("src/main.rs", "use nick::assist;\nfn main() { assist(); }"),
+        ("nick/Cargo.toml", "[package]\nname = \"nick\"\n"),
+        ("nick/src/lib.rs", "pub fn assist() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "src/main.rs"),
+        ["external:import:nick::assist"]
+    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:main",
+        "nick/src/lib.rs:function:assist"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+}

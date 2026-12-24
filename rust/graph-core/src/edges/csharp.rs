@@ -120,17 +120,17 @@ impl Registry {
         registry
     }
 
+    pub fn resolve_type(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+        let i = self.types.get(&normalize(spec)).copied().flatten()?;
+        Some((
+            i,
+            0.86,
+            "C# type import resolved through local type declaration",
+        ))
+    }
+
     pub fn resolve(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
-        let key = normalize(spec);
-        let Some(&found) = self.namespaces.get(&key) else {
-            let i = self.types.get(&key).copied().flatten()?;
-            return Some((
-                i,
-                0.86,
-                "C# type import resolved through local type declaration",
-            ));
-        };
-        let (i, project) = found?;
+        let (i, project) = self.namespaces.get(&normalize(spec)).copied().flatten()?;
         Some(if project {
             (
                 i,

@@ -1101,7 +1101,13 @@ impl<'a> LexicalScopes<'a> {
                                         .filter(|v| v.ty() == b"call_expression")
                                         .and_then(|v| v.field(b"function"))
                                         .is_some_and(|f| {
-                                            f.ty() == b"identifier" && text(src, f) == "require"
+                                            f.ty() == b"identifier"
+                                                && text(src, f) == "require"
+                                                // A parameter or local named require
+                                                // is not the CommonJS loader.
+                                                && !hidden.iter().any(|&(name, span, _)| {
+                                                    name == "require" && span.contains(f.start())
+                                                })
                                         });
                                 if name.is_some_and(|n| n.ty() == b"object_pattern") && loader {
                                     // Retain the declaration offset so a destructured

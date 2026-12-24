@@ -42,8 +42,9 @@ struct Scope {
     relative_usings: HashMap<String, String>,
     // C# `using static T;` exposes the static members of T, and
     // `using A = N.T;` names a type or namespace without opening it.
-    csharp_static: Vec<String>,
-    csharp_aliases: HashMap<String, String>,
+    // Each target is kept with its directive text for IMPORTS evidence.
+    csharp_static: Vec<(String, String)>,
+    csharp_aliases: HashMap<String, (String, String)>,
 }
 
 pub(super) enum Choice<'a> {
@@ -163,13 +164,13 @@ impl Scope {
         let strip = |path: &str| path.trim().trim_start_matches("global::").to_owned();
         if let Some(rest) = raw.strip_prefix("static") {
             if rest.starts_with(char::is_whitespace) {
-                self.csharp_static.push(strip(rest));
+                self.csharp_static.push((strip(rest), raw.to_owned()));
                 return;
             }
         }
         if let Some((alias, target)) = raw.split_once('=') {
             self.csharp_aliases
-                .insert(alias.trim().to_owned(), strip(target));
+                .insert(alias.trim().to_owned(), (strip(target), raw.to_owned()));
             return;
         }
         self.specs.push(raw.to_owned());
@@ -177,7 +178,32 @@ impl Scope {
 
     // A using is relative to the namespace containing the directive, even
     // when its types are referenced from a more deeply nested scope.
-    fn resolve_usings(&mut self, namespaces: &HashSet<String>) {
+    fn resolve_usings(&mut self, namespaces: &HashSet<String>, types: &HashSet<&str>) {
+        // A `using static` or alias target is looked up from the containing
+        // namespace outward before it is taken as written.
+        let namespace = self.namespace.clone();
+        let relative = |target: &mut String, written: &str| {
+            if written.trim_start().starts_with("global::") {
+                return;
+            }
+            let mut level = namespace.as_str();
+            while !level.is_empty() {
+                let path = format!("{level}.{target}");
+                if types.contains(path.as_str()) || namespaces.contains(&path) {
+                    *target = path;
+                    return;
+                }
+                level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+            }
+        };
+        for (target, raw) in &mut self.csharp_static {
+            let written = raw["static".len()..].to_owned();
+            relative(target, &written);
+        }
+        for (target, raw) in self.csharp_aliases.values_mut() {
+            let written = raw.split_once('=').map_or("", |(_, t)| t).to_owned();
+            relative(target, &written);
+        }
         for spec in &self.specs {
             if let Some(absolute) = spec.strip_prefix("global::") {
                 self.opened.insert(absolute.to_owned());
@@ -453,7 +479,7 @@ impl<'a> Index<'a> {
                     .csharp_static
                     .iter()
                     .chain(scope.csharp_aliases.values())
-                    .map(|target| (target.as_str(), target.as_str()));
+                    .map(|(target, raw)| (target.as_str(), raw.as_str()));
                 opened.chain(named)
             })
     }
@@ -470,7 +496,7 @@ impl<'a> Index<'a> {
     pub(super) fn csharp_alias(&self, path: &str, at: usize, name: &str) -> Option<&str> {
         self.csharp_scopes(path, at)
             .find_map(|s| s.csharp_aliases.get(name))
-            .map(String::as_str)
+            .map(|(target, _)| target.as_str())
     }
 
     // Types whose static members `using static` makes callable unqualified.
@@ -480,7 +506,7 @@ impl<'a> Index<'a> {
         at: usize,
     ) -> impl Iterator<Item = &'s str> {
         self.csharp_scopes(path, at)
-            .flat_map(|s| s.csharp_static.iter().map(String::as_str))
+            .flat_map(|s| s.csharp_static.iter().map(|(target, _)| target.as_str()))
     }
 
     pub(super) fn type_path(&self, id: &str) -> Option<&str> {
@@ -542,7 +568,11 @@ impl<'a> Index<'a> {
                 for scope in &scopes {
                     register_namespace(&scope.namespace);
                 }
-                if scopes.iter().any(|s| !s.specs.is_empty()) {
+                if scopes.iter().any(|s| {
+                    !s.specs.is_empty()
+                        || !s.csharp_static.is_empty()
+                        || !s.csharp_aliases.is_empty()
+                }) {
                     using_files.push(file.path.as_str());
                 }
             }
@@ -582,9 +612,10 @@ impl<'a> Index<'a> {
             this.scopes.insert(&file.path, scopes);
         }
         // Bind only after the complete namespace inventory is known.
+        let types: HashSet<&str> = this.names.values().map(String::as_str).collect();
         for path in using_files {
             for scope in this.scopes.get_mut(path).unwrap() {
-                scope.resolve_usings(&namespaces);
+                scope.resolve_usings(&namespaces, &types);
             }
         }
         this
@@ -954,9 +985,24 @@ impl<'a> Calls<'a> {
         if self.source.language == "PHP" {
             return Choice::Unconstrained;
         }
+        // An alias names a type, but a callable of the alias's own spelling
+        // keeps its precedence as a call.
+        let lookup = self.type_imports.lookup_name(self.source, from, name);
+        if lookup != name
+            && self
+                .global
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(eligible.clone())
+                .any(|s| s.language == self.source.language && !is_type(s))
+        {
+            return Choice::Unconstrained;
+        }
         let candidates = self
             .global
-            .get(self.type_imports.lookup_name(self.source, from, name))
+            .get(lookup)
             .into_iter()
             .flatten()
             .copied()

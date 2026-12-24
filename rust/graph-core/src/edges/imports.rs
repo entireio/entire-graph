@@ -881,12 +881,22 @@ pub(super) fn declarations<'a>(
 // A PHP include names a file by a string literal, optionally after
 // __DIR__ or dirname(__FILE__). The directory form is relative to the
 // including file. Any other expression has no static target.
-pub(super) fn php_includes(content: &str) -> impl Iterator<Item = String> + '_ {
+pub(super) fn php_includes(content: &str) -> Vec<String> {
+    if !content.contains("include") && !content.contains("require") {
+        return vec![];
+    }
+    // Strings, comments and heredocs are blank in the mask, at the same
+    // offsets: an include keyword there is text, not a statement.
+    let masked = full_calls::php_mask(content);
     re!(r#"(?i)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")[ \t]*\)?[ \t]*(?:;|\?>)"#)
         .captures_iter(content)
         .filter_map(|c| {
             // Only a statement position: not a method, a comment or a string.
-            let before = content[..c.get(0)?.start()].trim_end();
+            let start = c.get(0)?.start();
+            if masked.get(start..start + 7) != content.get(start..start + 7) {
+                return None;
+            }
+            let before = content[..start].trim_end();
             let statement = before.is_empty()
                 || before.ends_with([';', '{', '}', ')'])
                 || (before.ends_with(':') && !before.ends_with("::"))
@@ -909,6 +919,7 @@ pub(super) fn php_includes(content: &str) -> impl Iterator<Item = String> + '_ {
                 path.to_owned()
             })
         })
+        .collect()
 }
 
 // PHP's namespace scanner expands groups into individual specs. Strip
@@ -944,7 +955,15 @@ pub(super) fn emit_specs(
             kind: "IMPORTS".into(),
             ..Default::default()
         };
-        if let Some((i, confidence, reason)) = modules.resolve(&f.path, target) {
+        // `using static T;` and `using A = T;` name a type before a namespace.
+        let named_type =
+            ext == "cs" && (spec.split_whitespace().next() == Some("static") || spec.contains('='));
+        let found = if named_type {
+            modules.csharp_type(target)
+        } else {
+            modules.resolve(&f.path, target)
+        };
+        if let Some((i, confidence, reason)) = found {
             r.to_id = modules.id(i).to_owned();
             r.confidence = confidence;
             r.reason = reason.into();

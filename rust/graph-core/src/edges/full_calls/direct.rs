@@ -127,6 +127,55 @@ impl Calls<'_> {
         targets.extend(imported);
         targets
     }
+    // Whether the caller's type, a partial part of it, or one of its base
+    // types declares one of `all`, following base lists by name.
+    fn csharp_hierarchy_declares(&self, from: &Symbol, all: &[&Symbol]) -> bool {
+        let Some(owner) = self
+            .source
+            .symbols
+            .iter()
+            .find(|s| s.id == from.container_id)
+        else {
+            return false;
+        };
+        let types = |name: &str| {
+            self.global
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|s| is_type(s) && s.language == "C#")
+        };
+        let mut queue = vec![owner];
+        let mut seen = HashSet::new();
+        while let Some(ty) = queue.pop() {
+            if seen.len() > 32 || !seen.insert(ty.id.as_str()) {
+                continue;
+            }
+            let path = self.type_imports.type_path(&ty.id);
+            for part in types(&ty.name).filter(|s| {
+                s.id == ty.id || path.is_some() && self.type_imports.type_path(&s.id) == path
+            }) {
+                if all
+                    .iter()
+                    .any(|m| m.language == "C#" && m.container_id == part.id)
+                {
+                    return true;
+                }
+                let bases = part.signature.split_once(':').map_or("", |(_, rest)| rest);
+                let bases = bases.split(" where ").next().unwrap_or_default();
+                let bases = re!(r"<[^<>]*>").replace_all(bases, "");
+                for base in bases.split(',') {
+                    let base = base.trim().rsplit('.').next().unwrap_or_default();
+                    if !base.is_empty() {
+                        queue.extend(types(base));
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub(super) fn python_target(
         &self,
         from: Option<&Symbol>,
@@ -253,9 +302,10 @@ impl Calls<'_> {
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
         let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
-        if lang == "C#" {
-            // `using static T;` makes T's members callable unqualified. Every
-            // match must belong to one imported type; overloads share it.
+        // C# member lookup finds the caller's own and inherited members first.
+        if lang == "C#" && !from.is_some_and(|f| self.csharp_hierarchy_declares(f, all)) {
+            // `using static T;` makes T's static members callable unqualified.
+            // Every match must belong to one imported type; overloads share it.
             let at = from.map_or(0, |s| s.source_start_byte);
             let types: Vec<_> = self
                 .type_imports
@@ -266,7 +316,9 @@ impl Calls<'_> {
                     .iter()
                     .copied()
                     .filter(eligible)
-                    .filter(|s| s.language == "C#")
+                    .filter(|s| {
+                        s.language == "C#" && s.signature.split_whitespace().any(|w| w == "static")
+                    })
                     .filter_map(|s| Some((self.type_imports.type_path(&s.container_id)?, s)))
                     .filter(|(owner, _)| types.contains(owner))
                     .collect();
