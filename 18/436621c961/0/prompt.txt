@@ -1,0 +1,15 @@
+<task-notification>
+<task-id>bstbyftg2</task-id>
+<tool-use-id>toolu_01Cfw4EFakXdZeWEFhLMmtSb</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/d81c8244-921f-4146-a80a-199c22d39c9f/tasks/bstbyftg2.output</output-file>
+<status>completed</status>
+<summary>Background command "cd /Users/thomi/Projects/entire-graph/.entire/worktrees/trail-404-codex-3476-kotlin-php-decls; sleep 120; for i in $(seq 1 55); do s=$(gh pr checks 527 --json name,bucket 2&gt;/dev/null); f=$(echo "$s" | jq -r '[.[]|select(.bucket=="fail" and .name!="Entire Gates")|.name]|join(", ")'); p=$(echo "$s" | jq '[.[]|select(.bucket=="pending" and .name!="Entire Gates")]|length'); o=$(entire trail finding 3476 2&gt;/dev/null); a=$(echo "$o" | grep -E "fd2bae63" | grep -cvE "succeeded|failed"); h=$(echo "$o" | grep -c "fd2bae63"); if [ -n "$f" ] || { [ "$p" = "0" ] &amp;&amp; [ "$h" -ge 8 ] &amp;&amp; [ "$a" = "0" ]; }; then break; fi; sleep 60; done; sleep 90; s=$(gh pr checks 527 --json name,bucket); echo "fail=[$f] pending=$p"; echo "$s" | jq -r '.[]|select(.bucket!="pass")|"\(.bucket) \(.name)"'; entire trail finding 3476 2&gt;/dev/null | sed -n '/Open findings/,/^Actions/p'; gh pr view 527 --json mergeable,mergeStateStatus --jq '"\(.mergeable) \(.mergeStateStatus)"'" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3476 again (head fd2bae63). The cold review confirmed the Kotlin and PHP recovery, revision 42, no regression in the other 33 pinned languages, and requires two changes; one push, then keep going until green:
+- 01MAM1SEDEGN66GTX58NRAS4MT (medium): a PHP enum with a TYPED constant (`const string TYPED = 'x';`) still fails to parse and the enum's later methods come out as free functions. Let the CONST pattern (mask.rs near line 1058) and the two element splitters accept an optional type (including nullable, union, intersection and class-name types, with visibility and `final` in any legal order), publish it like the untyped form, add a pin and tests (positive, a control that a typed class constant is unchanged from `main`, and a negative for an empty or malformed constant that must stay a named parse error). While there, list every other legal enum-body member form the grammar might reject (`use Trait;`, static methods, attributes on constants, `case` after constants, interface constants via `implements`) and test each: any that loses declarations with no parse failure is this trail's intent, fix it.
+- 01MAM1SND0K8NZ28Z1ZGSC7426 (low): the description names the corpus as `tests/data/grammar-pin`; its real path is `rust/graph-core/tests/testdata/grammar-pin`.
+`IdentityRevision` stays 42. Resolve both findings naming the commit.
+Report (at most 12 lines): RESULT: GREEN or NOT-GREEN (why); head; what changed; findings; the three gating agent rows; your session id; `entire trail sessions 3476`.
