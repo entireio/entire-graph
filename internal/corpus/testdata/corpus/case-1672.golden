@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=26 relations=51 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=26 relations=59 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "types.php" PHP
 file "user.php" PHP
@@ -75,9 +75,17 @@ INHERITS PHP:types.php:class:CatchT -> external:type:Exception name_only 0.8 ext
 PARAM_TYPE PHP:user.php:method:User.p -> PHP:types.php:class:ParamT import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionA import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionB import_resolved 0.85 module/symbol
+READS_FIELD PHP:user.php:method:User.c -> PHP:types.php:variable:ConstT.LIMIT import_resolved 0.85 module/symbol
 RETURNS_TYPE PHP:user.php:method:User.r -> PHP:types.php:class:RetT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:class:User -> PHP:types.php:class:PropT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.c -> PHP:types.php:class:ConstT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.e -> PHP:types.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.i -> PHP:types.php:class:InstT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.k -> PHP:types.php:class:ClassRefT import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:method:User.p -> PHP:types.php:class:ParamT import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:method:User.r -> PHP:types.php:class:RetT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.s -> PHP:types.php:class:StaticT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.t -> PHP:types.php:class:CatchT import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionA import_resolved 0.85 module/symbol
 USES_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionB import_resolved 0.85 module/symbol
-records sha256 74e84e270b8e4bd54f102265a4838541e7de2e279b483454fbf7d99864d6fd43
+records sha256 de66e26db48044bfa8f9bcc75fc37721ce613c805011d4e86eefb96a40ce4fc0

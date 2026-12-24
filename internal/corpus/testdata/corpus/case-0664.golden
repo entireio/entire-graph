@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=18 partial_failures=0 completeness=ok
 languages Python=semantic
 file "pkg/__init__.py" Python
 file "pkg/consumer.py" Python
@@ -13,6 +13,8 @@ symbol Python:pkg/deco.py:function:my_decorator 2-6 "def my_decorator(fn)"
 symbol Python:pkg/deco.py:function:wrapper 3-5 "def wrapper(*a)" in Python:pkg/deco.py:function:my_decorator
 symbol Python:pkg/deco.py:function:param 7-10 "def param(n)"
 symbol Python:pkg/deco.py:function:d 8-9 "def d(fn)" in Python:pkg/deco.py:function:param
+CALLS Python:pkg/consumer.py:function:business_logic -> Python:pkg/deco.py:function:my_decorator import_resolved 0.85 module/symbol
+CALLS Python:pkg/consumer.py:method:K.m -> Python:pkg/deco.py:function:my_decorator import_resolved 0.85 module/symbol
 CALLS Python:pkg/deco.py:function:my_decorator -> external:symbol:functools.wraps import_external 0.78 external/external
 CALLS file:pkg/consumer.py -> Python:pkg/deco.py:function:param import_resolved 0.8 module/symbol
 CONTAINS Python:pkg/consumer.py:class:K -> Python:pkg/consumer.py:method:K.m exact 1 file/symbol
@@ -29,4 +31,4 @@ DEFINES file:pkg/deco.py -> Python:pkg/deco.py:function:wrapper exact 1 file/sym
 IMPORTS file:pkg/consumer.py -> file:pkg/__init__.py import_resolved 0.88 module/file
 IMPORTS file:pkg/consumer.py -> file:pkg/deco.py import_resolved 0.88 module/file
 IMPORTS file:pkg/deco.py -> external:import:functools name_only 0.8 external/external
-records sha256 1ca2a7c19e48c74038d8fff82610bddd9bcc317f91c9b2ed81feb343d2666bf1
+records sha256 5e8da65a68aa7a755b11cd917b61bde91d7b92d1c2ede5ed558fbd9aa9d3492f

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=12 relations=17 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=12 relations=20 partial_failures=0 completeness=ok
 languages C++=semantic
 file "types.hpp" C++
 file "use.cpp" C++
@@ -31,4 +31,7 @@ DEFINES file:use.cpp -> C++:use.cpp:field:Holder.r exact 1 file/symbol
 DEFINES file:use.cpp -> C++:use.cpp:field:Holder.t exact 1 file/symbol
 DEFINES file:use.cpp -> C++:use.cpp:struct:Holder exact 1 file/symbol
 IMPORTS file:use.cpp -> file:types.hpp import_resolved 0.95 module/file
-records sha256 90f93bc6685f85ab6a825a59f96d3474b5bca8664699d1af2f187b6f91fdbc97
+USES_TYPE C++:use.cpp:struct:Holder -> C++:types.hpp:struct:Real name_only 0.75 module/symbol
+USES_TYPE C++:use.cpp:struct:Holder -> C++:types.hpp:type:Handle name_only 0.75 module/symbol
+USES_TYPE C++:use.cpp:struct:Holder -> C++:types.hpp:type:Ticks name_only 0.75 module/symbol
+records sha256 d224f2f5fa6d7540b34dda7a3633f9707e65a9e8e04687262943f22ff3f40168

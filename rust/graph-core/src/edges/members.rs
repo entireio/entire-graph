@@ -832,15 +832,28 @@ impl<'p, 'a> Pass<'p, 'a> {
         let line = self.masked[..start].rfind('\n').map_or(0, |i| i + 1);
         // Braces inside an annotation's arguments, `@SuppressWarnings({"a"})`,
         // do not end a declaration.
-        let mut depth = 0usize;
+        // A parameter list still open before the declaration, as for a
+        // Kotlin `class User(@Id val id: Int, val repo: Repo)` property,
+        // starts the declaration after its `(` or its last `,`.
+        let mut open: Vec<(usize, Option<usize>)> = Vec::new();
         let mut cut = None;
         for (i, b) in self.masked[line..start].bytes().enumerate() {
             match b {
-                b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
-                b'{' | b'}' | b';' if depth == 0 => cut = Some(i),
+                b'(' => open.push((i, None)),
+                b')' => {
+                    open.pop();
+                }
+                b',' => {
+                    if let Some(top) = open.last_mut() {
+                        top.1 = Some(i);
+                    }
+                }
+                b'{' | b'}' | b';' if open.is_empty() => cut = Some(i),
                 _ => {}
             }
+        }
+        if let Some(&(paren, comma)) = open.last() {
+            cut = Some(comma.unwrap_or(paren));
         }
         let mut from = cut.map_or(line, |i| line + i + 1);
         // Whole annotation lines above count only when nothing precedes the
@@ -1034,6 +1047,39 @@ impl<'p, 'a> Pass<'p, 'a> {
                 continue;
             }
             let Some(from) = cursor.at(m.start()) else {
+                // Module code outside every declaration reads for the file,
+                // `console.log(LIMIT)`, but an import or re-export names it.
+                if js(&lang) && !module_import(&masked, m.start()) {
+                    let target = match before.strip_suffix('.') {
+                        Some(q) => {
+                            let q = q.trim_end();
+                            let owner = trailing_word(q);
+                            let path = q[..q.len() - owner.len()].trim_end();
+                            if owner.is_empty() || path.ends_with('.') {
+                                None
+                            } else {
+                                self.imported_constant(owner, name)
+                            }
+                        }
+                        None => self.module_constant(name),
+                    };
+                    let file = self.f;
+                    if let Some((to, res)) = target {
+                        if seen.insert((file.id.as_str(), to.id.as_str())) {
+                            let mut r = self.relation(
+                                to,
+                                to,
+                                res,
+                                "READS_FIELD",
+                                "read of a constant",
+                                m.start(),
+                                name,
+                            );
+                            r.from_id = file.id.clone();
+                            emit(r);
+                        }
+                    }
+                }
                 continue;
             };
             // The name a declaration declares, such as a field named like a constant.
@@ -1301,7 +1347,11 @@ fn shadowed(masked: &str, from: &Symbol, name: &str, nested: &[(usize, usize)]) 
                 && body[..i].contains('(')
                 // A binding position, not a default value: `(n = LIMIT)`
                 // reads the constant.
-                && (before.ends_with('(') || before.ends_with(',') || before.ends_with("..."))
+                && (before.ends_with('(')
+                    || before.ends_with(',')
+                    || before.ends_with("...")
+                    // A typed parameter, `int LIMIT)`.
+                    || !token.is_empty() && !keyword(token))
                 && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'))
     })
 }
@@ -1362,6 +1412,18 @@ fn callable_spans(f: &File) -> Vec<(usize, usize)> {
         .collect();
     spans.sort_unstable();
     spans
+}
+
+// Whether byte `at` of masked module code lies in an import or a
+// re-export statement, which starts after the previous semicolon.
+fn module_import(masked: &str, at: usize) -> bool {
+    let start = masked[..at].rfind(';').map_or(0, |i| i + 1);
+    let statement = masked[start..at].trim_start();
+    statement.starts_with("import") && !statement[6..].starts_with(|c: char| c == '(' || c == '.')
+        || statement.starts_with("export") && statement[6..].trim_start().starts_with(['{', '*'])
+        // `export default LIMIT` exports the binding itself; a statement
+        // without a semicolon before it starts on its line.
+        || masked[masked[..at].rfind('\n').map_or(0, |i| i + 1)..at].trim() == "export default"
 }
 
 // Words that can stand before a value without declaring it.

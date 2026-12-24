@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=18 relations=47 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=18 relations=48 partial_failures=0 completeness=ok
 languages Dart=semantic
 file "lib/base.dart" Dart
 file "lib/widgets.dart" Dart
@@ -71,6 +71,7 @@ INHERITS Dart:lib/widgets.dart:class:MyWidget -> external:type:StatelessWidget n
 INHERITS Dart:lib/widgets.dart:class:_CounterState -> external:type:State name_only 0.8 external/external
 OVERRIDES Dart:lib/widgets.dart:method:Circle.area -> Dart:lib/base.dart:method:Shape.area exact 0.85 module/symbol
 PARAM_TYPE Dart:lib/widgets.dart:method:Circle.compareTo -> Dart:lib/widgets.dart:class:Circle exact 0.85 file/symbol
+USES_TYPE Dart:lib/widgets.dart:class:_CounterState -> Dart:lib/widgets.dart:class:Counter exact 0.85 file/symbol
 USES_TYPE Dart:lib/widgets.dart:method:Circle.compareTo -> Dart:lib/widgets.dart:class:Circle exact 0.85 file/symbol
 USES_TYPE Dart:lib/widgets.dart:method:Counter.createState -> Dart:lib/widgets.dart:class:Counter exact 0.85 file/symbol
-records sha256 417a82d436a610e69724cc81523093b4cffdec633ae5d5a143660186ba85dbec
+records sha256 9887e961d4ba2de92c2d7179c7890626c0513dd7133e74f4131697ca730e0454

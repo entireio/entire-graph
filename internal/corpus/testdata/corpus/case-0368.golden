@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=23 partial_failures=0 completeness=ok
 languages Dart=semantic
 file "screen.dart" Dart
 symbol Dart:screen.dart:class:Controller 1-3 "class Controller"
@@ -33,4 +33,5 @@ DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView._refresh exact 1
 DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView.build exact 1 file/symbol
 DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView.compute exact 1 file/symbol
 DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView.dispose exact 1 file/symbol
-records sha256 909ec79be498c4ec13aaeac7dfeb9777acabcc959f3ab6087a207116afc1a80a
+USES_TYPE Dart:screen.dart:class:LoadingView -> Dart:screen.dart:class:Controller exact 0.85 file/symbol
+records sha256 02505f0b6e410a046f58c01b6c0a272de7f9f4ae3d56485d7b6b95c69f7815ac

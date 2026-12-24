@@ -50,14 +50,17 @@ fn edges_shown(language: &str, files: &[(&str, &str)], show_file: bool) -> Vec<S
         if !REASONS.contains(&r.reason.as_str()) {
             return;
         }
-        let from = symbols().find(|s| s.id == r.from_id).unwrap();
+        // A read in module code belongs to the file.
+        let from = symbols()
+            .find(|s| s.id == r.from_id)
+            .map_or_else(|| r.from_id.clone(), |s| s.qualified_name.clone());
         let to = symbols().find(|s| s.id == r.to_id).unwrap();
         let target = if show_file {
             format!("{}:{}", to.file_path, to.qualified_name)
         } else {
             to.qualified_name.clone()
         };
-        out.push(format!("{} {} {target}", from.qualified_name, r.kind));
+        out.push(format!("{from} {} {target}", r.kind));
     });
     out.sort();
     out.dedup();
@@ -779,4 +782,50 @@ fn a_default_parameter_value_reads_the_constant() {
         ],
     );
     assert_eq!(rows, want(&["read READS_FIELD LIMIT"]));
+}
+
+// Module code reads for the file; a typed last parameter hides the constant.
+#[test]
+fn module_code_reads_and_typed_parameters_hide() {
+    let rows = edges_shown(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import {\n  LIMIT,\n} from \"./c\";\nexport { LIMIT as AGAIN } from \"./c\";\nconsole.log(LIMIT);\nexport default LIMIT;\n",
+            ),
+        ],
+        true,
+    );
+    assert_eq!(rows, want(&["file:src/u.ts READS_FIELD src/c.ts:LIMIT"]));
+    let rows = edges(
+        "Java",
+        &[(
+            "p/Box.java",
+            "package p;\npublic class Box {\n  static final int LIMIT = 3;\n  int hidden(int LIMIT) { return LIMIT; }\n  int two(String s, int LIMIT) { return LIMIT; }\n  int read() { return LIMIT; }\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Box.read READS_FIELD Box.LIMIT"]));
+}
+
+// A class annotation on the line of its primary constructor does not reach
+// the constructor's properties; a property's own annotation does.
+#[test]
+fn a_class_annotation_does_not_reach_constructor_properties() {
+    let rows = edges(
+        "Kotlin",
+        &[(
+            "A.kt",
+            "package p\nannotation class Entity(val name: String)\nannotation class Id\nclass Repo\n@Entity(\"u\") class User(val repo: Repo, @Id val id: Int)\n",
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "User USES_TYPE Entity",
+            "User USES_TYPE Repo",
+            "User.id USES_TYPE Id",
+        ])
+    );
 }

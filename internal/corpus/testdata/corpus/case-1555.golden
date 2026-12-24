@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=5 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=5 relations=7 partial_failures=0 completeness=ok
 languages Go=semantic TypeScript=semantic
 file "a.ts" TypeScript
 file "b.go" Go
@@ -12,4 +12,6 @@ DEFINES file:a.ts -> TypeScript:a.ts:variable:K_THRESHOLD exact 1 file/symbol
 DEFINES file:b.go -> Go:b.go:function:IsReady exact 1 file/symbol
 DEFINES file:b.go -> Go:b.go:variable:KThreshold exact 1 file/symbol
 DEFINES file:b.go -> Go:b.go:variable:Name exact 1 file/symbol
-records sha256 c689fc6bdd81ae88fb1ca746e368fa7fb325be13de584362c56c775b54192e97
+READS_FIELD Go:b.go:function:IsReady -> Go:b.go:variable:KThreshold exact 0.85 file/symbol
+READS_FIELD TypeScript:a.ts:function:isReady -> TypeScript:a.ts:variable:K_THRESHOLD exact 0.85 file/symbol
+records sha256 78a8668d06d3b8ae8c848ee270dae84ff382994778ccd0b1c85e466fb36509e5

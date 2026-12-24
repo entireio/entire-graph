@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=9 relations=16 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=9 relations=17 partial_failures=0 completeness=ok
 languages Dart=semantic YAML=semantic
 file "lib/lib.dart" Dart
 file "lib/src/part_a.dart" Dart
@@ -28,4 +28,5 @@ DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.Serv
 DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.run exact 1 file/symbol
 DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:trait:Logging exact 1 file/symbol
 IMPLEMENTS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:trait:Logging exact 0.9 file/symbol
-records sha256 8396e55f61c487b77be37bb14a011d27d5a4cd7967cc607c4cc0169f9e8dabe0
+USES_TYPE Dart:lib/src/part_a.dart:class:Service -> Dart:lib/lib.dart:class:Repo name_only 0.75 module/symbol
+records sha256 c59de4a780ab994dadec088b89b1d84d0a646969f80c1d78eb9f87f071c2f7e7

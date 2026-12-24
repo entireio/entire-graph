@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=11 relations=22 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages C++=semantic
 file "liba/src/clock.cc" C++
 file "liba/src/helpers.cc" C++
@@ -37,4 +37,5 @@ RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba
 RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:duration exact 0.85 file/symbol
 USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:struct:Clock exact 0.85 file/symbol
 USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:duration exact 0.85 file/symbol
-records sha256 a5c175bcd442d5736b587f494a2157f9ad451c8bcbf00f6237fc3c37f5a52186
+USES_TYPE C++:liba/src/clock.cc:struct:W -> C++:liba/src/clock.cc:type:duration exact 0.85 file/symbol
+records sha256 f92c4de9d3e7bc41929269f97defc83ea869c1f833b3a0109e4eab43393fe16b

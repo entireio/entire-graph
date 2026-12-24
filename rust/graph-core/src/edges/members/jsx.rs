@@ -79,6 +79,11 @@ fn element(
     parsed
 }
 
+#[cfg(test)]
+thread_local! {
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn parse(
     b: &[u8],
     i: usize,
@@ -87,6 +92,8 @@ fn parse(
     ended: &mut bool,
     failed: &mut std::collections::HashSet<usize>,
 ) -> Option<usize> {
+    #[cfg(test)]
+    PARSES.with(|p| p.set(p.get() + 1));
     let mut j = i + 1;
     if b.get(j) == Some(&b'>') {
         j += 1;
@@ -172,14 +179,12 @@ fn code(
                     return Some(j + 1);
                 }
             }
+            // A nested element that fails fails the expression, and so the
+            // element around it: resuming one byte later would walk the
+            // rest of the input again at every level.
             b'<' if opens_element(b, j) => {
-                if let Some(end) = element(b, j, blanks, depth + 1, ended, failed) {
-                    j = end;
-                    continue;
-                }
-                if *ended {
-                    return None;
-                }
+                j = element(b, j, blanks, depth + 1, ended, failed)?;
+                continue;
             }
             _ => {}
         }
@@ -191,21 +196,35 @@ fn code(
 
 #[cfg(test)]
 mod tests {
-    // Failed nested elements are parsed once, not once per enclosing level.
+    use super::PARSES;
+
+    // Each element start is parsed a bounded number of times, however its
+    // nested elements fail.
+    fn parses(text: &str) -> usize {
+        PARSES.with(|p| p.set(0));
+        super::mask_text(&mut text.as_bytes().to_vec());
+        PARSES.with(|p| p.get())
+    }
+
     #[test]
-    fn failed_nested_elements_are_parsed_once() {
-        let n = 2000;
-        let mut text = String::from("=");
-        for _ in 0..n {
-            text.push_str("<a>{");
+    fn failed_nested_elements_are_parsed_a_bounded_number_of_times() {
+        for n in [100, 400] {
+            let starts = 2 * n + 2;
+            let mut doubling = String::from("=");
+            doubling.push_str(&"<a>{".repeat(n));
+            doubling.push_str(&"}".repeat(n));
+            doubling.push_str("<b <");
+            let mut walking = String::from("=<a>{(");
+            walking.push_str(&"<b x={".repeat(n));
+            walking.push_str(&"}>}".repeat(n));
+            walking.push_str("<c <");
+            for text in [doubling, walking] {
+                assert!(
+                    parses(&text) <= 2 * starts,
+                    "{} parses for {starts} starts",
+                    parses(&text)
+                );
+            }
         }
-        for _ in 0..n {
-            text.push('}');
-        }
-        text.push_str("<b <");
-        let mut bytes = text.into_bytes();
-        let started = std::time::Instant::now();
-        super::mask_text(&mut bytes);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 }
