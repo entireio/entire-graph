@@ -508,8 +508,10 @@ func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
 	run := func(profile Profile, workers int) []byte {
 		var out bytes.Buffer
 		enc := json.NewEncoder(&out)
-		opts := ProviderSnapshotOptions{Workers: workers, MaxParseBytes: 128, Profile: profile}
-		if err := StreamSnapshot(t.Context(), repo, "test", opts, func(row any) error {
+		// Bypass the host CPU cap so even one-core runners exercise both
+		// Git readers. Library tests run without the CLI memory controller.
+		opts := ProviderSnapshotOptions{MaxParseBytes: 128, Profile: profile}
+		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, func(row any) error {
 			if summary, ok := row.(SnapshotSummary); ok {
 				if summary.Stats.Files != 512 || len(summary.PartialFailures) != 171 {
 					t.Fatalf("%d workers: unexpected counts %+v", workers, summary.Stats)
