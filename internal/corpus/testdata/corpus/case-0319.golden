@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+symbol TypeScript:a.ts:class:FallListe 1-1 "class FallListe"
+symbol TypeScript:a.ts:method:FallListe.size 1-1 "size()" qualified "FallListe.size" in TypeScript:a.ts:class:FallListe
+symbol TypeScript:a.ts:function:fallListe 2-2 "function fallListe()"
+symbol TypeScript:b.ts:function:useFn 2-2 "function useFn()"
+symbol TypeScript:b.ts:function:useCls 3-3 "function useCls()"
+CALLS TypeScript:b.ts:function:useCls -> TypeScript:a.ts:method:FallListe.size type_inferred 0.8 module/symbol
+CALLS TypeScript:b.ts:function:useFn -> TypeScript:a.ts:function:fallListe import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:a.ts:function:fallListe -> TypeScript:a.ts:class:FallListe exact 0.92 file/symbol
+CONSTRUCTS TypeScript:b.ts:function:useCls -> TypeScript:a.ts:class:FallListe import_resolved 0.86 module/symbol
+CONTAINS TypeScript:a.ts:class:FallListe -> TypeScript:a.ts:method:FallListe.size exact 1 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:fallListe -> TypeScript:b.ts:function:useFn import_resolved 0.75 module/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:FallListe exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:fallListe exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:FallListe.size exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:useCls exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:useFn exact 1 file/symbol
+IMPORTS file:b.ts -> file:a.ts import_resolved 0.95 module/file
+records sha256 8e40daf23f031fcb1174fd8de3007d41e5a4e9dedcd3617a516ce1d33dbc61d5

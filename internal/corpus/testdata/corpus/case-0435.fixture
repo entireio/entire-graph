@@ -1,0 +1,20 @@
+fixture-archive v1
+file "f.c" 193
+void a(void) {}
+void b(void) {}
+void c(void) {}
+void dead(void) {}
+void after(void) {}
+void f(void) {
+#if FEATURE
+  a();
+  return;
+  dead();
+#elif OTHER
+  c();
+#else
+  b();
+#endif
+  after();
+}
+

@@ -1,0 +1,37 @@
+stats files=4 parsed=4 symbols=10 relations=20 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "animal.js" JavaScript
+file "dog.js" JavaScript
+file "ts/animal.ts" TypeScript
+file "ts/dog.ts" TypeScript
+symbol JavaScript:animal.js:class:Animal 1-1 "class Animal"
+symbol JavaScript:animal.js:method:Animal.speak 1-1 "speak()" qualified "Animal.speak" in JavaScript:animal.js:class:Animal
+symbol JavaScript:dog.js:class:Dog 2-2 "class Dog extends Animal"
+symbol JavaScript:dog.js:class:Local 3-3 "class Local"
+symbol JavaScript:dog.js:class:Sub 4-4 "class Sub extends Local"
+symbol JavaScript:dog.js:function:mixin 5-5 "function mixin(x)"
+symbol JavaScript:dog.js:class:Mixed 6-6 "class Mixed extends mixin(Animal)"
+symbol TypeScript:ts/animal.ts:class:TAnimal 1-1 "class TAnimal"
+symbol TypeScript:ts/animal.ts:method:TAnimal.speak 1-1 "speak()" qualified "TAnimal.speak" in TypeScript:ts/animal.ts:class:TAnimal
+symbol TypeScript:ts/dog.ts:class:TDog 2-2 "class TDog extends TAnimal"
+CONTAINS JavaScript:animal.js:class:Animal -> JavaScript:animal.js:method:Animal.speak exact 1 file/symbol
+CONTAINS TypeScript:ts/animal.ts:class:TAnimal -> TypeScript:ts/animal.ts:method:TAnimal.speak exact 1 file/symbol
+DEFINES file:animal.js -> JavaScript:animal.js:class:Animal exact 1 file/symbol
+DEFINES file:animal.js -> JavaScript:animal.js:method:Animal.speak exact 1 file/symbol
+DEFINES file:dog.js -> JavaScript:dog.js:class:Dog exact 1 file/symbol
+DEFINES file:dog.js -> JavaScript:dog.js:class:Local exact 1 file/symbol
+DEFINES file:dog.js -> JavaScript:dog.js:class:Mixed exact 1 file/symbol
+DEFINES file:dog.js -> JavaScript:dog.js:class:Sub exact 1 file/symbol
+DEFINES file:dog.js -> JavaScript:dog.js:function:mixin exact 1 file/symbol
+DEFINES file:ts/animal.ts -> TypeScript:ts/animal.ts:class:TAnimal exact 1 file/symbol
+DEFINES file:ts/animal.ts -> TypeScript:ts/animal.ts:method:TAnimal.speak exact 1 file/symbol
+DEFINES file:ts/dog.ts -> TypeScript:ts/dog.ts:class:TDog exact 1 file/symbol
+EXTENDS JavaScript:dog.js:class:Dog -> JavaScript:animal.js:class:Animal name_only 0.85 module/symbol
+EXTENDS JavaScript:dog.js:class:Sub -> JavaScript:dog.js:class:Local exact 0.9 file/symbol
+EXTENDS TypeScript:ts/dog.ts:class:TDog -> TypeScript:ts/animal.ts:class:TAnimal name_only 0.85 module/symbol
+IMPORTS file:dog.js -> file:animal.js import_resolved 0.95 module/file
+IMPORTS file:ts/dog.ts -> file:ts/animal.ts import_resolved 0.95 module/file
+INHERITS JavaScript:dog.js:class:Dog -> JavaScript:animal.js:class:Animal name_only 0.85 module/symbol
+INHERITS JavaScript:dog.js:class:Sub -> JavaScript:dog.js:class:Local exact 0.9 file/symbol
+INHERITS TypeScript:ts/dog.ts:class:TDog -> TypeScript:ts/animal.ts:class:TAnimal name_only 0.85 module/symbol
+records sha256 853ad179084ef50d21aeeadfd0b2ccd9faf76affb1a1366619ef9fba5344d97e

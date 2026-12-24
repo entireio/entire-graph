@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.kt" 170
+package p
+fun helper() {}
+fun other() {}
+class Foo {
+  fun bar() { helper() }
+  private fun _bar() { other() }
+  fun Bar() { other() }
+  fun caller() { _bar(); bar() }
+}
+

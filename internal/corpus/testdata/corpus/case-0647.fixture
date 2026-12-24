@@ -1,0 +1,20 @@
+fixture-archive v1
+file "src/other.ts" 64
+export class AuditLog {
+  findById(id: string) { return id; }
+}
+
+file "src/repo.ts" 70
+export class UserRepository {
+  findById(id: string) { return id; }
+}
+
+file "src/service.ts" 274
+import { UserRepository } from "./repo";
+export function query() { return 1; }
+export class UserService {
+  constructor(private readonly repo: UserRepository, private db: any) {}
+  getUser(id: string) { return this.repo.findById(id); }
+  raw() { return this.db.query(); }
+}
+

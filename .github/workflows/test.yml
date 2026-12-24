@@ -457,6 +457,12 @@ jobs:
           path: ${{ runner.temp }}/linux-test-verification.json
           if-no-files-found: error
           retention-days: 3
+      - name: Require the fixture corpus replay
+        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        run: |
+          python -B tools/ci-bench/windows-production/corpus_replay.py \
+            --shard-results "${{ runner.temp }}/linux-test-shards" \
+            --other-results "${{ runner.temp }}/linux-test-other"
       - name: Require every Linux test component
         if: always()
         env:
@@ -781,6 +787,12 @@ jobs:
           path: ${{ runner.temp }}/windows-test-verification.json
           if-no-files-found: error
           retention-days: 3
+      - name: Require the fixture corpus replay
+        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        run: |
+          python -B tools/ci-bench/windows-production/corpus_replay.py \
+            --shard-results "${{ runner.temp }}/windows-test-shards" \
+            --other-results "${{ runner.temp }}/windows-test-other"
       - name: Require every Windows test component
         if: always()
         env:
@@ -1064,6 +1076,12 @@ jobs:
           path: ${{ runner.temp }}/macos-test-verification.json
           if-no-files-found: error
           retention-days: 3
+      - name: Require the fixture corpus replay
+        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        run: |
+          python -B tools/ci-bench/windows-production/corpus_replay.py \
+            --shard-results "${{ runner.temp }}/macos-test-shards" \
+            --other-results "${{ runner.temp }}/macos-test-other"
       - name: Require every macOS test component
         if: always()
         env:

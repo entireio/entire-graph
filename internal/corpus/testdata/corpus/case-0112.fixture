@@ -1,0 +1,7 @@
+fixture-archive v1
+file "m.sql" 283
+CREATE TABLE "users" ("id" integer PRIMARY KEY);
+CREATE TABLE "orders" ("id" integer PRIMARY KEY, "user_id" integer);
+ALTER TABLE "orders" ADD CONSTRAINT "fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id");
+CREATE TABLE plain_child (id int, uid int REFERENCES users(id));
+

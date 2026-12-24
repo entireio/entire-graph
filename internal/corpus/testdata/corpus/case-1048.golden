@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=7 relations=11 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "animal.rb" Ruby
+file "main.rb" Ruby
+file "other.rb" Ruby
+symbol Ruby:animal.rb:class:Animal 1-5 "class Animal"
+symbol Ruby:animal.rb:method:Animal.speak 2-4 "def speak" qualified "Animal.speak" in Ruby:animal.rb:class:Animal
+symbol Ruby:animal.rb:class:Dog 6-10 "class Dog < Animal"
+symbol Ruby:animal.rb:method:Dog.bark 7-9 "def bark" qualified "Dog.bark" in Ruby:animal.rb:class:Dog
+symbol Ruby:main.rb:function:go 1-5 "def go"
+symbol Ruby:other.rb:class:Robot 1-5 "class Robot"
+symbol Ruby:other.rb:method:Robot.speak 2-4 "def speak" qualified "Robot.speak" in Ruby:other.rb:class:Robot
+CALLS Ruby:main.rb:function:go -> Ruby:animal.rb:method:Dog.bark type_inferred 0.85 module/symbol
+CONTAINS Ruby:animal.rb:class:Animal -> Ruby:animal.rb:method:Animal.speak exact 1 file/symbol
+CONTAINS Ruby:animal.rb:class:Dog -> Ruby:animal.rb:method:Dog.bark exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Robot -> Ruby:other.rb:method:Robot.speak exact 1 file/symbol
+DEFINES file:animal.rb -> Ruby:animal.rb:class:Animal exact 1 file/symbol
+DEFINES file:animal.rb -> Ruby:animal.rb:class:Dog exact 1 file/symbol
+DEFINES file:animal.rb -> Ruby:animal.rb:method:Animal.speak exact 1 file/symbol
+DEFINES file:animal.rb -> Ruby:animal.rb:method:Dog.bark exact 1 file/symbol
+DEFINES file:main.rb -> Ruby:main.rb:function:go exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Robot exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Robot.speak exact 1 file/symbol
+records sha256 a7e6cad463dea874bd2680659cdc42fff9cc640f23a57520f7af29316f6e418d

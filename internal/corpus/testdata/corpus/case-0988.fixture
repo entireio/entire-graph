@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.php" 204
+<?php
+function helper() {}
+function get() {}
+class SessionStore {
+    private $session;
+    public function get($k) { return $this->session->get($k); }
+    public function h($x): void { $x->helper(); }
+}
+
+file "ctl.php" 70
+<?php
+class S2 {
+    public function h($x): void { $x->nothere(); }
+}
+

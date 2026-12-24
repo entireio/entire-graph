@@ -1,0 +1,33 @@
+fixture-archive v1
+file "go.mod" 24
+module ex.com/h
+go 1.22
+
+file "s.go" 382
+package h
+
+type Handler func()
+
+type Server struct{}
+
+func (s *Server) Ready() {}
+func (s *Server) Live()  {}
+
+func register(h Handler) {}
+
+func (s *Server) Slice() []Handler {
+	return []Handler{s.Ready}
+}
+
+func (s *Server) Map() map[string]Handler {
+	return map[string]Handler{"r": s.Ready}
+}
+
+func (s *Server) Arg() {
+	register(s.Ready)
+}
+
+func (s *Server) Direct() {
+	s.Live()
+}
+

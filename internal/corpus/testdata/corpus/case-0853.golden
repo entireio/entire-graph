@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "cjs.js" JavaScript
+file "helpers.ts" TypeScript
+file "helpers_cjs.js" JavaScript
+file "named.ts" TypeScript
+file "user.ts" TypeScript
+symbol JavaScript:cjs.js:function:go 2-2 "function go(x)"
+symbol JavaScript:cjs.js:function:bad 3-3 "function bad()"
+symbol TypeScript:helpers.ts:function:format 1-1 "function format(x: string): string"
+symbol TypeScript:helpers.ts:variable:handler 2-2 "handler = { a: 1 }"
+symbol JavaScript:helpers_cjs.js:function:format 1-1 "function format(x)"
+symbol TypeScript:named.ts:function:ctl 2-2 "function ctl(x: string)"
+symbol TypeScript:user.ts:function:go 2-2 "function go(x: string)"
+symbol TypeScript:user.ts:function:bad 3-3 "function bad()"
+CALLS JavaScript:cjs.js:function:go -> JavaScript:helpers_cjs.js:function:format import_resolved 0.84 module/symbol
+CALLS TypeScript:named.ts:function:ctl -> TypeScript:helpers.ts:function:format import_resolved 0.86 module/symbol
+CALLS TypeScript:user.ts:function:go -> TypeScript:helpers.ts:function:format import_resolved 0.84 module/symbol
+DATA_FLOWS TypeScript:helpers.ts:function:format -> TypeScript:named.ts:function:ctl import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:named.ts:function:ctl -> TypeScript:helpers.ts:function:format import_resolved 0.7 module/symbol
+DEFINES file:cjs.js -> JavaScript:cjs.js:function:bad exact 1 file/symbol
+DEFINES file:cjs.js -> JavaScript:cjs.js:function:go exact 1 file/symbol
+DEFINES file:helpers.ts -> TypeScript:helpers.ts:function:format exact 1 file/symbol
+DEFINES file:helpers.ts -> TypeScript:helpers.ts:variable:handler exact 1 file/symbol
+DEFINES file:helpers_cjs.js -> JavaScript:helpers_cjs.js:function:format exact 1 file/symbol
+DEFINES file:named.ts -> TypeScript:named.ts:function:ctl exact 1 file/symbol
+DEFINES file:user.ts -> TypeScript:user.ts:function:bad exact 1 file/symbol
+DEFINES file:user.ts -> TypeScript:user.ts:function:go exact 1 file/symbol
+IMPORTS file:cjs.js -> file:helpers_cjs.js import_resolved 0.95 module/file
+IMPORTS file:named.ts -> file:helpers.ts import_resolved 0.95 module/file
+IMPORTS file:user.ts -> file:helpers.ts import_resolved 0.95 module/file
+records sha256 16d6b8fe7211794da1df5f26c9a1d081bc4f897c119196657eb01379cd52fbb7

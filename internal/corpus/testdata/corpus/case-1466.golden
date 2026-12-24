@@ -1,0 +1,20 @@
+stats files=2 parsed=2 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "cache.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:cache.ts:class:Cache 1-5 "class Cache"
+symbol TypeScript:cache.ts:method:Cache.create 2-4 "static create(): Cache" qualified "Cache.create" in TypeScript:cache.ts:class:Cache
+symbol TypeScript:cache.ts:function:local 7-9 "function local()"
+symbol TypeScript:use.ts:function:build 3-5 "function build()"
+CALLS TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create exact 0.82 file/symbol
+CALLS TypeScript:use.ts:function:build -> TypeScript:cache.ts:method:Cache.create type_inferred 0.82 module/symbol
+CONSTRUCTS TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.92 file/symbol
+CONTAINS TypeScript:cache.ts:class:Cache -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:class:Cache exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:function:local exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:build exact 1 file/symbol
+IMPORTS file:use.ts -> file:cache.ts import_resolved 0.95 module/file
+RETURNS_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+USES_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+records sha256 d3dcdd11a825248bc55779e32ce29c734b6ae7a4aa04cc4d6b93d765659fcfcb

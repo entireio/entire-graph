@@ -1,0 +1,28 @@
+fixture-archive v1
+file "a.cpp" 104
+int size() { return 1; }
+int user() {
+    return size();
+}
+int other(int size) {
+    return size + 1;
+}
+
+file "b.cpp" 125
+int count() { return 1; }
+int user2() {
+    return count();
+}
+int other2(int n) {
+    int count = n;
+    return count + 1;
+}
+
+file "c.py" 92
+def size():
+    return 1
+def user():
+    return size()
+def other(size):
+    return size + 1
+

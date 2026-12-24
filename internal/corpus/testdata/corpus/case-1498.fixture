@@ -1,0 +1,26 @@
+fixture-archive v1
+file "Pet.java" 347
+interface Pet { String owner(); default String tag() { return "t"; } }
+class Dog implements Pet { public String owner() { return "d"; } }
+abstract class Animal { abstract String sound(); }
+class Cat extends Animal { String sound() { return "m"; } }
+class Use {
+  String go(Pet pet, Animal a, Dog d) { return pet.owner() + a.sound() + d.tag(); }
+}
+
+file "abc.py" 216
+from abc import ABC, abstractmethod
+class Handler(ABC):
+    @abstractmethod
+    def process(self): ...
+    def handle(self):
+        return self.process()
+class Real(Handler):
+    def process(self):
+        return 1
+
+file "k.kt" 174
+interface Greeter { fun greet(): String }
+open class KB { open fun hi(): String { return "b" } }
+class Polite : KB(), Greeter { override fun greet(): String { return "x" } }
+

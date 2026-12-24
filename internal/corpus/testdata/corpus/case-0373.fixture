@@ -1,0 +1,33 @@
+fixture-archive v1
+file "lib/Base.pm" 92
+package Base;
+sub new { my $c = shift; return bless {}, $c; }
+sub greet { return "hi"; }
+1;
+
+file "lib/Kid.pm" 253
+package Kid;
+use parent -norequire, 'Base';
+our @ISA = ('Base');
+sub run {
+    my ($self) = @_;
+    my $x = Util::helper();
+    my $o = Other->new();
+    &local_sub;
+    return local_sub2();
+}
+sub local_sub { return 1; }
+sub local_sub2 { return 2; }
+1;
+
+file "lib/Other.pm" 91
+package Other;
+sub helper { return 2; }
+sub new { my $c = shift; return bless {}, $c; }
+1;
+
+file "lib/Util.pm" 42
+package Util;
+sub helper { return 1; }
+1;
+

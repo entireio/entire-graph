@@ -1,0 +1,59 @@
+stats files=1 parsed=1 symbols=14 relations=41 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:interface:IA 1-1 "public interface IA"
+symbol C#:A.cs:method:IA.Get 1-1 "int Get()" qualified "IA.Get" in C#:A.cs:interface:IA
+symbol C#:A.cs:interface:IB 2-2 "public interface IB"
+symbol C#:A.cs:method:IB.Get 2-2 "int Get()" qualified "IB.Get" in C#:A.cs:interface:IB
+symbol C#:A.cs:class:C 3-11 "public class C : IA, IB"
+symbol C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 4-4 "int IA.Get()" qualified "C.Get" in C#:A.cs:class:C
+symbol C#:A.cs:method:C.Get#sig:64be123f119cb2bf 5-5 "int IB.Get()" qualified "C.Get" in C#:A.cs:class:C
+symbol C#:A.cs:method:C.Get#sig:5f9cb91ac8929df8 6-6 "public int Get()" qualified "C.Get" in C#:A.cs:class:C
+symbol C#:A.cs:method:C.LeafA 7-7 "int LeafA()" qualified "C.LeafA" in C#:A.cs:class:C
+symbol C#:A.cs:method:C.LeafB 8-8 "int LeafB()" qualified "C.LeafB" in C#:A.cs:class:C
+symbol C#:A.cs:method:C.LeafP 9-9 "int LeafP()" qualified "C.LeafP" in C#:A.cs:class:C
+symbol C#:A.cs:method:C.Use 10-10 "public int Use()" qualified "C.Use" in C#:A.cs:class:C
+symbol C#:A.cs:class:U 12-12 "public class U"
+symbol C#:A.cs:method:U.Go 12-12 "public int Go(C c)" qualified "U.Go" in C#:A.cs:class:U
+CALLS C#:A.cs:method:C.Get#sig:5f9cb91ac8929df8 -> C#:A.cs:method:C.LeafP exact 0.92 file/symbol
+CALLS C#:A.cs:method:C.Get#sig:64be123f119cb2bf -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 type_inferred 0.7 file/symbol
+CALLS C#:A.cs:method:C.Get#sig:64be123f119cb2bf -> C#:A.cs:method:C.LeafB exact 0.92 file/symbol
+CALLS C#:A.cs:method:C.Get#sig:64be123f119cb2bf -> C#:A.cs:method:IB.Get exact 0.82 file/symbol
+CALLS C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 -> C#:A.cs:method:C.LeafA exact 0.92 file/symbol
+CALLS C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 -> C#:A.cs:method:IA.Get exact 0.82 file/symbol
+CALLS C#:A.cs:method:C.Use -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 type_inferred 0.9 file/symbol
+CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 type_inferred 0.83 file/symbol
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.Get#sig:5f9cb91ac8929df8 exact 1 file/symbol
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.Get#sig:64be123f119cb2bf exact 1 file/symbol
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 exact 1 file/symbol
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.LeafA exact 1 file/symbol
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.LeafB exact 1 file/symbol
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.LeafP exact 1 file/symbol
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.Use exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Go exact 1 file/symbol
+CONTAINS C#:A.cs:interface:IA -> C#:A.cs:method:IA.Get exact 1 file/symbol
+CONTAINS C#:A.cs:interface:IB -> C#:A.cs:method:IB.Get exact 1 file/symbol
+DATA_FLOWS C#:A.cs:method:C.LeafA -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 exact 0.75 file/symbol
+DATA_FLOWS C#:A.cs:method:C.LeafB -> C#:A.cs:method:C.Get#sig:64be123f119cb2bf exact 0.75 file/symbol
+DATA_FLOWS C#:A.cs:method:C.LeafP -> C#:A.cs:method:C.Get#sig:5f9cb91ac8929df8 exact 0.75 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:C exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:interface:IA exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:interface:IB exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:C.Get#sig:5f9cb91ac8929df8 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:C.Get#sig:64be123f119cb2bf exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:C.LeafA exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:C.LeafB exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:C.LeafP exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:C.Use exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:IA.Get exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:IB.Get exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Go exact 1 file/symbol
+IMPLEMENTS C#:A.cs:class:C -> C#:A.cs:interface:IA exact 0.7 file/symbol
+IMPLEMENTS C#:A.cs:class:C -> C#:A.cs:interface:IB exact 0.7 file/symbol
+OVERRIDES C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 -> C#:A.cs:method:IA.Get exact 0.85 module/symbol
+OVERRIDES C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0 -> C#:A.cs:method:IB.Get exact 0.85 module/symbol
+PARAM_TYPE C#:A.cs:method:U.Go -> C#:A.cs:class:C exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:U.Go -> C#:A.cs:class:C exact 0.85 file/symbol
+records sha256 c0c69645b991a69ae88d3e118f26cfbd1b1894e6cd9d504d1685ca91702d89d4

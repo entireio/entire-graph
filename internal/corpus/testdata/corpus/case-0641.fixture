@@ -1,0 +1,33 @@
+fixture-archive v1
+file "src/Audited.java" 68
+package a;
+public @interface Audited { String value() default ""; }
+
+file "src/Box.java" 95
+package a;
+public class Box<T> {
+  public void put(T t) {}
+  public T get() { return null; }
+}
+
+file "src/Ctl.java" 58
+package a;
+public class Ctl {
+  public void put(T t) {}
+}
+
+file "src/Status.java" 44
+package a;
+public enum Status { OK, DONE; }
+
+file "src/Svc.java" 78
+package a;
+@Audited("x")
+public class Svc {
+  @Audited public void pay() {}
+}
+
+file "src/T.java" 29
+package a;
+public class T {}
+

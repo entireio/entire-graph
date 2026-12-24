@@ -1,0 +1,30 @@
+fixture-archive v1
+file "src/App.js" 199
+import React from 'react';
+import { Button } from './ui';
+export default function App() { return <div><Button /></div>; }
+export function plain() { return helper(); }
+function helper() { return 1; }
+
+file "src/a.mts" 40
+export function fromMts() { return 1; }
+
+file "src/b.cts" 40
+export function fromCts() { return 1; }
+
+file "src/c.mjs" 40
+export function fromMjs() { return 1; }
+
+file "src/d.cjs" 63
+function fromCjs() { return 1; }
+module.exports = { fromCjs };
+
+file "src/page.tsx" 143
+import * as UI from './ui';
+import { fromMts } from './a.mjs';
+export function Page() { fromMts(); return <UI.Button><UI.Card/></UI.Button>; }
+
+file "src/ui.tsx" 89
+export function Button() { return <button/>; }
+export function Card() { return <div/>; }
+

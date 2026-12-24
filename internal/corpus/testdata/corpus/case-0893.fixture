@@ -1,0 +1,27 @@
+fixture-archive v1
+file "apps/api/handler.ts" 109
+import { formatPrice } from '@acme/shared/util';
+export function handle(): string { return formatPrice(2); }
+
+file "apps/api/package.json" 61
+{"name":"api","dependencies":{"@acme/shared":"workspace:*"}}
+
+file "apps/web/package.json" 61
+{"name":"web","dependencies":{"@acme/shared":"workspace:*"}}
+
+file "apps/web/page.ts" 108
+import { formatPrice } from '@acme/shared/util';
+export function label(): string { return formatPrice(1); }
+
+file "apps/web/tsconfig.json" 58
+{"compilerOptions":{"baseUrl":".","paths":{"*":["./*"]}}}
+
+file "package.json" 68
+{"name":"root","private":true,"workspaces":["apps/*","packages/*"]}
+
+file "packages/shared/package.json" 61
+{"name":"@acme/shared","exports":{"./util":"./src/util.ts"}}
+
+file "packages/shared/src/util.ts" 69
+export function formatPrice(n: number): string { return String(n); }
+

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "Ext.cs" 150
+namespace Lib {
+  public enum Category { Modifier }
+  public static class Ext { public static bool Probe(this Category c, int n) { return true; } }
+}
+
+file "U.cs" 170
+using Lib;
+namespace App { public class U {
+  public bool A(int n) { return Category.Modifier.Probe(n); }
+  public bool Ctl(Category c, int n) { return c.Probe(n); }
+} }
+

@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Base 1-4 "class Base"
+symbol Ruby:a.rb:method:Base.go 2-3 "def go end" qualified "Base.go" in Ruby:a.rb:class:Base
+symbol Ruby:a.rb:module:Shape 6-7 "module Shape end"
+symbol Ruby:a.rb:class:Kid 9-15 "class Kid < Base"
+symbol Ruby:a.rb:method:Kid.run 11-14 "def run" qualified "Kid.run" in Ruby:a.rb:class:Kid
+CONTAINS Ruby:a.rb:class:Base -> Ruby:a.rb:method:Base.go exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Kid -> Ruby:a.rb:method:Kid.run exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Base exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Kid exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Base.go exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Kid.run exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:module:Shape exact 1 file/symbol
+INHERITS Ruby:a.rb:class:Kid -> Ruby:a.rb:module:Shape exact 0.85 file/symbol
+records sha256 d82677b83cae5cf4536f16836fd787478c1065b16d1ba94fb0e2e2179b814be9

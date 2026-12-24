@@ -1,0 +1,23 @@
+stats files=5 parsed=5 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "app/controllers/auth.ts" TypeScript
+file "app/rel.ts" TypeScript
+file "app/services/zitadel.ts" TypeScript
+file "config/index.ts" TypeScript
+file "package.json" JSON
+symbol TypeScript:app/controllers/auth.ts:function:handle 4-4 "function handle()"
+symbol TypeScript:app/rel.ts:function:rel 1-1 "function rel()"
+symbol TypeScript:app/services/zitadel.ts:function:login 1-1 "function login()"
+symbol TypeScript:config/index.ts:function:conf 1-1 "function conf()"
+CALLS TypeScript:app/controllers/auth.ts:function:handle -> TypeScript:app/rel.ts:function:rel import_resolved 0.86 module/symbol
+CALLS TypeScript:app/controllers/auth.ts:function:handle -> TypeScript:app/services/zitadel.ts:function:login import_resolved 0.86 module/symbol
+CALLS TypeScript:app/controllers/auth.ts:function:handle -> TypeScript:config/index.ts:function:conf import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:app/services/zitadel.ts:function:login -> TypeScript:app/controllers/auth.ts:function:handle import_resolved 0.75 module/symbol
+DEFINES file:app/controllers/auth.ts -> TypeScript:app/controllers/auth.ts:function:handle exact 1 file/symbol
+DEFINES file:app/rel.ts -> TypeScript:app/rel.ts:function:rel exact 1 file/symbol
+DEFINES file:app/services/zitadel.ts -> TypeScript:app/services/zitadel.ts:function:login exact 1 file/symbol
+DEFINES file:config/index.ts -> TypeScript:config/index.ts:function:conf exact 1 file/symbol
+IMPORTS file:app/controllers/auth.ts -> file:app/rel.ts import_resolved 0.95 module/file
+IMPORTS file:app/controllers/auth.ts -> file:app/services/zitadel.ts import_resolved 0.91 module/file
+IMPORTS file:app/controllers/auth.ts -> file:config/index.ts import_resolved 0.91 module/file
+records sha256 7f96ef2c1a93969596f8ed5606e97d3891963185a4b436dfd2db0f70061a00ff

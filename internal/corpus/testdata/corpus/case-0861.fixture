@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Svc.java" 170
+package p;
+public class Svc {
+    public void build(String a) {}
+    public void build(String a, Integer b) {}
+    public void build(String a, Integer b, Integer c) {}
+}
+
+file "User.java" 191
+package p;
+public class User {
+    public void two(Svc svc) { svc.build("x", 1); }
+    public void three(Svc svc) { svc.build("x", 1, 2); }
+    public void one(Svc svc) { svc.build("x"); }
+}
+

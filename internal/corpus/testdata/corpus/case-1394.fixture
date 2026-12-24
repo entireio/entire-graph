@@ -1,0 +1,42 @@
+fixture-archive v1
+file "audio.cpp" 52
+static void init() {}
+void audioStart() { init(); }
+
+file "game.cpp" 248
+#include "physics.h"
+struct Other { void solve(); void init(); };
+void Other::solve() {}
+void Other::init() {}
+void init() {}
+void loop(Physics* p, Other& o) {
+  Physics::step(16);
+  snapEntityToFloor(1);
+  p->integrate();
+  o.solve();
+  init();
+}
+
+file "physics.cpp" 273
+#include "physics.h"
+void uniqueHelper() {}
+void snapEntityToFloor(int id) { uniqueHelper(); }
+void Physics::step(int dt) { snapEntityToFloor(dt); }
+void Physics::integrate() { this->solve(); solve(); }
+void Physics::solve() {}
+void Physics::tick() {}
+void Body::tick() {}
+
+file "physics.h" 240
+#pragma once
+class Body { public: virtual void tick(); };
+class Physics : public Body {
+public:
+  static void step(int dt);
+  void integrate();
+  void tick() override;
+  void solve();
+};
+void snapEntityToFloor(int id);
+void uniqueHelper();
+

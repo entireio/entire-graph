@@ -1,0 +1,12 @@
+fixture-archive v1
+file ".graphignore" 8
+vendor/
+
+file "src/a.py" 22
+def a():
+    return 1
+
+file "vendor/sub/v.py" 22
+def v():
+    return 1
+

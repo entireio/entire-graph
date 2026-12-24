@@ -1,0 +1,10 @@
+fixture-archive v1
+file "port.ts" 133
+export type Port = { write: (n: number) => void; size: number };
+export interface IPort { write: (n: number) => void; size: number }
+
+file "use.ts" 155
+import { Port, IPort } from './port';
+export function u(p: Port) { p.write(1); return p.size; }
+export function v(p: IPort) { p.write(1); return p.size; }
+

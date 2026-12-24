@@ -1,0 +1,10 @@
+fixture-archive v1
+file "src/b.py" 60
+from src.lib.a import helper
+def use():
+    return helper()
+
+file "src/lib/a.py" 27
+def helper():
+    return 1
+

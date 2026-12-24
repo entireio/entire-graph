@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "w.jl" Julia
+symbol Julia:w.jl:function:helper 1-1 "helper(x)"
+symbol Julia:w.jl:function:f 2-4 "function f(x::T) where T"
+symbol Julia:w.jl:function:g 5-7 "function g(x::T, y::U) where T where U"
+symbol Julia:w.jl:function:h 8-8 "h(x::T) where {T<:Real}"
+symbol Julia:w.jl:function:ctl 9-11 "function ctl(x)"
+CALLS Julia:w.jl:function:ctl -> Julia:w.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:w.jl:function:f -> Julia:w.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:w.jl:function:g -> Julia:w.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:w.jl:function:h -> Julia:w.jl:function:helper exact 0.92 file/symbol
+DATA_FLOWS Julia:w.jl:function:ctl -> Julia:w.jl:function:helper exact 0.7 file/symbol
+DATA_FLOWS Julia:w.jl:function:f -> Julia:w.jl:function:helper exact 0.7 file/symbol
+DATA_FLOWS Julia:w.jl:function:g -> Julia:w.jl:function:helper exact 0.7 file/symbol
+DATA_FLOWS Julia:w.jl:function:h -> Julia:w.jl:function:helper exact 0.7 file/symbol
+DEFINES file:w.jl -> Julia:w.jl:function:ctl exact 1 file/symbol
+DEFINES file:w.jl -> Julia:w.jl:function:f exact 1 file/symbol
+DEFINES file:w.jl -> Julia:w.jl:function:g exact 1 file/symbol
+DEFINES file:w.jl -> Julia:w.jl:function:h exact 1 file/symbol
+DEFINES file:w.jl -> Julia:w.jl:function:helper exact 1 file/symbol
+records sha256 9ccd751676cd597146bcafc2e4c917d568711f3786726ce40d0c7ff828603bd0

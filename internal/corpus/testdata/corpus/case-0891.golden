@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:class:Validator 2-8 "class Validator"
+symbol Kotlin:a.kt:method:Validator.isEmpty 3-3 "fun isEmpty(): Boolean" qualified "Validator.isEmpty" in Kotlin:a.kt:class:Validator
+symbol Kotlin:a.kt:method:Validator.bonus 4-4 "fun bonus(): Int" qualified "Validator.bonus" in Kotlin:a.kt:class:Validator
+symbol Kotlin:a.kt:method:Validator.check 5-5 "fun check(): Boolean" qualified "Validator.check" in Kotlin:a.kt:class:Validator
+symbol Kotlin:a.kt:method:Validator.negated 6-6 "fun negated(): Int" qualified "Validator.negated" in Kotlin:a.kt:class:Validator
+symbol Kotlin:a.kt:method:Validator.ctl 7-7 "fun ctl(): Boolean" qualified "Validator.ctl" in Kotlin:a.kt:class:Validator
+CALLS Kotlin:a.kt:method:Validator.check -> Kotlin:a.kt:method:Validator.isEmpty exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Validator.ctl -> Kotlin:a.kt:method:Validator.isEmpty exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Validator.negated -> Kotlin:a.kt:method:Validator.bonus exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:Validator -> Kotlin:a.kt:method:Validator.bonus exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Validator -> Kotlin:a.kt:method:Validator.check exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Validator -> Kotlin:a.kt:method:Validator.ctl exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Validator -> Kotlin:a.kt:method:Validator.isEmpty exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Validator -> Kotlin:a.kt:method:Validator.negated exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Validator exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Validator.bonus exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Validator.check exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Validator.ctl exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Validator.isEmpty exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Validator.negated exact 1 file/symbol
+records sha256 effb30b989d6a360f3751d9500dda3aad4508df89f9c3af9a5f052aaa53b4ef7

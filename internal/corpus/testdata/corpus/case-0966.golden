@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=1 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+external external:import:.absent import ".absent"
+external external:import:pkg.absent import "pkg.absent"
+external external:symbol:pkg.absent.other symbol "pkg.absent.other"
+symbol Python:pkg/a.py:function:f 4-5 "def f()"
+CALLS Python:pkg/a.py:function:f -> external:symbol:pkg.absent.other import_external 0.78 external/external
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:f exact 1 file/symbol
+IMPORTS file:pkg/a.py -> external:import:.absent name_only 0.8 external/external
+IMPORTS file:pkg/a.py -> external:import:pkg.absent name_only 0.8 external/external
+records sha256 f80ae3e8322b46cd88f00212b867788a32f4d283c7c462f5da1b3d38e199c252

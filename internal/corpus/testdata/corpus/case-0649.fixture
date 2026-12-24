@@ -1,0 +1,36 @@
+fixture-archive v1
+file "src/cls.ts" 151
+import { Component, Injectable, Input } from "./deco";
+@Component({selector: "x"})
+@Injectable()
+export class Widget {
+  @Input() name: string = "";
+}
+
+file "src/deco.ts" 177
+export function Component(o: any) { return (t: any) => t; }
+export function Injectable() { return (t: any) => t; }
+export function Input() { return (t: any, k: string) => {}; }
+
+file "src/esm.ts" 67
+import * as y from "./m";
+export function r2() { return y.mfn(); }
+
+file "src/gen.ts" 122
+export function* gen() { yield 1; }
+export const h = function*() { yield 2; };
+export function useGen() { return gen(); }
+
+file "src/m.ts" 36
+export function mfn() { return 1; }
+
+file "src/ns.ts" 119
+export namespace Foo {
+  export function inner() { return 1; }
+}
+declare module "pkg" { export function ext(): void; }
+
+file "src/req.ts" 67
+import x = require("./m");
+export function r() { return x.mfn(); }
+

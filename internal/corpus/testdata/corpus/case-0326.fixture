@@ -1,0 +1,12 @@
+fixture-archive v1
+file "route.ts" 279
+import { SeatInput, LIMIT } from "./schema";
+const LOCAL_MAX = 5;
+export function readRoute(body: unknown) { return SeatInput.parse(body); }
+export function buildManifest() { return { schema: SeatInput, limit: LIMIT, max: LOCAL_MAX }; }
+export function untouched() { return 1; }
+
+file "schema.ts" 87
+export const SeatInput = { parse(x: unknown) { return x; } };
+export const LIMIT = 10;
+

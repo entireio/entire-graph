@@ -1,0 +1,26 @@
+fixture-archive v1
+file "other/src/lib.rs" 27
+pub fn boot() -> u32 { 2 }
+
+file "src-tauri/Cargo.toml" 87
+[package]
+name = "shell"
+version = "0.1.0"
+[dependencies]
+engine = { path = "engine" }
+
+file "src-tauri/engine/Cargo.toml" 44
+[package]
+name = "engine"
+version = "0.1.0"
+
+file "src-tauri/engine/src/lib.rs" 27
+pub fn boot() -> u32 { 1 }
+
+file "src-tauri/src/main.rs" 40
+use engine::boot;
+fn main() { boot(); }
+
+file "web/a.ts" 20
+export const a = 1;
+

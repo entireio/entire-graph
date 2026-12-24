@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Bag 2-4 "class Bag"
+symbol PHP:a.php:method:Bag.other 3-3 "public function other()" qualified "Bag.other" in PHP:a.php:class:Bag
+symbol PHP:a.php:function:user 5-8 "function user($x)"
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Bag exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:user exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.other exact 1 file/symbol
+records sha256 153a618f28272e02f24740458553cb34f819e2188aba12d116462aaf36239862

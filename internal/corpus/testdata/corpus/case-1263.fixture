@@ -1,0 +1,26 @@
+fixture-archive v1
+file "fn.js" 399
+const { onCall } = require('firebase-functions');
+
+function helper() { return 1; }
+function wrap(f) { return f; }
+
+exports.myCallable = onCall({ secrets: [] }, async (request) => {
+  helper();
+});
+
+module.exports.other = wrap(function () {
+  helper();
+});
+
+exports.plain = async () => {
+  helper();
+};
+
+const ctlArrow = async () => {
+  helper();
+};
+const ctlHof = wrap(async () => {
+  helper();
+});
+

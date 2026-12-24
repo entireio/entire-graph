@@ -1,0 +1,13 @@
+fixture-archive v1
+file "main.c" 71
+#include "util.h"
+int run(void) { return add_one(2) + only_proto(3); }
+
+file "util.c" 55
+#include "util.h"
+int add_one(int x) { return x + 1; }
+
+file "util.h" 43
+int add_one(int x);
+int only_proto(int x);
+

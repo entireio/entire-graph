@@ -1,0 +1,16 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/contracting.py" 83
+import contracting
+import builtins
+
+def build():
+    return contracting.Contract()
+
+file "pkg/other.py" 67
+import contracting
+
+def other():
+    return contracting.Contract()
+

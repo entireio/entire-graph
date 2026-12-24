@@ -1,0 +1,30 @@
+fixture-archive v1
+file "db/db.go" 85
+package db
+
+func Add(s []int, x int) []int {
+	s = append(s, x)
+	clear(s)
+	return s
+}
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "svc/hist.go" 119
+package svc
+
+type metricHistory struct{ v []int }
+
+func (h *metricHistory) append(x int) { h.v = nil }
+func clear() {}
+
+file "svc/same.go" 63
+package svc
+
+func Same(s []int) []int {
+	return append(s, 1)
+}
+

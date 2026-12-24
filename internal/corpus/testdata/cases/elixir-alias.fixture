@@ -1,0 +1,47 @@
+fixture-archive v1
+file "lib/other.ex" 88
+defmodule Other do
+  def total(x), do: x
+  def run(a), do: a
+  def helper(a), do: a
+end
+
+file "lib/shop/as.ex" 90
+defmodule Shop.As do
+  alias Shop.Checkout.Cart, as: C
+  def place(x), do: C.total(x)
+end
+
+file "lib/shop/checkout/cart.ex" 126
+defmodule Shop.Checkout.Cart do
+  def total(x), do: x
+  def total(x, y) when is_integer(y), do: x + y
+  def run(a), do: a
+end
+
+file "lib/shop/full.ex" 183
+defmodule Shop.Full do
+  def place(x), do: Shop.Checkout.Cart.total(x)
+  def cap(xs), do: Enum.map(xs, &Shop.Checkout.Cart.run/1)
+  def pipe(x), do: x |> Shop.Checkout.Cart.run()
+end
+
+file "lib/shop/multi.ex" 100
+defmodule Shop.Multi do
+  alias Shop.Checkout.{Cart, Missing}
+  def place(x), do: Cart.total(x)
+end
+
+file "lib/shop/orders.ex" 90
+defmodule Shop.Orders do
+  alias Shop.Checkout.Cart
+  def place(x), do: Cart.total(x)
+end
+
+file "lib/shop/selfmod.ex" 109
+defmodule Shop.SelfMod do
+  def a(x), do: __MODULE__.b(x)
+  def b(x), do: x
+  def bare(x), do: helper(x)
+end
+

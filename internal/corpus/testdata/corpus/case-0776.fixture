@@ -1,0 +1,24 @@
+fixture-archive v1
+file "alpha/s.go" 155
+package alpha
+
+type Repository interface{ GetByID() int }
+
+type Service struct{ repo Repository }
+
+func (s *Service) Run() int { return s.repo.GetByID() }
+
+file "beta/s.go" 154
+package beta
+
+type Repository interface{ GetByID() int }
+
+type Service struct{ repo Repository }
+
+func (s *Service) Run() int { return s.repo.GetByID() }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+

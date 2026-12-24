@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "a.dart" Dart
+symbol Dart:a.dart:class:Shape 1-1 "class Shape"
+symbol Dart:a.dart:class:Sq 2-2 "class Sq extends Shape"
+symbol Dart:a.dart:class:B 3-3 "class B"
+symbol Dart:a.dart:class:I 4-4 "class I"
+DEFINES file:a.dart -> Dart:a.dart:class:B exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:class:I exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:class:Shape exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:class:Sq exact 1 file/symbol
+EXTENDS Dart:a.dart:class:Sq -> Dart:a.dart:class:Shape exact 0.9 file/symbol
+INHERITS Dart:a.dart:class:Sq -> Dart:a.dart:class:Shape exact 0.9 file/symbol
+records sha256 271180ec5f3053f1254f0f166bf4e6ed4e0e91386f782b6da3039e91bada0c41

@@ -1,0 +1,18 @@
+stats files=5 parsed=5 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "lib/index.ts" TypeScript
+file "lib/z.ts" TypeScript
+file "lib2/index.ts" TypeScript
+file "lib2/z.ts" TypeScript
+file "main.ts" TypeScript
+symbol TypeScript:lib/z.ts:function:x 1-1 "function x()"
+symbol TypeScript:lib/z.ts:function:y 2-2 "function y()"
+symbol TypeScript:lib2/z.ts:function:q 1-1 "function q()"
+symbol TypeScript:main.ts:function:run 3-3 "function run()"
+DEFINES file:lib/z.ts -> TypeScript:lib/z.ts:function:x exact 1 file/symbol
+DEFINES file:lib/z.ts -> TypeScript:lib/z.ts:function:y exact 1 file/symbol
+DEFINES file:lib2/z.ts -> TypeScript:lib2/z.ts:function:q exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+IMPORTS file:main.ts -> file:lib/index.ts import_resolved 0.95 module/file
+IMPORTS file:main.ts -> file:lib2/index.ts import_resolved 0.95 module/file
+records sha256 4ac066ad4a863e534a84cf9a3158e4c3c9ecb63725b699b11037f150b61660d1

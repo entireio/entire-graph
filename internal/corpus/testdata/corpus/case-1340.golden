@@ -1,0 +1,48 @@
+stats files=13 parsed=13 symbols=14 relations=17 partial_failures=1 completeness=degraded
+languages CSS=inventory-only JavaScript=semantic Python=semantic
+failure E_PARSE_ERROR "site-packages/x/m.py"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 5 near \"fn_site-\""
+file ".venv/lib/m.py" Python
+file "__pycache__/m.py" Python
+file "build/m.py" Python
+file "dist/m.py" Python
+file "generated/m.py" Python
+file "out/m.py" Python
+file "site-packages/x/m.py" Python
+file "src/app.min.js" JavaScript
+file "src/m.py" Python
+file "src/real.js" JavaScript
+file "src/s.min.css" CSS
+file "target/debug/m.py" Python
+file "venv/lib/m.py" Python
+symbol Python:.venv/lib/m.py:function:fn__venv_lib 1-2 "def fn__venv_lib()"
+symbol Python:__pycache__/m.py:function:fn___pycache__ 1-2 "def fn___pycache__()"
+symbol Python:build/m.py:function:fn_build 1-2 "def fn_build()"
+symbol Python:dist/m.py:function:fn_dist 1-2 "def fn_dist()"
+symbol Python:generated/m.py:function:fn_generated 1-2 "def fn_generated()"
+symbol Python:out/m.py:function:fn_out 1-2 "def fn_out()"
+symbol Python:site-packages/x/m.py:function:packages_x 1-2 "def fn_site-packages_x()"
+symbol JavaScript:src/app.min.js:function:a 1-1 "function a()"
+symbol JavaScript:src/app.min.js:function:b 1-1 "function b()"
+symbol Python:src/m.py:function:fn_src 1-2 "def fn_src()"
+symbol JavaScript:src/real.js:function:real 1-1 "function real()"
+symbol CSS:src/s.min.css:selector:a 1-1 "css selector .a"
+symbol Python:target/debug/m.py:function:fn_target_debug 1-2 "def fn_target_debug()"
+symbol Python:venv/lib/m.py:function:fn_venv_lib 1-2 "def fn_venv_lib()"
+CALLS JavaScript:src/app.min.js:function:b -> JavaScript:src/app.min.js:function:a exact 0.92 file/symbol
+DATA_FLOWS JavaScript:src/app.min.js:function:a -> JavaScript:src/app.min.js:function:b exact 0.75 file/symbol
+DEFINES file:.venv/lib/m.py -> Python:.venv/lib/m.py:function:fn__venv_lib exact 1 file/symbol
+DEFINES file:__pycache__/m.py -> Python:__pycache__/m.py:function:fn___pycache__ exact 1 file/symbol
+DEFINES file:build/m.py -> Python:build/m.py:function:fn_build exact 1 file/symbol
+DEFINES file:dist/m.py -> Python:dist/m.py:function:fn_dist exact 1 file/symbol
+DEFINES file:generated/m.py -> Python:generated/m.py:function:fn_generated exact 1 file/symbol
+DEFINES file:out/m.py -> Python:out/m.py:function:fn_out exact 1 file/symbol
+DEFINES file:site-packages/x/m.py -> Python:site-packages/x/m.py:function:packages_x exact 1 file/symbol
+DEFINES file:src/app.min.js -> JavaScript:src/app.min.js:function:a exact 1 file/symbol
+DEFINES file:src/app.min.js -> JavaScript:src/app.min.js:function:b exact 1 file/symbol
+DEFINES file:src/m.py -> Python:src/m.py:function:fn_src exact 1 file/symbol
+DEFINES file:src/real.js -> JavaScript:src/real.js:function:real exact 1 file/symbol
+DEFINES file:src/s.min.css -> CSS:src/s.min.css:selector:a exact 1 file/symbol
+DEFINES file:target/debug/m.py -> Python:target/debug/m.py:function:fn_target_debug exact 1 file/symbol
+DEFINES file:venv/lib/m.py -> Python:venv/lib/m.py:function:fn_venv_lib exact 1 file/symbol
+SIMILAR_TO JavaScript:src/app.min.js:function:a -> JavaScript:src/app.min.js:function:b pattern 1 workspace/symbol
+records sha256 3b3aa379c94345cc6c6f1c7a0b4c2da608a75d6586e626fe7ef5af32cc9c076b

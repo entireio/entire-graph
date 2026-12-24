@@ -1,0 +1,6 @@
+fixture-archive v1
+file "q.js" 103
+function tag(s) { return s; }
+function tagged() { return tag`x`; }
+function ctl() { return tag('x'); }
+

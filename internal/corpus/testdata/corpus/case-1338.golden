@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=8 relations=14 partial_failures=0 completeness=ok
+languages Markdown=semantic TypeScript=semantic
+file "README.md" Markdown
+file "lib.ts" TypeScript
+symbol Markdown:README.md:section:fetchThing 1-2 "markdown heading fetchThing"
+symbol TypeScript:lib.ts:class:Service 1-1 "class Service"
+symbol TypeScript:lib.ts:method:Service.process 1-1 "process(n: number)" qualified "Service.process" in TypeScript:lib.ts:class:Service
+symbol TypeScript:lib.ts:function:fetchThing 2-2 "function fetchThing()"
+symbol TypeScript:lib.ts:function:useIt 3-3 "function useIt()"
+symbol TypeScript:lib.ts:function:typed 4-4 "function typed(svc: Service)"
+symbol TypeScript:lib.ts:function:untyped 5-5 "function untyped(svc: any)"
+symbol TypeScript:lib.ts:function:untyped2 6-6 "function untyped2(svc)"
+CALLS TypeScript:lib.ts:function:typed -> TypeScript:lib.ts:method:Service.process type_inferred 0.83 file/symbol
+CALLS TypeScript:lib.ts:function:useIt -> TypeScript:lib.ts:function:fetchThing exact 0.92 file/symbol
+CONTAINS TypeScript:lib.ts:class:Service -> TypeScript:lib.ts:method:Service.process exact 1 file/symbol
+DATA_FLOWS TypeScript:lib.ts:function:fetchThing -> TypeScript:lib.ts:function:useIt exact 0.75 file/symbol
+DEFINES file:README.md -> Markdown:README.md:section:fetchThing exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:class:Service exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:function:fetchThing exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:function:typed exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:function:untyped exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:function:untyped2 exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:function:useIt exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:method:Service.process exact 1 file/symbol
+PARAM_TYPE TypeScript:lib.ts:function:typed -> TypeScript:lib.ts:class:Service exact 0.85 file/symbol
+USES_TYPE TypeScript:lib.ts:function:typed -> TypeScript:lib.ts:class:Service exact 0.85 file/symbol
+records sha256 32bc3de94492835afbcfed82bd61b4b61c001ac7a1f9868d98c3af3a2b84cf35

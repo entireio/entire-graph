@@ -1,0 +1,8 @@
+fixture-archive v1
+file "p.sql" 64
+CREATE PROCEDURE dbo.usp_Run @x INT
+AS
+BEGIN
+    SELECT @x;
+END
+

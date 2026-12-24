@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/other.ts" TypeScript
+file "src/repo.ts" TypeScript
+file "src/service.ts" TypeScript
+symbol TypeScript:src/other.ts:class:AuditLog 1-3 "class AuditLog"
+symbol TypeScript:src/other.ts:method:AuditLog.findById 2-2 "findById(id: string)" qualified "AuditLog.findById" in TypeScript:src/other.ts:class:AuditLog
+symbol TypeScript:src/repo.ts:class:UserRepository 1-3 "class UserRepository"
+symbol TypeScript:src/repo.ts:method:UserRepository.findById 2-2 "findById(id: string)" qualified "UserRepository.findById" in TypeScript:src/repo.ts:class:UserRepository
+symbol TypeScript:src/service.ts:function:query 2-2 "function query()"
+symbol TypeScript:src/service.ts:class:UserService 3-7 "class UserService"
+symbol TypeScript:src/service.ts:method:UserService.constructor 4-4 "constructor(private readonly repo: UserRepository, private db: any)" qualified "UserService.constructor" in TypeScript:src/service.ts:class:UserService
+symbol TypeScript:src/service.ts:method:UserService.getUser 5-5 "getUser(id: string)" qualified "UserService.getUser" in TypeScript:src/service.ts:class:UserService
+symbol TypeScript:src/service.ts:method:UserService.raw 6-6 "raw()" qualified "UserService.raw" in TypeScript:src/service.ts:class:UserService
+CALLS TypeScript:src/service.ts:method:UserService.getUser -> TypeScript:src/repo.ts:method:UserRepository.findById type_inferred 0.8 module/symbol
+CONTAINS TypeScript:src/other.ts:class:AuditLog -> TypeScript:src/other.ts:method:AuditLog.findById exact 1 file/symbol
+CONTAINS TypeScript:src/repo.ts:class:UserRepository -> TypeScript:src/repo.ts:method:UserRepository.findById exact 1 file/symbol
+CONTAINS TypeScript:src/service.ts:class:UserService -> TypeScript:src/service.ts:method:UserService.constructor exact 1 file/symbol
+CONTAINS TypeScript:src/service.ts:class:UserService -> TypeScript:src/service.ts:method:UserService.getUser exact 1 file/symbol
+CONTAINS TypeScript:src/service.ts:class:UserService -> TypeScript:src/service.ts:method:UserService.raw exact 1 file/symbol
+DEFINES file:src/other.ts -> TypeScript:src/other.ts:class:AuditLog exact 1 file/symbol
+DEFINES file:src/other.ts -> TypeScript:src/other.ts:method:AuditLog.findById exact 1 file/symbol
+DEFINES file:src/repo.ts -> TypeScript:src/repo.ts:class:UserRepository exact 1 file/symbol
+DEFINES file:src/repo.ts -> TypeScript:src/repo.ts:method:UserRepository.findById exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:class:UserService exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:function:query exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:method:UserService.constructor exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:method:UserService.getUser exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:method:UserService.raw exact 1 file/symbol
+IMPORTS file:src/service.ts -> file:src/repo.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:src/service.ts:method:UserService.constructor -> TypeScript:src/repo.ts:class:UserRepository import_resolved 0.85 module/symbol
+SIMILAR_TO TypeScript:src/other.ts:method:AuditLog.findById -> TypeScript:src/repo.ts:method:UserRepository.findById pattern 1 workspace/symbol
+USES_TYPE TypeScript:src/service.ts:method:UserService.constructor -> TypeScript:src/repo.ts:class:UserRepository import_resolved 0.85 module/symbol
+records sha256 50a086dc9876a2fbc2aec06ca880955d928a34e3306660b402cb44a1ebe37dad

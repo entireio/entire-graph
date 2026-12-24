@@ -1,0 +1,11 @@
+fixture-archive v1
+file "main.py" 51
+from real import work
+
+def go():
+    return work()
+
+file "real.py" 25
+def work():
+    return 1
+

@@ -1,0 +1,33 @@
+stats files=5 parsed=5 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "consumer.py" Python
+file "duplicate_consumer.py" Python
+file "first/helpers.py" Python
+file "second/helpers.py" Python
+file "validators.py" Python
+external external:import:validators.Workspace import "validators.Workspace"
+external external:import:validators.validate_result import "validators.validate_result"
+symbol Python:consumer.py:function:run 5-7 "def run()"
+symbol Python:duplicate_consumer.py:function:run_duplicate 4-5 "def run_duplicate()"
+symbol Python:first/helpers.py:function:parse_value 1-2 "def parse_value(value)"
+symbol Python:second/helpers.py:function:parse_value 1-2 "def parse_value(value)"
+symbol Python:validators.py:function:validate_result 1-2 "def validate_result(value)"
+symbol Python:validators.py:class:Workspace 5-8 "class Workspace"
+symbol Python:validators.py:method:Workspace.open 6-8 "def open(cls)" qualified "Workspace.open" in Python:validators.py:class:Workspace
+CALLS Python:consumer.py:function:run -> Python:validators.py:function:validate_result import_resolved 0.86 module/symbol
+CALLS Python:consumer.py:function:run -> Python:validators.py:method:Workspace.open type_inferred 0.82 module/symbol
+CALLS Python:duplicate_consumer.py:function:run_duplicate -> Python:first/helpers.py:function:parse_value import_resolved 0.86 module/symbol
+CONTAINS Python:validators.py:class:Workspace -> Python:validators.py:method:Workspace.open exact 1 file/symbol
+DATA_FLOWS Python:first/helpers.py:function:parse_value -> Python:duplicate_consumer.py:function:run_duplicate import_resolved 0.75 module/symbol
+DEFINES file:consumer.py -> Python:consumer.py:function:run exact 1 file/symbol
+DEFINES file:duplicate_consumer.py -> Python:duplicate_consumer.py:function:run_duplicate exact 1 file/symbol
+DEFINES file:first/helpers.py -> Python:first/helpers.py:function:parse_value exact 1 file/symbol
+DEFINES file:second/helpers.py -> Python:second/helpers.py:function:parse_value exact 1 file/symbol
+DEFINES file:validators.py -> Python:validators.py:class:Workspace exact 1 file/symbol
+DEFINES file:validators.py -> Python:validators.py:function:validate_result exact 1 file/symbol
+DEFINES file:validators.py -> Python:validators.py:method:Workspace.open exact 1 file/symbol
+IMPORTS file:consumer.py -> external:import:validators.Workspace name_only 0.8 external/external
+IMPORTS file:consumer.py -> external:import:validators.validate_result name_only 0.8 external/external
+IMPORTS file:consumer.py -> file:validators.py import_resolved 0.88 module/file
+IMPORTS file:duplicate_consumer.py -> file:first/helpers.py import_resolved 0.88 module/file
+records sha256 78cde755515e81ac265cb54ee2cced9e345214102f3a4ae96d742c852070a729

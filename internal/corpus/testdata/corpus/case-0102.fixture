@@ -1,0 +1,9 @@
+fixture-archive v1
+file "lib.sh" 22
+helper() { echo hi; }
+
+file "main.sh" 38
+source ./lib.sh
+run() { helper; }
+run
+

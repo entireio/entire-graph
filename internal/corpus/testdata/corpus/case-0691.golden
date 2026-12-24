@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages SystemVerilog=semantic Verilog=semantic
+file "defs.vh" Verilog
+file "top.v" Verilog
+file "x.sv" SystemVerilog
+symbol Verilog:defs.vh:module:hdr 2-4 "module hdr(input a, output b)"
+symbol Verilog:top.v:module:top 2-4 "module top(input a, output b)"
+symbol SystemVerilog:x.sv:module:svm 1-2 "module svm(input a, output b)"
+CONSTRUCTS Verilog:top.v:module:top -> Verilog:defs.vh:module:hdr exact 1 module/symbol
+DEFINES file:defs.vh -> Verilog:defs.vh:module:hdr exact 1 file/symbol
+DEFINES file:top.v -> Verilog:top.v:module:top exact 1 file/symbol
+DEFINES file:x.sv -> SystemVerilog:x.sv:module:svm exact 1 file/symbol
+IMPORTS file:top.v -> file:defs.vh import_resolved 1 module/file
+records sha256 273f985da585c49a907149b2897c9151f541e4b389ec8c1c51f0555f8d0770b4

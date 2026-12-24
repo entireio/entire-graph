@@ -1,0 +1,14 @@
+stats files=5 parsed=5 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic Python=semantic
+file ".obsidian/graph.json" JSON
+file ".obsidian/plugin.js" JavaScript
+file ".smart-env/state.js" JavaScript
+file "a.py" Python
+file "project.json" JSON
+symbol JavaScript:.obsidian/plugin.js:function:obsidianPlugin 1-1 "function obsidianPlugin()"
+symbol JavaScript:.smart-env/state.js:function:smartEnv 1-1 "function smartEnv()"
+symbol Python:a.py:function:a 1-2 "def a()"
+DEFINES file:.obsidian/plugin.js -> JavaScript:.obsidian/plugin.js:function:obsidianPlugin exact 1 file/symbol
+DEFINES file:.smart-env/state.js -> JavaScript:.smart-env/state.js:function:smartEnv exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:a exact 1 file/symbol
+records sha256 5bf525b54bfff1e1014bfb98b7eb666c4b8068be1a3651789c6fd405df836a23

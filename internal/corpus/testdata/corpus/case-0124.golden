@@ -1,0 +1,43 @@
+stats files=1 parsed=1 symbols=10 relations=29 partial_failures=0 completeness=ok
+languages Python=semantic
+file "my_mod_name.py" Python
+symbol Python:my_mod_name.py:function:_scan_redirects 1-2 "def _scan_redirects(x)"
+symbol Python:my_mod_name.py:function:__init_hub__ 3-4 "def __init_hub__(x)"
+symbol Python:my_mod_name.py:function:caller_fn_1 5-6 "def caller_fn_1()"
+symbol Python:my_mod_name.py:function:caller_fn_2 7-8 "def caller_fn_2()"
+symbol Python:my_mod_name.py:function:caller_fn_3 9-10 "def caller_fn_3()"
+symbol Python:my_mod_name.py:function:caller_fn_4 11-12 "def caller_fn_4()"
+symbol Python:my_mod_name.py:function:caller_fn_5 13-14 "def caller_fn_5()"
+symbol Python:my_mod_name.py:function:caller_fn_6 15-16 "def caller_fn_6()"
+symbol Python:my_mod_name.py:function:caller_fn_7 17-18 "def caller_fn_7()"
+symbol Python:my_mod_name.py:function:caller_fn_8 19-20 "def caller_fn_8()"
+CALLS Python:my_mod_name.py:function:__init_hub__ -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_1 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_2 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_3 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_4 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_5 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_6 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_7 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+CALLS Python:my_mod_name.py:function:caller_fn_8 -> Python:my_mod_name.py:function:_scan_redirects exact 0.92 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:__init_hub__ -> Python:my_mod_name.py:function:_scan_redirects exact 0.7 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:__init_hub__ exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_1 exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_2 exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_3 exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_4 exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_5 exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_6 exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_7 exact 0.75 file/symbol
+DATA_FLOWS Python:my_mod_name.py:function:_scan_redirects -> Python:my_mod_name.py:function:caller_fn_8 exact 0.75 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:__init_hub__ exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:_scan_redirects exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_1 exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_2 exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_3 exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_4 exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_5 exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_6 exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_7 exact 1 file/symbol
+DEFINES file:my_mod_name.py -> Python:my_mod_name.py:function:caller_fn_8 exact 1 file/symbol
+records sha256 a7ebd25682d122adf844daff113e3490585e5fbddbd9ec7d87c70988d7f2ab04

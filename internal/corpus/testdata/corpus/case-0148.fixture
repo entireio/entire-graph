@@ -1,0 +1,28 @@
+fixture-archive v1
+file "graphs.py" 286
+def incidence_matrix(graph):
+    """Build the incidence matrix; incidence of vertex and edge."""
+    return [[1 if v in e else 0 for e in graph.edges] for v in graph.vertices]
+
+def incidence_list(graph):
+    """incidence list for graph incidence queries"""
+    return list(graph.edges)
+
+file "linalg.py" 163
+def linear_algebra_solve(m, b):
+    """algebra helper: solve with basic algebra"""
+    return m
+
+def algebra_rank(m):
+    """rank via algebra"""
+    return len(m)
+
+file "poset.py" 90
+def incidence_algebra(poset):
+    return [(a, b) for a in poset for b in poset if a <= b]
+
+file "zeta.py" 63
+def zeta_function(poset):
+    """zeta function"""
+    return 1
+

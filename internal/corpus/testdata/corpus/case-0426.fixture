@@ -1,0 +1,15 @@
+fixture-archive v1
+file "Models.swift" 263
+struct Person {
+    enum CodingKeys: String {
+        case fullName
+    }
+    func key() -> CodingKeys { return CodingKeys.fullName }
+}
+struct Place {
+    enum CodingKeys: String {
+        case city
+    }
+    func key() -> CodingKeys { return CodingKeys.city }
+}
+

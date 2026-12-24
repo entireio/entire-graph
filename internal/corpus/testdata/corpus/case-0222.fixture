@@ -1,0 +1,18 @@
+fixture-archive v1
+file "lib.php" 76
+<?php
+namespace Vendor\Lib;
+class Client { public function get(): void {} }
+
+file "multi.php" 314
+<?php
+namespace App\One {
+    use Vendor\Lib\Client as Http;
+    class Http2 { public function get(): void {} }
+    class A { public function f(Http $c): void { $c->get(); } }
+}
+namespace App\Two {
+    class Http { public function get(): void {} }
+    class B { public function g(Http $c): void { $c->get(); } }
+}
+

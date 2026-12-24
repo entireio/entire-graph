@@ -1,0 +1,15 @@
+fixture-archive v1
+file "src/m.erl" 153
+-module(m).
+-export([run/1]).
+
+helper(X) -> X.
+
+loop() -> ok.
+
+direct(L) -> helper(L).
+
+run(L) ->
+    spawn(fun loop/0),
+    lists:map(fun helper/1, L).
+

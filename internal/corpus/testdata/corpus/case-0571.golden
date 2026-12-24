@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=11 relations=22 partial_failures=0 completeness=ok
+languages C++=semantic
+file "liba/src/clock.cc" C++
+file "liba/src/helpers.cc" C++
+file "liba/src/net.cc" C++
+external external:import:chrono import "chrono"
+symbol C++:liba/src/clock.cc:struct:Clock 2-4 "struct Clock"
+symbol C++:liba/src/clock.cc:type:duration 3-3 "using duration = std::chrono::milliseconds;" in C++:liba/src/clock.cc:struct:Clock
+symbol C++:liba/src/clock.cc:struct:W 5-8 "struct W"
+symbol C++:liba/src/clock.cc:field:W.d 6-6 "d Clock::duration" qualified "W.d" in C++:liba/src/clock.cc:struct:W
+symbol C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 7-7 "Clock::duration get()" qualified "W.get" in C++:liba/src/clock.cc:struct:W
+symbol C++:liba/src/helpers.cc:struct:duration 2-4 "struct duration"
+symbol C++:liba/src/helpers.cc:field:duration.v 3-3 "v int" qualified "duration.v" in C++:liba/src/helpers.cc:struct:duration
+symbol C++:liba/src/helpers.cc:struct:Conn 7-9 "struct Conn"
+symbol C++:liba/src/helpers.cc:field:Conn.fd 8-8 "fd int" qualified "Conn.fd" in C++:liba/src/helpers.cc:struct:Conn
+symbol C++:liba/src/net.cc:struct:Conn 2-4 "struct Conn"
+symbol C++:liba/src/net.cc:field:Conn.fd 3-3 "fd int" qualified "Conn.fd" in C++:liba/src/net.cc:struct:Conn
+CONTAINS C++:liba/src/clock.cc:struct:Clock -> C++:liba/src/clock.cc:type:duration exact 1 file/symbol
+CONTAINS C++:liba/src/clock.cc:struct:W -> C++:liba/src/clock.cc:field:W.d exact 1 file/symbol
+CONTAINS C++:liba/src/clock.cc:struct:W -> C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 exact 1 file/symbol
+CONTAINS C++:liba/src/helpers.cc:struct:Conn -> C++:liba/src/helpers.cc:field:Conn.fd exact 1 file/symbol
+CONTAINS C++:liba/src/helpers.cc:struct:duration -> C++:liba/src/helpers.cc:field:duration.v exact 1 file/symbol
+CONTAINS C++:liba/src/net.cc:struct:Conn -> C++:liba/src/net.cc:field:Conn.fd exact 1 file/symbol
+DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:field:W.d exact 1 file/symbol
+DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 exact 1 file/symbol
+DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:struct:Clock exact 1 file/symbol
+DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:struct:W exact 1 file/symbol
+DEFINES file:liba/src/clock.cc -> C++:liba/src/clock.cc:type:duration exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:field:Conn.fd exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:field:duration.v exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:struct:Conn exact 1 file/symbol
+DEFINES file:liba/src/helpers.cc -> C++:liba/src/helpers.cc:struct:duration exact 1 file/symbol
+DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:field:Conn.fd exact 1 file/symbol
+DEFINES file:liba/src/net.cc -> C++:liba/src/net.cc:struct:Conn exact 1 file/symbol
+IMPORTS file:liba/src/clock.cc -> external:import:chrono name_only 0.8 external/external
+RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:struct:Clock exact 0.85 file/symbol
+RETURNS_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:duration exact 0.85 file/symbol
+USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:struct:Clock exact 0.85 file/symbol
+USES_TYPE C++:liba/src/clock.cc:method:W.get#sig:1208f46dc7a949d6 -> C++:liba/src/clock.cc:type:duration exact 0.85 file/symbol
+records sha256 a5c175bcd442d5736b587f494a2157f9ad451c8bcbf00f6237fc3c37f5a52186

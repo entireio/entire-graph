@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=6 relations=10 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "a.dart" Dart
+file "control.dart" Dart
+symbol Dart:a.dart:function:sep 1-1 "String sep()"
+symbol Dart:a.dart:function:helper 2-2 "int helper()"
+symbol Dart:a.dart:function:caller 3-3 "int caller()"
+symbol Dart:control.dart:function:sep2 1-1 "String sep2()"
+symbol Dart:control.dart:function:helper2 2-2 "int helper2()"
+symbol Dart:control.dart:function:caller2 3-3 "int caller2()"
+CALLS Dart:a.dart:function:caller -> Dart:a.dart:function:helper exact 0.92 file/symbol
+CALLS Dart:control.dart:function:caller2 -> Dart:control.dart:function:helper2 exact 0.92 file/symbol
+DATA_FLOWS Dart:a.dart:function:helper -> Dart:a.dart:function:caller exact 0.75 file/symbol
+DATA_FLOWS Dart:control.dart:function:helper2 -> Dart:control.dart:function:caller2 exact 0.75 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:caller exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:helper exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:sep exact 1 file/symbol
+DEFINES file:control.dart -> Dart:control.dart:function:caller2 exact 1 file/symbol
+DEFINES file:control.dart -> Dart:control.dart:function:helper2 exact 1 file/symbol
+DEFINES file:control.dart -> Dart:control.dart:function:sep2 exact 1 file/symbol
+records sha256 9d72fca070ed80bca7bb9e7f6d804f5ebee39cd48018a560747039d80b96d160

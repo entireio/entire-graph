@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 34 near \"IS\"; error ERROR at line 4 column 3 near \"NULL;\"; error ERROR at line 6 column 1 near \"/\\nCREATE OR REPLACE FUNCTION hr_f\"; error ERROR at line 7 column 33 near \"RETURN NUMBER IS\\nBEGIN\\n  RETURN 1;\\nEND;\\n/\""
+file "s.sql" SQL
+symbol SQL:s.sql:table:emp 1-1 "CREATE TABLE emp (id INT)"
+symbol SQL:s.sql:function:hr_p 2-5 "CREATE OR REPLACE PROCEDURE hr_p IS BEGIN NULL; END"
+DEFINES file:s.sql -> SQL:s.sql:function:hr_p exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:emp exact 1 file/symbol
+records sha256 66655320a032992309501318a8d85155814980b4fef09ef256e7f7513ea54bb5

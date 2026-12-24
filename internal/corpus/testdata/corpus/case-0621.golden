@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "keep.py" Python
+file "logs/l.py" Python
+file "tmp/t.py" Python
+symbol Python:keep.py:function:keep 1-2 "def keep()"
+symbol Python:logs/l.py:function:logf 1-2 "def logf()"
+symbol Python:tmp/t.py:function:tmpf 1-2 "def tmpf()"
+DEFINES file:keep.py -> Python:keep.py:function:keep exact 1 file/symbol
+DEFINES file:logs/l.py -> Python:logs/l.py:function:logf exact 1 file/symbol
+DEFINES file:tmp/t.py -> Python:tmp/t.py:function:tmpf exact 1 file/symbol
+records sha256 14a1b3bee0111b9a868b74e5dc5fe1b94fa428f4e75901ad7709c8e52c9ab8b6

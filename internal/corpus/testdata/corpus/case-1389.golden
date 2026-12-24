@@ -1,0 +1,37 @@
+stats files=6 parsed=6 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "lib/helper.ts" TypeScript
+file "scripts/tool.mjs" JavaScript
+file "src/consumer.ts" TypeScript
+file "src/direct.ts" TypeScript
+file "src/gate.ts" TypeScript
+file "src/passes.ts" TypeScript
+symbol TypeScript:lib/helper.ts:function:helper 1-1 "function helper(): number"
+symbol JavaScript:scripts/tool.mjs:function:mjsOnlySymbol 1-1 "function mjsOnlySymbol()"
+symbol TypeScript:src/consumer.ts:interface:Opts 3-5 "interface Opts"
+symbol TypeScript:src/consumer.ts:field:Opts._isActive 4-4 "_isActive : typeof isActive" qualified "Opts._isActive" in TypeScript:src/consumer.ts:interface:Opts
+symbol TypeScript:src/consumer.ts:function:run 7-10 "function run(opts: Opts = {}): boolean"
+symbol TypeScript:src/direct.ts:function:callsItDirectly 3-5 "function callsItDirectly(): boolean"
+symbol TypeScript:src/gate.ts:function:isActive 1-3 "function isActive(): boolean"
+symbol TypeScript:src/passes.ts:function:register 2-4 "function register(reg: (f: () => boolean) => void): void"
+symbol TypeScript:src/passes.ts:variable:table 5-5 "table = { active: isActive }"
+CALLS TypeScript:src/direct.ts:function:callsItDirectly -> TypeScript:src/gate.ts:function:isActive import_resolved 0.86 module/symbol
+CALLS TypeScript:src/passes.ts:function:register -> TypeScript:src/gate.ts:function:isActive import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/consumer.ts:interface:Opts -> TypeScript:src/consumer.ts:field:Opts._isActive exact 1 file/symbol
+DATA_FLOWS TypeScript:src/gate.ts:function:isActive -> TypeScript:src/direct.ts:function:callsItDirectly import_resolved 0.75 module/symbol
+DEFINES file:lib/helper.ts -> TypeScript:lib/helper.ts:function:helper exact 1 file/symbol
+DEFINES file:scripts/tool.mjs -> JavaScript:scripts/tool.mjs:function:mjsOnlySymbol exact 1 file/symbol
+DEFINES file:src/consumer.ts -> TypeScript:src/consumer.ts:field:Opts._isActive exact 1 file/symbol
+DEFINES file:src/consumer.ts -> TypeScript:src/consumer.ts:function:run exact 1 file/symbol
+DEFINES file:src/consumer.ts -> TypeScript:src/consumer.ts:interface:Opts exact 1 file/symbol
+DEFINES file:src/direct.ts -> TypeScript:src/direct.ts:function:callsItDirectly exact 1 file/symbol
+DEFINES file:src/gate.ts -> TypeScript:src/gate.ts:function:isActive exact 1 file/symbol
+DEFINES file:src/passes.ts -> TypeScript:src/passes.ts:function:register exact 1 file/symbol
+DEFINES file:src/passes.ts -> TypeScript:src/passes.ts:variable:table exact 1 file/symbol
+IMPORTS file:src/consumer.ts -> file:src/gate.ts import_resolved 0.95 module/file
+IMPORTS file:src/direct.ts -> file:src/gate.ts import_resolved 0.95 module/file
+IMPORTS file:src/passes.ts -> file:src/gate.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:src/consumer.ts:function:run -> TypeScript:src/consumer.ts:interface:Opts exact 0.85 file/symbol
+READS_FIELD TypeScript:src/consumer.ts:function:run -> TypeScript:src/consumer.ts:field:Opts._isActive type_inferred 0.83 file/symbol
+USES_TYPE TypeScript:src/consumer.ts:function:run -> TypeScript:src/consumer.ts:interface:Opts exact 0.85 file/symbol
+records sha256 00afc4e685e37647f915089a3b860853fb814defe1d49e59a3116b5687e00265

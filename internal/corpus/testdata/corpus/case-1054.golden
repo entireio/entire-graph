@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "A.scala" Scala
+symbol Scala:A.scala:trait:Shape 2-6 "trait Shape"
+symbol Scala:A.scala:method:Shape.area 3-3 "def area: Double" qualified "Shape.area" in Scala:A.scala:trait:Shape
+symbol Scala:A.scala:method:Shape.name 4-4 "def name(): String" qualified "Shape.name" in Scala:A.scala:trait:Shape
+symbol Scala:A.scala:method:Shape.describe 5-5 "def describe: String =" qualified "Shape.describe" in Scala:A.scala:trait:Shape
+symbol Scala:A.scala:class:Abs 7-10 "abstract class Abs"
+symbol Scala:A.scala:method:Abs.must 8-8 "def must(): Int" qualified "Abs.must" in Scala:A.scala:class:Abs
+symbol Scala:A.scala:method:Abs.calls 9-9 "def calls(): Int =" qualified "Abs.calls" in Scala:A.scala:class:Abs
+CALLS Scala:A.scala:method:Abs.calls -> Scala:A.scala:method:Abs.must exact 0.92 file/symbol
+CALLS Scala:A.scala:method:Shape.describe -> Scala:A.scala:method:Shape.name exact 0.92 file/symbol
+CONTAINS Scala:A.scala:class:Abs -> Scala:A.scala:method:Abs.calls exact 1 file/symbol
+CONTAINS Scala:A.scala:class:Abs -> Scala:A.scala:method:Abs.must exact 1 file/symbol
+CONTAINS Scala:A.scala:trait:Shape -> Scala:A.scala:method:Shape.area exact 1 file/symbol
+CONTAINS Scala:A.scala:trait:Shape -> Scala:A.scala:method:Shape.describe exact 1 file/symbol
+CONTAINS Scala:A.scala:trait:Shape -> Scala:A.scala:method:Shape.name exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:Abs exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Abs.calls exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Abs.must exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Shape.area exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Shape.describe exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Shape.name exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Shape exact 1 file/symbol
+records sha256 0545bdd8290e4d74bd750fdcc999f1f573dce35f57cd016991b6bff7072d7f06

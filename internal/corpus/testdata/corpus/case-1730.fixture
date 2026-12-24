@@ -1,0 +1,33 @@
+fixture-archive v1
+file "A.java" 62
+public class A {
+    public static int help() { return 1; }
+}
+
+file "B.java" 90
+public class B {
+    int run() { return A.help(); }
+    int run2() { return C.help(); }
+}
+
+file "C.java" 62
+public class C {
+    public static int help() { return 2; }
+}
+
+file "a.ts" 61
+export class Alpha {
+  static help(): number { return 1; }
+}
+
+file "c.ts" 61
+export class Gamma {
+  static help(): number { return 2; }
+}
+
+file "main.ts" 169
+import { Alpha } from "./a";
+import { Gamma } from "./c";
+export function run(): number { return Alpha.help(); }
+export function run2(): number { return Gamma.help(); }
+

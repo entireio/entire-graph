@@ -1,0 +1,20 @@
+fixture-archive v1
+file "a.rb" 150
+class Rec
+  def save
+    1
+  end
+  def save=(v)
+    @v = v
+  end
+  def go
+    save
+  end
+  def go2
+    save()
+  end
+  def go3
+    self.save
+  end
+end
+

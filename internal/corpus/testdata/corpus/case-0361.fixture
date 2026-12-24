@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.dart" 40
+import 'b.dart';
+
+int run() => other();
+
+file "b.dart" 18
+int other() => 1;
+

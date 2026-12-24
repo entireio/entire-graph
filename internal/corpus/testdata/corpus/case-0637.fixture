@@ -1,0 +1,30 @@
+fixture-archive v1
+file "py/page.py" 46
+def render(v):
+    print(v)
+    return len(v)
+
+file "py/util.py" 53
+def len(x):
+    return 1
+
+def print(x):
+    return x
+
+file "src/ctl.js" 80
+import { helper } from './util.js';
+export function go(v) { return helper(v); }
+
+file "src/page.js" 107
+export function render(v) {
+  const s = String(v);
+  const n = Number(v);
+  fetch('/x');
+  return s + n;
+}
+
+file "src/util.js" 119
+export function String(v) { return v; }
+export function fetch(u) { return u; }
+export function helper(v) { return v; }
+

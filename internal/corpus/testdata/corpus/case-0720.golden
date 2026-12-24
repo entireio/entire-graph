@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic
+file "include/api.h" C++
+file "src/api.c" C
+symbol C++:include/api.h:struct:api_params 4-4 "struct api_params"
+symbol C++:include/api.h:field:api_params.n 4-4 "n int" qualified "api_params.n" in C++:include/api.h:struct:api_params
+symbol C:src/api.c:function:api_init 2-2 "int api_init(struct api_params *p)"
+symbol C:src/api.c:function:api_free 3-3 "void api_free(void)"
+CALLS file:include/api.h -> C:src/api.c:function:api_free name_only 0.68 workspace/symbol
+CALLS file:include/api.h -> C:src/api.c:function:api_init name_only 0.68 workspace/symbol
+CONTAINS C++:include/api.h:struct:api_params -> C++:include/api.h:field:api_params.n exact 1 file/symbol
+DEFINES file:include/api.h -> C++:include/api.h:field:api_params.n exact 1 file/symbol
+DEFINES file:include/api.h -> C++:include/api.h:struct:api_params exact 1 file/symbol
+DEFINES file:src/api.c -> C:src/api.c:function:api_free exact 1 file/symbol
+DEFINES file:src/api.c -> C:src/api.c:function:api_init exact 1 file/symbol
+IMPORTS file:src/api.c -> file:include/api.h import_resolved 0.95 module/file
+PARAM_TYPE C:src/api.c:function:api_init -> C++:include/api.h:struct:api_params name_only 0.75 module/symbol
+USES_TYPE C:src/api.c:function:api_init -> C++:include/api.h:struct:api_params name_only 0.75 module/symbol
+records sha256 c0a058c46fe76f4ba3c7c6dce16b6815bb95d2d9ae1a5e3758430d056528cc4a

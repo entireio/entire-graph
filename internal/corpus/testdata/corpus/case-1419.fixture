@@ -1,0 +1,5 @@
+fixture-archive v1
+file "z.py" 29
+def zebra_fn():
+    return 1
+

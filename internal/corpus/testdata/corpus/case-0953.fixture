@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.php" 357
+<?php
+class Greeter { public function hi() {} public function bye() {} }
+class Other { public function hi() {} }
+class A {
+    private Greeter $g;
+    public function prop() { $this->g->hi(); }
+    public function param(Greeter $x) { $x->bye(); }
+    public function local() { $y = new Greeter(); $y->hi(); }
+    public function untyped($z) { $z->hi(); }
+}
+

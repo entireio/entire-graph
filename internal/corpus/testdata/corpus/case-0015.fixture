@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Control.cs" 57
+public class Base2 { }
+public class Derived2 : Base2 { }
+
+file "Interfaces.fs" 100
+module Interfaces
+
+[<AbstractClass>]
+type BookStore() =
+    abstract member Find : string -> string
+
+file "Store.cs" 103
+public class SqliteBookStore : BookStore {
+    public override string Find(string id) { return id; }
+}
+

@@ -1,0 +1,24 @@
+stats files=6 parsed=6 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ctl/one.py" Python
+file "ctl/two.py" Python
+file "other/far.py" Python
+file "src/a/user.py" Python
+file "src/a/util.py" Python
+file "src/b/util.py" Python
+symbol Python:ctl/one.py:function:unique_fn 1-2 "def unique_fn()"
+symbol Python:ctl/two.py:function:ctl_caller 2-3 "def ctl_caller()"
+symbol Python:other/far.py:function:far 1-2 "def far()"
+symbol Python:src/a/user.py:function:use_a 1-2 "def use_a()"
+symbol Python:src/a/util.py:function:helper 1-2 "def helper()"
+symbol Python:src/b/util.py:function:helper 1-2 "def helper()"
+CALLS Python:ctl/two.py:function:ctl_caller -> Python:ctl/one.py:function:unique_fn import_resolved 0.86 module/symbol
+DATA_FLOWS Python:ctl/one.py:function:unique_fn -> Python:ctl/two.py:function:ctl_caller import_resolved 0.75 module/symbol
+DEFINES file:ctl/one.py -> Python:ctl/one.py:function:unique_fn exact 1 file/symbol
+DEFINES file:ctl/two.py -> Python:ctl/two.py:function:ctl_caller exact 1 file/symbol
+DEFINES file:other/far.py -> Python:other/far.py:function:far exact 1 file/symbol
+DEFINES file:src/a/user.py -> Python:src/a/user.py:function:use_a exact 1 file/symbol
+DEFINES file:src/a/util.py -> Python:src/a/util.py:function:helper exact 1 file/symbol
+DEFINES file:src/b/util.py -> Python:src/b/util.py:function:helper exact 1 file/symbol
+IMPORTS file:ctl/two.py -> file:ctl/one.py import_resolved 0.88 module/file
+records sha256 86803d3e2fd2bd1799de6c1d1ffbbe29afd98e61a441b5b3a48b311ab0e14209

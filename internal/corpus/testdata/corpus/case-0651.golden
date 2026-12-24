@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/actions.ts" TypeScript
+file "src/modal.ts" TypeScript
+symbol TypeScript:src/actions.ts:function:lazy 1-1 "async function lazy()"
+symbol TypeScript:src/actions.ts:function:doThing 2-2 "function doThing()"
+symbol TypeScript:src/modal.ts:function:openModal 2-2 "function openModal()"
+CALLS TypeScript:src/actions.ts:function:lazy -> TypeScript:src/modal.ts:function:openModal import_resolved 0.84 module/symbol
+CALLS TypeScript:src/modal.ts:function:openModal -> TypeScript:src/actions.ts:function:doThing import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/actions.ts:function:doThing -> TypeScript:src/modal.ts:function:openModal import_resolved 0.75 module/symbol
+DEFINES file:src/actions.ts -> TypeScript:src/actions.ts:function:doThing exact 1 file/symbol
+DEFINES file:src/actions.ts -> TypeScript:src/actions.ts:function:lazy exact 1 file/symbol
+DEFINES file:src/modal.ts -> TypeScript:src/modal.ts:function:openModal exact 1 file/symbol
+IMPORTS file:src/actions.ts -> file:src/modal.ts import_resolved 0.95 module/file
+IMPORTS file:src/modal.ts -> file:src/actions.ts import_resolved 0.95 module/file
+records sha256 5bf86be7a2966ed6b211d9e21ea6f957c4eb70324cb6117df8578c66bc106f79

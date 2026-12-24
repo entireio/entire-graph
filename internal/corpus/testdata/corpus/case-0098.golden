@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "foo.dart" Dart
+symbol Dart:foo.dart:class:Foo 1-6 "class Foo"
+symbol Dart:foo.dart:method:Foo._ 2-2 "const Foo._()" qualified "Foo._" in Dart:foo.dart:class:Foo
+symbol Dart:foo.dart:method:Foo.named 3-3 "Foo.named()" qualified "Foo.named" in Dart:foo.dart:class:Foo
+symbol Dart:foo.dart:method:Foo.Foo 4-4 "factory Foo()" qualified "Foo.Foo" in Dart:foo.dart:class:Foo
+symbol Dart:foo.dart:method:Foo.bar 5-5 "void bar()" qualified "Foo.bar" in Dart:foo.dart:class:Foo
+symbol Dart:foo.dart:function:_ 7-7 "void _()"
+symbol Dart:foo.dart:function:main 8-8 "void main()"
+CALLS Dart:foo.dart:function:main -> Dart:foo.dart:function:_ name_only 0.62 file/symbol
+CALLS Dart:foo.dart:function:main -> Dart:foo.dart:method:Foo.named exact 0.92 file/symbol
+CALLS Dart:foo.dart:method:Foo.Foo -> Dart:foo.dart:method:Foo._ exact 0.92 file/symbol
+CONSTRUCTS Dart:foo.dart:function:main -> Dart:foo.dart:class:Foo exact 0.92 file/symbol
+CONTAINS Dart:foo.dart:class:Foo -> Dart:foo.dart:method:Foo.Foo exact 1 file/symbol
+CONTAINS Dart:foo.dart:class:Foo -> Dart:foo.dart:method:Foo._ exact 1 file/symbol
+CONTAINS Dart:foo.dart:class:Foo -> Dart:foo.dart:method:Foo.bar exact 1 file/symbol
+CONTAINS Dart:foo.dart:class:Foo -> Dart:foo.dart:method:Foo.named exact 1 file/symbol
+DEFINES file:foo.dart -> Dart:foo.dart:class:Foo exact 1 file/symbol
+DEFINES file:foo.dart -> Dart:foo.dart:function:_ exact 1 file/symbol
+DEFINES file:foo.dart -> Dart:foo.dart:function:main exact 1 file/symbol
+DEFINES file:foo.dart -> Dart:foo.dart:method:Foo.Foo exact 1 file/symbol
+DEFINES file:foo.dart -> Dart:foo.dart:method:Foo._ exact 1 file/symbol
+DEFINES file:foo.dart -> Dart:foo.dart:method:Foo.bar exact 1 file/symbol
+DEFINES file:foo.dart -> Dart:foo.dart:method:Foo.named exact 1 file/symbol
+USES_TYPE Dart:foo.dart:method:Foo._ -> Dart:foo.dart:class:Foo exact 0.85 file/symbol
+USES_TYPE Dart:foo.dart:method:Foo.named -> Dart:foo.dart:class:Foo exact 0.85 file/symbol
+records sha256 0bbdfed3aa38951320868358867068eee35b18c4d9c0e586ea177cb2513a2e88

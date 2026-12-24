@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=8 relations=13 partial_failures=0 completeness=ok
+languages OCaml=semantic
+file "m.ml" OCaml
+symbol OCaml:m.ml:module:A 1-6 "module rec A : sig val f : unit -> unit end = struct let f () = B.g () end and B : sig val g : unit -> unit end = struct let g () = () end"
+symbol OCaml:m.ml:method:A.f 2-2 "let f () = B.g ()" qualified "A.f" in OCaml:m.ml:module:A
+symbol OCaml:m.ml:method:A.g 5-5 "let g () = ()" qualified "A.g" in OCaml:m.ml:module:A
+symbol OCaml:m.ml:class:a 7-8 "class a = object method m1 = 1 end and b = object method m2 = 2 end"
+symbol OCaml:m.ml:method:a.m1 7-7 "method m1 =" qualified "a.m1" in OCaml:m.ml:class:a
+symbol OCaml:m.ml:method:a.m2 8-8 "method m2 =" qualified "a.m2" in OCaml:m.ml:class:a
+symbol OCaml:m.ml:module:C 9-11 "module C = struct let h () = () end"
+symbol OCaml:m.ml:method:C.h 10-10 "let h () = ()" qualified "C.h" in OCaml:m.ml:module:C
+CONTAINS OCaml:m.ml:class:a -> OCaml:m.ml:method:a.m1 exact 1 file/symbol
+CONTAINS OCaml:m.ml:class:a -> OCaml:m.ml:method:a.m2 exact 1 file/symbol
+CONTAINS OCaml:m.ml:module:A -> OCaml:m.ml:method:A.f exact 1 file/symbol
+CONTAINS OCaml:m.ml:module:A -> OCaml:m.ml:method:A.g exact 1 file/symbol
+CONTAINS OCaml:m.ml:module:C -> OCaml:m.ml:method:C.h exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:class:a exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:method:A.f exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:method:A.g exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:method:C.h exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:method:a.m1 exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:method:a.m2 exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:module:A exact 1 file/symbol
+DEFINES file:m.ml -> OCaml:m.ml:module:C exact 1 file/symbol
+records sha256 0acb3d76f6928bc12f144a1f123b33cac7eb0aa7761a64f57814ca84194f5194

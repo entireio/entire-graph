@@ -1,0 +1,15 @@
+fixture-archive v1
+file "foo.ts" 75
+export class Foo { constructor() {} run() {} }
+export function helper() {}
+
+file "j.js" 67
+class Bar { constructor() {} }
+function mk() { return new Bar(); }
+
+file "main.ts" 187
+import { Foo, helper } from './foo';
+import * as pkg from './foo';
+export function build() { const f = new Foo(); helper(); return f; }
+export function build2() { return new pkg.Foo(); }
+

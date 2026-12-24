@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.sh" 118
+#!/bin/bash
+f() {
+  echo a
+}
+function g {
+  f
+}
+function k() {
+  f
+}
+m() {
+  f
+  g
+}
+one() { f; }
+function two { f; }
+

@@ -1,0 +1,29 @@
+stats files=4 parsed=4 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "a.py" Python
+file "b.py" Python
+file "x.ts" TypeScript
+file "y.ts" TypeScript
+symbol Python:a.py:function:fa 2-3 "def fa()"
+symbol Python:b.py:function:fb 2-3 "def fb()"
+symbol Python:b.py:function:fb2 4-5 "def fb2()"
+symbol TypeScript:x.ts:function:x 2-2 "function x()"
+symbol TypeScript:y.ts:function:y 2-2 "function y()"
+symbol TypeScript:y.ts:function:y2 3-3 "function y2()"
+CALLS Python:a.py:function:fa -> Python:b.py:function:fb import_resolved 0.84 module/symbol
+CALLS Python:b.py:function:fb2 -> Python:a.py:function:fa import_resolved 0.84 module/symbol
+CALLS TypeScript:x.ts:function:x -> TypeScript:y.ts:function:y import_resolved 0.86 module/symbol
+CALLS TypeScript:y.ts:function:y2 -> TypeScript:x.ts:function:x import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:x.ts:function:x -> TypeScript:y.ts:function:y2 import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:y.ts:function:y -> TypeScript:x.ts:function:x import_resolved 0.75 module/symbol
+DEFINES file:a.py -> Python:a.py:function:fa exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:fb exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:fb2 exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:function:x exact 1 file/symbol
+DEFINES file:y.ts -> TypeScript:y.ts:function:y exact 1 file/symbol
+DEFINES file:y.ts -> TypeScript:y.ts:function:y2 exact 1 file/symbol
+IMPORTS file:a.py -> file:b.py import_resolved 0.88 module/file
+IMPORTS file:b.py -> file:a.py import_resolved 0.88 module/file
+IMPORTS file:x.ts -> file:y.ts import_resolved 0.95 module/file
+IMPORTS file:y.ts -> file:x.ts import_resolved 0.95 module/file
+records sha256 c8ae8a28fd9763544aff3f21c79f7004722a36b04ade0ce08574c539f41db821

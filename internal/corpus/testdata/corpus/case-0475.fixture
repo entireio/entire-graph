@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Holder.m" 94
+#import "ToolEvent.h"
+#include "ToolEvent.h"
+void top(void) { helper_c(); [ToolEvent boot]; }
+
+file "ToolEvent.h" 120
+#import <Foundation/Foundation.h>
+void helper_c(void);
+@interface ToolEvent : NSObject
+- (void)fire;
++ (void)boot;
+@end
+
+file "ToolEvent.m" 121
+#import "ToolEvent.h"
+void helper_c(void) {}
+@implementation ToolEvent
+- (void)fire { helper_c(); }
++ (void)boot {}
+@end
+

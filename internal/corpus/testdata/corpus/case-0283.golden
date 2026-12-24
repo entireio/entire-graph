@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=10 relations=21 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Main.java" Java
+symbol Java:Main.java:class:Main 1-15 "public class Main"
+symbol Java:Main.java:class:Host 2-7 "static class Host" in Java:Main.java:class:Main
+symbol Java:Main.java:class:Base#sig:5cfbdf93845e550c 3-6 "static class Base" in Java:Main.java:class:Host
+symbol Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab 4-4 "Base()" qualified "Base.Base" in Java:Main.java:class:Base#sig:5cfbdf93845e550c
+symbol Java:Main.java:method:Base.ping#sig:9665096db0e93d7c 5-5 "void ping()" qualified "Base.ping" in Java:Main.java:class:Base#sig:5cfbdf93845e550c
+symbol Java:Main.java:class:Other 8-13 "static class Other" in Java:Main.java:class:Main
+symbol Java:Main.java:class:Base#sig:5cfbdf93845e550c#2 9-12 "static class Base" in Java:Main.java:class:Other
+symbol Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2 10-10 "Base()" qualified "Base.Base" in Java:Main.java:class:Base#sig:5cfbdf93845e550c#2
+symbol Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2 11-11 "void ping()" qualified "Base.ping" in Java:Main.java:class:Base#sig:5cfbdf93845e550c#2
+symbol Java:Main.java:method:Main.qualifiedCall 14-14 "void qualifiedCall()" qualified "Main.qualifiedCall" in Java:Main.java:class:Main
+CALLS Java:Main.java:method:Main.qualifiedCall -> Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2 type_inferred 0.78 file/symbol
+CONSTRUCTS Java:Main.java:method:Main.qualifiedCall -> Java:Main.java:class:Base#sig:5cfbdf93845e550c#2 import_resolved 0.86 module/symbol
+CONTAINS Java:Main.java:class:Base#sig:5cfbdf93845e550c#2 -> Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2 exact 1 file/symbol
+CONTAINS Java:Main.java:class:Base#sig:5cfbdf93845e550c#2 -> Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2 exact 1 file/symbol
+CONTAINS Java:Main.java:class:Base#sig:5cfbdf93845e550c -> Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab exact 1 file/symbol
+CONTAINS Java:Main.java:class:Base#sig:5cfbdf93845e550c -> Java:Main.java:method:Base.ping#sig:9665096db0e93d7c exact 1 file/symbol
+CONTAINS Java:Main.java:class:Host -> Java:Main.java:class:Base#sig:5cfbdf93845e550c exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Host exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Other exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.qualifiedCall exact 1 file/symbol
+CONTAINS Java:Main.java:class:Other -> Java:Main.java:class:Base#sig:5cfbdf93845e550c#2 exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Base#sig:5cfbdf93845e550c exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Base#sig:5cfbdf93845e550c#2 exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Host exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Main exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Other exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Base.Base#sig:95cc8bf017a737ab#2 exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Base.ping#sig:9665096db0e93d7c exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Base.ping#sig:9665096db0e93d7c#2 exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.qualifiedCall exact 1 file/symbol
+records sha256 114cf0e336a936d3ccde1a67172588bfbf0f0a065bb398046f405119caf85784

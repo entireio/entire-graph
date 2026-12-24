@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "svc.py" Python
+external external:import:svc.Svc import "svc.Svc"
+symbol Python:a.py:function:use_a 3-4 "def use_a()"
+symbol Python:svc.py:class:Svc 1-4 "class Svc"
+symbol Python:svc.py:method:Svc.check 2-4 "def check(x)" qualified "Svc.check" in Python:svc.py:class:Svc
+CALLS Python:a.py:function:use_a -> Python:svc.py:method:Svc.check type_inferred 0.82 module/symbol
+CONTAINS Python:svc.py:class:Svc -> Python:svc.py:method:Svc.check exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:use_a exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:class:Svc exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:method:Svc.check exact 1 file/symbol
+IMPORTS file:a.py -> external:import:svc.Svc name_only 0.8 external/external
+IMPORTS file:a.py -> file:svc.py import_resolved 0.88 module/file
+records sha256 38b50e9195f20916f4a6b0f7d5e694c579509e74bc83907af6ccfcdab057f32b

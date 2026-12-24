@@ -1,0 +1,53 @@
+fixture-archive v1
+file "lib/app/accounts.ex" 65
+defmodule App.Accounts do
+  def get_user(id) do
+    id
+  end
+end
+
+file "lib/repo.ex" 53
+defmodule Repo do
+  def insert(x) do
+    x
+  end
+end
+
+file "lib/svc.ex" 417
+defmodule Svc do
+  alias App.Accounts
+  alias App.Accounts, as: Acc
+
+  def insert(x) do
+    x
+  end
+
+  def save(x) do
+    Repo.insert(x)
+  end
+
+  def upd(m) do
+    Map.insert(m)
+  end
+
+  def a(id) do
+    Accounts.get_user(id)
+  end
+
+  def b(id) do
+    Acc.get_user(id)
+  end
+
+  def c(id) do
+    App.Accounts.get_user(id)
+  end
+
+  def d(x) do
+    __MODULE__.insert(x)
+  end
+
+  def e(conn) do
+    conn.insert
+  end
+end
+

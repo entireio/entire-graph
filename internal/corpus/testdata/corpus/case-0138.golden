@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "<script>x.py" Python
+file "a|b.py" Python
+file "dir[[link]]/c`d.py" Python
+symbol Python:<script>x.py:function:h 1-2 "def h()"
+symbol Python:a|b.py:function:f_pipe 1-2 "def f_pipe()"
+symbol Python:dir[[link]]/c`d.py:function:g 1-2 "def g()"
+DEFINES file:<script>x.py -> Python:<script>x.py:function:h exact 1 file/symbol
+DEFINES file:a|b.py -> Python:a|b.py:function:f_pipe exact 1 file/symbol
+DEFINES file:dir[[link]]/c`d.py -> Python:dir[[link]]/c`d.py:function:g exact 1 file/symbol
+records sha256 6fc0c70d2d272d88bd3d1aa3cd1cd891f9c5df089b43d2616f4352c346ec6b86

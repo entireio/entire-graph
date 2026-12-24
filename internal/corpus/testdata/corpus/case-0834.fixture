@@ -1,0 +1,19 @@
+fixture-archive v1
+file "ctl.js" 131
+var normalizeType = require('./utils').normalizeType;
+function plain(obj) {
+  return normalizeType(obj);
+}
+module.exports = plain;
+
+file "response.js" 169
+var normalizeType = require('./utils').normalizeType;
+var res = Object.create(null);
+res.format = function (obj) {
+  return normalizeType(obj);
+};
+module.exports = res;
+
+file "utils.js" 52
+exports.normalizeType = function (t) { return t; };
+

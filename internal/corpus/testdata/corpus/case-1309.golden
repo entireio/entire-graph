@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "consumer.js" JavaScript
+file "index.js" JavaScript
+file "source.js" JavaScript
+symbol JavaScript:consumer.js:function:create 2-2 "function create()"
+symbol JavaScript:source.js:class:SourceCode 1-1 "class SourceCode"
+symbol JavaScript:source.js:method:SourceCode.run 1-1 "run()" qualified "SourceCode.run" in JavaScript:source.js:class:SourceCode
+CONSTRUCTS JavaScript:consumer.js:function:create -> JavaScript:source.js:class:SourceCode import_resolved 0.86 module/symbol
+CONTAINS JavaScript:source.js:class:SourceCode -> JavaScript:source.js:method:SourceCode.run exact 1 file/symbol
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:create exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:class:SourceCode exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.run exact 1 file/symbol
+IMPORTS file:consumer.js -> file:index.js import_resolved 0.95 module/file
+IMPORTS file:index.js -> file:source.js import_resolved 0.95 module/file
+records sha256 a034c54076203554719e186ebe6eab1d5ab0036857fc408789b4edaa32d586fe

@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+symbol TypeScript:a.ts:function:target 1-1 "function target(x: number): number"
+symbol TypeScript:a.ts:function:caller 3-8 "function caller(): number"
+symbol TypeScript:a.ts:function:once 10-12 "function once(): number"
+CALLS TypeScript:a.ts:function:caller -> TypeScript:a.ts:function:target exact 0.92 file/symbol
+CALLS TypeScript:a.ts:function:once -> TypeScript:a.ts:function:target exact 0.92 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:target -> TypeScript:a.ts:function:caller exact 0.75 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:target -> TypeScript:a.ts:function:once exact 0.75 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:caller exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:once exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:target exact 1 file/symbol
+records sha256 03b37390fc96560226f0cc4630b32a76b05b86484fb6062a37c0d10a7340e5df

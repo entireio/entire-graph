@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.jl" 51
+include("b.jl")
+function caller()
+    target()
+end
+
+file "b.jl" 28
+function target()
+    1
+end
+

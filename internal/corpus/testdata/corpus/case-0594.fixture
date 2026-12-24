@@ -1,0 +1,11 @@
+fixture-archive v1
+file ".graphignore" 16 base64
+/v8AZgBpAHIAcwB0AC8ACg==
+file "first/f.py" 23
+def ff():
+    return 1
+
+file "keep.py" 25
+def keep():
+    return 1
+

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "app.ts" 128
+import * as Notifications from "expo-notifications";
+export function go() { return Notifications.scheduleNotificationAsync(); }
+
+file "notif.ts" 82
+export class Notifications {
+  static scheduleNotificationAsync() { return 1; }
+}
+

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.php" 277
+<?php
+trait Loggable {
+    public function log(string $m): void { echo $m; }
+}
+class Service {
+    use Loggable;
+    public function run(): void { $this->log('x'); $this->own(); }
+    public function own(): void {}
+}
+class Other {
+    public function log(string $m): void {}
+}
+

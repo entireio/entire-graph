@@ -1,0 +1,14 @@
+fixture-archive v1
+file "w.jl" 184
+helper(x) = x
+function f(x::T) where T
+    helper(x)
+end
+function g(x::T, y::U) where T where U
+    helper(x)
+end
+h(x::T) where {T<:Real} = helper(x)
+function ctl(x)
+    helper(x)
+end
+

@@ -1,0 +1,29 @@
+stats files=1 parsed=1 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:struct:Shape 1-1 "struct Shape"
+symbol Swift:a.swift:protocol:Drawable 2-5 "protocol Drawable"
+symbol Swift:a.swift:method:Drawable.draw 3-3 "func draw()" qualified "Drawable.draw" in Swift:a.swift:protocol:Drawable
+symbol Swift:a.swift:method:Drawable.area 4-4 "func area() -> Shape" qualified "Drawable.area" in Swift:a.swift:protocol:Drawable
+symbol Swift:a.swift:struct:Circle 6-9 "struct Circle: Drawable"
+symbol Swift:a.swift:method:Circle.draw 7-7 "func draw()" qualified "Circle.draw" in Swift:a.swift:struct:Circle
+symbol Swift:a.swift:method:Circle.area 8-8 "func area() -> Shape" qualified "Circle.area" in Swift:a.swift:struct:Circle
+CONSTRUCTS Swift:a.swift:method:Circle.area -> Swift:a.swift:struct:Shape exact 0.92 file/symbol
+CONTAINS Swift:a.swift:protocol:Drawable -> Swift:a.swift:method:Drawable.area exact 1 file/symbol
+CONTAINS Swift:a.swift:protocol:Drawable -> Swift:a.swift:method:Drawable.draw exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Circle -> Swift:a.swift:method:Circle.area exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Circle -> Swift:a.swift:method:Circle.draw exact 1 file/symbol
+DATA_FLOWS Swift:a.swift:struct:Shape -> Swift:a.swift:method:Circle.area exact 0.75 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Circle.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Circle.draw exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Drawable.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Drawable.draw exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:protocol:Drawable exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Circle exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Shape exact 1 file/symbol
+IMPLEMENTS Swift:a.swift:struct:Circle -> Swift:a.swift:protocol:Drawable exact 0.9 file/symbol
+OVERRIDES Swift:a.swift:method:Circle.area -> Swift:a.swift:method:Drawable.area exact 0.85 module/symbol
+OVERRIDES Swift:a.swift:method:Circle.draw -> Swift:a.swift:method:Drawable.draw exact 0.85 module/symbol
+USES_TYPE Swift:a.swift:method:Circle.area -> Swift:a.swift:struct:Shape exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:method:Drawable.area -> Swift:a.swift:struct:Shape exact 0.85 file/symbol
+records sha256 116dcc58611653b1603097ed4dc7757341880fa0325a1cfa6aebb7f72ca96edb

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "k.lua" 118
+local function alpha() return 1 end
+local function beta() return alpha() end
+local function gamma() return beta() end
+
+file "m.lua" 124
+local function xdump() return 1 end
+local function dumpx() return xdump() end
+local function calldumpx() return dumpx() end
+

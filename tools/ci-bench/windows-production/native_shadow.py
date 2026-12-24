@@ -22,6 +22,9 @@ COMMON = {
         "TestPathComponentsKeepsDotDot",
         "TestNormalizeSymbolRefFileRefusesUnconfirmedCaseFoldedRoot",
     },
+    "internal/corpus": {
+        "TestArchiveRoundTripIsByteExact",
+    },
     "internal/gitutil": {
         "TestChangedFilesHandlesNewlinesAndTabsInPaths",
         "TestGrepPreservesUnicodePathspecs",

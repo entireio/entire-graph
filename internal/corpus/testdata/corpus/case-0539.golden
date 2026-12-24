@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+external external:import:System import "System"
+symbol C#:A.cs:class:Handle 2-5 "public class Handle"
+symbol C#:A.cs:method:Handle.Pause 3-4 "public void Pause()" qualified "Handle.Pause" in C#:A.cs:class:Handle
+symbol C#:A.cs:class:U 6-11 "public class U"
+symbol C#:A.cs:field:U.Pause 7-7 "Pause Action" qualified "U.Pause" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Go 8-10 "public void Go()" qualified "U.Go" in C#:A.cs:class:U
+symbol C#:A.cs:class:V 12-16 "public class V"
+symbol C#:A.cs:method:V.Go 13-15 "public void Go()" qualified "V.Go" in C#:A.cs:class:V
+symbol C#:A.cs:class:Own 17-23 "public class Own"
+symbol C#:A.cs:method:Own.Pause 18-19 "public void Pause()" qualified "Own.Pause" in C#:A.cs:class:Own
+symbol C#:A.cs:method:Own.Go 20-22 "public void Go()" qualified "Own.Go" in C#:A.cs:class:Own
+CALLS C#:A.cs:method:Own.Go -> C#:A.cs:method:Own.Pause name_only 0.62 file/symbol
+CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause name_only 0.62 file/symbol
+CALLS C#:A.cs:method:V.Go -> C#:A.cs:method:Own.Pause name_only 0.62 file/symbol
+CONTAINS C#:A.cs:class:Handle -> C#:A.cs:method:Handle.Pause exact 1 file/symbol
+CONTAINS C#:A.cs:class:Own -> C#:A.cs:method:Own.Go exact 1 file/symbol
+CONTAINS C#:A.cs:class:Own -> C#:A.cs:method:Own.Pause exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U.Pause exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Go exact 1 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:method:V.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Handle exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Own exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:V exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U.Pause exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Handle.Pause exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Own.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Own.Pause exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:V.Go exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:System name_only 0.8 external/external
+SIMILAR_TO C#:A.cs:method:Own.Go -> C#:A.cs:method:U.Go pattern 1 workspace/symbol
+SIMILAR_TO C#:A.cs:method:Own.Go -> C#:A.cs:method:V.Go pattern 1 workspace/symbol
+SIMILAR_TO C#:A.cs:method:U.Go -> C#:A.cs:method:V.Go pattern 1 workspace/symbol
+records sha256 acbbb44cc750f907a531851428d345ca2523fd0ae5eab805a30573c280188927

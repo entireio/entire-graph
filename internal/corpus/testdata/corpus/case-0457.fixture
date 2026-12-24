@@ -1,0 +1,24 @@
+fixture-archive v1
+file "s.sh" 253
+#!/bin/bash
+plain() { echo 4; }
+argfn() { echo 2; }
+testfn() { echo 3; }
+d1() { plain; }
+d2() {
+  plain
+}
+b2() {
+  echo "at $(argfn)"
+}
+c2() {
+  if [ "$(testfn)" = x ]; then
+    echo y
+  fi
+}
+e2() {
+  local t
+  t="$(argfn)"
+  jq --arg t "$(testfn)" .
+}
+

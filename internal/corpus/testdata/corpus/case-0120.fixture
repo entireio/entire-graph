@@ -1,0 +1,27 @@
+fixture-archive v1
+file "Main.fs" 306
+module App.Main
+
+open App.Util
+
+type IShape =
+    abstract Area : unit -> float
+
+type Base() =
+    member _.Name = "b"
+
+type Circle(r: float) =
+    inherit Base()
+    interface IShape with
+        member _.Area() = r * r
+
+let run v = v |> double |> inc
+let run2 = double >> inc
+let run3 v = inc (double v)
+
+file "Util.fs" 56
+module App.Util
+
+let double x = x * 2
+let inc x = x + 1
+

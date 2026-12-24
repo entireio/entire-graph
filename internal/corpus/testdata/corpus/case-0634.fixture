@@ -1,0 +1,31 @@
+fixture-archive v1
+file "src/a/BaseShape.java" 47
+package a;
+public abstract class BaseShape { }
+
+file "src/a/Named.java" 67
+package a;
+public interface Named extends Shape { String name(); }
+
+file "src/a/Service.java" 41
+package a;
+public @interface Service { }
+
+file "src/a/Shape.java" 53
+package a;
+public interface Shape { double area(); }
+
+file "src/b/Circle.java" 294
+package b;
+import a.BaseShape;
+import a.Named;
+import a.Service;
+import java.util.List;
+@Service
+public class Circle extends BaseShape implements Named {
+    private a.Shape inner;
+    private List<Named> items;
+    public double area() { return 1; }
+    public String name() { return "c"; }
+}
+

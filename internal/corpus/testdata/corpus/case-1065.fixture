@@ -1,0 +1,25 @@
+fixture-archive v1
+file "src/lib.rs" 420
+pub struct A;
+pub struct B;
+impl A {
+    pub fn new() -> A { A }
+    pub fn helper(&self) {}
+    pub fn run(&self) { self.helper(); }
+}
+impl B {
+    pub fn new() -> B { B }
+    pub fn helper(&self) {}
+    pub fn run(&self) { self.helper(); Self::make(); }
+    pub fn make() {}
+}
+pub fn make() {}
+pub fn helper() {}
+pub fn caller() {
+    let a = A::new();
+    let b = B::new();
+    helper();
+    make();
+    B::make();
+}
+

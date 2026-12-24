@@ -1,0 +1,16 @@
+fixture-archive v1
+file "ctl.sql" 149
+CREATE TABLE c1 (id int);
+CREATE VIEW flat AS SELECT a.id FROM c1 a JOIN c1 b ON (a.id = b.id) JOIN c1 c ON (c.id = b.id);
+CREATE TABLE c2 (id int);
+
+file "one.sql" 125
+CREATE TABLE t1 (id int);
+CREATE VIEW small AS SELECT a.id FROM (t1 a JOIN t1 b ON (a.id = b.id));
+CREATE TABLE t2 (id int);
+
+file "two.sql" 156
+CREATE TABLE u1 (id int);
+CREATE VIEW two AS SELECT a.id FROM ((u1 a JOIN u1 b ON ((a.id = b.id))) JOIN u1 c ON ((c.id = b.id)));
+CREATE TABLE u2 (id int);
+

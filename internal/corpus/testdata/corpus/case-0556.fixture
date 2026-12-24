@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Greeter.h" 97
+#import <Foundation/Foundation.h>
+@interface Greeter : NSObject
+- (void)greet;
+- (void)run;
+@end
+
+file "Greeter.m" 101
+#import "Greeter.h"
+@implementation Greeter
+- (void)greet {
+}
+- (void)run {
+    [self greet];
+}
+@end
+
