@@ -122,8 +122,13 @@ directory. A deeper matching `.graphignore` can reopen a path with `!`. As in
 Git, no `!` rule re-includes a path below a directory that a rule excluded:
 with `gen/` then `!gen/keep.py`, `gen/keep.py` stays out, while `gen/*` then
 `!gen/keep.py` keeps it. An `--include-file` is the exception and can reopen
-paths inside an excluded directory. Built-in credential exclusions and caller
-policy still take precedence.
+paths inside an excluded directory. Also as in Git, a later negation
+re-includes a file that an earlier basename rule hid, at any depth: with
+`secret.go` then `!*`, `secret.go`, `d/secret.go` and `d/d/secret.go` are all
+listed. To keep such a file hidden, put its rule after the negation
+(`!*` then `secret.go`) or exclude its directory. Built-in credential
+exclusions still win over every `!` rule in `.graphignore` and `.gitignore`;
+only a positive `--include-file` line re-admits one deliberately.
 
 A tracked file stays in the working-tree view when `.gitignore` or
 `.git/info/exclude` matches it, because Git does not hide tracked files and the

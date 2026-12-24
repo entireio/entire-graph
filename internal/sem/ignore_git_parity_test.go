@@ -65,6 +65,10 @@ func TestIgnoreNegationMatchesGitCheckIgnore(t *testing.T) {
 		{"*.py\n!keep.py\n", []string{"d/keep.py", "d/drop.py", "keep.py"}},
 		{"doc/*.txt\n", []string{"doc/a.txt", "doc/sub/a.txt"}},
 		{"foo/**/bar\n!foo/**/bar/keep.py\n", []string{"foo/x/y/bar/z.py", "foo/bar/keep.py", "foo/x/bar/keep.py"}},
+		// A later negation re-includes what an earlier basename rule hid, at
+		// every depth; the rule after the negation, or a directory rule, keeps it.
+		{"secret.go\n!*\n", []string{"secret.go", "d/secret.go", "d/d/secret.go"}},
+		{"!*\nsecret.go\n", []string{"secret.go", "d/secret.go", "d/d/secret.go"}},
 	} {
 		want := gitCheckIgnored(t, tc.rules, tc.paths)
 		var matcher ignoreMatcher
@@ -145,5 +149,107 @@ func TestIncludeFileNegationInWorktree(t *testing.T) {
 	got := listedGoFiles(t, repo, "", sourceOptions{includeFiles: []string{"include"}})
 	if want := []string{"gen/keep.go", "src/app.go"}; !slices.Equal(got, want) {
 		t.Fatalf("listed %v, want %v", got, want)
+	}
+}
+
+// TestLaterNegationReopensBasenameRuleInBothModes: `secret.go` then `!*` lists
+// secret.go at every depth in both views, as Git does; the reverse order hides it.
+func TestLaterNegationReopensBasenameRuleInBothModes(t *testing.T) {
+	for _, tc := range []struct {
+		policy string
+		want   []string
+	}{
+		{"secret.go\n!*\n", []string{"d/d/secret.go", "d/secret.go", "main.go", "secret.go"}},
+		{"!*\nsecret.go\n", []string{"main.go"}},
+	} {
+		repo := t.TempDir()
+		writeFile(t, repo, ".graphignore", tc.policy)
+		for _, name := range []string{"main.go", "secret.go", "d/secret.go", "d/d/secret.go"} {
+			writeFile(t, repo, name, "package p\n")
+		}
+		head := initializeIgnorePolicyRepo(t, repo)
+		for _, revision := range []string{"", head} {
+			if got := listedGoFiles(t, repo, revision, sourceOptions{}); !slices.Equal(got, tc.want) {
+				t.Errorf("policy %q revision %q listed %v, want %v", tc.policy, revision, got, tc.want)
+			}
+		}
+	}
+}
+
+func listedPaths(t *testing.T, repo, revision string, options sourceOptions) []string {
+	t.Helper()
+	source, err := openSource(t.Context(), repo, revision, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.close()
+	return source.paths
+}
+
+// builtinSecretPaths are credential stores the built-in rules deny, at the
+// root and two depths below it.
+var builtinSecretPaths = func() []string {
+	var paths []string
+	for _, dir := range []string{"", "d/", "d/d/"} {
+		for _, name := range []string{".env", ".env.local", "key.pem", "id_rsa", ".npmrc", "secrets/app.yaml"} {
+			paths = append(paths, dir+name)
+		}
+	}
+	return paths
+}()
+
+// TestBuiltinSecretRulesOutrankNegations: no `!` rule in .graphignore or
+// .gitignore, root or nested, and no `!` line in an include file (which
+// excludes there) reopens a built-in credential store, at any depth, in the
+// working tree, at HEAD, or in a diff.
+func TestBuiltinSecretRulesOutrankNegations(t *testing.T) {
+	repo := t.TempDir()
+	negations := "!*\n!*/\n!.env\n!.env.*\n!*.pem\n!id_rsa\n!.npmrc\n!secrets/\n!**/secrets/**\n"
+	writeFile(t, repo, ".graphignore", negations)
+	writeFile(t, repo, "d/.graphignore", negations)
+	writeFile(t, repo, ".gitignore", negations)
+	writeFile(t, repo, "d/d/.gitignore", negations)
+	writeFile(t, repo, "include", "!.env\n!*.pem\n!id_rsa\n")
+	writeFile(t, repo, "main.go", "package main\n")
+	for _, name := range builtinSecretPaths {
+		writeFile(t, repo, name, "value-1\n")
+	}
+	// Before git init only the filesystem walk can list the tree.
+	walked := listedPaths(t, repo, "", sourceOptions{includeFiles: []string{"include"}})
+	for _, name := range builtinSecretPaths {
+		if slices.Contains(walked, name) {
+			t.Errorf("filesystem walk: negation reopened built-in secret %s", name)
+		}
+	}
+	head := initializeIgnorePolicyRepo(t, repo)
+	for _, name := range append([]string{"main.go"}, builtinSecretPaths...) {
+		writeFile(t, repo, name, "value-2\n")
+	}
+	git(t, repo, "commit", "-qam", "change")
+	next := rev(t, repo, "HEAD")
+
+	for _, options := range []sourceOptions{{}, {includeFiles: []string{"include"}}} {
+		for _, revision := range []string{"", head, next} {
+			listed := listedPaths(t, repo, revision, options)
+			if !slices.Contains(listed, "main.go") {
+				t.Fatalf("revision %q: control main.go missing from %v", revision, listed)
+			}
+			for _, name := range builtinSecretPaths {
+				if slices.Contains(listed, name) {
+					t.Errorf("revision %q include %v: negation reopened built-in secret %s", revision, options.includeFiles, name)
+				}
+			}
+		}
+	}
+	for _, includes := range [][]string{nil, {"include"}} {
+		result, err := AnalyzeGitRangeWithOptions(t.Context(), repo, head, next, nil, AnalyzeOptions{IncludeFiles: includes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range result.Files {
+			if slices.Contains(builtinSecretPaths, file.Path) {
+				t.Errorf("diff include %v reported built-in secret %s", includes, file.Path)
+			}
+		}
 	}
 }
