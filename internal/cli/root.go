@@ -375,6 +375,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runAnalyze
 	case "doctor":
 		return runDoctor(ctx, opts, args[1:])
+	case "cache":
+		return runCache(ctx, opts, args[1:])
 	case "capabilities":
 		return runCapabilities(opts, args[1:])
 	case "snapshot", "symbols", "edges":
@@ -450,10 +452,17 @@ func printHelp(out io.Writer) {
 func runDoctor(ctx context.Context, opts Options, args []string) error {
 	asJSON := false
 	var asserts []string
+	var cacheFlag string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
 		case "--json":
 			asJSON = true
+		case "--cache-dir":
+			if index+1 >= len(args) {
+				return errors.New("doctor --cache-dir needs a directory")
+			}
+			index++
+			cacheFlag = args[index]
 		case "--assert":
 			// Repeatable: a harness usually drives more than one verb, and finding out about the
 			// second one only after the first has been fixed costs another whole run.
@@ -463,7 +472,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			index++
 			asserts = append(asserts, args[index])
 		default:
-			return errors.New("doctor accepts only --json and --assert \"<command line>\"")
+			return errors.New("doctor accepts only --json, --cache-dir DIR and --assert \"<command line>\"")
 		}
 	}
 	// The assertions run FIRST and stop the report: a caller that asked whether this binary can
@@ -527,6 +536,21 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 		report["plugin_data_dir"] = "writable"
 		if !asJSON {
 			fmt.Fprintln(opts.Stdout, "plugin_data_dir=writable")
+		}
+	}
+
+	// Where the cache lives and how big it is: a cache is derivative state, and
+	// one entry can be many times the size of the source it was built from.
+	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, "", cacheFlag))
+	report["cache"] = cache
+	if !asJSON {
+		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
+		fmt.Fprintf(opts.Stdout, "cache_exists=%t\n", cache.Exists)
+		fmt.Fprintf(opts.Stdout, "cache_bytes=%d\n", cache.Bytes)
+		fmt.Fprintf(opts.Stdout, "cache_files=%d\n", cache.Files)
+		fmt.Fprintf(opts.Stdout, "cache_staging_files=%d\n", cache.StagingFiles)
+		if cache.Truncated {
+			fmt.Fprintln(opts.Stdout, "cache_size_truncated=true")
 		}
 	}
 
@@ -737,7 +761,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	} else if compact {
 		cacheMode = "snapshot:compact-ndjson-v1"
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	useCache := !flags.DisableCache && !flags.Worktree && !scip && cacheDir != ""
 	var commit, tree string
 	cacheContext := ctx

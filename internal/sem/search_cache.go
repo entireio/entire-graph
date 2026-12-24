@@ -808,7 +808,8 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	// A forced rebuild skips the query pipeline, which is where a use is
 	// otherwise noted; noting it here covers both, and the second is a no-op.
-	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+	// It also sweeps stale staging files unconditionally (see noteIndexCacheVersionUse).
+	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
 	repositoryKey := repoKey(ctx, absRepo)
 	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
 	if err != nil {

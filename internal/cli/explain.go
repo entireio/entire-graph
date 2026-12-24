@@ -291,6 +291,10 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	if cacheDir == "" {
 		cacheDir = opts.Env.PluginDataDir
 	}
+	if cacheDir != "" {
+		// explain keeps its no-default rule, but places a named cache like every other verb.
+		cacheDir = resolveRepoCacheDir(ctx, repo, cacheDir, "")
+	}
 	// Worktree is the default on purpose: the agent has just edited the tree, and a declaration read
 	// from HEAD would describe code that no longer exists. --head remains available for callers that
 	// explicitly want the committed baseline.
