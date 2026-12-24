@@ -1440,6 +1440,8 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         ("C", "a.c", "#include <stdio.h>\nint f(int a) {\n    printf(\"%d\", a+1);\n    return a;\n}\n", "a+1", "a + 1"),
         ("C", "a.c", "int g(int, int);\nint f(int a) {\n    return g(a+1, a);\n}\n", "a+1", "a + 1"),
         ("C++", "a.cpp", "int f(int *v) {\n    std::sort(v, v + 2, [](int a, int b) { return a<b; });\n    return 0;\n}\n", "a<b", "a < b"),
+        ("C++", "a.cpp", "int f(int *v) {\n    sort(v, v + 2, [](int a, int b) { return a<b; });\n    return 0;\n}\n", "a<b", "a < b"),
+        ("C", "a.c", "int f(int a) {\n    return helper(a+1, a);\n}\n", "a+1", "a + 1"),
         ("Verilog", "a.v", "module a(input x, output y);\n  assign y =\n    x;\nendmodule\n", "=\n    x", "= x"),
         ("Verilog", "a.v", "module a(input x, output y);\n  assign y = `W\n    & x;\nendmodule\n", "`W\n    &", "`W &"),
     ] {
@@ -1493,6 +1495,20 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         lambda,
         &lambda.replacen("1 + 2", "1+2", 1)
     ));
+    // Callees spelled like stringifying macros keep spacing.
+    for call in [
+        "ASSERT_EQ(a+1, 2);",
+        "ck_assert(a+1);",
+        "g_assert(a+1);",
+        "xstr(a+1);",
+        "CHECK(a+1);",
+    ] {
+        let c = format!("void f(int a) {{\n    {call}\n}}\n");
+        assert!(
+            reported("C", "a.c", &c, &c.replacen("a+1", "a + 1", 1)),
+            "{call}"
+        );
+    }
     // A header may define a lowercase macro: an unknown callee keeps spacing.
     let c = "const char *f(void) {\n    return stringify(a + b);\n}\n";
     assert!(reported("C", "a.c", c, &c.replacen("a + b", "a+b", 1)));

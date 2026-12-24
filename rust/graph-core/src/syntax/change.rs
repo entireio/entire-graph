@@ -799,6 +799,31 @@ const C_LIBRARY_FUNCTIONS: &[&str] = &[
     "exp",
 ];
 
+// Word parts of macros that commonly stringify their arguments (assertion
+// and test macros, `stringify`, `str`/`xstr`).
+const STRINGIFYING_WORDS: &[&str] = &[
+    "assert",
+    "stringify",
+    "stringize",
+    "check",
+    "expect",
+    "require",
+    "verify",
+    "ensure",
+];
+
+// Whether a callee name is spelled like a macro that may stringify its
+// arguments: all capitals (the C macro convention), `str`/`xstr`, or a name
+// holding a stringifying word.
+fn macro_like(name: &[u8]) -> bool {
+    let caps = name.iter().any(u8::is_ascii_uppercase) && !name.iter().any(u8::is_ascii_lowercase);
+    let lower = name.to_ascii_lowercase();
+    caps || matches!(lower.as_slice(), b"str" | b"xstr")
+        || STRINGIFYING_WORDS
+            .iter()
+            .any(|w| lower.windows(w.len()).any(|p| p == w.as_bytes()))
+}
+
 // Names a C-family file defines or declares (prototypes included) as
 // functions, plus the standard library functions.
 fn declared_functions(root: Node, src: &[u8], entities: &[Entity]) -> Vec<Vec<u8>> {
@@ -1061,10 +1086,13 @@ impl Walk<'_> {
     }
 
     // Whether a C-family argument list belongs to a call whose callee may be
-    // a function-like macro. Only a plain name can be one (`a.f()`,
-    // `p->f()` and `ns::f()` cannot), and a header the file includes may
-    // define any name, so a plain name counts unless the file defines or
-    // declares it as a function and never as a macro.
+    // a function-like macro that stringifies its arguments. Only a plain name
+    // can be one (`a.f()`, `p->f()` and `ns::f()` cannot). A name counts when
+    // the file defines it as a macro, or when the file does not define or
+    // declare it as a function and it is spelled like a macro (all capitals)
+    // or like a stringifying one (`assert`, `stringify`, `check`, ...): a
+    // header may define those, while an ordinary lowercase call is taken to
+    // be a function.
     fn may_be_macro_call(&self, list: Node) -> bool {
         let Some(call) = list.parent() else {
             return false;
@@ -1076,7 +1104,8 @@ impl Walk<'_> {
             return false;
         }
         let name = trim(callee.text(self.src));
-        self.macros.iter().any(|m| m == name) || !self.functions.iter().any(|f| f == name)
+        self.macros.iter().any(|m| m == name)
+            || (!self.functions.iter().any(|f| f == name) && macro_like(name))
     }
 
     // The arguments of a possible macro call: a macro may stringify them, and
