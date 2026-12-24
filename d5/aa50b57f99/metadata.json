@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "d5aa50b57f99",
+  "strategy": "manual-commit",
+  "branch": "codex/3543-source-encoding",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/change_parser.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/rust_encoding_test.go",
+    "internal/sem/skipped_paths.go",
+    "internal/sem/source_encoding.go",
+    "internal/sem/source_encoding_test.go",
+    "rust/graph-core/src/encoding.rs",
+    "rust/graph-core/src/inventory.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d5/aa50b57f99/0/metadata.json",
+      "transcript": "/d5/aa50b57f99/0/full.jsonl",
+      "compact_transcript": "/d5/aa50b57f99/0/transcript.jsonl",
+      "content_hash": "/d5/aa50b57f99/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 28565,
+    "cache_read_tokens": 10236134,
+    "output_tokens": 16344,
+    "api_call_count": 21
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "314806d508fc82201af721a5a6040819b45a6c2f"
+  ]
+}
