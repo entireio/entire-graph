@@ -55,22 +55,91 @@ pub(super) fn likely_type(n: &str) -> bool {
             | "void"
     )
 }
-// The declared parameter list, names included, between the first
-// parenthesis of a signature and its match.
+// The declared parameter list, names included: the first parenthesis of a
+// signature that does not hold an annotation's arguments, up to its match.
 pub(super) fn parameter_list(signature: &str) -> &str {
-    let Some((_, rest)) = signature.split_once('(') else {
-        return "";
+    let bytes = signature.as_bytes();
+    let balanced = |open: usize| {
+        let mut depth = 0;
+        for (i, &c) in bytes.iter().enumerate().skip(open) {
+            match c {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     };
-    let mut depth = 1;
-    rest.find(|c| {
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'@' => {
+                i += 1;
+                while bytes
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'))
+                {
+                    i += 1;
+                }
+                if bytes.get(i) == Some(&b'(') {
+                    let Some(close) = balanced(i) else {
+                        return "";
+                    };
+                    i = close + 1;
+                }
+            }
+            b'(' => return balanced(i).map_or("", |close| &signature[i + 1..close]),
+            _ => i += 1,
+        }
+    }
+    ""
+}
+
+// Split at commas outside nested delimiters, with each part's offset. The
+// arrow of a function type closes nothing.
+pub(super) fn top_level_items(list: &str) -> Vec<(usize, &str)> {
+    let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
+    let mut prev = ' ';
+    for (i, c) in list.char_indices() {
         match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => (),
-        };
-        depth == 0
-    })
-    .map_or("", |end| &rest[..end])
+            '(' | '<' | '[' | '{' => depth += 1,
+            '>' if prev == '-' => {}
+            ')' | '>' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push((start, &list[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    out.push((start, &list[start..]));
+    out
+}
+
+// Each Kotlin parameter of a declared parameter list: the offset of its
+// name in the list, the name, and the leading name of its declared type.
+pub(super) fn kotlin_parameters(list: &str) -> Vec<(usize, &str, &str)> {
+    let declaration = re!(
+        r"^\s*(?:@[\w.:]+(?:\([^)]*\))?\s*)*(?:(?:vararg|noinline|crossinline|override|open|final|private|protected|internal|public|val|var)\s+)*([A-Za-z_]\w*)\s*:\s*([A-Za-z_][\w.]*)?"
+    );
+    top_level_items(list)
+        .into_iter()
+        .filter_map(|(at, item)| {
+            let c = declaration.captures(item)?;
+            let name = c.get(1).unwrap();
+            Some((
+                at + name.start(),
+                name.as_str(),
+                c.get(2).map_or("", |m| m.as_str()),
+            ))
+        })
+        .collect()
 }
 pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     if let Some(pair) = &s.signature_types {
@@ -115,32 +184,9 @@ fn kotlin_parameter_names_masked(s: &Symbol) -> std::borrow::Cow<'_, str> {
     }
     let base = params.as_ptr() as usize - s.signature.as_ptr() as usize;
     let mut text = s.signature.clone();
-    let mut depth = 0i32;
-    let mut entry = true;
-    let mut prev = ' ';
-    for (i, c) in params.char_indices() {
-        let arrow = prev == '-';
-        prev = c;
-        match c {
-            '(' | '<' | '[' | '{' => depth += 1,
-            // The arrow of a function type closes nothing.
-            '>' if arrow => {}
-            ')' | '>' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => entry = true,
-            _ if entry && depth == 0 => {
-                let Some(m) = re!(r"^\s*(?:@[\w.]+\s+)*(?:(?:vararg|noinline|crossinline|override|private|protected|internal|public|val|var)\s+)*([A-Za-z_]\w*)\s*:")
-                    .captures(&params[i..])
-                    .and_then(|c| c.get(1))
-                else {
-                    entry = false;
-                    continue;
-                };
-                let at = base + i + m.start();
-                text.replace_range(at..at + m.len(), &" ".repeat(m.len()));
-                entry = false;
-            }
-            _ => {}
-        }
+    for (at, name, _) in kotlin_parameters(params) {
+        let at = base + at;
+        text.replace_range(at..at + name.len(), &" ".repeat(name.len()));
     }
     text.into()
 }

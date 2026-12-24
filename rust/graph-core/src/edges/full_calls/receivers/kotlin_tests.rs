@@ -185,3 +185,64 @@ fn function_typed_parameters_do_not_hide_a_later_shadowing_parameter() {
         ["CALLS Panel.subject -> Fallback.icon"]
     );
 }
+
+#[test]
+fn qualified_and_annotated_forms_keep_their_meaning() {
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nobject Factory { fun create(): Other = Other() }\nclass create { fun icon() = 9 }\nannotation class Named(val v: String)\nclass Panel {\n    fun visit(cb: (Other) -> Unit) {}\n    fun qual(Fallback: Other) { Fallback.icon(); ui.Fallback.icon() }\n    fun multi(): Int {\n        val Fallback: Int =\n            Fallback.icon()\n        return Fallback\n    }\n    fun nullable(): Int {\n        val Fallback: Other? = null\n        return Fallback?.icon() ?: 0\n    }\n    fun cb() = visit { Fallback -> Fallback.icon() }\n    fun ann(@Named(\"x\") Fallback: Other) = Fallback.icon()\n    @Throws(IllegalStateException::class) fun thrown(Fallback: Other) = Fallback.icon()\n    fun fac(): Int { val Fallback = Factory.create(); return Fallback.icon() }\n}\n";
+    let all = relations(&[("A.kt", source)]);
+    let edges = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| !r.contains(" -> Named") && !r.contains("Factory.create"))
+            .collect::<Vec<_>>()
+    };
+    // The qualified object call stays; the bare name is the parameter.
+    assert_eq!(
+        edges("Panel.qual"),
+        [
+            "CALLS Panel.qual -> Fallback.icon",
+            "CALLS Panel.qual -> Other.icon",
+            "PARAM_TYPE Panel.qual -> Other",
+            "USES_TYPE Panel.qual -> Other",
+        ]
+    );
+    // An initializer on the next line still reads the object.
+    assert_eq!(edges("Panel.multi"), ["CALLS Panel.multi -> Fallback.icon"]);
+    // A nullable type ends its line with `?`; the next line is a new statement.
+    assert_eq!(
+        edges("Panel.nullable"),
+        ["CALLS Panel.nullable -> Other.icon"]
+    );
+    // The callback's parameter type types the trailing lambda.
+    assert_eq!(
+        edges("Panel.cb"),
+        [
+            "CALLS Panel.cb -> Other.icon",
+            "CALLS Panel.cb -> Panel.visit"
+        ]
+    );
+    for caller in ["Panel.ann", "Panel.thrown"] {
+        assert_eq!(
+            edges(caller),
+            [
+                format!("CALLS {caller} -> Other.icon"),
+                format!("PARAM_TYPE {caller} -> Other"),
+                format!("USES_TYPE {caller} -> Other"),
+            ]
+        );
+    }
+    // A member call is not a constructor: its result type is unknown here.
+    assert_eq!(edges("Panel.fac"), Vec::<&str>::new());
+}
+
+#[test]
+fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
+    let from = Symbol {
+        language: "Kotlin".into(),
+        signature: "fun f()".into(),
+        ..Default::default()
+    };
+    let block = "fun f() { Fallback.icon(); for (x in \u{e9}";
+    let shadows = super::kotlin::shadows(&from, block, &Default::default(), |_| true);
+    assert!(shadows.is_empty());
+}

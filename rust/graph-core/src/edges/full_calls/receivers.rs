@@ -554,13 +554,15 @@ impl<'a> Calls<'a> {
         if from.language == "Swift" {
             swift::variables(from, &stripped, idx, &mut vars);
         }
+        if matches!(from.language.as_str(), "Kotlin" | "C#") {
+            self.typed_members(idx, from, &stripped, &mut vars, emit);
+        }
+        // After typed_members, which types trailing lambda parameters from
+        // their callback.
         if from.language == "Kotlin" {
             vars.shadows = kotlin::shadows(from, &stripped, &vars.methods, |name| {
                 self.named(name).any(is_type)
             });
-        }
-        if matches!(from.language.as_str(), "Kotlin" | "C#") {
-            self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();
@@ -573,6 +575,11 @@ impl<'a> Calls<'a> {
         };
         let mut calls = Vec::new();
         let mut object_calls = Vec::new();
+        // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
+        // a qualified name or member, never the local binding it spells.
+        let mut dotted = HashSet::new();
+        let kotlin_dotted =
+            |start: usize| from.language == "Kotlin" && stripped[..start].trim_end().ends_with('.');
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
@@ -718,6 +725,9 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            if vars.shadows.contains_key(receiver) && kotlin_dotted(raw.start()) {
+                dotted.insert(open);
+            }
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
@@ -813,6 +823,9 @@ impl<'a> Calls<'a> {
                     let plain = !stripped[whole.start()..whole.end()].contains(['?', '!'])
                         && whole.as_str().ends_with('(');
                     if !plain {
+                        if kotlin_dotted(c.get(1).unwrap().start()) {
+                            dotted.insert(whole.end() - 1);
+                        }
                         calls.push(Site {
                             receiver,
                             method,
@@ -855,6 +868,7 @@ impl<'a> Calls<'a> {
                 || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
                         .arg_open
+                        .filter(|pos| !dotted.contains(pos))
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
             {
                 continue;
@@ -968,11 +982,14 @@ impl<'a> Calls<'a> {
                     0.9,
                     "method call on this/self resolved to the enclosing type",
                 )
-            } else if let Some((ty, source)) = call
-                .arg_open
-                .and_then(|pos| vars.shadow_at(name, pos))
-                .or_else(|| variable(name, call.arg_open))
-            {
+            } else if let Some((ty, source)) = match call.arg_open {
+                // Only a property can be the member a dotted receiver names.
+                Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
+                    .filter(|(_, source)| matches!(source, Source::Property)),
+                open => open
+                    .and_then(|pos| vars.shadow_at(name, pos))
+                    .or_else(|| variable(name, call.arg_open)),
+            } {
                 let origin = if matches!(source, Source::Property)
                     && matches!(from.language.as_str(), "C#" | "Kotlin")
                 {

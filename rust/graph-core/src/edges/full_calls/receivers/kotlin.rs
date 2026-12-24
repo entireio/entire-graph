@@ -6,26 +6,41 @@
 use super::*;
 use variables::{Shadow, Shadows, Types};
 
-// Split at commas outside nested delimiters. The arrow of a function type
-// closes nothing.
-fn items(list: &str) -> Vec<&str> {
-    let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
-    let mut prev = ' ';
-    for (i, c) in list.char_indices() {
-        match c {
-            '(' | '<' | '[' | '{' => depth += 1,
-            '>' if prev == '-' => {}
-            ')' | '>' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(&list[start..i]);
-                start = i + 1;
+fn items(list: &str) -> impl Iterator<Item = &str> {
+    signature::top_level_items(list)
+        .into_iter()
+        .map(|(_, item)| item)
+}
+
+// Where the statement declaring a local ends: the first `;` or line break
+// outside brackets, unless the expression carries on across it, or the end
+// of the enclosing block.
+fn statement_end(block: &str, start: usize) -> usize {
+    let text = block.as_bytes();
+    let (mut depth, mut line) = (0usize, start);
+    for i in start..text.len() {
+        match text[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return i,
+            b')' | b']' | b'}' => depth -= 1,
+            b';' if depth == 0 => return i,
+            b'\n' if depth == 0 => {
+                let before = block[line..i].trim_end();
+                let after = block[i + 1..].trim_start();
+                let carried = before.ends_with(['=', '+', '-', '*', '/', '%', '&', '|', '.', ':'])
+                    && !before.ends_with("->")
+                    || after.starts_with(['.', '?'])
+                    || after.starts_with("&&")
+                    || after.starts_with("||");
+                if !carried {
+                    return i;
+                }
+                line = i + 1;
             }
             _ => {}
         }
-        prev = c;
     }
-    out.push(&list[start..]);
-    out
+    text.len()
 }
 
 // Names bound by one entry of a parameter or destructuring list, with the
@@ -33,7 +48,7 @@ fn items(list: &str) -> Vec<&str> {
 fn bound(item: &str) -> Vec<(&str, &str)> {
     let item = item.trim();
     if let Some(inner) = item.strip_prefix('(').and_then(|s| s.split(')').next()) {
-        return items(inner).into_iter().flat_map(bound).collect();
+        return items(inner).flat_map(bound).collect();
     }
     let Some(c) = re!(r"^([A-Za-z_]\w*)\s*(?::\s*([A-Za-z_][\w.]*)?.*)?$").captures(item) else {
         return Vec::new();
@@ -135,31 +150,22 @@ pub(super) fn shadows(
             });
         }
     };
-    let modifiers = re!(
-        r"^\s*(?:@[\w.]+(?:\([^)]*\))?\s*)*(?:(?:vararg|noinline|crossinline|override|private|protected|internal|public|val|var)\s+)*"
-    );
-    for item in items(signature::parameter_list(&from.signature)) {
-        let item = modifiers.replace(item, "");
-        if item.contains(':') {
-            for (name, ty) in bound(&item) {
-                add(name, ty, 0..text.len(), Source::Parameter);
-            }
-        }
+    for (_, name, ty) in signature::kotlin_parameters(signature::parameter_list(&from.signature)) {
+        add(name, ty, 0..text.len(), Source::Parameter);
     }
     // A local is visible from the statement after its declaration to the
     // end of its block. Its initializer still reads the outer name.
     for c in &locals {
         let whole = c.get(0).unwrap();
-        let start = block[whole.end()..]
-            .find(['\n', ';'])
-            .map_or(text.len(), |i| whole.end() + i);
+        let start = statement_end(block, whole.end());
         let end = delimiters.block_end(whole.start());
         if let Some(name) = c.get(1).map(|m| m.as_str()) {
             let ty = c
                 .get(3)
                 .map(|m| m.as_str().to_owned())
                 .or_else(|| {
-                    re!(r"^\s*=\s*([A-Z][\w.]*)\s*\(")
+                    // A constructor, never a member call such as Factory.create().
+                    re!(r"^\s*=\s*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*\(")
                         .captures(&block[whole.end()..start])
                         .map(|t| t[1].to_owned())
                 })
@@ -182,8 +188,11 @@ pub(super) fn shadows(
     // A loop variable is visible in the loop body only.
     for m in re!(r"\bfor\s*\(").find_iter(block) {
         let open = m.end() - 1;
-        let header_end = delimiters.close(open);
-        let header = &block[open + 1..header_end.saturating_sub(1).max(open + 1)];
+        // An unclosed header binds nothing.
+        let Some(&header_end) = delimiters.close.get(&open) else {
+            continue;
+        };
+        let header = &block[open + 1..header_end - 1];
         let Some(c) = re!(r"^\s*(\([^()]*\)|[A-Za-z_]\w*(?:\s*:\s*[A-Za-z_][\w.]*)?)\s+in\b")
             .captures(header)
         else {
@@ -226,13 +235,18 @@ pub(super) fn shadows(
         if re!(r"(?:^|[^\w])when$").is_match(head) {
             continue;
         }
-        let names: Vec<_> = items(list).into_iter().map(bound).collect();
+        let names: Vec<_> = items(list).map(bound).collect();
         if names.iter().any(Vec::is_empty) {
             continue;
         }
         let end = delimiters.close(open);
         for (name, ty) in names.into_iter().flatten() {
-            add(name, ty, open..end, Source::Local);
+            // The callback a trailing lambda is passed to can type it.
+            let inferred = methods
+                .get(name)
+                .filter(|(_, s)| ty.is_empty() && matches!(s, Source::Local))
+                .map_or(ty, |(t, _)| t.as_str());
+            add(name, inferred, open..end, Source::Local);
         }
     }
     for entries in out.values_mut() {
