@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "2f02f80377c9",
+  "session_id": "99aee9a3-77c4-4356-bbc2-f5c22f66c237",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T01:56:43.444286Z",
+  "branch": "codex/3468-shared-extension-content",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/inventory/shared.rs",
+    "rust/graph-core/src/raw.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 119,
+    "cache_creation_tokens": 113379,
+    "cache_read_tokens": 5047722,
+    "output_tokens": 29024,
+    "api_call_count": 60
+  },
+  "session_token_usage": {
+    "input_tokens": 119,
+    "cache_creation_tokens": 113379,
+    "cache_read_tokens": 5047722,
+    "output_tokens": 29024,
+    "api_call_count": 60
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
