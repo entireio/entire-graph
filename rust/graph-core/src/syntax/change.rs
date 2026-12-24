@@ -80,8 +80,20 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
             }
             Some(tree_keys(root, language, src, entities, &ranges))
         }
-        None => lexical::syntax(language)
-            .and_then(|syntax| lexical_keys(&syntax, src, entities, &ranges)),
+        None => {
+            // Fixed-form Fortran gives column 6 and column 1 meanings the
+            // free-form table does not model, so it keeps the text comparison.
+            let lower = path.to_ascii_lowercase();
+            let fixed_form = language == "Fortran"
+                && [".f", ".for", ".ftn", ".f77", ".fpp"]
+                    .iter()
+                    .any(|ext| lower.ends_with(ext));
+            if fixed_form {
+                return None;
+            }
+            lexical::syntax(language)
+                .and_then(|syntax| lexical_keys(&syntax, src, entities, &ranges))
+        }
     }
 }
 
@@ -173,6 +185,12 @@ fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
     if (start == 0 && text.starts_with(b"#!")) || tool_comment(text) {
         return true;
     }
+    // An inner doc comment (`//!`, `/*!`) documents its enclosing module or
+    // crate; it belongs to no declaration's decorations, so it stays in the
+    // keys of whatever contains it, the module key at least.
+    if language == "Rust" && (text.starts_with(b"//!") || text.starts_with(b"/*!")) {
+        return true;
+    }
     let has = |prefixes: &[&str]| prefixes.iter().any(|p| text.starts_with(p.as_bytes()));
     match language {
         "Go" => {
@@ -199,21 +217,60 @@ fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
 }
 
 // Whether a comment's text (with or without its leader) reads as an
-// instruction to a tool rather than prose: after the leader it opens with a
-// symbol (`@ts-check`, `+build`, `$IFDEF`, `<reference`, `#__PURE__`), or its
-// first word carries one (`go:build`, `type:`, `coding:`, `!DIR$`). Such a
-// comment stays in every key. Prose that happens to match is reported, which
-// is the safe direction.
+// instruction to a tool rather than prose. Such a comment stays in every key.
+// After the leader, and past the `*` that opens each line of a block comment,
+// it opens with a symbol (`@ts-check`, `@type`, `+build`, `$IFDEF`,
+// `<reference`, `#__PURE__`); or its first word joins two parts with a colon
+// (`go:build`, `nolint:errcheck`) or carries `$ @ + =` (`!DIR$`); or its first
+// word is a known tool key or pragma (`type:`, `coding:`, `synopsys`). Prose
+// such as `TODO: x` or a URL is not a directive. Prose that does match is
+// reported, which is the safe direction.
 pub(crate) fn tool_comment(text: &[u8]) -> bool {
-    let mut body = text.trim_ascii_start();
-    while let Some((&b, rest)) = body.split_first() {
-        if b"/*#;%-!'{([=|".contains(&b) {
-            body = rest;
-        } else {
+    const TOOL_WORDS: &[&str] = &[
+        "type",
+        "coding",
+        "encoding",
+        "frozen_string_literal",
+        "vim",
+        "pylint",
+        "noqa",
+        "mypy",
+        "fmt",
+        "isort",
+        "rubocop",
+        "swiftlint",
+        "webpackchunkname",
+        "webpackprefetch",
+        "webpackpreload",
+        "webpackmode",
+        "webpackignore",
+        "synopsys",
+        "synthesis",
+        "pragma",
+        "cadence",
+        "ambit",
+        "xilinx",
+        "altera",
+        "verilator",
+        "translate_off",
+        "translate_on",
+        "lint_off",
+        "lint_on",
+        "coverage",
+        "sourcemappingurl",
+    ];
+    let mut body = text;
+    loop {
+        let trimmed = body.trim_ascii_start();
+        let stripped: &[u8] = match trimmed.split_first() {
+            Some((&b, rest)) if b"/*#;%-!'{([=|".contains(&b) => rest,
+            _ => trimmed,
+        };
+        if stripped.len() == body.len() {
             break;
         }
+        body = stripped;
     }
-    let body = body.trim_ascii_start();
     let Some(&first) = body.first() else {
         return false;
     };
@@ -222,10 +279,15 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
     }
     let word = body
         .iter()
-        .position(u8::is_ascii_whitespace)
+        .position(|b| b.is_ascii_whitespace())
         .map_or(body, |end| &body[..end]);
-    word.iter()
-        .any(|b| matches!(b, b':' | b'$' | b'@' | b'+' | b'='))
+    let joined_colon = word
+        .windows(2)
+        .any(|w| w[0] == b':' && w[1].is_ascii_alphanumeric());
+    let name = word.strip_suffix(b":").unwrap_or(word).to_ascii_lowercase();
+    joined_colon
+        || word.iter().any(|b| matches!(b, b'$' | b'@' | b'+' | b'='))
+        || TOOL_WORDS.iter().any(|t| t.as_bytes() == name.as_slice())
 }
 
 // Whether only whitespace and comments separate `end` from `import "C"`.
@@ -337,9 +399,16 @@ impl Walk<'_> {
                 continue;
             }
             let ty = n.ty();
-            if (is_comment(ty) && !directive(n.text(self.src), start, self.src, self.language))
-                || self.skip.iter().any(|r| r.start <= start && end <= r.end)
-            {
+            if self.skip.iter().any(|r| r.start <= start && end <= r.end) {
+                continue;
+            }
+            if is_comment(ty) {
+                // A comment a tool reads is kept whole: its own children
+                // (Rust's doc_comment) are comment-typed too.
+                if directive(n.text(self.src), start, self.src, self.language) {
+                    let text = &self.src[start.max(window.start)..end.min(window.end)];
+                    self.token(text.trim_ascii());
+                }
                 continue;
             }
             if let Some(i) = self
@@ -1108,6 +1177,20 @@ pub(crate) mod lexical {
                 let end = literal_end(src, i + open.len(), close, *multiline, syntax.escape)?;
                 out.push(i..end);
                 i = end;
+                continue;
+            }
+            if syntax.cells {
+                // A cell's text, single spaces included, is one token; two
+                // spaces, a tab or a line end close it.
+                let start = i;
+                while i < src.len()
+                    && !matches!(src[i], b'\n' | b'\t' | b'\r')
+                    && !(src[i] == b' ' && src.get(i + 1).is_none_or(u8::is_ascii_whitespace))
+                {
+                    i += 1;
+                }
+                i = i.max(start + 1);
+                out.push(start..i);
                 continue;
             }
             let start = i;

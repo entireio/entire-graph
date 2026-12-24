@@ -99,7 +99,17 @@ fn try_parse(language: &str, path: &str, sources: &[String]) -> Vec<Option<Reply
 // Whether the diff would report editing `base` into `edited`: the keys differ,
 // or either side has none (so the host compares the text, as main does).
 fn reported(language: &str, path: &str, base: &str, edited: &str) -> bool {
-    match &try_parse(language, path, &[base.to_owned(), edited.to_owned()])[..] {
+    let replies = try_parse(language, path, &[base.to_owned(), edited.to_owned()]);
+    if UNVERIFIED.contains(&language) {
+        // Nothing of the tokenizer is under test here: assert that it stays
+        // out of the way, which is what makes the host report the edit.
+        assert!(
+            replies.iter().all(Option::is_none),
+            "{language}: an unverified language must send no keys"
+        );
+        return true;
+    }
+    match &replies[..] {
         [Some(before), Some(after)] => {
             before.module != after.module || !changed(before, after).is_empty()
         }
@@ -752,6 +762,51 @@ fn uncertain_sources_get_no_keys() {
         assert!(
             replies[0].is_none(),
             "{language}: keyed an uncertain source: {source:?}"
+        );
+    }
+}
+
+// Review cases from the head before: inner doc comments, Robot cell text,
+// Verilog synthesis pragmas and fixed-form Fortran are content; prose comments
+// such as a multi-line doc block, `TODO:` or a URL are not directives.
+#[test]
+fn tool_comments_cells_and_inner_docs() {
+    #[rustfmt::skip]
+    let real: &[(&str, &str, &str, (&str, &str))] = &[
+        ("Rust", "lib.rs", "//! old crate docs\n\npub fn f() {}\n", ("old", "new")),
+        ("Robot Framework", "a.robot", "*** Keywords ***\nDo One\n    Log    hello !\n", ("hello !", "hello!")),
+        ("Verilog", "a.v", "module a;\n  // synopsys translate_off\n  wire w;\n  // synopsys translate_on\nendmodule\n", ("translate_off", "translate_on")),
+        ("SystemVerilog", "a.sv", "module a;\n  /* synopsys full_case */\n  wire w;\nendmodule\n", ("full_case", "parallel_case")),
+        ("Fortran", "a.f", "      PROGRAM P\n      X = 1 +\n     !    2\n      END\n", ("2", "3")),
+    ];
+    for &(language, path, base, (from, to)) in real {
+        assert!(
+            reported(language, path, base, &base.replacen(from, to, 1)),
+            "{language}: {from:?} -> {to:?} changed no key"
+        );
+    }
+    // Fixed-form Fortran keeps the text comparison.
+    assert!(try_parse("Fortran", "a.f", &["      END\n".to_owned()])[0].is_none());
+    #[rustfmt::skip]
+    let prose: &[(&str, &str, &str, (&str, &str))] = &[
+        ("Java", "a.java", "class C {\n    int m() {\n        /**\n         * Old words.\n         */\n        return 1;\n    }\n}\n", ("Old", "New")),
+        ("Go", "a.go", "package p\n\nfunc F() int {\n\t// TODO: old\n\treturn 1\n}\n", ("old", "new")),
+        ("Python", "a.py", "def f():\n    # see https://one.example/old\n    return 1\n", ("old", "new")),
+    ];
+    for &(language, path, base, (from, to)) in prose {
+        let replies = parse(
+            language,
+            path,
+            &[base.to_owned(), base.replacen(from, to, 1)],
+        );
+        assert_eq!(
+            replies[0].module, replies[1].module,
+            "{language}: {from:?} -> {to:?}"
+        );
+        assert_eq!(
+            changed(&replies[0], &replies[1]),
+            Vec::<&str>::new(),
+            "{language}"
         );
     }
 }
