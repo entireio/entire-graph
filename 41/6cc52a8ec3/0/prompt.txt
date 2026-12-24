@@ -1,0 +1,21 @@
+Run the same performance comparison on large repositories to verify there's no regression for agent workflows. Use sub-agents for all work and keep this thread for orchestration.
+
+---
+
+Update the RFD on trail 1299 with the large-repository benchmark results and complete all work until all phases are ready for review. Use sub-agents for all work and keep this thread for orchestration.
+
+---
+
+Is the RFD now fully implemented?
+
+---
+
+Check the SCIP spec. What has changed since we created the RFD?
+
+---
+
+Did you use the validation tooling?
+
+---
+
+Run `scip lint` and `scip snapshot --strict` against the generated indexes, including the large repositories. Fix any issues you find. Use sub-agents for all work and keep this thread for orchestration.

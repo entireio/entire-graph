@@ -1,0 +1,22 @@
+{
+  "tool_use_id": "01a2a564-66a7-7981-8e57-8a487c63c7c6",
+  "agent_id": "01a2a564-66a7-7981-8e57-8a487c63c7c6",
+  "files": [
+    "internal/cli/root.go",
+    "internal/sem/compact_snapshot.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_provider.go",
+    "internal/cli/scip_sites_test.go",
+    "internal/sem/scip_sites_test.go",
+    "internal/sem/scip_sites.go",
+    "docs/snapshot-format.md"
+  ],
+  "token_usage": {
+    "input_tokens": 521988,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 52191179,
+    "output_tokens": 79283,
+    "api_call_count": 403
+  },
+  "completed_at": "2026-12-23T21:44:22.71374-08:00"
+}

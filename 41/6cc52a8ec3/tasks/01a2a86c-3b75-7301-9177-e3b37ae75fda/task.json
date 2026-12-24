@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "01a2a86c-3b75-7301-9177-e3b37ae75fda",
+  "agent_id": "01a2a86c-3b75-7301-9177-e3b37ae75fda",
+  "subagent_type": "entire-search",
+  "token_usage": {
+    "input_tokens": 4659,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 198260,
+    "output_tokens": 308,
+    "api_call_count": 3
+  },
+  "started_at": "2026-12-24T06:19:56.287609-08:00",
+  "completed_at": "2026-12-24T06:20:28.2511-08:00"
+}
