@@ -96,8 +96,20 @@ func openSnapshotLineReader(
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
 ) (lineReader, func() error, error) {
+	return openSnapshotLineReaderWith(ctx, snapshot, worktree, redactSourceLines)
+}
+
+// openSnapshotLineReaderWith is openSnapshotLineReader with the rewrite its
+// lines get before they are cached: redactSourceLines for quoted source, or
+// none for a caller that applies it itself with more context.
+func openSnapshotLineReaderWith(
+	ctx context.Context,
+	snapshot sem.ProviderSnapshot,
+	worktree bool,
+	rewrite func([]string) []string,
+) (lineReader, func() error, error) {
 	if worktree || snapshot.Header.Commit == "" {
-		return newRepoLineReader(snapshot.Header.RepoRoot), nil, nil
+		return newRepoLineReaderWith(snapshot.Header.RepoRoot, rewrite), nil, nil
 	}
 	if err := sem.EnsureGitMetadataSafeForSubprocess(snapshot.Header.RepoRoot); err != nil {
 		return nil, nil, err
@@ -155,7 +167,7 @@ func openSnapshotLineReader(
 			return nil, false
 		}
 
-		lines := redactSourceLines(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
+		lines := rewrite(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
 		cache[relPath] = lines
 		return lines, true
 	}
@@ -222,6 +234,10 @@ func noSourceLineReader(string) ([]string, bool) { return nil, false }
 // ingests externally supplied snapshot records. Making the boundary structural
 // costs one syscall per distinct file and removes the question.
 func newRepoLineReader(repoRoot string) lineReader {
+	return newRepoLineReaderWith(repoRoot, redactSourceLines)
+}
+
+func newRepoLineReaderWith(repoRoot string, rewrite func([]string) []string) lineReader {
 	cache := map[string][]string{}
 	return func(relPath string) ([]string, bool) {
 		if relPath == "" || repoRoot == "" {
@@ -235,7 +251,7 @@ func newRepoLineReader(repoRoot string) lineReader {
 			cache[relPath] = nil
 			return nil, false
 		}
-		lines = redactSourceLines(lines)
+		lines = rewrite(lines)
 		cache[relPath] = lines
 		return lines, true
 	}

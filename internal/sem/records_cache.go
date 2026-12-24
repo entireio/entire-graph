@@ -385,6 +385,10 @@ func (transaction *ProviderRecordsCacheTransaction) LoadPortable() ([]byte, *Sna
 // does not disclose where the repository was checked out.
 const PortableRepoRoot = "."
 
+// PortableRepoRootFeature is the schema_features entry that announces a
+// header whose repo_root is PortableRepoRoot.
+const PortableRepoRootFeature = "portable_repo_root"
+
 // restampProviderRecordsRepoRoot rewrites the header line's repo_root from the
 // checkout a stream was built in to the one replaying it, the only absolute path
 // a stream carries. Every other record is repository-relative.

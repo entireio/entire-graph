@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/entireio/entire-graph/internal/redact"
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
@@ -26,6 +27,7 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 	heredocPassword := "here" + "docPASS31"
 	triplePassword := "triple" + "PASS42"
 	templatePassword := "template" + "PASS53"
+	yamlPassword := "yaml" + "PASS64"
 	url := func(secret string) string {
 		return "postgres" + "://" + "app:" + secret + "@" + "db.example.invalid/app"
 	}
@@ -38,7 +40,9 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 		"    return dsn\n\n"+
 		"class Client:\n    def login(self, user=\"bob\", secret=\""+token+"\", *, timeout=5):\n        return user\n\n"+
 		"def plain(name=\"hello\", url=\"https://example.invalid/x\"):\n    return name\n\n"+
-		"def multi(passphrase=\"\"\"\n"+triplePassword+"\n\"\"\"):\n    return passphrase\n")
+		"def multi(passphrase=\"\"\"\n"+triplePassword+"\n\"\"\"):\n    return passphrase\n\n"+
+		"def main():\n    return connect(password=\""+password+"\", api_token=\""+token+"\")\n")
+	write(t, repo, "deploy/values.yaml", "db:\n  password: "+yamlPassword+"\n  host: db.example.invalid\n")
 	write(t, repo, "app.js", "function connect(password = \""+password+"\", token = '"+token+"', retries = 3) {\n  return password;\n}\n"+
 		"const login = (url = \""+url(password)+"\", name = \"ok\") => url;\n"+
 		"class Api {\n  call(apiKey = \""+token+"\", mode = \"fast\") { return mode; }\n}\n"+
@@ -75,6 +79,10 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 		"snapshot (hit)": run("snapshot", "--format", "ndjson", "--cache-dir", cacheDir),
 		"compact":        run("snapshot", "--format", "compact-ndjson", "--cache-dir", cacheDir),
 		"worktree":       run("snapshot", "--format", "ndjson", "--worktree"),
+		"neighbors": run("neighbors", "--symbol", "connect", "--file", "app.py", "--direction", "in", "--format", "text") +
+			run("neighbors", "--symbol", "connect", "--file", "app.py", "--direction", "in", "--format", "json"),
+		"impact": run("impact", "--symbol", "connect", "--file", "app.py", "--format", "text") +
+			run("impact", "--symbol", "connect", "--file", "app.py", "--format", "json"),
 		"def": run("def", "connect", "--file", "app.js", "--format", "text") +
 			run("def", "connect", "--file", "app.py", "--format", "text") +
 			run("def", "prompt", "--format", "text") +
@@ -82,13 +90,13 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 			run("def", "readConfig", "--format", "text"),
 	}
 	for _, format := range []string{"text", "agent", "json"} {
-		for _, query := range []string{"connect to the database with a password", "login with a token", "database url settings", "prompt template", "multi passphrase", "replica", "read config primary region"} {
+		for _, query := range []string{"connect to the database with a password", "login with a token", "database url settings", "prompt template", "multi passphrase", "replica", "read config primary region", "db password host values"} {
 			outputs["query "+format] += run("query", "--format", format, "--profile", "full", "--max-context-bytes", "0", "--query", query)
 		}
 	}
 
 	secrets := map[string]string{"password": password, "token": token, "slash password": slashPassword, "dsn password": dsnPassword, "computed-key value": computed,
-		"heredoc dsn password": heredocPassword, "triple-quoted password": triplePassword, "template url password": templatePassword}
+		"heredoc dsn password": heredocPassword, "triple-quoted password": triplePassword, "template url password": templatePassword, "yaml password": yamlPassword}
 	for name, output := range outputs {
 		for label, secret := range secrets {
 			if strings.Contains(output, secret) {
@@ -118,6 +126,9 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 		if header.RepoRoot != sem.PortableRepoRoot {
 			t.Errorf("%s header repo_root = %q, want %q", name, header.RepoRoot, sem.PortableRepoRoot)
 		}
+		if !slices.Contains(header.SchemaFeatures, "portable_repo_root") {
+			t.Errorf("%s header does not announce portable_repo_root: %v", name, header.SchemaFeatures)
+		}
 	}
 
 	// Controls: ordinary values stay readable, and the rewrites are visible.
@@ -137,6 +148,9 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 		if !strings.Contains(output, "[|im_start|]") {
 			t.Errorf("%s output lost the neutralised prompt body", name)
 		}
+	}
+	if !strings.Contains(outputs["neighbors"], `connect(password="<redacted>", api_token="<redacted>")`) {
+		t.Errorf("neighbors does not quote the redacted call site:\n%s", outputs["neighbors"])
 	}
 	for _, marked := range []string{`function connect(password = "<redacted>", token = '<redacted>', retries = 3)`, `password="<redacted>"`} {
 		if !strings.Contains(outputs["def"], marked) {
@@ -192,5 +206,44 @@ func TestRedactSearchResponseCopiesBeforeRewriting(t *testing.T) {
 	clean := sem.SearchResponse{Results: response.Results[:1]}
 	if got := redactSearchResponse(clean); &got.Results[0] != &clean.Results[0] {
 		t.Error("a clean response was copied")
+	}
+}
+
+// TestRedactSearchWindowsUsesTheWholeFile: a query window that lies inside a
+// secret-named multi-line literal carries neither the binding nor the opening
+// delimiter, so it is redacted with its whole file in view. Lines that do not
+// match the file (an elision marker) are left alone, and the caller's response
+// is not written.
+func TestRedactSearchWindowsUsesTheWholeFile(t *testing.T) {
+	first, second := "first"+"PASS71", "second"+"PASS72"
+	file := []string{"def f():", "    password = \"\"\"", "    " + first, "    " + second, "    \"\"\"", "    return password"}
+	read := func(path string) ([]string, bool) {
+		if path != "app.py" {
+			return nil, false
+		}
+		return slices.Clone(file), true
+	}
+	window := "    " + first + "\n    ...\n    " + second
+	response := sem.SearchResponse{Results: []sem.SearchResult{{
+		FilePath: "app.py", SnippetStartLine: 3, Snippet: "    " + first + "\n    " + second,
+		Signals:  []string{sem.CompleteSymbolSignal},
+		Passages: []sem.SearchPassage{{StartLine: 3, Snippet: window}},
+	}}}
+	redacted := redactSearchWindows(response, read)
+	got := redacted.Results[0]
+	if got.Snippet != "    <redacted>\n    <redacted>" {
+		t.Errorf("window snippet = %q", got.Snippet)
+	}
+	if got.Passages[0].Snippet != "    <redacted>\n    ...\n    "+second {
+		t.Errorf("passage = %q (only lines matching the file are mapped)", got.Passages[0].Snippet)
+	}
+	if slices.Contains(got.Signals, sem.CompleteSymbolSignal) {
+		t.Error("a rewritten window kept complete-symbol")
+	}
+	if response.Results[0].Snippet == got.Snippet || !slices.Contains(response.Results[0].Signals, sem.CompleteSymbolSignal) {
+		t.Error("the caller's response was written")
+	}
+	if _, changed := redact.Source(got.Snippet); changed {
+		t.Error("the window rewrite is not stable under the per-text rewrite")
 	}
 }

@@ -341,9 +341,22 @@ a PEM private key block is masked from its BEGIN line to its END line. A
 credential-shaped token outside any literal (a bare `KEY=value`, or a quoted
 window that starts mid-string) has its value masked.
 
+Outside string literals, a bare `NAME=value` (`.env`, shell) or `name: value`
+leading its line (YAML, properties) is masked when the name is credential-shaped
+and the value reads as a credential: token characters with at least one letter
+and one digit, so a type annotation such as `password: str` stays readable.
+`query` redacts each quoted window with its whole file in view, so a window
+inside a long multi-line literal is masked as the literal is.
+
+Because of these rewrites, the source `def`, `neighbors` and `impact` quote is
+not always the file's own bytes; read the file before using a quoted line as an
+edit anchor where a marker, asterisks, U+FFFD or a bracketed chat token appears.
+
 The rules are heuristic. A credential assembled at run time, or bound to a name
-with no credential noun and with no recognizable shape, is shown as written. Snapshot, symbols and edges streams name no checkout path:
-their header's `repo_root` is `.` (see [snapshot-format.md](snapshot-format.md)).
+with no credential noun and with no recognizable shape, is shown as written.
+
+Snapshot, symbols and edges streams name no checkout path: their header's
+`repo_root` is `.` (see [snapshot-format.md](snapshot-format.md)).
 
 ### Prompt-steering characters in quoted source
 

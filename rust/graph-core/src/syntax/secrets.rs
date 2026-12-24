@@ -69,10 +69,17 @@ fn url_password(text: &[u8]) -> bool {
             .position(|b| b"\"'` \t\r\n<>".contains(b))
             .map_or(rest, |end| &rest[..end]);
         if let Some(at) = segment.iter().position(|&b| b == b'@') {
-            if userinfo_password(&segment[..at]) {
+            let mut info = &segment[..at];
+            // A nested scheme (`git::https://u:p@h`) starts the user information.
+            if let Some(nested) = info.windows(3).rposition(|w| w == b"://") {
+                info = &info[nested + 3..];
+            }
+            if userinfo_password(info) {
                 return true;
             }
         }
+        // Each byte is in one segment: resume after it, so the scan is linear.
+        rest = &rest[segment.len()..];
     }
     false
 }
@@ -102,7 +109,11 @@ fn dsn(text: &[u8]) -> bool {
             // After a quote, or at the start of a line of a multi-line
             // string or heredoc, past its indentation.
             let rest = &text[i + 1..];
-            &rest[rest.len() - rest.trim_ascii_start().len()..]
+            let indent = rest
+                .iter()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
+            &rest[indent..]
         } else if i == 0 {
             text
         } else {
@@ -167,10 +178,13 @@ fn provider_token(text: &[u8]) -> bool {
         }
         let rest = &text[i..];
         if rest.starts_with(b"-----BEGIN") {
-            let line = rest
+            // The label follows within a header's length; looking no further
+            // keeps a long run of BEGIN markers linear.
+            let head = &rest[..rest.len().min(80)];
+            let line = head
                 .iter()
                 .position(|&b| b == b'\n')
-                .map_or(rest, |e| &rest[..e]);
+                .map_or(head, |e| &head[..e]);
             if line.windows(11).any(|w| w == b"PRIVATE KEY") {
                 return true;
             }
@@ -213,16 +227,12 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
                     replacement.push(' ');
                 }
                 replacement.push_str(REDACTED);
+                // A default the signature does not show (one in a body the
+                // walk reached) has nothing to replace.
                 if let Some(at) = signature[cursor..].find(&whole) {
                     let at = cursor + at;
                     signature.replace_range(at..at + whole.len(), &replacement);
                     cursor = at + replacement.len();
-                } else {
-                    // The default sits outside the signature, in a body.
-                    let value = normalize(&String::from_utf8_lossy(text));
-                    if signature.contains(&value) {
-                        signature = signature.replace(&value, REDACTED);
-                    }
                 }
                 continue;
             }
@@ -422,6 +432,60 @@ mod tests {
             a.id_signature.as_deref(),
             Some(format!("def f(password=\"{}\")", pw()).as_str())
         );
+    }
+
+    // The case table internal/redact's tests also run, so the Go and Rust
+    // rules cannot drift apart unnoticed.
+    #[test]
+    fn shared_secret_cases() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../internal/redact/testdata/secret-cases.json"
+        ))
+        .unwrap();
+        let strings = |key: &str| -> Vec<String> {
+            cases[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        let texts = |key: &str| -> Vec<String> {
+            cases[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|parts| {
+                    parts
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| p.as_str().unwrap())
+                        .collect()
+                })
+                .collect()
+        };
+        for name in strings("secret_names") {
+            assert!(secret_name(&name), "{name}");
+        }
+        for name in strings("plain_names") {
+            assert!(!secret_name(&name), "{name}");
+        }
+        for (case, text) in texts("secret_texts").iter().enumerate() {
+            assert!(secret_text(text.as_bytes()), "secret text case {case}");
+        }
+        for (case, text) in texts("plain_texts").iter().enumerate() {
+            assert!(!secret_text(text.as_bytes()), "plain text case {case}");
+        }
+    }
+
+    #[test]
+    fn long_runs_stay_linear() {
+        // A quadratic scan of these would not finish in the test's time.
+        for run in ["://", "\"", "\n", "a:", "-----BEGIN"] {
+            let text = run.repeat((1 << 20) / run.len());
+            assert!(!secret_text(text.as_bytes()), "run {run:?}");
+        }
     }
 
     #[test]

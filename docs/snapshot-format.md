@@ -174,7 +174,8 @@ root, and the header names no checkout, so a stream written to a file or shared
 does not disclose where the repository was checked out. A consumer that needs
 the checkout resolves it itself, for example with `graph doctor --json` run in
 the same directory. The field keeps its name and type; only absolute values are
-gone. The SCIP projection's `project_root` remains the checkout URI that format
+gone, and the header's `schema_features` lists `portable_repo_root` so a
+consumer can tell a portable header from an older one that named the checkout. The SCIP projection's `project_root` remains the checkout URI that format
 requires.
 
 **Symbol ID fields are not escaped, so an ID must never be split positionally.**

@@ -83,9 +83,18 @@ func urlPassword(text string) bool {
 		if end := strings.IndexAny(segment, "\"'` \t\r\n<>"); end >= 0 {
 			segment = segment[:end]
 		}
-		if at := strings.IndexByte(segment, '@'); at >= 0 && userinfoPassword(segment[:at]) {
-			return true
+		if at := strings.IndexByte(segment, '@'); at >= 0 {
+			info := segment[:at]
+			// A nested scheme (git::https://u:p@h) starts the user information.
+			if nested := strings.LastIndex(info, "://"); nested >= 0 {
+				info = info[nested+3:]
+			}
+			if userinfoPassword(info) {
+				return true
+			}
 		}
+		// Each byte is in one segment: resume after it, so the scan is linear.
+		rest = rest[len(segment):]
 	}
 }
 
@@ -142,7 +151,9 @@ func providerToken(text string) bool {
 		}
 		rest := text[i:]
 		if strings.HasPrefix(rest, "-----BEGIN") {
-			line, _, _ := strings.Cut(rest, "\n")
+			// The label follows within a header's length; looking no further
+			// keeps a long run of BEGIN markers linear.
+			line, _, _ := strings.Cut(rest[:min(len(rest), 80)], "\n")
 			if strings.Contains(line, "PRIVATE KEY") {
 				return true
 			}
@@ -176,7 +187,7 @@ func providerToken(text string) bool {
 // every newline, so line numbers stay true. A credential-shaped token outside
 // any literal is masked as well.
 func Source(text string) (string, bool) {
-	if !strings.ContainsAny(text, "\"'`<@") && !providerToken(text) {
+	if !strings.ContainsAny(text, "\"'`<@:=") && !providerToken(text) {
 		return text, false
 	}
 	var out strings.Builder
@@ -191,25 +202,20 @@ func Source(text string) (string, bool) {
 			continue
 		}
 		// Outside a literal: a quoted window can open mid-string, and config
-		// text holds bare values, so a credential-shaped token is masked too.
+		// text holds bare values, so a credential-shaped token, or a bare
+		// value under a credential-shaped name, is masked too. A token is
+		// classified once and the scan resumes after it, so this stays linear.
 		if end := tokenEnd(text, i); end > i {
-			if token := text[i:end]; token != Marker && !onlyAsterisks(token) && (SecretText(token) || dsnAt(token)) {
-				// KEY=value keeps its key: only the value is masked.
-				for {
-					eq := strings.IndexByte(text[i:end], '=')
-					if eq < 0 || !(SecretText(text[i+eq+1:end]) || dsnAt(text[i+eq+1:end])) {
-						break
-					}
-					i += eq + 1
-				}
-				out.WriteString(text[start:i])
-				token = text[i:end]
-				out.WriteString(mask(token))
-				start = end
+			if from, to, ok := bareSecret(text, lineStart, i, end); ok {
+				out.WriteString(text[start:from])
+				out.WriteString(mask(text[from:to]))
+				start = to
 				changed = true
-				i = end - 1
+				i = to - 1
 				continue
 			}
+			i = end - 1
+			continue
 		}
 		from, to, next, ok := literalAt(text, i, unclosed)
 		if !ok {
@@ -249,6 +255,85 @@ func tokenEnd(text string, i int) int {
 		end++
 	}
 	return end
+}
+
+// maxBareToken bounds how far into a bare token Source looks for a DSN or a
+// value; credentials are far shorter, and the bound keeps a long minified
+// line linear.
+const maxBareToken = 4096
+
+// bareSecret reports the span to mask in the bare token text[i:end]: the
+// whole token or its value when it is credential-shaped (a URL password, a
+// provider token, a DSN at the token's start or after one of its
+// delimiters), the value of NAME=value under a credential-shaped name, or
+// the next bare token after a credential-shaped name: key.
+func bareSecret(text string, lineStart, i, end int) (int, int, bool) {
+	token := text[i:end]
+	if token == Marker || onlyAsterisks(token) {
+		return 0, 0, false
+	}
+	if SecretText(token) {
+		// KEY=value keeps its key: only the value is masked.
+		for {
+			eq := strings.IndexByte(token, '=')
+			if eq < 0 || !SecretText(token[eq+1:]) {
+				break
+			}
+			i, token = i+eq+1, token[eq+1:]
+		}
+		return i, end, true
+	}
+	for k := 0; k < min(len(token), maxBareToken); k++ {
+		if (k == 0 || strings.IndexByte("=:(,[{", token[k-1]) >= 0) && dsnAt(token[k:min(len(token), k+512)]) {
+			return i + k, end, true
+		}
+	}
+	if eq := strings.IndexByte(token, '='); eq > 0 && SecretName(token[:eq]) && bareCredential(token[eq+1:]) {
+		return i + eq + 1, end, true
+	}
+	if name, ok := strings.CutSuffix(token, ":"); ok && SecretName(name) {
+		// key: value, the key leading its line (YAML, properties).
+		if strings.TrimLeft(text[lineStart:i], " \t-") != "" {
+			return 0, 0, false
+		}
+		from := end
+		for from < len(text) && (text[from] == ' ' || text[from] == '\t') {
+			from++
+		}
+		to := from
+		for to < len(text) && !isSpace(text[to]) && to-from <= maxBareToken {
+			to++
+		}
+		if to > from && bareCredential(text[from:to]) && restOfLineBlank(text, to) {
+			return from, to, true
+		}
+	}
+	return 0, 0, false
+}
+
+// bareCredential reports whether an unquoted value reads as a credential
+// rather than a type, keyword or reference: token characters only, with at
+// least one letter and one digit.
+func bareCredential(value string) bool {
+	letter, digit := false, false
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		switch {
+		case b >= '0' && b <= '9':
+			digit = true
+		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z':
+			letter = true
+		case strings.IndexByte("._~+/=-!#%^&*@", b) >= 0:
+		default:
+			return false
+		}
+	}
+	return letter && digit
+}
+
+func restOfLineBlank(text string, from int) bool {
+	line, _, _ := strings.Cut(text[from:], "\n")
+	return strings.TrimSpace(line) == ""
 }
 
 // literalAt reports the content span [from, to) of a string literal opening
@@ -395,6 +480,13 @@ func secretKey(before string) bool {
 	}
 	assign := head[len(key):] == "="
 	head = strings.TrimRight(key, " \t")
+	// A typed parameter or field, secret: Optional[str] = "…" or
+	// token: string | null = "…": the name precedes the whole annotation.
+	if assign {
+		if name, ok := annotatedName(head); ok && SecretName(name) {
+			return true
+		}
+	}
 	if strings.HasSuffix(head, ")") {
 		// Only a plain assignment: (x) => "…" is an arrow function.
 		if !assign {
@@ -416,14 +508,43 @@ func secretKey(before string) bool {
 	if SecretName(name) {
 		return true
 	}
-	// A typed parameter, secret: str = "…": the name precedes the annotation.
-	if name != "" && assign {
-		annotated := strings.TrimRight(head[:len(head)-len(name)], " \t")
-		if typed, ok := strings.CutSuffix(annotated, ":"); ok {
-			return SecretName(trailingIdentifier(strings.TrimRight(typed, " \t?")))
+	return false
+}
+
+// annotatedName returns the name of the last parameter or field in head
+// when it carries a type annotation (name: T, name?: T), reading back over
+// brackets to the parameter's start: a top-level comma or an unmatched
+// opening bracket.
+func annotatedName(head string) (string, bool) {
+	depth, colon := 0, -1
+	for i := len(head) - 1; i >= 0; i-- {
+		switch head[i] {
+		case ')', ']', '}', '>':
+			depth++
+		case '(', '[', '{', '<':
+			if depth == 0 {
+				return annotatedSplit(head[i+1:], colon-i-1, colon >= 0)
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				return annotatedSplit(head[i+1:], colon-i-1, colon >= 0)
+			}
+		case ':':
+			if depth == 0 {
+				colon = i
+			}
 		}
 	}
-	return false
+	return annotatedSplit(head, colon, colon >= 0)
+}
+
+func annotatedSplit(param string, colon int, found bool) (string, bool) {
+	if !found || colon < 0 || colon > len(param) {
+		return "", false
+	}
+	name := strings.TrimRight(param[:colon], " \t?")
+	return trailingIdentifier(name), name != ""
 }
 
 func trailingIdentifier(text string) string {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -146,10 +147,111 @@ func redactSourceLines(lines []string) []string {
 	if out := strings.Split(rewritten, "\n"); len(out) == len(lines) {
 		return out
 	}
-	// Not reached: masking keeps newlines. Fall back to one line at a time
-	// rather than quote the file unredacted.
+	// Masking keeps every newline, so this is a guard, not a path: should the
+	// counts ever differ, quote each line rewritten alone rather than the
+	// file as read. The caller's slice is not written.
+	out := make([]string, len(lines))
 	for index, line := range lines {
-		lines[index], _ = redactQuotedSource(line)
+		out[index], _ = redactQuotedSource(line)
 	}
-	return lines
+	return out
+}
+
+// redactSearchWindows rewrites each quoted window of a response with the
+// redaction its whole file gets. A window is a slice of a file, so it can lie
+// inside a multi-line literal whose binding (password = """…) and opening
+// delimiter are above it; masking the window by itself would show values the
+// symbol records redact. For each file a window quotes, the raw lines are read
+// once and redacted whole, and every window line that still equals its raw
+// line takes the redacted one. Lines that do not match (an elision marker, a
+// shifted window) are left to redactSearchResponse. read must return the
+// file as stored, unrewritten.
+func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.SearchResponse {
+	if read == nil {
+		return response
+	}
+	type file struct{ raw, redacted []string }
+	files := map[string]*file{}
+	window := func(path, text string, start int) (string, bool) {
+		if text == "" || start <= 0 || path == "" {
+			return text, false
+		}
+		f, ok := files[path]
+		if !ok {
+			f = &file{}
+			if raw, ok := read(path); ok {
+				f.raw = raw
+				f.redacted = redactSourceLines(slices.Clone(raw))
+			}
+			files[path] = f
+		}
+		if f.raw == nil {
+			return text, false
+		}
+		lines := strings.Split(text, "\n")
+		changed := false
+		for index, line := range lines {
+			number := start + index
+			if number > len(f.raw) {
+				break
+			}
+			if line == f.raw[number-1] && f.redacted[number-1] != line {
+				lines[index] = f.redacted[number-1]
+				changed = true
+			}
+		}
+		if !changed {
+			return text, false
+		}
+		return strings.Join(lines, "\n"), true
+	}
+	if results, changed := redactEach(response.Results, func(result sem.SearchResult) (sem.SearchResult, bool) {
+		snippet, snippetChanged := window(result.FilePath, result.Snippet, result.SnippetStartLine)
+		passages, passagesChanged := redactEach(result.Passages, func(passage sem.SearchPassage) (sem.SearchPassage, bool) {
+			quoted, changed := window(result.FilePath, passage.Snippet, passage.StartLine)
+			passage.Snippet = quoted
+			return passage, changed
+		})
+		if !snippetChanged && !passagesChanged {
+			return result, false
+		}
+		result.Snippet, result.Passages = snippet, passages
+		if snippetChanged && slices.Contains(result.Signals, sem.CompleteSymbolSignal) {
+			result.Signals = slices.DeleteFunc(slices.Clone(result.Signals), func(signal string) bool {
+				return signal == sem.CompleteSymbolSignal
+			})
+		}
+		return result, true
+	}); changed {
+		response.Results = results
+	}
+	if cluster := response.LiteralCluster; cluster != nil {
+		if hits, changed := redactEach(cluster.Hits, func(hit sem.SearchLiteralHit) (sem.SearchLiteralHit, bool) {
+			body, changed := window(hit.FilePath, hit.Body, hit.BodyStartLine)
+			hit.Body = body
+			return hit, changed
+		}); changed {
+			copied := *cluster
+			copied.Hits = hits
+			response.LiteralCluster = &copied
+		}
+	}
+	return response
+}
+
+// openSearchSourceReader opens an unrewritten reader over the source the
+// response was answered from: the working tree, or the committed tree it
+// names. A reader that cannot be opened leaves the windows to the per-text
+// rewrite.
+func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, worktree bool) (lineReader, func()) {
+	snapshot := sem.ProviderSnapshot{Header: sem.SnapshotHeader{RepoRoot: response.RepoRoot, Commit: response.Commit}}
+	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, func(lines []string) []string { return lines })
+	if err != nil {
+		return nil, func() {}
+	}
+	return read, func() {
+		if closeReader != nil {
+			_ = closeReader()
+		}
+	}
 }

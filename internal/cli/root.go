@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -693,6 +694,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return func(record any) error {
 			if header, ok := record.(sem.SnapshotHeader); ok {
 				header.RepoRoot = sem.PortableRepoRoot
+				header.SchemaFeatures = withPortableRepoRootFeature(header.SchemaFeatures)
 				record = header
 			}
 			return encode(record)
@@ -1861,4 +1863,16 @@ func (ew *errCapturingWriter) Write(b []byte) (int, error) {
 		ew.err = err
 	}
 	return n, err
+}
+
+// withPortableRepoRootFeature announces, in an output header's sorted
+// schema_features, that its repo_root is sem.PortableRepoRoot rather than the
+// checkout path, so a consumer can tell it from a header written before.
+func withPortableRepoRootFeature(features []string) []string {
+	if slices.Contains(features, sem.PortableRepoRootFeature) {
+		return features
+	}
+	out := append(slices.Clone(features), sem.PortableRepoRootFeature)
+	slices.Sort(out)
+	return out
 }

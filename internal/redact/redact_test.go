@@ -1,6 +1,9 @@
 package redact
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -201,6 +204,85 @@ func TestSourceRedactsMultiLineLiterals(t *testing.T) {
 	} {
 		if got, changed := Source(kept); changed || got != kept {
 			t.Errorf("Source(%q) = %q, changed=%v", kept, got, changed)
+		}
+	}
+}
+
+// TestSourceFindingsFromReview pins the review round on the first ready
+// head: annotated defaults keep their name, bare values under a credential
+// name are masked when they read as a credential, and long pathological runs
+// stay linear.
+func TestSourceFindingsFromReview(t *testing.T) {
+	for _, testCase := range []struct{ in, want string }{
+		{`def f(password: Optional[str] = "` + password + `"):`, `def f(password: Optional[str] = "<redacted>"):`},
+		{`def f(password: str | None = "` + password + `", n: Dict[str, int] = {}):`, `def f(password: str | None = "<redacted>", n: Dict[str, int] = {}):`},
+		{`function f(token: string | undefined = "` + token + `") {}`, `function f(token: string | undefined = "<redacted>") {}`},
+		{`function f(opts: Map<string, number> = new Map(), apiKey?: string = "` + token + `") {}`, `function f(opts: Map<string, number> = new Map(), apiKey?: string = "<redacted>") {}`},
+		{"DB_PASSWORD=" + password + "\nPORT=5432", "DB_PASSWORD=<redacted>\nPORT=5432"},
+		{"db:\n  api_key: " + token + "\n  host: db.example.invalid", "db:\n  api_key: <redacted>\n  host: db.example.invalid"},
+		{"- password: " + password, "- password: <redacted>"},
+	} {
+		if got, changed := Source(testCase.in); !changed || got != testCase.want {
+			t.Errorf("Source(%q)\n got %q\nwant %q", testCase.in, got, testCase.want)
+		}
+	}
+	for _, kept := range []string{
+		"class C:\n    password: str\n    token: Optional[str] = None\n",
+		"def f(password: str, retries: int = 3):",
+		"password=None\ntoken=TOKEN\nsecret_rotation_days=30",
+		"api_key: ${API_KEY}",
+		"x = password: value with spaces",
+	} {
+		if got, changed := Source(kept); changed || got != kept {
+			t.Errorf("Source(%q) = %q, changed=%v", kept, got, changed)
+		}
+	}
+	// One long run of delimiters, and one of URL scheme separators, each with
+	// a quote: a quadratic scan of these would not finish in the test's time.
+	for _, run := range []string{"(", "=", "{a:", "://", "-----BEGIN", "\n", "a=b"} {
+		text := strings.Repeat(run, (1<<20)/len(run)) + "\"x\""
+		if got, _ := Source(text); len(got) != len(text) {
+			t.Fatalf("run %q changed length", run)
+		}
+	}
+}
+
+// TestSharedSecretCases runs the case table the Rust engine's tests also run
+// (rust/graph-core/src/syntax/secrets.rs), so a rule changed on one side and
+// not the other fails a build.
+func TestSharedSecretCases(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "secret-cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		SecretNames []string   `json:"secret_names"`
+		PlainNames  []string   `json:"plain_names"`
+		SecretTexts [][]string `json:"secret_texts"`
+		PlainTexts  [][]string `json:"plain_texts"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range cases.SecretNames {
+		if !SecretName(name) {
+			t.Errorf("SecretName(%q) = false", name)
+		}
+	}
+	for _, name := range cases.PlainNames {
+		if SecretName(name) {
+			t.Errorf("SecretName(%q) = true", name)
+		}
+	}
+	// Cases are named by position so composed values stay out of the log.
+	for index, parts := range cases.SecretTexts {
+		if !SecretText(strings.Join(parts, "")) {
+			t.Errorf("secret text case %d is not recognised", index)
+		}
+	}
+	for index, parts := range cases.PlainTexts {
+		if SecretText(strings.Join(parts, "")) {
+			t.Errorf("plain text case %d is taken for a credential", index)
 		}
 	}
 }
