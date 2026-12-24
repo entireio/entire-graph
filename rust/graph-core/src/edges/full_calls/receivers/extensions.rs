@@ -181,7 +181,7 @@ impl<'a> Calls<'a> {
             for call in calls.iter_mut().filter(|c| !c.resolved) {
                 let ty = vars.methods.get(call.receiver).map(|p| p.0.as_str());
                 if matches!(call.receiver, "this" | "self" | "super")
-                    || ty.is_none() && crate::unicode::capitalised(call.receiver)
+                    || ty.is_none() && call.receiver.starts_with(char::is_uppercase)
                 {
                     continue;
                 }

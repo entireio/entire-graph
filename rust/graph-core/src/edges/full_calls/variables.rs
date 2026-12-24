@@ -238,7 +238,7 @@ impl Variables {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
                 let name=receiver_name(&from.language, &c[1]);
                 let factory=receiver_name(&from.language, &c[2]);
-                if factory=="new"||crate::unicode::capitalised(factory){continue}
+                if factory=="new"||factory.starts_with(char::is_uppercase){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
                     if matches!(from.language.as_str(), "C++" | "Java") {
                         if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c.get(1).unwrap().start()))) {
@@ -249,7 +249,9 @@ impl Variables {
                             continue;
                         }
                     }
-                    methods.entry(name.into()).and_modify(|v|v.1=Source::Factory).or_insert((ty.clone(),Source::Factory));
+                    // `v = 合计()` may also have read the call as a constructor of
+                    // a type named after the function; the function's result wins.
+                    methods.entry(name.into()).and_modify(|v|{if v.0==factory{v.0.clone_from(ty);}v.1=Source::Factory}).or_insert((ty.clone(),Source::Factory));
                 }
             }
         }

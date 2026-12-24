@@ -963,3 +963,51 @@ fn caseless_type_names_match_ascii_twin() {
         ),
     ]);
 }
+
+// A caseless name in value position (a factory, a variable receiver) reads
+// like its lowercase twin, and Go never takes a caseless name for a type.
+#[test]
+fn caseless_value_names_match_ascii_twin() {
+    check(&[
+        (
+            "TypeScript factory returning a type",
+            &[(
+                "f.ts",
+                "export class ⟦H⟧ {\n  run(): number { return 1 }\n}\nexport function ⟦C⟧(): ⟦H⟧ { return new ⟦H⟧() }\nexport function use(): number {\n  const v = ⟦C⟧()\n  return v.run()\n}\n",
+            )],
+            &["Huamian.run"],
+        ),
+        (
+            "TypeScript factory call chain",
+            &[(
+                "c.ts",
+                "export class ⟦H⟧ {\n  run(): number { return 1 }\n}\nexport function ⟦C⟧(): ⟦H⟧ { return new ⟦H⟧() }\nexport function use(): number {\n  return ⟦C⟧().run()\n}\n",
+            )],
+            &["Huamian.run"],
+        ),
+        (
+            "Kotlin extension call on an untyped receiver variable",
+            &[(
+                "E.kt",
+                "fun String.shout(): String = this\nfun use(): String {\n  val ⟦C⟧ = \"x\"\n  return ⟦C⟧.shout()\n}\n",
+            )],
+            &["shout"],
+        ),
+        (
+            "Go factory returning an unexported caseless type",
+            &[(
+                "f.go",
+                "package main\n\ntype ⟦GW⟧ struct{}\n\nfunc (⟦GW⟧) Run() int { return 1 }\n\nfunc ⟦C⟧() ⟦GW⟧ { return ⟦GW⟧{} }\n\nfunc use() int {\n\tx := ⟦C⟧()\n\treturn x.Run()\n}\n",
+            )],
+            &["shijie.Run"],
+        ),
+        (
+            "Go parameter with a caseless name",
+            &[(
+                "p.go",
+                "package main\n\ntype Foo struct{}\n\nfunc (Foo) Run() int { return 1 }\n\nfunc f(⟦K⟧ Foo) int { return ⟦K⟧.Run() }\n",
+            )],
+            &["Foo.Run"],
+        ),
+    ]);
+}

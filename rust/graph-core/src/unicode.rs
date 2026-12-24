@@ -49,6 +49,17 @@ pub(crate) fn capitalised(name: impl AsRef<[u8]>) -> bool {
 /// one, so a name that starts with a non-ASCII letter still has a boundary.
 /// Patterns that turn Unicode off are returned unchanged.
 pub(crate) fn pattern(p: &str) -> Cow<'_, str> {
+    widen(p, true)
+}
+
+/// `pattern` for Go relation patterns, whose `A-Z` means an exported name:
+/// the Go spec exports only names that start with an uppercase letter, so a
+/// caseless name is not admitted there and reads as a lowercase twin.
+pub(crate) fn go_pattern(p: &str) -> Cow<'_, str> {
+    widen(p, false)
+}
+
+fn widen(p: &str, caseless_capitals: bool) -> Cow<'_, str> {
     if unicode_off(p) || !(p.contains("A-Z") || p.contains("a-z")) {
         return Cow::Borrowed(p);
     }
@@ -99,7 +110,11 @@ pub(crate) fn pattern(p: &str) -> Cow<'_, str> {
                 // Insert before the members, where no range can absorb them.
                 let mut extra = String::new();
                 if upper {
-                    extra.push_str(r"\p{Lu}\p{Lt}\p{Lo}");
+                    extra.push_str(if caseless_capitals {
+                        r"\p{Lu}\p{Lt}\p{Lo}"
+                    } else {
+                        r"\p{Lu}\p{Lt}"
+                    });
                 }
                 if lower {
                     extra.push_str(r"\p{Ll}\p{Lm}\p{Lo}\p{Nl}");
@@ -158,6 +173,8 @@ mod tests {
         let upper = regex::Regex::new(&pattern(r"^[A-Z]\w*$")).unwrap();
         assert!(upper.is_match("Écran") && upper.is_match("合计"));
         assert!(!upper.is_match("écran"));
+        let go = regex::Regex::new(&go_pattern(r"^[A-Z]\w*$")).unwrap();
+        assert!(go.is_match("Écran") && !go.is_match("合计") && !go.is_match("écran"));
         let lower = regex::Regex::new(&pattern(r"^[a-z_]\w*$")).unwrap();
         assert!(lower.is_match("écran") && lower.is_match("合计"));
         assert!(!lower.is_match("Écran"));

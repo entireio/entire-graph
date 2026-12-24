@@ -5,6 +5,17 @@ use std::collections::BTreeSet;
 
 const INTERFACE_FANOUT_CAP: usize = 8;
 
+// Go reads an initial capital as exported, which a caseless letter never is,
+// so this resolver and its submodules widen `A-Z` to uppercase letters only.
+macro_rules! re {
+    ($pattern:literal) => {{
+        static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(&crate::unicode::go_pattern($pattern)).unwrap()
+        });
+        &*RE
+    }};
+}
+
 mod chains;
 mod dispatch;
 mod receivers;

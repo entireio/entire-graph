@@ -1459,12 +1459,14 @@ impl<'a> Calls<'a> {
                 let receiver = self.qualified_receiver(block, c.get(1).unwrap());
                 if receiver == "new"
                     || receiver.is_empty()
-                    || (!ctor && crate::unicode::capitalised(receiver))
+                    || (!ctor && receiver.starts_with(char::is_uppercase))
                 {
                     continue;
                 }
                 let names: Vec<_> = c.iter().skip(2).flatten().map(|m| m.as_str()).collect();
-                if !seen.insert((receiver, names.clone())) {
+                // A caseless receiver (`合计()`) matches both the constructor
+                // and the factory reading; keep both, whichever resolves.
+                if !seen.insert((ctor, receiver, names.clone())) {
                     continue;
                 }
                 if depth == 2 {

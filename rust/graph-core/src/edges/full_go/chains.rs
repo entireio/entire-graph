@@ -12,7 +12,7 @@ fn chains<'a>(text: &'a str, depth: usize, constructor: bool) -> Vec<Vec<&'a str
             for _ in 0..3 {
                 pattern.push_str(r"\s*\((?u:[^)]*)\)\s*(?:->|\.)\s*([A-Za-z_]\w*)");
                 patterns.push(
-                    regex::Regex::new(&crate::unicode::pattern(&format!(r"{pattern}\s*\(")))
+                    regex::Regex::new(&crate::unicode::go_pattern(&format!(r"{pattern}\s*\(")))
                         .unwrap(),
                 );
             }
