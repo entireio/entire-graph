@@ -9,11 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
 func writeProviderParallelFixture(t *testing.T) string {
@@ -33,6 +36,22 @@ func UseThing() string { return NewThing("ok").Value }
 	writeFile(t, repo, "big.ts", "export function huge() { return 1 }\n"+string(bytes.Repeat([]byte("// generated payload\n"), 80)))
 	writeFile(t, repo, "unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 	return repo
+}
+
+func TestSnapshotWorkerCount(t *testing.T) {
+	limit := min(runtime.GOMAXPROCS(0), runtime.NumCPU())
+	want := limit
+	if physical := physicalcpu.Count(); physical > 0 {
+		want = min(physical, limit)
+	}
+	if got := snapshotWorkerCount(0); got != want {
+		t.Fatalf("automatic workers = %d, want %d", got, want)
+	}
+	for _, n := range []int{1, limit, limit + 1} {
+		if got := snapshotWorkerCount(n); got != min(n, limit) {
+			t.Fatalf("explicit %d workers = %d, want %d", n, got, min(n, limit))
+		}
+	}
 }
 
 func TestProviderWorkerCountCapsGOMAXPROCSAtEight(t *testing.T) {
@@ -423,5 +442,76 @@ func TestProviderWorkersForBudget(t *testing.T) {
 		if got := providerWorkersForBudget(8, defaultMaxParseBytes, tc.growth); got != tc.want {
 			t.Fatalf("growth %d: got %d workers, want %d", tc.growth, got, tc.want)
 		}
+	}
+}
+
+func TestProviderFilePipelineIsolatesPanic(t *testing.T) {
+	paths := []string{"before.ts", "bad.ts", "after.ts"}
+	for _, workers := range []int{1, 3} {
+		var seen []string
+		err := runProviderFilePipeline(t.Context(), nil, paths, workers,
+			func(_ context.Context, i int, path string) providerFileResult {
+				if i == 1 {
+					panic("bad input")
+				}
+				return providerFileResult{index: i, path: path, parsed: true}
+			},
+			func(r providerFileResult) error {
+				if r.index != len(seen) {
+					t.Fatalf("unexpected result order: %d", r.index)
+				}
+				seen = append(seen, r.path)
+				if r.index == 1 {
+					if r.parsed || len(r.failures) != 1 || r.failures[0].FilePath != r.path || r.failures[0].Code != "E_PARSE_ERROR" {
+						t.Fatalf("bad failure result: %+v", r)
+					}
+				} else if !r.parsed || len(r.failures) != 0 {
+					t.Fatalf("lost adjacent file: %+v", r)
+				}
+				return nil
+			})
+		if err != nil || !reflect.DeepEqual(seen, paths) {
+			t.Fatalf("%d workers: got %v, %v", workers, seen, err)
+		}
+	}
+}
+
+func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	// Enough inputs to open two independent cat-file readers. Include
+	// oversized files on both readers, alongside normal parsed inputs.
+	for i := range 512 {
+		body := "export function f() {}\n"
+		if i%3 == 0 {
+			body += "// " + string(bytes.Repeat([]byte("large"), 100)) + "\n"
+		}
+		writeFile(t, repo, fmt.Sprintf("src/rate%03d.ts", i), body)
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+	run := func(workers int) []byte {
+		var out bytes.Buffer
+		enc := json.NewEncoder(&out)
+		opts := ProviderSnapshotOptions{Workers: workers, MaxParseBytes: 128, Profile: ProfileSyntaxOnly}
+		if err := StreamSnapshot(t.Context(), repo, "test", opts, func(row any) error {
+			if summary, ok := row.(SnapshotSummary); ok {
+				if summary.Stats.Files != 512 || len(summary.PartialFailures) != 171 {
+					t.Fatalf("%d workers: unexpected counts %+v", workers, summary.Stats)
+				}
+				for _, failure := range summary.PartialFailures {
+					if failure.Code != "E_FILE_TOO_LARGE" {
+						t.Fatalf("unexpected failure %+v", failure)
+					}
+				}
+			}
+			return enc.Encode(row)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	if !bytes.Equal(run(1), run(8)) {
+		t.Fatal("committed snapshot changed with worker count")
 	}
 }

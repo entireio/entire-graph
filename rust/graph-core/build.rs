@@ -13,7 +13,10 @@ fn main() {
     // grammars with their own include root so angle-bracket includes (Dart)
     // and quoted includes both resolve to the pinned header.
     let mut vendored = Vec::new();
+    let topology = "../../internal/physicalcpu/count.c";
+    println!("cargo:rerun-if-changed={topology}");
     let mut native = cc::Build::new();
+    native.file(topology);
     native
         .warnings(false)
         .flag_if_supported("-std=gnu11")

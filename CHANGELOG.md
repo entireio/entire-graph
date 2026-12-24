@@ -14,6 +14,11 @@ auto-generated notes on
 
 ### Added
 
+- The native parser starts as files arrive and defaults to one worker per
+  physical core. Use `--workers N` or `ENTIRE_GRAPH_WORKERS` to override the
+  default for `index`, `health`, `snapshot`, `symbols`, and `edges`. A worker panic
+  reports a partial failure for the affected file.
+
 - `impact --depth N` for N above two and `impact --depth all` trace incoming
   dependencies and show paths to covering tests. Depths one and two keep
   the existing overview. Use `--max-nodes`, `--max-edges`, `--max-paths` and

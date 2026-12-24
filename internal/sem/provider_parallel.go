@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+
+	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
 // providerFileResult is the ordered handoff between independent file workers
@@ -25,6 +27,19 @@ type providerFileResult struct {
 	// warnings are per-file diagnostics that are not coverage failures (a Go
 	// grammar gap). The reducer replays them in path order like failures.
 	warnings []ProviderWarning
+}
+
+// Prefer one parser per physical core. Explicit limits can use sibling
+// hardware threads, still subject to the process and memory budgets.
+func snapshotWorkerCount(requested int) int {
+	limit := min(runtime.GOMAXPROCS(0), runtime.NumCPU())
+	if requested <= 0 {
+		requested = physicalcpu.Count()
+	}
+	if requested > 0 {
+		return min(requested, limit)
+	}
+	return limit
 }
 
 func defaultProviderWorkerCount() int {
@@ -434,7 +449,17 @@ func runProviderFilePipeline(
 		}
 	}
 	return runIndexedPipeline(ctx, len(paths), workers,
-		func(workerCtx context.Context, index int) providerFileResult {
+		func(workerCtx context.Context, index int) (result providerFileResult) {
+			// Isolate only the per-file callback. Reducer and transport
+			// errors must still abort the snapshot.
+			defer func() {
+				if recover() != nil {
+					result = providerFileResult{index: index, path: paths[index], failures: []PartialFailure{{
+						Code: "E_PARSE_ERROR", Severity: "warning", FilePath: paths[index],
+						EffectOnCompleteness: "file omitted because its worker panicked",
+					}}}
+				}
+			}()
 			return process(workerCtx, index, paths[index])
 		},
 		func(_ int, result providerFileResult) error { return reduceOne(result) },

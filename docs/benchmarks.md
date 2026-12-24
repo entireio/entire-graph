@@ -5,6 +5,36 @@ harness lives in `cmd/graph-bench` (driver) and `internal/bench` (measurement
 core); see `bench/README.md` for layout and flags. Its original WP10 plan is
 [archived](archive/2026-06-18-entire-graph-v2-implementation-plan.md).
 
+## Parallel file parsing
+
+Run on an idle eight-core machine after `mise run build`.
+
+```sh
+python3 scripts/bench-parse-workers.py --rules 96
+python3 scripts/bench-parse-workers.py --rules 256
+```
+
+The script commits 3,000 TypeScript files in a temporary repository. Each
+exports one function with a switch over pricing rules. The default 96 cases
+exercise smaller files. The 256-case run increases parsing work while
+keeping the file, symbol and relation counts fixed. Report both results
+because Git and cache storage account for more time on smaller inputs.
+
+The script packs the repository before measuring elapsed time for
+three pairs of full `index` runs, alternating which worker count runs first.
+Each invocation uses an empty graph cache. The filesystem cache stays warm.
+The script then compares the SHA-256 of ten uncached eight-worker NDJSON
+snapshots with a single-worker reference from the same checkout. It fails
+on a hash mismatch, incomplete output or a median speedup below 3×.
+
+For a pre-change build, pass `--baseline --binary /path/to/entire-graph`
+with the matching companion beside the binary. That mode changes
+`GOMAXPROCS` between one and eight and reports the ratio without enforcing
+the speed target. The regular run sets `GOMAXPROCS=8` throughout and varies
+only `--workers`. This limits parser concurrency on larger machines but
+does not isolate CPUs from other processes. Absolute hashes include the
+temporary repository path and commit, so compare them within one run.
+
 ## Provenance of measurement citations in code comments
 
 Comments in `internal/sem/` justify shipped defaults with named measurements: "R30PUB

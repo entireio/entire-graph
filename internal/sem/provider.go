@@ -646,6 +646,9 @@ type ProviderSnapshot struct {
 }
 
 type ProviderSnapshotOptions struct {
+	// Workers limits parallel file parsing. Zero prefers physical cores.
+	// Scheduling never changes cache identity.
+	Workers      int
 	overlay      *bodyOverlay
 	NoNetwork    bool
 	Worktree     bool
@@ -1679,17 +1682,26 @@ func appendFailureClause(existing, incoming string) string {
 // relation dedup key set and a bounded buffer for pending DATA_FLOWS edges.
 // Larger frontiers spill to private temporary storage until the scan ends.
 func StreamSnapshot(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, emit func(record any) error) error {
-	return streamSnapshotWithWorkerCount(ctx, repo, providerVersion, options, defaultProviderWorkerCount(), emit)
+	workers := snapshotWorkerCount(options.Workers)
+	return streamSnapshotWithWorkerCount(ctx, repo, providerVersion, options, workers, emit)
 }
 
 // streamSnapshotWithWorkerCount is the private deterministic parallelism seam
-// used by tests to compare one-worker output with bounded parallel output. The
-// public provider always uses defaultProviderWorkerCount.
+// used by tests to compare one-worker output with bounded parallel output.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
 	engine, err := rustEnginePath()
 	if err != nil {
 		return err
+	}
+	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
+	// Limit Git readers before opening the source, then check headroom
+	// again with the file inventory resident before launching the parser.
+	if engine == "" {
+		workers = boundedProviderWorkerCount(workers)
+		options.Workers = 1
+	} else {
+		options.Workers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
 	}
 	sc, err := prepareSource(ctx, repo, options)
 	if err != nil {
@@ -1750,8 +1762,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if options.flowBufferBudget != nil {
 		spec.flowBufferBudget = *options.flowBufferBudget
 	}
-	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
-	workers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
+	workers = min(max(1, len(sc.paths)), providerWorkersForBudget(workers, maxParseBytes, membudget.Growth()))
 	if err := emit(leanHeader(sc, providerVersion, spec)); err != nil {
 		return err
 	}
@@ -2397,6 +2408,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		committedRevision = commit
 	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
+		workers:          options.Workers,
 		ignoreFiles:      options.IgnoreFiles,
 		includeFiles:     options.IncludeFiles,
 		cachePolicy:      options.cachePolicy,
@@ -14288,6 +14300,7 @@ func externalParts(id string) (string, string) {
 
 // sourceOptions are the listing and reading bounds openSource enforces.
 type sourceOptions struct {
+	workers      int
 	ignoreFiles  []string
 	includeFiles []string
 	cachePolicy  *capturedIgnorePolicy
@@ -14391,10 +14404,22 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// file has no record at all and the snapshot drops it for being NAMED
 		// with a newline.
 		fallback := newFallbackOversizeRegistry(repo, committedRevision, maxReadBytes)
-		batch.SetOversizePrefixSelector(func(path string) bool {
+		selectPrefix := func(path string) bool {
 			_, known := fallback.route.forPath(path)
 			return !known
-		})
+		}
+		batch.SetOversizePrefixSelector(selectPrefix)
+		batches := []*gitutil.BatchFileReader{batch}
+		// A batch reader serializes the info/contents exchange. Route a path
+		// and its oversize lookup to the same pinned reader on large scans.
+		readerFor := func(path string) *gitutil.BatchFileReader {
+			if len(batches) == 1 {
+				return batch
+			}
+			h := fnv.New32a()
+			h.Write([]byte(path))
+			return batches[int(h.Sum32()%uint32(len(batches)))]
+		}
 		read := func(path string) (string, bool) {
 			if !batch.IsPathSafe(path) {
 				// The batch protocol is line based, so a newline-bearing Git
@@ -14425,7 +14450,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 				}
 				return result.Content, true
 			}
-			content, ok, err := batch.ReadFile(path)
+			content, ok, err := readerFor(path).ReadFile(path)
 			if err != nil || !ok {
 				return "", false
 			}
@@ -14435,7 +14460,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			if over, ok := fallback.lookup(ctx, path); ok {
 				return over, true
 			}
-			blob, ok := batch.TakeOversizeBlob(path)
+			blob, ok := readerFor(path).TakeOversizeBlob(path)
 			if !ok {
 				return oversizeFile{}, false
 			}
@@ -14454,9 +14479,25 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return content, true
 		}
 		closeReaders := func() error {
-			return errors.Join(batch.Close(), limited.Close())
+			var err error
+			for _, b := range batches {
+				err = errors.Join(err, b.Close())
+			}
+			return errors.Join(err, limited.Close())
 		}
 		prime := func(paths []string) error {
+			// Amortize startup over at least 256 inputs per process. Keep
+			// Git process and descriptor use bounded even on large hosts.
+			for len(batches) < min(4, options.workers, len(paths)/256) {
+				b, err := gitutil.NewBatchFileReader(ctx, repo, committedRevision)
+				if err != nil {
+					// Extra readers are optional. The first can serve every path.
+					break
+				}
+				b.SetMaxBytes(maxReadBytes)
+				b.SetOversizePrefixSelector(selectPrefix)
+				batches = append(batches, b)
+			}
 			unsafeTreePaths := make([]string, 0, len(paths))
 			for _, path := range paths {
 				treePath := treePathPrefix + path

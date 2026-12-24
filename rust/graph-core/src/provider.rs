@@ -113,70 +113,84 @@ pub(crate) fn run() -> io::Result<()> {
         ..Default::default()
     };
     let mut cached = Vec::new();
-    loop {
-        line.clear();
-        input.read_line(&mut line)?;
-        let Some(src): Option<Source> = serde_json::from_str(&line)? else {
-            break;
-        };
-        let mut content = vec![0; src.size];
-        std::io::Read::read_exact(&mut input, &mut content)?;
-        if src.id.is_empty() {
-            inv.manifests.insert(src.path, content);
-        } else {
-            let mut symbols = Vec::new();
-            if let Some(count) = src.cached {
-                cached.push(inv.files.len());
-                for _ in 0..count {
-                    line.clear();
-                    input.read_line(&mut line)?;
-                    let row: Cached = serde_json::from_str(&line)?;
-                    symbols.push(row.restore());
+    let mut manifests = std::collections::BTreeMap::new();
+    crate::populate_stream(
+        &mut inv,
+        req.workers,
+        syntax_only,
+        |send| -> io::Result<()> {
+            let mut index = 0;
+            loop {
+                line.clear();
+                input.read_line(&mut line)?;
+                let Some(src): Option<Source> = serde_json::from_str(&line)? else {
+                    break;
+                };
+                let mut content = vec![0; src.size];
+                std::io::Read::read_exact(&mut input, &mut content)?;
+                if src.id.is_empty() {
+                    manifests.insert(src.path, content);
+                } else {
+                    let mut symbols = Vec::new();
+                    if let Some(count) = src.cached {
+                        cached.push(index);
+                        for _ in 0..count {
+                            line.clear();
+                            input.read_line(&mut line)?;
+                            let row: Cached = serde_json::from_str(&line)?;
+                            symbols.push(row.restore());
+                        }
+                    }
+                    // Preserve frame order through the file response. An unclassified
+                    // ambiguous extension has no public file or resolver entry.
+                    // For skipped .inc files the host sends the minified source or
+                    // the bounded prefix retained when streaming an oversized blob.
+                    let unclassified = if src.cached.is_some() {
+                        false
+                    } else if src.language == "Pascal" {
+                        crate::pascal::unrelated_include(&src.path, &content)
+                    } else {
+                        !src.skip
+                            && ((src.language == "Apex"
+                                && crate::syntax::apex::unrelated_class(&src.path, &content))
+                                || crate::fallback::scripts::unclassified(
+                                    &src.path,
+                                    &src.language,
+                                    &content,
+                                ))
+                    };
+                    index += 1;
+                    send(File {
+                        symbols,
+                        id: src.id,
+                        path: src.path,
+                        language: if unclassified {
+                            String::new()
+                        } else if src.skip || src.cached.is_some() {
+                            src.language
+                        } else {
+                            crate::inventory::classify_content(&src.language, &content).to_owned()
+                        },
+                        record_type: "file",
+                        bytes: src.size,
+                        content,
+                        skip: unclassified || (src.skip && src.cached.is_none()),
+                        cached: src.cached.is_some(),
+                        ..Default::default()
+                    });
                 }
             }
-            // Preserve frame order through the file response. An unclassified
-            // ambiguous extension has no public file or resolver entry.
-            // For skipped .inc files the host sends the minified source or
-            // the bounded prefix retained when streaming an oversized blob.
-            let unclassified = if src.cached.is_some() {
-                false
-            } else if src.language == "Pascal" {
-                crate::pascal::unrelated_include(&src.path, &content)
-            } else {
-                !src.skip
-                    && ((src.language == "Apex"
-                        && crate::syntax::apex::unrelated_class(&src.path, &content))
-                        || crate::fallback::scripts::unclassified(
-                            &src.path,
-                            &src.language,
-                            &content,
-                        ))
-            };
-            inv.files.push(File {
-                symbols,
-                id: src.id,
-                path: src.path,
-                language: if unclassified {
-                    String::new()
-                } else if src.skip || src.cached.is_some() {
-                    src.language
-                } else {
-                    crate::inventory::classify_content(&src.language, &content).to_owned()
-                },
-                record_type: "file",
-                bytes: src.size,
-                content,
-                skip: unclassified || (src.skip && src.cached.is_none()),
-                cached: src.cached.is_some(),
-                ..Default::default()
-            });
-        }
-    }
-    crate::populate_with_options(&mut inv, req.workers.clamp(1, 8), syntax_only);
+            Ok(())
+        },
+    )?;
+    inv.manifests = manifests;
     // The resolver needs source views and scripts even when the entity
     // parser was skipped. Diagnostics for cached parses stay with the host.
     for &index in &cached {
         let f = &mut inv.files[index];
+        if f.skip {
+            continue;
+        }
         // The host caches declarations, but command nodes belong to the source view.
         if !syntax_only && f.language == "PowerShell" {
             f.powershell = crate::parse(f).powershell;
@@ -273,7 +287,7 @@ pub(crate) fn run() -> io::Result<()> {
         crate::resolve_base_relations(&mut inv, &mut emit);
         if inv.full {
             // The provider only needs diagnostics after similarity.
-            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut emit);
+            crate::similarity::resolve_owned(&mut inv, &mut emit);
         }
     }
     status?;

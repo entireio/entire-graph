@@ -13,6 +13,7 @@ import (
 )
 
 type indexFlags struct {
+	Workers      int
 	Repo         string
 	Profile      string
 	CacheDir     string
@@ -91,6 +92,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		return errors.New("index requires --cache-dir or ENTIRE_PLUGIN_DATA_DIR: this platform has no resolvable per-user cache directory")
 	}
 	snapOptions := sem.ProviderSnapshotOptions{
+		Workers:      flags.Workers,
 		NoNetwork:    true,
 		Profile:      profile,
 		IgnoreFiles:  flags.IgnoreFiles,
@@ -256,6 +258,12 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 	var rest []string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
+		case "--workers":
+			var err error
+			flags.Workers, index, err = workerFlagValue(args, index)
+			if err != nil {
+				return flags, nil, err
+			}
 		case "--repo":
 			value, next, err := searchFlagValue(args, index)
 			if err != nil {
@@ -308,5 +316,7 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 			rest = append(rest, args[index])
 		}
 	}
-	return flags, rest, nil
+	var err error
+	flags.Workers, err = resolveWorkers(flags.Workers)
+	return flags, rest, err
 }

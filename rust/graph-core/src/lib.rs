@@ -49,78 +49,221 @@ fn parse(file: &File) -> Parsed {
     }
 }
 fn populate(inv: &mut Inventory) {
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
+    extern "C" {
+        fn graph_physical_cores() -> std::os::raw::c_uint;
+    }
+    // SAFETY: the shared topology probe takes no arguments and returns a count.
+    let physical = unsafe { graph_physical_cores() } as usize;
+    let workers = if physical == 0 {
+        available_workers()
+    } else {
+        physical
+    };
     populate_with_options(inv, workers, false)
 }
 
+fn available_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
+fn populate_file(key: &str, full: bool, syntax_only: bool, f: &mut File) -> Vec<Diagnostic> {
+    if f.cached {
+        // Keep cached declarations. Recover only the call-site
+        // information that is absent from private symbol rows.
+        if !syntax_only {
+            f.module_sites = syntax::module_sites::rebuild(f);
+            syntax::call_sites::restore(f, full);
+        }
+        return Vec::new();
+    }
+    let parsed = if matches!(f.language.as_str(), "Svelte" | "Astro") {
+        let (parsed, view) = fallback::components::parse(f);
+        if !syntax_only {
+            view.apply(f);
+        }
+        parsed
+    } else if full && matches!(f.language.as_str(), "C" | "C++") {
+        syntax::c_family::classify(f);
+        syntax::c_family::parse(f)
+    } else {
+        parse(f)
+    };
+    if f.language == "Vue" {
+        let view = fallback::vue::view(&f.content);
+        f.content = view.script;
+        f.script_sources = view.sources;
+        if !syntax_only && !view.blocks.is_empty() {
+            f.vue_blocks = view.blocks;
+            f.vue_setup = view.setup;
+            f.vue_template = view.markup;
+        }
+    }
+    f.call_exclusions = parsed.call_exclusions;
+    f.powershell = parsed.powershell;
+    f.solidity = parsed.solidity;
+    f.failures.extend(parsed.failures);
+    if !syntax_only {
+        f.module_sites = parsed.module_sites;
+        f.legacy = parsed.legacy;
+        syntax::js_scopes::check_truncation(f);
+    }
+    f.symbols = symbols::records(key, f, parsed.entities);
+    parsed.warnings
+}
+
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
+    let files = std::mem::take(&mut inv.files);
+    populate_stream(inv, workers.min(files.len()), syntax_only, |send| {
+        files.into_iter().for_each(send)
+    });
+}
+
+fn populate_stream<R>(
+    inv: &mut Inventory,
+    workers: usize,
+    syntax_only: bool,
+    read: impl FnOnce(&mut dyn FnMut(File)) -> R,
+) -> R {
     let key = &inv.key;
     let full = inv.full;
-    inv.workers = workers.clamp(1, 8);
-    let chunk = inv.files.len().div_ceil(inv.workers).max(1);
-    std::thread::scope(|scope| {
-        let mut tasks = Vec::new();
-        for files in inv.files.chunks_mut(chunk) {
-            tasks.push(scope.spawn(move || {
-                let mut warnings = Vec::new();
-                for f in files.iter_mut().filter(|f| !f.skip) {
-                    if f.cached {
-                        // Keep cached declarations. Recover only the call-site
-                        // information that is absent from private symbol rows.
-                        if !syntax_only {
-                            f.module_sites = syntax::module_sites::rebuild(f);
-                            syntax::call_sites::restore(f, full);
-                        }
-                        continue;
-                    }
-                    let parsed = if matches!(f.language.as_str(), "Svelte" | "Astro") {
-                        let (parsed, view) = fallback::components::parse(f);
-                        if !syntax_only {
-                            view.apply(f);
-                        }
-                        parsed
-                    } else if full && matches!(f.language.as_str(), "C" | "C++") {
-                        syntax::c_family::classify(f);
-                        syntax::c_family::parse(f)
-                    } else {
-                        parse(f)
-                    };
-                    if f.language == "Vue" {
-                        let view = fallback::vue::view(&f.content);
-                        f.content = view.script;
-                        f.script_sources = view.sources;
-                        if !syntax_only && !view.blocks.is_empty() {
-                            f.vue_blocks = view.blocks;
-                            f.vue_setup = view.setup;
-                            f.vue_template = view.markup;
-                        }
-                    }
-                    f.call_exclusions = parsed.call_exclusions;
-                    f.powershell = parsed.powershell;
-                    f.solidity = parsed.solidity;
-                    f.failures.extend(parsed.failures);
-                    if !syntax_only {
-                        f.module_sites = parsed.module_sites;
-                        f.legacy = parsed.legacy;
-                        syntax::js_scopes::check_truncation(f);
-                    }
-                    warnings.extend(parsed.warnings);
-                    f.symbols = symbols::records(key, f, parsed.entities);
-                }
-                warnings
-            }));
-        }
-        for t in tasks {
-            inv.warnings.extend(t.join().unwrap());
-        }
-    });
-    for f in &mut inv.files {
-        inv.failures.append(&mut f.failures);
-    }
+    inv.workers = workers.clamp(1, available_workers());
+    let result = map_files(
+        inv.workers,
+        read,
+        |f| populate_file(key, full, syntax_only, f),
+        |mut f, warnings| {
+            inv.warnings.extend(warnings);
+            inv.failures.append(&mut f.failures);
+            inv.files.push(f);
+        },
+    );
     inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+    result
 }
+
+// Start parsing while the host is still sending files. Workers claim the
+// next file as they become free. Each file has its own result slot, drained
+// in submission order. Bound the backlog even when the first file is slow.
+fn map_files<T: Send, R>(
+    workers: usize,
+    read: impl FnOnce(&mut dyn FnMut(File)) -> R,
+    process: impl Fn(&mut File) -> Vec<T> + Sync,
+    mut reduce: impl FnMut(File, Vec<T>),
+) -> R {
+    use std::collections::VecDeque;
+    use std::sync::{mpsc, Mutex};
+
+    type Output<T> = (File, Vec<T>);
+    let workers = workers.max(1);
+    let (send, jobs) = mpsc::sync_channel::<(File, mpsc::SyncSender<Output<T>>)>(workers);
+    let jobs = Mutex::new(jobs);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let job = jobs.lock().unwrap().recv();
+                let Ok((mut file, result)) = job else { break };
+                let items = if file.skip {
+                    Vec::new()
+                } else {
+                    process_guarded(&mut file, &process)
+                };
+                if result.send((file, items)).is_err() {
+                    break;
+                }
+            });
+        }
+        let mut drain = |rx: mpsc::Receiver<Output<T>>| {
+            let (file, items) = rx.recv().unwrap();
+            reduce(file, items);
+        };
+        let mut pending = VecDeque::new();
+        let result = read(&mut |file| {
+            if pending.len() == 2 * workers {
+                drain(pending.pop_front().unwrap());
+            }
+            let (tx, rx) = mpsc::sync_channel(1);
+            send.send((file, tx)).unwrap();
+            pending.push_back(rx);
+        });
+        drop(send);
+        for rx in pending {
+            drain(rx);
+        }
+        result
+    })
+}
+
+fn process_guarded<T>(f: &mut File, parse: impl FnOnce(&mut File) -> Vec<T>) -> Vec<T> {
+    if let Ok(items) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(f))) {
+        return items;
+    }
+    // Discard all partially rewritten source views, cached symbols and
+    // resolver inputs. Only the file's inventory record survives an unwind.
+    let failure = Diagnostic {
+        code: "E_PARSE_ERROR".into(),
+        severity: "warning".into(),
+        file_path: f.path.clone(),
+        language: f.language.clone(),
+        effect_scope: "file".into(),
+        effect_on_semantic_completeness: "file worker failed; semantic facts may be missing".into(),
+        detail: "file worker panicked".into(),
+    };
+    *f = File {
+        record_type: f.record_type,
+        id: std::mem::take(&mut f.id),
+        path: std::mem::take(&mut f.path),
+        blob: std::mem::take(&mut f.blob),
+        language: std::mem::take(&mut f.language),
+        bytes: f.bytes,
+        skip: true,
+        failures: vec![failure],
+        ..Default::default()
+    };
+    Vec::new()
+}
+
+#[test]
+fn parser_panic_loses_only_its_file() {
+    let files: Vec<_> = (0..17)
+        .map(|i| File {
+            path: format!("{i}.ts"),
+            language: "TypeScript".into(),
+            content: vec![1],
+            ..Default::default()
+        })
+        .collect();
+    let mut results = Vec::new();
+    map_files(
+        4,
+        |send| files.into_iter().for_each(send),
+        |f| {
+            f.symbols.push(Symbol::default());
+            if f.path == "3.ts" {
+                panic!("test panic");
+            }
+            vec![Diagnostic {
+                file_path: f.path.clone(),
+                ..Default::default()
+            }]
+        },
+        |f, w| results.push((f, w)),
+    );
+    assert_eq!(results.len(), 17);
+    for (i, (f, w)) in results.into_iter().enumerate() {
+        assert_eq!(f.path, format!("{i}.ts"));
+        if i == 3 {
+            assert!(f.skip && f.content.is_empty() && f.symbols.is_empty() && w.is_empty());
+            assert_eq!(f.failures.len(), 1);
+            assert_eq!(f.failures[0].file_path, f.path);
+            assert_eq!(f.failures[0].code, "E_PARSE_ERROR");
+        } else {
+            assert!(!f.skip && f.failures.is_empty());
+            assert_eq!(f.symbols.len(), 1);
+            assert_eq!(w[0].file_path, f.path);
+        }
+    }
+}
+
 fn edge_key(r: &Relation) -> u64 {
     let mut h = 14695981039346656037u64;
     for b in r
