@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "db736a1f9e5d",
+  "session_id": "01a2a879-d2ed-7573-8d47-b76789362000",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T15:18:47.913846Z",
+  "branch": "codex/github-hosted-runners",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "internal/cli/check_gate_test.go",
+    "tools/ci-bench/windows-production/merge_time.py",
+    "tools/ci-bench/windows-production/tests/test_merge_time.py",
+    "tools/ci-bench/windows-production/tests/test_verifier_guarantees.py",
+    "tools/ci-bench/windows-production/tests/test_verify_results.py",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "645ca2bffa98",
+  "checkpoint_transcript_start": 597,
+  "transcript_lines_at_start": 597,
+  "compact_transcript_start": 109,
+  "token_usage": {
+    "input_tokens": 21274,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2660677,
+    "output_tokens": 4522,
+    "api_call_count": 27
+  },
+  "session_token_usage": {
+    "input_tokens": 111393,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7331251,
+    "output_tokens": 18856,
+    "api_call_count": 115
+  },
+  "redaction": {
+    "replacements": 142,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 129,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 3
+  }
+}

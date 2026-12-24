@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "db736a1f9e5d",
+  "strategy": "manual-commit",
+  "branch": "codex/github-hosted-runners",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "internal/cli/check_gate_test.go",
+    "tools/ci-bench/windows-production/merge_time.py",
+    "tools/ci-bench/windows-production/tests/test_merge_time.py",
+    "tools/ci-bench/windows-production/tests/test_verifier_guarantees.py",
+    "tools/ci-bench/windows-production/tests/test_verify_results.py",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/db/736a1f9e5d/0/metadata.json",
+      "transcript": "/db/736a1f9e5d/0/full.jsonl",
+      "compact_transcript": "/db/736a1f9e5d/0/transcript.jsonl",
+      "content_hash": "/db/736a1f9e5d/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 21274,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2660677,
+    "output_tokens": 4522,
+    "api_call_count": 27
+  },
+  "redaction": {
+    "replacements": 142,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 129,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
