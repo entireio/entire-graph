@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "27e76d862c1b",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/testdata/rust-streams.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/27/e76d862c1b/0/metadata.json",
+      "transcript": "/27/e76d862c1b/0/full.jsonl",
+      "compact_transcript": "/27/e76d862c1b/0/transcript.jsonl",
+      "content_hash": "/27/e76d862c1b/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 11255,
+    "cache_read_tokens": 6480478,
+    "output_tokens": 5213,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "035e5b84cf45cc0f58aeb362430d4f2121f7ddc2"
+  ]
+}
