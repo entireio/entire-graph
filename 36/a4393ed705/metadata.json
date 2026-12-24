@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "36a4393ed705",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact.go",
+    "internal/cli/impact_members_test.go",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/edges/members/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/36/a4393ed705/0/metadata.json",
+      "transcript": "/36/a4393ed705/0/full.jsonl",
+      "compact_transcript": "/36/a4393ed705/0/transcript.jsonl",
+      "content_hash": "/36/a4393ed705/0/content_hash.txt",
+      "prompt": "/36/a4393ed705/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 14646,
+    "cache_read_tokens": 9282987,
+    "output_tokens": 8012,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "e45ddaa387a3b2a902b7816b6d09d2f8181b1a67"
+  ]
+}
