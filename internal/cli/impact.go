@@ -175,12 +175,17 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(response)
+		err = encoder.Encode(response)
 	case "text":
-		return writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
+		err = writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
 	default:
 		return fmt.Errorf("impact --format must be text or json, got %q", flags.Format)
 	}
+	if err != nil {
+		return err
+	}
+	// A miss or an ambiguous name is reported after the answer, which still lists the candidates.
+	return symbolLookupOutcome("impact", response.Query, response.FocusMatchesTotal, response.FuzzyMatch)
 }
 
 func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report impactProgressReporter) (impactResponse, error) {

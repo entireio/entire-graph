@@ -422,7 +422,8 @@ def graph_arm(binary,repo,query,name,target_file,budget,tgt_lo=0,tgt_hi=0):
                      "--max-context-bytes",str(budget),"--no-cache"],
             "rc": p.returncode, "stderr_bytes": p.stderr}
     # != 0 already covers signal death here (negative codes), unlike the grep guards above.
-    if p.returncode != 0:
+    # Exit 2 is graph's "no match": a real empty result, like rg's exit 1 above.
+    if p.returncode not in (0, 2):
         return 0, False, False, False, b"", meta
     out=p.stdout
     loc, dec = score(out, repo, name, target_file, tgt_lo, tgt_hi, ranked_only=True)
