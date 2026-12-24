@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "b678ca9e4d65",
+  "strategy": "manual-commit",
+  "branch": "rfd/reference-positions",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "bench/scip/README.md",
+    "bench/scip/agent_sites.md",
+    "bench/scip/agent_sites.py",
+    "bench/scip/compare.py",
+    "bench/scip/large.md",
+    "bench/scip/large.py",
+    "bench/scip/profile.md",
+    "bench/scip/profile_export.py",
+    "bench/scip/profile_host.go.txt",
+    "bench/scip/test_compare.py",
+    "bench/scip/testdata/agent_sites_test.go",
+    "docs/adr/0006-reference-positions.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b6/78ca9e4d65/0/metadata.json",
+      "transcript": "/b6/78ca9e4d65/0/full.jsonl",
+      "compact_transcript": "/b6/78ca9e4d65/0/transcript.jsonl",
+      "content_hash": "/b6/78ca9e4d65/0/content_hash.txt",
+      "prompt": "/b6/78ca9e4d65/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 335,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 37234,
+    "output_tokens": 79,
+    "api_call_count": 1,
+    "subagent_tokens": {
+      "input_tokens": 2357,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 667706,
+      "output_tokens": 619,
+      "api_call_count": 5
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 606,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 606,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "161a9f87fb01a2d499bce1d34b455bb73b943b80"
+  ]
+}
