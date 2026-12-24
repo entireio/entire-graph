@@ -1406,6 +1406,18 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     ));
     let keyed = try_parse("DreamMaker", "a.dm", &[dm.to_owned()]);
     assert!(keyed[0].is_some(), "DreamMaker hole comment keeps keys");
+    // A nested block comment in a hole is not modelled.
+    let nested = "/proc/f()\n\treturn \"[world.name /* /* */ ] */ + \" // old \" ]\"\n";
+    assert!(
+        try_parse("DreamMaker", "a.dm", &[nested.to_owned()])[0].is_none(),
+        "nested hole comment gets no keys"
+    );
+    assert!(reported(
+        "DreamMaker",
+        "a.dm",
+        nested,
+        &nested.replacen("old", "new", 1)
+    ));
     // Library calls, prototyped functions, lambdas passed to a qualified
     // callee and free-form Verilog statements keep spacing insignificant.
     for (language, path, base, from, to) in [

@@ -1931,7 +1931,13 @@ pub(crate) mod lexical {
                             continue;
                         }
                         if src[j..].starts_with(b"/*") {
-                            j += src[j + 2..].windows(2).position(|w| w == b"*/")? + 4;
+                            let close = src[j + 2..].windows(2).position(|w| w == b"*/")?;
+                            // A block comment may nest (DreamMaker): one that
+                            // opens another is not modelled, so no keys.
+                            if src[j + 2..j + 2 + close].windows(2).any(|w| w == b"/*") {
+                                return None;
+                            }
+                            j += close + 4;
                             continue;
                         }
                         if let Some((o, c, m)) = strings
