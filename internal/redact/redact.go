@@ -384,9 +384,10 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		if name, ok := fallbackName(text, i); ok && SecretName(name) {
 			before = name + " = "
 		}
-		// The password argument of a basic-auth constructor:
-		// HTTPBasicAuth("user", "…"), req.SetBasicAuth(user, "…").
-		if authCallPassword(text, i) {
+		// The password of a (user, password) pair under an auth keyword,
+		// auth=(user, "…"), 'auth' => ['admin', '…'], or of a basic-auth
+		// constructor, HTTPBasicAuth("user", "…"), req.SetBasicAuth(user, "…").
+		if authPassword(text, i, closes) {
 			before = "password = "
 		}
 		readKey := isReadKey(text, i)
@@ -876,22 +877,46 @@ func authName(name string) bool {
 	return false
 }
 
-// authCallPassword reports whether the literal at i is the second positional
-// argument of a basic-auth constructor or setter, the password:
-// HTTPBasicAuth("user", "…"), aiohttp.BasicAuth(login, "…"),
-// HTTPDigestAuth, req.SetBasicAuth(user, "…").
-func authCallPassword(text string, i int) bool {
+// authPassword reports whether the literal at i is the second and last
+// element of a (user, password) pair: a two-element tuple or list bound to
+// an auth keyword (auth=(user, "…")), or the second positional argument of a
+// basic-auth constructor or setter (HTTPBasicAuth("user", "…"),
+// aiohttp.BasicAuth(login, "…"), HTTPDigestAuth, req.SetBasicAuth). The
+// first element may be anything.
+func authPassword(text string, i int, closes bool) bool {
 	args, ok := strings.CutSuffix(strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n"), ",")
 	if !ok {
 		return false
 	}
 	open := matchOpen(args)
-	if open < 0 || args[open] != '(' || !authCallee(trailingIdentifier(strings.TrimRight(args[:open], " \t"))) {
+	if open < 0 || !oneElement(args[open+1:]) {
 		return false
 	}
+	head := strings.TrimRight(args[:open], " \t")
+	switch args[open] {
+	case '(':
+		if authCallee(trailingIdentifier(head)) {
+			return true
+		}
+		return closes && authKeyword(head)
+	case '[':
+		return closes && authKeyword(head)
+	}
+	return false
+}
+
+// oneElement reports whether text holds no top-level comma: one element of
+// a list, nested brackets and quoted strings read past.
+func oneElement(text string) bool {
 	depth := 0
-	for _, c := range []byte(args[open+1:]) {
-		switch c {
+	for k := 0; k < len(text); k++ {
+		switch c := text[k]; c {
+		case '"', '\'', '`':
+			end := strings.IndexByte(text[k+1:], c)
+			if end < 0 {
+				return false
+			}
+			k += end + 1
 		case '(', '[', '{':
 			depth++
 		case ')', ']', '}':
@@ -902,7 +927,7 @@ func authCallPassword(text string, i int) bool {
 			}
 		}
 	}
-	return true
+	return strings.TrimSpace(text) != ""
 }
 
 // authCallee reports whether a callee takes (user, password): its name ends
@@ -1098,11 +1123,6 @@ func bindingPrefix(text string, i int, closes bool) string {
 				if !call && (strings.HasSuffix(opener, "(") || strings.HasSuffix(opener, "[")) {
 					if name := trimmed[open+1 : len(trimmed)-1]; SecretName(name) {
 						return name + " = "
-					}
-					// A (user, password) pair under an auth keyword:
-					// auth=("admin", "…"), 'auth' => ['admin', '…'].
-					if authKeyword(opener[:len(opener)-1]) {
-						return "password = "
 					}
 				}
 			}

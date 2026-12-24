@@ -52,7 +52,7 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 	}
 	write(t, repo, "enc16.py", string(encoded))
 	write(t, repo, "cont.py", "def cont(password=\\\n         \""+password+"\", mode=\"fast\"):\n    return mode\n")
-	write(t, repo, "auth.py", "def send(url, secret=get_secret(\"db-name\"), auth=(\"admin\", \""+password+"\")):\n    return requests.post(url, auth=(\"admin\", \""+token+"\"))\n")
+	write(t, repo, "auth.py", "def send(url, secret=get_secret(\"db-name\"), auth=(\"admin\", \""+password+"\")):\n    return requests.post(url, auth=(user, \""+token+"\"))\n")
 	write(t, repo, "enc1252.py", "# caf\xe9\ndef enc1252(token=\""+token+"\", mode=\"fast\"):\n    return mode\n")
 	write(t, repo, "deploy/values.yaml", "db:\n  password: "+yamlPassword+"\n  host: db.example.invalid\n")
 	write(t, repo, "app.js", "function connect(password = \""+password+"\", token = '"+token+"', retries = 3) {\n  return password;\n}\n"+
