@@ -491,6 +491,19 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/app/Wildcard.java",
             "package app;\n\nimport static wild.local.Leaf.deep;\n\npublic class Wildcard {\n    public int go() {\n        return deep();\n    }\n}\n",
         ),
+        // A statically imported field does not take a method call.
+        (
+            "src/consts/Constants.java",
+            "package consts;\n\npublic class Constants {\n    public static int value = 8;\n}\n",
+        ),
+        (
+            "src/consts/Parent.java",
+            "package consts;\n\npublic class Parent {\n    public int value() {\n        return 9;\n    }\n}\n",
+        ),
+        (
+            "src/app/FieldImport.java",
+            "package app;\n\nimport consts.Parent;\nimport static consts.Constants.value;\n\npublic class FieldImport extends Parent {\n    public int go() {\n        return value();\n    }\n}\n",
+        ),
     ]);
     assert!(
         !calls(&rows, "src/app/External.java:External.go")
@@ -519,6 +532,10 @@ fn java_static_import_binds_only_its_declaring_class() {
     assert_eq!(
         calls(&rows, "src/app/Wildcard.java:Wildcard.go"),
         ["CALLS src/app/Wildcard.java:Wildcard.go -> src/wild/base/Root.java:Root.deep"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/FieldImport.java:FieldImport.go"),
+        ["CALLS src/app/FieldImport.java:FieldImport.go -> src/consts/Parent.java:Parent.value"]
     );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),

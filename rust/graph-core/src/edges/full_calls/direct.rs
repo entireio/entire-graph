@@ -163,8 +163,8 @@ impl Calls<'_> {
     // The qualified names of the workspace superclasses of a Java class
     // declared in one of `files`. A superclass resolves as Java resolves it
     // from its subclass file; the chain ends at the first superclass the
-    // workspace does not declare.
-    fn java_supers(&self, class: &str, files: &HashSet<&str>) -> HashSet<String> {
+    // workspace does not declare, and the flag reports that it did.
+    fn java_supers(&self, class: &str, files: &HashSet<&str>) -> (HashSet<String>, bool) {
         let class_decl =
             |s: &&Symbol| s.language == "Java" && matches!(s.kind.as_str(), "class" | "interface");
         let package = |path: &str| self.type_imports.namespace(path, 0).to_owned();
@@ -219,14 +219,14 @@ impl Calls<'_> {
                 })?;
                 Some((name, next))
             }) else {
-                break;
+                return (supers, true);
             };
             if !supers.insert(name) {
                 break;
             }
             declaration = Some(next);
         }
-        supers
+        (supers, false)
     }
     pub(super) fn bound_targets(
         &self,
@@ -422,20 +422,29 @@ impl Calls<'_> {
             }
             // A Java static import of a workspace class may name a member
             // that class inherits: link it only through its superclasses.
+            // When neither the class nor a workspace superclass declares such
+            // a method and no superclass is external, the import named a
+            // field: methods and fields have separate names in Java, so the
+            // call keeps the workspace fallback.
+            let mut field = false;
             if lang == "Java" && !bound.resolved.is_empty() {
                 let class = bound.raw.first().and_then(|raw| raw.rsplit('.').next());
-                let supers = self.java_supers(class.unwrap_or_default(), &bound.resolved);
-                let mut inherited = candidates.clone().filter(|s| {
-                    s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
-                        let package = self.type_imports.namespace(&s.file_path, 0);
-                        supers.contains(&if package.is_empty() {
-                            owner.to_owned()
-                        } else {
-                            format!("{package}.{owner}")
+                let (supers, external) =
+                    self.java_supers(class.unwrap_or_default(), &bound.resolved);
+                let inherited: Vec<_> = candidates
+                    .clone()
+                    .filter(|s| {
+                        s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
+                            let package = self.type_imports.namespace(&s.file_path, 0);
+                            supers.contains(&if package.is_empty() {
+                                owner.to_owned()
+                            } else {
+                                format!("{package}.{owner}")
+                            })
                         })
                     })
-                });
-                if let (Some(to), None) = (inherited.next(), inherited.next()) {
+                    .collect();
+                if let [to] = inherited[..] {
                     return vec![build(
                         to,
                         0.68,
@@ -444,10 +453,13 @@ impl Calls<'_> {
                         "name_only",
                     )];
                 }
+                field = inherited.is_empty() && !external;
             }
             // An explicit binding suppresses the workspace fallback, even
             // when only the external module is present.
-            return vec![];
+            if !field {
+                return vec![];
+            }
         }
         if matches!(lang, "Go" | "Dart") {
             let mut siblings = candidates.clone().filter(|s| {
