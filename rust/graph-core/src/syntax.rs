@@ -812,6 +812,7 @@ fn parse_masked(
                 Language::Python | Language::JavaScript | Language::TypeScript
             ) {
                 secrets::redact_defaults(row.node, src, entity);
+                secrets::redact_decorators(row.node, src, entity);
             }
             if matches!(row.kind, Kind::Function | Kind::Method) {
                 entity.parameter_names = if js {

@@ -39,6 +39,7 @@ func SecretName(name string) bool {
 	for _, noun := range []string{
 		"password", "passwd", "passphrase", "secret", "secretkey", "apikey",
 		"privatekey", "accesskey", "accesskeyid", "credential", "connectionstring",
+		"creds", "authorization",
 	} {
 		if strings.HasSuffix(word, noun) || strings.HasSuffix(singular, noun) {
 			return true
@@ -364,12 +365,24 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
 		before := bindingPrefix(text, i, closes)
+		// A read names its fallback: os.environ.get("DB_PASSWORD", "…"),
+		// process.env.DB_PASSWORD || "…", ?? and or. The key being read is
+		// a name: it is never masked by a name, only by its shape.
+		if name, ok := fallbackName(text, i); ok && SecretName(name) {
+			before = name + " = "
+		}
+		readKey := isReadKey(text, i)
+		labelled := state.labelNamesAttribute(before)
+		if readKey {
+			before = ""
+		}
 		if secretKey(before) {
 			// The rest of this value's expression is still the value of the
 			// credential name: "a" if enabled else "b", c ? "a" : "b".
 			state.carry, state.carryDepth = true, len(state.stack)
 		}
-		for _, piece := range maskRun(text, before, state.enclosingNamed() || state.carry, pieces) {
+		enclosed := !readKey && (state.enclosingNamed() || state.carry || labelled)
+		for _, piece := range maskRun(text, before, enclosed, pieces) {
 			out.WriteString(text[start:piece.from])
 			out.WriteString(piece.masked)
 			spans = append(spans, [2]int{piece.from, piece.to})
@@ -744,6 +757,142 @@ func openerBinding(text string, pos int) bool {
 		prefix = prefix[line+1:]
 	}
 	return secretKey(prefix + " ")
+}
+
+// readers are callees whose first string argument is a key being read and
+// whose later arguments are its fallback; the Rust engine uses the same list
+// (secrets::READERS).
+var readers = []string{"get", "getenv", "get_env", "getOrDefault", "fetch", "getProperty", "getString", "env"}
+
+// readerCall reports whether prefix ends with a call opener `….get(`.
+func readerCall(prefix string) bool {
+	head, ok := strings.CutSuffix(strings.TrimRight(prefix, " \t"), "(")
+	if !ok {
+		return false
+	}
+	name := trailingIdentifier(strings.TrimRight(head, " \t"))
+	for _, reader := range readers {
+		if name == reader {
+			return true
+		}
+	}
+	return false
+}
+
+// isReadKey reports whether the literal at i is the key of a read: a
+// subscript index (env["NAME"]) or a reader call's first argument.
+func isReadKey(text string, i int) bool {
+	prefix := strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n")
+	if head, ok := strings.CutSuffix(prefix, "["); ok {
+		head = strings.TrimRight(head, " \t")
+		return head != "" && (isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0)
+	}
+	return readerCall(prefix)
+}
+
+// matchOpen returns the index of the bracket that opens the group ending at
+// the end of text, or -1, reading back over nested brackets.
+func matchOpen(text string) int {
+	depth := 0
+	for k := len(text) - 1; k >= 0; k-- {
+		switch text[k] {
+		case ')', ']', '}':
+			depth++
+		case '(', '[', '{':
+			if depth == 0 {
+				return k
+			}
+			depth--
+		}
+	}
+	return -1
+}
+
+// quotedContent returns the content of text when it is one quoted string.
+func quotedContent(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	if len(text) >= 2 && strings.IndexByte("\"'`", text[0]) >= 0 && text[len(text)-1] == text[0] {
+		return text[1 : len(text)-1], true
+	}
+	return "", false
+}
+
+// readName returns the name the read ending at the end of text uses:
+// X.NAME or NAME, X["NAME"], or reader("NAME", …).
+func readName(text string) (string, bool) {
+	text = strings.TrimRight(text, " \t\r\n")
+	switch {
+	case strings.HasSuffix(text, "]"):
+		open := matchOpen(text[:len(text)-1])
+		if open < 0 {
+			return "", false
+		}
+		return quotedContent(text[open+1 : len(text)-1])
+	case strings.HasSuffix(text, ")"):
+		open := matchOpen(text[:len(text)-1])
+		if open < 0 || !readerCall(text[:open+1]) {
+			return "", false
+		}
+		first, _, _ := strings.Cut(text[open+1:len(text)-1], ",")
+		return quotedContent(first)
+	}
+	name := trailingIdentifier(text)
+	return name, name != ""
+}
+
+// fallbackName returns the name of the read whose fallback the literal at i
+// is: the left side of ||, ?? or or, or the key of a reader call whose later
+// (or default=) argument the literal is.
+func fallbackName(text string, i int) (string, bool) {
+	prefix := strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n")
+	for _, operator := range []string{"||", "??", " or"} {
+		if left, ok := strings.CutSuffix(prefix, operator); ok {
+			return readName(left)
+		}
+	}
+	if head, ok := strings.CutSuffix(prefix, "="); ok {
+		head = strings.TrimRight(head, " \t")
+		if trailingIdentifier(head) == "default" {
+			prefix = strings.TrimRight(head[:len(head)-len("default")], " \t\r\n")
+		}
+	}
+	args, ok := strings.CutSuffix(prefix, ",")
+	if !ok {
+		return "", false
+	}
+	open := matchOpen(args)
+	if open < 0 || !readerCall(args[:open+1]) {
+		return "", false
+	}
+	first, _, _ := strings.Cut(args[open+1:], ",")
+	return quotedContent(first)
+}
+
+// labelNamesAttribute reports whether a literal bound by before is the
+// default or value attribute of an HCL block whose label is
+// credential-shaped (variable "api_token" { default = "…" }, output too).
+func (state *scanState) labelNamesAttribute(before string) bool {
+	head := strings.TrimRight(strings.TrimRight(before, " \t"), "=")
+	if attr := trailingIdentifier(strings.TrimRight(head, " \t")); attr != "default" && attr != "value" {
+		return false
+	}
+	if len(state.stack) == 0 {
+		return false
+	}
+	open := state.openers[state.stack[len(state.stack)-1]].pos
+	if state.text[open] != '{' {
+		return false
+	}
+	line := strings.TrimSpace(state.text[max(0, open-maxBinding):open])
+	if at := strings.LastIndexByte(line, '\n'); at >= 0 {
+		line = strings.TrimSpace(line[at+1:])
+	}
+	kind, label, ok := strings.Cut(line, " ")
+	if !ok || (kind != "variable" && kind != "output") {
+		return false
+	}
+	name, ok := quotedContent(label)
+	return ok && SecretName(name)
 }
 
 // maxBinding bounds how far before a literal Source looks for the name it is

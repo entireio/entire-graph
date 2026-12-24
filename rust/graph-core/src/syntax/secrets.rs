@@ -31,6 +31,8 @@ pub(super) fn secret_name(name: &str) -> bool {
         "accesskeyid",
         "credential",
         "connectionstring",
+        "creds",
+        "authorization",
     ];
     if nouns
         .iter()
@@ -216,27 +218,11 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             continue;
         }
         if let Some((name, value)) = default_parts(n) {
-            let text = value.text(src);
-            let quoted = text.iter().any(|b| b"\"'`".contains(b));
-            if quoted
-                && (secret_name(&String::from_utf8_lossy(name.text(src))) || secret_text(text))
-            {
-                let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
-                let gap = &src[n.start()..value.start()];
-                let mut replacement = normalize(&String::from_utf8_lossy(gap));
-                if gap.last().is_some_and(u8::is_ascii_whitespace) {
-                    replacement.push(' ');
-                }
-                replacement.push_str(REDACTED);
-                // A default the signature does not show (one in a body the
-                // walk reached) has nothing to replace.
-                if let Some(at) = signature[cursor..].find(&whole) {
-                    let at = cursor + at;
-                    signature.replace_range(at..at + whole.len(), &replacement);
-                    cursor = at + replacement.len();
-                }
-                continue;
-            }
+            // Under a credential-named default every non-empty string literal
+            // in the value is replaced and the expression around it stays
+            // readable (token=os.environ["TOKEN"], secret=get_secret(…)); an
+            // empty literal stays as written.
+            let named = secret_name(&String::from_utf8_lossy(name.text(src)));
             // A readable default can still hold credentials inside its value:
             // a string run under a credential-named key, keyword or pair
             // (cfg={"secret": "…"}, dict(secret="…"), [("secret", "…")]),
@@ -245,7 +231,7 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             // replaced in place; the rest of the default stays readable.
             let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
             let mut spans = Vec::new();
-            value_spans(value, src, false, &mut spans);
+            value_spans(value, src, named, &mut spans);
             let shown = if spans.is_empty() {
                 whole.clone()
             } else {
@@ -357,6 +343,28 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             flush(&mut run, spans);
             continue;
         }
+        // A read names its fallback: os.environ.get("DB_PASSWORD", "…"),
+        // getenv(…), config.get(…), process.env.DB_PASSWORD || "…", ?? and
+        // Python `or`. The key read is a name, never masked by name.
+        if let Some((key, rest)) = read_call(n, src) {
+            let name = string_run(key, src).unwrap_or_default();
+            stack.push((key, false, depth + 1));
+            for arg in rest {
+                stack.push((arg, named || secret_name(&name), depth + 1));
+            }
+            continue;
+        }
+        if let Some((left, right)) = fallback(n, src) {
+            let name = read_name(left, src).unwrap_or_default();
+            stack.push((right, named || secret_name(&name), depth + 1));
+            stack.push((left, false, depth + 1));
+            continue;
+        }
+        if let Some((object, index)) = subscript(n) {
+            stack.push((index, false, depth + 1));
+            stack.push((object, named, depth + 1));
+            continue;
+        }
         let children = n.children();
         let pair = match n.ty() {
             b"pair" => n.field(b"key").zip(n.field(b"value")),
@@ -390,6 +398,176 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
         stack.extend(children.into_iter().rev().map(|c| (c, named, depth + 1)));
     }
     spans.sort_by_key(|r| r.start);
+}
+
+// Callees whose first string argument is a key being read and whose later
+// arguments are its fallback.
+const READERS: [&[u8]; 8] = [
+    b"get",
+    b"getenv",
+    b"get_env",
+    b"getOrDefault",
+    b"fetch",
+    b"getProperty",
+    b"getString",
+    b"env",
+];
+
+// A call that reads a key: its key argument and the fallback arguments
+// (positional, or a `default=` keyword).
+fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>)> {
+    if !matches!(n.ty(), b"call" | b"call_expression") {
+        return None;
+    }
+    let function = n.field(b"function")?;
+    let callee = match function.ty() {
+        b"attribute" => function.field(b"attribute")?,
+        b"member_expression" => function.field(b"property")?,
+        _ => function,
+    };
+    if !READERS.contains(&trim(callee.text(src))) {
+        return None;
+    }
+    let args: Vec<_> = n
+        .field(b"arguments")?
+        .children()
+        .into_iter()
+        .filter(|c| !matches!(c.ty(), b"(" | b")" | b","))
+        .collect();
+    let (key, rest) = args.split_first()?;
+    string_run(*key, src)?;
+    let rest = rest
+        .iter()
+        .map(|&a| match a.ty() {
+            b"keyword_argument" => a.field(b"value").unwrap_or(a),
+            _ => a,
+        })
+        .collect();
+    Some((*key, rest))
+}
+
+// `left || right`, `left ?? right` or Python `left or right` whose left
+// side is a read (read_name).
+fn fallback(n: Node, src: &[u8]) -> Option<(Node, Node)> {
+    if !matches!(n.ty(), b"binary_expression" | b"boolean_operator") {
+        return None;
+    }
+    let operator = trim(n.field(b"operator")?.text(src));
+    if !matches!(operator, b"||" | b"??" | b"or") {
+        return None;
+    }
+    let left = n.field(b"left")?;
+    read_name(left, src)?;
+    Some((left, n.field(b"right")?))
+}
+
+// The name a read uses: process.env.NAME, env.NAME, env["NAME"],
+// config.get("NAME").
+fn read_name(n: Node, src: &[u8]) -> Option<String> {
+    match n.ty() {
+        b"member_expression" => {
+            Some(String::from_utf8_lossy(trim(n.field(b"property")?.text(src))).into_owned())
+        }
+        b"attribute" => {
+            Some(String::from_utf8_lossy(trim(n.field(b"attribute")?.text(src))).into_owned())
+        }
+        b"subscript" | b"subscript_expression" => string_run(subscript(n)?.1, src),
+        b"call" | b"call_expression" => string_run(read_call(n, src)?.0, src),
+        b"parenthesized_expression" => {
+            let inner: Vec<_> = n
+                .children()
+                .into_iter()
+                .filter(|c| !matches!(c.ty(), b"(" | b")"))
+                .collect();
+            match inner[..] {
+                [only] => read_name(only, src),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+// The object and the string index of a subscript read: env["NAME"].
+fn subscript(n: Node) -> Option<(Node, Node)> {
+    let (object, index) = match n.ty() {
+        b"subscript" => (n.field(b"value")?, n.field(b"subscript")?),
+        b"subscript_expression" => (n.field(b"object")?, n.field(b"index")?),
+        _ => return None,
+    };
+    matches!(index.ty(), b"string" | b"template_string").then_some((object, index))
+}
+
+/// Applies the shared rule to the decorators a signature carries
+/// (@Injectable({ secret: "…" }) class …, a method's or a Python
+/// definition's decorators): string runs under credential-named keys, or
+/// credential-shaped, are replaced in place.
+pub(super) fn redact_decorators(node: Node, src: &[u8], e: &mut Entity) {
+    if !e.signature.contains('@') {
+        return;
+    }
+    let mut decorators = Vec::new();
+    let mut stack = vec![(node, 0)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        if n.ty() == b"decorator" {
+            decorators.push(n);
+            continue;
+        }
+        if depth > 0
+            && matches!(
+                n.ty(),
+                b"class_body"
+                    | b"statement_block"
+                    | b"block"
+                    | b"formal_parameters"
+                    | b"parameters"
+            )
+        {
+            continue;
+        }
+        stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
+    }
+    // A method's decorators precede it in the class body; a Python
+    // definition's sit on its decorated_definition parent.
+    let mut previous = node.sibling(false);
+    while let Some(p) = previous.filter(|p| p.ty() == b"decorator") {
+        decorators.push(p);
+        previous = p.sibling(false);
+    }
+    if let Some(parent) = node.parent().filter(|p| p.ty() == b"decorated_definition") {
+        decorators.extend(
+            parent
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"decorator"),
+        );
+    }
+    let mut signature = e.signature.clone();
+    for decorator in decorators {
+        let mut spans = Vec::new();
+        value_spans(decorator, src, false, &mut spans);
+        if spans.is_empty() {
+            continue;
+        }
+        let whole = normalize(&String::from_utf8_lossy(decorator.text(src)));
+        let mut text = Vec::new();
+        let mut at = decorator.start();
+        for span in &spans {
+            text.extend_from_slice(&src[at..span.start]);
+            text.extend_from_slice(REDACTED.as_bytes());
+            at = span.end;
+        }
+        text.extend_from_slice(&src[at..decorator.end()]);
+        let shown = normalize(&String::from_utf8_lossy(&text));
+        signature = signature.replacen(&whole, &shown, 1);
+    }
+    if signature != e.signature {
+        let original = std::mem::replace(&mut e.signature, signature);
+        e.id_signature.get_or_insert_with(|| original.into());
+    }
 }
 
 // The joined content of a string literal or a run of them: adjacent

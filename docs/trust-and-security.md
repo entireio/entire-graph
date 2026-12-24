@@ -326,7 +326,17 @@ replaced when it is the value, at any nesting depth, of a binding, keyword
 argument, object or dictionary key, two-element pair (`("secret", …)`) or
 default whose name is credential-shaped, or when its joined text has a
 credential's shape (below), including a `NAME=value` or `name: value` line
-inside it. A case table in `internal/redact/testdata/secret-cases.json` is run
+inside it. The deciding name may also be the key a read uses for the literal
+it falls back to (`os.environ.get("DB_PASSWORD", …)`, `getenv`, `config.get`,
+`ENV.fetch`, `process.env.DB_PASSWORD || …`, `??`, `or`), or the label of an
+HCL `variable` or `output` block for its `default` or `value`. The key read is
+a name and stays readable; only the literals that are values are replaced, so
+`token=os.environ["TOKEN"]` or an empty `password=""` keep their text.
+Decorator arguments in a class, method or function signature follow the same
+rule. Names end in a credential noun (`password`, `secret`, `token`,
+`api_key`, `credential`, `creds`, `authorization` and similar); bare `auth`,
+`tokens` and `keys` are left out because they name ordinary settings and
+collections far more often than credentials. A case table in `internal/redact/testdata/secret-cases.json` is run
 by both the Go and the Rust tests:
 
 - **Symbol records.** A Python, JavaScript or TypeScript default argument that
