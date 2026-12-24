@@ -228,6 +228,8 @@ func HashComments(path string) bool {
 // (#privateField, n // 2) are told apart by shape.
 type commentSyntax struct {
 	hash, slashes, guess bool
+	// fstrings says f"…" replacement fields may nest quotes (Python).
+	fstrings bool
 	// templates says a backtick opens a template literal with ${ … }
 	// interpolations (JavaScript, TypeScript); elsewhere (Go raw strings,
 	// shell) a backtick string ends at the next backtick.
@@ -242,7 +244,7 @@ func commentSyntaxFor(path string) commentSyntax {
 	switch ext {
 	case "py", "pyi", "rb", "sh", "bash", "zsh", "fish", "yaml", "yml", "toml", "r", "pl", "pm",
 		"ps1", "psm1", "cfg", "conf", "env", "properties", "nim", "cr", "ex", "exs", "jl", "tcl", "mk":
-		return commentSyntax{hash: true}
+		return commentSyntax{hash: true, fstrings: ext == "py" || ext == "pyi"}
 	case "tf", "tfvars", "hcl":
 		return commentSyntax{hash: true, slashes: true}
 	case "php":
@@ -257,7 +259,7 @@ func commentSyntaxFor(path string) commentSyntax {
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
 		return commentSyntax{slashes: true}
 	}
-	return commentSyntax{hash: true, slashes: true, guess: true, templates: true}
+	return commentSyntax{hash: true, slashes: true, guess: true, templates: true, fstrings: true}
 }
 
 // source is Source reporting the rewritten spans. comments says which line
@@ -546,6 +548,11 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 			return 0, 0, i + 1, false
 		}
 		end := closingQuote(text, i+1, rest[0])
+		// A Python f-string closes after its replacement fields, which may
+		// hold the same quote again (f"{str("x")}").
+		if state.syntax.fstrings && i > 0 && (text[i-1] == 'f' || text[i-1] == 'F') {
+			end = closingFString(text, i+1, rest[0])
+		}
 		if end < 0 {
 			// No later quote of this kind on the line can close either (an
 			// escaped one was consumed with its backslash by this scan), so
@@ -1394,6 +1401,40 @@ func closingTemplate(text string, from int) int {
 				i = end
 			} else if newline := strings.IndexByte(text[i:], '\n'); newline >= 0 {
 				i += newline
+			} else {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+// closingFString returns the index of the quote that closes a Python
+// f-string opened just before from, following its {…} replacement fields,
+// where Python 3.12 allows the same quote again (f"{str("x")}"), and the
+// strings inside them; {{ is a literal brace. -1 when the line ends first.
+func closingFString(text string, from int, quote byte) int {
+	depth := 0
+	for i := from; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case c == '\n':
+			return -1
+		case c == '\\':
+			i++
+		case depth == 0 && c == quote:
+			return i
+		case c == '{':
+			if depth == 0 && i+1 < len(text) && text[i+1] == '{' {
+				i++
+			} else {
+				depth++
+			}
+		case c == '}' && depth > 0:
+			depth--
+		case depth > 0 && (c == '"' || c == '\''):
+			if end := closingQuote(text, i+1, c); end > i {
+				i = end
 			} else {
 				return -1
 			}
