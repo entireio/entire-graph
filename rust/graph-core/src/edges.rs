@@ -1650,4 +1650,6 @@ import(unbound);
 }
 
 #[cfg(test)]
+mod import_binding_tests;
+#[cfg(test)]
 mod non_calls;

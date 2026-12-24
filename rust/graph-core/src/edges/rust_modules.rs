@@ -9,6 +9,18 @@ pub(super) struct Registry {
     default_crate: String,
     modules: HashMap<String, usize>,
     aliases: HashMap<String, String>,
+    // Integration tests, examples and benches are crates of their own.
+    // `crate::` in tests/integ.rs names tests/integ.rs, so its modules
+    // (tests/common/mod.rs) live under a target key, never the library.
+    targets: Vec<Target>,
+}
+
+struct Target {
+    prefix: String,
+    krate: String,
+    // tests/*.rs: every top-level file is a crate root. tests/name/main.rs:
+    // only main.rs is, and its siblings are its modules.
+    flat: bool,
 }
 
 fn join(base: &str, rest: &str) -> String {
@@ -132,10 +144,36 @@ impl Registry {
             if dir.is_empty() {
                 this.default_crate = package.clone();
             }
+            for kind in ["tests", "examples", "benches"] {
+                // The `#` keeps a target key from ever matching a crate name.
+                let prefix = format!("{}/", clean(dir, kind));
+                for file in &inv.files {
+                    let Some(name) = file
+                        .path
+                        .strip_prefix(&prefix)
+                        .and_then(|rest| rest.strip_suffix("/main.rs"))
+                        .filter(|name| !name.contains('/'))
+                    else {
+                        continue;
+                    };
+                    this.targets.push(Target {
+                        prefix: format!("{prefix}{name}/"),
+                        krate: format!("{package}#{kind}/{name}"),
+                        flat: false,
+                    });
+                }
+                this.targets.push(Target {
+                    prefix,
+                    krate: format!("{package}#{kind}"),
+                    flat: true,
+                });
+            }
             this.crates.insert(package.clone());
             this.roots.push((format!("{root}/"), package));
         }
         this.roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
+        this.targets
+            .sort_by_key(|t| std::cmp::Reverse(t.prefix.len()));
         // Inventory paths are sorted. When both lib.rs and main.rs declare
         // the crate, take the first file as the module's canonical target.
         for (i, file) in inv.files.iter().enumerate() {
@@ -144,7 +182,16 @@ impl Registry {
             }
             let (current, package) = this.context(&file.path);
             let package = package.to_owned();
-            if !current.is_empty() {
+            // Every tests/*.rs is a root of its own: none of them is the
+            // target key, or `crate::inline::f` in one would reach another.
+            // Each is also the module a sibling root loads by `mod name;`.
+            let flat_root = this
+                .target(&file.path)
+                .filter(|(stem, target)| target.flat && !stem.contains('/'))
+                .map(|(stem, target)| join(&target.krate, stem));
+            if let Some(key) = flat_root {
+                this.modules.entry(key).or_insert(i);
+            } else if !current.is_empty() {
                 this.modules.entry(current.clone()).or_insert(i);
             }
             let source = String::from_utf8_lossy(&file.content);
@@ -176,7 +223,28 @@ impl Registry {
         this
     }
 
+    // The target crate a file belongs to, with its path stem in that target.
+    fn target<'a>(&self, path: &'a str) -> Option<(&'a str, &Target)> {
+        self.targets.iter().find_map(|t| {
+            let stem = path.strip_prefix(&t.prefix)?.strip_suffix(".rs")?;
+            Some((stem, t))
+        })
+    }
+
     fn context(&self, path: &str) -> (String, &str) {
+        if let Some((stem, target)) = self.target(path) {
+            let root = if target.flat {
+                !stem.contains('/')
+            } else {
+                stem == "main"
+            };
+            let module = if root {
+                String::new()
+            } else {
+                stem.strip_suffix("/mod").unwrap_or(stem).replace('/', "::")
+            };
+            return (join(&target.krate, &module), &target.krate);
+        }
         let Some((rel, package)) = self
             .roots
             .iter()

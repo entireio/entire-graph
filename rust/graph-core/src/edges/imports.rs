@@ -823,7 +823,19 @@ pub(super) fn declarations<'a>(
         }
         // emit_specs reads C# using directives together with their scoped targets.
         "cs" => {}
-        "java" | "swift" => specs.extend(modules.type_imports.specs(&f.path).cloned()),
+        "java" | "swift" => {
+            specs.extend(modules.type_imports.specs(&f.path).cloned());
+            if ext == "java" {
+                // A static import names the class that declares the member.
+                // The binding resolves through that class, so an external
+                // import never falls back to a same-named workspace method.
+                let imported =
+                    re!(r"(?m)^\s*import\s+static\s+([A-Za-z_][\w.]*)\.([A-Za-z_]\w*)\s*;");
+                for c in imported.captures_iter(content) {
+                    bind(&c[2], &c[1]);
+                }
+            }
+        }
         ext => {
             if ext == "php" {
                 specs.extend(modules.type_imports.specs(&f.path).cloned());

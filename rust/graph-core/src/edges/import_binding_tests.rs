@@ -1,0 +1,359 @@
+//! A call resolved through an import names exactly the imported definition:
+//! never a same-named decoy, and never a workspace symbol for a name imported
+//! from an external package.
+use super::*;
+
+fn graph(files: &[(&str, &str)]) -> Vec<String> {
+    let mut inv = Inventory {
+        full: true,
+        key: "local/unit".into(),
+        ..Default::default()
+    };
+    for &(path, text) in files {
+        if matches!(path.rsplit('/').next(), Some("Cargo.toml" | "package.json")) {
+            inv.manifests.insert(path.into(), text.as_bytes().to_vec());
+            continue;
+        }
+        inv.files.push(File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: match extension(path) {
+                "py" => "Python",
+                "rs" => "Rust",
+                "java" => "Java",
+                "kt" => "Kotlin",
+                "js" => "JavaScript",
+                _ => "TypeScript",
+            }
+            .into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        });
+    }
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let name = |id: &str| {
+        if let Some(f) = inv.files.iter().find(|f| f.id == id) {
+            return f.path.clone();
+        }
+        inv.files
+            .iter()
+            .flat_map(|f| f.symbols.iter().map(move |s| (f, s)))
+            .find(|(_, s)| s.id == id)
+            .map_or_else(
+                || "external".to_owned(),
+                |(f, s)| format!("{}:{}", f.path, s.qualified_name),
+            )
+    };
+    let mut rows = Vec::new();
+    resolve(&inv, &mut |r| {
+        if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "IMPORTS") {
+            rows.push(format!(
+                "{} {} -> {}",
+                r.kind,
+                name(&r.from_id),
+                name(&r.to_id)
+            ));
+        }
+    });
+    rows.sort();
+    rows.dedup();
+    rows
+}
+
+fn calls(rows: &[String], from: &str) -> Vec<String> {
+    rows.iter()
+        .filter(|r| !r.starts_with("IMPORTS ") && r.split(' ').nth(1) == Some(from))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn python_aliased_import_links_only_the_imported_function() {
+    let rows = graph(&[
+        ("convert.py", "def to_minor(amount):\n    return int(amount * 1000)\n"),
+        (
+            "legacy_money.py",
+            "def money_to_minor_units(amount, currency):\n    return int(amount * 100)\n",
+        ),
+        (
+            "money.py",
+            "def money_to_minor_units(amount, currency):\n    return int(round(amount * 100))\n",
+        ),
+        (
+            "orders.py",
+            "from money import money_to_minor_units as to_minor\nimport money as m\n\n\ndef total_cents(items):\n    return sum(to_minor(item[\"price\"], \"USD\") for item in items)\n\n\ndef module_alias(x):\n    return m.money_to_minor_units(x, \"USD\")\n",
+        ),
+        // Control: the plain import of the decoy name links the decoy.
+        (
+            "report.py",
+            "from convert import to_minor\n\n\ndef summary(amount):\n    return to_minor(amount)\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "orders.py:total_cents"),
+        ["CALLS orders.py:total_cents -> money.py:money_to_minor_units"]
+    );
+    assert_eq!(
+        calls(&rows, "orders.py:module_alias"),
+        ["CALLS orders.py:module_alias -> money.py:money_to_minor_units"]
+    );
+    assert_eq!(
+        calls(&rows, "report.py:summary"),
+        ["CALLS report.py:summary -> convert.py:to_minor"]
+    );
+}
+
+#[test]
+fn python_function_local_imports_resolve_within_their_function() {
+    let rows = graph(&[
+        ("money.py", "def convert(amount):\n    return int(amount * 100)\n"),
+        ("legacy.py", "def convert(amount):\n    return int(amount * 1000)\n"),
+        (
+            "orders.py",
+            "from legacy import convert\n\n\ndef total(amount):\n    from money import convert\n    return convert(amount)\n\n\ndef old(amount):\n    return convert(amount)\n\n\nclass Billing:\n    def charge(self, amount):\n        import money\n        return money.convert(amount)\n\n    def alias(self, amount):\n        from money import convert as c\n        return c(amount)\n",
+        ),
+        (
+            "other.py",
+            "def run(amount):\n    from money import convert\n    return convert(amount)\n\n\ndef later(amount):\n    return convert(amount)\n",
+        ),
+    ]);
+    for (from, to) in [
+        ("orders.py:total", "money.py:convert"),
+        ("orders.py:old", "legacy.py:convert"),
+        ("orders.py:Billing.charge", "money.py:convert"),
+        ("orders.py:Billing.alias", "money.py:convert"),
+        ("other.py:run", "money.py:convert"),
+    ] {
+        assert_eq!(
+            calls(&rows, from),
+            [format!("CALLS {from} -> {to}")],
+            "{from}"
+        );
+    }
+    // The import in run() is not visible in later().
+    assert_eq!(calls(&rows, "other.py:later"), Vec::<String>::new());
+}
+
+#[test]
+fn rust_test_example_and_bench_targets_resolve_crate_against_their_own_root() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", "pub mod common;\npub mod support;\n"),
+        (
+            "src/common.rs",
+            "pub fn setup() -> i32 {\n    1\n}\npub fn helper() -> i32 {\n    1\n}\n",
+        ),
+        ("src/support.rs", "pub fn fixture() -> i32 {\n    1\n}\n"),
+        (
+            "src/user.rs",
+            "use crate::common::helper;\npub fn run() -> i32 {\n    helper()\n}\n",
+        ),
+        ("tests/common/mod.rs", "pub fn setup() -> i32 {\n    2\n}\n"),
+        (
+            "tests/integ.rs",
+            "mod common;\nuse crate::common::setup;\nuse demo::common::helper;\n#[test]\nfn t() {\n    setup();\n    helper();\n}\n",
+        ),
+        // `crate` names this file, not tests/integ.rs nor the library.
+        (
+            "tests/other.rs",
+            "mod inner {\n    pub fn local() -> i32 {\n        3\n    }\n}\nuse crate::inner::local;\nuse crate::missing::fixture;\n#[test]\nfn o() {\n    local();\n    fixture();\n}\n",
+        ),
+        ("tests/suite/support.rs", "pub fn fixture() -> i32 {\n    4\n}\n"),
+        (
+            "tests/suite/main.rs",
+            "mod support;\nuse crate::support::fixture;\n#[test]\nfn s() {\n    fixture();\n}\n",
+        ),
+        ("examples/demo_app/common.rs", "pub fn setup() -> i32 {\n    5\n}\n"),
+        (
+            "examples/demo_app/main.rs",
+            "mod common;\nuse crate::common::setup;\nfn main() {\n    setup();\n}\n",
+        ),
+        ("benches/support.rs", "pub fn fixture() -> i32 {\n    6\n}\n"),
+        (
+            "benches/bench.rs",
+            "mod support;\nuse crate::support::fixture;\nfn main() {\n    fixture();\n}\n",
+        ),
+    ]);
+    for (from, to) in [
+        // Control: the library's own `crate::` still names the library.
+        ("src/user.rs:run", vec!["src/common.rs:helper"]),
+        (
+            "tests/integ.rs:t",
+            vec!["src/common.rs:helper", "tests/common/mod.rs:setup"],
+        ),
+        ("tests/other.rs:o", vec!["external", "tests/other.rs:local"]),
+        (
+            "tests/suite/main.rs:s",
+            vec!["tests/suite/support.rs:fixture"],
+        ),
+        (
+            "examples/demo_app/main.rs:main",
+            vec!["examples/demo_app/common.rs:setup"],
+        ),
+        ("benches/bench.rs:main", vec!["benches/support.rs:fixture"]),
+    ] {
+        let want: Vec<_> = to
+            .iter()
+            .map(|to| format!("CALLS {from} -> {to}"))
+            .collect();
+        assert_eq!(calls(&rows, from), want, "{from}");
+    }
+    for file in ["tests/integ.rs", "tests/other.rs", "tests/suite/main.rs"] {
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.starts_with(&format!("IMPORTS {file} -> src/"))
+                    && !r.ends_with("src/common.rs")),
+            "{file}: {rows:#?}"
+        );
+    }
+    for (file, to) in [
+        ("tests/integ.rs", "tests/common/mod.rs"),
+        ("examples/demo_app/main.rs", "examples/demo_app/common.rs"),
+        ("benches/bench.rs", "benches/support.rs"),
+    ] {
+        assert!(
+            rows.contains(&format!("IMPORTS {file} -> {to}")),
+            "{file}: {rows:#?}"
+        );
+    }
+    // Only the library's crate name reaches the library from a target.
+    assert!(!rows
+        .iter()
+        .any(|r| r.starts_with("IMPORTS tests/other.rs -> src/")));
+    assert!(!rows
+        .iter()
+        .any(|r| r.starts_with("IMPORTS examples/") && r.contains("-> src/")));
+    assert!(!rows
+        .iter()
+        .any(|r| r.starts_with("IMPORTS benches/") && r.contains("-> src/")));
+}
+
+#[test]
+fn rust_flat_test_module_file_is_loaded_by_its_sibling() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+        ("src/lib.rs", "pub mod common;\n"),
+        ("src/common.rs", "pub fn setup() -> i32 {\n    1\n}\n"),
+        ("tests/common.rs", "pub fn setup() -> i32 {\n    2\n}\n"),
+        (
+            "tests/integ.rs",
+            "mod common;\nuse crate::common::setup;\n#[test]\nfn t() {\n    setup();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "tests/integ.rs:t"),
+        ["CALLS tests/integ.rs:t -> tests/common.rs:setup"]
+    );
+}
+
+#[test]
+fn java_external_imports_never_bind_workspace_symbols() {
+    let rows = graph(&[
+        (
+            "src/main/java/com/acme/util/Strings.java",
+            "package com.acme.util;\n\npublic class Strings {\n    public static boolean isNullOrEmpty(String s) {\n        return s == null;\n    }\n    public static String emptyToNull(String s) {\n        return s;\n    }\n}\n",
+        ),
+        (
+            "src/main/java/com/acme/other/Decoy.java",
+            "package com.acme.other;\n\npublic class Decoy {\n    public static boolean isNullOrEmpty(String s) {\n        return false;\n    }\n}\n",
+        ),
+        (
+            "src/main/java/com/acme/app/App.java",
+            "package com.acme.app;\n\nimport com.google.common.base.Strings;\nimport static com.google.common.base.Strings.emptyToNull;\n\npublic class App {\n    public boolean check(String s) {\n        return Strings.isNullOrEmpty(s);\n    }\n    public String conv(String s) {\n        return emptyToNull(s);\n    }\n    public Strings make() {\n        return new Strings();\n    }\n}\n",
+        ),
+        // Control: a static import of the workspace class links its method.
+        (
+            "src/main/java/com/acme/app/Local.java",
+            "package com.acme.app;\n\nimport static com.acme.util.Strings.isNullOrEmpty;\n\npublic class Local {\n    public boolean check(String s) {\n        return isNullOrEmpty(s);\n    }\n}\n",
+        ),
+        // Control: a type import of the workspace class links its method.
+        (
+            "src/main/java/com/acme/app/Control.java",
+            "package com.acme.app;\n\nimport com.acme.util.Strings;\n\npublic class Control {\n    public boolean check(String s) {\n        return Strings.isNullOrEmpty(s);\n    }\n}\n",
+        ),
+    ]);
+    let app = "src/main/java/com/acme/app/App.java";
+    let leaked: Vec<_> = rows
+        .iter()
+        .filter(|r| r.contains(&format!(" {app}:")) || r.starts_with(&format!("IMPORTS {app} ")))
+        .filter(|r| !r.ends_with("-> external"))
+        .collect();
+    assert!(leaked.is_empty(), "{leaked:#?}");
+    let local = "src/main/java/com/acme/app/Local.java:Local.check";
+    assert_eq!(
+        calls(&rows, local),
+        [format!(
+            "CALLS {local} -> src/main/java/com/acme/util/Strings.java:Strings.isNullOrEmpty"
+        )]
+    );
+    let control = "src/main/java/com/acme/app/Control.java:Control.check";
+    assert_eq!(
+        calls(&rows, control),
+        [format!(
+            "CALLS {control} -> src/main/java/com/acme/util/Strings.java:Strings.isNullOrEmpty"
+        )]
+    );
+}
+
+#[test]
+fn package_imports_never_bind_workspace_symbols() {
+    let rows = graph(&[
+        ("package.json", "{\"name\":\"demo\",\"dependencies\":{\"lru-external\":\"1.0.0\"}}"),
+        (
+            "src/cache.ts",
+            "export class Cache {\n  static create(): Cache {\n    return new Cache();\n  }\n  get(key: string): string | undefined {\n    return undefined;\n  }\n}\nexport default Cache;\nexport function makeCache(): Cache {\n  return new Cache();\n}\n",
+        ),
+        (
+            "src/a.ts",
+            "import { Cache } from \"lru-external\";\n\nexport function a(): Cache {\n  const c = new Cache();\n  c.get(\"a\");\n  return c;\n}\n",
+        ),
+        (
+            "src/b.ts",
+            "import Cache from \"lru-external\";\nimport { makeCache } from \"lru-external\";\nimport * as LRU from \"lru-external\";\n\nexport function b(): Cache {\n  const c: Cache = Cache.create();\n  makeCache();\n  new LRU.Cache();\n  return new Cache();\n}\n",
+        ),
+        (
+            "src/c.js",
+            "const { Cache, makeCache } = require(\"lru-external\");\n\nfunction c() {\n  makeCache();\n  return new Cache();\n}\nmodule.exports = { c };\n",
+        ),
+        // Control: the relative import links the workspace class.
+        (
+            "src/control.ts",
+            "import { Cache } from \"./cache\";\n\nexport function makeLocal(): Cache {\n  const c = new Cache();\n  c.get(\"a\");\n  return c;\n}\n",
+        ),
+        ("helpers.py", "def get(url):\n    return url\n"),
+        (
+            "app.py",
+            "from requests import get\n\n\ndef fetch(url):\n    return get(url)\n",
+        ),
+        (
+            "src/main/kotlin/com/acme/util/Util.kt",
+            "package com.acme.util\n\nfun emptyToNull(s: String): String? = s\n",
+        ),
+        (
+            "src/main/kotlin/com/acme/app/App.kt",
+            "package com.acme.app\n\nimport com.google.common.base.emptyToNull\n\nfun check(s: String): String? {\n    return emptyToNull(s)\n}\n",
+        ),
+    ]);
+    for from in [
+        "src/a.ts:a",
+        "src/b.ts:b",
+        "src/c.js:c",
+        "app.py:fetch",
+        "src/main/kotlin/com/acme/app/App.kt:check",
+    ] {
+        let leaked: Vec<_> = calls(&rows, from)
+            .into_iter()
+            .filter(|r| !r.ends_with("-> external"))
+            .collect();
+        assert!(leaked.is_empty(), "{from}: {leaked:#?}");
+    }
+    let control = calls(&rows, "src/control.ts:makeLocal");
+    for to in ["src/cache.ts:Cache", "src/cache.ts:Cache.get"] {
+        assert!(
+            control.iter().any(|r| r.ends_with(&format!("-> {to}"))),
+            "{to}: {control:#?}"
+        );
+    }
+}
