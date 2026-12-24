@@ -34,20 +34,11 @@ struct Reply {
 
 // Languages whose literal and comment rules are not verified, so the worker
 // sends no keys and the diff compares them as it always did.
-const UNVERIFIED: &[&str] = &[
-    "Astro",
-    "Blade",
-    "DreamMaker",
-    "Groovy",
-    "Liquid",
-    "MSBuild Project",
-    "Markdown",
-    "PowerShell",
-    "Razor",
-    "Svelte",
-    "Vue",
-    "XAML",
-];
+const UNVERIFIED: &[&str] = &["Markdown", "PowerShell"];
+
+// Template languages whose whitespace is output (an email or plain-text
+// template keeps every space), so their whitespace edits stay reported.
+const WHITESPACE_IS_OUTPUT: &[&str] = &["Razor", "Blade", "Liquid"];
 
 fn parse(language: &str, path: &str, sources: &[String]) -> Vec<Reply> {
     try_parse(language, path, sources)
@@ -159,7 +150,12 @@ fn check(case: &Case) {
         case.language,
         names(base)
     );
-    for (label, reply) in [("comment", &replies[1]), ("whitespace", &replies[2])] {
+    let checked: &[(&str, &Reply)] = if WHITESPACE_IS_OUTPUT.contains(&case.language) {
+        &[("comment", &replies[1])]
+    } else {
+        &[("comment", &replies[1]), ("whitespace", &replies[2])]
+    };
+    for &(label, reply) in checked {
         assert_eq!(names(base), names(reply), "{} {label}", case.language);
         assert_eq!(
             changed(base, reply),
@@ -276,6 +272,11 @@ const CASES: &[Case] = &[
         comment: &[("    r = 1", "    ! note\n    r = 1"), ("  function f", "  ! between\n\n  function f")],
         whitespace: &[("r = 1", "r=1"), ("integer :: r\n    r = 2", "integer  ::  r\n    r = 2")],
         edit: ("r = 1", "r = 3"), edited: "demo.m" },
+    Case { language: "Fortran", path: "a.f",
+        base: "      PROGRAM P\n      X = 1\n      CALL S\n      END\n      SUBROUTINE S\n      Y = 2\n      END\n",
+        comment: &[("      X = 1", "C     note\n      X = 1"), ("      SUBROUTINE S", "* between\n\n      SUBROUTINE S")],
+        whitespace: &[("X = 1", "X  =  1"), ("      SUBROUTINE S", "\n      SUBROUTINE S")],
+        edit: ("X = 1", "X = 3"), edited: "P" },
     Case { language: "GDScript", path: "a.gd",
         base: "extends Node\n\nfunc m():\n\treturn 1\n\nfunc f():\n\treturn 2\n",
         comment: &[("\treturn 1", "\t# note\n\treturn 1"), ("\nfunc f", "\n# between\n\nfunc f")],
@@ -793,8 +794,8 @@ fn tool_comments_cells_and_inner_docs() {
             "{language}: {from:?} -> {to:?} changed no key"
         );
     }
-    // Fixed-form Fortran keeps the text comparison.
-    assert!(try_parse("Fortran", "a.f", &["      END\n".to_owned()])[0].is_none());
+    // Fixed-form Fortran is keyed by its own column rules.
+    assert!(try_parse("Fortran", "a.f", &["      END\n".to_owned()])[0].is_some());
     #[rustfmt::skip]
     let prose: &[(&str, &str, &str, (&str, &str))] = &[
         ("Java", "a.java", "class C {\n    int m() {\n        /**\n         * Old words.\n         */\n        return 1;\n    }\n}\n", ("Old", "New")),
@@ -959,5 +960,99 @@ fn co_declared_bindings_and_eslint_globals() {
             reported("JavaScript", "a.js", base, &edited),
             "{comment} changed no key"
         );
+    }
+}
+
+// Newly keyed markup, template and table languages: a real edit inside text
+// that looks like a comment (an attribute value, a literal, a raw element,
+// a code block, an escaped or conditional comment) is still reported.
+#[test]
+fn comment_lookalikes_in_markup_templates_groovy_dreammaker_and_fixed_fortran() {
+    #[rustfmt::skip]
+    let rows: &[(&str, &str, &str)] = &[
+        ("Vue", "a.vue", "<template>\n  <p title=\"<!-- OLD -->\">x</p>\n</template>\n\n<script>\nexport default {\n  methods: {\n    m() {\n      return 1;\n    },\n  },\n};\n</script>\n"),
+        ("Vue", "a.vue", "<template>\n  <p>{{ '<!-- OLD -->' }}</p>\n</template>\n\n<script>\nexport default {\n  methods: {\n    m() {\n      return 1;\n    },\n  },\n};\n</script>\n"),
+        ("Vue", "a.vue", "<template>\n  <p>x</p>\n</template>\n\n<script>\nexport default {\n  methods: {\n    m() {\n      return '// OLD';\n    },\n  },\n};\n</script>\n"),
+        ("Vue", "a.vue", "<template>\n  <pre>a  OLD</pre>\n</template>\n\n<script>\nexport default {\n  methods: {\n    m() {\n      return 1;\n    },\n  },\n};\n</script>\n"),
+        ("Vue", "a.vue", "<template>\n  <!--[if IE]>OLD<![endif]-->\n</template>\n\n<script>\nexport default {\n  methods: {\n    m() {\n      return 1;\n    },\n  },\n};\n</script>\n"),
+        ("Vue", "a.vue", "<template>\n  <p>x</p>\n</template>\n<style>\n/* OLD */ p { color: red; }\n</style>\n<script>\nexport default { methods: { m() { return 1; } } };\n</script>\n"),
+        ("Svelte", "a.svelte", "<script>\n  function m() {\n    return \"<!-- OLD -->\";\n  }\n</script>\n<p>x</p>\n"),
+        ("Svelte", "a.svelte", "<script>\n  function m() { return 1; }\n</script>\n<p>{'<!-- OLD -->'}</p>\n"),
+        ("Svelte", "a.svelte", "<script>\n  function m() { return 1; }\n</script>\n<p title={`<!-- ${x} OLD -->`}>x</p>\n"),
+        ("Svelte", "a.svelte", "<script>\n  function m() { return 1; }\n</script>\n<textarea><!-- OLD --></textarea>\n"),
+        ("Astro", "a.astro", "---\nconst a = \"<!-- OLD -->\";\nfunction m() { return a; }\n---\n<p>x</p>\n"),
+        ("Astro", "a.astro", "---\nfunction m() { return 1; }\n---\n<p>{\"<!-- OLD -->\"}</p>\n"),
+        ("Astro", "a.astro", "---\nfunction m() { return 1; }\n---\n<script>\n  const s = '<!-- OLD -->';\n</script>\n"),
+        ("Astro", "a.astro", "---\nfunction m() { return 1; }\n---\n<p data-x='<!-- OLD -->'>x</p>\n"),
+        ("Razor", "a.cshtml", "@functions {\n    string M() {\n        return \"@* OLD *@\";\n    }\n}\n<p>x</p>\n"),
+        ("Razor", "a.cshtml", "@{\n    var s = \"<!-- OLD -->\";\n}\n<p>@s</p>\n"),
+        ("Razor", "a.cshtml", "@foreach (var x in xs)\n{\n    var s = \"<!-- OLD -->\";\n}\n"),
+        ("Razor", "a.cshtml", "<p>@@* OLD *@</p>\n"),
+        ("Razor", "a.cshtml", "<script>\n  var s = '<!-- OLD -->';\n</script>\n"),
+        ("Blade", "a.blade.php", "@section('one')\n  {{ '<!-- OLD -->' }}\n@endsection\n"),
+        ("Blade", "a.blade.php", "@section('one')\n  @{{-- OLD --}}\n@endsection\n"),
+        ("Blade", "a.blade.php", "@section('one')\n  @php $a = '{{-- OLD --}}'; @endphp\n@endsection\n"),
+        ("Blade", "a.blade.php", "@section('one')\n  <p title=\"{{-- OLD --}}\">x</p>\n@endsection\n"),
+        ("Liquid", "a.liquid", "{% capture one %}\n  {{ '<!-- OLD -->' }}\n{% endcapture %}\n"),
+        ("Liquid", "a.liquid", "{% capture one %}\n  {% raw %}{% comment %}OLD{% endcomment %}{% endraw %}\n{% endcapture %}\n"),
+        ("Liquid", "a.liquid", "{% capture one %}\n  {% assign x = '{% # OLD %}' %}\n{% endcapture %}\n"),
+        ("Liquid", "a.liquid", "{% capture one %}\n  <p title=\"<!-- OLD -->\">x</p>\n{% endcapture %}\n"),
+        ("MSBuild Project", "a.csproj", "<Project>\n  <Target Name=\"A\">\n    <Message Text=\"<!-- OLD -->\" />\n  </Target>\n</Project>\n"),
+        ("MSBuild Project", "a.csproj", "<Project>\n  <PropertyGroup>\n    <A>a  OLD</A>\n  </PropertyGroup>\n</Project>\n"),
+        ("MSBuild Project", "a.csproj", "<Project>\n  <PropertyGroup>\n    <A><![CDATA[<!-- OLD -->]]></A>\n  </PropertyGroup>\n</Project>\n"),
+        ("MSBuild Project", "a.csproj", "<?xml version=\"1.0\" OLD?>\n<Project>\n</Project>\n"),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <TextBlock Text='<!-- OLD -->' />\n</Window>\n"),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <TextBlock>OLD text</TextBlock>\n</Window>\n"),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <TextBlock xml:space=\"preserve\">a  OLD</TextBlock>\n</Window>\n"),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <Button Content=\"a\"/><!--[if x]>OLD<![endif]-->\n</Window>\n"),
+        ("Groovy", "a.groovy", "class C {\n    String m() {\n        return \"a ${x ? \"// OLD\" : 1}\"\n    }\n}\n"),
+        ("Groovy", "a.groovy", "class C {\n    String m() {\n        return (/a \\/\\/ OLD/)\n    }\n}\n"),
+        ("Groovy", "a.groovy", "class C {\n    String m() {\n        def r = /a // OLD/\n        return r\n    }\n}\n"),
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        return a / b // c\n        + OLD\n    }\n}\n"),
+        ("Groovy", "a.groovy", "class C {\n    String m() {\n        return '''/* OLD */'''\n    }\n}\n"),
+        ("Groovy", "a.groovy", "class C {\n    String m() {\n        return $/ a // OLD /$\n    }\n}\n"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn \"a [g(\"// OLD\")] b\"\n"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn {\"\n// OLD\n\"}\n"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn 'icons/OLD//x.dmi'\n"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\t/* a /* b */ c */ return OLD\n"),
+        ("DreamMaker", "a.dm", "#define X \"// OLD\"\n/proc/f()\n\treturn X\n"),
+        ("Fortran", "a.f", "      PROGRAM P\n      X = 1 +\n     !    OLD\n      END\n"),
+        ("Fortran", "a.f", "      PROGRAM P\n      PRINT *, 'A ! OLD'\n      END\n"),
+        ("Fortran", "a.f", "      PROGRAM P\n      PRINT 10\n   10 FORMAT (5H! OLD)\n      END\n"),
+        ("Fortran", "a.f", "C$OMP PARALLEL OLD\n      PROGRAM P\n      END\n"),
+        ("Fortran", "a.f", "CDIR$ IVDEP OLD\n      PROGRAM P\n      END\n"),
+        ("Fortran", "a.f", "      PROGRAM P\nD     PRINT *, OLD\n      END\n"),
+    ];
+    let mut failures = Vec::new();
+    for &(language, path, base) in rows {
+        if !reported(language, path, base, &base.replacen("OLD", "NEW", 1)) {
+            failures.push(format!("{language}: {base:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// A member's doc comment reports the member only, never its container too;
+// a file-level GDScript class with one function reports the function.
+#[test]
+fn member_doc_comments_and_single_member_files_report_the_member_only() {
+    #[rustfmt::skip]
+    let cases: &[(&str, &str, &str, (&str, &str), &str)] = &[
+        ("Solidity", "a.sol", "pragma solidity ^0.8.0;\n\ncontract C {\n    /// @notice Old words.\n    function m() public pure returns (uint) {\n        return 1;\n    }\n}\n", ("Old", "New"), "C.m"),
+        ("Dart", "a.dart", "class C {\n  /// Old [x]\n  int m() => 1;\n}\n", ("Old", "New"), "C.m"),
+        ("Kotlin", "a.kt", "class C {\n    /** Old @param x */\n    fun m(x: Int): Int = x\n}\n", ("Old", "New"), "C.m"),
+        ("Swift", "a.swift", "class C {\n    /// Old\n    func m() -> Int { return 1 }\n}\n", ("Old", "New"), "C.m"),
+        ("Scala", "a.scala", "class C {\n  /** Old @return x */\n  def m(): Int = 1\n}\n", ("Old", "New"), "C.m"),
+        ("PHP", "a.php", "<?php\nclass C {\n    /** Old @return int */\n    function m() { return 1; }\n}\n", ("Old", "New"), "C.m"),
+        ("Java", "a.java", "class C {\n    /** Old @return x */\n    int m() { return 1; }\n}\n", ("Old", "New"), "C.m"),
+        ("GDScript", "a.gd", "func f():\n\treturn 1\n", ("1", "2"), "a.f"),
+    ];
+    for &(language, path, base, (from, to), name) in cases {
+        let replies = parse(
+            language,
+            path,
+            &[base.to_owned(), base.replacen(from, to, 1)],
+        );
+        assert_eq!(changed(&replies[0], &replies[1]), vec![name], "{language}");
     }
 }

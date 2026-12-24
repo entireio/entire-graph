@@ -1,0 +1,500 @@
+//! Comment scanning for markup and template languages. It finds the comments
+//! that may be dropped, the regions whose text must be kept byte for byte
+//! (attribute values, code blocks, raw-text elements, CDATA), the script
+//! regions a grammar can key, and the tags whose inner whitespace only
+//! separates attributes. Anything it cannot read with certainty (an
+//! unterminated comment, tag, literal or code block) makes the whole scan
+//! fail, so the file keeps the plain text comparison.
+use std::ops::Range;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Flavor {
+    Xml,
+    Razor,
+    Blade,
+    Liquid,
+    Vue,
+    Svelte,
+    Astro,
+}
+
+impl Flavor {
+    pub(crate) fn of(language: &str) -> Option<Flavor> {
+        Some(match language {
+            "MSBuild Project" | "XAML" => Flavor::Xml,
+            "Razor" => Flavor::Razor,
+            "Blade" => Flavor::Blade,
+            "Liquid" => Flavor::Liquid,
+            "Vue" => Flavor::Vue,
+            "Svelte" => Flavor::Svelte,
+            "Astro" => Flavor::Astro,
+            _ => return None,
+        })
+    }
+
+    fn html(self) -> bool {
+        matches!(self, Flavor::Vue | Flavor::Svelte | Flavor::Astro)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Scan {
+    /// Comments to drop (a comment alone on its line takes the line along).
+    pub drops: Vec<Range<usize>>,
+    /// Script regions and whether they are TypeScript.
+    pub scripts: Vec<(Range<usize>, bool)>,
+    /// Regions kept byte for byte, whitespace included.
+    pub raw: Vec<Range<usize>>,
+    /// Tag interiors, where whitespace only separates attributes.
+    pub tags: Vec<Range<usize>>,
+}
+
+const RAW_ELEMENTS: &[&str] = &[
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+    "pre",
+    "script",
+];
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn find_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+}
+
+// The end of a quoted literal opened at `at`, backslash escapes honoured.
+// Single quotes may be apostrophes in prose, so a single-quoted literal that
+// reaches a line end is not one: None tells the caller to treat `'` as text.
+fn quoted_end(src: &[u8], at: usize) -> Option<usize> {
+    let quote = src[at];
+    let mut j = at + 1;
+    while j < src.len() {
+        match src[j] {
+            b'\\' => j += 1,
+            b'\n' if quote != b'`' && quote != b'"' => return None,
+            b if b == quote => return Some(j + 1),
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+// The end of a code region that opened with `open` at `at` and closes with
+// its matching `close`, skipping quoted literals (and `${...}` inside
+// template literals) and line and block comments. None when it never closes.
+fn balanced_end(src: &[u8], at: usize, open: u8, close: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut j = at;
+    while j < src.len() {
+        let b = src[j];
+        if src[j..].starts_with(b"//") {
+            j += src[j..].iter().position(|&c| c == b'\n')?;
+            continue;
+        }
+        if src[j..].starts_with(b"/*") {
+            j += find(&src[j + 2..], b"*/")? + 4;
+            continue;
+        }
+        if b == b'"' || b == b'`' {
+            j = template_end(src, j)?;
+            continue;
+        }
+        if b == b'\'' {
+            // A char literal or a quoted string; an apostrophe in markup
+            // text inside a code block is just a byte.
+            if let Some(end) = quoted_end(src, j) {
+                j = end;
+                continue;
+            }
+        }
+        if b == open {
+            depth += 1;
+        } else if b == close {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(j + 1);
+            }
+        }
+        j += 1;
+    }
+    None
+}
+
+// A double-quoted or template literal, including nested `${...}` and C#
+// `{...}` interpolation holes that hold their own literals.
+fn template_end(src: &[u8], at: usize) -> Option<usize> {
+    let quote = src[at];
+    let mut j = at + 1;
+    while j < src.len() {
+        match src[j] {
+            b'\\' => j += 1,
+            b'$' if quote == b'`' && src.get(j + 1) == Some(&b'{') => {
+                j = balanced_end(src, j + 1, b'{', b'}')?;
+                continue;
+            }
+            b if b == quote => return Some(j + 1),
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+// The end of a tag that opened at `at` (`<name ...>`), honouring quoted
+// attribute values and, in Svelte and Astro, `{...}` attribute expressions.
+fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -> Option<usize> {
+    let mut j = at + 1;
+    while j < src.len() {
+        match src[j] {
+            b'"' | b'\'' => {
+                let quote = src[j];
+                let end = src[j + 1..].iter().position(|&c| c == quote)? + j + 2;
+                raw.push(j..end);
+                j = end;
+                continue;
+            }
+            b'{' if matches!(flavor, Flavor::Svelte | Flavor::Astro) => {
+                let end = balanced_end(src, j, b'{', b'}')?;
+                raw.push(j..end);
+                j = end;
+                continue;
+            }
+            b'>' => return Some(j + 1),
+            b'<' => return None,
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+fn tag_name(src: &[u8], at: usize) -> &[u8] {
+    let start = at + 1;
+    let len = src[start..]
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b':' | b'_' | b'.'))
+        .count();
+    &src[start..start + len]
+}
+
+/// Scan a markup file. None when any construct is unterminated or cannot be
+/// read with certainty.
+pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
+    let mut out = Scan::default();
+    let mut i = 0;
+    if flavor == Flavor::Astro {
+        let lead = src.len() - src.trim_ascii_start().len();
+        if src[lead..].starts_with(b"---") {
+            let body = lead + 3;
+            let end = find(&src[body..], b"\n---").map(|p| body + p + 1)?;
+            out.scripts.push((body..end, true));
+            i = end + 3;
+        }
+    }
+    while i < src.len() {
+        let rest = &src[i..];
+        // XML and HTML comments; conditional comments are content.
+        if rest.starts_with(b"<!--") {
+            let end = find(&rest[4..], b"-->")? + i + 7;
+            if rest[4..].starts_with(b"[") || rest[4..].starts_with(b"<!") {
+                out.raw.push(i..end);
+            } else {
+                out.drops.push(i..end);
+            }
+            i = end;
+            continue;
+        }
+        if rest.starts_with(b"<![CDATA[") {
+            let end = find(&rest[9..], b"]]>")? + i + 12;
+            out.raw.push(i..end);
+            i = end;
+            continue;
+        }
+        if rest.starts_with(b"<?") {
+            let end = find(&rest[2..], b"?>")? + i + 4;
+            out.raw.push(i..end);
+            i = end;
+            continue;
+        }
+        if rest.starts_with(b"<!") {
+            let end = rest.iter().position(|&b| b == b'>')? + i + 1;
+            out.raw.push(i..end);
+            i = end;
+            continue;
+        }
+        if rest.len() > 1 && rest[0] == b'<' && (rest[1].is_ascii_alphabetic() || rest[1] == b'/') {
+            let end = tag_end(src, i, flavor, &mut out.raw)?;
+            out.tags.push(i..end);
+            let closing = rest[1] == b'/';
+            let self_closing = src[..end].ends_with(b"/>");
+            let name = String::from_utf8_lossy(tag_name(src, i)).to_ascii_lowercase();
+            i = end;
+            if !closing
+                && !self_closing
+                && flavor != Flavor::Xml
+                && RAW_ELEMENTS.contains(&name.as_str())
+            {
+                let close = format!("</{name}");
+                let body_end = find_ci(&src[i..], close.as_bytes())? + i;
+                let tag = &src[out.tags.last().unwrap().clone()];
+                let ts = find_ci(tag, b"lang=\"ts\"").is_some()
+                    || find_ci(tag, b"lang='ts'").is_some()
+                    || find_ci(tag, b"lang=\"typescript\"").is_some()
+                    || flavor == Flavor::Astro;
+                if name == "script" && flavor.html() {
+                    out.scripts.push((i..body_end, ts));
+                } else {
+                    out.raw.push(i..body_end);
+                }
+                i = body_end;
+            }
+            continue;
+        }
+        match flavor {
+            Flavor::Razor => {
+                if rest.starts_with(b"@@") {
+                    out.raw.push(i..i + 2);
+                    i += 2;
+                    continue;
+                }
+                if rest.starts_with(b"@*") {
+                    let end = find(&rest[2..], b"*@")? + i + 4;
+                    out.drops.push(i..end);
+                    i = end;
+                    continue;
+                }
+                if rest.starts_with(b"@{") || rest.starts_with(b"@(") {
+                    let (open, close) = if rest[1] == b'{' {
+                        (b'{', b'}')
+                    } else {
+                        (b'(', b')')
+                    };
+                    let end = balanced_end(src, i + 1, open, close)?;
+                    razor_block(src, i..end, &mut out);
+                    i = end;
+                    continue;
+                }
+                if rest.first() == Some(&b'@') && rest.get(1).is_some_and(u8::is_ascii_alphabetic) {
+                    // A Razor keyword runs to the end of its line, or through
+                    // the braced block it opens on that line.
+                    let line_end = rest
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .map_or(src.len(), |p| i + p);
+                    let mut j = i + 1;
+                    let mut block = None;
+                    while j < line_end {
+                        match src[j] {
+                            b'(' => j = balanced_end(src, j, b'(', b')')?,
+                            b'"' => j = template_end(src, j)?,
+                            b'{' => {
+                                block = Some(balanced_end(src, j, b'{', b'}')?);
+                                break;
+                            }
+                            _ => j += 1,
+                        }
+                    }
+                    // C# style puts the block's brace on the next line.
+                    if block.is_none() {
+                        let k = line_end
+                            + src[line_end..]
+                                .iter()
+                                .take_while(|b| b.is_ascii_whitespace())
+                                .count();
+                        if src.get(k) == Some(&b'{') {
+                            block = Some(balanced_end(src, k, b'{', b'}')?);
+                        }
+                    }
+                    let end = block.unwrap_or(line_end).max(j);
+                    razor_block(src, i..end, &mut out);
+                    i = end;
+                    continue;
+                }
+            }
+            Flavor::Blade => {
+                if rest.starts_with(b"@{{") {
+                    let end = find(&rest[3..], b"}}")? + i + 5;
+                    out.raw.push(i..end);
+                    i = end;
+                    continue;
+                }
+                if rest.starts_with(b"{{--") {
+                    let end = find(&rest[4..], b"--}}")? + i + 8;
+                    out.drops.push(i..end);
+                    i = end;
+                    continue;
+                }
+                if let Some((open, close)) = [
+                    (&b"{{"[..], &b"}}"[..]),
+                    (b"{!!", b"!!}"),
+                    (b"@php", b"@endphp"),
+                    (b"@verbatim", b"@endverbatim"),
+                ]
+                .into_iter()
+                .find(|(o, _)| rest.starts_with(o))
+                {
+                    let end = find(&rest[open.len()..], close)? + i + open.len() + close.len();
+                    out.raw.push(i..end);
+                    i = end;
+                    continue;
+                }
+                if rest.first() == Some(&b'@') && rest.get(1).is_some_and(u8::is_ascii_alphabetic) {
+                    let name = rest[1..]
+                        .iter()
+                        .take_while(|b| b.is_ascii_alphanumeric())
+                        .count();
+                    let mut end = i + 1 + name;
+                    if src.get(end) == Some(&b'(') {
+                        end = balanced_end(src, end, b'(', b')')?;
+                    }
+                    out.raw.push(i..end);
+                    i = end;
+                    continue;
+                }
+            }
+            Flavor::Liquid => {
+                if rest.starts_with(b"{%") {
+                    let end = find(&rest[2..], b"%}")? + i + 4;
+                    let inner = src[i + 2..end - 2]
+                        .strip_prefix(b"-")
+                        .unwrap_or(&src[i + 2..end - 2])
+                        .trim_ascii_start();
+                    let word: Vec<u8> = inner
+                        .iter()
+                        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'#')
+                        .copied()
+                        .collect();
+                    if word.first() == Some(&b'#') {
+                        out.drops.push(i..end);
+                        i = end;
+                    } else if word == b"comment" || word == b"raw" {
+                        let closing = if word == b"comment" {
+                            "endcomment"
+                        } else {
+                            "endraw"
+                        };
+                        let close = liquid_tag(src, end, closing)?;
+                        if word == b"comment" {
+                            out.drops.push(i..close);
+                        } else {
+                            out.raw.push(i..close);
+                        }
+                        i = close;
+                    } else {
+                        out.raw.push(i..end);
+                        i = end;
+                    }
+                    continue;
+                }
+                if rest.starts_with(b"{{") {
+                    let end = find(&rest[2..], b"}}")? + i + 4;
+                    out.raw.push(i..end);
+                    i = end;
+                    continue;
+                }
+            }
+            Flavor::Vue => {
+                if rest.starts_with(b"{{") {
+                    let end = find(&rest[2..], b"}}")? + i + 4;
+                    out.raw.push(i..end);
+                    i = end;
+                    continue;
+                }
+            }
+            Flavor::Svelte | Flavor::Astro => {
+                if rest[0] == b'{' {
+                    let end = balanced_end(src, i, b'{', b'}')?;
+                    out.raw.push(i..end);
+                    i = end;
+                    continue;
+                }
+            }
+            Flavor::Xml => {}
+        }
+        i += 1;
+    }
+    out.drops = out.drops.into_iter().map(|r| own_line(src, r)).collect();
+    Some(out)
+}
+
+// The end of the `{% <name> %}` tag (with optional `-` trim markers) after
+// `from`, or None.
+fn liquid_tag(src: &[u8], from: usize, name: &str) -> Option<usize> {
+    let mut at = from;
+    loop {
+        let open = find(&src[at..], b"{%")? + at;
+        let end = find(&src[open + 2..], b"%}")? + open + 4;
+        let inner = src[open + 2..end - 2]
+            .strip_prefix(b"-")
+            .unwrap_or(&src[open + 2..end - 2])
+            .trim_ascii();
+        let inner = inner.strip_suffix(b"-").unwrap_or(inner).trim_ascii();
+        if inner == name.as_bytes() {
+            return Some(end);
+        }
+        at = end;
+    }
+}
+
+// A Razor code region is kept byte for byte, except Razor comments in it
+// that lie outside its C# literals and comments.
+fn razor_block(src: &[u8], block: Range<usize>, out: &mut Scan) {
+    let mut j = block.start;
+    let mut kept = block.start;
+    while j < block.end {
+        let rest = &src[j..block.end];
+        if rest.starts_with(b"//") {
+            j += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+        } else if rest.starts_with(b"/*") {
+            j += find(&rest[2..], b"*/").map_or(rest.len(), |p| p + 4);
+        } else if rest[0] == b'"' {
+            j = template_end(src, j).unwrap_or(block.end).min(block.end);
+        } else if rest[0] == b'\'' {
+            j = quoted_end(src, j).unwrap_or(j + 1).min(block.end);
+        } else if rest.starts_with(b"@*") {
+            match find(&rest[2..], b"*@") {
+                Some(p) => {
+                    out.raw.push(kept..j);
+                    out.drops.push(j..j + p + 4);
+                    j += p + 4;
+                    kept = j;
+                }
+                None => j = block.end,
+            }
+        } else {
+            j += 1;
+        }
+    }
+    out.raw.push(kept..block.end);
+}
+
+// A comment alone on its line takes the whole line, newline included, so
+// adding or removing it leaves the surrounding text identical.
+fn own_line(src: &[u8], r: Range<usize>) -> Range<usize> {
+    let line_start = src[..r.start]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |p| p + 1);
+    let line_end = src[r.end..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(src.len(), |p| r.end + p);
+    let blank = |s: &[u8]| s.iter().all(|b| b == &b' ' || b == &b'\t' || b == &b'\r');
+    if blank(&src[line_start..r.start]) && blank(&src[r.end..line_end]) {
+        line_start..(line_end + 1).min(src.len())
+    } else {
+        r
+    }
+}

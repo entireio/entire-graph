@@ -81,20 +81,211 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
             Some(tree_keys(root, language, src, entities, &ranges))
         }
         None => {
-            // Fixed-form Fortran gives column 6 and column 1 meanings the
-            // free-form table does not model, so it keeps the text comparison.
+            if let Some(flavor) = markup::Flavor::of(language) {
+                let tokens = markup_tokens(flavor, src)?;
+                return Some(token_keys(&tokens, entities, &ranges, |e| {
+                    hash(&e.signature)
+                }));
+            }
             let lower = path.to_ascii_lowercase();
             let fixed_form = language == "Fortran"
                 && [".f", ".for", ".ftn", ".f77", ".fpp"]
                     .iter()
                     .any(|ext| lower.ends_with(ext));
             if fixed_form {
-                return None;
+                let tokens = owned(src, &lexical::fixed_form(src)?);
+                return Some(token_keys(&tokens, entities, &ranges, |e| {
+                    hash(&e.signature)
+                }));
             }
             lexical::syntax(language)
                 .and_then(|syntax| lexical_keys(&syntax, src, entities, &ranges))
         }
     }
+}
+
+#[path = "change_markup.rs"]
+mod markup;
+
+// How whitespace in markup text is keyed: kept byte for byte (template
+// output, raw elements), reduced to one separator (HTML text, tag
+// interiors), or dropped between two tags (XML).
+#[derive(Clone, Copy, PartialEq)]
+enum Space {
+    Verbatim,
+    Separator,
+    BetweenTags,
+}
+
+// Tokens of a markup file: dropped comments leave nothing, script regions
+// are keyed through their grammar, attribute values, raw regions and code
+// blocks keep every byte, and text follows the flavor's whitespace rule.
+// Whitespace on both sides of a dropped comment joins into one token.
+fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>, Vec<u8>)>> {
+    let scan = markup::scan(flavor, src)?;
+    let text_space = match flavor {
+        markup::Flavor::Xml => Space::BetweenTags,
+        markup::Flavor::Vue | markup::Flavor::Svelte | markup::Flavor::Astro => Space::Separator,
+        _ => Space::Verbatim,
+    };
+    let inside =
+        |list: &[Range<usize>], at: usize| list.iter().position(|r| r.start <= at && at < r.end);
+    let mut out: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
+    // Pending whitespace: where it started, its bytes, and its rule.
+    let mut ws: Option<(usize, Vec<u8>, Space)> = None;
+    let flush = |out: &mut Vec<(Range<usize>, Vec<u8>)>,
+                 ws: &mut Option<(usize, Vec<u8>, Space)>,
+                 next: Option<u8>| {
+        let Some((start, bytes, rule)) = ws.take() else {
+            return;
+        };
+        let at = start..start + 1;
+        match rule {
+            Space::Verbatim => out.push((at, bytes)),
+            Space::Separator => {
+                let prev = out.last().and_then(|(_, t)| t.last().copied());
+                let joins =
+                    |b: Option<u8>| b.is_some_and(|b| matches!(b, b'=' | b'/' | b'>' | b'<'));
+                if !(joins(prev) || joins(next)) && !out.is_empty() {
+                    out.push((start..start, Vec::new()));
+                }
+            }
+            Space::BetweenTags => {
+                let prev = out.last().and_then(|(_, t)| t.last().copied());
+                if !(prev == Some(b'>') && matches!(next, Some(b'<') | None)) {
+                    out.push((at, bytes));
+                }
+            }
+        }
+    };
+    let mut i = 0;
+    while i < src.len() {
+        if let Some(d) = inside(&scan.drops, i) {
+            i = scan.drops[d].end;
+            continue;
+        }
+        if let Some(s) = scan.scripts.iter().position(|(r, _)| r.start == i) {
+            let (range, ts) = scan.scripts[s].clone();
+            flush(&mut out, &mut ws, None);
+            match script_tokens(src, range.clone(), ts) {
+                Some(tokens) => out.extend(owned(src, &tokens)),
+                None => verbatim(src, range.clone(), &mut out),
+            }
+            i = range.end;
+            continue;
+        }
+        let rule = if inside(&scan.raw, i).is_some() {
+            Space::Verbatim
+        } else if inside(&scan.tags, i).is_some() {
+            Space::Separator
+        } else {
+            text_space
+        };
+        if let Some(r) = inside(&scan.raw, i).filter(|_| inside(&scan.tags, i).is_some()) {
+            // A quoted attribute value or attribute expression is one token.
+            let r = scan.raw[r].clone();
+            flush(&mut out, &mut ws, Some(src[i]));
+            out.push((i..r.end, src[i..r.end].to_vec()));
+            i = r.end;
+            continue;
+        }
+        let b = src[i];
+        if b.is_ascii_whitespace() {
+            match &mut ws {
+                Some((_, bytes, _)) => bytes.push(b),
+                None => ws = Some((i, vec![b], rule)),
+            }
+            i += 1;
+            continue;
+        }
+        flush(&mut out, &mut ws, Some(b));
+        // A run of non-whitespace bytes up to the next region boundary.
+        let start = i;
+        while i < src.len()
+            && !src[i].is_ascii_whitespace()
+            && (i == start
+                || (inside(&scan.drops, i).is_none()
+                    && !scan.scripts.iter().any(|(r, _)| r.start == i)
+                    && !scan.raw.iter().any(|r| r.start == i)
+                    && !scan.tags.iter().any(|r| r.start == i || r.end == i)
+                    && !scan.raw.iter().any(|r| r.end == i)))
+        {
+            i += 1;
+        }
+        out.push((start..i, src[start..i].to_vec()));
+    }
+    flush(&mut out, &mut ws, None);
+    Some(out)
+}
+
+// Every byte of `range` as whitespace and non-whitespace runs.
+fn verbatim(src: &[u8], range: Range<usize>, out: &mut Vec<(Range<usize>, Vec<u8>)>) {
+    let mut i = range.start;
+    while i < range.end {
+        let space = src[i].is_ascii_whitespace();
+        let start = i;
+        while i < range.end && src[i].is_ascii_whitespace() == space {
+            i += 1;
+        }
+        out.push((start..i, src[start..i].to_vec()));
+    }
+}
+
+// Grammar tokens of a script region, in file coordinates: leaves and string
+// literals, comments a tool does not read dropped. None when the region does
+// not parse cleanly.
+fn script_tokens(src: &[u8], range: Range<usize>, ts: bool) -> Option<Vec<Range<usize>>> {
+    let language = if ts { "TypeScript" } else { "JavaScript" };
+    let grammar = tree_grammar(
+        language,
+        if ts { "a.ts" } else { "a.js" },
+        &src[range.clone()],
+    )?;
+    let mut parser = Parser::new(grammar);
+    let body = &src[range.clone()];
+    let tree = parser.parse(body)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let (start, end) = (n.start(), n.end());
+        if start == end {
+            continue;
+        }
+        let ty = n.ty();
+        if is_comment(ty) {
+            if directive(n.text(body), start, body, language) {
+                out.push(range.start + start..range.start + end);
+            }
+            continue;
+        }
+        let children = n.all_children();
+        if children.is_empty() || is_atomic(ty) {
+            if !n.text(body).iter().all(u8::is_ascii_whitespace) {
+                out.push(range.start + start..range.start + end);
+            }
+            continue;
+        }
+        let mut at = end;
+        for child in children.iter().rev() {
+            if body[child.end()..at]
+                .iter()
+                .any(|b| !b.is_ascii_whitespace())
+            {
+                // Text no child covers is content, as in the tree walk.
+                return None;
+            }
+            stack.push(*child);
+            at = child.start();
+        }
+        if body[start..at].iter().any(|b| !b.is_ascii_whitespace()) {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 // The exact declaration bytes when the parser recorded them, else its lines.
@@ -529,15 +720,8 @@ impl Walk<'_> {
             if self.skip.iter().any(|r| r.start <= start && end <= r.end) {
                 continue;
             }
-            if is_comment(ty) {
-                // A comment a tool reads is kept whole: its own children
-                // (Rust's doc_comment) are comment-typed too.
-                if directive(n.text(self.src), start, self.src, self.language) {
-                    let text = &self.src[start.max(window.start)..end.min(window.end)];
-                    self.token(text.trim_ascii());
-                }
-                continue;
-            }
+            // A member's doc comment belongs to the member's placeholder, so it
+            // never shows in its container's keys.
             if let Some(i) = self
                 .nested
                 .iter()
@@ -546,6 +730,15 @@ impl Walk<'_> {
                 if !placed[i] {
                     placed[i] = true;
                     self.token(NESTED.as_bytes());
+                }
+                continue;
+            }
+            if is_comment(ty) {
+                // A comment a tool reads is kept whole: its own children
+                // (Rust's doc_comment) are comment-typed too.
+                if directive(n.text(self.src), start, self.src, self.language) {
+                    let text = &self.src[start.max(window.start)..end.min(window.end)];
+                    self.token(text.trim_ascii());
                 }
                 continue;
             }
@@ -622,7 +815,11 @@ fn decorations(
         if n.start() >= header_end {
             continue;
         }
-        if is_decoration(n.ty(), language) {
+        // A doc comment the grammar placed inside the declaration's own
+        // span (Dart's `///` before a method signature) decorates it too.
+        if is_decoration(n.ty(), language)
+            || (is_comment(n.ty()) && doc_comment(n.text(src), language))
+        {
             found.push(n.start()..n.end());
         } else {
             stack.extend(n.all_children());
@@ -707,8 +904,26 @@ fn starting_within<'a>(
 // declaration `i`. Two declarations with the same span are co-declared (Go's
 // `var A, B int`), not nested: each keeps the shared text in its own keys, so
 // an edit there reports both.
-fn contains(outer: &Range<usize>, extent: &Range<usize>, span: &Range<usize>) -> bool {
-    outer.start <= extent.start && extent.end <= outer.end && span != outer
+fn contains(
+    outer: &Range<usize>,
+    extent: &Range<usize>,
+    span: &Range<usize>,
+    outer_kind: &str,
+    inner_kind: &str,
+) -> bool {
+    // A file-level container whose only member spans the same lines (a
+    // GDScript file holding one function) holds that member.
+    const CONTAINERS: &[&str] = &[
+        "class",
+        "module",
+        "document",
+        "program",
+        "unit",
+        "namespace",
+        "package",
+    ];
+    let wraps = CONTAINERS.contains(&outer_kind) && !CONTAINERS.contains(&inner_kind);
+    outer.start <= extent.start && extent.end <= outer.end && (span != outer || wraps)
 }
 
 fn tree_keys(
@@ -741,10 +956,26 @@ fn tree_keys(
         .map(|(range, entity)| {
             let nodes = exact_nodes(root, range);
             let Some(&outer) = nodes.first() else {
+                // No node has exactly this span (Dart splits a method into
+                // sibling signature and body nodes): the node that starts
+                // it still carries the decorations in front of it.
+                let first = spanning(root, range)
+                    .all_children()
+                    .into_iter()
+                    .find(|c| c.start() == range.start && c.end() <= range.end);
+                let decorations = first
+                    .map(|n| decorations(n, n.start(), root, src, language))
+                    .unwrap_or_default();
+                let extent_start = decorations
+                    .iter()
+                    .map(|r| r.start)
+                    .chain([range.start])
+                    .min()
+                    .unwrap_or(range.start);
                 return Shape {
                     header: None,
-                    decorations: Vec::new(),
-                    extent: range.clone(),
+                    decorations,
+                    extent: extent_start..range.end,
                 };
             };
             let declaration = nodes
@@ -789,7 +1020,16 @@ fn tree_keys(
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
         let shape = &shapes[i];
         walk.nested = starting_within(&order, range)
-            .filter(|&j| j != i && contains(range, &shapes[j].extent, &ranges[j]))
+            .filter(|&j| {
+                j != i
+                    && contains(
+                        range,
+                        &shapes[j].extent,
+                        &ranges[j],
+                        &entities[i].kind,
+                        &entities[j].kind,
+                    )
+            })
             .map(|j| shapes[j].extent.clone())
             .collect();
         walk.skip = shape.decorations.clone();
@@ -849,37 +1089,78 @@ fn lexical_keys(
     entities: &[Entity],
     ranges: &[Range<usize>],
 ) -> Option<Change> {
-    let tokens = lexical::tokens(syntax, src)?;
-    let join = |selected: &mut dyn Iterator<Item = &[u8]>| {
-        let mut out = Vec::new();
-        for t in selected {
-            if t.is_empty() {
-                // A separator token: whitespace between two tokens.
-                out.push(3);
-            } else {
-                out.extend_from_slice(t);
-            }
-            out.push(0);
+    let tokens = owned(src, &lexical::tokens(syntax, src)?);
+    Some(token_keys(&tokens, entities, ranges, |entity| {
+        match lexical::tokens(syntax, entity.signature.as_bytes()) {
+            Some(tokens) => join_tokens(
+                &mut tokens
+                    .iter()
+                    .map(|t| &entity.signature.as_bytes()[t.clone()]),
+            ),
+            // A signature cut through a literal: compare it as written.
+            None => hash(&entity.signature),
         }
-        hash(&String::from_utf8_lossy(&out))
-    };
-    let module = join(&mut tokens.iter().map(|t| &src[t.clone()]));
+    }))
+}
+
+// Token texts from source ranges; an empty range is a separator.
+fn owned(src: &[u8], tokens: &[Range<usize>]) -> Vec<(Range<usize>, Vec<u8>)> {
+    tokens
+        .iter()
+        .map(|t| (t.clone(), src[t.clone()].to_vec()))
+        .collect()
+}
+
+// The hash of a token sequence; an empty token is a whitespace separator.
+fn join_tokens(selected: &mut dyn Iterator<Item = &[u8]>) -> String {
+    let mut out = Vec::new();
+    for t in selected {
+        if t.is_empty() {
+            out.push(3);
+        } else {
+            out.extend_from_slice(t);
+        }
+        out.push(0);
+    }
+    hash(&String::from_utf8_lossy(&out))
+}
+
+// Keys from a file's token ranges (in source order): the module key over
+// all of them, and per entity its tokens with nested entities replaced by a
+// placeholder. `signature` keys an entity's signature.
+fn token_keys(
+    tokens: &[(Range<usize>, Vec<u8>)],
+    entities: &[Entity],
+    ranges: &[Range<usize>],
+    signature: impl Fn(&Entity) -> String,
+) -> Change {
+    let module = join_tokens(&mut tokens.iter().map(|(_, text)| text.as_slice()));
     let order = by_start(ranges.iter().map(|r| r.start));
     let mut keys = Vec::with_capacity(entities.len());
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
         let nested: Vec<&Range<usize>> = starting_within(&order, range)
-            .filter(|&j| j != i && contains(range, &ranges[j], &ranges[j]))
+            .filter(|&j| {
+                j != i
+                    && contains(
+                        range,
+                        &ranges[j],
+                        &ranges[j],
+                        &entities[i].kind,
+                        &entities[j].kind,
+                    )
+            })
             .map(|j| &ranges[j])
             .collect();
         let mut placed = vec![false; nested.len()];
         let mut selected: Vec<&[u8]> = Vec::new();
         // Tokens are in source order, so the declaration's run is one slice.
-        let first = tokens.partition_point(|t| t.start < range.start);
-        for t in tokens[first..]
+        let first = tokens.partition_point(|(t, _)| t.start < range.start);
+        for token in tokens[first..]
             .iter()
-            .take_while(|t| t.start < range.end)
-            .filter(|t| t.end <= range.end)
+            .take_while(|(t, _)| t.start < range.end)
+            .filter(|(t, _)| t.end <= range.end)
         {
+            let (t, text) = (&token.0, &token.1);
             match nested
                 .iter()
                 .position(|r| r.start <= t.start && t.end <= r.end)
@@ -889,29 +1170,21 @@ fn lexical_keys(
                     selected.push(NESTED.as_bytes());
                 }
                 Some(_) => {}
-                None => selected.push(&src[t.clone()]),
+                None => selected.push(text.as_slice()),
             }
         }
-        let body = join(&mut selected.into_iter());
-        let signature = match lexical::tokens(syntax, entity.signature.as_bytes()) {
-            Some(tokens) => join(
-                &mut tokens
-                    .iter()
-                    .map(|t| &entity.signature.as_bytes()[t.clone()]),
-            ),
-            // A signature cut through a literal: compare it as written.
-            None => hash(&entity.signature),
-        };
+        let body = join_tokens(&mut selected.into_iter());
+        let signature = signature(entity);
         keys.push(Keys {
             signature,
             body,
             decoration: String::new(),
         });
     }
-    Some(Change {
+    Change {
         module,
         entities: keys,
-    })
+    }
 }
 
 /// A comment- and literal-aware tokenizer for the semantic languages the diff
@@ -962,6 +1235,15 @@ pub(crate) mod lexical {
         /// Source this table cannot read with certainty; such a file gets no
         /// keys.
         pub ambiguous: fn(&[u8]) -> bool,
+        /// An interpolation hole (open, close byte, nesting byte) inside the
+        /// listed literal forms, which may hold literals of its own (Groovy
+        /// `"${x ? "a" : "b"}"`, DreamMaker `"[f("x")]"`).
+        pub interpolation: Option<(&'static str, u8, u8)>,
+        pub interpolated: &'static [&'static str],
+        /// `/` may open a slashy string (Groovy); the previous token decides.
+        pub slashy: bool,
+        /// `nH` starts a Hollerith constant of n bytes (fixed-form Fortran).
+        pub hollerith: bool,
     }
 
     const NONE: &[&str] = &[];
@@ -970,6 +1252,12 @@ pub(crate) mod lexical {
 
     fn never(_: &[u8]) -> bool {
         false
+    }
+
+    // DreamMaker raw strings take any delimiter after `@`.
+    fn dream_maker_ambiguous(src: &[u8]) -> bool {
+        src.windows(2)
+            .any(|w| w[0] == b'@' && matches!(w[1], b'"' | b'{' | b'\''))
     }
 
     // Robot Framework: a backslash escapes spaces and `#`, which moves cell
@@ -1009,6 +1297,10 @@ pub(crate) mod lexical {
             escaped_identifiers: false,
             word_extra: b"",
             ambiguous: never,
+            interpolation: None,
+            interpolated: &[],
+            slashy: false,
+            hollerith: false,
         };
         Some(match language {
             // '...' only, backslash escapes; // and non-nesting /* */.
@@ -1095,6 +1387,42 @@ pub(crate) mod lexical {
                 indent: true,
                 ..base
             },
+            // '...', "...", '''...''', """...""", slashy /.../ and dollar-slashy
+            // $/.../$ strings, backslash escapes, ${...} holes in the double,
+            // slashy and dollar-slashy forms; // and /* */ comments. Whether
+            // `/` opens a slashy string follows the previous token, as in
+            // Groovy's own lexer; where that is unclear the file gets no keys.
+            "Groovy" => Syntax {
+                line: C,
+                block: CB,
+                strings: &[
+                    ("\"\"\"", "\"\"\"", true),
+                    ("'''", "'''", true),
+                    ("$/", "/$", true),
+                    ("\"", "\"", false),
+                    ("'", "'", false),
+                ],
+                interpolation: Some(("${", b'}', b'{')),
+                interpolated: &["\"\"\"", "\"", "$/", "/"],
+                slashy: true,
+                ..base
+            },
+            // "..." with [...] embedded expressions, {"..."} text documents,
+            // '...' file references, backslash escapes; // and nesting /* */
+            // comments; indentation is structure. Raw strings (@"...") are
+            // not modelled, so a file with one gets no keys.
+            "DreamMaker" => Syntax {
+                line: C,
+                block: CB,
+                nested_blocks: true,
+                strings: &[("{\"", "\"}", true), ("\"", "\"", false), ("'", "'", false)],
+                interpolation: Some(("[", b']', b'[')),
+                interpolated: &["{\"", "\""],
+                lines: true,
+                indent: true,
+                ambiguous: dream_maker_ambiguous,
+                ..base
+            },
             // No literals; # starts a comment only at a cell start, and `\#`
             // is an escaped hash; cells are separated by two or more spaces.
             "Robot Framework" => Syntax {
@@ -1145,16 +1473,44 @@ pub(crate) mod lexical {
 
     // The end of a literal whose body starts at `body`, or None when it is
     // never closed (or breaks at a line end it may not span).
-    fn literal_end(
+
+    // A literal's end, entering interpolation holes, which hold code with
+    // literals of their own and nested brackets.
+    fn literal_end_in(
         src: &[u8],
         body: usize,
         close: &str,
         multiline: bool,
         escape: Escape,
+        hole: Option<(&str, u8, u8)>,
+        strings: &[(&str, &str, bool)],
     ) -> Option<usize> {
         let close = close.as_bytes();
         let mut j = body;
         while j < src.len() {
+            if let Some((open, end, nest)) = hole {
+                if src[j..].starts_with(open.as_bytes()) {
+                    let mut depth = 1;
+                    j += open.len();
+                    while depth > 0 {
+                        let b = *src.get(j)?;
+                        if let Some((o, c, m)) = strings
+                            .iter()
+                            .find(|(o, _, _)| src[j..].starts_with(o.as_bytes()))
+                        {
+                            j = literal_end_in(src, j + o.len(), c, *m, escape, hole, strings)?;
+                            continue;
+                        }
+                        if b == nest {
+                            depth += 1;
+                        } else if b == end {
+                            depth -= 1;
+                        }
+                        j += 1;
+                    }
+                    continue;
+                }
+            }
             if src[j..].starts_with(close) {
                 if escape == Escape::Doubled && src[j + close.len()..].starts_with(close) {
                     j += 2 * close.len();
@@ -1354,7 +1710,18 @@ pub(crate) mod lexical {
                 continue;
             }
             if let Some((open, close, multiline)) = literal(i) {
-                let end = literal_end(src, i + open.len(), close, *multiline, syntax.escape)?;
+                let hole = syntax
+                    .interpolation
+                    .filter(|_| syntax.interpolated.contains(open));
+                let end = literal_end_in(
+                    src,
+                    i + open.len(),
+                    close,
+                    *multiline,
+                    syntax.escape,
+                    hole,
+                    syntax.strings,
+                )?;
                 out.push(i..end);
                 i = end;
                 continue;
@@ -1373,7 +1740,54 @@ pub(crate) mod lexical {
                 out.push(start..i);
                 continue;
             }
+            if syntax.slashy && b == b'/' {
+                // Groovy reads `/` as division after a value and as a slashy
+                // string after an operator, an opening bracket or `return`.
+                let prev = out
+                    .iter()
+                    .rev()
+                    .find(|t| !t.is_empty())
+                    .map(|t| &src[t.clone()]);
+                let Some(prev) = prev else { return None };
+                let last = *prev.last()?;
+                let keyword =
+                    [&b"return"[..], b"case", b"in", b"assert", b"when", b"yield"].contains(&prev);
+                let value = !keyword
+                    && (name_byte(syntax, last) || matches!(last, b')' | b']' | b'"' | b'\''));
+                if !value {
+                    if last == b'}' {
+                        return None;
+                    }
+                    let end = literal_end_in(
+                        src,
+                        i + 1,
+                        "/",
+                        true,
+                        syntax.escape,
+                        syntax.interpolation,
+                        syntax.strings,
+                    )?;
+                    out.push(i..end);
+                    i = end;
+                    continue;
+                }
+            }
             let start = i;
+            if syntax.hollerith && b.is_ascii_digit() && (i == 0 || !name_byte(syntax, src[i - 1]))
+            {
+                let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+                if matches!(src.get(i + digits), Some(b'H' | b'h')) {
+                    // `nH` and the next n bytes form a Hollerith constant.
+                    let n: usize = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
+                    let end = i + digits + 1 + n;
+                    if end > src.len() || src[i + digits + 1..end].contains(&b'\n') {
+                        return None;
+                    }
+                    out.push(i..end);
+                    i = end;
+                    continue;
+                }
+            }
             if word(b) || syntax.word_extra.contains(&b) {
                 // A name runs over its language's name bytes, so Lisp's
                 // `foo-bar` is one token and `foo - bar` three.
@@ -1397,6 +1811,95 @@ pub(crate) mod lexical {
                 i = i.max(start + 1);
             }
             out.push(start..i);
+        }
+        Some(out)
+    }
+
+    /// Tokens of a fixed-form Fortran file, or None. Column 1 `C`, `c`, `*`
+    /// or `!` makes a comment line (one whose text opens with `$` or a
+    /// three-letter `XXX$` prefix, such as `C$OMP` or `CDIR$`, is a directive
+    /// and stays); `D` debug lines stay whole; columns 1-5 hold a label;
+    /// a column-6 character other than blank or `0` continues the previous
+    /// line; the rest is read with doubled-quote literals, Hollerith
+    /// constants and `!` comments. A tab in columns 1-6 is not modelled.
+    pub(crate) fn fixed_form(src: &[u8]) -> Option<Vec<Range<usize>>> {
+        let body = Syntax {
+            line: &["!"],
+            strings: &[("\'", "\'", false), ("\"", "\"", false)],
+            escape: Escape::Doubled,
+            hollerith: true,
+            ..syntax("Pascal")?
+        };
+        let body = Syntax { block: &[], ..body };
+        let mut out: Vec<Range<usize>> = Vec::new();
+        let mut at = 0;
+        let mut previous_end: Option<usize> = None;
+        while at < src.len() {
+            let end = src[at..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(src.len(), |p| at + p);
+            let line = &src[at..end];
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            let next = (end + 1).min(src.len());
+            if line.iter().take(6).any(|&b| b == b'\t') {
+                return None;
+            }
+            if line.iter().all(u8::is_ascii_whitespace) {
+                at = next;
+                continue;
+            }
+            let first = line[0];
+            if matches!(first, b'C' | b'c' | b'*' | b'!') {
+                let text = &line[1..];
+                let directive = text.first() == Some(&b'$')
+                    || (text.len() > 3
+                        && text[..3].iter().all(u8::is_ascii_alphabetic)
+                        && text[3] == b'$');
+                if directive {
+                    if let Some(p) = previous_end {
+                        out.push(p..p + 1);
+                    }
+                    out.push(at..at + line.len());
+                    previous_end = Some(end.min(src.len().saturating_sub(1)));
+                }
+                at = next;
+                continue;
+            }
+            let continuation = line.len() > 5 && !matches!(line[5], b' ' | b'0');
+            if !continuation {
+                if let Some(p) = previous_end {
+                    out.push(p..p + 1);
+                }
+            }
+            if matches!(first, b'D' | b'd') {
+                out.push(at..at + line.len());
+            } else {
+                let label = &line[..line.len().min(5)];
+                let mut k = 0;
+                while k < label.len() {
+                    if label[k].is_ascii_whitespace() {
+                        k += 1;
+                        continue;
+                    }
+                    let start = k;
+                    while k < label.len() && !label[k].is_ascii_whitespace() {
+                        k += 1;
+                    }
+                    out.push(at + start..at + k);
+                }
+                if continuation {
+                    out.push(at + 5..at + 6);
+                }
+                if line.len() > 6 {
+                    let offset = at + 6;
+                    for t in tokens(&body, &line[6..])? {
+                        out.push(offset + t.start..offset + t.end);
+                    }
+                }
+            }
+            previous_end = Some(end.min(src.len().saturating_sub(1)));
+            at = next;
         }
         Some(out)
     }
