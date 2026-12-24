@@ -246,7 +246,9 @@ Compared by bytes (the file falls back):
 - Java and Scala comments holding a `\u` escape; Groovy files with a `\u`
   escape, a `$` (GString interpolation, dollar-slashy strings) or a `/` outside
   a `//` or `/* */` comment (slashy strings and division read alike);
-  free-form Fortran with a Hollerith constant (`5H !x`).
+  free-form Fortran with a Hollerith constant (`5H !x`); a Pascal comment
+  holding another comment opener, since whether comments nest depends on the
+  compiler mode.
 - DreamMaker embedded `[...]` expressions and raw strings (`@"`, `@{`, ...);
   GDScript node paths (`$Node/Path`, `%Unique`) and `&"..."`, `^"..."`
   literals; SystemVerilog macro stringification and token pasting; Visual Basic

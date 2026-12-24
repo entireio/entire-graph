@@ -49,8 +49,20 @@ impl Change {
     /// re-saving a decoded file (UTF-16, UTF-32, Windows-1252) in another
     /// encoding is still reported.
     pub(crate) fn mark_encoding(&mut self, original: &[u8]) {
-        let prefix = &original[..original.len().min(4)];
-        self.module = hash(&format!("{}\u{3}{prefix:?}", self.module));
+        // The decoder's own order: a UTF-32 mark, a UTF-16 mark, or no mark
+        // (Windows-1252). Only the encoding is folded in, not content.
+        let encoding = if original.starts_with(&[0xFF, 0xFE, 0, 0]) {
+            "UTF-32LE"
+        } else if original.starts_with(&[0, 0, 0xFE, 0xFF]) {
+            "UTF-32BE"
+        } else if original.starts_with(&[0xFF, 0xFE]) {
+            "UTF-16LE"
+        } else if original.starts_with(&[0xFE, 0xFF]) {
+            "UTF-16BE"
+        } else {
+            "Windows-1252"
+        };
+        self.module = hash(&format!("{}\u{3}{encoding}", self.module));
     }
 }
 
@@ -1915,6 +1927,44 @@ pub(crate) mod lexical {
         })
     }
 
+    // Pascal: whether comments nest depends on the compiler mode (Free
+    // Pascal nests them in its own modes or with `{$nestedcomments on}`), so
+    // a comment that holds another comment opener is not modelled.
+    fn pascal_unmodelled(src: &[u8]) -> bool {
+        let mut i = 0;
+        while i < src.len() {
+            let rest = &src[i..];
+            let (body, end) = if rest.starts_with(b"//") {
+                i += rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+                continue;
+            } else if rest[0] == b'{' {
+                match rest.iter().position(|&b| b == b'}') {
+                    Some(p) => (&rest[1..p], p + 1),
+                    None => return true,
+                }
+            } else if rest.starts_with(b"(*") {
+                match rest[2..].windows(2).position(|w| w == b"*)") {
+                    Some(p) => (&rest[2..2 + p], p + 4),
+                    None => return true,
+                }
+            } else if rest[0] == b'\'' {
+                i += 1 + rest[1..]
+                    .iter()
+                    .position(|&b| b == b'\'' || b == b'\n')
+                    .map_or(rest.len() - 1, |p| p + 1);
+                continue;
+            } else {
+                i += 1;
+                continue;
+            };
+            if body.contains(&b'{') || body.windows(2).any(|w| w == b"(*") {
+                return true;
+            }
+            i += end;
+        }
+        false
+    }
+
     // GDScript: `$Node/Path` and `%Unique` node paths and the `&"name"` and
     // `^"path"` literals, where spacing changes the meaning, are not modelled.
     fn gdscript_unmodelled(src: &[u8]) -> bool {
@@ -2020,6 +2070,7 @@ pub(crate) mod lexical {
                 block: &[("{", "}"), ("(*", "*)")],
                 strings: &[("'", "'", false)],
                 escape: Escape::Doubled,
+                unmodelled: pascal_unmodelled,
                 ..base
             },
             // '...' and "..." with doubled quotes; ! comments (!$omp and

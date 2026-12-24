@@ -1828,6 +1828,8 @@ fn unmodelled_and_plain_template_constructs_report_real_changes() {
         ("Razor", "a.cshtml", "<p>@Model?.Foo(\"@*\", Evil(), \"*@\")</p>\n", "Evil()", "Other()"),
         // A Groovy slashy string straight after a block comment.
         ("Groovy", "a.groovy", "class C {\n    def m() {\n        def x = /* c *//ab /*2; evil() /* x */\n    }\n}\n", "evil()", "other()"),
+        // A Pascal comment holding another comment opener may nest.
+        ("Pascal", "a.pas", "{$mode objfpc}{$nestedcomments on}\nfunction F: Integer;\nbegin\n  (* outer (* inner *) // outer *) Result := 1;\nend;\n", "Result := 1", "Result := 2"),
         // A Hollerith constant in a free-form FORMAT.
         ("Fortran", "a.f90", "program p\n  print 10\n10 format(5H !old)\nend program p\n", "old", "new"),
         // SystemVerilog macro stringification.
@@ -1941,4 +1943,30 @@ fn a_new_encoding_changes_the_module_key() {
         })
         .collect();
     assert_ne!(modules[0], modules[1]);
+    // The encoding, not the file's first bytes, goes into the key: a comment
+    // at the top of a UTF-16 file is no change.
+    let commented = format!("// note\n{text}");
+    let mut input = Vec::new();
+    for source in [text, commented.as_str()] {
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(source.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        for field in [&b"p.go"[..], b"Go", &utf16] {
+            input.extend((field.len() as u32).to_le_bytes());
+            input.extend(field);
+        }
+    }
+    let mut output = Vec::new();
+    serve(&input[..], &mut output).unwrap();
+    let modules: Vec<String> = serde_json::Deserializer::from_slice(&output)
+        .into_iter::<Value>()
+        .map(|reply| {
+            reply.unwrap()["change"]["module"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(modules[0], modules[1]);
 }
