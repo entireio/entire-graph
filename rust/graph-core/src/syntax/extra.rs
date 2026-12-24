@@ -295,9 +295,6 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"anonymous_initializer" if lang == Language::Kotlin => return Some((Method, b"init")),
         b"const_element" if lang == Language::Php => Variable,
-        b"enum_case" if lang == Language::Php && php_enum_const(n, src) => {
-            return Some((Variable, n.ident(src)))
-        }
         b"protocol_declaration" if lang == Language::Swift => Protocol,
         b"typealias_declaration" | b"associatedtype_declaration" if lang == Language::Swift => Type,
         b"protocol_function_declaration" if lang == Language::Swift => {
@@ -528,6 +525,47 @@ fn php_enum_const(n: Node, src: &[u8]) -> bool {
         .is_some_and(|k| k.eq_ignore_ascii_case(b"case"))
 }
 
+// The byte ranges of a masked enum constant's elements, each `NAME = value`
+// as a const_element would span it, read from the original source.
+fn php_const_elements(n: Node, src: &[u8]) -> Vec<(usize, usize)> {
+    let Some(name) = n.child(b"name") else {
+        return Vec::new();
+    };
+    let base = name.start();
+    let code = crate::c::strip(&src[base..n.end()]);
+    let mut spans = Vec::new();
+    let (mut depth, mut from) = (0usize, 0);
+    for (i, &c) in code.iter().enumerate() {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' | b';' if depth == 0 => {
+                spans.push((from, i));
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    spans.push((from, code.len()));
+    spans
+        .into_iter()
+        .filter_map(|(a, b)| {
+            let text = &src[base + a..base + b];
+            let lead = text.len() - text.trim_ascii_start().len();
+            let text = text.trim_ascii();
+            (!text.is_empty()).then(|| (base + a + lead, base + a + lead + text.len()))
+        })
+        .collect()
+}
+
+fn php_const_name(src: &[u8], start: usize) -> &[u8] {
+    let len = src[start..]
+        .iter()
+        .take_while(|&&c| c == b'_' || c.is_ascii_alphanumeric() || c >= 0x80)
+        .count();
+    &src[start..start + len]
+}
+
 fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
     match n.ty() {
         b"field_declaration" if matches!(lang, Language::Java | Language::CSharp) => {
@@ -642,6 +680,14 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             }
             ctx.initializer = false;
         }
+        // The PHP mask parses an enum constant as one bare case. Publish
+        // each of its elements as the class constant it is.
+        if lang == Language::Php && n.ty() == b"enum_case" && php_enum_const(n, src) {
+            for (start, _) in php_const_elements(n, src) {
+                out.emit(n, Variable, ctx.owner, php_const_name(src, start), 0);
+            }
+            continue;
+        }
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
@@ -714,7 +760,6 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                     b"enum_constant"
                         | b"companion_object"
                         | b"const_element"
-                        | b"enum_case"
                         | b"associatedtype_declaration"
                         | b"typealias_declaration"
                         | b"delegate_declaration"
@@ -925,16 +970,23 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
         Language::Php if n.ty() == b"enum_case" && row.kind == Kind::Variable => {
             // Publish the span a class constant's const_element would have:
             // from the name through the value, which the mask blanked.
-            let Some(name) = n.child(b"name") else {
+            let name = &e.name[e.name.len() - row.unqualified..];
+            let Some((start, end)) = php_const_elements(n, src)
+                .into_iter()
+                .find(|&(start, _)| php_const_name(src, start) == name.as_bytes())
+            else {
                 return e;
             };
-            let text = &src[name.start()..n.end()];
-            let text = text.strip_suffix(b";").unwrap_or(text).trim_ascii_end();
+            let text = &src[start..end];
             let block = String::from_utf8_lossy(text);
-            e.start_line = unsafe { ts_node_start_point(name).row as usize + 1 };
+            e.start_line = unsafe { ts_node_start_point(n).row as usize + 1 }
+                + src[n.start()..start]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count();
             e.end_line = e.start_line + text.iter().filter(|&&b| b == b'\n').count();
-            e.source_start_byte = name.start();
-            e.source_end_byte = name.start() + text.len();
+            e.source_start_byte = start;
+            e.source_end_byte = end;
             e.signature = normalize(&block).trim().to_owned();
             e.body_hash = hash(&normalize(&block));
             e.fingerprint = fingerprint(&e, &block);

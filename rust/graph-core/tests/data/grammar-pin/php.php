@@ -5,6 +5,8 @@
 // pin: variable Status.LABELS
 // pin: variable Status.DEFAULT
 // pin: variable Status.PLAIN
+// pin: variable Status.FIRST
+// pin: variable Status.SECOND
 // pin: method Status.label
 // pin: enum Plain
 // pin: method Plain.describe
@@ -30,6 +32,7 @@ enum Status: string implements HasName {
     public const DEFAULT = self::Active;
     #[Deprecated]
     final public const PLAIN = 1;
+    const FIRST = 1, SECOND = [2, 3];
 
     public function label(): string { return self::LABELS[$this->value]; }
     public function name(): string { return helper($this->value); }

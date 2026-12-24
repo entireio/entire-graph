@@ -1024,9 +1024,9 @@ pub(super) fn kotlin_runs(src: &[u8]) -> Vec<(Vec<std::ops::Range<usize>>, usize
 
 // The pinned PHP grammar allows no constant in an enum body: the enum ends
 // in an error at `const` and every member after it is lost. Parse a
-// single-element constant as a bare case instead. Extraction sees the
-// original keyword and publishes the member as the class constant it is.
-// Other forms (several elements, a declared type) keep their parse error.
+// constant as a bare case instead. Extraction sees the original keyword
+// and publishes each element as the class constant it is. A form other than
+// `NAME = value` elements, such as a declared type, keeps its parse error.
 pub(super) fn php(src: &[u8]) -> Vec<u8> {
     pattern!(
         ENUM,
@@ -1082,8 +1082,8 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
 }
 
 // Rewrite the enum member from `at` to the end of `code` when it is a
-// constant with a single element: no comma outside brackets after the
-// keyword.
+// constant whose elements, split at commas outside brackets, each start
+// with `NAME =`.
 fn php_enum_const(code: &[u8], mut at: usize, nested: usize, re: &Regex, out: &mut [u8]) {
     while at < code.len() && code[at].is_ascii_whitespace() {
         at += 1
@@ -1109,21 +1109,23 @@ fn php_enum_const(code: &[u8], mut at: usize, nested: usize, re: &Regex, out: &m
     let Some(cap) = re.captures(&code[at..]) else {
         return;
     };
+    pattern!(ELEMENT, r"^\s*[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*=");
     let mut depth = 0usize;
-    for &c in &code[at + cap.get(0).unwrap().end()..] {
+    let value = at + cap.get(0).unwrap().end();
+    for (i, &c) in code[value..].iter().enumerate() {
         match c {
-            b'(' | b'[' => depth += 1,
-            b')' | b']' => depth = depth.saturating_sub(1),
-            b',' if depth == 0 => return,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 && !ELEMENT.is_match(&code[value + i + 1..]) => return,
             _ => {}
         }
     }
     if nested == 0 {
         // A case value must be a string or integer literal, so blank the
-        // value: the member parses as a bare case up to its semicolon.
-        let value = at + cap.get(0).unwrap().end() - 1;
+        // values and later elements: the member parses as a bare case up
+        // to its semicolon.
         pad(&mut out[at..at + cap.get(1).unwrap().end()], b"case");
-        blank(&mut out[value..code.len()]);
+        blank(&mut out[value - 1..code.len()]);
     }
 }
 

@@ -1013,12 +1013,14 @@ fn php_enum_constant_keeps_the_enum_and_its_members() {
 }
 
 #[test]
-fn php_enum_mask_rewrites_only_single_enum_constants() {
+fn php_enum_mask_rewrites_only_enum_constants() {
     for src in [
         // A class constant already parses.
         &b"<?php\nclass Box {\n    const LIMIT = 3;\n}\n"[..],
-        // Several elements cannot become one case: keep the parse error.
-        b"<?php\nenum E {\n    const A = 1, B = 2;\n}\n",
+        // A declared type is no `NAME = value` element: keep the error.
+        b"<?php\nenum E {\n    const string A = 'a';\n}\n",
+        // Neither is a malformed second element.
+        b"<?php\nenum E {\n    const A = 1, = 2;\n}\n",
         // A variable named $enum is not a declaration.
         b"<?php\n$enum = new X(); if ($enum) { const_fn(); }\n",
         // A semicolon in a line comment ends no member.
@@ -1033,10 +1035,33 @@ fn php_enum_mask_rewrites_only_single_enum_constants() {
             String::from_utf8_lossy(src)
         );
     }
+    // Several elements become one bare case and keep their declarations,
+    // each with its own span, as in a class.
+    let src = b"<?php\nenum E {\n    const A = 1, B = [2, 3],\n        C = 'x';\n    public function f() {}\n}\nclass K {\n    const A = 1, B = [2, 3],\n        C = 'x';\n}\n";
+    let first = format!("<?php\nenum E {{\n    case  A{}\n", " ".repeat(17));
+    assert!(super::mask::php(src).starts_with(first.as_bytes()));
+    let p = parse("E.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    tests::lookup(&p, "method", "E.f");
+    for (name, signature, line) in [
+        ("A", "A = 1", 3),
+        ("B", "B = [2, 3]", 3),
+        ("C", "C = 'x'", 4),
+    ] {
+        let enum_const = tests::lookup(&p, "variable", &format!("E.{name}"));
+        let class_const = tests::lookup(&p, "variable", &format!("K.{name}"));
+        assert_eq!(enum_const.signature, signature);
+        assert_eq!(enum_const.signature, class_const.signature);
+        assert_eq!(enum_const.start_line, line);
+        assert_eq!(
+            &src[enum_const.source_start_byte..enum_const.source_end_byte],
+            signature.as_bytes()
+        );
+    }
     let p = parse(
-        "E.php",
+        "T.php",
         "PHP",
-        b"<?php\nenum E {\n    const A = 1, B = 2;\n    public function f() {}\n}\n",
+        b"<?php\nenum E {\n    const string A = 'a';\n}\n",
     );
     assert_eq!(p.failures[0].code, "E_PARSE_ERROR", "{p:?}");
     let masked = super::mask::php(b"<?php\nenum E {\n    #[A([1])] public const X = [1, 2];\n}\n");
