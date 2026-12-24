@@ -79,7 +79,8 @@ func graphAgentCommand(ctx context.Context, opts Options, args []string, install
 		// input preflight, not a multi-file transaction: a later I/O failure or
 		// concurrent settings change can leave installed guides without the hook.
 		// In a linked worktree Claude Code reads settings.local.json from the main checkout, so
-		// the hook and the status line are looked for, and written, there.
+		// the hook and the status line are looked for, and written, there, unless the main
+		// checkout is the home folder (ClaudeLocalSettingsRoot).
 		settingsRoot := agentsetup.ClaudeLocalSettingsRoot(root)
 		if !*noClaudeHook {
 			if err := agentsetup.CheckClaudeSubagentHook(settingsRoot); err != nil {

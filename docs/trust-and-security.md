@@ -263,7 +263,8 @@ these rules existed misses instead of re-emitting the paths it named.
   (skipped with `--no-claude-hook`) and, only when the user chooses it at the
   prompt or with `--statusline`, a `statusLine` into the per-user
   `.claude/settings.local.json` (the main checkout's, in a linked worktree,
-  as Claude Code reads it); that path is never followed through a symlink
+  as Claude Code reads it, unless the main checkout is the home folder, when it
+  is the worktree's own); that path is never followed through a symlink
   or hard link. When that file exists and no repository ignore rule matches it,
   `setup` appends one anchored line for it to the repository-local
   `.git/info/exclude`, and only after the same Git metadata preflight other Git
