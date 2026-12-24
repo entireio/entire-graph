@@ -2,6 +2,7 @@
 // Valid PHP constructs that the pinned grammar must keep.
 // pin: enum Status
 // pin: field Status.Active
+// pin: field Status.Legacy
 // pin: variable Status.LABELS
 // pin: variable Status.DEFAULT
 // pin: variable Status.PLAIN
@@ -27,6 +28,8 @@ enum Status: string implements HasName {
 
     case Active = 'active';
     case Off = 'off';
+    #[Deprecated]
+    case Legacy = 'legacy';
 
     const LABELS = ['active' => 'On', 'off' => 'Off'];
     public const DEFAULT = self::Active;

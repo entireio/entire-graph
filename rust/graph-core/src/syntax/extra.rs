@@ -517,12 +517,14 @@ fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
     Some((kind, name))
 }
 
-// The PHP mask parses a constant in an enum body as a case. Its original
-// text starts with `const` or a modifier instead of the `case` keyword.
+// The PHP mask parses a constant in an enum body as a case. In the original
+// source its `case` keyword token is `const` or a modifier instead. Check
+// the token, not the node: a node starts at its attributes.
 fn php_enum_const(n: Node, src: &[u8]) -> bool {
-    !n.text(src)
-        .get(..4)
-        .is_some_and(|k| k.eq_ignore_ascii_case(b"case"))
+    n.all_children()
+        .into_iter()
+        .find(|c| c.ty() == b"case")
+        .is_some_and(|keyword| !src[keyword.start()..keyword.end()].eq_ignore_ascii_case(b"case"))
 }
 
 // The byte ranges of a masked enum constant's elements, each `NAME = value`

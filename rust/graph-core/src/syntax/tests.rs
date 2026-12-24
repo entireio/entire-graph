@@ -1070,3 +1070,36 @@ fn php_enum_mask_rewrites_only_enum_constants() {
         b"<?php\nenum E {\n    #[A([1])] case         X         ;\n}\n"
     );
 }
+
+#[test]
+fn php_attributed_enum_case_stays_a_case() {
+    // A case node starts at its attributes; only its keyword tells a real
+    // case from a masked constant.
+    let src = b"<?php\nenum E {\n    #[Deprecated] case Old;\n    #[A] #[B(1)]\n    case New;\n    #[A] const X = 1;\n    public function f() {}\n}\n";
+    let p = parse("E.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    assert_eq!(tests::lookup(&p, "field", "E.Old").signature, "Old");
+    assert_eq!(tests::lookup(&p, "field", "E.New").start_line, 4);
+    assert_eq!(tests::lookup(&p, "variable", "E.X").signature, "X = 1");
+    tests::lookup(&p, "method", "E.f");
+    assert!(
+        !p.entities
+            .iter()
+            .any(|e| e.kind == "variable" && e.name != "E.X"),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn enum_and_annotation_masks_scan_unclosed_input_once() {
+    // Each enum used to rescan to the end of the file, and each annotation
+    // to the end of its unclosed argument list: quadratic in these inputs.
+    let started = std::time::Instant::now();
+    let php = [&b"<?php\n"[..], &b"enum a{".repeat(200_000)].concat();
+    assert_eq!(super::mask::php(&php), php);
+    let kotlin = b"@a(".repeat(300_000);
+    assert!(super::mask::kotlin_runs(&kotlin).is_empty());
+    let kotlin = [b"@a<".repeat(300_000), b"class X".to_vec()].concat();
+    assert!(super::mask::kotlin_runs(&kotlin).is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}

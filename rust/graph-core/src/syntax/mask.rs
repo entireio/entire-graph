@@ -942,20 +942,41 @@ pub(super) fn kotlin_runs(src: &[u8]) -> Vec<(Vec<std::ops::Range<usize>>, usize
         at
     };
     // Annotation arguments are constants (string contents are stripped),
-    // so a brace or semicolon ends the search before a closing bracket.
-    let balanced = |at: usize, open: u8, close: u8| {
-        let mut depth = 0usize;
-        for (i, &c) in code[at..].iter().enumerate() {
-            if matches!(c, b'{' | b'}' | b';') || (open == b'<' && c == b'\n') {
-                return None;
-            }
-            if c == open {
-                depth += 1
-            } else if c == close {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at + i + 1);
+    // so a brace or semicolon closes no bracket opened before it. Match the
+    // brackets in one pass, so a run of unclosed ones costs linear time.
+    let mut closes = std::collections::HashMap::new();
+    let (mut parens, mut squares) = (Vec::new(), Vec::new());
+    for (i, &c) in code.iter().enumerate() {
+        match c {
+            b'(' => parens.push(i),
+            b'[' => squares.push(i),
+            b')' | b']' => {
+                let open = if c == b')' { &mut parens } else { &mut squares };
+                if let Some(at) = open.pop() {
+                    closes.insert(at, i + 1);
                 }
+            }
+            b'{' | b'}' | b';' => {
+                parens.clear();
+                squares.clear();
+            }
+            _ => {}
+        }
+    }
+    // Type arguments of an annotation are short and on one line.
+    let angle = |at: usize| {
+        let mut depth = 0usize;
+        for (i, &c) in code[at..].iter().enumerate().take(256) {
+            match c {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(at + i + 1);
+                    }
+                }
+                b'\n' | b'{' | b'}' | b';' => return None,
+                _ => {}
             }
         }
         None
@@ -969,7 +990,7 @@ pub(super) fn kotlin_runs(src: &[u8]) -> Vec<(Vec<std::ops::Range<usize>>, usize
             i = end + 1
         }
         if code.get(i) == Some(&b'[') {
-            return balanced(i, b'[', b']');
+            return closes.get(&i).copied();
         }
         let mut end = name_end(i);
         if end == i || code[i].is_ascii_digit() {
@@ -979,10 +1000,10 @@ pub(super) fn kotlin_runs(src: &[u8]) -> Vec<(Vec<std::ops::Range<usize>>, usize
             end = name_end(end + 1)
         }
         if code.get(end) == Some(&b'<') {
-            end = balanced(end, b'<', b'>')?
+            end = angle(end)?
         }
         if code.get(end) == Some(&b'(') {
-            end = balanced(end, b'(', b')')?
+            end = *closes.get(&end)?
         }
         Some(end)
     };
@@ -1051,18 +1072,27 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
         i += 1;
     }
     let mut out = src.to_vec();
+    // Each byte is scanned once: a match inside an enum already scanned is
+    // skipped, and an enum that never closes ends the search.
+    let mut scanned = 0;
     for m in ENUM.find_iter(&code) {
-        if m.start() > 0 && matches!(code[m.start() - 1], b'$' | b'>' | b':') {
+        if m.start() < scanned
+            || (m.start() > 0 && matches!(code[m.start() - 1], b'$' | b'>' | b':'))
+        {
             continue;
         }
         let (mut depth, mut nested, mut stmt) = (1usize, 0usize, m.end());
+        scanned = code.len();
         for i in m.end()..code.len() {
             match code[i] {
                 b'{' => depth += 1,
                 b'}' => {
                     depth -= 1;
                     match depth {
-                        0 => break,
+                        0 => {
+                            scanned = i + 1;
+                            break;
+                        }
                         1 => (stmt, nested) = (i + 1, 0),
                         _ => {}
                     }
