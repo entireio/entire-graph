@@ -283,8 +283,10 @@ one million files with `truncated` set.
 A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
 place, so a killed run can leave one behind. The next command that writes the
 cache removes staging files older than 24 hours from the `search`, `records`
-and `stats` families (at most once per hour per process). A live writer keeps
-touching its staging file, so it is never that old.
+and `stats` families. A `.staging-swept` stamp in the cache root limits that
+walk to once per hour across every process sharing the root, so a cache hit
+does not pay for it. A live writer keeps touching its staging file, so it is
+never that old.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched
 for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files

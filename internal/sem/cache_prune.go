@@ -82,7 +82,7 @@ func noteCacheVersionUse(cacheDir, family, version string) {
 	noteCacheVersionRead(cacheDir, family, version)
 	if now := time.Now(); cacheVersionMaintenanceDue("prune\x00"+cacheDir, now) {
 		PruneStaleCacheVersions(cacheDir)
-		sweepStaleCacheStaging(cacheDir, now)
+		sweepStaleCacheStagingThrottled(cacheDir, now)
 	}
 }
 

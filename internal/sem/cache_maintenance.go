@@ -29,6 +29,14 @@ var cacheMeasuredFamilies = []string{"search", "records", "stats", "statusline"}
 // version directory, derived group directory, file.
 const cacheTreeDepth = 2
 
+// cacheStagingSweepEvery is how often, across every process sharing a cache
+// root, the write path walks it for stale staging files.
+const cacheStagingSweepEvery = time.Hour
+
+// cacheStagingSweepStamp is the file in the cache root whose mtime records the
+// last sweep. A fresh one-shot process reads one Lstat and walks nothing.
+const cacheStagingSweepStamp = ".staging-swept"
+
 // cacheMeasureMaxEntries bounds a size walk, so `doctor` on a damaged or
 // enormous cache stays bounded. A walk that reaches it reports Truncated.
 const cacheMeasureMaxEntries = 1_000_000
@@ -133,9 +141,9 @@ func CacheDirInRefusedCheckout(cacheDir string) (string, bool) {
 }
 
 // sweepStaleCacheStaging removes staging files older than CacheStagingMaxAge
-// from every maintained family. It runs on the cache write path (see
-// noteCacheVersionUse), so the next write after a killed run reclaims what that
-// run left. Everything stays beneath the cache root through os.Root, links are
+// from every maintained family. The cache write path reaches it through
+// sweepStaleCacheStagingThrottled (see noteCacheVersionUse), so the next write
+// after a killed run reclaims what that run left. Everything stays beneath the cache root through os.Root, links are
 // never followed, only names with the exact staging shape are touched, and a
 // cache inside a checkout whose Git metadata is refused is left alone.
 // Best-effort: errors are ignored. It returns how many files it removed.
@@ -166,6 +174,41 @@ func sweepStaleCacheStaging(cacheDir string, now time.Time) int {
 		_ = directory.Close()
 	}
 	return removed
+}
+
+// sweepStaleCacheStagingThrottled is the write-path entry: it sweeps only when
+// the root's stamp is missing or older than cacheStagingSweepEvery, and
+// replaces the stamp (a fresh temporary renamed into place, so a planted link
+// at the stamp name is replaced, never followed) before walking. Concurrent
+// processes mostly skip; two that both sweep only race to remove the same
+// files. It reports whether it walked.
+func sweepStaleCacheStagingThrottled(cacheDir string, now time.Time) bool {
+	if cacheDir == "" {
+		return false
+	}
+	root, err := os.OpenRoot(cacheDir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	if info, err := root.Lstat(cacheStagingSweepStamp); err == nil && info.Mode().IsRegular() &&
+		now.Sub(info.ModTime()) < cacheStagingSweepEvery {
+		return false
+	}
+	if _, refused := CacheDirInRefusedCheckout(cacheDir); refused {
+		return false
+	}
+	stamp, stampName, err := createRootTemp(root, "sweep")
+	if err != nil {
+		return false
+	}
+	closeErr := stamp.Close()
+	if err := root.Rename(stampName, cacheStagingSweepStamp); err != nil || closeErr != nil {
+		_ = root.Remove(stampName)
+		return false
+	}
+	sweepStaleCacheStaging(cacheDir, now)
+	return true
 }
 
 // CacheUsage is what `doctor` reports about a cache root.
