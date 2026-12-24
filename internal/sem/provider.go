@@ -262,7 +262,8 @@ var ooRelationSupport = map[string][]string{
 	// local class (`function draw(p = new Point())`) puts one there. The
 	// relation is reachable without an annotation syntax existing at all, which
 	// is why declaring it was missed.
-	"JavaScript": {"EXTENDS", "INHERITS", "USES_TYPE", "HANDLES_GRAPHQL", "HANDLES_TRPC", "ASYNC_CALLS", "DATA_FLOWS"},
+	// READS_FIELD: a read of an `export const`, in its module or through an import.
+	"JavaScript": {"EXTENDS", "INHERITS", "USES_TYPE", "READS_FIELD", "HANDLES_GRAPHQL", "HANDLES_TRPC", "ASYNC_CALLS", "DATA_FLOWS"},
 	"Kotlin":     {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "DATA_FLOWS"},
 	"C#":         {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
 	// READS_FIELD: a class constant read through its class, `Point::ORIGIN`.

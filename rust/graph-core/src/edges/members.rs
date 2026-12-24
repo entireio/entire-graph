@@ -706,6 +706,12 @@ impl<'p, 'a> Pass<'p, 'a> {
                     if lang == "Java" && n.as_str() == "interface" {
                         continue;
                     }
+                    // A Python decorator factory is called by the module,
+                    // which keeps that call; only a bare decorator is applied
+                    // by name to the declaration.
+                    if lang == "Python" && region[n.end()..].trim_start().starts_with('(') {
+                        continue;
+                    }
                     let spelling: String = n.as_str().split_whitespace().collect();
                     names.push((from + n.start(), spelling));
                 }

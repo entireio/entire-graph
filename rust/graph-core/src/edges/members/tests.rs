@@ -208,16 +208,15 @@ fn annotations_attributes_and_decorators_relate_what_they_mark() {
             &[
                 ("p/Audited.java", "package p;\npublic @interface Audited {}\n"),
                 ("p/Money.java", "package p;\npublic class Money {}\n"),
+                ("p/Marker.java", "package p;\npublic class Marker {}\n"),
                 (
                     "p/Svc.java",
-                    "package p;\n@Audited(Money.class)\npublic class Svc {\n  @Audited\n  public void run() {}\n  @Override\n  public String toString() { return \"\"; }\n  @javax.annotation.Audited\n  public void other() {}\n}\n",
+                    "package p;\n@Audited(Money.class)\npublic class Svc {\n  @Marker\n  public void run() {}\n  @Override\n  public String toString() { return \"\"; }\n  @javax.annotation.Audited\n  public void other() {}\n}\n",
                 ),
             ],
-            &[
-                "Svc USES_TYPE Audited",
-                "Svc USES_TYPE Money",
-                "Svc.run USES_TYPE Audited",
-            ],
+            // `@interface` declarations are not symbols, so only an
+            // annotation type declared as a class can be a target.
+            &["Svc USES_TYPE Money", "Svc.run USES_TYPE Marker"],
         ),
         (
             "C#",
@@ -250,7 +249,7 @@ fn annotations_attributes_and_decorators_relate_what_they_mark() {
             "Python",
             &[(
                 "svc.py",
-                "def log_call(fn):\n    return fn\n\n\nclass Marker:\n    pass\n\n\n@Marker\nclass Svc:\n    @log_call\n    def plain(self):\n        pass\n\n    @staticmethod\n    def other():\n        pass\n\n\n@log_call\ndef top():\n    pass\n",
+                "def log_call(fn):\n    return fn\n\n\nclass Marker:\n    pass\n\n\n@Marker\nclass Svc:\n    @log_call\n    def plain(self):\n        pass\n\n    @staticmethod\n    def other():\n        pass\n\n\n@log_call\ndef top():\n    pass\n\n\n@log_call(1)\ndef factory():\n    pass\n",
             )],
             &[
                 "Svc USES_TYPE Marker",

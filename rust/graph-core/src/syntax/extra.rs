@@ -280,8 +280,6 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"class" if lang == Language::Haskell => Class,
         b"record_declaration" if matches!(lang, Language::Java | Language::CSharp) => Class,
-        // `@interface Audited` declares the annotation type that `@Audited` uses.
-        b"annotation_type_declaration" if lang == Language::Java => Interface,
         b"delegate_declaration" if lang == Language::CSharp => Type,
         b"mixin_declaration" if lang == Language::Dart => Trait,
         b"object_declaration" if lang == Language::Kotlin => Class,

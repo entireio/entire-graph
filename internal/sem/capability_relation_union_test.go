@@ -402,6 +402,10 @@ function make(a, b) {
   q.x = a;
   return q;
 }
+
+export const LIMIT = 3;
+
+function limit() { return LIMIT; }
 `},
 	"Kotlin": {path: "src/Flow.kt", source: `class Point(var x: Int, var y: Int)
 
@@ -918,9 +922,10 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 					continue
 				}
 				total++
-				// A class constant, such as PHP's `const ORIGIN`, is a
-				// variable in a type; reads of it are READS_FIELD too.
-				if symbol.Kind == "field" || symbol.Kind == "variable" && symbol.ContainerID != "" {
+				// A constant, such as PHP's class constant `const ORIGIN` or
+				// a JavaScript `export const`, is a variable; reads of it are
+				// READS_FIELD too.
+				if symbol.Kind == "field" || symbol.Kind == "variable" {
 					fields++
 				}
 			}
@@ -928,7 +933,7 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 				t.Fatalf("%s produced no symbols; %s no longer reaches the extractor", language, probe.path)
 			}
 			if fields == 0 {
-				t.Fatalf("%s declares %v but extracts no symbol of kind %q, nor a class constant, from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, and constant reads need a constant, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
+				t.Fatalf("%s declares %v but extracts no symbol of kind %q, nor a constant, from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, and constant reads need a constant, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
 			}
 		})
 	}
