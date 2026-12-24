@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b032oshel</task-id>
+<tool-use-id>toolu_01UZHRoYU4MAdtvummG6YSRw</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b032oshel.output</output-file>
+<status>completed</status>
+<summary>Background command "Rebuild, Rust tests, regenerate goldens, Go tests" completed (exit code 0)</summary>
+</task-notification>
