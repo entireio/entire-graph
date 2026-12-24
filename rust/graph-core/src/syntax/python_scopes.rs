@@ -564,7 +564,7 @@ impl Scopes {
                 };
                 let name = walker.text(lhs);
                 let ty = walker.text(ctor);
-                if ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                if crate::unicode::capitalised(ty)
                     && walker.frames[0]
                         .bindings
                         .get(name)
@@ -1262,9 +1262,7 @@ impl<'a> Walker<'a> {
             .and_then(|r| r.field(b"function"))
             .filter(|t| {
                 t.ty() == b"identifier"
-                    && t.text(self.source.as_bytes())
-                        .first()
-                        .is_some_and(u8::is_ascii_uppercase)
+                    && crate::unicode::capitalised(t.text(self.source.as_bytes()))
             })
             // A capitalized parameter or rebound name is not evidence
             // for constructing the same-named class.

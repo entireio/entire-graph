@@ -7,11 +7,14 @@ use super::*;
 fn chains<'a>(text: &'a str, depth: usize, constructor: bool) -> Vec<Vec<&'a str>> {
     static PATTERNS: std::sync::LazyLock<Vec<regex::Regex>> = std::sync::LazyLock::new(|| {
         let mut patterns = Vec::new();
-        for start in [r"(?-u)\b([A-Z]\w*)", r"(?-u)\b([A-Za-z_$][\w$]*)"] {
+        for start in [r"\b([A-Z]\w*)", r"\b([A-Za-z_$][\w$]*)"] {
             let mut pattern = start.to_string();
             for _ in 0..3 {
                 pattern.push_str(r"\s*\((?u:[^)]*)\)\s*(?:->|\.)\s*([A-Za-z_]\w*)");
-                patterns.push(regex::Regex::new(&format!(r"{pattern}\s*\(")).unwrap());
+                patterns.push(
+                    regex::Regex::new(&crate::unicode::go_pattern(&format!(r"{pattern}\s*\(")))
+                        .unwrap(),
+                );
             }
         }
         patterns
@@ -21,7 +24,7 @@ fn chains<'a>(text: &'a str, depth: usize, constructor: bool) -> Vec<Vec<&'a str
         .captures_iter(text)
         .filter_map(|cap| {
             let parts: Vec<_> = cap.iter().skip(1).flatten().map(|m| m.as_str()).collect();
-            if !constructor && (parts[0] == "new" || parts[0].as_bytes()[0].is_ascii_uppercase()) {
+            if !constructor && (parts[0] == "new" || parts[0].starts_with(char::is_uppercase)) {
                 return None;
             }
             seen.insert(parts.clone()).then_some(parts)

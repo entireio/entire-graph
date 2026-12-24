@@ -88,22 +88,20 @@ impl<'a> Index<'a> {
             // generic arguments, including the receive operator in Go.
             let raw = raw.split_once('<').map_or(raw, |(prefix, _)| prefix);
             for part in raw.split(',').map(str::trim) {
-                if let Some((_, [ty, name])) = re!(r"(?-u)^([A-Z]\w*)\s+([A-Za-z_]\w*)\b")
+                if let Some((_, [ty, name])) = re!(r"^([A-Z]\w*)\s+([A-Za-z_]\w*)\b")
                     .captures(part)
                     .map(|c| c.extract())
                 {
                     v.params.insert(name, ty);
-                } else if let Some((_, [name, ty])) =
-                    re!(r"(?-u)^([A-Za-z_]\w*)\s+[*&]?\s*([A-Z]\w*)\b")
-                        .captures(part)
-                        .map(|c| c.extract())
+                } else if let Some((_, [name, ty])) = re!(r"^([A-Za-z_]\w*)\s+[*&]?\s*([A-Z]\w*)\b")
+                    .captures(part)
+                    .map(|c| c.extract())
                 {
                     v.params.insert(name, ty);
                 }
             }
         }
-        for cap in re!(r"(?-u)([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z]\w*)\s*[({]").captures_iter(masked)
-        {
+        for cap in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z]\w*)\s*[({]").captures_iter(masked) {
             let (_, [name, ty]) = cap.extract();
             v.local.entry(name).or_insert(ty);
         }
@@ -113,7 +111,7 @@ impl<'a> Index<'a> {
             }
         }
         let factory = re!(
-            r"(?-u)([A-Za-z_$][\w$]*)\s*(?::(?u:[^=\n]+))?\s*(?::=|=)\s*(?:await\s+)?([a-z_]\w*)\s*\("
+            r"([A-Za-z_$][\w$]*)\s*(?::(?u:[^=\n]+))?\s*(?::=|=)\s*(?:await\s+)?([a-z_]\w*)\s*\("
         );
         for cap in factory.captures_iter(masked) {
             let (_, [name, callee]) = cap.extract();
@@ -124,7 +122,7 @@ impl<'a> Index<'a> {
             }
         }
         let multiple = re!(
-            r"(?m-u)(?:^|;)[ \t\r]*(?:(?:if|for)\s+)?([A-Za-z_]\w*)(?:\s*,\s*[A-Za-z_]\w*)+\s*:?=\s*((?:[A-Za-z_]\w*\s*\.\s*)*)([A-Za-z_]\w*)\s*\("
+            r"(?m)(?:^|;)[ \t\r]*(?:(?:if|for)\s+)?([A-Za-z_]\w*)(?:\s*,\s*[A-Za-z_]\w*)+\s*:?=\s*((?:[A-Za-z_]\w*\s*\.\s*)*)([A-Za-z_]\w*)\s*\("
         );
         for cap in multiple.captures_iter(masked) {
             let (_, [name, qualifier, callee]) = cap.extract();
@@ -142,7 +140,7 @@ impl<'a> Index<'a> {
         }
         for text in [signature, masked] {
             for cap in
-                re!(r"(?-u)\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.([A-Z]\w*)").captures_iter(text)
+                re!(r"\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.([A-Z]\w*)").captures_iter(text)
             {
                 let (_, [name, alias, ty]) = cap.extract();
                 if let Some(path) = imports.get(alias) {
@@ -253,27 +251,28 @@ impl<'a> Index<'a> {
         // token only when the AST confirms an unshadowed qualifier in this
         // owner. Typed receivers have distinct positions on the dispatch plan.
         let mut qualified = sites.map(|_| HashMap::<_, Vec<usize>>::new());
-        let calls: Vec<_> = re!(
-            r"(?-u)([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za-z_]\w*)\s*(?:<(?u:[^>\n;{}()]*)>)?\("
-        )
-        .captures_iter(&masked)
-        .filter_map(|cap| {
-            let (_, [receiver, method]) = cap.extract();
-            let pair = (receiver.trim_start_matches('$'), method);
-            if let Some(qualified) = &mut qualified {
-                let at = offset + cap.get(2).unwrap().start();
-                if (from.source_start_byte..from.source_end_byte).contains(&at)
-                    && f.call_exclusions
-                        .validation()
-                        .and_then(|facts| facts.go.as_ref())
-                        .is_some_and(|facts| facts.qualifiers.binary_search(&(at as u32)).is_ok())
-                {
-                    qualified.entry(pair).or_default().push(at);
-                }
-            }
-            seen.insert(pair).then_some(pair)
-        })
-        .collect();
+        let calls: Vec<_> =
+            re!(r"([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za-z_]\w*)\s*(?:<(?u:[^>\n;{}()]*)>)?\(")
+                .captures_iter(&masked)
+                .filter_map(|cap| {
+                    let (_, [receiver, method]) = cap.extract();
+                    let pair = (receiver.trim_start_matches('$'), method);
+                    if let Some(qualified) = &mut qualified {
+                        let at = offset + cap.get(2).unwrap().start();
+                        if (from.source_start_byte..from.source_end_byte).contains(&at)
+                            && f.call_exclusions
+                                .validation()
+                                .and_then(|facts| facts.go.as_ref())
+                                .is_some_and(|facts| {
+                                    facts.qualifiers.binary_search(&(at as u32)).is_ok()
+                                })
+                        {
+                            qualified.entry(pair).or_default().push(at);
+                        }
+                    }
+                    seen.insert(pair).then_some(pair)
+                })
+                .collect();
         let vars = self.variables(from, &masked);
         let plan = self.dispatch.plans.get(&from.id);
         let mut positions = sites.map(|_| Vec::new());
@@ -451,12 +450,12 @@ impl<'a> Index<'a> {
         if !matches!(from.kind.as_str(), "function" | "method") {
             return;
         }
-        let receiver = re!(r"(?-u)^func\s*\(\s*([A-Za-z_]\w*)\s+\*?[A-Za-z_]")
+        let receiver = re!(r"^func\s*\(\s*([A-Za-z_]\w*)\s+\*?[A-Za-z_]")
             .captures(&from.signature)
             .map(|c| c.get(1).unwrap().as_str());
         let mut seen = HashSet::new();
-        for cap in re!(r"(?-u)(&?)\s*([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za-z_]\w*)")
-            .captures_iter(masked)
+        for cap in
+            re!(r"(&?)\s*([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za-z_]\w*)").captures_iter(masked)
         {
             let (_, [amp, recv, name]) = cap.extract();
             let after = masked[cap.get(0).unwrap().end()..].trim_start_matches([' ', '\t']);

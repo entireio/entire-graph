@@ -267,6 +267,21 @@ impl Scope {
                     root.add_import(&c[1], false, None);
                 }
             }
+            if file.language == "Kotlin" {
+                // Only kotlin_type() reads these: Kotlin IMPORTS come from
+                // the module bindings, so the specs stay empty.
+                for (path, alias) in imports::kotlin_imports(&text) {
+                    if let Some(package) = path.strip_suffix(".*") {
+                        root.opened.insert(package.to_owned());
+                    } else {
+                        let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap());
+                        root.imports
+                            .entry(name.to_owned())
+                            .or_default()
+                            .push(path.to_owned());
+                    }
+                }
+            }
         }
         vec![root]
     }
@@ -305,6 +320,134 @@ impl<'a> Index<'a> {
             Choice::Bound(ty) => &ty.name,
             _ => name.rsplit('\\').next().unwrap(),
         }
+    }
+
+    /// The declaration name a Kotlin import gives `name`, as for
+    /// `import a.Marker as M`, when the file imports it explicitly.
+    pub(super) fn kotlin_imported_name(&self, file: &File, name: &str) -> Option<&str> {
+        let paths = self
+            .scopes
+            .get(file.path.as_str())?
+            .first()?
+            .imports
+            .get(name)?;
+        let leaf = paths[0].rsplit('.').next().unwrap();
+        paths
+            .iter()
+            .all(|p| p.rsplit('.').next() == Some(leaf))
+            .then_some(leaf)
+    }
+
+    /// Resolve a Kotlin type spelling by visibility: a type nested in a
+    /// declaration enclosing `from`, then an explicit import, aliases
+    /// included, then the file's package, then star imports. `None`
+    /// leaves the name unconstrained; `Some(None)` names a type imported from
+    /// outside the repository, or a class and an interface that share it.
+    ///
+    /// Kotlin stays out of choose(): that resolver also binds Java, C# and
+    /// Swift calls, and Kotlin call binding is resolved elsewhere. These
+    /// steps follow Kotlin's own order, with aliases and star imports below
+    /// the package.
+    pub(super) fn kotlin_type<'s>(
+        &self,
+        file: &File,
+        from: &Symbol,
+        spelling: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<Option<&'s Symbol>> {
+        if let Some(found) = self.kotlin_enclosing(file, from, spelling, candidates.clone()) {
+            return Some(found);
+        }
+        let scope = self.scopes.get(file.path.as_str())?.first()?;
+        let (root, rest) = spelling
+            .split_once('.')
+            .map_or((spelling, ""), |(root, rest)| (root, rest));
+        let join = |parts: &[&str]| {
+            parts
+                .iter()
+                .chain([&rest])
+                .filter(|p| !p.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(".")
+        };
+        let only = |names: &[String]| self.kotlin_only(file, names, candidates.clone());
+        if let Some(paths) = scope.imports.get(root) {
+            let names: Vec<_> = paths.iter().map(|p| join(&[p])).collect();
+            return Some(only(&names).flatten());
+        }
+        if let Some(found) = only(&[join(&[&scope.namespace, root])]) {
+            return Some(found);
+        }
+        let mut opened: Vec<_> = scope.opened.iter().map(|p| join(&[p, root])).collect();
+        if !rest.is_empty() {
+            // A qualified spelling may also name its package in full.
+            opened.push(spelling.to_owned());
+        }
+        only(&opened)
+    }
+
+    /// The type a Kotlin spelling names among those nested in declarations
+    /// enclosing `from`. A class's supertypes see the nested types of the
+    /// declarations around it, not its own, and these hide imports.
+    pub(super) fn kotlin_enclosing<'s>(
+        &self,
+        file: &File,
+        from: &Symbol,
+        spelling: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<Option<&'s Symbol>> {
+        let namespace = &self.scopes.get(file.path.as_str())?.first()?.namespace;
+        let mut owner = self.names.get(from.id.as_str()).map(String::as_str);
+        while let Some((outer, _)) = owner.and_then(|name| name.rsplit_once('.')) {
+            if outer == namespace {
+                break;
+            }
+            if let Some(found) =
+                self.kotlin_only(file, &[format!("{outer}.{spelling}")], candidates.clone())
+            {
+                return Some(found);
+            }
+            owner = Some(outer);
+        }
+        None
+    }
+
+    /// The candidate with one of `names` as its qualified name; `Some(None)`
+    /// when a class and an interface both have it.
+    fn kotlin_only<'s>(
+        &self,
+        file: &File,
+        names: &[String],
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<Option<&'s Symbol>> {
+        let mut found = candidates.filter(|s| {
+            self.names
+                .get(s.id.as_str())
+                .is_some_and(|n| names.contains(n))
+        });
+        let first = found.next()?;
+        if found.clone().next().is_none() {
+            return Some(Some(first));
+        }
+        // A declaration in the class's own file is the visible one, even
+        // when another language declares the name in the same (default)
+        // package.
+        let all: Vec<_> = std::iter::once(first).chain(found).collect();
+        let mut local = all.iter().filter(|s| s.file_path == file.path);
+        if let (Some(&one), None) = (local.next(), local.next()) {
+            return Some(Some(one));
+        }
+        // Multiplatform expect and actual declarations, or one class per
+        // source set, share a qualified name and a sort: any of them gives
+        // the same relation. A class and an interface stay ambiguous.
+        let interface = |s: &Symbol| matches!(s.kind.as_str(), "protocol" | "interface" | "trait");
+        let agreed = all.iter().all(|s| interface(s) == interface(all[0]));
+        Some(agreed.then(|| {
+            all.into_iter()
+                .min_by(|a, b| a.file_path.cmp(&b.file_path))
+                .unwrap()
+        }))
     }
 
     // PHP type names, namespace segments and type aliases ignore ASCII
@@ -739,8 +882,7 @@ impl<'a> Index<'a> {
                 // A Java nested constructor can omit its package (and even
                 // the import in an incomplete example). Require one complete
                 // owner suffix, never a unique leaf name.
-                if lang == "Java" && root.starts_with(char::is_uppercase) && scope.opened.is_empty()
-                {
+                if lang == "Java" && crate::unicode::capitalised(root) && scope.opened.is_empty() {
                     let mut nested = candidates.clone().filter(|s| in_ns(s).is_some());
                     if let (Some(to), None) = (nested.next(), nested.next()) {
                         return Bound(to);

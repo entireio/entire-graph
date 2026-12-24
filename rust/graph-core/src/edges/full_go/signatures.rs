@@ -66,7 +66,7 @@ fn entries(list: &str, result_inference: bool) -> Vec<(&str, &str)> {
                     && (matches!(
                         k,
                         "chan" | "<-chan" | "struct" | "interface" | "func" | "map"
-                    ) || !re!(r"(?-u)^[A-Za-z_]\w*$").is_match(k))
+                    ) || !re!(r"^[A-Za-z_]\w*$").is_match(k))
                 {
                     ("", s)
                 } else {
@@ -107,8 +107,7 @@ pub(super) fn results(signature: &str) -> impl Iterator<Item = (&str, &str)> {
             .next()
             .unwrap()
             .trim_start_matches(['*', '&', '[', ']']);
-        let value = if re!(r"(?-u)^[A-Za-z_]\w*$").is_match(value) && signature::likely_type(value)
-        {
+        let value = if re!(r"^[A-Za-z_]\w*$").is_match(value) && signature::likely_type(value) {
             value
         } else {
             ""
@@ -245,8 +244,8 @@ impl<'a> Index<'a> {
         walk.step(depth)?;
         // The provider accepts literal arrays, maps and slices, but declines
         // anonymous structs and instantiated generic types.
-        if re!(r"(?-u)\bstruct\s*\{").is_match(value)
-            || re!(r"(?-u)\b([A-Za-z_]\w*)\s*\[")
+        if re!(r"\bstruct\s*\{").is_match(value)
+            || re!(r"\b([A-Za-z_]\w*)\s*\[")
                 .captures_iter(value)
                 .any(|c| !matches!(&c[1], "map" | "chan"))
         {
@@ -257,7 +256,7 @@ impl<'a> Index<'a> {
         let package = self.packages.get(dir).map_or(dir, String::as_str);
         let mut key = String::new();
         let mut pos = 0;
-        for cap in re!(r"(?-u)\b(?:([a-zA-Z_]\w*)\.)?([a-zA-Z_]\w*)").captures_iter(value) {
+        for cap in re!(r"\b(?:([a-zA-Z_]\w*)\.)?([a-zA-Z_]\w*)").captures_iter(value) {
             let span = cap.get(0)?;
             key.extend(
                 value[pos..span.start()]

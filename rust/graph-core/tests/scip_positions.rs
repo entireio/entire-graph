@@ -115,6 +115,39 @@ fn go_qualified_external_calls_skip_shadowed_alias_and_strings() {
 }
 
 #[test]
+fn go_unicode_async_and_qualified_calls_keep_byte_positions() {
+    let source = concat!(
+        "package example\nimport 例 \"remote\"\n",
+        "func 合计() {}\nfunc run() {\n",
+        " go 合计()\n",
+        " 例.Écrire()\n",
+        " { 例 := makeLocal(); 例.Écrire() }\n",
+        "}\n",
+    );
+    let sites = measured(&[("app.go", "Go", source)]);
+    check(&for_kind(&sites, "CALLS"), "合计", &[[4, 4, 4, 10]]);
+    check(&for_kind(&sites, "ASYNC_CALLS"), "合计", &[[4, 4, 4, 10]]);
+    check(&sites, "external:symbol:remote.Écrire", &[[5, 5, 5, 12]]);
+}
+
+#[test]
+fn kotlin_identifier_mask_keeps_the_original_utf8_columns() {
+    let source = concat!(
+        "fun 合计(): Int = 1\n",
+        "fun run() {\n",
+        " 合计(); 合计()\n",
+        " listOf({ 1 }).map { 合计 -> 合计() }\n",
+        "}\n",
+    );
+    let sites = measured(&[("Main.kt", "Kotlin", source)]);
+    check(
+        &for_kind(&sites, "CALLS"),
+        "合计",
+        &[[2, 1, 2, 7], [2, 11, 2, 17]],
+    );
+}
+
+#[test]
 fn jsx_merges_repeated_opening_tags_and_script_calls() {
     let src = "function Icon() { return null; }\nfunction View() {\n Icon();\n return <div><Icon/><Icon/></div>;\n}\n";
     let sites = measured(&[("app.jsx", "JavaScript", src)]);

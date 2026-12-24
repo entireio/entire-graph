@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=11 relations=21 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages C#=semantic Java=semantic Python=semantic
 file "cp8.py" Python
 file "u8.cs" C#
@@ -17,12 +17,14 @@ symbol Python:u8.py:method:Order.total 2-3 "def total(self)" qualified "Order.to
 symbol Python:u8.py:function:helper 5-6 "def helper()"
 CALLS C#:u8.cs:method:Svc.Run -> C#:u8.cs:method:Svc.Help exact 0.92 file/symbol
 CALLS Java:u8.java:method:Jv.run -> Java:u8.java:method:Jv.help exact 0.92 file/symbol
+CALLS Python:cp8.py:function:use -> Python:cp8.py:function:café_order exact 0.92 file/symbol
 CALLS Python:u8.py:method:Order.total -> Python:u8.py:function:helper exact 0.92 file/symbol
 CONTAINS C#:u8.cs:class:Svc -> C#:u8.cs:method:Svc.Help exact 1 file/symbol
 CONTAINS C#:u8.cs:class:Svc -> C#:u8.cs:method:Svc.Run exact 1 file/symbol
 CONTAINS Java:u8.java:class:Jv -> Java:u8.java:method:Jv.help exact 1 file/symbol
 CONTAINS Java:u8.java:class:Jv -> Java:u8.java:method:Jv.run exact 1 file/symbol
 CONTAINS Python:u8.py:class:Order -> Python:u8.py:method:Order.total exact 1 file/symbol
+DATA_FLOWS Python:cp8.py:function:café_order -> Python:cp8.py:function:use exact 0.75 file/symbol
 DATA_FLOWS Python:u8.py:function:helper -> Python:u8.py:method:Order.total exact 0.75 file/symbol
 DEFINES file:cp8.py -> Python:cp8.py:function:café_order exact 1 file/symbol
 DEFINES file:cp8.py -> Python:cp8.py:function:use exact 1 file/symbol
@@ -36,4 +38,4 @@ DEFINES file:u8.py -> Python:u8.py:class:Order exact 1 file/symbol
 DEFINES file:u8.py -> Python:u8.py:function:helper exact 1 file/symbol
 DEFINES file:u8.py -> Python:u8.py:method:Order.total exact 1 file/symbol
 SIMILAR_TO C#:u8.cs:method:Svc.Run -> Java:u8.java:method:Jv.run pattern 0.91 workspace/symbol
-records sha256 d5707bd8ff56d980a2f5eb0900e2092da76b11d85885892b9b6e0d347c76d84c
+records sha256 00cf17fbdccc10094a67886216fce05ddb7a5b025a4a6eabed534ccc85d20f72

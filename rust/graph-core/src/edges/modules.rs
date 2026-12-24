@@ -255,6 +255,7 @@ impl<'a> Modules<'a> {
             let dir = directory(&f.path);
             if f.path.ends_with(".go") {
                 if let Some(key) = go_package(&roots, dir) {
+                    let key = crate::unicode::nfc(&key).into_owned();
                     let old = this.go.entry(key).or_insert(i);
                     if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
                         *old = i;
@@ -508,7 +509,7 @@ impl<'a> Modules<'a> {
             }),
             "go" => self
                 .go
-                .get(spec.trim())
+                .get(crate::unicode::nfc(spec.trim()).as_ref())
                 .copied()
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),

@@ -26,6 +26,283 @@ pattern!(
     r"^&(#([xX][0-9a-fA-F]{1,6}|[0-9]{1,5})|[A-Za-z]{1,30});"
 );
 
+/// How a grammar that rejects some identifier characters must see them.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Names {
+    /// OCaml accepts no letter outside ASCII: ASCII letters of the same width.
+    Ascii,
+    /// SQL, Elixir and Kotlin accept Latin-1 and Latin Extended-A letters:
+    /// other characters become `é` (or `É`) and ASCII filler, so a masked
+    /// name still holds a non-ASCII letter and cannot form an ASCII token.
+    Latin,
+    /// SQL is masked as Latin, except dollar-quoted strings, tags included:
+    /// `$ж$` must not become another string's `$é$`.
+    Sql,
+    /// Haskell layout and Scala 3 indentation measure columns in characters:
+    /// one letter those grammars accept, of the same UTF-8 width and case.
+    Columns,
+    /// Ruby accepts every lowercase name but reads constants from ASCII
+    /// capitals: only a capital that starts a word is replaced.
+    Constants,
+}
+
+/// The mask a grammar needs, or None when it accepts every identifier.
+pub(super) fn names_for(lang: super::Language) -> Option<Names> {
+    use super::Language::*;
+    match lang {
+        OCaml => Some(Names::Ascii),
+        Sql => Some(Names::Sql),
+        Elixir | Kotlin => Some(Names::Latin),
+        Haskell | Scala => Some(Names::Columns),
+        Ruby => Some(Names::Constants),
+        _ => None,
+    }
+}
+
+// Replace the identifier characters a pinned grammar rejects with characters
+// it accepts, of the same UTF-8 width, so the tree keeps every name and every
+// byte offset; extraction reads the original. A character literal (`'é'`,
+// Ruby and Elixir `?é`) holds exactly one character, so it is left alone.
+pub(super) fn identifiers(src: &mut [u8], names: Names) {
+    // Bodies come in source order, so one advancing index finds the next.
+    let protected = literal_bodies(src, names);
+    let mut next = 0;
+    let mut i = 0;
+    while i < src.len() {
+        if src[i].is_ascii() {
+            i += 1;
+            continue;
+        }
+        while protected.get(next).is_some_and(|r| r.end <= i) {
+            next += 1;
+        }
+        if let Some(r) = protected.get(next).filter(|r| r.contains(&i)) {
+            i = r.end;
+            continue;
+        }
+        let len = match src[i] {
+            0xc0..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf7 => 4,
+            _ => 1,
+        };
+        let c = src
+            .get(i..i + len)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|text| text.chars().next());
+        let Some(c) = c.filter(|&c| unicode_ident::is_xid_continue(c)) else {
+            i += 1;
+            continue;
+        };
+        let before = i.checked_sub(1).map(|j| src[j]);
+        let after = src.get(i + len).copied();
+        let word = |b: Option<u8>| {
+            b.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || !b.is_ascii())
+        };
+        let quoted = before == Some(b'\'') && after == Some(b'\'');
+        let question =
+            before == Some(b'?') && !word(i.checked_sub(2).map(|j| src[j])) && !word(after);
+        let upper = c.is_uppercase();
+        let accepted = match names {
+            Names::Ascii => false,
+            Names::Latin | Names::Sql => ('\u{c0}'..='\u{17f}').contains(&c),
+            Names::Columns => false,
+            Names::Constants => !upper || word(before),
+        };
+        if quoted || question || accepted {
+            i += len;
+            continue;
+        }
+        let span = &mut src[i..i + len];
+        match names {
+            Names::Ascii => {
+                span[0] = if upper { b'X' } else { b'x' };
+                span[1..].fill(b'x');
+            }
+            Names::Latin | Names::Sql => {
+                (if upper { '\u{c9}' } else { '\u{e9}' }).encode_utf8(span);
+                span[2..].fill(b'x');
+            }
+            Names::Columns => {
+                let letter = match (len, upper) {
+                    (2, false) => '\u{e9}',
+                    (2, true) => '\u{c9}',
+                    (3, false) => '\u{ff41}',
+                    (3, true) => '\u{ff21}',
+                    (_, false) => '\u{10428}',
+                    (_, true) => '\u{10400}',
+                };
+                letter.encode_utf8(span);
+            }
+            Names::Constants => {
+                span[0] = b'X';
+                if len >= 3 {
+                    '\u{e9}'.encode_utf8(&mut span[1..]);
+                    span[3..].fill(b'x');
+                } else {
+                    span[1] = b'x';
+                }
+            }
+        }
+        i += len;
+    }
+}
+
+// Literal bodies that end at a word: Ruby heredocs end at a line holding
+// their terminator, and OCaml quoted strings `{id|...|id}` at `|id}`. A stand-in
+// of ASCII letters inside such a body could spell that word, so bodies are
+// never masked. Other masked grammars keep a non-ASCII letter in every
+// stand-in, which no such terminator can contain. A Ruby `<<` right after a
+// name, digit or closing bracket is a shift or append, and an opener whose
+// terminator never comes protects nothing. Bodies are returned in order.
+fn literal_bodies(src: &[u8], names: Names) -> Vec<std::ops::Range<usize>> {
+    static HEREDOC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"<<([~-]?)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|`([^`\r\n]+)`|([A-Za-z_]\w*))"#)
+            .unwrap()
+    });
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([a-z_]*)\|").unwrap());
+    let mut bodies = Vec::new();
+    match names {
+        Names::Constants => {
+            // Openers on one line take their bodies in order from the next.
+            let mut pending: std::collections::VecDeque<(bool, &[u8])> = Default::default();
+            let mut start = 0;
+            let mut body = None;
+            for line in src.split_inclusive(|&b| b == b'\n') {
+                let end = start + line.len();
+                let text = line.strip_suffix(b"\n").unwrap_or(line);
+                let text = text.strip_suffix(b"\r").unwrap_or(text);
+                if let Some(&(indented, word)) = pending.front() {
+                    let body_start = *body.get_or_insert(start);
+                    let candidate = if indented { text.trim_ascii() } else { text };
+                    if candidate == word {
+                        bodies.push(body_start..start);
+                        pending.pop_front();
+                        body = None;
+                    }
+                } else {
+                    for cap in HEREDOC.captures_iter(text) {
+                        let at = cap.get(0).unwrap().start();
+                        let operand = at.checked_sub(1).map(|j| text[j]).is_some_and(|b| {
+                            b.is_ascii_alphanumeric() || matches!(b, b'_' | b')' | b']' | b'}')
+                        });
+                        if operand {
+                            continue;
+                        }
+                        let word = (2..=5).find_map(|g| cap.get(g)).unwrap().as_bytes();
+                        pending.push_back((!cap[1].is_empty(), word));
+                    }
+                }
+                start = end;
+            }
+        }
+        Names::Ascii => {
+            let mut at = 0;
+            while let Some(cap) = QUOTED.captures_at(src, at) {
+                let open = cap.get(0).unwrap();
+                let close = [b"|", cap.get(1).unwrap().as_bytes(), b"}"].concat();
+                let Some(p) = src[open.end()..]
+                    .windows(close.len())
+                    .position(|w| w == close.as_slice())
+                else {
+                    break;
+                };
+                bodies.push(open.end()..open.end() + p);
+                at = open.end() + p + close.len();
+            }
+        }
+        Names::Sql => bodies = sql_dollar_quotes(src),
+        Names::Latin | Names::Columns => {}
+    }
+    bodies
+}
+
+// PostgreSQL dollar quotes, `$tag$ ... $tag$`, found by a small lexer that
+// steps over ordinary strings, quoted identifiers and comments, so `'$x$'`
+// opens nothing. A tag follows identifier rules (no leading digit, no
+// punctuation), so `$1,$2` is two parameters, and a `$` that continues a
+// name (`a$b`) opens nothing. An opener without a closing tag is skipped.
+fn sql_dollar_quotes(src: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let tag_byte = |b: u8, first: bool| {
+        b == b'_' || !b.is_ascii() || b.is_ascii_alphabetic() || !first && b.is_ascii_digit()
+    };
+    let skip_to = |from: usize, end: &[u8]| {
+        src[from..]
+            .windows(end.len())
+            .position(|w| w == end)
+            .map_or(src.len(), |p| from + p + end.len())
+    };
+    // Every tag-shaped `$tag$` by tag, in order, found in one pass, so each
+    // opener finds its closer by binary search and the walk stays linear.
+    let mut occurrences: std::collections::HashMap<&[u8], Vec<usize>> = Default::default();
+    let mut k = 0;
+    while k < src.len() {
+        if src[k] == b'$' {
+            let mut j = k + 1;
+            while j < src.len() && tag_byte(src[j], j == k + 1) {
+                j += 1;
+            }
+            if src.get(j) == Some(&b'$') {
+                occurrences.entry(&src[k..=j]).or_default().push(k);
+                k = j;
+                continue;
+            }
+        }
+        k += 1;
+    }
+    let mut bodies = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        match src[i] {
+            quote @ (b'\'' | b'"') => {
+                // A doubled quote stays inside the literal.
+                let mut j = i + 1;
+                while j < src.len() {
+                    if src[j] == quote {
+                        if src.get(j + 1) == Some(&quote) {
+                            j += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    j += 1;
+                }
+                i = j + 1;
+            }
+            b'-' if src.get(i + 1) == Some(&b'-') => i = skip_to(i, b"\n"),
+            b'/' if src.get(i + 1) == Some(&b'*') => i = skip_to(i + 2, b"*/"),
+            b'$' if !i
+                .checked_sub(1)
+                .is_some_and(|j| tag_byte(src[j], false) || src[j] == b'$') =>
+            {
+                let mut j = i + 1;
+                while j < src.len() && tag_byte(src[j], j == i + 1) {
+                    j += 1;
+                }
+                if src.get(j) != Some(&b'$') {
+                    i += 1;
+                    continue;
+                }
+                let tag = &src[i..=j];
+                let after = occurrences.get(tag).and_then(|starts| {
+                    let next = starts.partition_point(|&s| s <= j);
+                    starts.get(next).copied()
+                });
+                match after {
+                    Some(close) => {
+                        let end = close + tag.len();
+                        bodies.push(i..end);
+                        i = end;
+                    }
+                    None => i += 1,
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    bodies
+}
+
 pub(super) fn dart(input: &[u8]) -> Vec<u8> {
     // The pinned Dart grammar knows "abstract class", but newer class
     // modifiers (which can be stacked) require a position-preserving mask.
@@ -1525,4 +1802,91 @@ fn fsharp_scan(input: &[u8], calls: bool, remaining: u8) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod identifier_tests {
+    // A Ruby heredoc body and an OCaml quoted string end at a word, so their
+    // bodies keep their bytes; code outside them is still masked.
+    #[test]
+    fn literal_bodies_are_never_masked() {
+        let ruby = "a = <<Xx\n\u{c9}\nXx\nb = <<~XX\n  \u{c9}\n  XX\nclass \u{c9}cran; end\n";
+        let mut masked = ruby.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Constants);
+        let masked = String::from_utf8(masked).unwrap();
+        assert!(
+            masked.starts_with("a = <<Xx\n\u{c9}\nXx\nb = <<~XX\n  \u{c9}\n  XX\n"),
+            "{masked}"
+        );
+        assert!(masked.ends_with("class Xxcran; end\n"), "{masked}");
+        // A shift is no opener, and an opener that never closes protects
+        // nothing, so the constant after them is still masked.
+        let shifted = "x = (1)<<Shift\ny = <<Never\nclass \u{c9}cran; end\n";
+        let mut masked = shifted.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Constants);
+        assert!(String::from_utf8(masked)
+            .unwrap()
+            .ends_with("class Xxcran; end\n"));
+        let ocaml = "let s = {xx|\u{e9}|xx}\nlet caf\u{e9} = 1\n";
+        let mut masked = ocaml.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Ascii);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "let s = {xx|\u{e9}|xx}\nlet cafxx = 1\n"
+        );
+    }
+
+    // Dollar-quoted SQL strings keep their bytes, tags included, so one
+    // string's tag cannot be masked into another's; names around them are.
+    #[test]
+    fn sql_dollar_quotes_are_never_masked() {
+        let sql = "SELECT $\u{e9}$before $\u{436}$ after$\u{e9}$, \u{436}\u{436} FROM t;\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "SELECT $\u{e9}$before $\u{436}$ after$\u{e9}$, \u{e9}\u{e9} FROM t;\n"
+        );
+        // A tag inside a string opens nothing; parameters are no tags.
+        let sql = "SELECT '$unused$', $\u{e9}$before $\u{436}$ \" after$\u{e9}$;\nINSERT INTO t VALUES ($1,$2);\nCREATE TABLE \u{436}\u{436} (id INT);\nINSERT INTO t VALUES ($1,$2);\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        let masked = String::from_utf8(masked).unwrap();
+        assert!(
+            masked.contains("$\u{e9}$before $\u{436}$ \" after$\u{e9}$"),
+            "{masked}"
+        );
+        assert!(
+            masked.contains("CREATE TABLE \u{e9}\u{e9} (id INT)"),
+            "{masked}"
+        );
+        // An unmatched opener does not stop later quotes being found.
+        let sql = "SELECT $a$ x; SELECT $b$\u{436}$b$, \u{436};\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "SELECT $a$ x; SELECT $b$\u{436}$b$, \u{e9};\n"
+        );
+    }
+
+    // Layout-sensitive grammars read columns in characters: with `columns`,
+    // every line keeps its byte length and its character count.
+    #[test]
+    fn column_mask_keeps_bytes_and_character_columns() {
+        let src = "run = (\"\u{e9}\", do putStrLn \"a\"\n               putStrLn \"b\")\n\u{5408}\u{8ba1} \u{c9}cran \u{1d41a}x = 1\n";
+        let mut masked = src.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Columns);
+        let masked = String::from_utf8(masked).expect("the mask writes whole characters");
+        assert_ne!(masked, src);
+        for (before, after) in src.lines().zip(masked.lines()) {
+            assert_eq!(before.len(), after.len(), "{after}");
+            assert_eq!(before.chars().count(), after.chars().count(), "{after}");
+        }
+        assert!(masked.contains("\u{c9}cran"), "{masked}");
+        assert!(
+            !masked.contains('\u{5408}') && !masked.contains('\u{1d41a}'),
+            "{masked}"
+        );
+    }
 }
