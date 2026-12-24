@@ -126,7 +126,8 @@ func runStatusline(ctx context.Context, opts Options, args []string) error {
 		return unexpectedArgumentsError("statusline", opts.Version, rest)
 	}
 	cacheDir := resolveCacheDir(cacheFlag, opts.Env.PluginDataDir)
-	if lines := renderStatusline(ctx, opts, cacheDir); len(lines) != 0 && opts.Stdout != nil {
+	lines, cacheDir := renderStatusline(ctx, opts, cacheDir)
+	if len(lines) != 0 && opts.Stdout != nil {
 		_, _ = io.WriteString(opts.Stdout, strings.Join(lines, "\n")+"\n")
 	}
 	// After the line is out, so the sweep never delays it.
@@ -134,37 +135,44 @@ func runStatusline(ctx context.Context, opts Options, args []string) error {
 	return nil
 }
 
-// renderStatusline returns the rendered lines, or nil on any failure.
-func renderStatusline(ctx context.Context, opts Options, cacheDir string) (lines []string) {
+// renderStatusline returns the rendered lines, or nil on any failure, and the cache directory it
+// used: a relative one is resolved against the session's checkout root, as the repository commands
+// resolve it, so the line reads the entry `index` wrote.
+func renderStatusline(ctx context.Context, opts Options, cacheDir string) (lines []string, usedCacheDir string) {
+	usedCacheDir = cacheDir
 	defer func() {
 		if recover() != nil {
 			lines = nil
 		}
 	}()
 	if opts.Stdin == nil {
-		return nil
+		return nil, usedCacheDir
 	}
 	data, err := io.ReadAll(io.LimitReader(opts.Stdin, statuslineMaxStdin+1))
 	if err != nil || len(data) > statuslineMaxStdin {
-		return nil
+		return nil, usedCacheDir
 	}
 	// Windows PowerShell 5.1 prefixes text it pipes to a native command with a UTF-8 BOM.
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var input statuslineInput
 	if json.Unmarshal(data, &input) != nil || input.TranscriptPath == "" {
-		return nil
+		return nil, usedCacheDir
 	}
 	if info, err := os.Stat(input.TranscriptPath); err != nil || !info.Mode().IsRegular() {
-		return nil
+		return nil, usedCacheDir
 	}
 	repo := statuslineAnchorRepo(input)
 	if repo == "" {
-		return nil
+		return nil, usedCacheDir
+	}
+	if cacheDir != "" && !filepath.IsAbs(cacheDir) {
+		cacheDir = filepath.Join(repo, cacheDir)
+		usedCacheDir = cacheDir
 	}
 
 	tree, head, behind, ok := statuslineHeadState(ctx, repo, cacheDir, opts.Version)
 	if !ok {
-		return nil
+		return nil, usedCacheDir
 	}
 	distance, current := statuslineIndexDistance(head, behind)
 	if tree == "" {
@@ -178,7 +186,7 @@ func renderStatusline(ctx context.Context, opts Options, cacheDir string) (lines
 	}
 	figures, ok := statuslineFiguresFor(input.TranscriptPath, repo, tree, cacheDir, opts.Version)
 	if !ok || ctx.Err() != nil {
-		return nil
+		return nil, usedCacheDir
 	}
 
 	columns := statuslineColumns()
@@ -193,7 +201,7 @@ func renderStatusline(ctx context.Context, opts Options, cacheDir string) (lines
 			lines = append(lines, line)
 		}
 	}
-	return lines
+	return lines, usedCacheDir
 }
 
 // statuslineAnchorRepo is the session's repository: the project dir, else the current dir, else the cwd,

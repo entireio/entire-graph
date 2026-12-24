@@ -341,7 +341,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			}
 		}
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	contextBudget := flags.MaxContextBytes
 	// Agent output has a much smaller wire representation than the public JSON
 	// response. Keep full snippets until that representation is budgeted below.
