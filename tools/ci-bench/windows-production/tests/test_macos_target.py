@@ -130,7 +130,7 @@ class TargetSettingsTests(unittest.TestCase):
             load_payload(settings_payload(binary="heavy"))
 
     def test_unknown_target_fails_closed(self):
-        for name in ("linux/amd64", "darwin/amd64", "", None, 7):
+        for name in ("linux/arm64", "darwin/amd64", "", None, 7):
             payload = settings_payload()
             payload["target"] = name
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unsupported target"):
@@ -463,7 +463,7 @@ class DarwinRunShardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "darwin/arm64"):
             self.run_direct(plan=windows_plan)
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
-            run_shard.parse_args(["--target", "linux/amd64"])
+            run_shard.parse_args(["--target", "linux/arm64"])
 
     def test_prepare_and_non_heavy_runner_refuse_a_foreign_host(self):
         with tempfile.TemporaryDirectory() as directory:
