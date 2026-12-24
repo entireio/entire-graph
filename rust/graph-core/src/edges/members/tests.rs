@@ -829,3 +829,42 @@ fn a_class_annotation_does_not_reach_constructor_properties() {
         ])
     );
 }
+
+// A field of its holder's own type relates nothing, even when another
+// namespace declares a type of the same name.
+#[test]
+fn a_field_of_its_own_type_relates_no_namesake() {
+    let rows = edges(
+        "C#",
+        &[(
+            "A.cs",
+            "namespace One { public class Mixer { public static Mixer Instance; } }\nnamespace Two { public class Mixer { public static Mixer Instance; } }\n",
+        )],
+    );
+    assert_eq!(rows, want(&[]));
+    let rows = edges(
+        "Rust",
+        &[(
+            "src/lib.rs",
+            "pub struct Node;\npub enum Tree { Leaf, Branch(Box<Tree>) }\n",
+        )],
+    );
+    assert_eq!(rows, want(&[]));
+}
+
+// Without semicolons, module code after an import still reads for the file;
+// a call whose name begins with `import` is no import.
+#[test]
+fn semicolon_free_module_code_reads_for_the_file() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1\n"),
+            (
+                "src/u.ts",
+                "import {\n  LIMIT,\n} from \"./c\"\nconsole.log(LIMIT)\nimportantFn(LIMIT)\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["file:src/u.ts READS_FIELD LIMIT"]));
+}

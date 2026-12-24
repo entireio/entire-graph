@@ -251,7 +251,7 @@ impl<'p, 'a> Pass<'p, 'a> {
 
     fn target(
         &mut self,
-        from: &'a Symbol,
+        from: &Symbol,
         spelling: &str,
         at: usize,
         accept: Accept,
@@ -377,15 +377,28 @@ impl<'p, 'a> Pass<'p, 'a> {
             type_names(ty)
         };
         for name in names {
-            self.link(
-                holder,
-                name,
-                at,
-                "USES_TYPE",
-                "field type of the holding type",
-                Accept::Types,
-                emit,
-            );
+            self.hold(holder, s, name, at, emit);
+        }
+    }
+
+    // Relates `holder` to the type `spelling` names in a member of it,
+    // resolved from `scope`, which is never the holder itself: the holder
+    // stays a candidate, so a field of its own type, `static Mixer
+    // Instance`, finds it and relates nothing rather than another Mixer.
+    fn hold(
+        &mut self,
+        holder: &'a Symbol,
+        scope: &Symbol,
+        spelling: &str,
+        at: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let Some((to, res)) = self.target(scope, spelling, at, Accept::Types) else {
+            return;
+        };
+        if to.id != holder.id {
+            let reason = "field type of the holding type";
+            emit(self.relation(holder, to, res, "USES_TYPE", reason, at, spelling));
         }
     }
 
@@ -602,16 +615,14 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 });
             let text = text.trim_matches(|c: char| c == '"' || c == '\'' || c.is_whitespace());
+            // A member that is no symbol resolves from a copy of the holder
+            // without its identity, which keeps the holder a candidate.
+            let scope = Symbol {
+                id: String::new(),
+                ..s.clone()
+            };
             for name in type_names(text) {
-                self.link(
-                    s,
-                    name,
-                    from,
-                    "USES_TYPE",
-                    "field type of the holding type",
-                    Accept::Types,
-                    emit,
-                );
+                self.hold(s, &scope, name, from, emit);
             }
         }
     }
@@ -1415,15 +1426,44 @@ fn callable_spans(f: &File) -> Vec<(usize, usize)> {
 }
 
 // Whether byte `at` of masked module code lies in an import or a
-// re-export statement, which starts after the previous semicolon.
+// re-export statement. A statement starts after the previous semicolon or
+// on its own line, so semicolon-free modules work; a name inside the braces
+// of an import that spans lines belongs to that import.
 fn module_import(masked: &str, at: usize) -> bool {
-    let start = masked[..at].rfind(';').map_or(0, |i| i + 1);
-    let statement = masked[start..at].trim_start();
-    statement.starts_with("import") && !statement[6..].starts_with(|c: char| c == '(' || c == '.')
-        || statement.starts_with("export") && statement[6..].trim_start().starts_with(['{', '*'])
-        // `export default LIMIT` exports the binding itself; a statement
-        // without a semicolon before it starts on its line.
-        || masked[masked[..at].rfind('\n').map_or(0, |i| i + 1)..at].trim() == "export default"
+    let word = |text: &str, keyword: &str| {
+        text.strip_prefix(keyword).is_some_and(|rest| {
+            !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        })
+    };
+    let declares = |statement: &str| {
+        word(statement, "import") && !statement[6..].trim_start().starts_with(['(', '.'])
+            || word(statement, "export")
+                && (statement[6..].trim_start().starts_with(['{', '*'])
+                    // `export default LIMIT` exports the binding itself.
+                    || statement[6..].trim() == "default")
+    };
+    let semi = masked[..at].rfind(';').map_or(0, |i| i + 1);
+    let line = masked[..at].rfind('\n').map_or(0, |i| i + 1);
+    if declares(masked[semi.max(line)..at].trim_start()) {
+        return true;
+    }
+    // The innermost unclosed brace before the name, within a bounded
+    // window of its statement.
+    let floor = semi.max(at.saturating_sub(4096));
+    let mut depth = 0usize;
+    for (i, b) in masked.as_bytes()[floor..at].iter().enumerate().rev() {
+        match b {
+            b'}' => depth += 1,
+            b'{' if depth > 0 => depth -= 1,
+            b'{' => {
+                let brace = floor + i;
+                let head = masked[..brace].rfind('\n').map_or(0, |i| i + 1);
+                return declares(masked[head.max(semi)..brace].trim_start());
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 // Words that can stand before a value without declaring it.

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=13 relations=27 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=13 relations=25 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Legacy.cs" C#
 file "Mixer.cs" C#
@@ -41,6 +41,4 @@ DEFINES file:U.cs -> C#:U.cs:method:U.Q4 exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:method:U.Q5 exact 1 file/symbol
 SIMILAR_TO C#:Legacy.cs:method:Mixer.Play -> C#:Legacy.cs:method:Mixer.Reset pattern 1 workspace/symbol
 SIMILAR_TO C#:Mixer.cs:method:Mixer.Play -> C#:Mixer.cs:method:Mixer.Reset pattern 1 workspace/symbol
-USES_TYPE C#:Legacy.cs:class:Mixer -> C#:Mixer.cs:class:Mixer name_only 0.75 module/symbol
-USES_TYPE C#:Mixer.cs:class:Mixer -> C#:Legacy.cs:class:Mixer name_only 0.75 module/symbol
-records sha256 1f7d175ec3a5b858455411ef2d56e248b6a36530d8fb915a6648acc9e817bf75
+records sha256 f7cf9a3e34f971e1184613bc4c9b21b3c8f44a4022558eee09f39301266d9406
