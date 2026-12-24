@@ -160,27 +160,54 @@ impl Calls<'_> {
             (member == name).then_some(name),
         )
     }
-    // The names of the workspace superclasses of a Java class declared in
-    // one of `files`, nearest first. Names match by their last segment.
-    fn java_supers(&self, class: &str, files: &HashSet<&str>) -> HashSet<&str> {
+    // The qualified names of the workspace superclasses of a Java class
+    // declared in one of `files`. A superclass resolves as written, through
+    // its subclass file's imports, or in that file's package; the chain ends
+    // at the first superclass the workspace does not declare.
+    fn java_supers(&self, class: &str, files: &HashSet<&str>) -> HashSet<String> {
+        let class_decl =
+            |s: &&Symbol| s.language == "Java" && matches!(s.kind.as_str(), "class" | "interface");
+        let package = |path: &str| self.type_imports.namespace(path, 0).to_owned();
+        let qualified = |package: String, name: &str| {
+            if package.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{package}.{name}")
+            }
+        };
         let mut supers = HashSet::new();
-        let mut current = class;
-        for depth in 0..16 {
-            let declaration = self.global.get(current).into_iter().flatten().find(|s| {
-                s.language == "Java"
-                    && matches!(s.kind.as_str(), "class" | "interface")
-                    && (depth > 0 || files.contains(s.file_path.as_str()))
-            });
-            let Some(base) = declaration.and_then(|s| {
-                let c = re!(r"\bextends\s+([\w.]+)").captures(&s.signature)?;
-                Some(c.get(1)?.as_str().rsplit('.').next()?)
-            }) else {
+        let mut declaration = self
+            .global
+            .get(class)
+            .into_iter()
+            .flatten()
+            .find(|s| class_decl(s) && files.contains(s.file_path.as_str()));
+        for _ in 0..16 {
+            let Some(s) = declaration else {
                 break;
             };
-            if !supers.insert(base) {
+            // `class Box<T extends Number> extends Base`: skip the bound.
+            let signature = hierarchy::strip_generics(&s.signature);
+            let Some(c) = re!(r"\bextends\s+([\w.]+)").captures(&signature) else {
+                break;
+            };
+            let spelling = c.get(1).map_or("", |m| m.as_str());
+            let name = if spelling.contains('.') {
+                spelling.to_owned()
+            } else {
+                self.type_imports
+                    .specs(&s.file_path)
+                    .find(|spec| spec.rsplit('.').next() == Some(spelling))
+                    .cloned()
+                    .unwrap_or_else(|| qualified(package(&s.file_path), spelling))
+            };
+            if !supers.insert(name.clone()) {
                 break;
             }
-            current = base;
+            let simple = name.rsplit('.').next().unwrap_or_default();
+            declaration = self.global.get(simple).into_iter().flatten().find(|d| {
+                class_decl(d) && qualified(package(&d.file_path), &d.qualified_name) == name
+            });
         }
         supers
     }
@@ -382,9 +409,14 @@ impl Calls<'_> {
                 let class = bound.raw.first().and_then(|raw| raw.rsplit('.').next());
                 let supers = self.java_supers(class.unwrap_or_default(), &bound.resolved);
                 let mut inherited = candidates.clone().filter(|s| {
-                    s.qualified_name
-                        .rsplit_once('.')
-                        .is_some_and(|(owner, _)| supers.contains(owner))
+                    s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
+                        let package = self.type_imports.namespace(&s.file_path, 0);
+                        supers.contains(&if package.is_empty() {
+                            owner.to_owned()
+                        } else {
+                            format!("{package}.{owner}")
+                        })
+                    })
                 });
                 if let (Some(to), None) = (inherited.next(), inherited.next()) {
                     return vec![build(

@@ -442,6 +442,42 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/pkg/Secondary.java",
             "package pkg;\n\nimport static pkg.Util.helper;\n\npublic class Secondary {\n    public int go() {\n        return helper();\n    }\n}\n",
         ),
+        // A qualified external superclass is not a same-named workspace class.
+        (
+            "src/local/Child.java",
+            "package local;\n\npublic class Child extends external.Base {\n}\n",
+        ),
+        (
+            "src/other/Base.java",
+            "package other;\n\npublic class Base {\n    public static int foo() {\n        return 1;\n    }\n}\n",
+        ),
+        (
+            "src/app/QualifiedSuper.java",
+            "package app;\n\nimport static local.Child.foo;\n\npublic class QualifiedSuper {\n    public int go() {\n        return foo();\n    }\n}\n",
+        ),
+        // A type-parameter bound is not the superclass.
+        (
+            "src/gen/Number.java",
+            "package gen;\n\npublic class Number {\n    public static int bar() {\n        return 3;\n    }\n}\n",
+        ),
+        (
+            "src/gen/Base.java",
+            "package gen;\n\npublic class Base {\n    public static int bar() {\n        return 4;\n    }\n}\n",
+        ),
+        (
+            "src/gen/Box.java",
+            "package gen;\n\npublic class Box<T extends Number> extends Base {\n}\n",
+        ),
+        (
+            "src/app/Generic.java",
+            "package app;\n\nimport static gen.Box.bar;\n\npublic class Generic {\n    public int go() {\n        return bar();\n    }\n}\n",
+        ),
+        // Control: a type import of a second top-level type still reaches
+        // its member through the receiver.
+        (
+            "src/pkg/Receiver.java",
+            "package pkg;\n\nimport pkg.Util;\n\npublic class Receiver {\n    public int go() {\n        return Util.helper();\n    }\n}\n",
+        ),
     ]);
     assert!(
         !calls(&rows, "src/app/External.java:External.go")
@@ -452,6 +488,20 @@ fn java_static_import_binds_only_its_declaring_class() {
     assert_eq!(
         calls(&rows, "src/pkg/Secondary.java:Secondary.go"),
         ["CALLS src/pkg/Secondary.java:Secondary.go -> src/pkg/Helpers.java:Util.helper"]
+    );
+    assert!(
+        !calls(&rows, "src/app/QualifiedSuper.java:QualifiedSuper.go")
+            .iter()
+            .any(|r| !r.ends_with("-> external")),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Generic.java:Generic.go"),
+        ["CALLS src/app/Generic.java:Generic.go -> src/gen/Base.java:Base.bar"]
+    );
+    assert_eq!(
+        calls(&rows, "src/pkg/Receiver.java:Receiver.go"),
+        ["CALLS src/pkg/Receiver.java:Receiver.go -> src/pkg/Helpers.java:Util.helper"]
     );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),

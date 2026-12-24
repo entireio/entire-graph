@@ -76,12 +76,12 @@ impl Binding<'_> {
         }
         // A resolved module must not match unrelated declarations that
         // happen to share its basename or package directory.
-        // A Java static import names its declaring class, never a package:
-        // a same-named member of another class in that package is a decoy.
+        // A resolved Java import names its class, never a package: a
+        // same-named member of another class in that package is a decoy.
         if self.missing_alias
-            || extension(path) == "java"
             || (!self.resolved.is_empty()
-                && (js_importer(path) || matches!(extension(path), "py" | "pyi" | "php" | "rs")))
+                && (js_importer(path)
+                    || matches!(extension(path), "py" | "pyi" | "php" | "rs" | "java")))
         {
             return false;
         }
