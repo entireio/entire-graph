@@ -1137,3 +1137,22 @@ fn php_enum_constants_keep_names_and_lines_around_comments_and_breaks() {
     assert_eq!(tests::lookup(&p, "method", "E.f").start_line, 8);
     assert!(!p.entities.iter().any(|e| e.name.ends_with('.')), "{p:?}");
 }
+
+#[test]
+fn php_enum_text_inside_strings_and_heredocs_is_not_rewritten() {
+    // PHP strings, heredocs and nowdocs span lines.
+    let src = b"<?php\n$s = \"enum E {\nconst A = 1\";\n$h = <<<EOT\nenum H {\n    const B = 2;\nEOT;\n$n = <<<'NOW'\n  enum N { const C = 3;\n  NOW;\nfunction after(): int { return 1; }\nenum Real {\n    const D = 4;\n    public function f() {}\n}\n";
+    let masked = super::mask::php(src);
+    let real = src.windows(4).position(|w| w == b"Real").unwrap();
+    assert_eq!(masked[..real], src[..real]);
+    let p = parse("S.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    tests::lookup(&p, "function", "after");
+    assert_eq!(tests::lookup(&p, "variable", "Real.D").signature, "D = 4");
+    tests::lookup(&p, "method", "Real.f");
+    // An unterminated heredoc ends the scan instead of repeating it.
+    let started = std::time::Instant::now();
+    let open = [&b"<?php\n"[..], &b"<<<A\n".repeat(200_000)].concat();
+    assert_eq!(super::mask::php(&open), open);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}

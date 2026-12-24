@@ -535,7 +535,7 @@ fn php_const_elements(n: Node, src: &[u8]) -> Vec<(usize, usize)> {
     };
     let base = name.start();
     let comments = super::mask::php_blank_comments(&src[base..n.end()]);
-    let code = crate::c::strip(&comments);
+    let code = super::mask::php_blank_code(&src[base..n.end()]);
     let mut spans = Vec::new();
     let (mut depth, mut from) = (0usize, 0);
     for (i, &c) in code.iter().enumerate() {

@@ -1057,10 +1057,9 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
         CONST,
         r"(?i)^((?:(?:final|public|protected|private)\s+)*const)\s+[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*="
     );
-    // Comments are blanked first, so a `#` comment holding a quote or a
-    // semicolon is gone before strings are.
+    // A string or comment may hold enum-like text, a quote or a semicolon.
     let comments = php_blank_comments(src);
-    let code = crate::c::strip(&comments);
+    let code = php_blank_code(src);
     let mut out = src.to_vec();
     // Each byte is scanned once: a match inside an enum already scanned is
     // skipped, and an enum that never closes ends the search.
@@ -1104,6 +1103,16 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
 // A copy of PHP source with its comments blanked, line breaks kept, and
 // its strings kept.
 pub(super) fn php_blank_comments(text: &[u8]) -> Vec<u8> {
+    php_blank(text, false)
+}
+
+// A copy of PHP source with comments and string literals blanked, line
+// breaks kept. Strings, heredocs and nowdocs can span lines.
+pub(super) fn php_blank_code(text: &[u8]) -> Vec<u8> {
+    php_blank(text, true)
+}
+
+fn php_blank(text: &[u8], strings: bool) -> Vec<u8> {
     let line_end = |text: &[u8], from: usize| {
         text[from..]
             .iter()
@@ -1113,30 +1122,81 @@ pub(super) fn php_blank_comments(text: &[u8]) -> Vec<u8> {
     let mut out = text.to_vec();
     let mut i = 0;
     while i < out.len() {
-        let end = match out[i] {
-            quote @ (b'\'' | b'"') => {
+        let (end, literal) = match out[i] {
+            quote @ (b'\'' | b'"' | b'`') => {
                 let mut j = i + 1;
                 while j < out.len() && out[j] != quote {
                     j += if out[j] == b'\\' { 2 } else { 1 };
                 }
-                i = j + 1;
-                continue;
+                ((j + 1).min(out.len()), true)
             }
-            b'/' if out.get(i + 1) == Some(&b'*') => out[i + 2..]
-                .windows(2)
-                .position(|w| w == b"*/")
-                .map_or(out.len(), |p| i + 2 + p + 2),
-            b'/' if out.get(i + 1) == Some(&b'/') => line_end(&out, i),
-            b'#' if out.get(i + 1) != Some(&b'[') => line_end(&out, i),
+            b'<' if out[i..].starts_with(b"<<<") => match php_heredoc_end(&out, i) {
+                Some(end) => (end, true),
+                None => {
+                    i += 3;
+                    continue;
+                }
+            },
+            b'/' if out.get(i + 1) == Some(&b'*') => (
+                out[i + 2..]
+                    .windows(2)
+                    .position(|w| w == b"*/")
+                    .map_or(out.len(), |p| i + 2 + p + 2),
+                false,
+            ),
+            b'/' if out.get(i + 1) == Some(&b'/') => (line_end(&out, i), false),
+            b'#' if out.get(i + 1) != Some(&b'[') => (line_end(&out, i), false),
             _ => {
                 i += 1;
                 continue;
             }
         };
-        blank(&mut out[i..end]);
+        if strings || !literal {
+            blank(&mut out[i..end]);
+        }
         i = end;
     }
     out
+}
+
+// The end of a heredoc or nowdoc starting at `<<<`: past its closing
+// identifier, which begins a line after optional indentation. One never
+// closed runs to the end, like an unterminated string, so no text is
+// scanned twice.
+fn php_heredoc_end(text: &[u8], at: usize) -> Option<usize> {
+    let ident = |c: u8| c == b'_' || c.is_ascii_alphanumeric() || c >= 0x80;
+    let mut i = at + 3;
+    while matches!(text.get(i), Some(b' ' | b'\t')) {
+        i += 1
+    }
+    let quoted = matches!(text.get(i), Some(b'\'' | b'"'));
+    i += quoted as usize;
+    let start = i;
+    while text.get(i).copied().is_some_and(ident) {
+        i += 1
+    }
+    let label = &text[start..i];
+    if label.is_empty() || label[0].is_ascii_digit() {
+        return None;
+    }
+    i += quoted as usize;
+    let Some(first) = text[i..].iter().position(|&c| c == b'\n') else {
+        return Some(text.len());
+    };
+    let mut line = i + first + 1;
+    loop {
+        let mut j = line;
+        while matches!(text.get(j), Some(b' ' | b'\t')) {
+            j += 1
+        }
+        if text[j..].starts_with(label) && !text.get(j + label.len()).copied().is_some_and(ident) {
+            return Some(j + label.len());
+        }
+        let Some(next) = text[line..].iter().position(|&c| c == b'\n') else {
+            return Some(text.len());
+        };
+        line += next + 1;
+    }
 }
 
 // Rewrite the enum member from `at` to the end of `code` when it is a
