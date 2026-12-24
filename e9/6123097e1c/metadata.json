@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "e96123097e1c",
+  "strategy": "manual-commit",
+  "branch": "codex/3487-non-ascii-identifiers",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "internal/sem/provider.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/e9/6123097e1c/0/metadata.json",
+      "transcript": "/e9/6123097e1c/0/full.jsonl",
+      "compact_transcript": "/e9/6123097e1c/0/transcript.jsonl",
+      "content_hash": "/e9/6123097e1c/0/content_hash.txt",
+      "prompt": "/e9/6123097e1c/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 9432,
+    "cache_read_tokens": 5549054,
+    "output_tokens": 4758,
+    "api_call_count": 8
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "05d8bf1e1fc0a4b3a89123fb1ca5bd8600fb909a"
+  ]
+}
