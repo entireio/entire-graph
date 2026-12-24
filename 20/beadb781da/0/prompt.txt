@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b57ekmzoe</task-id>
+<tool-use-id>toolu_01S7QHybhgYPh3e1gx16KmAr</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/317812b2-ba85-4219-b063-bdb6531cf1fe/tasks/b57ekmzoe.output</output-file>
+<status>completed</status>
+<summary>Background command "Run race guard twice under load, log output" completed (exit code 0)</summary>
+</task-notification>
