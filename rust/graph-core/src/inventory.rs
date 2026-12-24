@@ -19,6 +19,12 @@ const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()

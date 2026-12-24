@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/entireio/entire-graph/internal/childproc"
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
@@ -85,6 +86,7 @@ func measureRepoIsolatedWithCommand(ctx context.Context, name, language, dir, pr
 		return measureWorkerResponse{}, err
 	}
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
+	childproc.NoWindow(cmd)
 	cmd.Stdin = &input
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

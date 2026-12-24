@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/entireio/entire-graph/internal/childproc"
 )
 
 // Only release builds carry an embedded copy for single-file plugin installers.
@@ -186,6 +188,7 @@ func rustCommand(ctx context.Context, binary string, changes bool) *exec.Cmd {
 		mode = "--parse-v2"
 	}
 	cmd := exec.CommandContext(ctx, binary, mode)
+	childproc.NoWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
 	return cmd
 }

@@ -39,9 +39,22 @@ var subagentHookShellCommand = subagentShellCommand(runtime.GOOS)
 
 func subagentShellCommand(goos string) string {
 	if goos == "windows" {
-		// Explicit PowerShell works with or without Git Bash, including Windows
-		// PowerShell 5.1, which has no || operator. Keep external exit codes silent.
-		return "try { & " + SubagentHookCommand + " 2>$null } catch {}; exit 0"
+		// Resolve the executable via PATH, never the working directory. Inherit
+		// stdin and stdout verbatim for hook JSON and drain stderr silently.
+		return `try {
+    $name, $arguments = '` + SubagentHookCommand + `' -split ' ', 2
+    $exe = (Get-Command "$name.exe" -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $exe
+    $info.Arguments = $arguments
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardError = $true
+    $child = [System.Diagnostics.Process]::Start($info)
+    $child.StandardError.BaseStream.CopyTo([IO.Stream]::Null)
+    $child.WaitForExit()
+} catch {}
+exit 0`
 	}
 	return SubagentHookCommand + " 2>/dev/null || true"
 }
