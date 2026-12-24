@@ -237,7 +237,7 @@ these rules existed misses instead of re-emitting the paths it named.
   refusal, while `index` reports it. Deletions (the stale staging sweep on the
   write path and `entire graph cache prune`) go through the same confined
   opens, never follow a link, remove only files whose names Entire Graph
-  generates in its own families, and skip or refuse a cache inside a checkout
+  generates in its own families and version directories, and skip or refuse a cache inside a checkout
   whose Git metadata the provider refuses. This boundary covers repository-controlled
   entries and substitutions observable while a component is opened, not a
   concurrently running process with permission to rename an already-opened

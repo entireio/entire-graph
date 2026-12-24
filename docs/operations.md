@@ -283,9 +283,9 @@ one million files with `truncated` set.
 A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
 place, so a killed run can leave one behind. The next command that writes the
 cache removes staging files older than 24 hours from the `search`, `records`
-and `stats` families. A `.staging-swept` stamp in the cache root limits that
-walk to once per hour across every process sharing the root, so a cache hit
-does not pay for it. A live writer keeps touching its staging file, so it is
+and `stats` families. It runs only when the command refreshes the version
+directory's `last-used.marker`, which happens at most once per hour across
+every process sharing the cache, so a cache hit does not pay for the walk. A live writer keeps touching its staging file, so it is
 never that old.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched
@@ -299,7 +299,7 @@ another process holds is skipped. `--dry-run` reports without removing;
 
 Both the sweep and `prune` stay beneath the cache root, open every directory
 with the redirect checks above, never follow a link, and touch only the
-families and file names Entire Graph generates, so a cache root that also
+families, version directories and file names Entire Graph generates, so a cache root that also
 holds other files loses none of them. A cache inside a checkout whose Git
 metadata the provider refuses is not swept, and `prune` refuses it.
 

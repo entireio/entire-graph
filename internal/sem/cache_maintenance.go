@@ -25,17 +25,9 @@ var cacheMaintainedFamilies = []string{"search", "records", "stats"}
 // cacheMeasuredFamilies are the families `doctor` sizes.
 var cacheMeasuredFamilies = []string{"search", "records", "stats", "statusline"}
 
-// cacheTreeDepth bounds how far below a family directory maintenance descends:
-// version directory, derived group directory, file.
-const cacheTreeDepth = 2
-
-// cacheStagingSweepEvery is how often, across every process sharing a cache
-// root, the write path walks it for stale staging files.
-const cacheStagingSweepEvery = time.Hour
-
-// cacheStagingSweepStamp is the file in the cache root whose mtime records the
-// last sweep. A fresh one-shot process reads one Lstat and walks nothing.
-const cacheStagingSweepStamp = ".staging-swept"
+// cacheMeasureDepth bounds how far below a family directory a size walk
+// descends.
+const cacheMeasureDepth = 3
 
 // cacheMeasureMaxEntries bounds a size walk, so `doctor` on a damaged or
 // enormous cache stays bounded. A walk that reaches it reports Truncated.
@@ -79,6 +71,85 @@ func lowercaseHex(text string) bool {
 		}
 	}
 	return text != ""
+}
+
+// cacheVersionDirectoryName reports whether name is a version directory this
+// binary (or an older or newer one) generates in family: search and records
+// version names carry their family prefix, stats names are "v<N>". Deleting
+// maintenance descends only into such directories, so a directory a person put
+// beside them keeps its files.
+func cacheVersionDirectoryName(family, name string) bool {
+	prefix := ""
+	switch family {
+	case "stats":
+	default:
+		found := false
+		for _, known := range cacheVersionFamilies {
+			if known.family == family {
+				prefix, found = known.prefix, true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	_, ok := parseCacheVersion(name, prefix)
+	return ok
+}
+
+// forEachCacheVersion opens every validated version directory of every
+// maintained family beneath root and hands it to visit, which must not keep
+// it. Components are opened with the redirect checks cache writes use.
+func forEachCacheVersion(root *os.Root, visit func(directory *os.Root)) {
+	for _, family := range cacheMaintainedFamilies {
+		familyDirectory, err := openExistingCacheComponent(root, family)
+		if err != nil {
+			continue
+		}
+		names, _ := cacheDirectoryNames(familyDirectory)
+		for _, name := range names {
+			if !cacheVersionDirectoryName(family, name) {
+				continue
+			}
+			directory, err := openExistingCacheComponent(familyDirectory, name)
+			if err != nil {
+				continue
+			}
+			visit(directory)
+			_ = directory.Close()
+		}
+		_ = familyDirectory.Close()
+	}
+}
+
+// visitCacheVersionFiles visits the regular files at the top of a version
+// directory and in its derived group directories (named by a 64-hex key).
+// After a group's files have been visited, afterGroup (if set) receives its
+// name.
+func visitCacheVersionFiles(directory *os.Root, visit func(parent *os.Root, name string, info fs.FileInfo) bool, afterGroup func(name string)) {
+	walkCacheTree(directory, 0, visit)
+	names, err := cacheDirectoryNames(directory)
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		if !validSHA256Hex(name) {
+			continue
+		}
+		info, err := directory.Lstat(name)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		group, err := openExistingCacheComponent(directory, name)
+		if err != nil {
+			continue
+		}
+		walkCacheTree(group, 0, visit)
+		_ = group.Close()
+		if afterGroup != nil {
+			afterGroup(name)
+		}
+	}
 }
 
 // walkCacheTree visits every regular file in directory and, depth levels
@@ -141,9 +212,10 @@ func CacheDirInRefusedCheckout(cacheDir string) (string, bool) {
 }
 
 // sweepStaleCacheStaging removes staging files older than CacheStagingMaxAge
-// from every maintained family. The cache write path reaches it through
-// sweepStaleCacheStagingThrottled (see noteCacheVersionUse), so the next write
-// after a killed run reclaims what that run left. Everything stays beneath the cache root through os.Root, links are
+// from the generated version directories of every maintained family and their
+// derived groups. The cache write path reaches it through
+// noteCacheVersionUse, throttled across processes by the version use marker,
+// so the next write after a killed run reclaims what that run left. Everything stays beneath the cache root through os.Root, links are
 // never followed, only names with the exact staging shape are touched, and a
 // cache inside a checkout whose Git metadata is refused is left alone.
 // Best-effort: errors are ignored. It returns how many files it removed.
@@ -160,55 +232,15 @@ func sweepStaleCacheStaging(cacheDir string, now time.Time) int {
 	}
 	defer root.Close()
 	removed := 0
-	for _, family := range cacheMaintainedFamilies {
-		directory, err := openExistingCacheComponent(root, family)
-		if err != nil {
-			continue
-		}
-		walkCacheTree(directory, cacheTreeDepth, func(parent *os.Root, name string, info fs.FileInfo) bool {
+	forEachCacheVersion(root, func(directory *os.Root) {
+		visitCacheVersionFiles(directory, func(parent *os.Root, name string, info fs.FileInfo) bool {
 			if cacheStagingName(name) && now.Sub(info.ModTime()) > CacheStagingMaxAge && parent.Remove(name) == nil {
 				removed++
 			}
 			return true
-		})
-		_ = directory.Close()
-	}
+		}, nil)
+	})
 	return removed
-}
-
-// sweepStaleCacheStagingThrottled is the write-path entry: it sweeps only when
-// the root's stamp is missing or older than cacheStagingSweepEvery, and
-// replaces the stamp (a fresh temporary renamed into place, so a planted link
-// at the stamp name is replaced, never followed) before walking. Concurrent
-// processes mostly skip; two that both sweep only race to remove the same
-// files. It reports whether it walked.
-func sweepStaleCacheStagingThrottled(cacheDir string, now time.Time) bool {
-	if cacheDir == "" {
-		return false
-	}
-	root, err := os.OpenRoot(cacheDir)
-	if err != nil {
-		return false
-	}
-	defer root.Close()
-	if info, err := root.Lstat(cacheStagingSweepStamp); err == nil && info.Mode().IsRegular() &&
-		now.Sub(info.ModTime()) < cacheStagingSweepEvery {
-		return false
-	}
-	if _, refused := CacheDirInRefusedCheckout(cacheDir); refused {
-		return false
-	}
-	stamp, stampName, err := createRootTemp(root, "sweep")
-	if err != nil {
-		return false
-	}
-	closeErr := stamp.Close()
-	if err := root.Rename(stampName, cacheStagingSweepStamp); err != nil || closeErr != nil {
-		_ = root.Remove(stampName)
-		return false
-	}
-	sweepStaleCacheStaging(cacheDir, now)
-	return true
 }
 
 // CacheUsage is what `doctor` reports about a cache root.
@@ -245,7 +277,7 @@ func MeasureCache(cacheDir string) CacheUsage {
 			continue
 		}
 		var familyBytes int64
-		complete := walkCacheTree(directory, cacheTreeDepth+1, func(_ *os.Root, name string, info fs.FileInfo) bool {
+		complete := walkCacheTree(directory, cacheMeasureDepth, func(_ *os.Root, name string, info fs.FileInfo) bool {
 			if seen >= cacheMeasureMaxEntries {
 				return false
 			}
@@ -305,7 +337,8 @@ var ErrCacheInRefusedCheckout = errors.New("cache directory is inside a checkout
 //
 // A version directory holding a lock another process has locked is skipped
 // whole: that process is building or publishing there. Only maintained
-// families and only names this binary generates are touched, so a cache root
+// families, their generated version directory names (cacheVersionDirectoryName)
+// and file names this binary generates are touched, so a cache root
 // that also holds other files (a mistaken --cache-dir) loses none of them.
 // Every directory is opened beneath the root with the redirect checks cache
 // writes use; links are never followed and nothing outside the root is
@@ -338,27 +371,13 @@ func PruneCache(cacheDir string, options CachePruneOptions) (CachePruneResult, e
 		return result, err
 	}
 	defer root.Close()
-	for _, family := range cacheMaintainedFamilies {
-		familyDirectory, err := openExistingCacheComponent(root, family)
-		if err != nil {
-			continue
+	forEachCacheVersion(root, func(directory *os.Root) {
+		if cacheVersionHoldsLiveLock(directory) {
+			result.SkippedLockedDirs++
+			return
 		}
-		versions, _ := cacheDirectoryNames(familyDirectory)
-		for _, version := range versions {
-			versionDirectory, err := openExistingCacheComponent(familyDirectory, version)
-			if err != nil {
-				continue
-			}
-			if cacheVersionHoldsLiveLock(versionDirectory) {
-				result.SkippedLockedDirs++
-				_ = versionDirectory.Close()
-				continue
-			}
-			pruneCacheVersionDirectory(versionDirectory, now, options.OlderThan, stagingAge, options.DryRun, &result)
-			_ = versionDirectory.Close()
-		}
-		_ = familyDirectory.Close()
-	}
+		pruneCacheVersionDirectory(directory, now, options.OlderThan, stagingAge, options.DryRun, &result)
+	})
 	if !options.DryRun {
 		PruneStaleCacheVersions(cacheDir)
 	}
@@ -386,28 +405,10 @@ func pruneCacheVersionDirectory(directory *os.Root, now time.Time, artifactAge, 
 		}
 		return true
 	}
-	walkCacheTree(directory, 0, remove)
-	names, err := cacheDirectoryNames(directory)
-	if err != nil {
-		return
-	}
-	for _, name := range names {
-		if !validSHA256Hex(name) {
-			continue
-		}
-		info, err := directory.Lstat(name)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		group, err := openExistingCacheComponent(directory, name)
-		if err != nil {
-			continue
-		}
-		walkCacheTree(group, 0, remove)
-		_ = group.Close()
+	visitCacheVersionFiles(directory, remove, func(group string) {
 		if !dryRun {
 			// Fails, harmlessly, unless the group is now empty.
-			_ = directory.Remove(name)
+			_ = directory.Remove(group)
 		}
-	}
+	})
 }

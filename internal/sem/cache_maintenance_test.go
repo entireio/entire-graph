@@ -275,50 +275,59 @@ func TestMeasureCacheReportsSizeAndStaging(t *testing.T) {
 	}
 }
 
-// The write path walks a cache root at most once per interval across
-// processes: a fresh stamp makes the next one-shot command skip the walk,
-// and a stale stamp lets it sweep again.
-func TestSweepStaleCacheStagingThrottledAcrossProcesses(t *testing.T) {
-	cacheDir := t.TempDir()
-	version := filepath.Join(cacheDir, "search", "search-snapshot-v1-1")
-	first := plantCacheFile(t, version, testStagingName, 48*time.Hour)
-	if !sweepStaleCacheStagingThrottled(cacheDir, time.Now()) {
-		t.Fatal("the first sweep of a root without a stamp must walk")
+// The write path sweeps only when it refreshes the version use marker, which
+// happens at most once per interval across processes: a fresh marker means a
+// one-shot command served a hit walks nothing, a stale or missing one lets it
+// sweep. Nothing is written beyond the marker itself.
+func TestNoteCacheVersionUseSweepsOnlyWhenItRefreshesTheMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		marker  time.Duration // marker age; negative means no marker
+		survive bool
+	}{
+		{"fresh marker", time.Minute, true},
+		{"stale marker", 2 * cacheVersionUseMarkInterval, false},
+		{"no marker", -1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cacheDir := t.TempDir()
+			version := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion)
+			stale := plantCacheFile(t, version, testStagingName, 48*time.Hour)
+			if tc.marker >= 0 {
+				plantCacheFile(t, version, cacheVersionUseMarkerName, tc.marker)
+			}
+			noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+			assertCacheFile(t, stale, tc.survive)
+			entries, err := os.ReadDir(cacheDir)
+			if err != nil || len(entries) != 1 || entries[0].Name() != "search" {
+				t.Fatalf("the sweep must write nothing in the cache root: %v %v", entries, err)
+			}
+		})
 	}
-	assertCacheFile(t, first, false)
-
-	second := plantCacheFile(t, version, testStagingName2, 48*time.Hour)
-	if sweepStaleCacheStagingThrottled(cacheDir, time.Now()) {
-		t.Fatal("a sweep within the interval must not walk the cache again")
-	}
-	assertCacheFile(t, second, true)
-
-	stamp := filepath.Join(cacheDir, cacheStagingSweepStamp)
-	old := time.Now().Add(-2 * cacheStagingSweepEvery)
-	if err := os.Chtimes(stamp, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if !sweepStaleCacheStagingThrottled(cacheDir, time.Now()) {
-		t.Fatal("a stale stamp must let the next sweep walk")
-	}
-	assertCacheFile(t, second, false)
 }
 
-// A link planted at the stamp name is replaced, not written through.
-func TestSweepStampNeverWritesThroughALink(t *testing.T) {
+// Only generated version directories are descended into: a directory a person
+// put inside a family keeps aged files that merely look generated, while a
+// real stats version directory is still swept.
+func TestCacheMaintenanceSkipsDirectoriesThatAreNotGeneratedVersions(t *testing.T) {
 	cacheDir := t.TempDir()
-	target := plantCacheFile(t, t.TempDir(), "target", 48*time.Hour)
-	before, err := os.Stat(target)
-	if err != nil {
+	fixtures := filepath.Join(cacheDir, "search", "fixtures")
+	fixtureArtifact := plantCacheFile(t, fixtures, testArtifactKey+".json", 60*24*time.Hour)
+	fixtureStaging := plantCacheFile(t, fixtures, testStagingName, 60*24*time.Hour)
+	unversioned := plantCacheFile(t, filepath.Join(cacheDir, "records", "v1"), testStagingName, 60*24*time.Hour)
+	statsStaging := plantCacheFile(t, filepath.Join(cacheDir, "stats", "v5"), testStagingName, 60*24*time.Hour)
+
+	sweepStaleCacheStaging(cacheDir, time.Now())
+	if _, err := PruneCache(cacheDir, CachePruneOptions{OlderThan: 24 * time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	cacheSymlinkOrSkip(t, target, filepath.Join(cacheDir, cacheStagingSweepStamp))
-	sweepStaleCacheStagingThrottled(cacheDir, time.Now())
-	after, err := os.Stat(target)
-	if err != nil || !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
-		t.Fatalf("the stamp link's target changed: %v %v", after, err)
+	for _, path := range []string{fixtureArtifact, fixtureStaging, unversioned} {
+		assertCacheFile(t, path, true)
 	}
-	if info, err := os.Lstat(filepath.Join(cacheDir, cacheStagingSweepStamp)); err != nil || !info.Mode().IsRegular() {
-		t.Fatalf("the stamp must be a regular file after the sweep: %v %v", info, err)
+	assertCacheFile(t, statsStaging, false)
+	for name, want := range map[string]bool{"search-snapshot-v58-35": true, "search-snapshot-v3": true, "fixtures": false, "v1": false} {
+		if got := cacheVersionDirectoryName("search", name); got != want {
+			t.Errorf("cacheVersionDirectoryName(search, %q) = %v, want %v", name, got, want)
+		}
 	}
 }
