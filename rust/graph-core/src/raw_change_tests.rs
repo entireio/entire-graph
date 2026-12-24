@@ -1275,6 +1275,25 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         vue,
         &vue.replacen("old", "new", 1)
     ));
+    // A C# interpolation hole holds its own literals in a Razor block.
+    let razor = "@{\n    var s = $\"{string.Concat(\"}\")} @* old *@\";\n}\n<p>x</p>\n";
+    assert!(reported(
+        "Razor",
+        "a.cshtml",
+        razor,
+        &razor.replacen("old", "new", 1)
+    ));
+    // An unquoted script type is read whole.
+    let vue = "<template>\n  <p>x</p>\n</template>\n<script type=text/javascript>\nexport default { m() { return 1; } };\n</script>\n";
+    let replies = parse(
+        "Vue",
+        "a.vue",
+        &[
+            vue.to_owned(),
+            vue.replacen("return 1;", "// c\n  return 1;", 1),
+        ],
+    );
+    assert_eq!(replies[0].module, replies[1].module);
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

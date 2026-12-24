@@ -242,12 +242,29 @@ fn template_end_at(src: &[u8], at: usize, level: usize, regex: bool) -> Option<u
         return None;
     }
     let quote = src[at];
+    // A C# raw string (`"""`) is not modelled.
+    if src[at..].starts_with(b"\"\"\"") {
+        return None;
+    }
+    // C# interpolated strings (`$"..."`, `$@"..."`, `@$"..."`) hold code in
+    // `{...}` holes, with `{{` for a literal brace.
+    let before = |k: usize| at.checked_sub(k).map(|p| src[p]);
+    let interpolated = quote == b'"'
+        && (before(1) == Some(b'$') || (before(1) == Some(b'@') && before(2) == Some(b'$')));
     let mut j = at + 1;
     while j < src.len() {
         match src[j] {
             b'\\' => j += 1,
             b'$' if quote == b'`' && src.get(j + 1) == Some(&b'{') => {
                 j = balanced_end_at(src, j + 1, b'{', b'}', level + 1, regex)?;
+                continue;
+            }
+            b'{' if interpolated => {
+                if src.get(j + 1) == Some(&b'{') {
+                    j += 2;
+                    continue;
+                }
+                j = balanced_end_at(src, j, b'{', b'}', level + 1, regex)?;
                 continue;
             }
             b if b == quote => return Some(j + 1),
@@ -313,9 +330,14 @@ fn attribute<'a>(tag: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
                 rest[1..end].trim_ascii()
             }
             _ => {
-                let end = rest
-                    .iter()
-                    .position(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+                // An unquoted value (`type=text/javascript`) ends at
+                // whitespace, `>` or `/>`.
+                let end = (0..rest.len())
+                    .find(|&k| {
+                        rest[k].is_ascii_whitespace()
+                            || rest[k] == b'>'
+                            || rest[k..].starts_with(b"/>")
+                    })
                     .unwrap_or(rest.len());
                 &rest[..end]
             }
