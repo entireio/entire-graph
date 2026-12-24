@@ -230,12 +230,17 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	}
 
 	contentBytes := []byte(content)
+	// Routing and skip decisions read the text the parser will see: a UTF-16
+	// or Windows-1252 file is decoded (decodeSourceText) for its shebang,
+	// `//go:build` header, script classification and line lengths. The file
+	// record and the companion keep the bytes on disk.
+	view := decodeSourceText(content)
 	if stop() {
 		return providerFileResult{index: index, path: path}
 	}
 	langSpec, ok := pathSpec, pathKnown
 	if !ok {
-		langSpec, ok = languageForShebang(content)
+		langSpec, ok = languageForShebang(view)
 	}
 	if !ok {
 		result.failures = append(result.failures, PartialFailure{
@@ -247,7 +252,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		return result
 	}
 	language := langSpec.language
-	if language == "Go" && !goFileMatchesDefaultBuild(path, content) {
+	if language == "Go" && !goFileMatchesDefaultBuild(path, view) {
 		return result
 	}
 	file := FileRecord{
@@ -269,7 +274,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if maxParseBytes > 0 && len(contentBytes) > maxParseBytes {
 		if pascalInclude(path, language) {
 			result.source = content[:min(len(content), shebangSniffLimit)]
-		} else if !scriptContentMatches(path, language, content) {
+		} else if !scriptContentMatches(path, language, view) {
 			return result
 		}
 		result.language = language
@@ -289,9 +294,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if forRust {
 		result.source = content
 	}
-	if looksMinified(content) {
+	if looksMinified(view) {
 		// The host checks shared script extensions. The companion checks .inc.
-		if forRust && !scriptContentMatches(path, language, content) {
+		if forRust && !scriptContentMatches(path, language, view) {
 			return providerFileResult{index: index, path: path}
 		}
 		result.language = language

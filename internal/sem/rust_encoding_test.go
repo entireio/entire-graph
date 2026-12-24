@@ -237,26 +237,83 @@ func TestSearchNeedleGrepCountsByteOrderMarkedSources(t *testing.T) {
 }
 
 // A working tree large enough for Git's index preselection finds a
-// Windows-1252 source by a term with letters outside ASCII.
+// Windows-1252 source by a term with letters outside ASCII, even when a UTF-8
+// file also matches the term (so the search does not fall back to reading
+// every file), and when the term starts with such a letter.
 func TestSearchLargeWorktreeFindsWindows1252SourceByAccentedTerm(t *testing.T) {
 	repo := t.TempDir()
 	initRepo(t, repo)
 	for index := 0; index < minGitGrepPreselectionFiles; index++ {
 		writeFile(t, repo, fmt.Sprintf("filler/file_%05d.go", index), "package filler\n")
 	}
-	writeFile(t, repo, "cp.py", string(windows1252(t, "def measure():\n    return 1  # Größe\n")))
+	writeFile(t, repo, "cp.py", string(windows1252(t, "def measure():\n    return 1  # Größe Übermaß\n")))
+	writeFile(t, repo, "utf8.py", "def other():\n    return 2  # Größe Übermaß\n")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "large worktree")
-	response, err := SearchRepository(t.Context(), repo, "test", "Größe", SearchOptions{
-		Worktree: true, Profile: ProfileSyntaxOnly, TopK: 5, MaxIndexedFiles: 2, DisableCache: true,
-	})
+	for _, query := range []string{"Größe", "Übermaß"} {
+		response, err := SearchRepository(t.Context(), repo, "test", query, SearchOptions{
+			Worktree: true, Profile: ProfileSyntaxOnly, TopK: 5, MaxIndexedFiles: 2, DisableCache: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") || response.Stats.FilesContentRead >= minGitGrepPreselectionFiles {
+			t.Fatalf("%s: expected the large worktree path without a full read: %+v", query, response.Stats)
+		}
+		found := map[string]bool{}
+		for _, result := range response.Results {
+			found[result.FilePath] = found[result.FilePath] || strings.Contains(result.Snippet, "# Größe Übermaß")
+		}
+		if !found["cp.py"] || !found["utf8.py"] {
+			t.Fatalf("%s: results = %+v", query, response.Results)
+		}
+	}
+}
+
+// A UTF-16 Go file's build constraint is read decoded, as its UTF-8 twin's
+// is: an integration-only file stays out of the default build.
+func TestRustReadsDecodedGoBuildConstraints(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	initRepo(t, repo)
+	writeFile(t, repo, "excluded.go", string(utf16WithMark("//go:build integration\n\npackage p\n\nfunc Excluded() {}\n", binary.LittleEndian)))
+	writeFile(t, repo, "included.go", string(utf16WithMark("package p\n\nfunc Included() {}\n", binary.LittleEndian)))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "constraints")
+	for _, worktree := range []bool{false, true} {
+		s, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: worktree, Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, sym := range s.Symbols {
+			names = append(names, sym.QualifiedName)
+		}
+		if !slices.Contains(names, "Included") || slices.Contains(names, "Excluded") {
+			t.Fatalf("worktree=%v symbols = %q", worktree, names)
+		}
+	}
+}
+
+// Skip decisions read decoded text too: a UTF-16 file whose lines are long
+// only at two bytes a character is not minified, as its UTF-8 twin is not.
+func TestRustJudgesDecodedLineLengths(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	initRepo(t, repo)
+	long := "x = '" + strings.Repeat("a", maxMinifiedLineLen*3/4) + "'\n"
+	source := "def kept():\n    return 1\n" + strings.Repeat(long, 8)
+	writeFile(t, repo, "wide.py", string(utf16WithMark(source, binary.LittleEndian)))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "wide")
+	s, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") {
-		t.Fatalf("expected the large worktree path: %+v", response.Stats)
+	for _, failure := range s.Header.PartialFailures {
+		t.Errorf("reported %+v", failure)
 	}
-	if len(response.Results) == 0 || response.Results[0].FilePath != "cp.py" || !strings.Contains(response.Results[0].Snippet, "# Größe") {
-		t.Fatalf("results = %+v", response.Results)
+	if len(s.Symbols) == 0 || s.Symbols[0].QualifiedName != "kept" {
+		t.Fatalf("symbols = %+v", s.Symbols)
 	}
 }
