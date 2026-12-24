@@ -55,9 +55,7 @@ var (
 )
 
 func runCorpusShard(t *testing.T, shard int) {
-	if raceEnabled {
-		t.Skip("the corpus replays output, not concurrency; it runs without -race (mise run test:corpus, part of mise run check)")
-	}
+	skipCorpusReplay(t)
 	t.Parallel()
 	if *pack != "" {
 		packOnce.Do(func() { packFixtures(t, *pack, filepath.Join("testdata", *packTo)) })
@@ -77,6 +75,20 @@ func runCorpusShard(t *testing.T, shard int) {
 	}
 }
 
+// skipCorpusReplay skips a corpus replay under -race, where it takes several
+// times longer and checks output rather than concurrency, and when
+// ENTIRE_GRAPH_SKIP_CORPUS=1: mise's test:ci sets it because check replays
+// the corpus once in test:corpus, with or without -race in test:ci.
+func skipCorpusReplay(t *testing.T) {
+	t.Helper()
+	if raceEnabled {
+		t.Skip("the corpus replays output, not concurrency; it runs without -race (mise run test:corpus, part of mise run check)")
+	}
+	if os.Getenv("ENTIRE_GRAPH_SKIP_CORPUS") == "1" {
+		t.Skip("ENTIRE_GRAPH_SKIP_CORPUS=1: mise run check replays the corpus in test:corpus")
+	}
+}
+
 // requireEngine builds one small known-good repository before any fixture
 // runs. Without a working companion every fixture would fail to build, and
 // -update would record that failure as each fixture's output; a companion
@@ -91,6 +103,16 @@ func requireEngine(t *testing.T) {
 		// shards run in parallel, so this is set once for the process rather
 		// than with t.Setenv.
 		if err := os.Setenv("ENTIRE_GRAPH_ENGINE", "rust"); err != nil {
+			engineErr = err
+			return
+		}
+		// A plain-directory fixture has no repository of its own; Git must
+		// not find one around the temporary directory instead.
+		ceilings := []string{os.TempDir()}
+		if resolved, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
+			ceilings = append(ceilings, resolved)
+		}
+		if err := os.Setenv("GIT_CEILING_DIRECTORIES", strings.Join(ceilings, string(os.PathListSeparator))); err != nil {
 			engineErr = err
 			return
 		}
@@ -242,29 +264,7 @@ func runFixture(t *testing.T, name string) {
 	if runtime.GOOS == "windows" && !allWindowsSafe(files) {
 		t.Skip("Windows cannot create one of the fixture's file names")
 	}
-	// The directory name becomes the repository key; keep it fixed so output
-	// does not depend on the temporary directory.
-	dir := filepath.Join(t.TempDir(), "fixture")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := corpus.WriteDir(dir, files); err != nil {
-		t.Fatal(err)
-	}
-	commitFixture(t, dir, files)
-
-	// A build that fails is output too: some fixtures exercise inputs the
-	// provider refuses as a whole.
-	var got string
-	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{})
-	if err != nil {
-		if !fixtureRefusal(err) {
-			t.Fatalf("build failed for a reason that is not the fixture's own input, so there is no output to compare: %v", err)
-		}
-		got = "error " + newCleaner(dir).quote(err.Error()) + "\n"
-	} else {
-		got = render(snapshot, newCleaner(dir))
-	}
+	got := buildFixture(t, files, plainPath(files))
 
 	goldenPath := filepath.Join("testdata", filepath.FromSlash(name)+".golden")
 	if *update {
@@ -287,6 +287,96 @@ func runFixture(t *testing.T, name string) {
 			"such as a relation's reason or evidence); if it is intended, run\n\tgo test ./internal/corpus -run 'TestCorpus[0-9]+/%s$' -update\n%s\n%s",
 			name, name, gap, lineDiff(string(want), got))
 	}
+}
+
+// fullGitPath, when ENTIRE_GRAPH_CORPUS_GIT_PATH=1, replays every fixture
+// through the committed-tree Git path, as the goldens were recorded. Without
+// it most fixtures take the plain-directory path (see plainPath).
+var fullGitPath = os.Getenv("ENTIRE_GRAPH_CORPUS_GIT_PATH") == "1"
+
+// plainPath reports whether a fixture is replayed from a plain directory, with
+// no repository: the provider then builds the working tree after three Git
+// probes that fail at once, instead of nine Git commands over a commit, and
+// the build costs essentially one companion start. It gives output identical
+// to the Git path except for the worktree marker warning, which buildFixture
+// drops (TestPlainPathMatchesGitPath). Two kinds of fixture stay on the Git
+// path because the walk of an untracked tree differs from a commit: those
+// with .gitignore or .gitattributes files, and those with a directory the
+// walk skips when it is not tracked (isAmbiguousVendoredDirName and
+// isInstalledDependencyDirName in internal/sem/provider.go).
+func plainPath(files []corpus.File) bool {
+	return !fullGitPath && plainEligible(files)
+}
+
+// plainEligible reports whether the plain-directory path gives this fixture
+// its Git-path output; see plainPath.
+func plainEligible(files []corpus.File) bool {
+	if needsGit(files) {
+		return false
+	}
+	for _, file := range files {
+		parts := strings.Split(file.Path, "/")
+		// Entire's own state under .entire is skipped by path.
+		if parts[0] == ".entire" {
+			return false
+		}
+		for _, part := range parts[:len(parts)-1] {
+			if untrackedSkippedDirs[part] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// untrackedSkippedDirs mirrors the directory names the provider's worktree
+// walk skips when Git does not track them.
+var untrackedSkippedDirs = map[string]bool{
+	"build": true, "dist": true, "external": true, "deps": true,
+	".venv": true, "venv": true, "site-packages": true, "__pycache__": true, ".pytest_cache": true,
+	".mypy_cache": true, ".ruff_cache": true, ".tox": true, ".nox": true, ".eggs": true,
+	".gradle": true, ".terraform": true, ".yarn": true, ".pnpm-store": true, "bower_components": true,
+	".stack-work": true, ".dart_tool": true, ".svelte-kit": true, ".nuxt": true, ".parcel-cache": true,
+	".turbo": true, ".idea": true, ".vs": true, "DerivedData": true, "node_modules": true, "vendor": true,
+}
+
+// buildFixture writes the fixture's files into a fresh directory, builds its
+// snapshot through the chosen path and renders it.
+func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
+	t.Helper()
+	// The directory name becomes the repository key; keep it fixed so output
+	// does not depend on the temporary directory.
+	dir := filepath.Join(t.TempDir(), "fixture")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := corpus.WriteDir(dir, files); err != nil {
+		t.Fatal(err)
+	}
+	if !plain {
+		commitFixture(t, dir, files)
+	}
+	// A build that fails is output too: some fixtures exercise inputs the
+	// provider refuses as a whole.
+	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{Worktree: plain})
+	if err != nil {
+		if !fixtureRefusal(err) {
+			t.Fatalf("build failed for a reason that is not the fixture's own input, so there is no output to compare: %v", err)
+		}
+		return "error " + newCleaner(dir).quote(err.Error()) + "\n"
+	}
+	if plain {
+		// The marker says the harness chose the working-tree path; it is not
+		// output of the fixture.
+		kept := snapshot.Header.Warnings[:0]
+		for _, w := range snapshot.Header.Warnings {
+			if w.Code != "W_WORKTREE_SNAPSHOT" {
+				kept = append(kept, w)
+			}
+		}
+		snapshot.Header.Warnings = kept
+	}
+	return render(snapshot, newCleaner(dir))
 }
 
 // commitFixture commits the fixture's files as the single commit of a new

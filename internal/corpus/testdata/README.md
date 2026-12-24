@@ -3,8 +3,9 @@
 About 1,800 small fixtures (1,753 distinct), each a few files that exercise
 one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
-every one of them in `go test`, and so in CI and in `mise run check`
-(task `test:corpus`; the shards skip under `-race`, which `test:ci` uses).
+every one of them in `go test`, and so in CI and in `mise run check`, once:
+in task `test:corpus`, while `test:ci` skips them (`ENTIRE_GRAPH_SKIP_CORPUS=1`).
+They also skip under `-race`.
 
 - `cases/NAME.fixture`: fixtures named for the behaviour they show.
 - `corpus/case-NNNN.fixture`: fixtures without descriptions.
@@ -15,16 +16,25 @@ create and non-UTF-8 files neither affect this repository nor break a
 checkout.
 
 For every fixture the test writes the files into a temporary directory,
-commits them as the one commit of a new Git repository, builds the
-committed-tree snapshot with the full profile and renders it as text: totals,
+builds its snapshot with the full profile and renders it as text: totals,
 warnings and partial failures, files, external endpoints, symbols and
 relations, closed by a digest of every field of those records, so a change to
 a field not spelled out line by line (a relation's reason or evidence) fails
-too. That text must equal `NAME.golden`. For a fixture with its own
-`.gitignore`, Git is asked once which files those rules leave, and those are
-committed; one with `.gitattributes` (none today) is committed by Git itself.
-Any other fixture is written straight to a single pack.
-`TestWriteRepoMatchesGit` checks both give the tree Git would commit.
+too. That text must equal `NAME.golden`.
+
+The goldens are the committed-tree output: the files committed as the one
+commit of a new repository. Most fixtures are replayed faster, from the plain
+directory with no repository, which costs one companion start instead of nine
+Git commands as well; the output is the same apart from the worktree marker
+warning, which is dropped. `TestPlainPathMatchesGitPath` replays every
+`cases/` fixture and a fixed hash-chosen sample through both paths and
+requires identical text. Fixtures with `.gitignore` or `.gitattributes`
+files, or with a directory the working-tree walk skips when untracked
+(`dist/`, `build/`, `.venv/` and the like), stay on the Git path. There,
+fixtures with `.gitignore` ask Git once which files its rules leave and
+commit those; any other is written straight to a single pack
+(`TestWriteRepoMatchesGit` checks both against Git). To replay every fixture
+on the Git path, set `ENTIRE_GRAPH_CORPUS_GIT_PATH=1`.
 
 ## When a golden file differs
 

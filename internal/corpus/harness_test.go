@@ -1,6 +1,7 @@
 package corpus_test
 
 import (
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -149,4 +150,63 @@ func TestGapNotesStillHold(t *testing.T) {
 	if notes == 0 {
 		t.Fatal("non-vacuity: no .gap notes found")
 	}
+}
+
+// TestPlainPathMatchesGitPath replays a fixed sample through both paths and
+// requires identical output: every cases/ fixture and every fixture whose
+// name hashes into the first 1/24 of the range (about 70), each where it is
+// eligible for the plain path. The whole corpus on the Git path runs with
+// ENTIRE_GRAPH_CORPUS_GIT_PATH=1.
+func TestPlainPathMatchesGitPath(t *testing.T) {
+	skipCorpusReplay(t)
+	requireEngine(t)
+	compared := 0
+	for _, name := range listFixtures(t) {
+		sum := sha256.Sum256([]byte(name))
+		if !strings.HasPrefix(name, "cases/") && sum[0] >= 256/24 {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)+".fixture"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := corpus.Parse(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !plainEligible(files) || (runtime.GOOS == "windows" && !allWindowsSafe(files)) {
+			continue
+		}
+		compared++
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixtureSlots <- struct{}{}
+			defer func() { <-fixtureSlots }()
+			if plain, viaGit := buildFixture(t, files, true), buildFixture(t, files, false); plain != viaGit {
+				t.Fatalf("plain-directory output differs from the Git path:\n%s", lineDiff(viaGit, plain))
+			}
+		})
+	}
+	if compared < 50 {
+		t.Fatalf("compared only %d fixtures, want at least 50", compared)
+	}
+	// Control: an untracked dist/ directory is skipped by the worktree walk,
+	// so this fixture must stay on the Git path, and the two paths do differ
+	// for it; the comparison above can see a difference.
+	t.Run("control", func(t *testing.T) {
+		data, err := os.ReadFile(filepath.Join("testdata", "corpus", "case-0316.fixture"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := corpus.Parse(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plainEligible(files) {
+			t.Fatal("a fixture with an untracked dist/ directory was routed to the plain path")
+		}
+		if buildFixture(t, files, true) == buildFixture(t, files, false) {
+			t.Fatal("the two paths agree on a fixture where the worktree walk skips dist/")
+		}
+	})
 }

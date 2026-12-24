@@ -17,8 +17,8 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
 
-# The fixture corpus checks output, not concurrency, and skips under -race
-# (test:ci), where it takes several times longer; check replays it here.
+# check replays the fixture corpus here, once and without -race: test:ci
+# skips it (ENTIRE_GRAPH_SKIP_CORPUS), whether or not it runs with -race.
 [tasks."test:corpus"]
 description = "Replay the fixture corpus against its golden files"
 depends = ["build:rust"]
@@ -32,7 +32,8 @@ run = "go vet ./..."
 [tasks."test:ci"]
 description = "Run tests with race detection"
 depends = ["build:rust"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+# check replays the fixture corpus once, in test:corpus.
+env = { ENTIRE_GRAPH_SKIP_CORPUS = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -race -timeout 30m ./..."
 
 [tasks."test:statusline"]
