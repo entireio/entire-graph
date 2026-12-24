@@ -624,3 +624,20 @@ fn a_namespaced_decorator_relates_its_declaration() {
     );
     assert_eq!(rows, want(&["C CALLS Log"]));
 }
+
+// An annotation on a declaration does not reach a member written on its line.
+#[test]
+fn a_same_line_annotation_belongs_to_its_own_declaration() {
+    let rows = edges(
+        "Java",
+        &[
+            ("p/Mark.java", "package p;\npublic class Mark {}\n"),
+            ("p/Other.java", "package p;\npublic class Other {}\n"),
+            (
+                "p/C.java",
+                "package p;\n@Mark class C { void run() {} @Other void walk() {} }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["C USES_TYPE Mark", "C.walk USES_TYPE Other"]));
+}

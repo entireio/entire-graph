@@ -266,6 +266,16 @@ impl<'p, 'a> Pass<'p, 'a> {
         if leaf == spelling && signature::parameter_at(self.f, at, leaf, &mut self.generics) {
             return None;
         }
+        let all = if accept == Accept::Annotations {
+            self.annotations
+        } else {
+            self.all
+        };
+        let ok: fn(&Symbol) -> bool = match accept {
+            Accept::Types => is_type,
+            Accept::Decorators => decorator,
+            Accept::Annotations => annotation,
+        };
         let qualified: Option<Vec<&str>> = if php && spelling.contains('\\') {
             Some(vec![spelling])
         } else if let Some((root, _)) = spelling.split_once(['.', ':']) {
@@ -274,23 +284,14 @@ impl<'p, 'a> Pass<'p, 'a> {
             // denote a type outside the repository with the same leaf.
             let root = root.trim();
             let path = self.f.path.clone();
-            let all = if accept == Accept::Annotations {
-                self.annotations
-            } else {
-                self.all
-            };
+            let js_file = js(&self.f.language);
             let binding = self.bindings().get(root)?;
             // A JavaScript or TypeScript namespace import, `dec.Log`, names
             // the member of that module itself.
-            if binding.module || binding.js_namespace {
+            if js_file && (binding.module || binding.js_namespace) {
                 if binding.external_package() {
                     return None;
                 }
-                let ok = match accept {
-                    Accept::Types => is_type,
-                    Accept::Decorators => decorator,
-                    Accept::Annotations => annotation,
-                };
                 return unique(all.get(leaf)?.iter().copied().filter(|to| {
                     ok(to)
                         && signature::compatible(from, to)
@@ -305,11 +306,6 @@ impl<'p, 'a> Pass<'p, 'a> {
             None
         };
         let (f, modules) = (self.f, self.modules);
-        let all = if accept == Accept::Annotations {
-            self.annotations
-        } else {
-            self.all
-        };
         let bindings = self.bindings();
         signature::select(
             from,
@@ -321,11 +317,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             None,
             qualified.as_deref(),
             false,
-            match accept {
-                Accept::Types => is_type,
-                Accept::Decorators => decorator,
-                Accept::Annotations => annotation,
-            },
+            ok,
         )
     }
 
@@ -808,9 +800,17 @@ impl<'p, 'a> Pass<'p, 'a> {
             _ => re!(r"^\s*(?:@[\w.:]+(?:\s*\([^()]*\))?\s*)+$"),
         };
         // The symbol's own line before its start can hold modifiers such as
-        // `export`, and annotations.
-        let mut from = self.masked[..start].rfind('\n').map_or(0, |i| i + 1);
-        while from > 0 {
+        // `export`, and annotations, but only after any declaration the
+        // line ends or opens first: in `@Mark class C { void run() {} }`
+        // the annotation belongs to C, not to run.
+        let line = self.masked[..start].rfind('\n').map_or(0, |i| i + 1);
+        let mut from = self.masked[line..start]
+            .rfind(['{', '}', ';'])
+            .map_or(line, |i| line + i + 1);
+        // Whole annotation lines above count only when nothing precedes the
+        // declaration on its own line.
+        let walk = from == line;
+        while walk && from > 0 {
             let above = self.masked[..from - 1].rfind('\n').map_or(0, |i| i + 1);
             let line = &self.masked[above..from - 1];
             if line.trim().is_empty() || !whole.is_match(line) {
