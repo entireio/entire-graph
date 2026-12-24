@@ -690,6 +690,147 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
         || PRAGMAS.iter().any(|p| p.as_bytes() == word)
 }
 
+// Standard C and POSIX functions: functions, not stringifying macros.
+const C_LIBRARY_FUNCTIONS: &[&str] = &[
+    "printf",
+    "fprintf",
+    "sprintf",
+    "snprintf",
+    "vprintf",
+    "vfprintf",
+    "vsprintf",
+    "vsnprintf",
+    "scanf",
+    "fscanf",
+    "sscanf",
+    "puts",
+    "fputs",
+    "putchar",
+    "fputc",
+    "getchar",
+    "fgetc",
+    "fgets",
+    "fopen",
+    "fclose",
+    "fread",
+    "fwrite",
+    "fflush",
+    "fseek",
+    "ftell",
+    "rewind",
+    "remove",
+    "rename",
+    "malloc",
+    "calloc",
+    "realloc",
+    "free",
+    "memcpy",
+    "memmove",
+    "memset",
+    "memcmp",
+    "memchr",
+    "strlen",
+    "strcpy",
+    "strncpy",
+    "strcat",
+    "strncat",
+    "strcmp",
+    "strncmp",
+    "strchr",
+    "strrchr",
+    "strstr",
+    "strtok",
+    "strdup",
+    "strndup",
+    "strtol",
+    "strtoul",
+    "strtoll",
+    "strtoull",
+    "strtod",
+    "atoi",
+    "atol",
+    "atof",
+    "abs",
+    "labs",
+    "exit",
+    "abort",
+    "atexit",
+    "getenv",
+    "system",
+    "qsort",
+    "bsearch",
+    "rand",
+    "srand",
+    "time",
+    "clock",
+    "sleep",
+    "usleep",
+    "open",
+    "close",
+    "read",
+    "write",
+    "lseek",
+    "fork",
+    "waitpid",
+    "kill",
+    "signal",
+    "pthread_create",
+    "pthread_join",
+    "pthread_mutex_lock",
+    "pthread_mutex_unlock",
+    "perror",
+    "strerror",
+    "isalpha",
+    "isdigit",
+    "isspace",
+    "isupper",
+    "islower",
+    "toupper",
+    "tolower",
+    "sqrt",
+    "pow",
+    "sin",
+    "cos",
+    "tan",
+    "floor",
+    "ceil",
+    "fabs",
+    "log",
+    "exp",
+];
+
+// Names a C-family file defines or declares (prototypes included) as
+// functions, plus the standard library functions.
+fn declared_functions(root: Node, src: &[u8], entities: &[Entity]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = C_LIBRARY_FUNCTIONS
+        .iter()
+        .map(|f| f.as_bytes().to_vec())
+        .collect();
+    out.extend(
+        entities
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "function" | "method"))
+            .map(|e| {
+                e.name
+                    .rsplit(['.', ':'])
+                    .next()
+                    .unwrap_or(&e.name)
+                    .as_bytes()
+                    .to_vec()
+            }),
+    );
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.ty() == b"function_declarator" {
+            if let Some(name) = n.field(b"declarator").filter(|d| d.ty() == b"identifier") {
+                out.push(trim(name.text(src)).to_vec());
+            }
+        }
+        stack.extend(n.all_children());
+    }
+    out
+}
+
 // Names defined as function-like macros (`#define NAME(`) in a C-family
 // file.
 fn function_macros(src: &[u8]) -> Vec<Vec<u8>> {
@@ -947,7 +1088,7 @@ impl Walk<'_> {
         // Each leaf, and whether it is one of the list's own outer
         // parentheses or top-level commas: stringification trims only the
         // ends of each argument, so only whitespace beside those is free.
-        let mut leaves: Vec<(Range<usize>, bool)> = Vec::new();
+        let mut leaves: Vec<(Range<usize>, bool, Option<Node>)> = Vec::new();
         let mut stack = vec![(list, false)];
         while let Some((n, top)) = stack.pop() {
             let (start, end) = (n.start(), n.end());
@@ -960,14 +1101,20 @@ impl Walk<'_> {
             let clipped = start.max(window.start)..end.min(window.end);
             if is_comment(n.ty()) {
                 if directive(n.text(self.src), start, self.src, self.language) {
-                    leaves.push((clipped, false));
+                    leaves.push((clipped, false, None));
                 }
+                continue;
+            }
+            if n.ty() == b"lambda_expression" {
+                // A lambda's body is code, not a stringified argument: it is
+                // walked like any other code.
+                leaves.push((clipped, true, Some(n)));
                 continue;
             }
             let children = n.all_children();
             if children.is_empty() || is_atomic(n.ty()) {
                 let edge = top && matches!(n.text(self.src), b"(" | b")" | b",");
-                leaves.push((clipped, edge));
+                leaves.push((clipped, edge, None));
             } else {
                 let direct = n.id == list.id;
                 stack.extend(children.into_iter().rev().map(|c| (c, direct)));
@@ -975,13 +1122,16 @@ impl Walk<'_> {
         }
         let src = self.src;
         let mut previous: Option<(usize, bool)> = None;
-        for (leaf, edge) in &leaves {
+        for (leaf, edge, lambda) in &leaves {
             if let Some((previous_end, previous_edge)) = previous {
                 if previous_end < leaf.start && !previous_edge && !edge {
                     self.out.extend_from_slice(&[3, 0]);
                 }
             }
-            self.token(&src[leaf.clone()]);
+            match lambda {
+                Some(node) => self.node(*node, leaf),
+                None => self.token(&src[leaf.clone()]),
+            }
             previous = Some((leaf.end, *edge));
         }
     }
@@ -1152,14 +1302,11 @@ fn tree_keys(
         } else {
             Vec::new()
         },
-        functions: entities
-            .iter()
-            .filter(|e| matches!(e.kind.as_str(), "function" | "method"))
-            .map(|e| {
-                let short = e.name.rsplit(['.', ':']).next().unwrap_or(&e.name);
-                short.as_bytes().to_vec()
-            })
-            .collect(),
+        functions: if matches!(language, "C" | "C++" | "Objective-C") {
+            declared_functions(root, src, entities)
+        } else {
+            Vec::new()
+        },
     };
     let whole = 0..src.len();
     walk.node(root, &whole);
@@ -1550,6 +1697,8 @@ pub(crate) mod lexical {
                 block: CB,
                 strings: &[("\"\"\"", "\"\"\"", true), ("\"", "\"", false)],
                 escaped_identifiers: true,
+                // A compiler directive (`define, `include) runs to its line end.
+                lines: true,
                 ..base
             },
             // "..." and |...| (both backslash), #\x characters; ; and nesting

@@ -1406,6 +1406,24 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     ));
     let keyed = try_parse("DreamMaker", "a.dm", &[dm.to_owned()]);
     assert!(keyed[0].is_some(), "DreamMaker hole comment keeps keys");
+    // Library calls, prototyped functions and lambda bodies keep spacing
+    // insignificant.
+    for (language, path, base, from, to) in [
+        ("C", "a.c", "#include <stdio.h>\nint f(int a) {\n    printf(\"%d\", a+1);\n    return a;\n}\n", "a+1", "a + 1"),
+        ("C", "a.c", "int g(int, int);\nint f(int a) {\n    return g(a+1, a);\n}\n", "a+1", "a + 1"),
+        ("C++", "a.cpp", "int f(int *v) {\n    sort(v, v + 2, [](int a, int b) { return a<b; });\n    return 0;\n}\n", "a<b", "a < b"),
+    ] {
+        let replies = parse(language, path, &[base.to_owned(), base.replacen(from, to, 1)]);
+        assert_eq!(replies[0].module, replies[1].module, "{base}");
+    }
+    // Verilog directives end at a line end.
+    let verilog = "module a(input x, output y);\n  `define UNUSED\n  assign y = x;\nendmodule\n";
+    assert!(reported(
+        "Verilog",
+        "a.v",
+        verilog,
+        &verilog.replacen("UNUSED\n  assign", "UNUSED assign", 1)
+    ));
     // A header may define a lowercase macro: an unknown callee keeps spacing.
     let c = "const char *f(void) {\n    return stringify(a + b);\n}\n";
     assert!(reported("C", "a.c", c, &c.replacen("a + b", "a+b", 1)));
