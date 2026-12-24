@@ -11,6 +11,7 @@ mod nominal;
 mod python_calls;
 mod receivers;
 pub(super) mod sql;
+pub(in crate::edges) use direct::{FromImports, PythonStars};
 pub(in crate::edges) use receivers::{php_mask, rank};
 pub(super) mod variables;
 
@@ -560,6 +561,7 @@ mod tests {
                     "pm" => "Perl",
                     "swift" => "Swift",
                     "ml" => "OCaml",
+                    "vue" => "Vue",
                     _ => "TypeScript",
                 }
                 .into(),
@@ -572,6 +574,8 @@ mod tests {
             } else {
                 crate::parse(&f)
             };
+            // Keep syntax call exclusions, as populate does.
+            f.call_exclusions = parsed.call_exclusions;
             f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
             inv.files.push(f)
         }
@@ -988,6 +992,799 @@ async function shadow(work){ work() }"#,
                 "file:scripts/tool.py",
                 "file:scripts/utility.py"
             ));
+        }
+    }
+
+    #[test]
+    fn unbound_bare_calls_reach_only_names_in_scope() {
+        let files = [
+            ("shadow.py", "def open(*a): return 1\ndef len(*a): return 1\ndef helper(): return 2"),
+            ("builtins.py", "def run(x):\n    open(x)\n    return len(x)"),
+            ("star.py", "from shadow import *\ndef starred(x): return open(x)"),
+            ("pkg/__init__.py", "from shadow import *"),
+            ("deep.py", "from pkg import *\ndef deep(): return helper()"),
+            ("lib/arr.ts", "export function validate(x: number) { return x > 0; }\nexport function used(x: number) { return x; }"),
+            ("app/main.ts", "import { used } from \"../lib/arr\";\nexport function main() { used(1); return validate(3); }"),
+            ("app/main2.js", "const { used } = require(\"../lib/arr\");\nfunction runjs() { used(1); return validate(3); }\nmodule.exports = { runjs };"),
+            ("web/a.js", "function helperGlobal() { return 1; }"),
+            ("web/b.js", "function useGlobal() { return helperGlobal(); }"),
+            ("W.vue", "<script>\nexport default { name: \"W\" }\nfunction vueOnly() { return 1; }\n</script>\n"),
+            ("web/c.js", "function useVue() { return vueOnly(); }"),
+            ("pkg2/__init__.py", "from .core import exported"),
+            ("pkg2/core.py", "def exported(): return 1\ndef private_core(): return 2"),
+            ("reexp.py", "from pkg2 import *\ndef via():\n    exported()\n    return private_core()"),
+            ("web/d.js", "// require(\"x\")\nfunction mentioned() { return \"module.exports\"; }"),
+            ("web/e.js", "function useMentioned() { return mentioned(); }"),
+            ("web/f.js", "function loaderGlobal(loader) { loader.require(\"x\"); a.exports.b = 1; }"),
+            ("web/g.js", "function useLoader() { return loaderGlobal(); }"),
+            ("types/global2.d.ts", "export {};\ndeclare global {\n  function globalFn(x: number): number;\n}\n"),
+            ("types/use.ts", "export function useGlobalFn() { return globalFn(2); }"),
+            ("types/analytics.ts", "export function setup() {}\ndeclare global {\n  function trackEvent(name: string): void;\n}\nfunction moduleOnly() {}\n"),
+            ("types/button.ts", "import \"./analytics\";\nexport function click() { trackEvent(\"c\"); moduleOnly(); }"),
+            ("types/legacy.js", "function legacy() { trackEvent(\"x\"); return globalFn(1); }"),
+            ("types/ambient.d.ts", "declare function ambientFn(x: number): void;\n"),
+            ("types/amb.ts", "export function amb() { ambientFn(1); }"),
+            ("web/obj.js", "var Exporter = {\n  export() { return 1; },\n};\nfunction objHelper() { return 2; }"),
+            ("web/obj2.js", "var Exporter2 = {\n  export: function (data) { return data; },\n};\nfunction obj2Helper() { return 3; }"),
+            ("web/useobj.js", "function useObj() { objHelper(); return obj2Helper(); }"),
+            ("types/globals.d.ts", "declare namespace NodeJS {\n  export interface ProcessEnv { APP: string }\n}\ndeclare function gtag(name: string): void;"),
+            ("types/track.ts", "export function track() { gtag(\"x\"); }"),
+            ("legacy/scanner.ts", "namespace ts {\n  export function createScanner() { return 1; }\n}"),
+            ("legacy/parser.ts", "namespace ts {\n  export function parse() { return createScanner(); }\n}"),
+            ("web/req.js", "function require(id) { return id; }\nfunction reqSibling() { return require(\"x\"); }"),
+            ("web/usereq.js", "function useReq() { return reqSibling(); }"),
+            ("web/umd.js", "function umdHelper() { return 1; }\nif (typeof module !== \"undefined\") module.exports = umdHelper;"),
+            ("web/useumd.js", "function useUmd() { return umdHelper(); }"),
+            ("web/re.ts", "const RE = /\\(/;\nexport function reHelper() { return RE; }"),
+            ("web/view.tsx", "export function View() { return <p>(optional</p>; }\nexport function jsxHelper() { return 1; }"),
+            ("web/usere.js", "function useRe() { reHelper(); return jsxHelper(); }"),
+            ("types/pkg.d.ts", "declare module \"pkg\" {\n  export function pkgOnly(): void;\n}"),
+            ("types/ns.ts", "namespace N {\n  export function nsOnly() { return 1; }\n}"),
+            ("types/usepkg.ts", "export function usePkg() { pkgOnly(); return nsOnly(); }"),
+            ("web/load.js", "function load({ require }) { return require(\"x\"); }\nfunction loadSibling() { return 1; }"),
+            ("web/useload.js", "function useLoad() { return loadSibling(); }"),
+            ("types/nshelp.ts", "namespace N2 {\n  export function helperInit() { return 1; }\n}"),
+            ("types/nsinit.ts", "namespace N2 {\n  helperInit();\n}"),
+            ("py3/core.py", "def deepHelper():\n    return 1\ndef notReexported():\n    return 2"),
+            ("py3/bridge.py", "from core import deepHelper"),
+            ("py3/facade.py", "from bridge import deepHelper"),
+            ("py3/caller.py", "from facade import *\n\ndef deepCaller():\n    deepHelper()\n    return notReexported()"),
+            ("vue/Comp.vue", "<script lang=\"ts\">\nexport {};\ndeclare global {\n  function appSignal(): void;\n}\nfunction compLocal() {}\n</script>\n"),
+            ("vue/use.ts", "export function go() { appSignal(); compLocal(); }"),
+            ("web/arrow.js", "const load = require => require(\"x\");\nfunction arrowSibling() { return 1; }"),
+            ("web/usearrow.js", "function useArrow() { return arrowSibling(); }"),
+            ("composables/useCounter.ts", "export function useCounter() { return 1; }"),
+            ("vue/Counter.vue", "<script setup lang=\"ts\">\nfunction mount() { return useCounter(); }\n</script>\n"),
+            ("py4/lib.py", "def semiHelper():\n    return 1"),
+            ("py4/caller.py", "pass; from lib import *\ndef semiCaller():\n    return semiHelper()"),
+            ("nsx/outer.ts", "namespace NSO {\n  export function outerFn() { return 1; }\n}\nnamespace NSD.deep {\n  export function deepFn() { return 2; }\n}"),
+            ("nsx/inner.ts", "namespace NSO.inner {\n  export function innerCall() { return outerFn(); }\n}\nnamespace NSD {\n  export function shallowCall() { return deepFn(); }\n}"),
+            ("nsx/spaced.ts", "namespace NSS . inner {\n  export function spacedHelper() { return 1; }\n}"),
+            ("nsx/unspaced.ts", "namespace NSS.inner {\n  export function spacedRun() { return spacedHelper(); }\n}"),
+            ("pya/core.py", "def aliasedHelper():\n    return 1\ndef renamedOnly():\n    return 2"),
+            ("pya/bridge.py", "from core import aliasedHelper as renamedHop\nfrom core import renamedOnly as publicName"),
+            ("pya/facade.py", "from bridge import renamedHop as aliasedHelper\nfrom bridge import publicName"),
+            ("pya/caller.py", "from facade import *\ndef aliasCaller():\n    aliasedHelper()\n    return renamedOnly()"),
+            ("pyall/allpkg/__init__.py", "from .core import *\nfrom .helpers import *\nfrom .dyn import *"),
+            ("pyall/allpkg/core.py", "__all__ = [\"compute\"]\ndef compute():\n    return 1\ndef hiddenAll():\n    return 2"),
+            ("pyall/allpkg/helpers.py", "def assist():\n    return 3\ndef _privateHelper():\n    return 4"),
+            ("pyall/allpkg/dyn.py", "__all__ = names()\ndef dynPublic():\n    return 5\ndef _dynPrivate():\n    return 6"),
+            ("pyall/app.py", "from allpkg import *\ndef allMain():\n    compute()\n    assist()\n    dynPublic()\n    hiddenAll()\n    _dynPrivate()\n    return _privateHelper()"),
+            ("pyall/commented.py", "__all__ = [\n    \"_listedPrivate\",  # kept on purpose\n]\ndef _listedPrivate():\n    return 7"),
+            ("pyall/usecomment.py", "from commented import *\ndef commentMain():\n    return _listedPrivate()"),
+            ("pyl/a.py", "def fnLocal():\n    return 1"),
+            ("pyl/facade.py", "def load():\n    from a import fnLocal\n    return fnLocal()\nclass Box:\n    from a import fnLocal as boxed"),
+            ("pyl/caller.py", "from facade import *\ndef localCaller():\n    return fnLocal()"),
+            ("jss/a.js", "class Holder { static { var helperSB = 1; } }\nfunction runSB() { return helperSB(); }"),
+            ("jss/b.js", "function helperSB() { return 2; }"),
+            ("jsp/block.js", "function runBlock() { jcb(); { let jcb = 1; } }"),
+            ("jsp/cb.js", "function runCallback(jcb) { return items.forEach(jcb); }\nfunction runThen(jcb) { return p.then(jcb); }\nfunction runNew(Widget) { return new Widget(); }\nfunction ctlCallback() { return items.forEach(jcb); }\nfunction ctlCallbackBlock() { items.forEach(jcb); arr.map((jcb) => jcb + 1); { let jcb = 1; } }"),
+            ("jsp/widget.js", "class Widget {}"),
+            ("pyall/mutated.py", "__all__ = []\n__all__.append(\"appended\")\ndef appended():\n    return 8"),
+            ("pyall/usemutated.py", "from mutated import *\ndef mutatedMain():\n    return appended()"),
+            ("jsp/g.js", "function jcb() { return 1; }"),
+            ("jsp/use.js", "function runParam(jcb) { return jcb(); }\nfunction runCatch() { try {} catch (jcb) { jcb(); } }\nfunction runArrow() { return [1].map((jcb) => jcb()); }\nfunction ctlParam() { return jcb(); }"),
+            ("pyc/a.py", "from b import *\ndef cycCaller():\n    return cycTarget()"),
+            ("pyc/b.py", "from a import *\ndef cycTarget():\n    return 1"),
+            ("pyn/x.py", "from y import loopName"),
+            ("pyn/y.py", "from x import loopName"),
+            ("pyn/caller.py", "from x import *\ndef loopCaller():\n    return loopName()"),
+            ("py/core.py", "def coreHelper():\n    return 1"),
+            ("py/facade.py", "from core import coreHelper"),
+            ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
+            ("spec/named.spec.ts", "export function it() {}"),
+            ("spec/a.spec.ts", "import { describe } from \"vitest\";\nit(\"x\", () => {});\nexport function local() { it(\"y\"); }"),
+            ("pyt/base.py", "def condTarget(n):\n    return n"),
+            ("pyt/cond.py", "try:\n    from base import condTarget\nexcept ImportError:\n    condTarget = None\n\ndef condCaller(n):\n    return condTarget(n)"),
+            ("pyesc/lib.py", "__all__ = [\"\\x65scHelper\", \"\\u0075niHelper\", r\"\\x72awHelper\"]\ndef escHelper():\n    return 1\ndef uniHelper():\n    return 2\ndef rawHelper():\n    return 3"),
+            ("pyesc/use.py", "from lib import *\ndef escMain():\n    escHelper()\n    uniHelper()\n    return rawHelper()"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            let calls = |from: &str, to: &str| has_edge(&rows, "CALLS", from, to);
+            // Builtins and names nothing imports stay unresolved.
+            for to in ["shadow.py:function:open", "shadow.py:function:len"] {
+                assert!(!calls("builtins.py:function:run", to), "{full} {rows:?}");
+            }
+            // The caller's own named import, here inside try and rebound
+            // in except, still makes the imported function visible.
+            assert_eq!(
+                calls(
+                    "cond.py:function:condCaller",
+                    "pyt/base.py:function:condTarget"
+                ),
+                full,
+                "{rows:?}"
+            );
+            // __all__ names are decoded: escapes in a plain string name the
+            // function, while a raw string keeps the backslash.
+            for to in [
+                "pyesc/lib.py:function:escHelper",
+                "pyesc/lib.py:function:uniHelper",
+            ] {
+                assert_eq!(calls("use.py:function:escMain", to), full, "{to} {rows:?}");
+            }
+            assert!(
+                !calls("use.py:function:escMain", "pyesc/lib.py:function:rawHelper"),
+                "{full} {rows:?}"
+            );
+            // An edge found through scope says how it was found.
+            if full {
+                let label = |from: &str, to: &str| {
+                    rows.iter()
+                        .find(|r| {
+                            r.kind == "CALLS" && r.from_id.ends_with(from) && r.to_id.ends_with(to)
+                        })
+                        .map(|r| (r.reason.clone(), r.relation_scope.clone()))
+                };
+                assert_eq!(
+                    label("deep.py:function:deep", "shadow.py:function:helper"),
+                    Some((
+                        "direct call expression resolved through a star or named import".into(),
+                        "module".into()
+                    ))
+                );
+                assert_eq!(
+                    label("b.js:function:useGlobal", "a.js:function:helperGlobal"),
+                    Some((
+                        "direct call expression resolved to a global script declaration".into(),
+                        "workspace".into()
+                    ))
+                );
+            }
+            assert!(
+                !calls("main.ts:function:main", "arr.ts:function:validate"),
+                "{full} {rows:?}"
+            );
+            assert!(
+                !calls("c.js:function:useVue", "W.vue:function:vueOnly"),
+                "{full} {rows:?}"
+            );
+            assert!(
+                !calls("main2.js:function:runjs", "arr.ts:function:validate"),
+                "{full} {rows:?}"
+            );
+            // The rest of a module with a declare global block stays local.
+            assert!(
+                !calls(
+                    "button.ts:function:click",
+                    "analytics.ts:function:moduleOnly"
+                ),
+                "{full} {rows:?}"
+            );
+            // An export after an unbalanced bracket in a regex or JSX text
+            // still makes a module; a guarded UMD export is CommonJS.
+            for (from, to) in [
+                ("usere.js:function:useRe", "re.ts:function:reHelper"),
+                ("usere.js:function:useRe", "view.tsx:function:jsxHelper"),
+                ("useumd.js:function:useUmd", "umd.js:function:umdHelper"),
+                // declare module "pkg" and namespace members are not globals.
+                ("usepkg.ts:function:usePkg", "pkg.d.ts:function:pkgOnly"),
+                ("usepkg.ts:function:usePkg", "ns.ts:function:nsOnly"),
+            ] {
+                assert!(!calls(from, to), "{full} {from} -> {to} {rows:?}");
+            }
+            // renamedOnly is visible only as publicName, not by its own name.
+            assert!(
+                !calls(
+                    "caller.py:function:aliasCaller",
+                    "pya/core.py:function:renamedOnly"
+                ),
+                "{full} {rows:?}"
+            );
+            // An import inside a function body is not a module re-export.
+            assert!(
+                !calls(
+                    "caller.py:function:localCaller",
+                    "pyl/a.py:function:fnLocal"
+                ),
+                "{full} {rows:?}"
+            );
+            // Names outside __all__ and underscore names are not star-imported.
+            for to in [
+                "core.py:function:hiddenAll",
+                "helpers.py:function:_privateHelper",
+                "dyn.py:function:_dynPrivate",
+            ] {
+                assert!(!calls("app.py:function:allMain", to), "{full} {to}");
+            }
+            // A parameter, catch parameter or callback parameter named jcb
+            // shadows the classic script's global jcb.
+            // A callback argument or constructed parameter shadows too.
+            for from in ["runCallback", "runThen"] {
+                assert!(
+                    !calls(&format!("cb.js:function:{from}"), "jsp/g.js:function:jcb"),
+                    "{full} {from}"
+                );
+            }
+            if full {
+                // A nested binding does not shadow the callback reference.
+                assert!(
+                    calls("cb.js:function:ctlCallbackBlock", "jsp/g.js:function:jcb"),
+                    "{rows:?}"
+                );
+                // Passing the global itself as a callback still links it.
+                assert!(
+                    calls("cb.js:function:ctlCallback", "jsp/g.js:function:jcb"),
+                    "{rows:?}"
+                );
+            }
+            assert!(
+                !has_edge(
+                    &rows,
+                    "CONSTRUCTS",
+                    "cb.js:function:runNew",
+                    "widget.js:class:Widget"
+                ),
+                "{full} {rows:?}"
+            );
+            for from in ["runParam", "runCatch", "runArrow"] {
+                assert!(
+                    !calls(&format!("use.js:function:{from}"), "jsp/g.js:function:jcb"),
+                    "{full} {from}"
+                );
+            }
+            // NSD cannot see a member of the nested NSD.deep.
+            assert!(
+                !calls("inner.ts:function:shallowCall", "outer.ts:function:deepFn"),
+                "{full} {rows:?}"
+            );
+            // Only the followed name crosses the hops, and the rest of a
+            // Vue script stays local.
+            assert!(
+                !calls(
+                    "caller.py:function:deepCaller",
+                    "py3/core.py:function:notReexported"
+                ),
+                "{full} {rows:?}"
+            );
+            assert!(
+                !calls("use.ts:function:go", "Comp.vue:function:compLocal"),
+                "{full} {rows:?}"
+            );
+            // A star import reaches only the names a package re-exports.
+            assert!(
+                !calls("reexp.py:function:via", "core.py:function:private_core"),
+                "{full} {rows:?}"
+            );
+            // Test-runner globals do not link to a same-named function.
+            for from in ["file:spec/a.spec.ts", "a.spec.ts:function:local"] {
+                assert!(!calls(from, "named.spec.ts:function:it"), "{full} {rows:?}");
+            }
+            // An imported name still resolves.
+            assert!(
+                calls("main.ts:function:main", "arr.ts:function:used"),
+                "{full} {rows:?}"
+            );
+            // Star imports, re-exports through them and classic script
+            // globals resolve in the full profile. The fast profile has no
+            // workspace fallback and leaves them unresolved, as before.
+            // Strings, comments and member calls such as loader.require do
+            // not make a script a module.
+            for (from, to) in [
+                ("star.py:function:starred", "shadow.py:function:open"),
+                ("deep.py:function:deep", "shadow.py:function:helper"),
+                ("reexp.py:function:via", "core.py:function:exported"),
+                ("b.js:function:useGlobal", "a.js:function:helperGlobal"),
+                ("e.js:function:useMentioned", "d.js:function:mentioned"),
+                ("g.js:function:useLoader", "f.js:function:loaderGlobal"),
+                // A declare global block is global even inside a module.
+                (
+                    "use.ts:function:useGlobalFn",
+                    "global2.d.ts:function:globalFn",
+                ),
+                (
+                    "button.ts:function:click",
+                    "analytics.ts:function:trackEvent",
+                ),
+                (
+                    "legacy.js:function:legacy",
+                    "analytics.ts:function:trackEvent",
+                ),
+                (
+                    "legacy.js:function:legacy",
+                    "global2.d.ts:function:globalFn",
+                ),
+                ("amb.ts:function:amb", "ambient.d.ts:function:ambientFn"),
+                // Only a top-level import or export makes a module.
+                ("useobj.js:function:useObj", "obj.js:function:objHelper"),
+                ("useobj.js:function:useObj", "obj2.js:function:obj2Helper"),
+                ("track.ts:function:track", "globals.d.ts:function:gtag"),
+                (
+                    "parser.ts:function:parse",
+                    "scanner.ts:function:createScanner",
+                ),
+                // A destructured require parameter is not CommonJS either.
+                (
+                    "useload.js:function:useLoad",
+                    "load.js:function:loadSibling",
+                ),
+                // A file-owned call inside the same namespace sees its members.
+                ("file:types/nsinit.ts", "nshelp.ts:function:helperInit"),
+                // Re-exports are followed through several named hops.
+                (
+                    "caller.py:function:deepCaller",
+                    "py3/core.py:function:deepHelper",
+                ),
+                // A Vue script's declare global function is global too.
+                ("use.ts:function:go", "Comp.vue:function:appSignal"),
+                // A single arrow parameter named require is local too.
+                (
+                    "usearrow.js:function:useArrow",
+                    "arrow.js:function:arrowSibling",
+                ),
+                // Vue, Svelte and Astro callers keep the workspace fallback,
+                // as Nuxt-style auto-imports have no import statement.
+                (
+                    "Counter.vue:function:mount",
+                    "useCounter.ts:function:useCounter",
+                ),
+                // A star import after another statement on its line.
+                (
+                    "caller.py:function:semiCaller",
+                    "py4/lib.py:function:semiHelper",
+                ),
+                // A namespace nested in NSO sees NSO's members.
+                ("inner.ts:function:innerCall", "outer.ts:function:outerFn"),
+                // Whitespace around a namespace dot names the same path.
+                (
+                    "unspaced.ts:function:spacedRun",
+                    "spaced.ts:function:spacedHelper",
+                ),
+                // Aliases along the re-export chain are followed.
+                (
+                    "caller.py:function:aliasCaller",
+                    "pya/core.py:function:aliasedHelper",
+                ),
+                // A star import binds a literal __all__, or else public
+                // names when __all__ is not a literal.
+                ("app.py:function:allMain", "allpkg/core.py:function:compute"),
+                (
+                    "app.py:function:allMain",
+                    "allpkg/helpers.py:function:assist",
+                ),
+                (
+                    "app.py:function:allMain",
+                    "allpkg/dyn.py:function:dynPublic",
+                ),
+                ("use.js:function:ctlParam", "jsp/g.js:function:jcb"),
+                // A later inner-block binding does not shadow an earlier call.
+                ("block.js:function:runBlock", "jsp/g.js:function:jcb"),
+                // A mutated __all__ is unknown, so public names stay visible.
+                (
+                    "usemutated.py:function:mutatedMain",
+                    "mutated.py:function:appended",
+                ),
+                // A commented literal __all__ still lists its private name.
+                (
+                    "usecomment.py:function:commentMain",
+                    "commented.py:function:_listedPrivate",
+                ),
+                // A var in a class static block does not shadow the global.
+                ("a.js:function:runSB", "jss/b.js:function:helperSB"),
+                // A star-import cycle terminates and still resolves.
+                ("a.py:function:cycCaller", "pyc/b.py:function:cycTarget"),
+                // A file that declares its own require is not CommonJS.
+                ("usereq.js:function:useReq", "req.js:function:reqSibling"),
+                // A star import exposes what the module imports by name.
+                ("caller.py:function:caller", "core.py:function:coreHelper"),
+            ] {
+                assert_eq!(calls(from, to), full, "{from} -> {to} {rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_line_members_do_not_call_each_other() {
+        let files = [(
+            "src/lib.rs",
+            "pub struct S;\nimpl S { pub fn a(&self) -> i32 { 1 } pub fn b(&self) -> i32 { 2 } pub fn c(&self) -> i32 { self.a() } }\npub fn ctl(s: &S) -> i32 { s.a() }\n",
+        )];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            let calls = |from: &str, to: &str| has_edge(&rows, "CALLS", from, to);
+            assert!(!calls("method:S.a", "method:S.b"), "{full} {rows:?}");
+            assert!(!calls("method:S.b", "method:S.a"), "{full} {rows:?}");
+            assert!(!calls("method:S.b", "method:S.c"), "{full} {rows:?}");
+            if full {
+                // A real call on the same line and one elsewhere still resolve.
+                assert!(calls("method:S.c", "method:S.a"), "{rows:?}");
+                assert!(calls("function:ctl", "method:S.a"), "{rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn go_bare_calls_reach_only_names_in_scope() {
+        let a = r#"package a
+
+import (. `ex/d`)
+
+type T struct{ m interface{ Read() int } }
+
+func len(x int) int { return x }
+
+func Builtins(xs []int) int {
+	m := map[int]int{}
+	ch := make(chan int)
+	s := append(xs, 1)
+	delete(m, 1)
+	close(ch)
+	copy(s, xs)
+	clear(m)
+	_ = new(int)
+	_ = cap(s) + max(1, 2) + min(1, 2)
+	_ = real(complex(1, 2)) + imag(complex(1, 2))
+	defer recover()
+	print(1)
+	println(1)
+	panic(1)
+	return len(3)
+}
+
+func Params(cb func() int) (res func() int) {
+	early := later()
+	loc := func() int { return 1 }
+	var later func() int
+	for _, rng := range []func() int{} {
+		rng()
+	}
+	clo := func(clo func() int) int { return clo() }
+	_ = clo
+	_ = early
+	return func() int { return cb() + loc() + res() + later() }
+}
+
+func (t T) Recv(recv func() int) int { return recv() + t.m.Read() }
+
+func Use(r interface{ Read() int }) int { return 0 }
+
+func Generic[G interface{ Read() int }](g G) int { return g.Read() }
+
+func Result() interface{ Read() int } { return nil }
+
+func Switch(i any) int {
+	switch rng := i.(type) {
+	case func() int:
+		return rng()
+	}
+	return 0
+}
+
+func Select(ch chan func() int) int {
+	select {
+	case clo := <-ch:
+		return clo()
+	}
+}
+
+func TypeSwitchOperand(i any) int {
+	switch loc := loc().(type) {
+	case int:
+		return loc
+	}
+	return 0
+}
+
+func UsesDot() int { return Dotted() + hiddenDot() }
+
+func Ctl() int { return Helper() }
+"#;
+        let files = [
+            ("go.mod", "module ex\n\ngo 1.22\n"),
+            ("a/a.go", a),
+            (
+                "a/helper.go",
+                "package a\n\nfunc Helper() int { return 1 }\nfunc later() int { return 2 }\nfunc Read() int { return 3 }\nfunc cb() int { return 4 }\nfunc res() int { return 5 }\nfunc loc() int { return 6 }\nfunc rng() int { return 7 }\nfunc clo() int { return 8 }\nfunc recv() int { return 9 }\n",
+            ),
+            ("b/b.go", concat!("package b\n\n", "func append() int { return 0 }\nfunc cap() int { return 0 }\nfunc clear() int { return 0 }\nfunc close() int { return 0 }\nfunc complex() int { return 0 }\nfunc copy() int { return 0 }\nfunc delete() int { return 0 }\nfunc imag() int { return 0 }\nfunc len() int { return 0 }\nfunc make() int { return 0 }\nfunc max() int { return 0 }\nfunc min() int { return 0 }\nfunc new() int { return 0 }\nfunc panic() int { return 0 }\nfunc print() int { return 0 }\nfunc println() int { return 0 }\nfunc real() int { return 0 }\nfunc recover() int { return 0 }\nfunc cb() int { return 0 }\nfunc res() int { return 0 }\nfunc loc() int { return 0 }\nfunc rng() int { return 0 }\nfunc clo() int { return 0 }\nfunc later() int { return 0 }\nfunc recv() int { return 0 }\nfunc Read() int { return 0 }\n")),
+            (
+                "d/d.go",
+                "package d\n\nfunc Dotted() int { return 1 }\nfunc hiddenDot() int { return 2 }\n",
+            ),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            let calls = |from: &str, to: &str| has_edge(&rows, "CALLS", from, to);
+            // Nothing in package a reaches package b: builtins, parameters,
+            // named results, receivers' parameters, locals, range and
+            // closure parameters never bind there.
+            assert!(
+                !rows.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.contains("a/a.go")
+                    && r.to_id.contains("b/b.go")),
+                "{full} {rows:?}"
+            );
+            // A method signature inside an interface type is never a call,
+            // even to a same-package function of that name.
+            for from in [
+                "field:T.m",
+                "function:Use",
+                "function:Generic",
+                "function:Result",
+                "method:T.Recv",
+            ] {
+                assert!(
+                    !calls(&format!("a/a.go:{from}"), "a/helper.go:function:Read"),
+                    "{full} {from}"
+                );
+            }
+            // Parameters, named results, locals, range and closure
+            // parameters shadow same-package functions.
+            for to in ["cb", "res", "loc", "rng", "clo"] {
+                assert!(
+                    !calls(
+                        "a/a.go:function:Params",
+                        &format!("a/helper.go:function:{to}")
+                    ),
+                    "{full} {to} {rows:?}"
+                );
+            }
+            assert!(
+                !calls("a/a.go:method:T.Recv", "a/helper.go:function:recv"),
+                "{full}"
+            );
+            // A type-switch alias and a select receive variable are locals.
+            assert!(
+                !calls("a/a.go:function:Switch", "a/helper.go:function:rng"),
+                "{full}"
+            );
+            assert!(
+                !calls("a/a.go:function:Select", "a/helper.go:function:clo"),
+                "{full}"
+            );
+            if full {
+                // A package-level len shadows the builtin; a dot import and
+                // a same-package function still resolve; a call before the
+                // local `later` is declared reaches the package function.
+                assert!(
+                    calls("a/a.go:function:Builtins", "a/a.go:function:len"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("a/a.go:function:UsesDot", "d/d.go:function:Dotted"),
+                    "{rows:?}"
+                );
+                // A type-switch alias is not in scope in its own operand.
+                assert!(
+                    calls(
+                        "a/a.go:function:TypeSwitchOperand",
+                        "a/helper.go:function:loc"
+                    ),
+                    "{rows:?}"
+                );
+                // An unexported name never enters scope through a dot import.
+                assert!(
+                    !calls("a/a.go:function:UsesDot", "d/d.go:function:hiddenDot"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("a/a.go:function:Ctl", "a/helper.go:function:Helper"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("a/a.go:function:Params", "a/helper.go:function:later"),
+                    "{rows:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_star_imported_module_is_parsed_once_per_snapshot() {
+        let mut owned = vec![(
+            "shared.py".to_owned(),
+            "def sharedFn():\n    return 1".to_owned(),
+        )];
+        for i in 0..10 {
+            owned.push((
+                format!("c{i}.py"),
+                format!("from shared import *\ndef call{i}():\n    return sharedFn()"),
+            ));
+        }
+        let files: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        crate::syntax::python_scopes::FROM_IMPORT_PARSES.with(|n| n.set(0));
+        let rows = snapshot(&files, true);
+        let parses = crate::syntax::python_scopes::FROM_IMPORT_PARSES.with(|n| n.get());
+        for i in 0..10 {
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    &format!("c{i}.py:function:call{i}"),
+                    "shared.py:function:sharedFn"
+                ),
+                "{rows:?}"
+            );
+        }
+        // Ten callers and the shared module, each parsed once.
+        assert_eq!(parses, 11);
+    }
+
+    #[test]
+    fn every_local_commonjs_name_form_keeps_a_script_global() {
+        // Each script binds require, module or exports locally in one way,
+        // so it is not CommonJS and its sibling function stays global.
+        let local = [
+            "function require(id) { return id; }\nrequire(\"x\");",
+            "const load = function require(x) { if (x) require(); return 1; };",
+            "function* require() {}\nrequire();",
+            "const gen = function* require() { require(); };",
+            "const f = (require) => require(\"x\");",
+            "const f = require => require(\"x\");",
+            "function f({ require }) { return require(\"x\"); }",
+            "function f([require]) { return require(\"x\"); }",
+            "function f(require = null) { return require(\"x\"); }",
+            "function f(...require) { return require(\"x\"); }",
+            "const o = { m(require) { return require(\"x\"); } };",
+            "try {} catch (require) { require(\"x\"); }",
+            "try {} catch ({ require }) { require(\"x\"); }",
+            "var require = function () {};\nrequire(\"x\");",
+            "let module = {};\nmodule.exports = 1;",
+            "const exports = {};\nexports.a = 1;",
+            "const { require } = loader;\nrequire(\"x\");",
+            "const [require] = list;\nrequire(\"x\");",
+            "class module {}\nmodule.exports = 1;",
+            "const C = class require { m() { return require(); } };",
+        ];
+        let mut owned = vec![];
+        for (i, form) in local.iter().enumerate() {
+            owned.push((
+                format!("forms/bind{i}.js"),
+                format!("{form}\nfunction bindSib{i}() {{ return 1; }}"),
+            ));
+        }
+        // A CommonJS file with a nested binding of the same name stays a
+        // module: the nested binding does not cover the top-level use.
+        let commonjs = [
+            "module.exports = { test(module) { return module; } };",
+            "list.map(module => module.name);\nmodule.exports = 1;",
+            "function wrap(exports) { return exports; }\nexports.a = 1;",
+            "function load(require) { return require; }\nconst fs = require(\"fs\");",
+            "const f = function module() {};\nmodule.exports = f;",
+        ];
+        for (i, form) in commonjs.iter().enumerate() {
+            owned.push((
+                format!("forms/cjs{i}.js"),
+                format!("{form}\nfunction cjsSib{i}() {{ return 1; }}"),
+            ));
+        }
+        // Where a binding is seen: var hoists to the function or program
+        // from any block, as does a plain function declaration in a block,
+        // and a binding covers uses before it. let, const, class and
+        // generator declarations stay in their block, and nothing declared
+        // inside an inner function covers a use outside it.
+        let scoped = [
+            ("if (a) { var require = f; }\nrequire(\"x\");", true),
+            ("for (var require of list) {}\nrequire(\"x\");", true),
+            (
+                "for (var require = f; ; ) { break; }\nrequire(\"x\");",
+                true,
+            ),
+            (
+                "switch (a) { case 1: var require = f; }\nrequire(\"x\");",
+                true,
+            ),
+            ("lbl: { var require = f; }\nrequire(\"x\");", true),
+            ("with (o) { var require = f; }\nrequire(\"x\");", true),
+            (
+                "try {} catch (e) { var require = f; }\nrequire(\"x\");",
+                true,
+            ),
+            ("if (a) { function require() {} }\nrequire(\"x\");", true),
+            ("require(\"x\");\nvar require = f;", true),
+            ("require(\"x\");\nfunction require() {}", true),
+            (
+                "function g() { var require = f; return require(\"x\"); }",
+                true,
+            ),
+            ("if (a) { let require = f; }\nrequire(\"x\");", false),
+            ("for (let require of list) {}\nrequire(\"x\");", false),
+            (
+                "switch (a) { case 1: let require = f; }\nrequire(\"x\");",
+                false,
+            ),
+            (
+                "try {} catch (e) { const require = f; }\nrequire(\"x\");",
+                false,
+            ),
+            ("{ class require {} }\nrequire(\"x\");", false),
+            ("if (a) { function* require() {} }\nrequire(\"x\");", false),
+            ("function g() { var require = f; }\nrequire(\"x\");", false),
+            (
+                "const h = () => { var module = {}; };\nmodule.exports = 1;",
+                false,
+            ),
+        ];
+        for (i, (form, _)) in scoped.iter().enumerate() {
+            owned.push((
+                format!("forms/scope{i}.js"),
+                format!("{form}\nfunction scopeSib{i}() {{ return 1; }}"),
+            ));
+        }
+        // An AMD loader call keeps a browser script global.
+        owned.push((
+            "forms/amd.js".into(),
+            "require([\"dep\"], function (dep) { return dep; });\nfunction amdSib() { return 1; }"
+                .into(),
+        ));
+        // A TypeScript class named exports is a local binding too.
+        owned.push((
+            "forms/tsclass.ts".into(),
+            "class exports { static value = 0; }\nexports.value = 1;\nfunction bindSibTsClass() { return 1; }".into(),
+        ));
+        // TypeScript declares a global require with a signature.
+        owned.push((
+            "forms/ambient.ts".into(),
+            "declare function require(id: string): any;\nrequire(\"x\");\nfunction bindSibTs() { return 1; }".into(),
+        ));
+        // A label named require is not a binding: the call stays CommonJS.
+        owned.push((
+            "forms/label.js".into(),
+            "require: for (;;) { break require; }\nrequire(\"x\");\nfunction labelSib() { return 1; }".into(),
+        ));
+        let calls = (0..local.len())
+            .map(|i| format!("bindSib{i}();"))
+            .chain((0..commonjs.len()).map(|i| format!("cjsSib{i}();")))
+            .chain((0..scoped.len()).map(|i| format!("scopeSib{i}();")))
+            .collect::<String>();
+        owned.push((
+            "forms/use.js".into(),
+            format!("function useForms() {{ {calls} bindSibTs(); bindSibTsClass(); labelSib(); amdSib(); }}"),
+        ));
+        let files: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        let rows = snapshot(&files, true);
+        let calls = |to: &str| has_edge(&rows, "CALLS", "use.js:function:useForms", to);
+        for i in 0..local.len() {
+            assert!(
+                calls(&format!("bind{i}.js:function:bindSib{i}")),
+                "{}",
+                local[i]
+            );
+        }
+        assert!(calls("ambient.ts:function:bindSibTs"), "{rows:?}");
+        assert!(calls("tsclass.ts:function:bindSibTsClass"), "{rows:?}");
+        assert!(!calls("label.js:function:labelSib"), "{rows:?}");
+        for i in 0..commonjs.len() {
+            assert!(
+                !calls(&format!("cjs{i}.js:function:cjsSib{i}")),
+                "{}",
+                commonjs[i]
+            );
+        }
+        assert!(calls("amd.js:function:amdSib"), "{rows:?}");
+        for (i, (form, local)) in scoped.iter().enumerate() {
+            assert_eq!(
+                calls(&format!("scope{i}.js:function:scopeSib{i}")),
+                *local,
+                "{form}"
+            );
         }
     }
 

@@ -19,4 +19,4 @@ DEFINES file:Code.gs -> JavaScript:Code.gs:function:readAll_ exact 1 file/symbol
 DEFINES file:Code.gs -> JavaScript:Code.gs:function:requireRole_ exact 1 file/symbol
 DEFINES file:util.js -> JavaScript:util.js:function:controlCaller exact 1 file/symbol
 DEFINES file:util.js -> JavaScript:util.js:function:helperJs exact 1 file/symbol
-records sha256 572618cc41beea406cffcbe2f5843db829c00ac10051f45140e5dd19f9a60b17
+records sha256 6c2a02e35d36395680c95001b105bd2d2ee3a3613a2b74aa970e08a41456e5b2

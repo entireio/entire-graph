@@ -683,10 +683,9 @@ fn rust_child_names_an_inline_module_redeclares_stay_unresolved() {
     );
 }
 
-// Delivered by trail #3459 (Python star imports bound through `__all__`, or
-// public names without it). Remove the ignore once origin/main carries it.
+// The binding itself is delivered by trail #3459 (star imports bound
+// through `__all__`, or public names without it); this is the fixture.
 #[test]
-#[ignore = "Python star-import calls are delivered by trail #3459, not yet on this base"]
 fn python_star_import_calls_resolve_through_the_module() {
     let files = [
         ("pkg/__init__.py", ""),
@@ -699,12 +698,16 @@ fn python_star_import_calls_resolve_through_the_module() {
     ];
     let rows = snapshot(&files, true);
     assert_eq!(imports(&rows, "main.py"), ["file:pkg/util.py"]);
-    resolved(
+    // #3459 labels a star-import binding by how it was found, not as
+    // import_resolved; the edge must reach the module's function.
+    let call = edge(
         &rows,
         "CALLS",
         "function:run",
         "pkg/util.py:function:helper",
-    );
+    )
+    .unwrap_or_else(|| panic!("{rows:#?}"));
+    assert!(call.reason.contains("star"), "{call:?}");
 }
 
 #[test]
@@ -1497,4 +1500,28 @@ fn a_rust_type_parameter_of_the_enclosing_type_hides_an_import() {
         "src/wrap.rs:method:Wrapper.build"
     )
     .is_none_or(|r| r.resolution != "import_resolved"));
+}
+
+#[test]
+fn a_function_local_inline_module_shadows_a_file_level_child() {
+    let lib = "mod jobs;\nfn run() {\n    mod jobs { pub fn enqueue() {} }\n    jobs::enqueue();\n}\nfn top() { jobs::enqueue(); }";
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:run",
+        "src/jobs.rs:function:enqueue"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+    resolved(
+        &rows,
+        "CALLS",
+        "function:top",
+        "src/jobs.rs:function:enqueue",
+    );
 }

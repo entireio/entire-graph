@@ -1,4 +1,4 @@
-stats files=15 parsed=15 symbols=17 relations=47 partial_failures=0 completeness=ok
+stats files=15 parsed=15 symbols=17 relations=41 partial_failures=0 completeness=ok
 languages JavaScript=semantic Python=semantic TypeScript=semantic
 file "py/app/__init__.py" Python
 file "py/app/main.py" Python
@@ -40,18 +40,12 @@ CALLS JavaScript:req2/app/main3.js:function:runjs3 -> JavaScript:req2/lib/arr.js
 CALLS JavaScript:req3/app/main2.js:function:runjs -> JavaScript:req3/lib/arr.js:function:used import_resolved 0.86 module/symbol
 CALLS JavaScript:req3/app/main4.js:function:runesm -> JavaScript:req3/lib/arr.js:function:used import_resolved 0.86 module/symbol
 CALLS JavaScript:ts/app/main2.js:function:runjs -> TypeScript:ts/lib/arr.ts:function:used import_resolved 0.86 module/symbol
-CALLS JavaScript:ts/app/main2.js:function:runjs -> TypeScript:ts/lib/arr.ts:function:validate name_only 0.68 workspace/symbol
 CALLS Python:py/app/main.py:function:run -> Python:py/lib/arr.py:function:used import_resolved 0.86 module/symbol
-CALLS Python:py/app/main.py:function:run -> Python:py/lib/arr.py:function:validate name_only 0.68 workspace/symbol
 CALLS TypeScript:ts/app/main.ts:function:run -> TypeScript:ts/lib/arr.ts:function:used import_resolved 0.86 module/symbol
-CALLS TypeScript:ts/app/main.ts:function:run -> TypeScript:ts/lib/arr.ts:function:validate name_only 0.68 workspace/symbol
 DATA_FLOWS JavaScript:req2/lib/arr.js:function:used -> JavaScript:req2/app/main2.js:function:runjs import_resolved 0.75 module/symbol
 DATA_FLOWS JavaScript:req2/lib/arr.js:function:used -> JavaScript:req2/app/main3.js:function:runjs3 import_resolved 0.75 module/symbol
 DATA_FLOWS JavaScript:req3/lib/arr.js:function:used -> JavaScript:req3/app/main2.js:function:runjs import_resolved 0.75 module/symbol
 DATA_FLOWS JavaScript:req3/lib/arr.js:function:used -> JavaScript:req3/app/main4.js:function:runesm import_resolved 0.75 module/symbol
-DATA_FLOWS Python:py/lib/arr.py:function:validate -> Python:py/app/main.py:function:run name_only 0.68 workspace/symbol
-DATA_FLOWS TypeScript:ts/lib/arr.ts:function:validate -> JavaScript:ts/app/main2.js:function:runjs name_only 0.68 workspace/symbol
-DATA_FLOWS TypeScript:ts/lib/arr.ts:function:validate -> TypeScript:ts/app/main.ts:function:run name_only 0.68 workspace/symbol
 DEFINES file:py/app/main.py -> Python:py/app/main.py:function:run exact 1 file/symbol
 DEFINES file:py/lib/arr.py -> Python:py/lib/arr.py:function:used exact 1 file/symbol
 DEFINES file:py/lib/arr.py -> Python:py/lib/arr.py:function:validate exact 1 file/symbol
@@ -80,4 +74,4 @@ IMPORTS file:ts/app/main2.js -> file:ts/lib/arr.ts import_resolved 0.95 module/f
 SIMILAR_TO JavaScript:req/lib/arr.js:function:other -> JavaScript:req2/lib/arr.js:function:other pattern 1 workspace/symbol
 SIMILAR_TO JavaScript:req/lib/arr.js:function:used -> JavaScript:req2/lib/arr.js:function:used pattern 1 workspace/symbol
 SIMILAR_TO JavaScript:req2/app/main2.js:function:runjs -> JavaScript:req3/app/main2.js:function:runjs pattern 1 workspace/symbol
-records sha256 be5c52ee41354abc275403224f414adc0bfa4d0507a9ecca39cff1e6ab5b00e0
+records sha256 058965f547b89cafbc8ae720cedb91e9c93faae33875d997cd8afaedc1467276

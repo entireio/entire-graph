@@ -495,6 +495,10 @@ impl<'a> Modules<'a> {
         self.rust.inline_depth(path, offset)
     }
 
+    pub(super) fn rust_is_scoped(&self, path: &str, head: &str, offset: usize) -> bool {
+        self.rust.is_scoped(path, head, offset)
+    }
+
     pub(super) fn rust_is_child(&self, path: &str, head: &str, offset: usize) -> bool {
         self.rust.is_child(path, head, offset)
     }

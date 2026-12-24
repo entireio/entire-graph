@@ -8,4 +8,3 @@
 # test fails with "no longer reproduces" until the entry is removed, so this
 # list cannot go stale. Layered entries are tied to the seed the test uses.
 
-calls/python/star-import | missing call shapes/python/star-import/caller.py#caller -> shapes/python/star-import/target.py#run | a bare call bound by "from target import *" gets no CALLS edge although the IMPORTS edge resolves; Python bare-call resolution is trail #3459's area

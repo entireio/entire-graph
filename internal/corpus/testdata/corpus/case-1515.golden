@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=20 relations=48 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=20 relations=46 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/lib.rs" Rust
@@ -39,7 +39,6 @@ CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Cache.get type_infe
 CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Frame.from#sig:6edefe39fc9071d9 name_only 0.62 file/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/parser/lex.rs:function:scan import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/worker.rs:function:run import_resolved 0.86 module/symbol
-CALLS Rust:src/lib.rs:method:Cache.new -> Rust:src/lib.rs:method:Cache.get exact 0.92 file/symbol
 CALLS Rust:src/worker.rs:function:run -> Rust:src/worker.rs:function:helper exact 0.92 file/symbol
 CALLS Rust:tests/it.rs:function:it -> Rust:src/lib.rs:function:top import_resolved 0.86 module/symbol
 CALLS Rust:tests/it.rs:function:it -> Rust:src/worker.rs:function:run import_resolved 0.86 module/symbol
@@ -76,8 +75,7 @@ IMPLEMENTS Rust:src/lib.rs:struct:Frame -> external:type:From name_only 0.8 exte
 IMPORTS file:src/lib.rs -> external:import:super::* name_only 0.8 external/external
 IMPORTS file:tests/it.rs -> file:src/worker.rs import_resolved 0.88 module/file
 READS_FIELD Rust:src/lib.rs:method:Cache.get -> Rust:src/lib.rs:field:Cache.v type_inferred 0.9 file/symbol
-READS_FIELD Rust:src/lib.rs:method:Cache.new -> Rust:src/lib.rs:field:Cache.v type_inferred 0.9 file/symbol
 SIMILAR_TO Rust:src/lib.rs:method:Cache.get -> Rust:src/lib.rs:method:Cache.new pattern 1 workspace/symbol
 TESTS Rust:src/lib.rs:function:t -> Rust:src/lib.rs:function:top exact 0.92 file/symbol
 TESTS Rust:src/lib.rs:function:t -> file:src/lib.rs exact 1 module/file
-records sha256 21aaf8ca06dd1288a10356f132bf8195b42ca65606da2120aff790696d68301e
+records sha256 b8389b61055343ee0bdc8738350fe58c97dd8a6afd29ca4ce1d2bff529b073df

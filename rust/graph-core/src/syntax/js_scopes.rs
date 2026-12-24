@@ -377,6 +377,38 @@ impl<'a> ScopeRequest<'a> {
     }
 }
 
+/// Where a JavaScript or TypeScript file declares names visible to other
+/// files without an import. Ranges are byte spans of declaration bodies.
+#[derive(Default)]
+pub(crate) struct ModuleFacts {
+    /// An ES module (a top-level import or export statement) or CommonJS
+    /// (a free require call or a module.exports or exports.x assignment).
+    pub module: bool,
+    /// Bodies of declare global blocks.
+    pub globals: Vec<std::ops::Range<usize>>,
+    /// Bodies of declare module "name" blocks.
+    pub hidden: Vec<std::ops::Range<usize>>,
+    /// Bodies of namespaces with their dotted path.
+    pub namespaces: Vec<(String, std::ops::Range<usize>)>,
+    /// Every local name the file binds, with the byte range of its scope:
+    /// parameters, catch parameters, var, let, const and declarations.
+    pub bindings: Vec<(String, std::ops::Range<usize>)>,
+    /// Every identifier reference with its byte offset, including callees,
+    /// constructors and callback arguments.
+    pub calls: Vec<(String, usize)>,
+}
+
+impl ModuleFacts {
+    /// The dotted namespace path that encloses a byte offset.
+    pub fn namespace_at(&self, at: usize) -> &str {
+        self.namespaces
+            .iter()
+            .filter(|(_, r)| r.contains(&at))
+            .max_by_key(|(path, _)| path.len())
+            .map_or("", |(path, _)| path.as_str())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ExportSummary {
     pub(crate) instances: Vec<(String, String)>,
@@ -791,6 +823,27 @@ pub(crate) fn template_parameters(pattern: &str) -> Vec<String> {
         .into_iter()
         .map(str::to_owned)
         .collect()
+}
+
+/// Collect the names a binding pattern declares, including destructured
+/// object and array members and defaults, but not default values.
+fn pattern_names(pattern: Option<Node>, src: &[u8], out: &mut HashSet<String>) {
+    let mut stack: Vec<Node> = pattern.into_iter().collect();
+    while let Some(node) = stack.pop() {
+        match node.ty() {
+            // A TypeScript class declaration names itself with a
+            // type_identifier.
+            b"identifier" | b"shorthand_property_identifier_pattern" | b"type_identifier" => {
+                out.insert(text(src, node).to_owned());
+            }
+            b"pair_pattern" => stack.extend(node.field(b"value")),
+            b"assignment_pattern" | b"object_assignment_pattern" => {
+                stack.extend(node.field(b"left"))
+            }
+            b"object_pattern" | b"array_pattern" | b"rest_pattern" => stack.extend(node.children()),
+            _ => {}
+        }
+    }
 }
 
 fn text(src: &[u8], n: Node) -> &str {
@@ -1528,6 +1581,229 @@ impl Scan {
             file.language.as_str(),
             "TypeScript" | "Vue" | "Svelte" | "Astro"
         ) && DECLARATION.is_match(&file.content)
+    }
+
+    /// Classify a JavaScript or TypeScript file from its syntax tree, with
+    /// the same grammar and masking as the scope walk. None means the parse
+    /// failed or timed out.
+    pub(crate) fn module_facts(
+        file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+    ) -> Option<ModuleFacts> {
+        let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
+            let duration = budget.map_or("5s", |(_, label)| label.as_str());
+            let mut d = super::diagnostic(
+                &file.path,
+                "E_PARSE_TIMEOUT",
+                format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+            );
+            d.effect_on_semantic_completeness = "relation-phase scope parse failed; this file is treated as a module, so calls that do not import its names get no by-name edge to it".into();
+            failures.push(d);
+            return None;
+        };
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        let src = &file.content;
+        let mut facts = ModuleFacts {
+            module: root
+                .children()
+                .iter()
+                .any(|n| matches!(n.ty(), b"import_statement" | b"export_statement")),
+            ..Default::default()
+        };
+        // A name is local where a binding's scope covers the use. `var` and
+        // plain function declarations (sloppy-mode hoisting) bind at the
+        // nearest function or the program; let, const, classes and
+        // generator declarations at their block; parameters and a named
+        // expression's name inside their own function. A binding covers its
+        // whole scope, so a use before the declaration is still local.
+        let mut bindings: Vec<(String, std::ops::Range<usize>)> = Vec::new();
+        let mut uses: Vec<(&str, usize)> = Vec::new();
+        let mut bind = |pattern: Option<Node>, scope: &std::ops::Range<usize>| {
+            let mut names = HashSet::new();
+            pattern_names(pattern, src, &mut names);
+            bindings.extend(names.into_iter().map(|n| (n, scope.clone())));
+        };
+        let program = root.start()..root.end();
+        let mut stack = vec![(root, String::new(), program.clone(), program)];
+        while let Some((node, path, function, block)) = stack.pop() {
+            let mut inner = path.clone();
+            let range = node.start()..node.end();
+            let callable = matches!(
+                node.ty(),
+                b"function_declaration"
+                    | b"generator_function_declaration"
+                    | b"function"
+                    | b"function_expression"
+                    | b"generator_function"
+                    | b"arrow_function"
+                    | b"method_definition"
+                    | b"class_static_block"
+            );
+            let own_function = if callable {
+                range.clone()
+            } else {
+                function.clone()
+            };
+            let own_block = if callable
+                || matches!(
+                    node.ty(),
+                    b"statement_block"
+                        | b"switch_body"
+                        | b"catch_clause"
+                        | b"for_statement"
+                        | b"for_in_statement"
+                        | b"class"
+                ) {
+                range.clone()
+            } else {
+                block.clone()
+            };
+            match node.ty() {
+                b"ambient_declaration" => {
+                    for child in node.children() {
+                        if child.ty() == b"statement_block" {
+                            facts.globals.push(child.start()..child.end());
+                        }
+                    }
+                }
+                b"module" | b"internal_module" => {
+                    let name = node.field(b"name");
+                    let body = node.field(b"body");
+                    if let (Some(name), Some(body)) = (name, body) {
+                        if matches!(name.ty(), b"string" | b"template_string") {
+                            facts.hidden.push(body.start()..body.end());
+                        } else {
+                            if !inner.is_empty() {
+                                inner.push('.');
+                            }
+                            // namespace A . B is the same path as A.B.
+                            inner.extend(text(src, name).chars().filter(|c| !c.is_whitespace()));
+                            facts
+                                .namespaces
+                                .push((inner.clone(), body.start()..body.end()));
+                        }
+                    }
+                }
+                // `var` binds at the function or program, let and const at
+                // the block. A labeled statement's label is not a binding.
+                b"variable_declaration" | b"lexical_declaration" => {
+                    let scope = if node.ty() == b"variable_declaration" {
+                        &function
+                    } else {
+                        &block
+                    };
+                    for declarator in node.children() {
+                        if declarator.ty() == b"variable_declarator" {
+                            bind(declarator.field(b"name"), scope);
+                        }
+                    }
+                }
+                b"for_in_statement" => {
+                    let var = node.field(b"kind").is_some_and(|k| k.text(src) == b"var");
+                    bind(
+                        node.field(b"left"),
+                        if var { &function } else { &own_block },
+                    );
+                }
+                // A plain function declaration also hoists out of a block.
+                b"function_declaration" => bind(node.field(b"name"), &function),
+                b"generator_function_declaration"
+                | b"class_declaration"
+                | b"function_signature" => bind(node.field(b"name"), &block),
+                // A named function, generator or class expression binds
+                // its name only inside itself.
+                b"function" | b"function_expression" | b"generator_function" | b"class" => {
+                    bind(node.field(b"name"), &range)
+                }
+                // A single unparenthesized arrow parameter, as in
+                // require => require("x").
+                b"arrow_function" => bind(node.field(b"parameter"), &range),
+                b"catch_clause" => bind(node.field(b"parameter"), &range),
+                // Parameters bind inside the function that owns this list.
+                b"formal_parameters" => {
+                    for param in node.children() {
+                        let pattern = match param.ty() {
+                            b"required_parameter" | b"optional_parameter" => {
+                                param.field(b"pattern")
+                            }
+                            _ => Some(param),
+                        };
+                        bind(pattern, &function);
+                    }
+                }
+                // Every reference by name: a callee, a constructor, a
+                // callback argument or a shorthand property value.
+                b"identifier" | b"shorthand_property_identifier" => {
+                    facts.calls.push((text(src, node).to_owned(), node.start()));
+                }
+                b"call_expression" => {
+                    // An AMD loader call, require([...], callback), does not
+                    // make a script a CommonJS module.
+                    let amd = node
+                        .field(b"arguments")
+                        .and_then(|args| args.children().into_iter().next())
+                        .is_some_and(|first| first.ty() == b"array");
+                    if !amd
+                        && node
+                            .field(b"function")
+                            .is_some_and(|f| f.ty() == b"identifier" && f.text(src) == b"require")
+                    {
+                        uses.push(("require", node.start()));
+                    }
+                }
+                b"assignment_expression" | b"augmented_assignment_expression" => {
+                    // Find the root of module.exports.x or exports.x.
+                    let mut target = node.field(b"left");
+                    let mut last = None;
+                    while let Some(member) = target.filter(|t| t.ty() == b"member_expression") {
+                        last = member.field(b"property");
+                        target = member.field(b"object");
+                    }
+                    match target
+                        .filter(|t| t.ty() == b"identifier")
+                        .map(|t| t.text(src))
+                    {
+                        Some(b"exports") if last.is_some() => uses.push(("exports", node.start())),
+                        Some(b"module") => {
+                            // module.exports itself or a member below it.
+                            let mut probe = node.field(b"left");
+                            while let Some(member) =
+                                probe.filter(|t| t.ty() == b"member_expression")
+                            {
+                                let object = member.field(b"object");
+                                if object.is_some_and(|o| o.ty() == b"identifier")
+                                    && member.field(b"property").map(|p| p.text(src))
+                                        == Some(b"exports")
+                                {
+                                    uses.push(("module", node.start()));
+                                }
+                                probe = object;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            stack.extend(
+                node.children()
+                    .into_iter()
+                    .map(|c| (c, inner.clone(), own_function.clone(), own_block.clone())),
+            );
+        }
+        facts.module |= uses.iter().any(|(name, at)| {
+            !bindings
+                .iter()
+                .any(|(bound, scope)| bound == name && scope.contains(at))
+        });
+        bindings.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
+        facts.calls.sort();
+        facts.bindings = bindings;
+        facts.globals.sort_unstable_by_key(|r| r.start);
+        facts.hidden.sort_unstable_by_key(|r| r.start);
+        facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
+        Some(facts)
     }
 
     // The scope walk and lazily resolved spec exports must see the same

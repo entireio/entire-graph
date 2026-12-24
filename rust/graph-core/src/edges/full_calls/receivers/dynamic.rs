@@ -185,6 +185,11 @@ impl Calls<'_> {
                 .max(from.source_start_byte);
             let depth = self.modules.rust_inline_depth(&from.file_path, inside);
             let mut segments = segments;
+            // A module declared in a block around the call shadows a file-level
+            // child or crate of the same name.
+            if self.modules.rust_is_scoped(&from.file_path, head, inside) {
+                continue;
+            }
             if depth > 0 {
                 match head {
                     "crate" => {}

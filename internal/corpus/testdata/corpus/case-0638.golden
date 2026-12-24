@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=11 relations=18 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=11 relations=14 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/page.ts" TypeScript
 file "src/util.ts" TypeScript
@@ -14,10 +14,6 @@ symbol TypeScript:src/util.ts:class:URL 7-7 "class URL"
 symbol TypeScript:src/util.ts:method:URL.parse 7-7 "parse()" qualified "URL.parse" in TypeScript:src/util.ts:class:URL
 symbol TypeScript:src/util.ts:class:Map 8-8 "class Map"
 symbol TypeScript:src/util.ts:method:Map.get2 8-8 "get2()" qualified "Map.get2" in TypeScript:src/util.ts:class:Map
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:Widget name_only 0.68 workspace/symbol
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:fetch name_only 0.68 workspace/symbol
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:helper name_only 0.68 workspace/symbol
-CALLS TypeScript:src/page.ts:function:render -> TypeScript:src/util.ts:function:parseInt name_only 0.68 workspace/symbol
 CONTAINS TypeScript:src/util.ts:class:Map -> TypeScript:src/util.ts:method:Map.get2 exact 1 file/symbol
 CONTAINS TypeScript:src/util.ts:class:URL -> TypeScript:src/util.ts:method:URL.parse exact 1 file/symbol
 DEFINES file:src/page.ts -> TypeScript:src/page.ts:function:render exact 1 file/symbol
@@ -32,4 +28,4 @@ DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:parseInt exact 1 fil
 DEFINES file:src/util.ts -> TypeScript:src/util.ts:method:Map.get2 exact 1 file/symbol
 DEFINES file:src/util.ts -> TypeScript:src/util.ts:method:URL.parse exact 1 file/symbol
 HTTP_CALLS TypeScript:src/page.ts:function:render -> external:route:/x pattern 0.7 external/route
-records sha256 eae13774cc15aaee89e6d226027eafcbb4302b246b6fb9fc1554351c00b4ea8e
+records sha256 3e37de4507f7d0c68c2a64b72ab96f3136dacc04bcf96016a787a889e4822a48

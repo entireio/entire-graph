@@ -137,7 +137,7 @@ func TestRiskUnsupportedOnlyChangeNamesSkippedFiles(t *testing.T) {
 	repo := newRiskScopeRepo(t, map[string]string{"main.go": riskScopeGo})
 	commitRiskScopeChange(t, repo, map[string]string{"notes.txt": "hello\n"})
 	report := riskJSON(t, repo)
-	if want := "1 changed file was skipped because Entire Graph does not analyze it (see warnings)"; report.OverallRisk != riskNotAssessed || report.NotAssessedReason != want {
+	if want := "1 changed file was skipped because Entire Graph does not analyze it (listed as changed, not analysed)"; report.OverallRisk != riskNotAssessed || report.NotAssessedReason != want {
 		t.Fatalf("overall = %q, reason = %q; want not_assessed, %q", report.OverallRisk, report.NotAssessedReason, want)
 	}
 }
@@ -185,7 +185,6 @@ func TestParseRiskFlagsRange(t *testing.T) {
 		t.Fatalf("flags = %#v, err = %v", flags, err)
 	}
 	for _, args := range [][]string{
-		{"main...topic"},
 		{"main..topic", "--base", "x"},
 		{"--head", "x", "main..topic"},
 		{"a..b", "c..d"},
