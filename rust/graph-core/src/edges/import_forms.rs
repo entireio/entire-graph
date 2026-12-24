@@ -1352,3 +1352,34 @@ fn rust_workspace_inherited_renames_resolve() {
         "storage/src/lib.rs:function:connect",
     );
 }
+
+#[test]
+fn rust_inline_module_children_and_table_form_workspace_renames() {
+    let lib = "mod inner {\n    mod jobs;\n    fn run() { jobs::enqueue(); }\n}";
+    let files = [
+        ("Cargo.toml", "[workspace]\nmembers = [\"jobs\", \"app\", \"storage\"]\n[workspace.dependencies]\nwsdb = { path = \"storage\", package = \"internal-storage\" }\n[package]\nname = \"root\"\n[dependencies]\njobs = { path = \"jobs\" }\n"),
+        ("src/lib.rs", lib),
+        ("src/inner/jobs.rs", "pub fn enqueue() {}"),
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+        ("app/Cargo.toml", "[package]\nname = \"app\"\n[dependencies.wsdb]\nworkspace = true\n"),
+        ("app/src/main.rs", "use wsdb::connect;\nfn main() { connect(); }"),
+        ("storage/Cargo.toml", "[package]\nname = \"internal-storage\"\n"),
+        ("storage/src/lib.rs", "pub fn connect() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    // The inline module's own `mod jobs;` shadows the dependency.
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:run",
+        "jobs/src/lib.rs:function:enqueue"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+    resolved(
+        &rows,
+        "CALLS",
+        "function:main",
+        "storage/src/lib.rs:function:connect",
+    );
+}

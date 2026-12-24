@@ -20,6 +20,8 @@ pub(super) struct Registry {
     // Byte spans of inline `mod name { ... }` blocks per file. Items there
     // belong to that module, and relative paths in them start from it.
     inline: HashMap<String, Vec<std::ops::Range<usize>>>,
+    // Module names declared by `mod name;` inside a brace of a file.
+    nested_children: HashMap<String, HashSet<String>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
 }
@@ -91,6 +93,15 @@ fn manifest(content: &str) -> Manifest {
                 m.inherited.insert(crate_name(key));
             }
             continue;
+        }
+        // [dependencies.nick] workspace = true
+        if key.trim() == "workspace" && value.trim() == "true" {
+            if let Some((parent, name)) = table.rsplit_once('.') {
+                if dependencies(parent) {
+                    m.inherited.insert(crate_name(name));
+                    continue;
+                }
+            }
         }
         if key.trim() == "package" {
             // [dependencies.nick] package = "real"
@@ -305,6 +316,12 @@ impl Registry {
             if !spans.is_empty() {
                 this.inline.insert(file.path.clone(), spans);
             }
+            if !nested.is_empty() {
+                this.nested_children.insert(
+                    file.path.clone(),
+                    nested.iter().map(|n| (*n).to_owned()).collect(),
+                );
+            }
             for name in top.difference(&nested) {
                 this.children
                     .entry(file.path.clone())
@@ -383,10 +400,13 @@ impl Registry {
         })
     }
 
+    // Whether the file declares a module of this name anywhere, at file
+    // level or inside a brace.
     pub fn is_child(&self, path: &str, head: &str) -> bool {
-        self.children
-            .get(path)
-            .is_some_and(|children| children.contains(head))
+        [&self.children, &self.nested_children].iter().any(|map| {
+            map.get(path)
+                .is_some_and(|children| children.contains(head))
+        })
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
