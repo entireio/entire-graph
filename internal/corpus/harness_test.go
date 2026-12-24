@@ -2,9 +2,13 @@ package corpus_test
 
 import (
 	"crypto/sha256"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -209,4 +213,68 @@ func TestPlainPathMatchesGitPath(t *testing.T) {
 			t.Fatal("the two paths agree on a fixture where the worktree walk skips dist/")
 		}
 	})
+}
+
+// TestUntrackedSkippedDirsCoverTheProvider keeps untrackedSkippedDirs in step
+// with the provider: every directory name its working-tree walk skips when
+// untracked must send a fixture to the Git path, or that fixture would be
+// replayed from a walk that differs from a commit.
+func TestUntrackedSkippedDirsCoverTheProvider(t *testing.T) {
+	source := filepath.Join("..", "sem", "provider.go")
+	file, err := parser.ParseFile(token.NewFileSet(), source, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || (fn.Name.Name != "isAmbiguousVendoredDirName" && fn.Name.Name != "isInstalledDependencyDirName") {
+			continue
+		}
+		found[fn.Name.Name] = true
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			if tag, ok := sw.Tag.(*ast.Ident); !ok || tag.Name != "name" {
+				return false
+			}
+			for _, stmt := range sw.Body.List {
+				for _, expr := range stmt.(*ast.CaseClause).List {
+					lit, ok := expr.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						t.Errorf("%s: case %T is not a string literal; extend this test", fn.Name.Name, expr)
+						continue
+					}
+					name, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !untrackedSkippedDirs[name] {
+						t.Errorf("provider skips untracked %q (%s) but untrackedSkippedDirs lacks it", name, fn.Name.Name)
+					}
+				}
+			}
+			return false
+		})
+	}
+	if len(found) != 2 {
+		t.Fatalf("found %v in %s; the provider's skip predicates moved, update this test and plainPath", found, source)
+	}
+}
+
+// -update records goldens on the committed-tree Git path they describe, never
+// from the plain-directory replay.
+func TestUpdateRecordsOnTheGitPath(t *testing.T) {
+	files := []corpus.File{{Path: "a.py", Data: []byte("x = 1\n")}}
+	if !plainEligible(files) {
+		t.Fatal("control: a one-file fixture should be eligible for the plain path")
+	}
+	saved := *update
+	defer func() { *update = saved }()
+	*update = true
+	if plainPath(files) {
+		t.Fatal("-update would record this fixture's golden from the plain-directory path")
+	}
 }

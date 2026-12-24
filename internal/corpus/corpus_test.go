@@ -106,16 +106,6 @@ func requireEngine(t *testing.T) {
 			engineErr = err
 			return
 		}
-		// A plain-directory fixture has no repository of its own; Git must
-		// not find one around the temporary directory instead.
-		ceilings := []string{os.TempDir()}
-		if resolved, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
-			ceilings = append(ceilings, resolved)
-		}
-		if err := os.Setenv("GIT_CEILING_DIRECTORIES", strings.Join(ceilings, string(os.PathListSeparator))); err != nil {
-			engineErr = err
-			return
-		}
 		engineErr = probeEngine(t.TempDir())
 	})
 	if engineErr != nil {
@@ -277,6 +267,11 @@ func runFixture(t *testing.T, name string) {
 	if err != nil {
 		t.Fatalf("read golden (run with -update to create it): %v", err)
 	}
+	if got != string(want) && plainPath(files) && buildFixture(t, files, false) == string(want) {
+		t.Fatalf("testdata/%s.fixture: the plain-directory replay differs from the golden but the Git path matches it.\n"+
+			"This is the harness, not the graph: the provider's working-tree walk now treats this fixture differently\n"+
+			"from a commit (see plainPath and untrackedSkippedDirs).\n%s", name, lineDiff(string(want), got))
+	}
 	if got != string(want) {
 		gap := ""
 		if note, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)+".gap")); err == nil {
@@ -290,8 +285,9 @@ func runFixture(t *testing.T, name string) {
 }
 
 // fullGitPath, when ENTIRE_GRAPH_CORPUS_GIT_PATH=1, replays every fixture
-// through the committed-tree Git path, as the goldens were recorded. Without
-// it most fixtures take the plain-directory path (see plainPath).
+// through the committed-tree Git path, the output the goldens record. Without
+// it most fixtures take the plain-directory path (see plainPath); -update
+// always records on the Git path.
 var fullGitPath = os.Getenv("ENTIRE_GRAPH_CORPUS_GIT_PATH") == "1"
 
 // plainPath reports whether a fixture is replayed from a plain directory, with
@@ -305,7 +301,39 @@ var fullGitPath = os.Getenv("ENTIRE_GRAPH_CORPUS_GIT_PATH") == "1"
 // walk skips when it is not tracked (isAmbiguousVendoredDirName and
 // isInstalledDependencyDirName in internal/sem/provider.go).
 func plainPath(files []corpus.File) bool {
-	return !fullGitPath && plainEligible(files)
+	return !fullGitPath && !*update && !tempInsideRepository() && plainEligible(files)
+}
+
+var (
+	tempRepoOnce sync.Once
+	tempInRepo   bool
+)
+
+// tempInsideRepository reports whether the temporary directory lies inside a
+// Git working tree or repository. A plain-directory fixture there would be
+// read as part of that repository, under its ignore rules (the provider
+// strips GIT_CEILING_DIRECTORIES), so every fixture then takes the Git path,
+// whose repository is the fixture's own.
+func tempInsideRepository() bool {
+	tempRepoOnce.Do(func() {
+		dir, err := filepath.EvalSymlinks(os.TempDir())
+		if err != nil {
+			tempInRepo = true
+			return
+		}
+		for {
+			if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+				tempInRepo = true
+				return
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				return
+			}
+			dir = parent
+		}
+	})
+	return tempInRepo
 }
 
 // plainEligible reports whether the plain-directory path gives this fixture

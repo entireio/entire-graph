@@ -34,7 +34,12 @@ files, or with a directory the working-tree walk skips when untracked
 fixtures with `.gitignore` ask Git once which files its rules leave and
 commit those; any other is written straight to a single pack
 (`TestWriteRepoMatchesGit` checks both against Git). To replay every fixture
-on the Git path, set `ENTIRE_GRAPH_CORPUS_GIT_PATH=1`.
+on the Git path, set `ENTIRE_GRAPH_CORPUS_GIT_PATH=1`; the nightly workflow
+does. `-update` always records on the Git path, and so does every fixture
+when the temporary directory lies inside a Git repository. A plain-path
+mismatch whose Git path still matches the golden fails with a message naming
+the harness, and `TestUntrackedSkippedDirsCoverTheProvider` keeps the list of
+directories that force the Git path in step with the provider.
 
 ## When a golden file differs
 
