@@ -707,7 +707,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			oldPath:   file.OldPath,
 			status:    deltaStatus,
 			language:  language,
-			generated: generatedSourceHeader(generatedSource),
+			generated: generatedSourceHeader(decodeSourceText(generatedSource)),
 			changes:   changes,
 			removed:   removed,
 			added:     added,

@@ -263,7 +263,8 @@ Compared by bytes (the file falls back):
   plain (a regex or division, a template literal, a comment, nested braces,
   markup); Blade directive arguments that are not plain; Vue custom blocks such
   as `<i18n>` and templates in another language such as Pug; a DOCTYPE with an
-  internal subset.
+  internal subset; text with `&` joined across a dropped comment, which could
+  form a character reference.
 
 ## Export
 

@@ -292,6 +292,12 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
                 && end < src.len()
                 && plain(end)
                 && !src[end].is_ascii_whitespace();
+            // Text joined across a comment could form a character reference
+            // (`&a<!-- -->mp;` against `&amp;`), which this scan does not
+            // model: no keys.
+            if glue && out.last().is_some_and(|(_, t)| t.contains(&b'&')) {
+                return None;
+            }
             i = end;
             continue;
         }

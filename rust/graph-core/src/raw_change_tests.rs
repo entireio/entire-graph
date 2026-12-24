@@ -1828,6 +1828,8 @@ fn unmodelled_and_plain_template_constructs_report_real_changes() {
         ("Razor", "a.cshtml", "<p>@Model?.Foo(\"@*\", Evil(), \"*@\")</p>\n", "Evil()", "Other()"),
         // A Groovy slashy string straight after a block comment.
         ("Groovy", "a.groovy", "class C {\n    def m() {\n        def x = /* c *//ab /*2; evil() /* x */\n    }\n}\n", "evil()", "other()"),
+        // Text joined across a dropped comment could form a character reference.
+        ("Vue", "a.vue", "<template><p>&a<!-- note -->mp;</p></template>\n", "<!-- note -->", ""),
         // A Pascal comment holding another comment opener may nest.
         ("Pascal", "a.pas", "{$mode objfpc}{$nestedcomments on}\nfunction F: Integer;\nbegin\n  (* outer (* inner *) // outer *) Result := 1;\nend;\n", "Result := 1", "Result := 2"),
         // A Hollerith constant in a free-form FORMAT.
