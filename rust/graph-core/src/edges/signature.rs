@@ -55,6 +55,23 @@ pub(super) fn likely_type(n: &str) -> bool {
             | "void"
     )
 }
+// The declared parameter list, names included, between the first
+// parenthesis of a signature and its match.
+pub(super) fn parameter_list(signature: &str) -> &str {
+    let Some((_, rest)) = signature.split_once('(') else {
+        return "";
+    };
+    let mut depth = 1;
+    rest.find(|c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => (),
+        };
+        depth == 0
+    })
+    .map_or("", |end| &rest[..end])
+}
 pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     if let Some(pair) = &s.signature_types {
         return (&pair.0, &pair.1);
@@ -85,6 +102,49 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     };
     (&rest[..end], result)
 }
+// A Kotlin parameter name is a value, even where it spells an object or
+// class. Blank it so only the declared types remain type references.
+fn kotlin_parameter_names_masked(s: &Symbol) -> std::borrow::Cow<'_, str> {
+    let params = if s.language == "Kotlin" {
+        parameter_list(&s.signature)
+    } else {
+        ""
+    };
+    if params.is_empty() {
+        return s.signature.as_str().into();
+    }
+    let base = params.as_ptr() as usize - s.signature.as_ptr() as usize;
+    let mut text = s.signature.clone();
+    let mut depth = 0i32;
+    let mut entry = true;
+    let mut prev = ' ';
+    for (i, c) in params.char_indices() {
+        let arrow = prev == '-';
+        prev = c;
+        match c {
+            '(' | '<' | '[' | '{' => depth += 1,
+            // The arrow of a function type closes nothing.
+            '>' if arrow => {}
+            ')' | '>' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => entry = true,
+            _ if entry && depth == 0 => {
+                let Some(m) = re!(r"^\s*(?:@[\w.]+\s+)*(?:(?:vararg|noinline|crossinline|override|private|protected|internal|public|val|var)\s+)*([A-Za-z_]\w*)\s*:")
+                    .captures(&params[i..])
+                    .and_then(|c| c.get(1))
+                else {
+                    entry = false;
+                    continue;
+                };
+                let at = base + i + m.start();
+                text.replace_range(at..at + m.len(), &" ".repeat(m.len()));
+                entry = false;
+            }
+            _ => {}
+        }
+    }
+    text.into()
+}
+
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
     references(parts(from).1, true, false, from.language == "PHP")
         .into_iter()
@@ -650,9 +710,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 }
                 match pass {
                     0 => {
-                        for n in references(&s.signature, false, dotted, php) {
+                        let text = kotlin_parameter_names_masked(s);
+                        for n in references(&text, false, dotted, php) {
                             if n != s.name {
-                                visit(&s.signature, n, "USES_TYPE", "type referenced in signature")
+                                visit(&text, n, "USES_TYPE", "type referenced in signature")
                             }
                         }
                     }

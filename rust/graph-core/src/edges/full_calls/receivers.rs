@@ -4,6 +4,7 @@ pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
 mod idioms;
+mod kotlin;
 mod swift;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
@@ -553,6 +554,11 @@ impl<'a> Calls<'a> {
         if from.language == "Swift" {
             swift::variables(from, &stripped, idx, &mut vars);
         }
+        if from.language == "Kotlin" {
+            vars.shadows = kotlin::shadows(from, &stripped, &vars.methods, |name| {
+                self.named(name).any(is_type)
+            });
+        }
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
@@ -800,7 +806,21 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method, None)) {
+                let whole = c.get(0).unwrap();
+                if vars.shadows.contains_key(receiver) {
+                    // The general scan already holds each plain `.m(` site
+                    // of a shadowing name, at its own position.
+                    let plain = !stripped[whole.start()..whole.end()].contains(['?', '!'])
+                        && whole.as_str().ends_with('(');
+                    if !plain {
+                        calls.push(Site {
+                            receiver,
+                            method,
+                            arg_open: Some(whole.end() - 1),
+                            resolved: false,
+                        })
+                    }
+                } else if seen.insert((receiver, method, None)) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -832,7 +852,7 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
-                || matches!(from.language.as_str(), "Java" | "C++")
+                || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
                         .arg_open
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
@@ -1637,3 +1657,5 @@ mod tests {
 mod declared_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod kotlin_tests;
