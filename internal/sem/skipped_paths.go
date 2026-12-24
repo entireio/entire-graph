@@ -369,10 +369,10 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 // script suffix, as readProviderFile does for an oversized one.
 func sharedScriptIndexed(sc sourceContext, path, language string) bool {
 	if content, ok := sc.read(path); ok {
-		return scriptContentMatches(path, language, content)
+		return scriptContentMatches(path, language, decodeSourceText(content))
 	}
 	if over, isOversize := sc.oversizeAt(path); isOversize {
-		return over.Prefix == "" || scriptPrefixMatches(path, language, over.Prefix, over.Bytes)
+		return over.Prefix == "" || scriptPrefixMatches(path, language, decodeSourcePrefix(over.Prefix), over.Bytes)
 	}
 	return true
 }
@@ -381,11 +381,11 @@ func sharedScriptIndexed(sc sourceContext, path, language string) bool {
 // as readProviderFile does for a file its name does not classify.
 func shebangRouted(sc sourceContext, path string) bool {
 	if prefix, ok := sc.readPrefix(path, shebangSniffLimit); ok {
-		_, routed := languageForShebang(prefix)
+		_, routed := languageForShebang(decodeSourcePrefix(prefix))
 		return routed
 	}
 	if over, isOversize := sc.oversizeAt(path); isOversize && over.Prefix != "" {
-		_, routed := languageForShebang(over.Prefix)
+		_, routed := languageForShebang(decodeSourcePrefix(over.Prefix))
 		return routed
 	}
 	return false
