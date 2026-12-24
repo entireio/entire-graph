@@ -336,3 +336,23 @@ fn a_qualified_constructor_names_the_type_beside_a_shadowing_parameter() {
     );
     assert_eq!(calls("Panel.g"), Vec::<&str>::new());
 }
+
+#[test]
+fn a_local_class_constructor_property_is_no_local_of_the_function() {
+    let source = "object Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Panel {\n    fun f() { class Local(private val Fallback: Other); Fallback.icon() }\n    fun g() { class Tagged(@Volatile var Fallback: Other); Fallback.icon() }\n    fun h() { run({ val Fallback = Other(); Fallback.icon() }) }\n}\n";
+    let all = relations(&[("A.kt", source)]);
+    let calls = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && !r.ends_with("-> Other"))
+            .collect::<Vec<_>>()
+    };
+    // The property is the local class's, so the object call stays. (The
+    // flat `val X: T` inference also adds Other.icon, as on main.)
+    for caller in ["Panel.f", "Panel.g"] {
+        let want = format!("CALLS {caller} -> Fallback.icon");
+        assert!(calls(caller).contains(&want.as_str()), "{caller}");
+    }
+    // A local inside a lambda argument is still a local.
+    assert_eq!(calls("Panel.h"), ["CALLS Panel.h -> Other.icon"]);
+}

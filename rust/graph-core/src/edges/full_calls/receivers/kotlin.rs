@@ -64,6 +64,8 @@ struct Delimiters {
     // The `(` of each `)`, keyed by the index after it.
     paren: HashMap<usize, usize>,
     enclosing: HashMap<usize, usize>,
+    // Requested positions whose innermost bracket is a parenthesis.
+    parenthesized: HashSet<usize>,
     len: usize,
 }
 impl Delimiters {
@@ -71,11 +73,15 @@ impl Delimiters {
         let (mut braces, mut parens) = (Vec::new(), Vec::new());
         let (mut close, mut paren, mut enclosing) =
             (HashMap::new(), HashMap::new(), HashMap::new());
+        let mut parenthesized = HashSet::new();
         let mut wanted = wanted.iter().copied().peekable();
         for (i, &c) in text.iter().enumerate() {
             while wanted.peek() == Some(&i) {
                 if let Some(&open) = braces.last() {
                     enclosing.insert(i, open);
+                }
+                if parens.last() > braces.last() {
+                    parenthesized.insert(i);
                 }
                 wanted.next();
             }
@@ -100,6 +106,7 @@ impl Delimiters {
             close,
             paren,
             enclosing,
+            parenthesized,
             len: text.len(),
         }
     }
@@ -135,14 +142,20 @@ pub(super) fn shadows(
     let locals: Vec<_> =
         re!(r"\b(?:val|var)\s+(?:([A-Za-z_]\w*)|\(([^()]*)\))(?:\s*:\s*([A-Za-z_][\w.]*))?")
             .captures_iter(block)
-            .filter(|c| {
-                !block[..c.get(0).unwrap().start()]
-                    .trim_end()
-                    .ends_with(['.', '(', ','])
-            })
+            .filter(|c| !block[..c.get(0).unwrap().start()].trim_end().ends_with('.'))
             .collect();
     let starts: Vec<_> = locals.iter().map(|c| c.get(0).unwrap().start()).collect();
     let delimiters = Delimiters::new(text, &starts);
+    // A declaration inside parentheses is a constructor property of a local
+    // class, whatever its modifiers, or a `when` subject bound below.
+    let locals: Vec<_> = locals
+        .into_iter()
+        .filter(|c| {
+            !delimiters
+                .parenthesized
+                .contains(&c.get(0).unwrap().start())
+        })
+        .collect();
     let mut add = |name: &str, ty: &str, range: std::ops::Range<usize>, source| {
         if receivers.contains(name) {
             out.entry(name.to_owned()).or_default().push(Shadow {
