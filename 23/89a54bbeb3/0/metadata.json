@@ -1,0 +1,64 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "2389a54bbeb3",
+  "session_id": "12b383a1-f44c-43d5-aca8-aa17fd9bd0f8",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T13:30:19.971738Z",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "internal/cli/impact_members_test.go",
+    "internal/cli/query_annotation_types_test.go",
+    "internal/cli/testdata/search-annotation-types/main-results.json",
+    "internal/sem/capability_relation_union_test.go",
+    "internal/sem/search.go",
+    "internal/sem/search_excluded.go",
+    "internal/sem/search_store.go",
+    "internal/sem/search_store_lazy.go",
+    "internal/sem/search_store_selection.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/edges/members/tests.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "7ccbdd42af82",
+  "previous_checkpoint_id": "fccc3fc1df68",
+  "checkpoint_transcript_start": 1794,
+  "transcript_lines_at_start": 1794,
+  "compact_transcript_start": 267,
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 54471,
+    "cache_read_tokens": 17236739,
+    "output_tokens": 30233,
+    "api_call_count": 34
+  },
+  "session_token_usage": {
+    "input_tokens": 588,
+    "cache_creation_tokens": 522138,
+    "cache_read_tokens": 91085997,
+    "output_tokens": 213762,
+    "api_call_count": 294
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
