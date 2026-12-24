@@ -113,12 +113,8 @@ func runFixture(t *testing.T, name string) {
 	if err != nil {
 		t.Fatalf("testdata/%s.fixture: %v", name, err)
 	}
-	if runtime.GOOS == "windows" {
-		for _, file := range files {
-			if !windowsSafe(file.Path) {
-				t.Skipf("Windows cannot create the fixture's file %q", file.Path)
-			}
-		}
+	if runtime.GOOS == "windows" && !allWindowsSafe(files) {
+		t.Skip("Windows cannot create one of the fixture's file names")
 	}
 	// The directory name becomes the repository key; keep it fixed so output
 	// does not depend on the temporary directory.
@@ -129,11 +125,7 @@ func runFixture(t *testing.T, name string) {
 	if err := corpus.WriteDir(dir, files); err != nil {
 		t.Fatal(err)
 	}
-	// Fixtures are committed like any repository, so Git's own ignore rules
-	// decide which files the committed tree holds.
-	git(t, dir, "init", "-q", ".")
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "--allow-empty", "-m", "fixture")
+	commitFixture(t, dir, files)
 
 	// A build that fails is output too: some fixtures exercise inputs the
 	// provider refuses as a whole.
@@ -167,15 +159,36 @@ func runFixture(t *testing.T, name string) {
 	}
 }
 
-func git(t *testing.T, dir string, args ...string) {
+// commitFixture commits the fixture's files as the single commit of a new
+// repository in dir. A fixture with its own ignore or attributes rules is
+// committed by Git, so those rules decide what the tree holds; any other is
+// written directly, to the same tree (TestWriteRepoMatchesGit).
+func commitFixture(t *testing.T, dir string, files []corpus.File) {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"}, args...)...)
+	if !needsGit(files) {
+		if err := writeRepo(dir, files); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	git(t, dir, "init", "-q", ".")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "--allow-empty", "-m", "fixture")
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	// No user configuration may decide what is committed: the per-user
+	// excludes file applies even with GIT_CONFIG_GLOBAL unset, so name none.
+	cmd := exec.Command("git", append([]string{"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "core.excludesFile=" + os.DevNull}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
+	return strings.TrimSpace(string(out))
 }
 
 // render reduces a snapshot to the behaviour a fixture exercises: totals,
@@ -242,6 +255,12 @@ func newCleaner(dir string) cleaner {
 			roots = append(roots, slashed)
 		}
 	}
+	// Messages may quote the path, doubling a Windows path's backslashes.
+	for _, root := range roots {
+		if quoted := strings.Trim(strconv.Quote(root), `"`); quoted != root {
+			roots = append(roots, quoted)
+		}
+	}
 	// Longest first, so a resolved path is not half-replaced by its suffix.
 	sort.Slice(roots, func(i, j int) bool { return len(roots[i]) > len(roots[j]) })
 	return roots
@@ -305,6 +324,15 @@ func lineDiff(want, got string) string {
 		out = append(out[:80], fmt.Sprintf("... %d more differing lines", len(out)-80))
 	}
 	return strings.Join(out, "\n")
+}
+
+func allWindowsSafe(files []corpus.File) bool {
+	for _, file := range files {
+		if !windowsSafe(file.Path) {
+			return false
+		}
+	}
+	return true
 }
 
 // windowsSafe reports whether Windows can create a file at this

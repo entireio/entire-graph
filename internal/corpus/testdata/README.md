@@ -14,10 +14,12 @@ create and non-UTF-8 files neither affect this repository nor break a
 checkout.
 
 For every fixture the test writes the files into a temporary directory,
-commits them to a new Git repository (so the fixture's `.gitignore` decides
-what is committed), builds the committed-tree snapshot with the full profile
-and renders it as text: totals, warnings and partial failures, files, symbols
-and relations. That text must equal `NAME.golden`.
+commits them as the one commit of a new Git repository, builds the
+committed-tree snapshot with the full profile and renders it as text: totals,
+warnings and partial failures, files, symbols and relations. That text must equal `NAME.golden`. A fixture with its own
+`.gitignore` or `.gitattributes` is committed by Git, so those rules decide
+what the commit holds; any other is written straight to the object store,
+which `TestWriteRepoMatchesGit` checks yields the tree Git would commit.
 
 ## When a golden file differs
 
