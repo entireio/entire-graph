@@ -19,7 +19,7 @@ func runHealth(ctx context.Context, opts Options, args []string) error {
 			indexArgs = append(indexArgs, "--format", "json")
 		case "--refresh":
 			indexArgs = append(indexArgs, "--force")
-		case "--head", "--no-network":
+		case "--head", "--no-network", "--strict":
 			indexArgs = append(indexArgs, args[i])
 		case "--repo", "--profile", "--workers", "--cache-dir", "--format", "--ignore-file", "--include-file":
 			value, next, err := searchFlagValue(args, i)

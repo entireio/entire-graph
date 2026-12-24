@@ -351,6 +351,16 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		return nil
 	}
 
+	normalized, err := normalizeCommandArgs(args[0], args[1:])
+	if err != nil {
+		return err
+	}
+	args = append([]string{args[0]}, normalized...)
+	return dispatch(ctx, opts, args)
+}
+
+// dispatch runs one command with arguments already normalized by Run.
+func dispatch(ctx context.Context, opts Options, args []string) error {
 	// Graph and transcript workloads share a memory budget. Lightweight
 	// commands return directly to avoid starting a process monitor.
 	var budgeted func(context.Context, Options, []string) error
@@ -1314,7 +1324,7 @@ func runCommit(ctx context.Context, opts Options, args []string) error {
 	}
 	base, err := gitutil.FirstParent(ctx, repo, rev)
 	if err != nil {
-		return err
+		return explainMissingHead(ctx, repo, err)
 	}
 	return analyzeAndPrint(ctx, opts, repo, base, rev, nil, flags)
 }
@@ -1500,7 +1510,9 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	if err := resolveDiffPositionals(ctx, repo, &parsed); err != nil {
 		return err
 	}
-	return analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common)
+	// A revision that does not resolve in a repository with no commits at all is that, not a
+	// typo in the revision. explainMissingHead leaves every error alone while HEAD resolves.
+	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common))
 }
 
 // resolveDiffPositionals decides what the arguments before `--` mean.
@@ -1586,7 +1598,7 @@ func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
 	}
 	prefix, err := gitutil.RepoPrefix(ctx, repo)
 	if err != nil {
-		return err
+		return explainNotARepository(repo, err)
 	}
 	if prefix != "" {
 		return fmt.Errorf("%s requires --repo to name the checkout root; subdirectories are not supported", command)
@@ -1609,7 +1621,7 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 		if root, ok := discoverImplicitCheckoutRoot("."); ok {
 			return root, nil
 		}
-		return "", errors.New("no Git repository found below GIT_CEILING_DIRECTORIES")
+		return "", errors.New("no Git repository found below GIT_CEILING_DIRECTORIES; " + repoHint)
 	}
 	if err := sem.EnsureGitMetadataSafeForSubprocess("."); err != nil {
 		// Preserve the provider's warned filesystem-only fallback without asking
@@ -1620,7 +1632,11 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 		}
 		return ".", nil
 	}
-	return gitutil.RepoRoot(ctx, ".")
+	root, err := gitutil.RepoRoot(ctx, ".")
+	if err != nil {
+		return "", explainNotARepository("", err)
+	}
+	return root, nil
 }
 
 // discoverImplicitCheckoutRoot applies an inherited ceiling without a Git

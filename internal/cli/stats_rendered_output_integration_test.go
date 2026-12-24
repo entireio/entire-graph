@@ -52,8 +52,8 @@ func TestStatsAttributionAcceptsCurrentPublicRendererOutputs(t *testing.T) {
 	for _, format := range []string{"json", "text", "agent"} {
 		t.Run("no-hit/"+format, func(t *testing.T) {
 			var out bytes.Buffer
-			if err := Run(t.Context(), Options{Version: "stats-fixture", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, []string{"query", "--repo", repo, "--head", "--format", format, "--query", "ZqxMissingNeverDeclared"}); err != nil {
-				t.Fatal(err)
+			if err := Run(t.Context(), Options{Version: "stats-fixture", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, []string{"query", "--repo", repo, "--head", "--format", format, "--query", "ZqxMissingNeverDeclared"}); ExitCode(err) != ExitNoMatch {
+				t.Fatalf("a no-hit query must exit %d, got %v", ExitNoMatch, err)
 			}
 			calls := append([]dispCall{graphSearch(out.String())}, fillers(5)...)
 			assertFollowUp(t, sessionOf(t, calls...), map[string]int64{"ineligible": 1})

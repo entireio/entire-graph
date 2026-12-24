@@ -803,14 +803,36 @@ class EntireSearchFailureIsNotAnEmptyResultTest(unittest.IsolatedAsyncioTestCase
 
     async def test_nonzero_exit_raises(self) -> None:
         proc = subprocess.CompletedProcess(
-            args=["entire-graph"], returncode=2, stdout="", stderr="index missing"
+            args=["entire-graph"], returncode=1, stdout="", stderr="index missing"
         )
         with tempfile.TemporaryDirectory() as tmp:
             client = self._client(tmp, proc)
             with self.assertRaises(RuntimeError) as ctx:
                 await client.search("q", "u", top_k=5)
-        self.assertIn("rc=2", str(ctx.exception))
+        self.assertIn("rc=1", str(ctx.exception))
         self.assertIn("index missing", str(ctx.exception))
+
+    async def test_no_match_exit_is_an_empty_result(self) -> None:
+        # entire-graph exits 2 when a query finds nothing, with the full JSON
+        # answer still on stdout: an empty retrieval, not a failed run.
+        proc = subprocess.CompletedProcess(
+            args=["entire-graph"],
+            returncode=2,
+            stdout=json.dumps({"results": []}),
+            stderr='query: no results for "q"',
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp, proc)
+            self.assertEqual([], await client.search("q", "u", top_k=5))
+
+    async def test_no_match_exit_without_json_raises(self) -> None:
+        proc = subprocess.CompletedProcess(
+            args=["entire-graph"], returncode=2, stdout="", stderr="usage"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            client = self._client(tmp, proc)
+            with self.assertRaises(RuntimeError):
+                await client.search("q", "u", top_k=5)
 
     async def test_non_json_output_raises(self) -> None:
         proc = subprocess.CompletedProcess(
