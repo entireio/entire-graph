@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "fccc3fc1df68",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact_members_test.go",
+    "internal/cli/query_annotation_types_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fc/cc3fc1df68/0/metadata.json",
+      "transcript": "/fc/cc3fc1df68/0/full.jsonl",
+      "compact_transcript": "/fc/cc3fc1df68/0/transcript.jsonl",
+      "content_hash": "/fc/cc3fc1df68/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 9311,
+    "cache_read_tokens": 5230285,
+    "output_tokens": 4632,
+    "api_call_count": 11
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "fa045f638dea5c70f31f44ff759c6a8f9a1f1613"
+  ]
+}
