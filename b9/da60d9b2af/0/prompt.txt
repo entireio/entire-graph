@@ -1,0 +1,18 @@
+<task-notification>
+<task-id>butd3ea3t</task-id>
+<tool-use-id>toolu_01KoTtHJJeJUmP6nqv7SQsra</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/butd3ea3t.output</output-file>
+<status>killed</status>
+<summary>Background command "Wait for CI and agents on fe16d49e" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped.</note>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b69dys7la</task-id>
+<tool-use-id>toolu_01GYpgH22tQybDCfhFVuvhsf</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/b69dys7la.output</output-file>
+<status>completed</status>
+<summary>Background command "Keep waiting for result" completed (exit code 0)</summary>
+</task-notification>
