@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=7 relations=14 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=7 relations=11 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "db/db.go" Go
 file "go.mod" Go Module
@@ -11,11 +11,8 @@ symbol Go:svc/hist.go:field:metricHistory.v 3-3 "v []int" qualified "metricHisto
 symbol Go:svc/hist.go:method:metricHistory.append 5-5 "func (h *metricHistory) append(x int)" qualified "metricHistory.append" in Go:svc/hist.go:type:metricHistory
 symbol Go:svc/hist.go:function:clear 6-6 "func clear()"
 symbol Go:svc/same.go:function:Same 3-5 "func Same(s []int) []int"
-CALLS Go:db/db.go:function:Add -> Go:svc/hist.go:function:clear name_only 0.68 workspace/symbol
 CONTAINS Go:svc/hist.go:type:metricHistory -> Go:svc/hist.go:field:metricHistory.v exact 1 file/symbol
 CONTAINS Go:svc/hist.go:type:metricHistory -> Go:svc/hist.go:method:metricHistory.append exact 1 file/symbol
-DATA_FLOWS Go:svc/hist.go:method:metricHistory.append -> Go:db/db.go:function:Add name_only 0.68 workspace/symbol
-DATA_FLOWS Go:svc/hist.go:method:metricHistory.append -> Go:svc/same.go:function:Same name_only 0.68 workspace/symbol
 DEFINES file:db/db.go -> Go:db/db.go:function:Add exact 1 file/symbol
 DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
 DEFINES file:svc/hist.go -> Go:svc/hist.go:field:metricHistory.v exact 1 file/symbol
@@ -25,4 +22,4 @@ DEFINES file:svc/hist.go -> Go:svc/hist.go:type:metricHistory exact 1 file/symbo
 DEFINES file:svc/same.go -> Go:svc/same.go:function:Same exact 1 file/symbol
 USES_TYPE Go:svc/hist.go:method:metricHistory.append -> Go:svc/hist.go:type:metricHistory exact 0.85 file/symbol
 WRITES_FIELD Go:svc/hist.go:method:metricHistory.append -> Go:svc/hist.go:field:metricHistory.v type_inferred 0.9 file/symbol
-records sha256 6626770cefa307a233bd856a194ffc771194b97bbe867d0458a6f72cb31997a3
+records sha256 f28eb08c184b1374c5f457ecaf516775fa4874345d436ad38d387605bed26a23
