@@ -20,6 +20,14 @@ def job(name, minute=4, result="success", attempt=1):
 
 
 class MergeTimeTests(unittest.TestCase):
+    def test_linux_aggregate_is_required_even_in_the_shadow_comparison(self):
+        linux = "test (ubuntu-latest)"
+        jobs = [job(name) for name in (REQUIRED | timing.SHADOW) - {linux}]
+        row = timing.measure(RUN, jobs + [job(linux, 12)], REQUIRED)
+        for key in ("required", "shadowInputs"):
+            self.assertEqual(row[key]["last"], linux)
+
+
     def test_last_required_and_shadow_input_include_wait_and_other_checks(self):
         jobs = [job(name) for name in REQUIRED | timing.SHADOW if name not in {timing.WINDOWS, "lint"}]
         jobs += [job(timing.WINDOWS, 10), job("lint", 7), job("optional", 15)]
