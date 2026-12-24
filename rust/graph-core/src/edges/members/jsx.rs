@@ -4,15 +4,19 @@
 
 /// Blanks the text children of every JSX element in `b`. An element whose
 /// end is not found is left alone, so code is never blanked on a guess. An
-/// element that runs to the end of the input stops the whole pass, which
-/// keeps it linear: every later start would run to the end as well.
+/// element that runs to the end of the input stops the whole pass, since
+/// every later start would run to the end as well, and a start that failed
+/// is never parsed again, so each `<` is parsed at most once per enclosing
+/// success.
 pub(super) fn mask_text(b: &mut [u8]) {
+    // Every start that failed once fails again, so it is parsed once.
+    let mut failed = std::collections::HashSet::new();
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'<' && opens_element(b, i) {
             let mut blanks = Vec::new();
             let mut ended = false;
-            let parsed = element(b, i, &mut blanks, 0, &mut ended);
+            let parsed = element(b, i, &mut blanks, 0, &mut ended, &mut failed);
             if ended {
                 return;
             }
@@ -63,10 +67,26 @@ fn element(
     blanks: &mut Vec<(usize, usize)>,
     depth: usize,
     ended: &mut bool,
+    failed: &mut std::collections::HashSet<usize>,
 ) -> Option<usize> {
-    if depth > 64 {
+    if depth > 64 || failed.contains(&i) {
         return None;
     }
+    let parsed = parse(b, i, blanks, depth, ended, failed);
+    if parsed.is_none() {
+        failed.insert(i);
+    }
+    parsed
+}
+
+fn parse(
+    b: &[u8],
+    i: usize,
+    blanks: &mut Vec<(usize, usize)>,
+    depth: usize,
+    ended: &mut bool,
+    failed: &mut std::collections::HashSet<usize>,
+) -> Option<usize> {
     let mut j = i + 1;
     if b.get(j) == Some(&b'>') {
         j += 1;
@@ -90,7 +110,7 @@ fn element(
                 return None;
             };
             match c {
-                b'{' => j = code(b, j + 1, blanks, depth, ended)?,
+                b'{' => j = code(b, j + 1, blanks, depth, ended, failed)?,
                 b'/' if b.get(j + 1) == Some(&b'>') => return Some(j + 2),
                 b'>' => {
                     j += 1;
@@ -118,12 +138,12 @@ fn element(
             }
             b'<' => {
                 blanks.push((text, j));
-                j = element(b, j, blanks, depth + 1, ended)?;
+                j = element(b, j, blanks, depth + 1, ended, failed)?;
                 text = j;
             }
             b'{' => {
                 blanks.push((text, j));
-                j = code(b, j + 1, blanks, depth, ended)?;
+                j = code(b, j + 1, blanks, depth, ended, failed)?;
                 text = j;
             }
             _ => j += 1,
@@ -139,6 +159,7 @@ fn code(
     blanks: &mut Vec<(usize, usize)>,
     depth: usize,
     ended: &mut bool,
+    failed: &mut std::collections::HashSet<usize>,
 ) -> Option<usize> {
     let mut open = 1usize;
     let mut j = i;
@@ -152,7 +173,7 @@ fn code(
                 }
             }
             b'<' if opens_element(b, j) => {
-                if let Some(end) = element(b, j, blanks, depth + 1, ended) {
+                if let Some(end) = element(b, j, blanks, depth + 1, ended, failed) {
                     j = end;
                     continue;
                 }
@@ -166,4 +187,25 @@ fn code(
     }
     *ended = true;
     None
+}
+
+#[cfg(test)]
+mod tests {
+    // Failed nested elements are parsed once, not once per enclosing level.
+    #[test]
+    fn failed_nested_elements_are_parsed_once() {
+        let n = 2000;
+        let mut text = String::from("=");
+        for _ in 0..n {
+            text.push_str("<a>{");
+        }
+        for _ in 0..n {
+            text.push('}');
+        }
+        text.push_str("<b <");
+        let mut bytes = text.into_bytes();
+        let started = std::time::Instant::now();
+        super::mask_text(&mut bytes);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
 }

@@ -1299,6 +1299,9 @@ fn shadowed(masked: &str, from: &Symbol, name: &str, nested: &[(usize, usize)]) 
             || after.starts_with(":=")
             || i < body.find('{').unwrap_or(0)
                 && body[..i].contains('(')
+                // A binding position, not a default value: `(n = LIMIT)`
+                // reads the constant.
+                && (before.ends_with('(') || before.ends_with(',') || before.ends_with("..."))
                 && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'))
     })
 }

@@ -764,3 +764,19 @@ fn jsx_text_and_substitution_comments_are_no_reads() {
         want(&["after READS_FIELD LIMIT", "nested READS_FIELD LIMIT"])
     );
 }
+
+// A default parameter value reads the constant.
+#[test]
+fn a_default_parameter_value_reads_the_constant() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT } from \"./c\";\nexport function read(n = LIMIT) { return n; }\nexport function hidden(a: number, LIMIT: number) { return LIMIT + a; }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["read READS_FIELD LIMIT"]));
+}
