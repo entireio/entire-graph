@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>b85ilok18</task-id>
+<tool-use-id>toolu_01XXAscghVW5j9eKnayB7tar</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ddbce07d-85f2-4989-9d5c-9c72640288f9/tasks/b85ilok18.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll until review agents report" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfye39ofw</task-id>
+<tool-use-id>toolu_01E3WhZKwSEfnnAVXqsQjFq9</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ddbce07d-85f2-4989-9d5c-9c72640288f9/tasks/bfye39ofw.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
