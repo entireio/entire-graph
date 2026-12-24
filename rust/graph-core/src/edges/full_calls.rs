@@ -1659,6 +1659,11 @@ func Ctl() int { return Helper() }
             "require([\"dep\"], function (dep) { return dep; });\nfunction amdSib() { return 1; }"
                 .into(),
         ));
+        // A TypeScript class named exports is a local binding too.
+        owned.push((
+            "forms/tsclass.ts".into(),
+            "class exports { static value = 0; }\nexports.value = 1;\nfunction bindSibTsClass() { return 1; }".into(),
+        ));
         // TypeScript declares a global require with a signature.
         owned.push((
             "forms/ambient.ts".into(),
@@ -1676,7 +1681,7 @@ func Ctl() int { return Helper() }
             .collect::<String>();
         owned.push((
             "forms/use.js".into(),
-            format!("function useForms() {{ {calls} bindSibTs(); labelSib(); amdSib(); }}"),
+            format!("function useForms() {{ {calls} bindSibTs(); bindSibTsClass(); labelSib(); amdSib(); }}"),
         ));
         let files: Vec<(&str, &str)> = owned
             .iter()
@@ -1692,6 +1697,7 @@ func Ctl() int { return Helper() }
             );
         }
         assert!(calls("ambient.ts:function:bindSibTs"), "{rows:?}");
+        assert!(calls("tsclass.ts:function:bindSibTsClass"), "{rows:?}");
         assert!(!calls("label.js:function:labelSib"), "{rows:?}");
         for i in 0..commonjs.len() {
             assert!(

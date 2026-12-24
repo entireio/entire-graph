@@ -831,7 +831,9 @@ fn pattern_names(pattern: Option<Node>, src: &[u8], out: &mut HashSet<String>) {
     let mut stack: Vec<Node> = pattern.into_iter().collect();
     while let Some(node) = stack.pop() {
         match node.ty() {
-            b"identifier" | b"shorthand_property_identifier_pattern" => {
+            // A TypeScript class declaration names itself with a
+            // type_identifier.
+            b"identifier" | b"shorthand_property_identifier_pattern" | b"type_identifier" => {
                 out.insert(text(src, node).to_owned());
             }
             b"pair_pattern" => stack.extend(node.field(b"value")),
