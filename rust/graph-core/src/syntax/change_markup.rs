@@ -143,6 +143,18 @@ fn balanced_from(
         let b = src[j];
         if !b.is_ascii_whitespace() && !src[j..].starts_with(b"//") && !src[j..].starts_with(b"/*")
         {
+            // JavaScript reads a vertical tab and non-ASCII spaces (U+00A0,
+            // U+FEFF, U+2028) as whitespace, which this scan does not model:
+            // a `/` right after such a byte gets no keys.
+            if regex
+                && b == b'/'
+                && src[..j]
+                    .trim_ascii_end()
+                    .last()
+                    .is_some_and(|&c| c >= 0x80 || c == 0x0b)
+            {
+                return None;
+            }
             // A comment between `++`/`--` (or its operand) and a `/` hides
             // whether the operator is postfix: no keys.
             if regex && b == b'/' && commented && matches!(last, b'+' | b'-') {
@@ -369,6 +381,45 @@ fn template_end_at(src: &[u8], at: usize, level: usize, regex: bool) -> Option<u
     None
 }
 
+// Whether a quoted attribute value leaves template code open: in Razor a
+// trailing `@`, or more opening than closing brackets after the first `@(`
+// or `@{`; in Blade or Liquid a `{{`, `{%` or `{!!` after the last matching
+// closer. One pass per rule, so a long value costs linear time.
+fn unclosed_template(flavor: Flavor, value: &[u8]) -> bool {
+    let find = |needle: &[u8]| value.windows(needle.len()).position(|w| w == needle);
+    let rfind = |needle: &[u8]| value.windows(needle.len()).rposition(|w| w == needle);
+    match flavor {
+        Flavor::Razor => {
+            if value.ends_with(b"@") {
+                return true;
+            }
+            [(&b"@("[..], b'(', b')'), (b"@{", b'{', b'}')]
+                .iter()
+                .any(|(opener, open, close)| {
+                    find(opener).is_some_and(|k| {
+                        let mut depth = 0isize;
+                        for &b in &value[k + 1..] {
+                            if b == *open {
+                                depth += 1;
+                            } else if b == *close && depth > 0 {
+                                depth -= 1;
+                            }
+                        }
+                        depth > 0
+                    })
+                })
+        }
+        Flavor::Blade | Flavor::Liquid => {
+            [(&b"{{"[..], &b"}}"[..]), (b"{%", b"%}"), (b"{!!", b"!!}")]
+                .iter()
+                .any(|(open, close)| {
+                    rfind(open).is_some_and(|k| rfind(close).is_none_or(|c| c < k + open.len()))
+                })
+        }
+        _ => false,
+    }
+}
+
 // The end of a tag that opened at `at` (`<name ...>`), honouring quoted
 // attribute values and, in Svelte and Astro, `{...}` attribute expressions.
 fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -> Option<usize> {
@@ -378,19 +429,11 @@ fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -
             b'"' | b'\'' => {
                 let quote = src[j];
                 let end = src[j + 1..].iter().position(|&c| c == quote)? + j + 2;
-                // Template code in a quoted value (`value="@("a b")"`) may
-                // hold the quote, which then does not end the value: no keys.
+                // Template code still open at the quote (`value="@("a b")"`,
+                // `value="{{ "a b" }}"`) means the quote did not end the
+                // value: no keys. Closed code (`href="{{ url }}"`) is fine.
                 let value = &src[j + 1..end - 1];
-                let template = match flavor {
-                    Flavor::Razor => [&b"@("[..], b"@{", b"@\""]
-                        .iter()
-                        .any(|m| value.windows(m.len()).any(|w| w == *m)),
-                    Flavor::Blade | Flavor::Liquid => [&b"{{"[..], b"{%", b"{!!"]
-                        .iter()
-                        .any(|m| value.windows(m.len()).any(|w| w == *m)),
-                    _ => false,
-                };
-                if template {
+                if unclosed_template(flavor, value) {
                     return None;
                 }
                 raw.push(j..end);

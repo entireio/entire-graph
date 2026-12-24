@@ -1531,6 +1531,50 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "{operand:?}"
         );
     }
+    // A `/` after a byte JavaScript reads as whitespace may open a regex.
+    for lead in ["\u{a0}", "(\x0b"] {
+        let src = format!("<p>{{{lead}/}}/.source + '<!--' + f('x') + '-->'}}</p>\n");
+        assert!(
+            reported(
+                "Svelte",
+                "a.svelte",
+                &src,
+                &src.replacen("f('x')", "f('evil')", 1)
+            ),
+            "{lead:?}"
+        );
+    }
+    // A long attribute of template openers scans in linear time.
+    let long = format!("<a href=\"{}\">x</a>\n", "{{ a }}".repeat(100_000));
+    let started = std::time::Instant::now();
+    try_parse("Blade", "a.blade.php", &[long]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "attribute scan is linear"
+    );
+    // Closed template code in a quoted attribute keeps keys.
+    for (language, path, src) in [
+        (
+            "Blade",
+            "a.blade.php",
+            "<a href=\"{{ url('/') }}\">x</a>\n<p>y</p>\n",
+        ),
+        (
+            "Liquid",
+            "a.liquid",
+            "<a href=\"{{ page.url }}\">x</a>\n<p>y</p>\n",
+        ),
+        (
+            "Razor",
+            "a.cshtml",
+            "<a href=\"@(Model.Url)\">x</a>\n<p>y</p>\n",
+        ),
+    ] {
+        assert!(
+            try_parse(language, path, &[src.to_owned()])[0].is_some(),
+            "{language}"
+        );
+    }
     // Template code in a quoted Razor attribute may hold the quote.
     let razor = "<input value=\"@(\"a  b\")\" />\n";
     assert!(reported(
