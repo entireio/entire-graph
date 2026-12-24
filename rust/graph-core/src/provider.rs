@@ -6,6 +6,8 @@ use std::io::{self, BufRead, Write};
 
 #[derive(Deserialize)]
 struct Request {
+    #[serde(default)]
+    capture_facts: bool,
     version: u32,
     key: String,
     profile: String,
@@ -26,11 +28,13 @@ struct Source {
     // Only supplied for verified, unchanged inputs. Read the private
     // metadata one symbol at a time after the source bytes.
     cached: Option<usize>,
+    facts: Option<Box<LocalFacts>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Cached {
+    vue: Option<Box<VueDeclaration>>,
     symbol: Symbol,
     local: bool,
     bodyless: bool,
@@ -52,6 +56,7 @@ struct Cached {
 impl Cached {
     fn restore(self) -> Symbol {
         let mut s = self.symbol;
+        s.vue = self.vue;
         s.local = self.local;
         s.bodyless = self.bodyless;
         s.source_start_byte = self.start;
@@ -75,6 +80,8 @@ impl Cached {
 
 #[derive(Serialize)]
 struct Metadata<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vue: Option<&'a VueDeclaration>,
     symbol: &'a Symbol,
     local: bool,
     bodyless: bool,
@@ -183,6 +190,8 @@ pub(crate) fn run() -> io::Result<()> {
                 crate::inventory::classify_content(&src.path, &src.language, &content).to_owned()
             };
             inv.files.push(File {
+                facts: (req.capture_facts && inv.full && !src.skip)
+                    .then(|| src.facts.unwrap_or_default()),
                 symbols,
                 id: src.id,
                 path: src.path,
@@ -207,9 +216,7 @@ pub(crate) fn run() -> io::Result<()> {
             f.powershell = crate::parse(f).powershell;
         }
         if f.language == "Vue" {
-            let view = crate::fallback::vue::view(&f.content);
-            f.content = view.script;
-            f.script_sources = view.sources;
+            crate::apply_vue_view(f, syntax_only);
         } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
             crate::fallback::components::view(f).apply(f);
         }
@@ -249,7 +256,7 @@ pub(crate) fn run() -> io::Result<()> {
         }
         row(
             &mut out,
-            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len()}),
+            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
         )?;
         for s in &mut f.symbols {
             let cpp = s.cpp.as_deref();
@@ -257,6 +264,7 @@ pub(crate) fn run() -> io::Result<()> {
                 &mut out,
                 Metadata {
                     symbol: s,
+                    vue: s.vue.as_deref(),
                     local: s.local,
                     bodyless: s.bodyless,
                     start: s.source_start_byte,
@@ -278,6 +286,7 @@ pub(crate) fn run() -> io::Result<()> {
     }
     inv.files.retain(|f| !f.language.is_empty());
     out.flush()?;
+    let mut captured = std::collections::BTreeMap::new();
     let mut status = Ok(());
     let mut emit = |mut r: Relation| {
         if status.is_ok() {
@@ -297,11 +306,28 @@ pub(crate) fn run() -> io::Result<()> {
     } else {
         crate::resolve_base_relations(&mut inv, &mut emit);
         if inv.full {
+            if req.capture_facts {
+                for f in &mut inv.files {
+                    if let Some(facts) = f.facts.take() {
+                        if !f.cached
+                            && (facts.values.get().is_some() || facts.scopes.get().is_some())
+                        {
+                            captured.insert(f.path.clone(), facts);
+                        }
+                    }
+                }
+            }
             // The provider only needs diagnostics after similarity.
             crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut emit);
         }
     }
     status?;
+    for (path, facts) in captured {
+        row(
+            &mut out,
+            serde_json::json!({"record_type":"facts","path":path,"facts":facts}),
+        )?;
+    }
     row(
         &mut out,
         serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings}),

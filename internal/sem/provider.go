@@ -723,12 +723,26 @@ type ProviderSnapshot struct {
 	Relations []RelationRecord
 }
 
+// IndexTimings measures wall time at provider and persistence boundaries.
+// Inventory, setup and finalization are outside these phases.
+type IndexTimings struct {
+	Extraction       float64 `json:"extraction"`
+	Resolution       float64 `json:"resolution"`
+	Serialization    float64 `json:"serialization"`
+	StorePublication float64 `json:"store_publication"`
+}
+
 type ProviderSnapshotOptions struct {
-	overlay      *bodyOverlay
-	NoNetwork    bool
-	Worktree     bool
-	IgnoreFiles  []string
-	IncludeFiles []string
+	IndexTimings *IndexTimings
+	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
+	IndexFilesReused *int
+	IndexMisses      *[]IndexMiss
+	extraction       *indexExtraction
+	overlay          *bodyOverlay
+	NoNetwork        bool
+	Worktree         bool
+	IgnoreFiles      []string
+	IncludeFiles     []string
 	// OnlyFiles restricts parsing to these exact repository-relative paths.
 	// Empty means all discovered files. It is intended for query-time selective
 	// indexing; ignore and vendored-file rules still apply first.
@@ -1380,6 +1394,7 @@ type oversizeReader func(path string) (oversizeFile, bool)
 // the file list, a per-file content reader, and git-state warnings. It holds no
 // file content itself.
 type sourceContext struct {
+	extraction *indexExtraction
 	overlay    *bodyOverlay
 	absRepo    string
 	key        string
@@ -1880,6 +1895,10 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
 	if engine != "" {
+		if options.extraction != nil && !options.indexSpool.active() {
+			sc.extraction = options.extraction
+			sc.extraction.start()
+		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
 		if err != nil {
 			return err
@@ -1946,6 +1965,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return nil
 		}
 
+		options.recordIndexMiss(result, engine)
 		if collectRust {
 			decoded.paths[result.path] = result.path
 			for i := range result.symbols {
@@ -2042,6 +2062,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 		}
 		*options.rustSnapshotSymbols = symbols
+	}
+	if t := options.IndexTimings; t != nil {
+		t.Extraction += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
 	}
 	emitProgress(BuildPhaseParse, len(sc.paths), symbolCount, relationCount)
 
@@ -2196,6 +2219,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// record, so emitErr alone does not establish successful completion.
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if t := options.IndexTimings; t != nil {
+		t.Resolution += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
 	}
 	emitProgress(BuildPhaseRelations, len(sc.paths), symbolCount, relationCount)
 
