@@ -1,269 +1,279 @@
-# RFD 0006 - Reference positions: what the graph can honestly tell a SCIP consumer
+# RFD 0006 — Measured reference positions for SCIP
 
-Status: Proposed (RFC, open for comment)
-Date: 2026-08-27
-Refreshed: 2026-11-10 against `main` at `0e6bbba3`. Every `file:line` citation and every count
-below was re-verified or re-measured at that commit (binary built from `main` at `0e6bbba3` with
-this document added; Markdown contributes no relations). The proposal, options and recommendation
-are unchanged. Neither Option A nor Option D is implemented on `main`: the encoder still emits one
-occurrence per positioned evidence entry (`compact_snapshot.go:696-704`). The original measurement
-was taken at `8935cfe9`; where a figure moved, the original is given in the refresh notes at the
-end.
+Proposed for discussion · Opened 2026-08-27 · Revised 2026-12-23
 
-Numbering: `main` holds ADR 0001-0004 only, so `0006` collides with nothing. `0005` is claimed by
-the convergence RFD in PR #146, which is still unmerged; until it lands, the link to
-`0005-converge-code-search.md` below does not resolve, and if it is abandoned the series keeps a
-gap at 0005 unless this document is renumbered.
+## Recommendation
 
-## TLDR
+**Choose Option D. Preserve identifier ranges during resolution, starting with
+Go and the shared Rust scanner. Enable collection only for full SCIP exports
+in the first release.** Decide separately whether agent commands should use
+these ranges, after measuring the cost and the improvement in navigation.
 
-`snapshot --format scip` emits 43,548 SCIP reference occurrences for this repository. **None of them
-is located at a reference.** Every one carries the enclosing symbol's whole declaration span,
-averaging ~62 lines (~78 for `call_site` evidence), because that is what relation evidence records. The relations themselves are
-correct; only the positions are not.
+A graph edge answers “which symbols call this function?” A SCIP occurrence
+also answers “which identifier is under the cursor?” Today a call in a
+100-line function can make every line of the function look like a reference
+to its callee. Two calls on the same line expose a second problem. Even an
+accurate line number cannot tell an editor which token to select.
 
-A SCIP `Occurrence` is a positional claim, so emitting one from a span we did not measure asserts
-something the graph does not know. This RFD proposes stopping that, and treats reference-position
-fidelity as the provider question it actually is.
+The earlier recommendation was to remove multi-line references immediately
+(Option A). That would discard 97.2% of references and still admit some
+unmeasured spans. Keep the existing export until the first measured sites
+are available. This draft changes no runtime behavior.
 
-Definitions, symbol metadata and implementation relationships are unaffected and remain sound.
+## What the Rust engine emits today
 
-## The measurement
+The baseline uses the Go host and Rust companion built from `main` at
+`99c926c124d4` and this repository's committed tree at the same revision.
+The comparison uses decoded full-profile SCIP indexes. A temporary build
+added only a check for equal start and end lines in the evidence loop.
 
-Reproduced independently three times — by hand, by a Fable 5 agent, and by Codex (`gpt-5.6-sol`,
-xhigh) — against `8935cfe9`, and re-measured once on 2026-11-10 against `main` at `0e6bbba3`. The
-figures below are the 2026-11-10 run.
+| SCIP on the same input | Current export | Option A |
+|---|---:|---:|
+| Reference occurrences | 63,074 | 1,760 |
+| Definition occurrences | 26,636 | 26,636 |
+| Implementation relationships | 213 | 213 |
+| Relations with a target but no usable evidence | 5,977 | 67,287 |
 
-| | |
+The filter removed 97.2% of references. Markdown accounted for 1,093 of the
+1,760 survivors. After removing only the wide references from the baseline
+in memory, all 1,670 documents containing symbols or occurrences matched the
+filtered build. The omission note counts relations. One relation can have
+several occurrences, some of which may survive a filter.
+
+The native stream explains why the export looks this way.
+
+| Full-profile `CALLS` measurement | Count |
+|---|---:|
+| Relations | 44,415 |
+| Evidence entries | 44,448 |
+| With a position | 43,970 |
+| Same file and line span as the source symbol | 43,776 |
+| Narrower and contained in the source span | 185 |
+| Positioned without a matching source symbol | 9 |
+| Without a position | 478 |
+
+Of positioned entries, **99.56% match the enclosing span**. Equality alone
+cannot establish how a one-line position was obtained. Fourteen relations
+already carry multiple evidence entries, all involving render sites. The
+November 2026 measurement at `0e6bbba3` found zero narrower entries.
+
+The graph reported seven partial parse failures in vendored Tree-sitter
+`array.h` headers. These figures describe emitted records in this repository.
+They do not measure recall or generalize to every language. Target resolution
+also remains independent of position accuracy. For example, 1,018 `CALLS`
+edges used `name_only` resolution and 3,686 used `type_inferred`.
+
+## Where sites disappear
+
+- [The shared scanner](../../rust/graph-core/src/shared/relations.rs)
+  has token byte offsets and lengths. `scan_names_with_sites` reduces them
+  to names and can keep the first line per name. [Svelte and Astro](../../rust/graph-core/src/edges/full_calls.rs)
+  use this path. Two calls on successive lines in a Svelte fixture yielded
+  only the first line. Three calls in a Rust function yielded one body span.
+- [Go direct calls](../../rust/graph-core/src/edges/full_go.rs) ignore
+  the block offset and iterate the name map's keys. [Receiver calls](../../rust/graph-core/src/edges/full_go/receivers.rs)
+  deduplicate receiver and method pairs. In a Go fixture, two calls on one
+  line shared one occurrence. A goroutine also produced overlapping
+  `CALLS` and `ASYNC_CALLS` occurrences.
+- [The host](../../internal/sem/provider.go) and [standalone Rust writer](../../rust/graph-core/src/lib.rs)
+  keep the first relation per source, target and type. Emitting a duplicate
+  edge for each match would lose later sites. [JSX renders](../../rust/graph-core/src/edges/jsx.rs)
+  already collect and merge sites before that boundary.
+- [The SCIP encoder](../../internal/sem/compact_snapshot.go) emits one
+  reference per positioned evidence entry and covers every inclusive line
+  in the span. The [native evidence model](../../rust/graph-core/src/model.rs)
+  has no columns. The encoder already declares UTF-8 byte columns and builds
+  implementation relationships independently of reference occurrences.
+
+## Option D rollout
+
+### Phase 1 — Go and shared direct calls, SCIP only
+
+1. Pass an explicit, default-off request for sites from the
+   [SCIP command path](../../internal/cli/root.go) through the
+   [Go host](../../internal/sem/rust_provider.go) to the
+   [private Rust protocol](../../rust/graph-core/src/provider.rs).
+   Limit it to `snapshot --profile full --format scip`. A full profile alone
+   must never opt in. SCIP already bypasses the public record caches.
+   Require the companion to acknowledge support. Surface missing support
+   explicitly rather than silently treating old spans as measured sites.
+2. Preserve every direct callee token in the Go path and shared scanner
+   when requested. Include ordinary Rust calls in the first fixtures.
+   Map block-relative bytes to the original file using the block origin
+   and a shared line index. Keep zero-based UTF-8 byte columns and an
+   exclusive end. Skip a site if a transformation lost its source mapping.
+3. Associate each site with its resolved target before collapsing names.
+   Only share resolution across sites when the binding is the same.
+   Retain one graph edge and its existing metadata. Accumulate distinct
+   sites in source order within an owner or file, then flush before edge
+   deduplication. Avoid a repository-wide map of source or evidence.
+4. Carry optional ranges privately to SCIP without expanding ordinary
+   evidence records. Emit one occurrence per distinct document, range,
+   target and role. Collapse coincident sync and async projections while
+   preserving both native relations. Preserve definitions, metadata and
+   implementation relationships. A missing range must never become a
+   guessed token, even on a one-line declaration.
+5. For the measured export, omit unsupported reference sites and document
+   the coverage change in the [snapshot contract](../snapshot-format.md).
+   Count relations with no usable site separately from known duplicate,
+   omitted or truncated sites. A missing position gives no basis for
+   guessing how many references were missed. Keep the existing single JSON
+   omission note on stderr. Publish coverage by language and relation family.
+
+**Exit criteria.** Decode the protobuf and compare ranges against expected
+tokens for `f(); f()`, calls on different lines, nested scopes, aliases,
+comments, strings, UTF-8 prefixes, CRLF, top-level calls and mixed script
+and render evidence. Cover a ninth and a much larger repeated call.
+[The existing evidence helper](../../rust/graph-core/src/edges.rs) caps
+some arrays at eight. Use a separate bounded site buffer with explicit
+overflow accounting. Never silently inherit that limit or claim exhaustive
+coverage after truncation. Test head and worktree inputs and the performance
+gates below before shipping.
+
+### Phase 2 — Broaden measured coverage
+
+Start with Go receivers and imports. Go supplies 36,853 of the 43,970
+positioned call entries here, including 13,487 imported external calls.
+Then cover JS/TS bindings and callbacks, Python scopes, constructors and
+async calls. Treat interface dispatch, shadowing and aliases as separate
+fixtures. A precise token does not raise confidence in an inferred target.
+
+Measure correct, misplaced and missing sites per family against labeled
+examples. Preserve already located render and template sites when merging
+with script calls. Schedule specialist language scanners, imports, fields,
+type uses and hierarchy references separately. Recheck priorities on
+consumer repositories before expanding beyond this sample.
+
+### Phase 3 — Decide whether agents benefit
+
+**This phase is optional.** The default agent paths in phases 1 and 2 keep
+the current records, cache keys, output budgets and query behavior. An
+export-only feature still changes shared code, so verify that disabled
+collection adds no per-site allocation, extra scan or persistent data.
+
+Today [incoming neighbors](../../internal/cli/neighbors.go) and
+[impact callers](../../internal/cli/impact.go) take the first ordinary
+`call_site` and [search the source](../../internal/cli/callsite.go) for a
+likely call line. They already use some template sites directly. Measured
+ranges could identify repeated calls precisely and avoid the token search.
+Neighbors still needs source for guards and context. Preserve the enclosing
+span for those windows, the outgoing definition location and impact's
+bounded summary. Keep the current fallback for legacy or uncovered records.
+Do not change ranking, caller counts, edge identity or symbol IDs.
+
+Compare the current behavior with collecting sites only for requested
+callers and with persisting them at index time. Measure the cost of reopening
+source and recovering scope in the on-demand design. For persisted sites,
+include the cost of every index build, cache miss, store read and rebuild
+after upgrade. Keep collection confined to SCIP unless an agent variant
+shows a navigation or latency benefit within the agreed budgets.
+
+Only the persisted or public variant needs a public format decision.
+Use an optional range field and feature marker under [ADR 0001](0001-ga-schema-contract.md).
+Keep the existing context fields meaningful and readable by older clients.
+Extend compact encoding and decoding together, accept old five-field
+evidence tuples, and verify native/compact projection and hash parity.
+Test exact schema cache invalidation, SQLite selection, working-tree reuse
+and old-reader behavior. A range alone requires no identity revision.
+
+## Performance gates
+
+The following sizing exercise estimates **payload only**. On the pinned Go
+sources, select `CALLS` with `exact` or `package` resolution and `call_site`
+evidence. Use the Go parser to match file, physical function declaration
+line span and written name. Count call expressions with an identifier
+callee in the function body, excluding nested function literals. Of 20,559 keys, 17,926 matched
+26,714 candidate tokens. The 2,633 unmatched keys are outside this estimate.
+This counts spellings without rechecking bindings.
+
+- 4,340 matched keys had repeated calls. The median was one site, p95 was
+  four, p99 was seven and the maximum was 39. There were 367 additional
+  tokens on the same line as the preceding match.
+- Encoding one extra `,"sites":[[line,col,endLine,endCol],...]` per matched
+  key as compact JSON with zero-based positions added 605,152 raw bytes.
+  Capping at eight affected 84 keys and saved 9,880 bytes. This says little
+  about peak heap, decoding cost, SQLite size or wall time. Those require
+  an implementation and measurements.
+
+Use the [pinned benchmark repositories](../benchmarks.md) plus this tree
+and a high-repetition fixture. Compare baseline, feature compiled but off,
+SCIP enabled and each candidate agent design on identical source revisions,
+hardware, worker counts and policies. Alternate run order, use fresh
+processes, separate cold and warm caches and report sample counts and
+variation. Establish baseline noise before choosing regression thresholds.
+
+| Path | Measure and gate |
 |---|---|
-| `CALLS` relations | 33,456 |
-| evidence records carrying a position | 33,037 |
-| **whose span is exactly the `from_id` symbol's own span** | **33,037** |
-| whose span is narrower | **0** |
-| evidence records carrying no position at all | 419 (308 `route_endpoint_match`, 111 `top_level_call_site`) |
+| Ordinary agent use | Compare cold full indexing, warm `query`, `def`, `neighbors`, `impact` and `context`, verified clean worktrees and edits. Report median and p95 latency, peak RSS, cache/store bytes and response bytes. Block rollout on reproducible regression beyond baseline noise with sites off. |
+| Provider and export | Time scanning, resolution, transport, decoding and SCIP encoding separately. Measure host and companion memory, bytes crossing the pipe, output size, truncation and peak memory on a large file. The encoder retains the index. Keep provider buffering bounded and test cancellation. |
+| Agent opt-in | Compare accurate caller locations, same-line multiplicity, unnecessary source reads and time saved against index and lookup costs. Agree on latency, memory and storage limits before enabling the feature. If the benefit is unclear, retain SCIP-only collection. |
 
-`call_site` evidence on `CALLS`: 20,346 records, 20,331 multi-line, mean width **78.24 lines**.
+Assert unchanged ordinary NDJSON and compact records, deterministic worker
+ordering, stable IDs and unchanged graph results on fixed inputs. Keep
+`fast` evidence-free and `syntax-only` free of calls. Test the disabled path
+even on warm cache hits. Do not use a smaller SCIP file as evidence of a
+faster interactive query.
 
-The first two body rows of the table are what the command in the appendix prints at `0e6bbba3`
-(`identical to caller span: 33037  narrower: 0`). The original independent runs at `8935cfe9` landed
-within one record of each other (18,987 vs 18,988) as the tree moved; the column that matters is the
-"narrower" one, and it was **0** every time, including in the refresh.
+## Alternatives and scope
 
-Concrete instances:
+- **A — keep only single-line evidence.** About one to two engineering days
+  for a containment patch with tests and documentation. It still admits
+  unmeasured one-line declarations and loses most references.
+- **B — document wide spans.** Useful while the work is pending. Consumers
+  can discard the stderr warning and trust the wrong location.
+- **C — reuse CLI token recovery.** Reject for interchange. The first
+  plausible spelling can be a different binding, and rescanning adds work.
+- **D — measure at resolution time.** For one engineer familiar with the
+  host and Rust engine, allow roughly two to three weeks for phase 1 and
+  four to six weeks cumulatively for the common phase 2 paths, including
+  tests and benchmarks. Wider coverage could take two to three months or
+  more. Estimate phase 3 separately after profiling.
 
-```
-caller '_safe_id'  spans 102-104;  CALLS evidence is 102-104
-caller '_iso'      spans 111-117;  CALLS evidence is 111-117
-caller '__init__'  spans 121-141;  CALLS evidence is 121-141
-```
+## Reproducing the baseline
 
-**It is not language-specific.** Multi-line share of positioned evidence, all relation types, by the
-language of the evidence file: Go 99.8%, Python 100%, TypeScript 100%, Java 100%, C 98.2%, C# 100%,
-Zig 100%, Kotlin 86.7%. The languages whose evidence is entirely single-line are JSON, TOML,
-Kustomize, Protocol Buffers, Make and XML — config and inventory, not code — plus five records in
-the Haskell and OCaml fixtures, where the enclosing declaration is itself one line. The apparent
-per-language variation in *width* (Go 67.8 lines, Java 3.8) is average function size in the sampled
-files, not a parser difference — the rule is identical everywhere.
-
-Across all SCIP-mappable relation types, **115** relations in this repository carry single-line
-evidence, and in every one of the 115 that line is the whole of a one-line `from_id` declaration
-rather than a measured reference site. Everything else the export emits as a reference is a
-multi-line whole-body span.
-
-## What this means for a consumer
-
-The relations are true. Only the positions are wrong.
-
-| Consumer question | Answer today |
-|---|---|
-| Where is `Foo` defined? | correct — definitions come from symbol records, and are declaration-scoped |
-| Which symbols reference `Foo`? | correct set |
-| What symbol is at `file.go:50`? | **wrong** — line 50 inside any caller resolves as a reference to everything that caller calls |
-
-The third row is the defect. It also happens to be the row RFD 0005 depended on when this was
-written: that document then specified peregrine joining the feed **on name plus position** (see the
-refresh notes for its current wording).
-
-## Why the positions are missing
-
-`Evidence` carries file, start line, end line, kind and detail — no columns, no offsets
-(`provider.go:499`).
-
-Every call-family builder copies the enclosing symbol's span into it: the bare-call resolver
-(`provider.go:6080`), receiver calls (`provider.go:8276`), imported external calls
-(`provider.go:10478`), Python's dotted-call resolver (`python_calls.go:128`), and the rest follow
-the same construction.
-
-The positions exist during scanning and are deliberately dropped:
-
-- `callLikeIdentifiers` receives regex match offsets and reduces them to a `map[string]struct{}`
-  (`provider.go:24897`).
-- `receiverCalls` receives match indexes, deduplicates by `receiver.method`, and returns no location
-  (`types.go:2846`).
-- The JS/TS namespace scanner keeps each call's **tree-sitter byte position and line**
-  (`js_scopes.go:31`, `jsDottedCall` at `:69`) and then collapses calls to a set of qualified names
-  before relation construction (`js_scopes.go:322`).
-
-No profile offers a narrower alternative: `full` includes this evidence, `fast` strips evidence
-entirely (18,020 evidence-free calls measured), `syntax-only` emits no calls at all
-(`provider.go:773`).
-
-There is a second, independent gap. Relation deduplication keys on `(from, to, type)`
-(`relationDedupKey`, `provider.go:1990`) and discards later records regardless of evidence
-(`provider.go:1614`; since the original measurement `main` counts and discloses the `DATA_FLOWS`
-case, but still discards), and `receiverCalls` dedupes by `receiver.method` before that. **Repeated
-calls to the same callee collapse into one relation**, so even perfect spans could not yield one
-occurrence per reference without also emitting multiple evidence entries.
-
-## The workaround that is not a fix
-
-`neighbors` and `impact` already compensate. `resolveCallSite` (`cli/callsite.go:19,359`) re-reads
-the source at query time, masks comments and strings, extracts a token from `Evidence.Detail`, and
-scans the enclosing span for it — returning a call line and an "additional sites" count.
-
-It is tempting to port this into the export path. **This RFD recommends against it.**
-
-It is a heuristic display aid, and an honest one in its context: a human reading `neighbors` output
-gets a plausible line plus a hint that there are others. As the positional claim in an interchange
-artifact it is worse than what it replaces, because it converts an obviously-unusable 100-line span
-into a *confidently precise* position that may be wrong, and picks arbitrarily among repeated calls.
-A consumer can detect and discount a whole-body occurrence. It cannot detect a narrow occurrence
-pointing at the wrong line.
-
-Derived enrichment is not evidence. If the graph does not know where a reference is, the export
-should not claim to.
-
-## Options
-
-### Option A: stop emitting reference occurrences we cannot place (recommended)
-
-Emit an occurrence only where evidence is genuinely a single line. Count the rest in the omission
-note as relations that could not be placed, using the existing `missing_evidence_relations` idiom.
-
-- The export keeps definitions (17,205), symbol metadata, and implementation relationships (103),
-  which are positionless by construction and unaffected.
-- Reference occurrences drop from 43,548 to ~115 for this repository.
-- The artifact stops asserting positions it did not measure. Consumers that want "which symbols
-  reference `Foo`" are better served by `--format ndjson`, which never claimed positions.
-- Cost: `--format scip` is not a find-references index until the provider gap is closed. That is a
-  true statement about today, not a regression introduced by saying it.
-
-### Option B: keep emitting whole-body occurrences, document the imprecision
-
-Cheapest, and preserves a correct reference *set*.
-
-- The note is a stderr sidecar. A consumer may discard stderr and treat the protobuf as complete,
-  which is exactly the failure mode this projection's own design notes warn about elsewhere.
-- The protobuf continues to make a claim the sidecar retracts. Documentation does not unmake an
-  assertion inside the artifact.
-
-### Option C: port the CLI's re-resolution into the export
-
-Rejected above. Trades a detectable wrong answer for an undetectable one.
-
-### Option D: fix the provider
-
-The correct end state, and out of scope for a document:
-
-1. Thread match and node offsets through the call scanners instead of reducing to name sets. The
-   information is not irretrievably lost — `maskBytes` preserves length and newlines, so match
-   offsets map 1:1 back to the original block, and JS/TS already carries tree-sitter positions.
-2. Convert offsets to evidence lines.
-3. Stop collapsing repeated call sites; emit one evidence entry per site. The `evidence` field is
-   already an array and ADR 0001's `1.x` rules are additive-only, so this is schema-safe.
-4. Update the CLI enrichment, which currently assumes a wide span to scan.
-
-Sized medium-to-large: ~40 call-family `Evidence{` construction sites (42 with a `*call*` evidence
-kind, of 86 `Evidence{` literals in non-test `internal/sem`) plus per-language extractors, several
-of which (Clojure, SQL, Erlang, Haskell, OCaml, Objective-C) return position-less name sets or
-call-site structs with no location today.
-
-True identifier ranges *with columns* need more: additive provider fields for columns or offsets,
-SCIP encoder support, and a compact-snapshot change, since its evidence tuple is a fixed five-field
-shape.
-
-With exact lines populated, the current SCIP encoder needs no change to emit narrow full-line
-occurrences.
-
-## Decision
-
-**Option A now, Option D as the real fix.**
-
-Option A is a small encoder change that makes the artifact honest today. Option D is the work that
-makes reference navigation possible, and it should be scheduled on its own merits rather than
-rushed to prop up a format.
-
-## Consequences for RFD 0005
-
-[RFD 0005](0005-converge-code-search.md) proposes entire-graph as peregrine's precision symbol
-producer, with the feed supplying "**symbols and resolution**".
-
-What the feed can honestly supply today is **symbols, definitions and the type hierarchy** — not
-reference positions. Since RFD 0005 has peregrine joining on name **plus position**, this bears
-directly on its open question 1 (per-language SCIP fidelity) and on the parity gates in its test
-plan: a recall comparison against peregrine's native layer would measure the feed's references as
-present but mispositioned, which neither "recall" nor "precision" captures cleanly.
-
-This does not sink Option A of that RFD. peregrine's own persisted resolution is documented there as
-an arbitrary-tiebreak heuristic, so a feed supplying correct definitions and a correct reference
-*set* may still be an improvement. It does mean the RFD should say which of the two it is buying,
-and should not assume positional reference navigation arrives with the first feed.
-
-## Appendix: how to reproduce
+Use a checkout and build of `99c926c124d4` with the companion beside
+the host. Markdown contributes references, so the revision matters.
 
 ```sh
-entire graph snapshot --repo . --format ndjson \
-  | python3 -c 'import json,sys
-syms={}; same=diff=0
-for line in sys.stdin:
-    r=json.loads(line)
-    if r.get("record_type")=="symbol": syms[r["id"]]=(r.get("file_path"),r.get("start_line"),r.get("end_line"))
-    elif r.get("record_type")=="relation" and r.get("type")=="CALLS":
-        for e in r.get("evidence") or []:
-            s=syms.get(r.get("from_id"))
-            if not s or e.get("start_line") is None: continue
-            if (s[0],s[1],s[2])==(e.get("file_path"),e.get("start_line"),e.get("end_line")): same+=1
-            else: diff+=1
-print("identical to caller span:", same, " narrower:", diff)'
+mise run build
+export ENTIRE_GRAPH_ENGINE=rust
+./entire-graph snapshot --repo . --profile full --format ndjson > graph.ndjson
+./entire-graph snapshot --repo . --profile full --format scip > index.scip 2> omissions.json
+python3 - <<'PY'
+import collections, json
+symbols, counts = {}, collections.Counter()
+with open("graph.ndjson", encoding="utf-8") as stream:
+    for line in stream:
+        row = json.loads(line)
+        if row.get("record_type") == "symbol":
+            symbols[row["id"]] = (row.get("file_path"), row.get("start_line"), row.get("end_line"))
+        if row.get("record_type") != "relation" or row.get("type") != "CALLS":
+            continue
+        counts["relations"] += 1
+        source = symbols.get(row["from_id"])
+        for e in row.get("evidence") or []:
+            counts["entries"] += 1
+            path, start, end = e.get("file_path"), e.get("start_line"), e.get("end_line")
+            if not path or not start:
+                counts["unpositioned"] += 1
+                continue
+            counts["positioned"] += 1
+            if not source:
+                counts["no_source_symbol"] += 1
+            elif source == (path, start, end):
+                counts["same"] += 1
+            elif end and path == source[0] and source[1] <= start <= end <= source[2]:
+                counts["narrower"] += 1
+            else:
+                counts["other"] += 1
+print(counts)
+with open("omissions.json", encoding="utf-8") as note:
+    print({k: v for k, v in json.load(note).items() if k.startswith("emitted_")})
+PY
 ```
 
-Printed at `0e6bbba3` on 2026-11-10: `identical to caller span: 33037  narrower: 0`.
-
-Current omission note for this repository (same commit and date, selected fields), for reference:
-
-```json
-{"emitted_definitions":17205,"emitted_references":43548,"emitted_implementations":103,
- "missing_evidence_relations":4584,"missing_target_relations":252}
-```
-
-## Refresh notes (2026-11-10, `main` at `0e6bbba3`)
-
-Facts only; nothing here changes the proposal.
-
-| Figure | At `8935cfe9` | At `0e6bbba3` |
-|---|---|---|
-| SCIP reference occurrences | 25,716 | 43,548 |
-| Definitions / implementation relationships | 9,877 / 45 | 17,205 / 103 |
-| `CALLS` relations | 19,233 | 33,456 |
-| Positioned `CALLS` evidence, all identical to the caller span | 18,988 | 33,037 |
-| Narrower than the caller span | 0 | 0 |
-| Unpositioned `CALLS` evidence | 246 | 419 |
-| `call_site` records / multi-line / mean width | 11,886 / 11,883 / 100.66 | 20,346 / 20,331 / 78.24 |
-| Single-line evidence, SCIP-mappable relation types | 48 | 115 |
-| Evidence-free `CALLS` under `--profile fast` | 10,669 | 18,020 |
-
-- The three concrete instances (`_safe_id`, `_iso`, `__init__` in
-  `bench/memory/benchmarks/common/bm25_client.py`) still reproduce with the same line spans.
-- The 115 single-line relations are `USES_TYPE` 56, `READS_FIELD` 23, `CALLS` 21, `PARAM_TYPE` 6,
-  `RETURNS_TYPE` 5, `CONSTRUCTS` 2, `WRITES_FIELD` 1, `OVERRIDES` 1. Each one's evidence span equals
-  its `from_id` symbol's own one-line span, which bears on what "genuinely a single line" selects
-  under Option A.
-- `docs/snapshot-format.md` on `main` now states that occurrence ranges "cover the complete
-  one-based inclusive line spans supplied by Entire Graph; the export does not invent unavailable
-  columns". It does not say that those spans are the enclosing declaration rather than the
-  reference site.
-- RFD 0005 (PR #146, head `e58013dc`) no longer contains the sentence "peregrine joins on name plus
-  position"; its open question 2 was rewritten when the SCIP export review was folded in. The
-  phrases "symbols and resolution" and open question 1 (per-language SCIP fidelity) are still
-  there. Whether the "Consequences for RFD 0005" section should be reworded against the current
-  text of that RFD is left to the authors of the two documents.
+To repeat Option A, add `evidence.StartLine != evidence.EndLine` to the
+skip condition in the reference loop in `SCIPSnapshotEncoder.marshalIndex`,
+rebuild the host and run the same SCIP command against the unchanged commit.
+Compare decoded documents and the omission notes. Do not filter by source
+symbol span equality, which would also discard measured one-line sites.
