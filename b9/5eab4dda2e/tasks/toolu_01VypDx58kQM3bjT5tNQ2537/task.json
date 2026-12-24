@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VypDx58kQM3bjT5tNQ2537",
+  "agent_id": "a909d36121374fc5d",
+  "subagent_type": "general-purpose",
+  "task_description": "Review corpus chunk 04",
+  "token_usage": {
+    "input_tokens": 29,
+    "cache_creation_tokens": 235626,
+    "cache_read_tokens": 1796631,
+    "output_tokens": 10736,
+    "api_call_count": 15
+  },
+  "started_at": "2026-12-23T21:48:33.912949-08:00",
+  "completed_at": "2026-12-23T21:51:17.269723-08:00"
+}
