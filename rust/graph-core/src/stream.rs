@@ -62,6 +62,7 @@ impl<W: Write> Stream<W> {
             partial_failures: &'a [Diagnostic],
             stats: Stats,
             completeness: Completeness<'a>,
+            totals_in_summary: bool,
         }
         #[derive(Serialize)]
         struct Limits {
@@ -186,6 +187,7 @@ impl<W: Write> Stream<W> {
             partial_failures: &[],
             stats: Stats::default(),
             completeness: Completeness::default(),
+            totals_in_summary: true,
         })
     }
     pub fn externals(

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,10 @@ import (
 // make a review decision promptly, not to turn one large diff into unbounded
 // repeated graph traversals.
 const defaultRiskMaxEntities = 5
+
+// riskPartialFailureLimit caps how many files the graph could not fully read
+// a report itemizes. The rest are counted, not listed.
+const riskPartialFailureLimit = 10
 
 type riskLevel string
 
@@ -87,7 +92,16 @@ type riskReport struct {
 	Entries             []riskEntry           `json:"entries"`
 	RecommendedTests    []string              `json:"recommended_tests"`
 	Warnings            []sem.ProviderWarning `json:"warnings,omitempty"`
-	Limitations         []string              `json:"limitations,omitempty"`
+	// PartialFailures names the files the graph could not fully read, once
+	// per report and whatever the size of the diff, capped at
+	// riskPartialFailureLimit; PartialFailuresOmitted counts the rest.
+	// PartialFailureScope is "entities" when a failure could hold a caller
+	// or consumer of an assessed entity (those entities say so), and
+	// "repository" when none could.
+	PartialFailures        []sem.PartialFailure `json:"partial_failures"`
+	PartialFailuresOmitted int                  `json:"partial_failures_omitted,omitempty"`
+	PartialFailureScope    string               `json:"partial_failure_scope,omitempty"`
+	Limitations            []string             `json:"limitations,omitempty"`
 }
 
 func parseRiskFlags(args []string) (riskFlags, error) {
@@ -318,7 +332,7 @@ func riskChangeSeverity(change sem.EntityChange) int {
 }
 
 func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskFlags, readSource lineReader, evidenceAvailable bool, evidenceLimitation string) riskReport {
-	report := riskReport{FormatVersion: 1, OverallRisk: riskLow, Entries: []riskEntry{}, RecommendedTests: []string{}, Warnings: append([]sem.ProviderWarning{}, diff.Warnings...)}
+	report := riskReport{FormatVersion: 1, OverallRisk: riskLow, Entries: []riskEntry{}, RecommendedTests: []string{}, PartialFailures: []sem.PartialFailure{}, Warnings: append([]sem.ProviderWarning{}, diff.Warnings...)}
 	report.Warnings = append(report.Warnings, snapshot.Header.Warnings...)
 	if !evidenceAvailable && evidenceLimitation != "" {
 		report.Limitations = append(report.Limitations, evidenceLimitation)
@@ -367,8 +381,17 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 	}
 	tests := map[string]bool{}
 	notAssessedLanguages := map[string]bool{}
+	failures := newRiskFailureScope(snapshot)
 	for _, item := range changes {
 		entry := buildRiskEntry(snapshot, item, readSource, evidenceAvailable, evidenceLimitation)
+		// Scope the failures even without evidence, so the report does not
+		// call them repository-wide; the entry's own limitation already says
+		// that no graph evidence was used.
+		if entry.Level != riskNotAssessed {
+			if files := failures.applicableTo(item.path, item.language); len(files) > 0 && evidenceAvailable {
+				entry.Limitations = append(entry.Limitations, riskEntryFailureLimitation(files))
+			}
+		}
 		for _, test := range entry.Tests {
 			tests[test] = true
 		}
@@ -410,9 +433,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 		report.OverallRisk = riskNotAssessed
 		report.NotAssessedReason = fmt.Sprintf("every changed entity is in a language Entire Graph inventories but does not resolve callers in (%s)", strings.Join(languages, ", "))
 	}
-	if len(snapshot.Header.PartialFailures) > 0 {
-		report.Limitations = append(report.Limitations, "the graph reported partial parse/index failures; inspect the evidence before relying on a complete blast radius")
-	}
+	failures.report(&report)
 	if report.EntitiesChanged == 0 {
 		report.Limitations = append(report.Limitations, "no semantic entity changes were detected")
 	}
@@ -479,10 +500,127 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 	if impact.Degenerate {
 		entry.Limitations = append(entry.Limitations, impact.DegenerateReason)
 	}
-	if len(impact.PartialFailures) > 0 {
-		entry.Limitations = append(entry.Limitations, "graph evidence is incomplete because this snapshot has partial failures")
-	}
 	return entry
+}
+
+// riskFailureScope decides which of the snapshot's partial failures can affect
+// a changed entity's evidence. A failed file can hold a caller or consumer of
+// the entity when it is in a language that resolves into the entity's own, or
+// when a relation joins it to the entity's file. Anything the scope cannot
+// place (no file, a snapshot-wide failure, an unknown language) applies to
+// every entity, the safe direction.
+type riskFailureScope struct {
+	failures       []sem.PartialFailure
+	languageByPath map[string]string
+	related        map[[2]string]bool
+	applied        map[string]bool
+}
+
+func newRiskFailureScope(snapshot sem.ProviderSnapshot) *riskFailureScope {
+	scope := &riskFailureScope{languageByPath: map[string]string{}, related: map[[2]string]bool{}, applied: map[string]bool{}}
+	failed := map[string]bool{}
+	for _, failure := range snapshot.Header.PartialFailures {
+		scope.failures = append(scope.failures, failure)
+		failed[filepath.ToSlash(failure.FilePath)] = true
+	}
+	if len(scope.failures) == 0 {
+		return scope
+	}
+	pathByID := make(map[string]string, len(snapshot.Files)+len(snapshot.Symbols))
+	for _, file := range snapshot.Files {
+		path := filepath.ToSlash(file.Path)
+		scope.languageByPath[path] = file.Language
+		pathByID[file.ID] = path
+	}
+	for _, symbol := range snapshot.Symbols {
+		pathByID[symbol.ID] = filepath.ToSlash(symbol.FilePath)
+	}
+	for _, external := range snapshot.Externals {
+		if external.FilePath != "" {
+			pathByID[external.ID] = filepath.ToSlash(external.FilePath)
+		}
+	}
+	for _, relation := range snapshot.Relations {
+		from, to := pathByID[relation.FromID], pathByID[relation.ToID]
+		if from == "" || to == "" || from == to || !failed[from] && !failed[to] {
+			continue
+		}
+		scope.related[riskFilePair(from, to)] = true
+	}
+	return scope
+}
+
+func riskFilePair(left, right string) [2]string {
+	if right < left {
+		left, right = right, left
+	}
+	return [2]string{left, right}
+}
+
+// applicableTo returns the failed files that can affect an entity in path,
+// written in language, and remembers them for the report-level scope.
+func (scope *riskFailureScope) applicableTo(path, language string) []string {
+	path = filepath.ToSlash(path)
+	if known := scope.languageByPath[path]; known != "" {
+		language = known
+	}
+	var files []string
+	seen := map[string]bool{}
+	for _, failure := range scope.failures {
+		failed := filepath.ToSlash(failure.FilePath)
+		failedLanguage := failure.Language
+		if failedLanguage == "" {
+			failedLanguage = scope.languageByPath[failed]
+		}
+		applies := failed == "" || failure.EffectScope == "snapshot" || failed == path ||
+			language == "" || failedLanguage == "" ||
+			sem.LanguagesMayShareRelations(failedLanguage, language) ||
+			scope.related[riskFilePair(path, failed)]
+		if !applies {
+			continue
+		}
+		label := failed
+		if label == "" {
+			label = failure.Code
+		}
+		scope.applied[label] = true
+		if !seen[label] {
+			seen[label] = true
+			files = append(files, label)
+		}
+	}
+	return files
+}
+
+func riskEntryFailureLimitation(files []string) string {
+	shown := files
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	text := fmt.Sprintf("graph evidence may be incomplete: %d file%s the graph could not fully read can hold a caller or consumer of it (%s", len(files), plural(len(files)), strings.Join(shown, ", "))
+	if more := len(files) - len(shown); more > 0 {
+		text += fmt.Sprintf(", and %d more", more)
+	}
+	return text + "; listed under PARTIAL FAILURES or WARNINGS)"
+}
+
+// report lists the failures once and says whether any entity depends on them.
+func (scope *riskFailureScope) report(report *riskReport) {
+	if len(scope.failures) == 0 {
+		return
+	}
+	shown := scope.failures
+	if len(shown) > riskPartialFailureLimit {
+		shown = shown[:riskPartialFailureLimit]
+	}
+	report.PartialFailures = append(report.PartialFailures, shown...)
+	report.PartialFailuresOmitted = len(scope.failures) - len(shown)
+	if len(scope.applied) > 0 {
+		report.PartialFailureScope = "entities"
+		report.Limitations = append(report.Limitations, fmt.Sprintf("the graph could not fully read %d file%s (listed under PARTIAL FAILURES or WARNINGS); some can hold callers or consumers of the changed entities", len(scope.failures), plural(len(scope.failures))))
+		return
+	}
+	report.PartialFailureScope = "repository"
 }
 
 // classifyEntityRisk is deliberately deterministic and conservative. Graph
@@ -608,6 +746,7 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	} else {
 		fmt.Fprintf(out, "Base: %s  Head: %s\n", report.Base, report.Head)
 	}
+	writeRiskPartialFailures(out, report)
 	if len(report.Entries) == 0 {
 		fmt.Fprintln(out, "No semantic entity changes detected.")
 	}
@@ -661,6 +800,48 @@ func writeRiskText(out io.Writer, report riskReport) error {
 		fmt.Fprintf(out, "Limitation: %s\n", limitation)
 	}
 	return nil
+}
+
+func writeRiskPartialFailures(out io.Writer, report riskReport) {
+	if len(report.PartialFailures) == 0 {
+		return
+	}
+	total := len(report.PartialFailures) + report.PartialFailuresOmitted
+	switch report.PartialFailureScope {
+	case "repository":
+		fmt.Fprintf(out, "PARTIAL FAILURES (%d file%s the graph could not fully read; repository-wide: none can hold a caller or consumer of an assessed entity)\n", total, plural(total))
+	default:
+		fmt.Fprintf(out, "PARTIAL FAILURES (%d file%s the graph could not fully read)\n", total, plural(total))
+	}
+	// A file the diff read with the same failure is named, with its
+	// diff-specific effect, under WARNINGS; do not name it twice.
+	named := map[[2]string]bool{}
+	for _, warning := range report.Warnings {
+		named[[2]string{warning.Code, filepath.ToSlash(warning.FilePath)}] = true
+	}
+	underWarnings := 0
+	for _, failure := range report.PartialFailures {
+		if failure.FilePath != "" && named[[2]string{failure.Code, filepath.ToSlash(failure.FilePath)}] {
+			underWarnings++
+			continue
+		}
+		fmt.Fprintf(out, "  %s", failure.Code)
+		if failure.FilePath != "" {
+			fmt.Fprintf(out, " %s", failure.FilePath)
+		}
+		if failure.Detail != "" {
+			fmt.Fprintf(out, ": %s", failure.Detail)
+		} else if failure.EffectOnCompleteness != "" {
+			fmt.Fprintf(out, ": %s", failure.EffectOnCompleteness)
+		}
+		fmt.Fprintln(out)
+	}
+	if underWarnings > 0 {
+		fmt.Fprintf(out, "  %d more listed under WARNINGS\n", underWarnings)
+	}
+	if report.PartialFailuresOmitted > 0 {
+		fmt.Fprintf(out, "  ... and %d more not listed\n", report.PartialFailuresOmitted)
+	}
 }
 
 func riskLabel(level riskLevel) string {

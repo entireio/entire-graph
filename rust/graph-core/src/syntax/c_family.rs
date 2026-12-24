@@ -770,4 +770,35 @@ mod tests {
         assert_eq!(named("C.Stop").signature, "void Stop()");
         assert!(named("C.Start").bodyless);
     }
+
+    #[test]
+    fn cpp_typedef_of_a_function_like_macro_parses_like_c() {
+        // tree-sitter's own array.h: the C grammar accepts the macro in type
+        // position, the C++ grammar needs its argument list masked.
+        let src = "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#define Array(T) struct { T *contents; }\ntypedef Array(void) Array;\nstatic inline void grow(Array *self) {}\n#ifdef __cplusplus\n}\n#endif\n";
+        let names = |p: &Parsed| -> Vec<(String, String)> {
+            p.entities
+                .iter()
+                .map(|e| (e.kind.clone(), e.name.clone()))
+                .collect()
+        };
+        let c = raw("C", src);
+        let cpp = raw("C++", src);
+        assert!(c.failures.is_empty(), "{:?}", c.failures);
+        assert!(cpp.failures.is_empty(), "{:?}", cpp.failures);
+        assert_eq!(names(&cpp), names(&c));
+        assert!(names(&cpp).contains(&("function".into(), "grow".into())));
+        // A typedef that is a real declarator, and a genuine syntax error
+        // beside the macro typedef, keep their meaning.
+        assert!(raw("C++", "typedef int (fn_t)(void);\n")
+            .failures
+            .is_empty());
+        // Type operators are not macros: their arguments stay.
+        let decltype = raw("C++", "typedef decltype(nullptr) nullptr_t;\n");
+        assert!(decltype.failures.is_empty(), "{:?}", decltype.failures);
+        let src = b"typedef decltype(nullptr) nullptr_t;\ntypedef __typeof__(x) T;\n";
+        assert_eq!(mask::mask(src, true), src);
+        let broken = raw("C++", "typedef Array(void) Array;\nint f( {\n");
+        assert_eq!(broken.failures[0].code, "E_PARSE_ERROR");
+    }
 }

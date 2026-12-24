@@ -218,7 +218,7 @@ pub fn resolve_masked(
         go
     });
     let c = inv.full.then(|| full_c::Index::new(inv));
-    let mut failures = Vec::new();
+    let mut failures = modules.js_maps.failures.clone();
     if inv.full {
         let tables = sql_tables::Tables::new(inv);
         for f in inv.files.iter().filter(|f| !f.skip && f.language == "SQL") {
