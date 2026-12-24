@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "6ba26965e434",
+  "strategy": "manual-commit",
+  "branch": "codex/3476-kotlin-php-decls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/syntax/extra.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/6b/a26965e434/0/metadata.json",
+      "transcript": "/6b/a26965e434/0/full.jsonl",
+      "compact_transcript": "/6b/a26965e434/0/transcript.jsonl",
+      "content_hash": "/6b/a26965e434/0/content_hash.txt",
+      "prompt": "/6b/a26965e434/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 7098,
+    "cache_read_tokens": 3581508,
+    "output_tokens": 3245,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "fd2bae631d0dce70e2571249bed7d829ca171537"
+  ]
+}
