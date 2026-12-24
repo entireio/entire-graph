@@ -365,3 +365,49 @@ func TestRustRoutesDecodedShebang(t *testing.T) {
 		}
 	}
 }
+
+// A warm committed-tree query reads the byte-order-marked files from the
+// snapshot its tree was indexed into, so it starts no Git scan for the marks.
+// It finds the UTF-16 source through the SQLite store and the cache entry
+// alike.
+func TestWarmSearchReadsByteOrderMarksFromItsSnapshot(t *testing.T) {
+	for _, store := range []string{"1", "0"} {
+		t.Run("store="+store, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+			t.Setenv(searchStoreEnv, store)
+			repo := t.TempDir()
+			initRepo(t, repo)
+			writeFile(t, repo, "le.py", string(utf16WithMark("def measure_le():\n    return 1\n", binary.LittleEndian)))
+			writeFile(t, repo, "plain.py", "def measure_plain():\n    return 2\n")
+			git(t, repo, "add", ".")
+			git(t, repo, "commit", "-m", "marks")
+			scans := 0
+			byteOrderMarkScanHook = func() { scans++ }
+			t.Cleanup(func() { byteOrderMarkScanHook = nil })
+			search := func(cacheDir string) SearchResponse {
+				t.Helper()
+				response, err := SearchRepository(t.Context(), repo, "test-version", "measure_le", SearchOptions{
+					Profile: ProfileFull, TopK: 5, IndexAllFiles: true, CacheDir: cacheDir,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(response.Results) == 0 || response.Results[0].FilePath != "le.py" {
+					t.Fatalf("results = %+v", response.Results)
+				}
+				return response
+			}
+			// Cold control: no snapshot of the tree yet; the file is found too.
+			search(t.TempDir())
+			cacheDir := t.TempDir()
+			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir); err != nil {
+				t.Fatal(err)
+			}
+			scans = 0
+			warm := search(cacheDir)
+			if scans != 0 || !warm.Stats.IndexCacheHit || warm.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionPasses != 1 {
+				t.Fatalf("warm query: %d byte-order-mark scans, stats %+v", scans, warm.Stats)
+			}
+		})
+	}
+}

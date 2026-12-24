@@ -944,9 +944,7 @@ func TestWarmNoHitSearchPreservesCachedGraphHealth(t *testing.T) {
 	if response.Stats.QueryFilesRead != 0 || response.Stats.QueryBytesRead != 0 {
 		t.Fatalf("no-hit search read repository content: %#v", response.Stats)
 	}
-	// Two Git scans: the query terms, and the byte-order marks of UTF-16
-	// and UTF-32 sources whose terms Git cannot match in their bytes.
-	if response.Stats.PreselectionBackend != "git-tree-grep" || response.Stats.PreselectionPasses != 2 ||
+	if response.Stats.PreselectionBackend != "git-tree-grep" || response.Stats.PreselectionPasses != 1 ||
 		response.Stats.PreselectionFilesExamined != response.Stats.FilesScanned {
 		t.Fatalf("no-hit Git full-tree work was hidden by zero blob hydration: %#v", response.Stats)
 	}

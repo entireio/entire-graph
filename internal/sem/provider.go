@@ -555,6 +555,10 @@ type FileRecord struct {
 	Language   string `json:"language,omitempty"`
 	Bytes      int    `json:"bytes"`
 	Lines      int    `json:"-"`
+	// ByteOrderMarked records that the file on disk starts with a UTF-16 or
+	// UTF-32 byte-order mark, whose terms Git grep cannot match in its bytes.
+	// Search caches carry it, so a warm query needs no scan to find them.
+	ByteOrderMarked bool `json:"-"`
 }
 
 type ExternalRecord struct {

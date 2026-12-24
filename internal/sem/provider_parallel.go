@@ -263,6 +263,8 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		Language:   language,
 		Bytes:      len(contentBytes),
 		Lines:      sourceLineCount(content),
+		// Only the raw bytes say so: the view above is already decoded.
+		ByteOrderMarked: hasSourceByteOrderMark(content),
 	}
 	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
 		if stop() {

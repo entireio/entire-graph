@@ -1205,9 +1205,7 @@ func TestCommittedPreselectionRequiresExactFullPreindexForUnboundedCandidates(t 
 	if warm.Stats.FilesIndexed != eligibleFiles {
 		t.Fatalf("warm committed preselection indexed %d files, want every one of %d eligible files", warm.Stats.FilesIndexed, eligibleFiles)
 	}
-	// Two Git scans: the query terms, and the byte-order marks of UTF-16
-	// and UTF-32 sources whose terms Git cannot match in their bytes.
-	if warm.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionPasses != 2 ||
+	if warm.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionPasses != 1 ||
 		warm.Stats.PreselectionFilesExamined != warm.Stats.FilesScanned {
 		t.Fatalf("warm Git scan was not represented honestly: %#v", warm.Stats)
 	}

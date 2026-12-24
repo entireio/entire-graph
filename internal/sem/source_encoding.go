@@ -13,6 +13,29 @@ import (
 // order), whose terms Git cannot match in the raw bytes.
 var sourceByteOrderMarks = []string{"\xff\xfe", "\xfe\xff"}
 
+// byteOrderMarkScanHook runs before every Git scan for byte-order marks. It is
+// nil in production; tests set it to prove a warm query starts none.
+var byteOrderMarkScanHook func()
+
+// hasSourceByteOrderMark reports whether content starts with a byte-order
+// mark DecodeSource decodes by.
+func hasSourceByteOrderMark(content string) bool {
+	return strings.HasPrefix(content, "\xff\xfe") || strings.HasPrefix(content, "\xfe\xff") ||
+		strings.HasPrefix(content, "\x00\x00\xfe\xff")
+}
+
+// byteOrderMarkedPaths lists the files of snapshot whose bytes start with a
+// byte-order mark, which its cache recorded.
+func byteOrderMarkedPaths(snapshot ProviderSnapshot) []string {
+	var paths []string
+	for _, file := range snapshot.Files {
+		if file.ByteOrderMarked {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
+}
+
 // DecodeSource applies the Rust core's source-decoding rule
 // (rust/graph-core/src/encoding.rs) to text the host displays, so a quoted
 // body reads as the symbols parsed from it. Both sides run the cases in
