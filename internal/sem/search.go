@@ -2354,11 +2354,18 @@ func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores 
 		}
 		return ignored
 	})
-	// A UTF-16 or UTF-32 source spells no needle in its bytes. Every file
-	// holding a byte-order mark is a candidate too; callers read candidates
-	// decoded and count only real hits. One scan serves every needle.
+	// A UTF-16 or UTF-32 source spells no needle in its bytes. Every corpus
+	// file holding a byte-order mark is a candidate too; callers read
+	// candidates decoded and count only real hits. One scan serves every
+	// needle, and it never lists the images and archives outside the corpus.
 	marked := sync.OnceValues(func() ([]string, error) {
-		return gitutil.GrepFixedStringsPathsExcluding(ctx, repoRoot, treeish, sourceByteOrderMarks, exclude())
+		if len(corpus) == 0 {
+			return nil, nil
+		}
+		if treeish == "" {
+			return gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repoRoot, sourceByteOrderMarks, corpus)
+		}
+		return gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repoRoot, treeish, sourceByteOrderMarks, corpus)
 	})
 	return func(pattern string) ([]string, bool) {
 		paths, grepErr := gitutil.GrepFixedStringPathsExcluding(ctx, repoRoot, treeish, pattern, exclude())

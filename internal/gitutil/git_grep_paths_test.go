@@ -264,8 +264,4 @@ func TestGrepFindsByteOrderMarksExactly(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(scoped, []string{"le.py"}) {
 		t.Fatalf("scoped working tree = %q, %v", scoped, err)
 	}
-	all, err := GrepFixedStringsPathsExcluding(t.Context(), repo, "HEAD", marks, []string{"be.py"})
-	if err != nil || !reflect.DeepEqual(all, []string{"le.py"}) {
-		t.Fatalf("excluding = %q, %v", all, err)
-	}
 }

@@ -270,11 +270,15 @@ func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
 }
 
 // sourceLines decodes a file the way the parser did (sem.DecodeSource), so a
-// quoted UTF-16 or Windows-1252 body reads as its symbols do. A file that
-// cannot be decoded, or holds NUL bytes once decoded, is binary: no lines.
+// quoted UTF-16 or Windows-1252 body reads as its symbols do. Text that cannot
+// be decoded is quoted as it is, as the parser read it; a file holding NUL
+// bytes either way is binary: no lines.
 func sourceLines(content []byte) ([]string, bool) {
 	text, err := sem.DecodeSource(content)
-	if err != nil || bytes.IndexByte(text, 0) >= 0 {
+	if err != nil {
+		text = content
+	}
+	if bytes.IndexByte(text, 0) >= 0 {
 		return nil, false
 	}
 	return strings.Split(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"), true

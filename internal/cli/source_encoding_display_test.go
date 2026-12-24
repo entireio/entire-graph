@@ -29,7 +29,25 @@ func encodedDisplayRepo(t *testing.T) string {
 			t.Fatalf("%q is not in this Windows-1252 fixture", r)
 		}
 	}
-	return newRiskScopeRepo(t, map[string]string{"le.py": string(le), "cp.py": string(cp)})
+	// Shift-JIS punctuation (、。 is 81 41 81 42) that no rule decodes: the
+	// parser reads it as it is, and so do the quotes.
+	sjis := "# \x81\x41\x81\x42\ndef plain_sjis():\n    return 'sjis body'\n"
+	return newRiskScopeRepo(t, map[string]string{"le.py": string(le), "cp.py": string(cp), "sjis.py": sjis})
+}
+
+func TestSourceLinesQuotesUndecodableTextAsIs(t *testing.T) {
+	lines, ok := sourceLines([]byte("# \x81\x41\ndef plain():\r\n    return 1\n"))
+	if !ok || len(lines) != 4 || lines[0] != "# \x81\x41" || lines[1] != "def plain():" {
+		t.Fatalf("lines = %q, %v", lines, ok)
+	}
+	// UTF-16 without a mark is not decoded and holds NULs: binary.
+	if lines, ok := sourceLines([]byte("d\x00e\x00f\x00\n\x00\x81")); ok {
+		t.Fatalf("binary quoted: %q", lines)
+	}
+	lines, ok = sourceLines([]byte("\xff\xfed\x00\n\x00"))
+	if !ok || lines[0] != "d" {
+		t.Fatalf("UTF-16 lines = %q, %v", lines, ok)
+	}
 }
 
 // Every command that quotes source shows the decoded text the symbols were
@@ -72,6 +90,7 @@ func TestCommandsDisplayDecodedSource(t *testing.T) {
 				for _, class := range []string{"LeBox", "CpBox"} {
 					want(t, run(t, "def", class), "class "+class+":", "def measure(self):  # Größe €")
 				}
+				want(t, run(t, "def", "plain_sjis"), "def plain_sjis():", "return 'sjis body'")
 			})
 			t.Run("neighbors", func(t *testing.T) {
 				for file, line := range map[string]string{"le.py": "LeBox().measure()  # café", "cp.py": "CpBox().measure()  # café"} {

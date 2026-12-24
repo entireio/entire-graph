@@ -1094,13 +1094,6 @@ func GrepTreePathsCaseSensitiveIncludingBinary(ctx context.Context, repo, treeis
 	return grepTreePaths(ctx, repo, treeish, patterns, false, true)
 }
 
-// GrepFixedStringsPathsExcluding is GrepFixedStringPathsExcluding for several
-// exact, case-sensitive patterns, binary files included. An empty treeish
-// greps the working tree.
-func GrepFixedStringsPathsExcluding(ctx context.Context, repo, treeish string, patterns, exclude []string) ([]string, error) {
-	return grepTreePathsWithFiles(ctx, repo, treeish, patterns, false, true, nil, exclude)
-}
-
 // GrepFixedStringPaths returns every file containing one exact, case-sensitive string. An empty
 // treeish greps the working tree (what a worktree search indexes); a non-empty one greps that
 // immutable tree.

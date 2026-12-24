@@ -210,8 +210,11 @@ func TestSearchNeedleGrepCountsByteOrderMarkedSources(t *testing.T) {
 	writeFile(t, repo, "b.py", "y = 'NEEDLE_LITERAL'\n")
 	writeFile(t, repo, "le.py", string(utf16WithMark("z = 'NEEDLE_LITERAL'\n", binary.LittleEndian)))
 	writeFile(t, repo, "other.py", string(utf16WithMark("w = 1\n", binary.LittleEndian)))
+	// Binary outside the corpus holding the same two bytes: never a candidate.
+	writeFile(t, repo, "image.bin", "\x89PNG\xff\xfe\x00\x00")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "needles")
+	corpus := []string{"a.py", "b.py", "le.py", "other.py"}
 	head := rev(t, repo, "HEAD")
 	read, closeRead, err := openSearchContentReader(t.Context(), repo, head, true, nil, nil, 0)
 	if err != nil {
@@ -222,9 +225,9 @@ func TestSearchNeedleGrepCountsByteOrderMarkedSources(t *testing.T) {
 	if raw, err := gitutil.GrepFixedStringPaths(t.Context(), repo, head, "NEEDLE_LITERAL"); err != nil || len(raw) != 2 {
 		t.Fatalf("control grep = %q, %v", raw, err)
 	}
-	index := &searchNeedleIndex{read: decodedContentReader(read), grep: newSearchNeedleGrep(t.Context(), repo, head, ignoreMatcher{}, nil)}
+	index := &searchNeedleIndex{read: decodedContentReader(read), grep: newSearchNeedleGrep(t.Context(), repo, head, ignoreMatcher{}, corpus)}
 	paths, ok := index.grep("NEEDLE_LITERAL")
-	if !ok || !slices.Contains(paths, "le.py") {
+	if !ok || !slices.Contains(paths, "le.py") || slices.Contains(paths, "image.bin") {
 		t.Fatalf("candidates = %q, %v", paths, ok)
 	}
 	scan := index.locate("NEEDLE_LITERAL", paths, 2, 10)
