@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "dcfc3ae182b4",
+  "strategy": "manual-commit",
+  "branch": "codex/3471-head-drift-notice",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/operations.md",
+    "internal/cli/def.go",
+    "internal/cli/explain.go",
+    "internal/cli/head_drift.go",
+    "internal/cli/head_drift_test.go",
+    "internal/cli/impact.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/search.go",
+    "internal/gitutil/tree_blob_ids.go",
+    "internal/gitutil/tree_blob_ids_test.go",
+    "internal/sem/diagnostic_scope.go",
+    "internal/sem/head_drift.go",
+    "internal/sem/head_drift_test.go",
+    "internal/sem/search_store.go",
+    "scripts/entire-graph-prompt-context.py",
+    "scripts/entire-graph-prompt-context_test.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/dc/fc3ae182b4/0/metadata.json",
+      "transcript": "/dc/fc3ae182b4/0/full.jsonl",
+      "compact_transcript": "/dc/fc3ae182b4/0/transcript.jsonl",
+      "content_hash": "/dc/fc3ae182b4/0/content_hash.txt",
+      "prompt": "/dc/fc3ae182b4/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 215,
+    "cache_creation_tokens": 202801,
+    "cache_read_tokens": 14601164,
+    "output_tokens": 59255,
+    "api_call_count": 108
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "aabb63e4e8a1b5a282618f6ce301d6fee8f990e6"
+  ]
+}

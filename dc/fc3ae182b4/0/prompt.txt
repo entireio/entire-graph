@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b62r13001</task-id>
+<tool-use-id>toolu_01CsVfW3VtRSoiSfh8gVZ9Uf</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/8c037c3c-7d7b-4f9b-90f1-79ad873d5723/tasks/b62r13001.output</output-file>
+<status>completed</status>
+<summary>Background command "Run CLI tests from files that exercise head mode" completed (exit code 0)</summary>
+</task-notification>
