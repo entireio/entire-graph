@@ -5,7 +5,12 @@ one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
 every one of them in `go test`, and so in CI and in `mise run check`, once:
 in task `test:corpus`, while `test:ci` skips them (`ENTIRE_GRAPH_SKIP_CORPUS=1`).
-They also skip under `-race`.
+They also skip under `-race`. A skip cannot drop the corpus silently in CI:
+with `CI=true` it fails unless the job names who replays the corpus instead
+(`ENTIRE_GRAPH_CORPUS_REPLAYED_BY`), and CI's Linux test job writes a replay
+report (`ENTIRE_GRAPH_CORPUS_REPORT`) that its next step,
+`TestCorpusReplayReport`, requires to show all 16 shards and every stored
+fixture.
 
 - `cases/NAME.fixture`: fixtures named for the behaviour they show.
 - `corpus/case-NNNN.fixture`: fixtures without descriptions.

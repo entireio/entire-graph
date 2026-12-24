@@ -2,6 +2,7 @@ package corpus_test
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -276,5 +277,65 @@ func TestUpdateRecordsOnTheGitPath(t *testing.T) {
 	*update = true
 	if plainPath(files) {
 		t.Fatal("-update would record this fixture's golden from the plain-directory path")
+	}
+}
+
+// The skip guard: outside CI a skip is a skip; under CI=true it fails unless
+// the job names who replays the corpus instead.
+func TestCorpusSkipGuard(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		race       bool
+		env        map[string]string
+		skip, fail bool
+	}{
+		{"plain run", false, nil, false, false},
+		{"plain run in CI", false, map[string]string{"CI": "true"}, false, false},
+		{"race locally", true, nil, true, false},
+		{"skip variable locally", false, map[string]string{"ENTIRE_GRAPH_SKIP_CORPUS": "1"}, true, false},
+		{"race in CI", true, map[string]string{"CI": "true"}, true, true},
+		{"skip variable in CI", false, map[string]string{"CI": "true", "ENTIRE_GRAPH_SKIP_CORPUS": "1"}, true, true},
+		{"race in CI, replayed elsewhere", true, map[string]string{"CI": "true", "ENTIRE_GRAPH_CORPUS_REPLAYED_BY": "test (ubuntu-latest)"}, true, false},
+		{"skip variable in CI, replayed elsewhere", false, map[string]string{"CI": "true", "ENTIRE_GRAPH_SKIP_CORPUS": "1", "ENTIRE_GRAPH_CORPUS_REPLAYED_BY": "x"}, true, false},
+	} {
+		reason, fail := corpusSkip(c.race, func(k string) string { return c.env[k] })
+		if (reason != "") != c.skip || fail != c.fail {
+			t.Errorf("%s: skip=%v fail=%v, want skip=%v fail=%v", c.name, reason != "", fail, c.skip, c.fail)
+		}
+	}
+}
+
+// The CI replay check refuses a report that shows no replay, part of one, or
+// one assembled from two runs, and accepts a complete one.
+func TestCheckReplayReport(t *testing.T) {
+	complete := func(counts ...int) string {
+		var b strings.Builder
+		for shard := 0; shard < corpusShards; shard++ {
+			count := 10
+			if shard < len(counts) {
+				count = counts[shard]
+			}
+			fmt.Fprintf(&b, "TestCorpus%02d %d\n", shard, count)
+		}
+		return b.String()
+	}
+	if err := checkReplayReport(complete(), 160); err != nil {
+		t.Fatalf("complete report refused: %v", err)
+	}
+	for name, c := range map[string]struct {
+		report string
+		want   int
+	}{
+		"empty":           {"", 160},
+		"nothing run":     {complete(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 160},
+		"short count":     {complete(9), 160},
+		"missing shard":   {strings.Replace(complete(), "TestCorpus07 10\n", "", 1), 150},
+		"duplicate shard": {complete() + "TestCorpus03 10\n", 170},
+		"no fixtures":     {complete(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0},
+		"garbage":         {complete() + "nonsense\n", 160},
+	} {
+		if err := checkReplayReport(c.report, c.want); err == nil {
+			t.Errorf("%s: report accepted", name)
+		}
 	}
 }

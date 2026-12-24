@@ -237,6 +237,15 @@ jobs:
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       # Keep the named package budget consistent with the shard policy.
       - run: go test -timeout 30m ./...
+        env:
+          # The corpus shards append what they replayed; the name is unique
+          # per run, so a cached test result cannot stand in for a replay.
+          ENTIRE_GRAPH_CORPUS_REPORT: ${{ runner.temp }}/corpus-replay-${{ github.run_id }}-${{ github.run_attempt }}.txt
+      # A skipped corpus passes, so require that this run replayed all of it.
+      - name: Require the fixture corpus replay
+        run: go test -count=1 -run '^TestCorpusReplayReport$' ./internal/corpus
+        env:
+          ENTIRE_GRAPH_CORPUS_REPORT_CHECK: ${{ runner.temp }}/corpus-replay-${{ github.run_id }}-${{ github.run_attempt }}.txt
 
   # The sidecar/full-load equivalence guard runs every lookup verb concurrently
   # in one process, and no other job runs it under -race (-short skips it, and

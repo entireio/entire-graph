@@ -467,6 +467,8 @@ EXPECTED_TOP_LEVEL = {
     },
 }
 
+CORPUS_REPORT = "${{ runner.temp }}/corpus-replay-${{ github.run_id }}-${{ github.run_attempt }}.txt"
+
 EXPECTED_LINUX_TEST_JOB = {
     "needs": "linux-test-core",
     "if": "always() && !cancelled()",
@@ -482,7 +484,17 @@ EXPECTED_LINUX_TEST_JOB = {
         checkout(),
         {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}},
         *companion_steps("linux"),
-        {"run": "go test -timeout 30m ./..."},
+        {
+            "run": "go test -timeout 30m ./...",
+            "env": {"ENTIRE_GRAPH_CORPUS_REPORT": CORPUS_REPORT},
+        },
+        # The fixture corpus skips rather than fails, so this job must prove
+        # it replayed all of it.
+        {
+            "name": "Require the fixture corpus replay",
+            "run": "go test -count=1 -run '^TestCorpusReplayReport$' ./internal/corpus",
+            "env": {"ENTIRE_GRAPH_CORPUS_REPORT_CHECK": CORPUS_REPORT},
+        },
     ],
 }
 
@@ -797,6 +809,10 @@ def workflow_mutations():
         ("permissions widened", replace_once("permissions:\n  contents: read\n", "permissions:\n  contents: write\n")),
         ("linux monolith gains -short", replace_once(
             "      - run: go test -timeout 30m ./...\n", "      - run: go test -short -timeout 30m ./...\n"
+        )),
+        ("linux job drops the corpus replay check", replace_once(
+            "      - name: Require the fixture corpus replay\n",
+            "      - name: Require the fixture corpus replay\n        if: false\n",
         )),
         ("a second verify job appears", replace_once(
             "\n  bm25-adapter:\n",

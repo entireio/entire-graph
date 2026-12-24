@@ -32,8 +32,9 @@ run = "go vet ./..."
 [tasks."test:ci"]
 description = "Run tests with race detection"
 depends = ["build:rust"]
-# check replays the fixture corpus once, in test:corpus.
-env = { ENTIRE_GRAPH_SKIP_CORPUS = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+# check replays the fixture corpus once, in test:corpus; under CI=true the
+# skip must name that replay or the corpus shards fail.
+env = { ENTIRE_GRAPH_SKIP_CORPUS = "1", ENTIRE_GRAPH_CORPUS_REPLAYED_BY = "mise test:corpus", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -race -timeout 30m ./..."
 
 [tasks."test:statusline"]
