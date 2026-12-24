@@ -3,6 +3,7 @@ package agentsetup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -21,7 +22,7 @@ const hookEvent = `{"hook_event_name":"SubagentStart"}`
 // Stand in for entire.exe. Inspect the window in the child itself, so a
 // transient console cannot disappear between samples in the test runner.
 func TestMain(m *testing.M) {
-	if filepath.Base(os.Args[0]) == "entire.exe" {
+	if os.Getenv("GRAPH_TEST_HOOK_PROBE") == "1" {
 		window, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow").Call()
 		input, err := io.ReadAll(os.Stdin)
 		if window != 0 || err != nil || string(input) != hookEvent || strings.Join(os.Args[1:], " ") != "graph hook claude-subagent-start" {
@@ -67,11 +68,18 @@ func TestDetachedWindowsHook(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		for _, mode := range []string{"current", "old", "missing"} {
+		for _, mode := range []string{"current", "shim", "old", "missing"} {
 			t.Run(shell+"/"+mode, func(t *testing.T) {
 				dir := t.TempDir()
 				if mode != "missing" {
-					if err := os.WriteFile(filepath.Join(dir, "entire.exe"), binary, 0700); err != nil {
+					name := "entire.exe"
+					if mode == "shim" {
+						name = "probe.exe"
+						if err := os.WriteFile(filepath.Join(dir, "entire.cmd"), []byte(`@"%~dp0probe.exe" %*`+"\r\n"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := os.WriteFile(filepath.Join(dir, name), binary, 0700); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -79,7 +87,7 @@ func TestDetachedWindowsHook(t *testing.T) {
 				defer cancel()
 				cmd := exec.CommandContext(ctx, path, "-NoProfile", "-NonInteractive", "-Command", detachPowerShell+entry["command"].(string))
 				cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
-				cmd.Env = append(os.Environ(), "PATH="+dir, "GRAPH_TEST_OLD_HOOK=0")
+				cmd.Env = append(os.Environ(), "PATH="+dir, "GRAPH_TEST_HOOK_PROBE=1", "GRAPH_TEST_OLD_HOOK=0")
 				if mode == "old" {
 					cmd.Env = append(cmd.Env, "GRAPH_TEST_OLD_HOOK=1")
 				}
@@ -87,7 +95,7 @@ func TestDetachedWindowsHook(t *testing.T) {
 				var stdout, stderr bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &stdout, &stderr
 				want := ""
-				if mode == "current" {
+				if mode == "current" || mode == "shim" {
 					want = "hook-context"
 				}
 				if err := cmd.Run(); err != nil || stdout.String() != want || stderr.Len() != 0 {
@@ -95,5 +103,29 @@ func TestDetachedWindowsHook(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUpgradeWindowsHook(t *testing.T) {
+	group := subagentHookGroup()
+	hook := group["hooks"].([]any)[0].(map[string]any)
+	hook["command"] = legacyWindowsHook
+	hook["timeout"] = 42
+	input, err := json.Marshal(map[string]any{"hooks": map[string]any{"SubagentStart": []any{group}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, changed, err := mergeSubagentHook(input)
+	if err != nil || !changed {
+		t.Fatalf("upgrade changed=%v err=%v", changed, err)
+	}
+	groups := decodeSettings(t, output)["hooks"].(map[string]any)["SubagentStart"].([]any)
+	entries := groups[0].(map[string]any)["hooks"].([]any)
+	got := entries[0].(map[string]any)
+	if len(groups) != 1 || len(entries) != 1 || got["command"] != subagentHookShellCommand || got["timeout"] != float64(42) {
+		t.Fatalf("upgrade: %s", output)
+	}
+	if _, changed, err := mergeSubagentHook(output); err != nil || changed {
+		t.Fatalf("repeat changed=%v err=%v", changed, err)
 	}
 }

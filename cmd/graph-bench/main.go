@@ -32,7 +32,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/bench"
-	"github.com/entireio/entire-graph/internal/childproc"
+	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
@@ -754,7 +754,7 @@ func fetchHeadEntries(ctx context.Context, dir string) (int, error) {
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
-	childproc.NoWindow(cmd)
+	gitutil.HideConsoleWindow(cmd)
 	if dir != "" {
 		cmd.Dir = dir
 	}

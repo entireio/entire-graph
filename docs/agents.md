@@ -76,11 +76,12 @@ that does not cover a file created by this installer. See the official
 On macOS/Linux the hook uses a POSIX shell wrapper. On Windows it explicitly
 selects PowerShell, with syntax supported by PowerShell 5.1 and later, so it does
 not require Git Bash. The PowerShell wrapper starts `entire.exe` without a
-console window and passes the event and response through unchanged. Setup
-preserves existing hooks. To replace an older Windows wrapper, remove just
-its SubagentStart entry and rerun setup. Both wrappers suppress errors from
-missing or older Graph binaries and return success. See the
-[Windows verification results](windows-verification.md). See Claude's [hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
+console window. For a command shim it runs PowerShell without a window and
+invokes the resolved shim there. Rerunning setup upgrades the previous
+generated PowerShell command in place and leaves custom commands alone.
+Both wrappers suppress errors from missing or older Graph binaries and
+return success. See [Windows verification](windows-verification.md) and
+[Claude’s hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
 
 The status line command setup writes, when chosen, is the bare
 `entire graph statusline` on every OS, with no `shell` key and no wrapper: on
