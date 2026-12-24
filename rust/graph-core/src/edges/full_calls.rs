@@ -1047,6 +1047,8 @@ async function shadow(work){ work() }"#,
             ("web/usearrow.js", "function useArrow() { return arrowSibling(); }"),
             ("composables/useCounter.ts", "export function useCounter() { return 1; }"),
             ("vue/Counter.vue", "<script setup lang=\"ts\">\nfunction mount() { return useCounter(); }\n</script>\n"),
+            ("py4/lib.py", "def semiHelper():\n    return 1"),
+            ("py4/caller.py", "pass; from lib import *\ndef semiCaller():\n    return semiHelper()"),
             ("py/core.py", "def coreHelper():\n    return 1"),
             ("py/facade.py", "from core import coreHelper"),
             ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
@@ -1182,6 +1184,11 @@ async function shadow(work){ work() }"#,
                     "Counter.vue:function:mount",
                     "useCounter.ts:function:useCounter",
                 ),
+                // A star import after another statement on its line.
+                (
+                    "caller.py:function:semiCaller",
+                    "py4/lib.py:function:semiHelper",
+                ),
                 // A file that declares its own require is not CommonJS.
                 ("usereq.js:function:useReq", "req.js:function:reqSibling"),
                 // A star import exposes what the module imports by name.
@@ -1225,6 +1232,27 @@ async function shadow(work){ work() }"#,
                 format!("{form}\nfunction bindSib{i}() {{ return 1; }}"),
             ));
         }
+        // A CommonJS file with a nested binding of the same name stays a
+        // module: the nested binding does not cover the top-level use.
+        let commonjs = [
+            "module.exports = { test(module) { return module; } };",
+            "list.map(module => module.name);\nmodule.exports = 1;",
+            "function wrap(exports) { return exports; }\nexports.a = 1;",
+            "function load(require) { return require; }\nconst fs = require(\"fs\");",
+            "const f = function module() {};\nmodule.exports = f;",
+        ];
+        for (i, form) in commonjs.iter().enumerate() {
+            owned.push((
+                format!("forms/cjs{i}.js"),
+                format!("{form}\nfunction cjsSib{i}() {{ return 1; }}"),
+            ));
+        }
+        // An AMD loader call keeps a browser script global.
+        owned.push((
+            "forms/amd.js".into(),
+            "require([\"dep\"], function (dep) { return dep; });\nfunction amdSib() { return 1; }"
+                .into(),
+        ));
         // TypeScript declares a global require with a signature.
         owned.push((
             "forms/ambient.ts".into(),
@@ -1237,10 +1265,11 @@ async function shadow(work){ work() }"#,
         ));
         let calls = (0..local.len())
             .map(|i| format!("bindSib{i}();"))
+            .chain((0..commonjs.len()).map(|i| format!("cjsSib{i}();")))
             .collect::<String>();
         owned.push((
             "forms/use.js".into(),
-            format!("function useForms() {{ {calls} bindSibTs(); labelSib(); }}"),
+            format!("function useForms() {{ {calls} bindSibTs(); labelSib(); amdSib(); }}"),
         ));
         let files: Vec<(&str, &str)> = owned
             .iter()
@@ -1257,6 +1286,14 @@ async function shadow(work){ work() }"#,
         }
         assert!(calls("ambient.ts:function:bindSibTs"), "{rows:?}");
         assert!(!calls("label.js:function:labelSib"), "{rows:?}");
+        for i in 0..commonjs.len() {
+            assert!(
+                !calls(&format!("cjs{i}.js:function:cjsSib{i}")),
+                "{}",
+                commonjs[i]
+            );
+        }
+        assert!(calls("amd.js:function:amdSib"), "{rows:?}");
     }
 
     #[test]

@@ -154,7 +154,7 @@ pub fn names(item: &str) -> (&str, &str) {
     (original, local)
 }
 
-pub(super) fn python_from(content: &str, mut visit: impl FnMut(&str, &str, usize)) {
+fn python_from(content: &str, mut visit: impl FnMut(&str, &str, usize)) {
     let joined =
         re!(r"\\\r?\n").replace_all(content, |c: &regex::Captures<'_>| " ".repeat(c[0].len()));
     for c in

@@ -1577,12 +1577,35 @@ impl Scan {
                 .any(|n| matches!(n.ty(), b"import_statement" | b"export_statement")),
             ..Default::default()
         };
-        // Names the file declares itself are not CommonJS free variables.
-        let mut declared = HashSet::new();
-        let mut commonjs = (false, false, false);
-        let mut stack = vec![(root, String::new())];
-        while let Some((node, path)) = stack.pop() {
+        // A name is local where a binding's scope covers the use: the
+        // program or enclosing function for declarations, the function
+        // itself for its parameters and for a named expression's name.
+        let mut bindings: Vec<(String, std::ops::Range<usize>)> = Vec::new();
+        let mut uses: Vec<(&str, usize)> = Vec::new();
+        let mut bind = |pattern: Option<Node>, scope: &std::ops::Range<usize>| {
+            let mut names = HashSet::new();
+            pattern_names(pattern, src, &mut names);
+            bindings.extend(names.into_iter().map(|n| (n, scope.clone())));
+        };
+        let mut stack = vec![(root, String::new(), root.start()..root.end())];
+        while let Some((node, path, scope)) = stack.pop() {
             let mut inner = path.clone();
+            let own = if matches!(
+                node.ty(),
+                b"function_declaration"
+                    | b"generator_function_declaration"
+                    | b"function"
+                    | b"function_expression"
+                    | b"generator_function"
+                    | b"arrow_function"
+                    | b"method_definition"
+                    | b"catch_clause"
+                    | b"class"
+            ) {
+                node.start()..node.end()
+            } else {
+                scope.clone()
+            };
             match node.ty() {
                 b"ambient_declaration" => {
                     for child in node.children() {
@@ -1608,42 +1631,47 @@ impl Scan {
                         }
                     }
                 }
-                // Declarations, named function, generator and class
-                // expressions, and TypeScript declare function signatures.
-                // A labeled statement's label is not a binding.
+                // Declarations bind in the enclosing scope. A labeled
+                // statement's label is not a binding.
                 b"function_declaration"
                 | b"generator_function_declaration"
                 | b"variable_declarator"
                 | b"class_declaration"
-                | b"function"
-                | b"function_expression"
-                | b"generator_function"
-                | b"class"
-                | b"function_signature" => {
-                    // A destructuring declarator binds every name it unpacks.
-                    pattern_names(node.field(b"name"), src, &mut declared);
+                | b"function_signature" => bind(node.field(b"name"), &scope),
+                // A named function, generator or class expression binds
+                // its name only inside itself.
+                b"function" | b"function_expression" | b"generator_function" | b"class" => {
+                    bind(node.field(b"name"), &own)
                 }
                 // A single unparenthesized arrow parameter, as in
-                // require => require("x"), binds its name too.
-                b"arrow_function" => pattern_names(node.field(b"parameter"), src, &mut declared),
-                b"formal_parameters" | b"catch_clause" => {
+                // require => require("x").
+                b"arrow_function" => bind(node.field(b"parameter"), &own),
+                b"catch_clause" => bind(node.field(b"parameter"), &own),
+                // Parameters bind inside the function that owns this list.
+                b"formal_parameters" => {
                     for param in node.children() {
                         let pattern = match param.ty() {
                             b"required_parameter" | b"optional_parameter" => {
                                 param.field(b"pattern")
                             }
-                            b"statement_block" => None,
                             _ => Some(param),
                         };
-                        pattern_names(pattern, src, &mut declared);
+                        bind(pattern, &scope);
                     }
                 }
                 b"call_expression" => {
-                    if node
-                        .field(b"function")
-                        .is_some_and(|f| f.ty() == b"identifier" && f.text(src) == b"require")
+                    // An AMD loader call, require([...], callback), does not
+                    // make a script a CommonJS module.
+                    let amd = node
+                        .field(b"arguments")
+                        .and_then(|args| args.children().into_iter().next())
+                        .is_some_and(|first| first.ty() == b"array");
+                    if !amd
+                        && node
+                            .field(b"function")
+                            .is_some_and(|f| f.ty() == b"identifier" && f.text(src) == b"require")
                     {
-                        commonjs.0 = true;
+                        uses.push(("require", node.start()));
                     }
                 }
                 b"assignment_expression" | b"augmented_assignment_expression" => {
@@ -1658,7 +1686,7 @@ impl Scan {
                         .filter(|t| t.ty() == b"identifier")
                         .map(|t| t.text(src))
                     {
-                        Some(b"exports") if last.is_some() => commonjs.2 = true,
+                        Some(b"exports") if last.is_some() => uses.push(("exports", node.start())),
                         Some(b"module") => {
                             // module.exports itself or a member below it.
                             let mut probe = node.field(b"left");
@@ -1670,7 +1698,7 @@ impl Scan {
                                     && member.field(b"property").map(|p| p.text(src))
                                         == Some(b"exports")
                                 {
-                                    commonjs.1 = true;
+                                    uses.push(("module", node.start()));
                                 }
                                 probe = object;
                             }
@@ -1680,11 +1708,17 @@ impl Scan {
                 }
                 _ => {}
             }
-            stack.extend(node.children().into_iter().map(|c| (c, inner.clone())));
+            stack.extend(
+                node.children()
+                    .into_iter()
+                    .map(|c| (c, inner.clone(), own.clone())),
+            );
         }
-        facts.module |= commonjs.0 && !declared.contains("require")
-            || commonjs.1 && !declared.contains("module")
-            || commonjs.2 && !declared.contains("exports");
+        facts.module |= uses.iter().any(|(name, at)| {
+            !bindings
+                .iter()
+                .any(|(bound, scope)| bound == name && scope.contains(at))
+        });
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);

@@ -43,6 +43,56 @@ pub(crate) struct Scopes {
     generic: HashMap<String, HashMap<String, bool>>,
 }
 
+/// Every `from module import ...` statement, found in the syntax tree so
+/// that any statement boundary counts. Each entry is the module text and
+/// either None for `*` or the names imported under their own name.
+pub(crate) fn from_imports(source: &str) -> Vec<(String, Option<Vec<String>>)> {
+    let mut parser = Parser::new(unsafe { tree_sitter_python() });
+    let Some(tree) = parser.parse(source.as_bytes()) else {
+        return Vec::new();
+    };
+    let tree = super::reparse::recover(
+        &mut parser,
+        tree,
+        source.as_bytes(),
+        super::Language::Python,
+    );
+    let src = source.as_bytes();
+    let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
+    let mut out = Vec::new();
+    let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+    while let Some(node) = stack.pop() {
+        if node.ty() != b"import_from_statement" {
+            stack.extend(node.children());
+            continue;
+        }
+        let Some(module) = node.field(b"module_name") else {
+            continue;
+        };
+        let mut names = Vec::new();
+        let mut star = false;
+        for item in node.children() {
+            if item.start() == module.start() {
+                continue;
+            }
+            match item.ty() {
+                b"wildcard_import" => star = true,
+                b"dotted_name" => names.push(text(item)),
+                b"aliased_import" => {
+                    let name = item.field(b"name").map(text);
+                    if name.is_some() && name == item.field(b"alias").map(text) {
+                        names.extend(name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push((text(module), (!star).then_some(names)));
+    }
+    out.sort();
+    out
+}
+
 // Do not let tree-sitter nodes escape the lifetime of the parsed tree.
 fn walk<'a, T: Default>(
     source: &'a str,

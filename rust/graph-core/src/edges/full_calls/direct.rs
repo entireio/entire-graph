@@ -526,56 +526,45 @@ impl Calls<'_> {
             };
             let content = String::from_utf8_lossy(&file.content);
             let walked = path != self.source.path;
-            imports::python_from(&content, |module, items, _| {
+            for (module, names) in crate::syntax::python_scopes::from_imports(&content) {
                 let target = self
                     .modules
-                    .resolve(&path, module)
+                    .resolve(&path, &module)
                     .map(|(i, ..)| self.modules.path(i));
-                if items.trim() == "*" {
+                let Some(names) = names else {
+                    let Some(target) = target else {
+                        continue;
+                    };
                     if let Some(name) = &only {
                         // The followed name may come through a further star.
-                        if let Some(target) = target {
-                            stars
-                                .named
-                                .insert((python_stem(target).to_owned(), name.clone()));
-                            if seen.insert((python_stem(target).to_owned(), Some(name.clone()))) {
-                                pending.push((target.to_owned(), Some(name.clone())));
-                            }
+                        stars
+                            .named
+                            .insert((python_stem(target).to_owned(), name.clone()));
+                        if seen.insert((python_stem(target).to_owned(), Some(name.clone()))) {
+                            pending.push((target.to_owned(), Some(name.clone())));
                         }
-                        return;
+                    } else if stars.modules.insert(python_stem(target).to_owned()) {
+                        pending.push((target.to_owned(), None));
                     }
-                    if let Some(target) = target {
-                        if stars.modules.insert(python_stem(target).to_owned()) {
-                            pending.push((target.to_owned(), None));
-                        }
-                    }
-                    return;
-                }
+                    continue;
+                };
                 // A star import also exposes the names a walked module
                 // imports by name, such as from core import helper, through
                 // any number of further named re-exports.
                 let Some(target) = target.filter(|_| walked) else {
-                    return;
+                    continue;
                 };
-                for item in items
-                    .lines()
-                    .flat_map(|line| line.split('#').next().unwrap().split(','))
-                {
-                    let (name, local) = imports::names(item.trim_matches(['(', ')']));
-                    if name.is_empty()
-                        || name != local
-                        || only.as_ref().is_some_and(|only| only != name)
-                    {
+                for name in names {
+                    if only.as_ref().is_some_and(|only| *only != name) {
                         continue;
                     }
-                    stars
-                        .named
-                        .insert((python_stem(target).to_owned(), name.to_owned()));
-                    if seen.insert((python_stem(target).to_owned(), Some(name.to_owned()))) {
-                        pending.push((target.to_owned(), Some(name.to_owned())));
+                    let key = (python_stem(target).to_owned(), name);
+                    stars.named.insert(key.clone());
+                    if seen.insert((key.0.clone(), Some(key.1.clone()))) {
+                        pending.push((target.to_owned(), Some(key.1)));
                     }
                 }
-            });
+            }
         }
         stars
     }
