@@ -426,6 +426,14 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		// caller already has the (correctly self-describing) records in hand.
 		return nil
 	}
+	if snapshotRunDependent(summary) {
+		// A parse timeout belongs to this run, not to the tree: the next run
+		// may parse the same file cleanly, so it rebuilds rather than replays.
+		// The caller drops its spool after Store, so it is discarded here, and
+		// the error is what the CLI prints as "not stored".
+		spool.Abandon()
+		return ErrRunDependentSnapshotNotCacheable
+	}
 	if observed.SchemaVersion != SchemaVersion ||
 		observed.Tree != transaction.tree ||
 		observed.Commit != transaction.commit ||

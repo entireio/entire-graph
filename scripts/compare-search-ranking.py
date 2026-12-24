@@ -14,7 +14,7 @@ import tempfile
 import time
 
 
-def run(args, timeout=180):
+def run(args, timeout=180, ok_codes=(0,)):
     if os.name != "posix":
         raise OSError("this bounded benchmark runner currently requires POSIX process groups")
     process = subprocess.Popen(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -31,7 +31,7 @@ def run(args, timeout=180):
         process.stdout.close()
         process.stderr.close()
         raise
-    if process.returncode:
+    if process.returncode not in ok_codes:
         raise RuntimeError(f"command failed: {args!r}\n{stderr}")
     return stdout
 
@@ -95,7 +95,10 @@ def main():
                     before = time.monotonic()
                     data = json.loads(run([binary, "query", *ranking, "--repo", snapshots[case["repo"]],
                         "--query", case["query"], "--profile", profile, "--worktree", "--no-cache",
-                        "--max-indexed-files", "96", "--format", "json", "--top-k", "10", "--max-context-bytes", "24576"]))
+                        "--max-indexed-files", "96", "--format", "json", "--top-k", "10", "--max-context-bytes", "24576"],
+                        # Exit 2 is graph's "no match": the JSON answer on stdout has no results and
+                        # scores as a miss. json.loads still refuses an exit 2 that printed nothing.
+                        ok_codes=(0, 2)))
                     paths = [r["file_path"] for r in data["results"]]
                     rank = next((i + 1 for i, path in enumerate(paths[:10]) if path in case["gold"]), None)
                     return label, {"rank":rank, "paths":paths, "seconds":round(time.monotonic()-before, 3),

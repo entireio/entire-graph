@@ -14,6 +14,22 @@ auto-generated notes on
 
 ### Added
 
+- Exit codes say whether a lookup found anything. `query`, `def`,
+  `neighbors` and `impact` exit 2 when nothing matches exactly and 3 when a
+  name matches more than one definition. The answer is still printed in every
+  format, and stderr gets a one-line reason. `index --strict` and
+  `health --strict` exit 4 when any file failed to analyze or health is not
+  `ok`; the partial graph is still cached and reported. Errors stay at 1.
+
+- Flags accept `--flag=value`. A flag that takes one value is an error when
+  given twice instead of silently keeping the last one. `query` takes its
+  positional query anywhere among the flags. `--format json` works on every
+  command with JSON output, and `--json` is accepted as its alias, including
+  on `query` and `neighbors`.
+
+- Outside a Git repository, or where HEAD has no commit yet, commands say so and
+  name `--repo` instead of printing a raw Git command line.
+
 - `impact --depth N` for N above two and `impact --depth all` trace incoming
   dependencies and show paths to covering tests. Depths one and two keep
   the existing overview. Use `--max-nodes`, `--max-edges`, `--max-paths` and
@@ -234,6 +250,17 @@ auto-generated notes on
 
 ### Fixed
 
+- Terraform `RESOURCE_DEPENDS_ON` edges stay inside the module directory
+  that declares their target. `var.cidr` in one module no longer binds to a
+  variable of the same name in another, and a resource reference no longer
+  binds to a resource declared in another module. `local.NAME` now resolves to
+  the `locals` block in the same module that declares `NAME`. A `module` block
+  with a local `./` or `../` source links its arguments to the child module's
+  variables, and `module.NAME.OUT` (or `module.NAME[KEY].OUT`) links to the
+  child module's output. A name declared twice in one module gets no edge;
+  `override.tf` and `*_override.tf` files do not count as declarations, and a
+  module whose `source` an override replaces links to no child module.
+
 - `diff A B` now compares the two revisions, as `--base A --head B` does.
   It used to read them as path filters that matched nothing, and printed
   "No semantic entity changes detected" with exit 0. A positional argument
@@ -272,6 +299,22 @@ auto-generated notes on
 - `diff` dependent counts only include references from the changed entity's
   language family. A TypeScript `parse()` no longer counts as a dependent of a
   Rust `parse()`.
+
+- A file that ran out of parse time while other files were parsing is parsed
+  once more on its own before the timeout is reported, for at most eight
+  files per run. On macOS the parse
+  budget counts the CPU time of the whole process, so files parsed in
+  parallel spent each other's budget and lost their symbols.
+
+- A snapshot carrying `E_PARSE_TIMEOUT` is no longer stored in the search or
+  records cache. Previously the next `index` replayed the timeout as a cache
+  hit until `--force`. `index` reports such a snapshot with the run warning
+  `W_SNAPSHOT_NOT_CACHED`.
+
+- A cache entry that is present but cannot be read is still rebuilt, and the
+  result now carries the run warning `W_CACHE_ENTRY_REBUILT` saying why the
+  call was slow. `index` text output names run warnings below the warning
+  count.
 
 - Kotlin methods in single-line classes no longer trigger spurious parse
   errors. Python now resolves calls through typed `self` attributes, calls
@@ -530,6 +573,28 @@ auto-generated notes on
   shell suite (`sh scripts/entire-graph-statusline_test.sh`) died at its second
   line with exit 2. The pin changes checkout only, never committed content, and
   no CI runner could see the problem because all of them check out LF.
+- `impact` no longer says "no callers" for a method called only through its
+  base type or interface, or for a class called only through its methods. A
+  method's callers now include those of every method it overrides or
+  implements, marked `through base`, and a type's include those of its
+  methods, marked `through member`. A caller reached through a partial hop is
+  no longer labelled confirmed. The Rust engine now emits `OVERRIDES` to a
+  grandparent's method when the parent does not redeclare it, links calls
+  through an interface to its implementations at lower confidence in Java,
+  Kotlin, C#, Python and TypeScript (with two or more implementers, not only
+  one), and resolves a Java or Kotlin interface default method called on an
+  implementing class.
+
+- `risk` names the files the graph could not fully read, once per report and
+  whatever the size of the diff, in text under `PARTIAL FAILURES` and in JSON
+  as `partial_failures` (capped at ten, with `partial_failures_omitted`). An
+  entity carries the "evidence may be incomplete" limitation only when a
+  failed file shares its language family or is related to its file; other
+  failures are reported as repository-wide instead of qualifying every entity.
+  The C++ parser now accepts `typedef Array(void) Array;`, a function-like
+  macro in type position, as the C parser does, so tree-sitter's vendored
+  `array.h` headers no longer report `E_PARSE_ERROR`. The streamed snapshot
+  header marks its empty totals with `totals_in_summary: true`.
 
 - `diff`, `commit`, `checkpoint` and `risk` now report only real changes.
   Comments and the whitespace between tokens no longer produce a signature,

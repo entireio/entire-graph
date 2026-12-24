@@ -189,6 +189,11 @@ func TestFollowUpClassifiesEachClass(t *testing.T) {
 		{"pipe-tail-grep-is-not-requery", append(with(graphSearch(namedStats), bashCall("go test ./... 2>&1 | grep FAIL", "ok")), fillers(4)...), "none"},
 		{"meta-graph-verb-is-not-requery", append(with(graphSearch(namedStats), bashCall("entire graph stats --repo .", "s")), fillers(4)...), "none"},
 		{"error-result", append(with(dispCall{name: "Bash", input: map[string]any{"command": graphCommand}, result: "boom internal/cli/stats.go", isError: true}), fillers(5)...), "error"},
+		// Exit 2 (no exact match) and 3 (ambiguous) still print an answer naming files; the
+		// harness marks the result is_error only because of the exit status.
+		{"ambiguous-exit-is-an-answer", append(with(dispCall{name: "Bash", input: map[string]any{"command": graphCommand}, result: "Exit code 3\n" + namedStats, isError: true}), fillers(5)...), "none"},
+		{"no-match-exit-is-an-answer", append(with(dispCall{name: "Bash", input: map[string]any{"command": graphCommand}, result: "Exit code 2\n" + namedStats, isError: true}), fillers(5)...), "none"},
+		{"exit-1-is-an-error", append(with(dispCall{name: "Bash", input: map[string]any{"command": graphCommand}, result: "Exit code 1\n" + namedStats, isError: true}), fillers(5)...), "error"},
 		{"empty-result", append(with(graphSearch("")), fillers(5)...), "ineligible"},
 		{"no-path-named", append(with(graphSearch(`{"results":[]}`)), fillers(5)...), "ineligible"},
 	} {

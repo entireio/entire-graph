@@ -209,6 +209,9 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// not need go to the names after it.
 	jsonRemaining := flags.MaxContextBytes
 	var jsonUnfit []string
+	// outcome is the exit status the answers add up to: the first miss, else the first ambiguous name.
+	var outcome error
+	outcomeCode := 0
 	// endsLine tracks whether the text written so far ends a line, so the warning lines after it start
 	// one even when a tiny budget cut the last answer mid-line.
 	endsLine := true
@@ -221,6 +224,11 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		response.IndexLatencyMS = indexLatency.Milliseconds()
 		response.QueryLatencyMS = time.Since(queryStarted).Milliseconds()
 		response.TotalLatencyMS = time.Since(totalStarted).Milliseconds()
+		if err := symbolLookupOutcome("def", symbol, response.DeclarationTotal, response.FuzzyMatchKind != ""); err != nil {
+			if code := ExitCode(err); outcome == nil || (code == ExitNoMatch && outcomeCode != ExitNoMatch) {
+				outcome, outcomeCode = err, code
+			}
+		}
 		switch flags.Format {
 		case "json":
 			share := nameBudget
@@ -288,7 +296,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		return fmt.Errorf("def --max-context-bytes %d left no room for the JSON answer to %d of %d names (%s); the others were written. Raise it, ask for fewer names, or pass 0 for no limit",
 			flags.MaxContextBytes, len(jsonUnfit), len(symbols), termsafe.Line(strings.Join(jsonUnfit, ", ")))
 	}
-	return nil
+	return outcome
 }
 
 // defEndsLine reports whether output written after `written` starts a line; an empty write leaves
