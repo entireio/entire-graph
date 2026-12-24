@@ -756,3 +756,19 @@ fn a_dart_library_declaration_hides_a_reexported_namesake() {
         "lib/impl.dart:function:ping",
     );
 }
+
+#[test]
+fn a_php_method_named_require_on_the_next_line_is_not_an_include() {
+    let index = "<?php\n$loader->\nrequire('lib/ghost.php');\nFactory::\n    include('lib/ghost.php');\n// a comment\nrequire 'lib/real.php';\n$t = <<<EOT\nbody\nEOT;\ninclude 'lib/more.php';";
+    let files = [
+        ("index.php", index),
+        ("lib/ghost.php", "<?php\nfunction ghost() {}"),
+        ("lib/real.php", "<?php\nfunction loaded() {}"),
+        ("lib/more.php", "<?php\nfunction more() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "index.php"),
+        ["file:lib/more.php", "file:lib/real.php"]
+    );
+}

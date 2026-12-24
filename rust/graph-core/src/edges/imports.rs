@@ -897,10 +897,11 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
             if masked.get(start..start + 7) != content.get(start..start + 7) {
                 return None;
             }
+            // Newlines do not end a PHP statement: `$loader->` on the line
+            // before makes `require(...)` a method call.
             let statement = |before: &str| {
-                let before = before.trim_end_matches([' ', '\t', '\r']);
+                let before = before.trim_end();
                 before.is_empty()
-                    || before.ends_with('\n')
                     || before.ends_with([';', '{', '}', ')'])
                     || (before.ends_with(':') && !before.ends_with("::"))
                     || before.ends_with("<?php")
