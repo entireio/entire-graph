@@ -279,10 +279,12 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
                 }
             }
         }
-        // A default that is not redacted falls through: its pattern can hold
-        // defaults of its own (`{ secret = "…" } = {}`). Bodies and value
-        // literals hold no parameter of this signature;
-        // skipping them keeps the walk to the parameter lists.
+        // Every default falls through: its pattern can hold defaults of its
+        // own (`{ secret = "…" } = {}`), and so can a lambda or arrow function
+        // anywhere in its value, inside a dictionary, list, object or call
+        // (options={"cb": lambda password="…": 0}). Bodies and string
+        // literals hold no parameter of this signature; skipping them keeps
+        // the walk to the parameter lists and their values.
         if depth > 0
             && matches!(
                 n.ty(),
@@ -290,14 +292,8 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
                     | b"statement_block"
                     | b"class_body"
                     | b"decorated_definition"
-                    | b"object"
-                    | b"array"
-                    | b"dictionary"
-                    | b"list"
                     | b"string"
                     | b"template_string"
-                    | b"call"
-                    | b"call_expression"
             )
         {
             continue;
@@ -379,7 +375,10 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
         if let Some((left, right)) = fallback(n, src) {
             let name = read_name(left, src).unwrap_or_default();
             stack.push((right, named || secret_name(&name), depth + 1));
-            stack.push((left, false, depth + 1));
+            // The left side stays under the enclosing name: a reader's
+            // fallback inside it (password=os.getenv("DB_PASS", "…") or None)
+            // is a value there, while read_call keeps the key a name.
+            stack.push((left, named, depth + 1));
             continue;
         }
         if let Some((object, index)) = subscript(n) {
