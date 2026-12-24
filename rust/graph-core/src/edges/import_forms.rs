@@ -830,3 +830,39 @@ fn an_absolute_rust_path_is_an_extern_crate_not_a_child() {
         "src/jobs.rs:function:enqueue",
     );
 }
+
+#[test]
+fn a_library_child_module_is_not_in_the_binary_scope() {
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
+        ),
+        (
+            "src/lib.rs",
+            "mod jobs;\nuse jobs::enqueue;\npub fn lib_run() { enqueue(); }",
+        ),
+        (
+            "src/main.rs",
+            "use jobs::enqueue;\nfn main() { enqueue(); }",
+        ),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(imports(&rows, "src/lib.rs"), ["file:src/jobs.rs"]);
+    assert_eq!(imports(&rows, "src/main.rs"), ["file:jobs/src/lib.rs"]);
+    resolved(
+        &rows,
+        "CALLS",
+        "function:main",
+        "jobs/src/lib.rs:function:enqueue",
+    );
+    absent(
+        &rows,
+        "CALLS",
+        "function:main",
+        "src/jobs.rs:function:enqueue",
+    );
+}

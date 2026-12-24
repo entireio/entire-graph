@@ -9,8 +9,10 @@ pub(super) struct Registry {
     default_crate: String,
     modules: HashMap<String, usize>,
     aliases: HashMap<String, String>,
-    // Out-of-line `mod name;` declarations per module. In Rust 2018 a use
-    // path may start with such a child module instead of `self::`.
+    // Out-of-line `mod name;` declarations per declaring file. In Rust 2018
+    // a use path may start with such a child module instead of `self::`.
+    // Keyed by file: src/lib.rs and src/main.rs share a module key but are
+    // separate crates, and a library's child is not in the binary's scope.
     children: HashMap<String, HashSet<String>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
@@ -224,7 +226,7 @@ impl Registry {
             }
             for name in top.difference(&nested) {
                 this.children
-                    .entry(current.clone())
+                    .entry(file.path.clone())
                     .or_default()
                     .insert((*name).to_owned());
             }
@@ -310,7 +312,7 @@ impl Registry {
             _ if !absolute
                 && self
                     .children
-                    .get(&current)
+                    .get(path)
                     .is_some_and(|children| children.contains(head)) =>
             {
                 join(&current, spec)
