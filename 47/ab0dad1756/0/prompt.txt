@@ -1,0 +1,28 @@
+Trail #3479 (head 30e4aea3). The orchestrator stopped your turn to get a ruling. First `git status`: finish or discard what the stopped turn left, deliberately. The cold reviewer found the change correct across 26 fixtures in 12 languages (no lost edge, `query` byte-identical to `main`, the Java `@interface` decision delivered) and ruled: two findings dismissed as duplicates, three REQUIRED, all in ONE place, the TypeScript/JavaScript constant-shadowing code:
+- 01MAMZJ3W4D9 (true edge lost): `(xs) => xs.concat([LIMIT])` and `(x) => f([LIMIT], {a:1})` lose their READS_FIELD.
+- 01MAMZJNK9BW (Security review; unbounded cost): quadratic: generated `[[X],[X],...]` at 640 KB takes 8 s; `main` 1 s.
+- 01MAMZJ8F6HX (false edge): `const { a: { LIMIT } } = o; return LIMIT;` gives a false READS_FIELD; the nested-pattern branch is dead code.
+How to fix, decided by the orchestrator: do not patch these three. That code is lexical scope analysis rebuilt by hand on masked text, grown by 22 commits of finding fixes. Replace it: read bindings (parameters, `let`/`const`/`var`, destructuring patterns at any depth, function and class declarations, catch parameters, block scopes) from the tree-sitter tree already parsed for the file, build one scope table per callable, resolve each identifier against it once (linear). Delete the text-based shadowing code. Tests: the three reproductions; shadowing by each binding form (no edge) with its unshadowed control (edge kept); a step-count or visited-node bound on the generated nested-array input (no timing assertion).
+Then merge `origin/main` (2067932b or later; merge commit, rerere off): the reviewer saw conflicts only in `vue-basic.ndjson.golden` and `rust-streams.golden`: regenerate through the generator with all owning tests; then the corpus goldens on the Git path, reviewed by cause (199 changed before the merge; say how many after and why). No `IdentityRevision` change is in your branch (the only ID change is the new annotation symbol): keep `main`'s 52; if you conclude a bump is needed, stop and ask.
+An agent finding that only asks for an exotic form outside the done-when gets a reply saying so and stays for the reviewer. Stop when: all checks passed, no medium or high finding open, the three REQUIRED resolved naming their commit, no conflict.
+Report (at most 12 lines): RESULT; head; the scope table in two sentences and what was deleted; tests; corpus changes by cause; findings fixed / answered; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>batkvdwpg</task-id>
+<tool-use-id>toolu_01PRWyJ3EvxPx9xVNavLQa2Q</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/batkvdwpg.output</output-file>
+<status>completed</status>
+<summary>Background command "Regenerate corpus goldens" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b92nu2d6e</task-id>
+<tool-use-id>toolu_01LLVqvApogJZNDbkk8enQLn</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/b92nu2d6e.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on c00c14bb" completed (exit code 0)</summary>
+</task-notification>
