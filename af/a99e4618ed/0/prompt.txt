@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>b5y1soe6g</task-id>
+<tool-use-id>toolu_014JkpMTw3fxAXaa2NzouJWR</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b5y1soe6g.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bu64s2lsx</task-id>
+<tool-use-id>toolu_01HRyWeHBjwU41CHQk25HftT</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bu64s2lsx.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI result file" completed (exit code 0)</summary>
+</task-notification>
