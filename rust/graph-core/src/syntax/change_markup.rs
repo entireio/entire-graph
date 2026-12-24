@@ -796,16 +796,14 @@ fn liquid_tag(src: &[u8], from: usize, name: &str) -> Option<usize> {
 // A comment alone on its line takes the whole line, newline included, so
 // adding or removing it leaves the surrounding text identical.
 fn own_line(src: &[u8], r: Range<usize>) -> Range<usize> {
-    let line_start = src[..r.start]
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .map_or(0, |p| p + 1);
-    let line_end = src[r.end..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(src.len(), |p| r.end + p);
-    let blank = |s: &[u8]| s.iter().all(|b| b == &b' ' || b == &b'\t' || b == &b'\r');
-    if blank(&src[line_start..r.start]) && blank(&src[r.end..line_end]) {
+    // Only the blank runs beside the comment are read, so many comments on
+    // one long line cost linear time.
+    let blank = |b: &&u8| matches!(b, b' ' | b'\t' | b'\r');
+    let line_start = r.start - src[..r.start].iter().rev().take_while(blank).count();
+    let line_end = r.end + src[r.end..].iter().take_while(blank).count();
+    let starts_line = line_start == 0 || src[line_start - 1] == b'\n';
+    let ends_line = line_end == src.len() || src[line_end] == b'\n';
+    if starts_line && ends_line {
         line_start..(line_end + 1).min(src.len())
     } else {
         r

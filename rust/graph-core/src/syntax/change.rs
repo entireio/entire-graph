@@ -69,6 +69,13 @@ impl Change {
 // Close markers are byte 1, so the placeholder uses byte 2.
 const NESTED: &str = "\u{2}";
 
+// A nested declaration's placeholder in its container's keys: its kind and
+// name, so reordering members changes the container while an edit inside a
+// member does not.
+fn placeholder(entity: &Entity) -> Vec<u8> {
+    format!("{NESTED}{}\u{2}{}", entity.kind, entity.name).into_bytes()
+}
+
 fn tree_grammar(language: &str, path: &str, src: &[u8]) -> Option<*const c_void> {
     unsafe {
         Some(match language {
@@ -230,6 +237,8 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
     // The last token is text that a dropped comment ended, so text right
     // after the comment continues it.
     let mut glue = false;
+    // The last text token holds `&`, read once per byte as it grows.
+    let mut amp = false;
     let flush = |out: &mut Vec<(Range<usize>, Vec<u8>)>,
                  ws: &mut Option<(usize, Vec<u8>, Space)>,
                  next: Option<u8>,
@@ -295,7 +304,7 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
             // Text joined across a comment could form a character reference
             // (`&a<!-- -->mp;` against `&amp;`), which this scan does not
             // model: no keys.
-            if glue && out.last().is_some_and(|(_, t)| t.contains(&b'&')) {
+            if glue && amp {
                 return None;
             }
             i = end;
@@ -346,12 +355,17 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
         while i < src.len() && !src[i].is_ascii_whitespace() && bounds.binary_search(&i).is_err() {
             i += 1;
         }
+        let has_amp = src[start..i].contains(&b'&');
         match out.last_mut().filter(|_| glue) {
             Some((range, text)) => {
                 range.end = i;
                 text.extend_from_slice(&src[start..i]);
+                amp |= has_amp;
             }
-            None => out.push((start..i, src[start..i].to_vec())),
+            None => {
+                out.push((start..i, src[start..i].to_vec()));
+                amp = has_amp;
+            }
         }
         glue = false;
     }
@@ -1117,8 +1131,10 @@ struct Walk<'a> {
     language: &'a str,
     // Skipped without a trace: decorations and comments.
     skip: Vec<Range<usize>>,
-    // Replaced by one placeholder each: nested declarations.
+    // Replaced by one placeholder each: nested declarations, and each one's
+    // placeholder (its kind and name, so a reorder still shows).
     nested: Vec<Range<usize>>,
+    nested_labels: Vec<Vec<u8>>,
     out: Vec<u8>,
     // Names a C-family file defines as function-like macros.
     macros: Vec<Vec<u8>>,
@@ -1184,7 +1200,12 @@ impl Walk<'_> {
             {
                 if !placed[i] {
                     placed[i] = true;
-                    self.token(NESTED.as_bytes());
+                    let label = self
+                        .nested_labels
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| NESTED.as_bytes().to_vec());
+                    self.token(&label);
                 }
                 continue;
             }
@@ -1520,6 +1541,7 @@ fn tree_keys(
         language,
         skip: Vec::new(),
         nested: Vec::new(),
+        nested_labels: Vec::new(),
         out: Vec::new(),
         macros: match language {
             "C" | "C++" | "Objective-C" => function_macros(src),
@@ -1611,7 +1633,7 @@ fn tree_keys(
     let mut keys = Vec::with_capacity(entities.len());
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
         let shape = &shapes[i];
-        walk.nested = starting_within(&order, range)
+        let nested_ids: Vec<usize> = starting_within(&order, range)
             .filter(|&j| {
                 j != i
                     && contains(
@@ -1622,7 +1644,14 @@ fn tree_keys(
                         &entities[j].kind,
                     )
             })
-            .map(|j| shapes[j].extent.clone())
+            .collect();
+        walk.nested = nested_ids
+            .iter()
+            .map(|&j| shapes[j].extent.clone())
+            .collect();
+        walk.nested_labels = nested_ids
+            .iter()
+            .map(|&j| placeholder(&entities[j]))
             .collect();
         walk.skip = shape.decorations.clone();
         for decoration in &shape.decorations {
@@ -1657,6 +1686,7 @@ impl Walk<'_> {
     fn gap_free(&mut self, root: Node, range: &Range<usize>) {
         let skip = std::mem::take(&mut self.skip);
         let nested = std::mem::take(&mut self.nested);
+        let nested_labels = std::mem::take(&mut self.nested_labels);
         if is_comment_range(root, range) {
             // A doc comment's words are its content; whitespace is not.
             let src = self.src;
@@ -1668,6 +1698,7 @@ impl Walk<'_> {
         }
         self.skip = skip;
         self.nested = nested;
+        self.nested_labels = nested_labels;
     }
 }
 
@@ -1730,7 +1761,7 @@ fn token_keys(
     let order = by_start(ranges.iter().map(|r| r.start));
     let mut keys = Vec::with_capacity(entities.len());
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
-        let nested: Vec<&Range<usize>> = starting_within(&order, range)
+        let nested: Vec<(&Range<usize>, Vec<u8>)> = starting_within(&order, range)
             .filter(|&j| {
                 j != i
                     && contains(
@@ -1741,7 +1772,7 @@ fn token_keys(
                         &entities[j].kind,
                     )
             })
-            .map(|j| &ranges[j])
+            .map(|j| (&ranges[j], placeholder(&entities[j])))
             .collect();
         let mut placed = vec![false; nested.len()];
         let mut selected: Vec<&[u8]> = Vec::new();
@@ -1755,11 +1786,11 @@ fn token_keys(
             let (t, text) = (&token.0, &token.1);
             match nested
                 .iter()
-                .position(|r| r.start <= t.start && t.end <= r.end)
+                .position(|(r, _)| r.start <= t.start && t.end <= r.end)
             {
                 Some(n) if !placed[n] => {
                     placed[n] = true;
-                    selected.push(NESTED.as_bytes());
+                    selected.push(nested[n].1.as_slice());
                 }
                 Some(_) => {}
                 None => selected.push(text.as_slice()),

@@ -1904,6 +1904,43 @@ fn plain_template_code_stays_keyed() {
     assert_eq!(replies[0].module, replies[1].module);
 }
 
+// Text joined across many dropped comments scans in linear time.
+#[test]
+fn text_joined_across_many_comments_scans_in_linear_time() {
+    let vue = format!(
+        "<template><p>{}</p></template>\n",
+        "a<!---->".repeat(200_000)
+    );
+    let started = std::time::Instant::now();
+    try_parse("Vue", "a.vue", &[vue]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "comment joins are linear"
+    );
+}
+
+// Reordering a container's members changes the container's keys; an edit
+// inside one member still changes only that member.
+#[test]
+fn reordering_members_changes_the_container() {
+    let go = "package p\n\ntype T struct {\n\tA int\n\tB string\n}\n";
+    let replies = parse(
+        "Go",
+        "p.go",
+        &[
+            go.to_owned(),
+            go.replacen("\tA int\n\tB string", "\tB string\n\tA int", 1),
+        ],
+    );
+    let container = |r: &Reply| {
+        r.entities
+            .iter()
+            .find(|(_, n, _)| n == "T")
+            .map(|(_, _, k)| k.clone())
+    };
+    assert_ne!(container(&replies[0]), container(&replies[1]));
+}
+
 // Many Svelte block tags scan in linear time.
 #[test]
 fn many_svelte_block_tags_scan_in_linear_time() {
