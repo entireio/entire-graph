@@ -67,22 +67,26 @@ fn url_password(text: &[u8]) -> bool {
     let mut rest = text;
     while let Some(at) = rest.windows(3).position(|w| w == b"://") {
         rest = &rest[at + 3..];
-        let segment = rest
-            .iter()
-            .position(|b| b"\"'` \t\r\n<>".contains(b))
-            .map_or(rest, |end| &rest[..end]);
-        if let Some(at) = segment.iter().position(|&b| b == b'@') {
-            let mut info = &segment[..at];
-            // A nested scheme (`git::https://u:p@h`) starts the user information.
-            if let Some(nested) = info.windows(3).rposition(|w| w == b"://") {
-                info = &info[nested + 3..];
-            }
-            if userinfo_password(info) {
-                return true;
-            }
+        // Up to the first `@` or terminator. A terminator first means no
+        // user information here; an `@` is judged and the scan resumes after
+        // it, so a later URL in the same run (`a@x,y://u:p@h`) is still seen
+        // and every byte is read a bounded number of times.
+        let Some(stop) = rest.iter().position(|b| b"@\"'` \t\r\n<>".contains(b)) else {
+            return false;
+        };
+        if rest[stop] != b'@' {
+            rest = &rest[stop..];
+            continue;
         }
-        // Each byte is in one segment: resume after it, so the scan is linear.
-        rest = &rest[segment.len()..];
+        let mut info = &rest[..stop];
+        // A nested scheme (`git::https://u:p@h`) starts the user information.
+        if let Some(nested) = info.windows(3).rposition(|w| w == b"://") {
+            info = &info[nested + 3..];
+        }
+        if userinfo_password(info) {
+            return true;
+        }
+        rest = &rest[stop + 1..];
     }
     false
 }

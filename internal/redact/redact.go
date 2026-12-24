@@ -81,22 +81,27 @@ func urlPassword(text string) bool {
 			return false
 		}
 		rest = rest[at+3:]
-		segment := rest
-		if end := strings.IndexAny(segment, "\"'` \t\r\n<>"); end >= 0 {
-			segment = segment[:end]
+		// Up to the first '@' or terminator. A terminator first means no
+		// user information here; an '@' is judged and the scan resumes
+		// after it, so a later URL in the same run (a@x,y://u:p@h) is
+		// still seen and every byte is read a bounded number of times.
+		stop := strings.IndexAny(rest, "@\"'` \t\r\n<>")
+		if stop < 0 {
+			return false
 		}
-		if at := strings.IndexByte(segment, '@'); at >= 0 {
-			info := segment[:at]
-			// A nested scheme (git::https://u:p@h) starts the user information.
-			if nested := strings.LastIndex(info, "://"); nested >= 0 {
-				info = info[nested+3:]
-			}
-			if userinfoPassword(info) {
-				return true
-			}
+		if rest[stop] != '@' {
+			rest = rest[stop:]
+			continue
 		}
-		// Each byte is in one segment: resume after it, so the scan is linear.
-		rest = rest[len(segment):]
+		info := rest[:stop]
+		// A nested scheme (git::https://u:p@h) starts the user information.
+		if nested := strings.LastIndex(info, "://"); nested >= 0 {
+			info = info[nested+3:]
+		}
+		if userinfoPassword(info) {
+			return true
+		}
+		rest = rest[stop+1:]
 	}
 }
 
@@ -674,6 +679,13 @@ func (state *scanState) track(from, to int) {
 					state.carry, state.carryDepth = true, len(state.stack)
 				}
 			}
+		case 'r':
+			// Python `or` after a credential read: os.environ.get(…) or […].
+			if k >= 2 && state.text[k-1] == 'o' && isSpace(state.text[k-2]) && (k+1 == len(state.text) || isSpace(state.text[k+1])) {
+				if name, ok := readName(state.text[max(0, k-2-maxCarryName) : k-2]); ok && SecretName(name) {
+					state.carry, state.carryDepth = true, len(state.stack)
+				}
+			}
 		case '=', ':':
 			// password = …, token: … : the rest of this expression is the
 			// value of a credential name (a ternary, a fallback, a
@@ -801,8 +813,9 @@ func readerCall(prefix string) bool {
 // subscript index (env["NAME"]) or a reader call's first argument.
 func isReadKey(text string, i int) bool {
 	prefix := strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n")
+	// A subscript's '[' follows its object directly (env["NAME"]); after a
+	// blank it opens a list (… or ["…"]).
 	if head, ok := strings.CutSuffix(prefix, "["); ok {
-		head = strings.TrimRight(head, " \t")
 		return head != "" && (isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0)
 	}
 	return readerCall(strings.TrimRight(stripBlockComments(prefix), " \t\r\n"))
