@@ -24,6 +24,15 @@ func GrepTreePathsIncludingBinaryInFiles(ctx context.Context, repo, treeish stri
 	return grepTreePathsInFiles(ctx, repo, treeish, patterns, files, false, grepPathBatchBytes())
 }
 
+// GrepTreePathsCaseSensitiveIncludingBinaryInFiles is
+// GrepTreePathsCaseSensitiveIncludingBinary restricted to literal file names,
+// with the same empty-inventory contract as GrepTreePathsInFiles. Exact
+// matching also accepts patterns that are not UTF-8, such as a byte-order
+// mark, which a case-folding grep refuses in a UTF-8 locale.
+func GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx context.Context, repo, treeish string, patterns, files []string) ([]string, error) {
+	return grepTreePathsInFilesCase(ctx, repo, treeish, patterns, files, false, true, grepPathBatchBytes())
+}
+
 func grepPathBatchBytes() int {
 	// Leave room for patterns, environment and Git's fixed arguments. Windows
 	// has a smaller command-line limit and quotes/escapes arguments as UTF-16.
@@ -34,6 +43,10 @@ func grepPathBatchBytes() int {
 }
 
 func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, files []string, textOnly bool, batchBytes int) ([]string, error) {
+	return grepTreePathsInFilesCase(ctx, repo, treeish, patterns, files, textOnly, false, batchBytes)
+}
+
+func grepTreePathsInFilesCase(ctx context.Context, repo, treeish string, patterns, files []string, textOnly, caseSensitive bool, batchBytes int) ([]string, error) {
 	if treeish == "" || strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -83,7 +96,7 @@ func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, f
 			size += cost
 			end++
 		}
-		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, false, paths[start:end], nil)
+		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, caseSensitive, paths[start:end], nil)
 		if err != nil {
 			// Never return partial postings; callers can use their exhaustive fallback.
 			return nil, err

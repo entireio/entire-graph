@@ -2791,14 +2791,22 @@ func preselectSearchFiles(
 	coldCompleteFollows := options.coldCompleteEligible && source.commit != "" &&
 		coldCompleteSnapshotFits(len(source.paths))
 	grepPatterns, grepSafe := searchGitGrepPatterns(q.terms)
-	if grepSafe {
-		// A UTF-16 or UTF-32 source spells no term in these bytes; its
-		// byte-order mark makes Git list it, and the scorer reads it decoded.
-		grepPatterns = append(grepPatterns, sourceByteOrderMarks...)
-	}
 	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string
 		var grepErr error
+		// A UTF-16 or UTF-32 source spells no term in its bytes, so its
+		// byte-order mark lists it for the scorer, which reads it decoded.
+		// The marks are not UTF-8, which a case-folding grep refuses in a
+		// UTF-8 locale; they get their own exact scan beside the term scan.
+		type markedScan struct {
+			paths []string
+			err   error
+		}
+		marked := make(chan markedScan, 1)
+		go func() {
+			paths, err := gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, source.commit, sourceByteOrderMarks, source.paths)
+			marked <- markedScan{paths, err}
+		}()
 		// Only the plain fixed-string route below returns EVERY file containing a query term; the
 		// alias route selects by validated alias hits, a different term set, so it never claims
 		// exact corpus statistics.
@@ -2869,6 +2877,10 @@ func preselectSearchFiles(
 			matches, grepErr = gitutil.GrepTreePathsIncludingBinaryInFiles(ctx, source.absRepo, source.commit, grepPatterns, source.paths)
 			matchesEveryTermFile = true
 		}
+		if scan := <-marked; grepErr == nil {
+			grepErr = scan.err
+			matches = append(matches, scan.paths...)
+		}
 		if grepErr == nil {
 			// This branch deliberately keeps every matched file rather than
 			// honouring MaxIndexedFiles (see above), so the bridge gets its own
@@ -2878,7 +2890,7 @@ func preselectSearchFiles(
 			selection.sparseFiles = append([]string(nil), selection.files...)
 			selection.preselectionBackend = "git-tree-grep"
 			selection.coldCompleteRoute = !exactFullPreindex
-			selection.preselectionPasses = 1
+			selection.preselectionPasses = 2
 			selection.preselectionFilesExamined = len(source.paths)
 			// Git scanned content but returned only paths, so the provider has no posting lists.
 			// Git answered once, so it can answer again for a single needle.
