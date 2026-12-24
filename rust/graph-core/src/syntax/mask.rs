@@ -232,6 +232,24 @@ fn sql_dollar_quotes(src: &[u8]) -> Vec<std::ops::Range<usize>> {
             .position(|w| w == end)
             .map_or(src.len(), |p| from + p + end.len())
     };
+    // Every tag-shaped `$tag$` by tag, in order, found in one pass, so each
+    // opener finds its closer by binary search and the walk stays linear.
+    let mut occurrences: std::collections::HashMap<&[u8], Vec<usize>> = Default::default();
+    let mut k = 0;
+    while k < src.len() {
+        if src[k] == b'$' {
+            let mut j = k + 1;
+            while j < src.len() && tag_byte(src[j], j == k + 1) {
+                j += 1;
+            }
+            if src.get(j) == Some(&b'$') {
+                occurrences.entry(&src[k..=j]).or_default().push(k);
+                k = j;
+                continue;
+            }
+        }
+        k += 1;
+    }
     let mut bodies = Vec::new();
     let mut i = 0;
     while i < src.len() {
@@ -266,9 +284,13 @@ fn sql_dollar_quotes(src: &[u8]) -> Vec<std::ops::Range<usize>> {
                     continue;
                 }
                 let tag = &src[i..=j];
-                match src[j + 1..].windows(tag.len()).position(|w| w == tag) {
-                    Some(p) => {
-                        let end = j + 1 + p + tag.len();
+                let after = occurrences.get(tag).and_then(|starts| {
+                    let next = starts.partition_point(|&s| s <= j);
+                    starts.get(next).copied()
+                });
+                match after {
+                    Some(close) => {
+                        let end = close + tag.len();
                         bodies.push(i..end);
                         i = end;
                     }
