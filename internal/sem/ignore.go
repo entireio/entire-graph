@@ -2975,6 +2975,18 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 	}
 	dir = cleanIgnorePath(dir)
 	for _, rule := range m.rules {
+		// Root-level rules the negation-prefix test below cannot place: an
+		// include rule, and a directory negation such as `!vendor/`.
+		// Each must name rel itself or something below it, never a parent.
+		if dir == "" && rule.namesDirectories() {
+			if rule.basenameOnly && rule.matchKind(rel, true) == ignoreSelfMatch {
+				return true
+			}
+			if prefix := literalPatternPrefix(rule.pattern); !rule.basenameOnly &&
+				(prefix == rel || strings.HasPrefix(prefix, rel+"/")) {
+				return true
+			}
+		}
 		if rule.ignore || rule.includeFile {
 			continue
 		}
@@ -3028,7 +3040,15 @@ func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
 		return false
 	}
 	for _, rule := range m.rules {
-		if rule.ignore || rule.includeFile || (rule.basenameOnly && dir == "") {
+		if rule.ignore {
+			continue
+		}
+		if rule.includeFile || (rule.basenameOnly && dir == "") {
+			// Include rules and root directory negations spare only the
+			// directories they name, never every file a glob matches.
+			if dir == "" && rule.namesDirectories() && rule.namesAncestorOf(sub) {
+				return true
+			}
 			continue
 		}
 		// A listed path is a file: a directory-only negation can only reach it
@@ -3038,6 +3058,43 @@ func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
 		}
 	}
 	return false
+}
+
+// namesAncestorOf reports whether rule matches the vendored directory that
+// contains rel, or a directory below it: `vendor/` and `vendor/pkg/` do for
+// vendor/pkg/v.go, while `*.go`, and a parent such as `src/` for
+// src/vendor/x.go, do not.
+func (r ignoreRule) namesAncestorOf(rel string) bool {
+	vendored := false
+	for i := strings.IndexByte(rel, '/'); i >= 0; {
+		dir := rel[:i]
+		if !vendored {
+			name := dir[strings.LastIndexByte(dir, '/')+1:]
+			vendored = vendoredScanDirName(dir, name, func(string) bool { return false })
+		}
+		if vendored && r.matchKind(dir, true) == ignoreSelfMatch {
+			return true
+		}
+		next := strings.IndexByte(rel[i+1:], '/')
+		if next < 0 {
+			break
+		}
+		i += next + 1
+	}
+	return false
+}
+
+// namesDirectories reports whether a root-level rule can spare a directory
+// from the built-in vendored-directory rule: an include rule (`vendor/`) or a
+// directory negation (`!vendor/`) whose pattern starts with a literal name. A
+// pathless negation such as `!.keep` names nowhere, and a wildcard-led rule
+// such as `*.go`, `**/*.ts` or the whitelist idiom `!*/` names no particular
+// directory, so none of them brings a dependency tree back.
+func (r ignoreRule) namesDirectories() bool {
+	if r.ignore || literalPatternPrefix(r.pattern) == "" {
+		return false
+	}
+	return r.includeFile || (r.basenameOnly && r.directory)
 }
 
 // negationPathScope returns the repository-relative path a negation rule speaks
