@@ -487,26 +487,31 @@ impl Calls<'_> {
         }
     }
 
-    /// Report whether the caller's own file binds `name` over the caller,
-    /// as a parameter, catch parameter or local. Such a call never reaches
-    /// another file's function. Without a call position, a binding inside
-    /// the caller counts too: a missing edge is safer than a wrong one.
+    /// Report whether every bare call to `name` from the caller sits where
+    /// the caller's own file binds that name (a parameter, catch parameter
+    /// or local). Such a call never reaches another file's function. A
+    /// binding elsewhere in the caller, such as a later inner block, does
+    /// not shadow a call outside it.
     fn js_shadowed(&self, from: Option<&Symbol>, name: &str) -> bool {
         let mut cache = self.js_scripts.borrow_mut();
         let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
             return false;
         };
-        own.bindings.iter().any(|(bound, scope)| {
-            bound == name
-                && match from {
-                    Some(caller) => {
-                        scope.contains(&caller.source_start_byte)
-                            || (caller.source_start_byte <= scope.start
-                                && scope.end <= caller.source_end_byte)
-                    }
-                    None => scope.start == 0,
-                }
-        })
+        let inside = |at: usize| {
+            from.is_none_or(|caller| caller.source_start_byte <= at && at < caller.source_end_byte)
+        };
+        let mut sites = own
+            .calls
+            .iter()
+            .filter(|(callee, at)| callee == name && inside(*at))
+            .map(|(_, at)| *at)
+            .peekable();
+        sites.peek().is_some()
+            && sites.all(|at| {
+                own.bindings
+                    .iter()
+                    .any(|(bound, scope)| bound == name && scope.contains(&at))
+            })
     }
 
     fn module_facts<'c>(

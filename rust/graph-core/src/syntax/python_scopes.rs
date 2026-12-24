@@ -122,6 +122,30 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
             (None, _) => known = false,
         }
     }
+    // Any other module-level use, such as __all__.append(...), __all__ +=
+    // a non-literal or del __all__[0], leaves the list unknown.
+    for statement in root.children() {
+        let literal = statement.children().into_iter().any(|c| {
+            matches!(c.ty(), b"assignment" | b"augmented_assignment")
+                && c.field(b"left").map(|l| l.text(src)) == Some(b"__all__")
+        });
+        if literal
+            || matches!(
+                statement.ty(),
+                b"function_definition" | b"class_definition" | b"decorated_definition"
+            )
+        {
+            continue;
+        }
+        let mut nodes = vec![statement];
+        while let Some(node) = nodes.pop() {
+            if node.ty() == b"identifier" && node.text(src) == b"__all__" {
+                known = false;
+                break;
+            }
+            nodes.extend(node.children());
+        }
+    }
     out.all = all.filter(|_| known);
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {

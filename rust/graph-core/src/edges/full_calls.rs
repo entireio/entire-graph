@@ -1071,6 +1071,9 @@ async function shadow(work){ work() }"#,
             ("pyl/caller.py", "from facade import *\ndef localCaller():\n    return fnLocal()"),
             ("jss/a.js", "class Holder { static { var helperSB = 1; } }\nfunction runSB() { return helperSB(); }"),
             ("jss/b.js", "function helperSB() { return 2; }"),
+            ("jsp/block.js", "function runBlock() { jcb(); { let jcb = 1; } }"),
+            ("pyall/mutated.py", "__all__ = []\n__all__.append(\"appended\")\ndef appended():\n    return 8"),
+            ("pyall/usemutated.py", "from mutated import *\ndef mutatedMain():\n    return appended()"),
             ("jsp/g.js", "function jcb() { return 1; }"),
             ("jsp/use.js", "function runParam(jcb) { return jcb(); }\nfunction runCatch() { try {} catch (jcb) { jcb(); } }\nfunction runArrow() { return [1].map((jcb) => jcb()); }\nfunction ctlParam() { return jcb(); }"),
             ("pyc/a.py", "from b import *\ndef cycCaller():\n    return cycTarget()"),
@@ -1279,6 +1282,13 @@ async function shadow(work){ work() }"#,
                     "allpkg/dyn.py:function:dynPublic",
                 ),
                 ("use.js:function:ctlParam", "jsp/g.js:function:jcb"),
+                // A later inner-block binding does not shadow an earlier call.
+                ("block.js:function:runBlock", "jsp/g.js:function:jcb"),
+                // A mutated __all__ is unknown, so public names stay visible.
+                (
+                    "usemutated.py:function:mutatedMain",
+                    "mutated.py:function:appended",
+                ),
                 // A commented literal __all__ still lists its private name.
                 (
                     "usecomment.py:function:commentMain",
