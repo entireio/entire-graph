@@ -221,7 +221,7 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
         if depth >= LIMIT {
             continue;
         }
-        if let Some((name, value)) = default_parts(n) {
+        if let Some((name, value)) = default_parts(n, src) {
             // Under a credential-named default every non-empty string literal
             // in the value is replaced and the expression around it stays
             // readable (token=os.environ["TOKEN"], secret=get_secret(…)); an
@@ -265,7 +265,7 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
                 if matches!(
                     name.ty(),
                     b"identifier" | b"shorthand_property_identifier_pattern"
-                ) && !holds_default(value)
+                ) && !holds_default(value, src)
                 {
                     cursor += shown.len();
                 }
@@ -310,7 +310,7 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
 fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Range<usize>>) {
     let mut stack = vec![(node, named, 0)];
     while let Some((n, named, depth)) = stack.pop() {
-        if depth >= LIMIT || (depth > 0 && default_parts(n).is_some()) {
+        if depth >= LIMIT || (depth > 0 && default_parts(n, src).is_some()) {
             continue;
         }
         if let Some(joined) = string_run(n, src) {
@@ -597,7 +597,9 @@ fn string_run(node: Node, src: &[u8]) -> Option<String> {
             return None;
         }
         match n.ty() {
-            b"string" | b"template_string" => joined.push_str(&literal_content(n.text(src))),
+            b"string" | b"template_string" | b"encapsed_string" | b"string_literal" => {
+                joined.push_str(&literal_content(n.text(src)))
+            }
             b"concatenated_string" => stack.extend(n.children().into_iter().rev()),
             b"parenthesized_expression" => {
                 let inner: Vec<_> = n
@@ -658,9 +660,12 @@ fn plus_operands(node: Node, src: &[u8]) -> Vec<Node> {
 // parentheses, with its joined text.
 fn literal_operand(node: Node, src: &[u8]) -> Option<String> {
     match node.ty() {
-        b"string" | b"template_string" | b"concatenated_string" | b"parenthesized_expression" => {
-            string_run(node, src)
-        }
+        b"string"
+        | b"template_string"
+        | b"encapsed_string"
+        | b"string_literal"
+        | b"concatenated_string"
+        | b"parenthesized_expression" => string_run(node, src),
         _ => None,
     }
 }
@@ -822,13 +827,13 @@ pub(super) fn redact_supplemented(root: Node, src: &[u8], entities: &mut [Entity
 }
 
 // Whether a parameter default sits anywhere under node.
-fn holds_default(node: Node) -> bool {
+fn holds_default(node: Node, src: &[u8]) -> bool {
     let mut stack = vec![(node, 0)];
     while let Some((n, depth)) = stack.pop() {
         if depth >= LIMIT {
             return true;
         }
-        if depth > 0 && default_parts(n).is_some() {
+        if depth > 0 && default_parts(n, src).is_some() {
             return true;
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
@@ -839,8 +844,40 @@ fn holds_default(node: Node) -> bool {
 // The name and value of a parameter default: Python `name=value` and
 // `name: T = value`, JavaScript `name = value` (also inside a destructuring
 // pattern), and TypeScript parameters with an initializer.
-fn default_parts(n: Node) -> Option<(Node, Node)> {
+fn default_parts(n: Node, src: &[u8]) -> Option<(Node, Node)> {
     let (name, value) = match n.ty() {
+        // PHP: function f($password = "…"), constructor promotion.
+        b"simple_parameter" | b"property_promotion_parameter" => {
+            (n.field(b"name")?, n.field(b"default_value")?)
+        }
+        // Kotlin: class Svc(val password: String = "…").
+        // The default is the last child, after an `=` in the text.
+        b"class_parameter" => {
+            let children: Vec<_> = n
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() != b"comment")
+                .collect();
+            let [.., before, value] = children[..] else {
+                return None;
+            };
+            if trim(&src[before.end()..value.start()]) != b"=" {
+                return None;
+            }
+            (n.child(b"simple_identifier")?, value)
+        }
+        // Kotlin: fun f(token: String = "…"): the default follows the
+        // parameter in the list after an `=`.
+        b"parameter"
+            if n.parent()
+                .is_some_and(|p| p.ty() == b"function_value_parameters") =>
+        {
+            let value = n.sibling(true)?;
+            if trim(&src[n.end()..value.start()]) != b"=" {
+                return None;
+            }
+            (n.child(b"simple_identifier").unwrap_or(n), value)
+        }
         b"default_parameter" | b"typed_default_parameter" => {
             (n.field(b"name")?, n.field(b"value")?)
         }
@@ -1221,10 +1258,25 @@ mod tests {
                 continue;
             }
             let source = case["source"].as_str().unwrap().replace("{S}", &secret);
+            // An encoded case goes through the engine's own decoder first.
+            let bytes = match case["encoding"].as_str() {
+                Some("utf-16le") => {
+                    let mut out = vec![0xFF, 0xFE];
+                    for unit in source.encode_utf16() {
+                        out.extend_from_slice(&unit.to_le_bytes());
+                    }
+                    crate::encoding::decode(&out).unwrap().unwrap()
+                }
+                Some("windows-1252") => {
+                    let out: Vec<u8> = source.chars().map(|c| c as u32 as u8).collect();
+                    crate::encoding::decode(&out).unwrap().unwrap()
+                }
+                _ => source.as_bytes().to_vec(),
+            };
             let parsed = crate::syntax::parse(
                 case["file"].as_str().unwrap(),
                 case["lang"].as_str().unwrap(),
-                source.as_bytes(),
+                &bytes,
             );
             let all: Vec<_> = parsed
                 .entities
@@ -1237,7 +1289,7 @@ mod tests {
                 "{name}: the secret survives in a signature"
             );
             // Keep strings are checked where records show defaults.
-            let shows_defaults = ["Python", "JavaScript", "TypeScript", "HCL"]
+            let shows_defaults = ["Python", "JavaScript", "TypeScript", "HCL", "Kotlin", "PHP"]
                 .contains(&case["lang"].as_str().unwrap());
             for keep in case["keep"].as_array().unwrap() {
                 let keep = keep.as_str().unwrap();

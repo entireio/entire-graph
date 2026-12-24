@@ -818,7 +818,11 @@ fn parse_masked(
             }
             if matches!(
                 lang,
-                Language::Python | Language::JavaScript | Language::TypeScript
+                Language::Python
+                    | Language::JavaScript
+                    | Language::TypeScript
+                    | Language::Kotlin
+                    | Language::Php
             ) {
                 secrets::redact_defaults(row.node, src, entity);
                 secrets::redact_decorators(row.node, src, entity);

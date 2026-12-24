@@ -550,7 +550,7 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 		end := closingQuote(text, i+1, rest[0])
 		// A Python f-string closes after its replacement fields, which may
 		// hold the same quote again (f"{str("x")}").
-		if state.syntax.fstrings && i > 0 && (text[i-1] == 'f' || text[i-1] == 'F') {
+		if state.syntax.fstrings && fStringPrefix(text, i) {
 			end = closingFString(text, i+1, rest[0])
 		}
 		if end < 0 {
@@ -1407,6 +1407,21 @@ func closingTemplate(text string, from int) int {
 		}
 	}
 	return -1
+}
+
+// fStringPrefix reports whether the quote at i opens a Python f-string: the
+// letters right before it are f, rf or fr in any case (F, Rf, fR, RF, …),
+// not part of a longer name.
+func fStringPrefix(text string, i int) bool {
+	start := i
+	for start > 0 && i-start < 3 && (isAlnum(text[start-1]) || text[start-1] == '_') {
+		start--
+	}
+	switch strings.ToLower(text[start:i]) {
+	case "f", "rf", "fr":
+		return true
+	}
+	return false
 }
 
 // closingFString returns the index of the quote that closes a Python

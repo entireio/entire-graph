@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf16"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 // Values that look like credentials are composed at run time, so no
@@ -389,10 +392,11 @@ func TestSharedBindingCases(t *testing.T) {
 	var cases struct {
 		SecretParts []string `json:"secret_parts"`
 		Bindings    []struct {
-			Name   string   `json:"name"`
-			File   string   `json:"file"`
-			Source string   `json:"source"`
-			Keep   []string `json:"keep"`
+			Name     string   `json:"name"`
+			File     string   `json:"file"`
+			Encoding string   `json:"encoding"`
+			Source   string   `json:"source"`
+			Keep     []string `json:"keep"`
 		} `json:"bindings"`
 		SecretLines []string `json:"secret_lines"`
 		PlainLines  []string `json:"plain_lines"`
@@ -405,7 +409,15 @@ func TestSharedBindingCases(t *testing.T) {
 		t.Fatal("empty binding or line table")
 	}
 	for _, testCase := range cases.Bindings {
-		got, _ := SourceIn(testCase.File, strings.ReplaceAll(testCase.Source, "{S}", secret))
+		text := strings.ReplaceAll(testCase.Source, "{S}", secret)
+		if testCase.Encoding != "" {
+			decoded, err := sem.DecodeSource(encodeCase(text, testCase.Encoding))
+			if err != nil {
+				t.Fatalf("%s: decode: %v", testCase.Name, err)
+			}
+			text = string(decoded)
+		}
+		got, _ := SourceIn(testCase.File, text)
 		if strings.Contains(got, secret) {
 			t.Errorf("%s: the secret survives in quoted source", testCase.Name)
 		}
@@ -442,4 +454,25 @@ func TestHashCommentsTable(t *testing.T) {
 			t.Errorf("HashComments(%q) = true", path)
 		}
 	}
+}
+
+// encodeCase encodes a table case's text as a repository file in that
+// encoding would hold it: UTF-16LE with a byte-order mark, or Windows-1252
+// (the table's non-ASCII letters are all in Latin-1).
+func encodeCase(text, encoding string) []byte {
+	switch encoding {
+	case "utf-16le":
+		out := []byte{0xFF, 0xFE}
+		for _, unit := range utf16.Encode([]rune(text)) {
+			out = append(out, byte(unit), byte(unit>>8))
+		}
+		return out
+	case "windows-1252":
+		var out []byte
+		for _, r := range text {
+			out = append(out, byte(r))
+		}
+		return out
+	}
+	panic("unknown encoding " + encoding)
 }

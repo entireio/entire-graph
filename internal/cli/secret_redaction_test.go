@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/entireio/entire-graph/internal/redact"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -43,6 +44,14 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 		"def multi(passphrase=\"\"\"\n"+triplePassword+"\n\"\"\"):\n    return passphrase\n\n"+
 		"def main():\n    return connect(password=\""+password+"\", api_token=\""+token+"\")\n")
 	write(t, repo, "clean.py", "def clean():\n    return 1\n")
+	// Decoded sources: redaction runs on the text the engines decode.
+	utf16Source := "def enc16(password=\"" + password + "\", mode=\"fast\"):\n    return mode\n"
+	encoded := []byte{0xFF, 0xFE}
+	for _, unit := range utf16.Encode([]rune(utf16Source)) {
+		encoded = append(encoded, byte(unit), byte(unit>>8))
+	}
+	write(t, repo, "enc16.py", string(encoded))
+	write(t, repo, "enc1252.py", "# caf\xe9\ndef enc1252(token=\""+token+"\", mode=\"fast\"):\n    return mode\n")
 	write(t, repo, "deploy/values.yaml", "db:\n  password: "+yamlPassword+"\n  host: db.example.invalid\n")
 	write(t, repo, "app.js", "function connect(password = \""+password+"\", token = '"+token+"', retries = 3) {\n  return password;\n}\n"+
 		"const login = (url = \""+url(password)+"\", name = \"ok\") => url;\n"+
@@ -88,7 +97,9 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 			run("def", "connect", "--file", "app.py", "--format", "text") +
 			run("def", "prompt", "--format", "text") +
 			run("def", "multi", "--format", "text") +
-			run("def", "readConfig", "--format", "text"),
+			run("def", "readConfig", "--format", "text") +
+			run("def", "enc16", "--format", "text") +
+			run("def", "enc1252", "--format", "text"),
 	}
 	for _, format := range []string{"text", "agent", "json"} {
 		for _, query := range []string{"connect to the database with a password", "login with a token", "database url settings", "prompt template", "multi passphrase", "replica", "read config primary region", "db password host values"} {
@@ -133,6 +144,11 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 	}
 
 	// Controls: ordinary values stay readable, and the rewrites are visible.
+	for _, decoded := range []string{"def enc16(password=<redacted>, mode=", "def enc1252(token=<redacted>, mode="} {
+		if !strings.Contains(outputs["symbols"], decoded) {
+			t.Errorf("symbols lacks the decoded, redacted signature %q", decoded)
+		}
+	}
 	for _, kept := range []string{`def plain(name=\"hello\", url=\"https://example.invalid/x\")`, `region = \"eu-west-1\"`, "retries=3", "<redacted>"} {
 		if !strings.Contains(outputs["symbols"], kept) {
 			t.Errorf("symbols output lost %s", kept)

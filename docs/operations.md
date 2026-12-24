@@ -219,6 +219,15 @@ line-ending-only difference does not count. It compares at most 512 files
 and 64 MiB per answer; files it could not compare are counted in one
 `W_HEAD_DRIFT_UNCHECKED` run warning.
 
+`def`, `neighbors` and `impact` also add the run warning
+`W_QUOTED_SOURCE_REWRITTEN`, one per file, when the source they quote from
+that file was rewritten before it was shown: credential values masked, bidi
+controls or chat-template tokens neutralised (see
+[trust-and-security.md](trust-and-security.md)). Like the drift warnings it
+is printed after the text or agent answer and never counts toward coverage;
+the quoted lines are then not the file's own bytes, so read the file before
+using one as an edit anchor.
+
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
 
