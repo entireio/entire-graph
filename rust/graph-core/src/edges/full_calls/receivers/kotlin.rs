@@ -120,10 +120,12 @@ pub(super) fn shadows(
     methods: &Types,
     names_type: impl Fn(&str) -> bool,
 ) -> Shadows {
-    let receivers: HashSet<&str> = re!(r"\b([A-Za-z_]\w*)\s*(?:\?\.|!!\.|\.)\s*[A-Za-z_]\w*")
-        .captures_iter(block)
-        .map(|c| c.get(1).unwrap().as_str())
-        .collect();
+    // A receiver, or a value invoked before a call, as in `Fallback().icon()`.
+    let receivers: HashSet<&str> =
+        re!(r"\b([A-Za-z_]\w*)\s*(?:\([^()]*\)\s*)?(?:\?\.|!!\.|\.)\s*[A-Za-z_]\w*")
+            .captures_iter(block)
+            .map(|c| c.get(1).unwrap().as_str())
+            .collect();
     let receivers: HashSet<&str> = receivers.into_iter().filter(|n| names_type(n)).collect();
     let mut out = Shadows::new();
     if receivers.is_empty() {
@@ -154,6 +156,41 @@ pub(super) fn shadows(
     for &(_, name, ty) in &params {
         add(name, ty, 0..text.len(), Source::Parameter);
     }
+    // The type of a local from its annotation or its `= ...` initializer.
+    let local_type = |name: &str, annotation: Option<&str>, init: &str| {
+        annotation
+            .map(str::to_owned)
+            .or_else(|| {
+                // A constructor, never a member call such as Factory.create().
+                re!(r"^\s*=\s*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*\(")
+                    .captures(init)
+                    .map(|t| t[1].to_owned())
+            })
+            .or_else(|| {
+                // An alias. A bare name may be a parameter or another value,
+                // whose type it copies; otherwise it names an object, as in
+                // `val Fallback = Fallback`.
+                let c = re!(r"^\s*=\s*((?:[a-z_]\w*\.)*)([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$")
+                    .captures(init)?;
+                let alias = c.get(2).unwrap().as_str();
+                if c[1].is_empty() && !alias.contains('.') {
+                    if let Some(&(_, _, ty)) = params.iter().find(|p| p.1 == alias) {
+                        return Some(ty.to_owned());
+                    }
+                    if let Some((ty, _)) = methods.get(alias) {
+                        return Some(ty.clone());
+                    }
+                }
+                Some(alias.to_owned())
+            })
+            .or_else(|| {
+                methods
+                    .get(name)
+                    .filter(|(_, s)| matches!(s, Source::Local | Source::Factory))
+                    .map(|(t, _)| t.clone())
+            })
+            .unwrap_or_default()
+    };
     // A local is visible from the statement after its declaration to the
     // end of its block. Its initializer still reads the outer name.
     for c in &locals {
@@ -161,39 +198,11 @@ pub(super) fn shadows(
         let start = statement_end(block, whole.end());
         let end = delimiters.block_end(whole.start());
         if let Some(name) = c.get(1).map(|m| m.as_str()) {
-            let ty = c
-                .get(3)
-                .map(|m| m.as_str().to_owned())
-                .or_else(|| {
-                    // A constructor, never a member call such as Factory.create().
-                    re!(r"^\s*=\s*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*\(")
-                        .captures(&block[whole.end()..start])
-                        .map(|t| t[1].to_owned())
-                })
-                .or_else(|| {
-                    // An alias. A bare name may be a parameter or another
-                    // value, whose type it copies; otherwise it names an
-                    // object, as in `val Fallback = Fallback`.
-                    let c = re!(r"^\s*=\s*((?:[a-z_]\w*\.)*)([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$")
-                        .captures(&block[whole.end()..start])?;
-                    let alias = c.get(2).unwrap().as_str();
-                    if c[1].is_empty() && !alias.contains('.') {
-                        if let Some(&(_, _, ty)) = params.iter().find(|p| p.1 == alias) {
-                            return Some(ty.to_owned());
-                        }
-                        if let Some((ty, _)) = methods.get(alias) {
-                            return Some(ty.clone());
-                        }
-                    }
-                    Some(alias.to_owned())
-                })
-                .or_else(|| {
-                    methods
-                        .get(name)
-                        .filter(|(_, s)| matches!(s, Source::Local | Source::Factory))
-                        .map(|(t, _)| t.clone())
-                })
-                .unwrap_or_default();
+            let ty = local_type(
+                name,
+                c.get(3).map(|m| m.as_str()),
+                &block[whole.end()..start],
+            );
             add(name, &ty, start..end, Source::Local);
         } else if let Some(list) = c.get(2) {
             for item in items(list.as_str()) {
@@ -203,29 +212,57 @@ pub(super) fn shadows(
             }
         }
     }
-    // A loop variable is visible in the loop body only.
-    for m in re!(r"\bfor\s*\(").find_iter(block) {
-        let open = m.end() - 1;
+    // A loop variable, a caught exception and a `when (val x = ...)`
+    // subject are visible in the body that follows their header only.
+    for c in re!(r"\b(for|catch|when)\s*\(").captures_iter(block) {
+        let open = c.get(0).unwrap().end() - 1;
         // An unclosed header binds nothing.
         let Some(&header_end) = delimiters.close.get(&open) else {
             continue;
         };
         let header = &block[open + 1..header_end - 1];
-        let Some(c) = re!(r"^\s*(\([^()]*\)|[A-Za-z_]\w*(?:\s*:\s*[A-Za-z_][\w.]*)?)\s+in\b")
-            .captures(header)
-        else {
-            continue;
-        };
         let rest = &block[header_end..];
         let body = header_end + rest.len() - rest.trim_start().len();
-        let end = if text.get(body) == Some(&b'{') {
+        let braced = text.get(body) == Some(&b'{');
+        let end = if braced {
             delimiters.close(body)
         } else {
             rest.find(['\n', ';'])
                 .map_or(text.len(), |i| header_end + i)
         };
-        for (name, ty) in bound(&c[1]) {
-            add(name, ty, header_end..end, Source::Local);
+        match &c[1] {
+            "for" => {
+                let Some(h) =
+                    re!(r"^\s*(\([^()]*\)|[A-Za-z_]\w*(?:\s*:\s*[A-Za-z_][\w.]*)?)\s+in\b")
+                        .captures(header)
+                else {
+                    continue;
+                };
+                for (name, ty) in bound(&h[1]) {
+                    add(name, ty, header_end..end, Source::Local);
+                }
+            }
+            "catch" if braced => {
+                if let Some(h) =
+                    re!(r"^\s*([A-Za-z_]\w*\s*:\s*[A-Za-z_][\w.]*)\s*$").captures(header)
+                {
+                    for (name, ty) in bound(&h[1]) {
+                        add(name, ty, header_end..end, Source::Local);
+                    }
+                }
+            }
+            "when" if braced => {
+                let Some(h) =
+                    re!(r"^\s*val\s+([A-Za-z_]\w*)(?:\s*:\s*([A-Za-z_][\w.]*))?").captures(header)
+                else {
+                    continue;
+                };
+                let name = h.get(1).unwrap().as_str();
+                let init = &header[h.get(0).unwrap().end()..];
+                let ty = local_type(name, h.get(2).map(|m| m.as_str()), init);
+                add(name, &ty, header_end..end, Source::Local);
+            }
+            _ => {}
         }
     }
     // A lambda parameter list sits on the line of its brace, before `->`.

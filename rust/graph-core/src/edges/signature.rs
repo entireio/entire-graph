@@ -173,6 +173,14 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
 }
 // A Kotlin parameter name is a value, even where it spells an object or
 // class. Blank it so only the declared types remain type references.
+fn kotlin_names_masked(list: &str) -> String {
+    let mut text = list.to_owned();
+    for (at, name, _) in kotlin_parameters(list) {
+        text.replace_range(at..at + name.len(), &" ".repeat(name.len()));
+    }
+    text
+}
+
 fn kotlin_parameter_names_masked(s: &Symbol) -> std::borrow::Cow<'_, str> {
     let params = if s.language == "Kotlin" {
         parameter_list(&s.signature)
@@ -184,10 +192,7 @@ fn kotlin_parameter_names_masked(s: &Symbol) -> std::borrow::Cow<'_, str> {
     }
     let base = params.as_ptr() as usize - s.signature.as_ptr() as usize;
     let mut text = s.signature.clone();
-    for (at, name, _) in kotlin_parameters(params) {
-        let at = base + at;
-        text.replace_range(at..at + name.len(), &" ".repeat(name.len()));
-    }
+    text.replace_range(base..base + params.len(), &kotlin_names_masked(params));
     text.into()
 }
 
@@ -765,6 +770,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                     1 => {
                         let (params, ret) = parts(s);
+                        // Without parsed types the list still holds the names.
+                        let masked;
+                        let params = if s.language == "Kotlin" && s.signature_types.is_none() {
+                            masked = kotlin_names_masked(params);
+                            masked.as_str()
+                        } else {
+                            params
+                        };
                         for (text, kind, reason) in [
                             (
                                 params,

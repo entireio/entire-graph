@@ -280,3 +280,39 @@ fn a_local_aliasing_a_parameter_takes_the_parameter_type() {
     // Control: with no such value, the name is the object.
     assert_eq!(calls("Q.g"), ["CALLS Q.g -> Other.icon"]);
 }
+
+#[test]
+fn catch_parameters_when_subjects_and_function_values_are_bindings() {
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Oops : Exception() { fun icon() = 4 }\nclass P(val Fallback: Other)\nclass Panel {\n    fun ft(Fallback: () -> Other) = Fallback().icon()\n    fun made() = Fallback.icon()\n    fun c() { try { } catch (Fallback: Oops) { Fallback.icon() }; Fallback.icon() }\n    fun w(): Int = when (val Fallback = Other()) { else -> Fallback.icon() }\n    fun subject(x: Any): Int = when (x) { Fallback -> Fallback.icon() else -> 0 }\n}\n";
+    let all = relations(&[("A.kt", source)]);
+    let calls = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS "))
+            .collect::<Vec<_>>()
+    };
+    // Invoking a function-typed parameter constructs nothing.
+    assert_eq!(calls("Panel.ft"), Vec::<&str>::new());
+    assert_eq!(calls("Panel.made"), ["CALLS Panel.made -> Fallback.icon"]);
+    // The caught exception is the binding inside its block only.
+    assert_eq!(
+        calls("Panel.c"),
+        [
+            "CALLS Panel.c -> Fallback.icon",
+            "CALLS Panel.c -> Oops.icon"
+        ]
+    );
+    assert_eq!(calls("Panel.w"), ["CALLS Panel.w -> Other.icon"]);
+    assert_eq!(
+        calls("Panel.subject"),
+        ["CALLS Panel.subject -> Fallback.icon"]
+    );
+    // A constructor parameter name is a value: no type use of the object.
+    assert_eq!(
+        from(&all, "P.constructor")
+            .into_iter()
+            .filter(|r| r.contains("Fallback"))
+            .collect::<Vec<_>>(),
+        Vec::<&str>::new()
+    );
+}

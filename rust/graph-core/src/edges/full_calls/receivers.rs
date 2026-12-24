@@ -1240,7 +1240,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, emit);
+        self.chains(idx, from, &stripped, &vars, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -1438,7 +1438,14 @@ impl<'a> Calls<'a> {
         );
     }
 
-    fn chains(&self, idx: &Index<'_>, from: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn chains(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        vars: &Variables,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         if !block.contains(')') {
             return;
         }
@@ -1495,6 +1502,16 @@ impl<'a> Calls<'a> {
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.as_bytes()[0].is_ascii_uppercase())
+                {
+                    continue;
+                }
+                // A Kotlin value named like a type, such as a parameter of
+                // function type, is invoked here rather than constructed.
+                if ctor
+                    && from.language == "Kotlin"
+                    && vars
+                        .shadow_at(receiver, c.get(1).unwrap().start())
+                        .is_some()
                 {
                     continue;
                 }
