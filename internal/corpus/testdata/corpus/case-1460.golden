@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=11 relations=25 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=11 relations=21 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "mathx/mathx.go" Go
@@ -18,13 +18,9 @@ symbol Go:worker/worker.go:function:Run 7-14 "func Run(items []int) int"
 symbol Go:worker/worker.go:function:sweepRow 16-18 "func sweepRow(s int, clean func(int) string) string"
 CALLS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.92 file/symbol
 CALLS Go:server/server.go:function:Start -> Go:server/client.go:function:newClient package 0.8 module/symbol
-CALLS Go:worker/worker.go:function:Run -> Go:mathx/mathx.go:function:max name_only 0.68 workspace/symbol
 CALLS Go:worker/worker.go:function:Run -> Go:worker/worker.go:function:newClient exact 0.92 file/symbol
-CALLS Go:worker/worker.go:function:sweepRow -> Go:mathx/mathx.go:function:clean name_only 0.68 workspace/symbol
 DATA_FLOWS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.7 file/symbol
-DATA_FLOWS Go:mathx/mathx.go:function:clean -> Go:worker/worker.go:function:sweepRow name_only 0.68 workspace/symbol
 DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:mathx/mathx.go:function:Clamp exact 0.75 file/symbol
-DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:worker/worker.go:function:Run name_only 0.68 workspace/symbol
 DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
 DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:Clamp exact 1 file/symbol
 DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:clean exact 1 file/symbol
@@ -41,4 +37,4 @@ RETURNS_TYPE Go:worker/worker.go:function:newClient -> Go:worker/worker.go:type:
 SIMILAR_TO Go:server/client.go:function:newClient -> Go:worker/worker.go:function:newClient pattern 1 workspace/symbol
 USES_TYPE Go:server/client.go:function:newClient -> Go:server/client.go:type:client exact 0.85 file/symbol
 USES_TYPE Go:worker/worker.go:function:newClient -> Go:worker/worker.go:type:client exact 0.85 file/symbol
-records sha256 118ac30f2148d22b2fb2491e25fdb302eaa5ba73b8af9ec75defc953c13ad15d
+records sha256 0326dccc4fc897d0f0a14538d6db4e0373de9e1a72ea4239f5e927dbc66a495d

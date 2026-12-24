@@ -31,3 +31,17 @@ func TestIndexTextNamesRunWarnings(t *testing.T) {
 		t.Fatalf("a graph warning was named as a run warning:\n%s", text)
 	}
 }
+
+func TestIndexTextBoundsMisses(t *testing.T) {
+	var out bytes.Buffer
+	r := indexResponse{}
+	for range indexTextPartialFailures + 2 {
+		r.FilesNotReused = append(r.FilesNotReused, sem.IndexMiss{Path: "example.go", Reason: "forced rebuild"})
+	}
+	if err := writeIndexText(&out, r, ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out.String(), "example.go (forced rebuild)") != indexTextPartialFailures || !strings.Contains(out.String(), "2 more — run with --format json") {
+		t.Fatal(out.String())
+	}
+}

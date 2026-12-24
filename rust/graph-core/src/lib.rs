@@ -74,6 +74,17 @@ fn parse_declarations(f: &mut File, full: bool) -> (Parsed, Option<fallback::com
     }
 }
 
+fn apply_vue_view(f: &mut File, syntax_only: bool) {
+    let view = fallback::vue::view(&f.content);
+    f.content = view.script;
+    f.script_sources = view.sources;
+    if !syntax_only && !view.blocks.is_empty() {
+        f.vue_blocks = view.blocks;
+        f.vue_setup = view.setup;
+        f.vue_template = view.markup;
+    }
+}
+
 /// Stores a file's parse result and returns its warnings.
 fn apply_declarations(
     key: &str,
@@ -87,14 +98,7 @@ fn apply_declarations(
         }
     }
     if f.language == "Vue" {
-        let view = fallback::vue::view(&f.content);
-        f.content = view.script;
-        f.script_sources = view.sources;
-        if !syntax_only && !view.blocks.is_empty() {
-            f.vue_blocks = view.blocks;
-            f.vue_setup = view.setup;
-            f.vue_template = view.markup;
-        }
+        apply_vue_view(f, syntax_only);
     }
     f.call_exclusions = parsed.call_exclusions;
     f.powershell = parsed.powershell;

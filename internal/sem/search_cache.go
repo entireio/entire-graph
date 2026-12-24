@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
@@ -836,6 +837,16 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	var snapshot ProviderSnapshot
 	var cacheHit bool
+	if options.IndexMisses != nil {
+		*options.IndexMisses = []IndexMiss{}
+	}
+	if options.IndexTimings != nil {
+		*options.IndexTimings = IndexTimings{}
+	}
+	options.extraction = newIndexExtraction(ctx, cacheDir, absRepo, repositoryKey, providerVersion, options)
+	if options.IndexFilesReused != nil {
+		*options.IndexFilesReused = 0
+	}
 	// The load below writes nothing (persistBuilt is false), so a digest it
 	// hashes while checking the store sidecar still describes the entry when
 	// the hit's sidecar repair checks it again.
@@ -849,6 +860,19 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		options.cacheDamage = damage
 		// The complete entry is persisted below, verified, rather than best effort here.
 		snapshot, cacheHit, err = loadOrBuildSearchSnapshotPersisting(hitCtx, absRepo, providerVersion, options, cacheDir, false, nil, false)
+		// A damaged frame or a companion that does not implement reuse
+		// cannot prevent a normal index. Never retry cancellation.
+		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
+			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
+			options.extraction = &indexExtraction{entry: options.extraction.entry, retry: true}
+			if options.IndexTimings != nil {
+				*options.IndexTimings = IndexTimings{}
+			}
+			if options.IndexMisses != nil {
+				*options.IndexMisses = []IndexMiss{}
+			}
+			snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
+		}
 	}
 	if err != nil {
 		return ProviderSnapshot{}, false, err
@@ -876,7 +900,12 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// start failing on, say, a full disk. The complete entry is durable and
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
-		if err := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey); err != nil {
+		repairStart := time.Now()
+		repairErr := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey)
+		if t := options.IndexTimings; t != nil {
+			t.StorePublication = time.Since(repairStart).Seconds() * 1000
+		}
+		if err := repairErr; err != nil {
 			if ctx.Err() != nil {
 				return ProviderSnapshot{}, false, ctx.Err()
 			}
@@ -889,7 +918,13 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		if symbols, relations, ok := readSearchSnapshotCounts(entry); !ok || symbols != stats.Symbols || relations != stats.Relations {
 			_ = writeSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot})
 		}
+		if options.IndexFilesReused != nil {
+			*options.IndexFilesReused = stats.Files
+		}
 		return snapshot, true, nil
+	}
+	if options.extraction != nil && options.IndexFilesReused != nil {
+		*options.IndexFilesReused = options.extraction.reused
 	}
 	if options.ForceRebuild {
 		// Match loadOrBuildSearchSnapshot's re-stamp: report the commit this call
@@ -902,13 +937,18 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// any earlier entry in place, and say why nothing was stored.
 		return damage.annotate(withSnapshotNotCached(snapshot)), false, nil
 	}
+	serializeStart := time.Now()
 	cache := newCachedSearchSnapshot(providerVersion, commit, tree, options, snapshot, ctx)
-	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest)
+	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest, options.IndexTimings)
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("persist preindex snapshot: %w", err)
 	}
 	if storeErr != nil && ctx.Err() != nil {
 		return ProviderSnapshot{}, false, ctx.Err()
+	}
+	options.extraction.publish(snapshot.Header)
+	if t := options.IndexTimings; t != nil {
+		t.Serialization = time.Since(serializeStart).Seconds()*1000 - t.StorePublication
 	}
 	// A sidecar that could not be written does not fail the index, for the
 	// reason given on the hit path above; it is a header warning instead.
@@ -960,6 +1000,7 @@ func persistVerifiedSearchSnapshot(
 	entry cacheEntry,
 	cache cachedSearchSnapshot,
 	readPersistedDigest func(cacheEntry) (cacheDigest, error),
+	timings *IndexTimings,
 ) (storeErr, err error) {
 	if err := refuseTruncatedSnapshot(cache); err != nil {
 		return nil, err
@@ -983,7 +1024,12 @@ func persistVerifiedSearchSnapshot(
 			// The explicit prebuild is exactly where a reader expects the
 			// sidecar to exist. Its failure does not fail the persist, as in
 			// writeSearchSnapshotAndStore; it is returned as storeErr.
-			return writeSearchStoreSidecar(ctx, entry, written.String(), &cache), nil
+			start := time.Now()
+			storeErr = writeSearchStoreSidecar(ctx, entry, written.String(), &cache)
+			if timings != nil {
+				timings.StorePublication = time.Since(start).Seconds() * 1000
+			}
+			return storeErr, nil
 		}
 	}
 	return nil, verifyErr
@@ -2079,7 +2125,7 @@ func (note *cacheDamageNote) annotate(snapshot ProviderSnapshot) ProviderSnapsho
 	snapshot.Header.Warnings = append(warnings, ProviderWarning{
 		Code:                 CacheEntryRebuiltCode,
 		Severity:             "warning",
-		EffectOnCompleteness: "none: the cached snapshot for this tree could not be read, so it was rebuilt and this answer comes from the rebuild",
+		EffectOnCompleteness: "none: a cache entry could not be used, so this answer comes from a rebuild",
 		EffectScope:          DiagnosticEffectScope(CacheEntryRebuiltCode, ""),
 		Detail:               note.err.Error(),
 	})

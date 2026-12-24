@@ -349,7 +349,12 @@ fn type_parameter<'a>(
         |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
     match state {
         Generics::Candidates(names) if candidate(names) => {
-            let scopes = generics::scopes(&f.path, &f.language, &f.content);
+            let scan = || generics::scopes(&f.path, &f.language, &f.content);
+            let scopes = if let Some(facts) = &f.facts {
+                crate::model::file_facts(&facts.scopes, scan).to_vec()
+            } else {
+                scan().unwrap_or_default()
+            };
             *state = Generics::Parsed(names.take(), scopes);
         }
         Generics::Parsed(names, _) if candidate(names) => {}
