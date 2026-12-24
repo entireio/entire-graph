@@ -1204,3 +1204,39 @@ namespace Acme.Gen {
     absent(&rows, "CONSTRUCTS", "method:C.Make", "B.cs:class:Widget");
     resolved(&rows, "CONSTRUCTS", "method:C.Plain", "B.cs:class:Widget");
 }
+
+#[test]
+fn a_rust_path_call_skips_inline_module_items() {
+    let files = [
+        ("Cargo.toml", CARGO),
+        (
+            "src/main.rs",
+            "mod jobs;\nfn main() { crate::jobs::enqueue(); crate::jobs::internal::enqueue(); }",
+        ),
+        ("src/jobs.rs", "mod internal {\n    pub fn enqueue() {}\n}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(edge(&rows, "CALLS", "function:main", "enqueue")
+        .is_none_or(|r| r.reason != "Rust path call resolved through module files"));
+}
+
+#[test]
+fn a_csharp_field_hides_a_static_import() {
+    let user = "using static N.Logger;
+namespace App {
+  public class User {
+    System.Action Write;
+    System.Action Log { get; set; }
+    void Go() { Write(); Log(); }
+  }
+}";
+    let logger = "namespace N { public static class Logger { public static void Write() {} public static void Log() {} } }";
+    let rows = snapshot(&[("A.cs", user), ("L.cs", logger)], true);
+    for to in ["L.cs:method:Logger.Write", "L.cs:method:Logger.Log"] {
+        assert!(
+            edge(&rows, "CALLS", "method:User.Go", to)
+                .is_none_or(|r| r.resolution != "import_resolved"),
+            "{to}"
+        );
+    }
+}

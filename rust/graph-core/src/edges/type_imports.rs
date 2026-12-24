@@ -322,6 +322,24 @@ impl Scope {
     }
 }
 
+// The type parameters listed directly after `name` as a whole word in a
+// declaration, not inside a return type that merely contains the name.
+fn type_parameters<'s>(signature: &'s str, name: &str) -> impl Iterator<Item = &'s str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let list = signature.match_indices(name).find_map(|(at, _)| {
+        let before = signature[..at].chars().next_back();
+        let rest = &signature[at + name.len()..];
+        if before.is_some_and(word) || rest.starts_with(word) {
+            return None;
+        }
+        let rest = rest.trim_start().strip_prefix('<')?;
+        Some(&rest[..rest.find('>')?])
+    });
+    list.into_iter()
+        .flat_map(|list| list.split(','))
+        .filter_map(|p| p.split_whitespace().last())
+}
+
 fn swift_target(path: &str) -> Option<&str> {
     let mut parts = directory(path).split('/');
     parts.find(|s| matches!(*s, "Sources" | "Tests"))?;
@@ -498,17 +516,8 @@ impl<'a> Index<'a> {
                 .filter(move |s| s.source_start_byte <= at && at < s.source_end_byte)
         };
         // A type parameter of an enclosing type or method is found first.
-        let generic = enclosing().any(|s| {
-            // The list directly after the declared name as a whole word,
-            // not a return type that merely contains the name.
-            let pattern = format!(r"\b{}\s*<([^<>]*)>", regex::escape(&s.name));
-            regex::Regex::new(&pattern).is_ok_and(|re| {
-                re.captures_iter(&s.signature).any(|c| {
-                    c[1].split(',')
-                        .any(|p| p.split_whitespace().last() == Some(name))
-                })
-            })
-        });
+        let generic =
+            enclosing().any(|s| type_parameters(&s.signature, &s.name).any(|p| p == name));
         // Then a type nested in an enclosing type, in any partial part.
         let nested = enclosing()
             .filter(|s| is_type(s))

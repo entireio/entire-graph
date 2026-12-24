@@ -148,8 +148,9 @@ impl Calls<'_> {
         targets
     }
     // Whether the caller's type, a partial part of it, or one of its base
-    // types declares one of `all`, following base lists by name.
-    fn csharp_hierarchy_declares(&self, from: &Symbol, all: &[&Symbol]) -> bool {
+    // types declares `name` (any member, or one of `all`), following base
+    // lists by name.
+    fn csharp_hierarchy_declares(&self, from: &Symbol, name: &str, all: &[&Symbol]) -> bool {
         let Some(owner) = self
             .source
             .symbols
@@ -176,9 +177,17 @@ impl Calls<'_> {
             for part in types(&ty.name).filter(|s| {
                 s.id == ty.id || path.is_some() && self.type_imports.type_path(&s.id) == path
             }) {
-                if all
-                    .iter()
-                    .any(|m| m.language == "C#" && m.container_id == part.id)
+                // Fields and properties (a delegate field, say) are members too,
+                // though the call index does not hold them.
+                let field = self.modules.file(&part.file_path).is_some_and(|f| {
+                    f.symbols
+                        .iter()
+                        .any(|m| m.container_id == part.id && m.name == name)
+                });
+                if field
+                    || all
+                        .iter()
+                        .any(|m| m.language == "C#" && m.container_id == part.id)
                 {
                     return true;
                 }
@@ -335,7 +344,7 @@ impl Calls<'_> {
             if !types.is_empty()
                 && !from.is_some_and(|f| {
                     csharp_local_declares(self.source, f, name)
-                        || self.csharp_hierarchy_declares(f, all)
+                        || self.csharp_hierarchy_declares(f, name, all)
                 })
             {
                 let members: Vec<_> = all

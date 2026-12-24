@@ -160,7 +160,17 @@ impl Calls<'_> {
                                     |(container, _)| container.rsplit('.').next() == Some(ty),
                                 )
                         }
-                        None => s.kind == "function",
+                        // A function of an inline `mod` block belongs to that module.
+                        None => {
+                            s.kind == "function"
+                                && s.container_id.is_empty()
+                                && !self.modules.file(path).is_some_and(|f| {
+                                    modules::in_inline_module(
+                                        &String::from_utf8_lossy(&f.content),
+                                        s.source_start_byte,
+                                    )
+                                })
+                        }
                     }
             });
             let (Some(to), None) = (targets.next(), targets.next()) else {

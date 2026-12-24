@@ -151,6 +151,30 @@ pub(in crate::edges) fn rust_bindings(content: &str, bind: &mut dyn FnMut(&str, 
     }
 }
 
+// Whether `offset` lies inside an inline `mod name { ... }` block, whose
+// items belong to that module rather than to the file's.
+pub(in crate::edges) fn in_inline_module(content: &str, offset: usize) -> bool {
+    if !content.contains("mod ") {
+        return false;
+    }
+    let masked = resolver::masked(content);
+    let mut blocks: Vec<bool> = vec![];
+    for c in re!(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{|[{}]").captures_iter(&masked) {
+        let m = c.get(0).unwrap();
+        if m.start() >= offset {
+            break;
+        }
+        match m.as_str() {
+            "{" => blocks.push(false),
+            "}" => {
+                blocks.pop();
+            }
+            _ => blocks.push(true),
+        }
+    }
+    blocks.contains(&true)
+}
+
 fn relative(current: &str, mut spec: &str) -> String {
     let mut parent = current;
     while let Some(tail) = spec.strip_prefix("super::") {
