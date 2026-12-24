@@ -320,7 +320,14 @@ command does so.
 ### Credential values in records and quoted source
 
 Files that are indexed can still hold credentials, so values are redacted where
-the graph would show them:
+the graph would show them. One rule applies to symbol records and to quoted
+source alike: any string literal, or run of adjacent or `+`-joined literals, is
+replaced when it is the value, at any nesting depth, of a binding, keyword
+argument, object or dictionary key, two-element pair (`("secret", …)`) or
+default whose name is credential-shaped, or when its joined text has a
+credential's shape (below), including a `NAME=value` or `name: value` line
+inside it. A case table in `internal/redact/testdata/secret-cases.json` is run
+by both the Go and the Rust tests:
 
 - **Symbol records.** A Python, JavaScript or TypeScript default argument that
   holds a string, and a top-level HCL setting (`.tf`, `.tfvars`, `.hcl`), show

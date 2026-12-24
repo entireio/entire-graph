@@ -1,6 +1,6 @@
 //! HCL declarations. Nested attributes belong to their block. Top-level
 //! attributes also occur without any blocks in Terraform variable files.
-use super::secrets::{secret_name, secret_text, REDACTED};
+use super::secrets::{secret_lines, secret_name, secret_text, REDACTED};
 use super::*;
 
 pub(super) fn walk(root: Node, src: &[u8]) -> Declarations {
@@ -97,7 +97,8 @@ fn secret_value(attribute: Node, src: &[u8]) -> bool {
     else {
         return false;
     };
-    if secret_text(value.text(src)) {
+    let text = value.text(src);
+    if secret_text(text) || secret_lines(&String::from_utf8_lossy(text)) {
         return true;
     }
     let mut stack = vec![(value, 0)];

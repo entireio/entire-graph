@@ -237,11 +237,17 @@ func Source(text string) (string, bool) {
 			}
 			continue
 		}
-		content := text[from:to]
-		if masked, maskChanged := maskLiteral(bindingPrefix(text, i), content); maskChanged {
-			out.WriteString(text[start:from])
-			out.WriteString(masked)
-			start = to
+		// A run of literals, adjacent (Python implicit concatenation) or
+		// joined by '+', possibly across lines, is one value: it shares the
+		// first literal's binding, and its joined text is judged for shape.
+		pieces := [][2]int{{from, to}}
+		if text[i] != '<' {
+			pieces, next = literalRun(text, pieces, next, state)
+		}
+		for _, piece := range maskRun(text, bindingPrefix(text, i), pieces) {
+			out.WriteString(text[start:piece.from])
+			out.WriteString(piece.masked)
+			start = piece.to
 			changed = true
 		}
 		if newline := strings.LastIndexByte(text[i:next], '\n'); newline >= 0 {
@@ -507,6 +513,18 @@ func bindingPrefix(text string, i int) string {
 			if open < 0 {
 				return bindingWord(before)
 			}
+			// A two-element pair whose first element names the second,
+			// ("secret", "…") or ["token", "…"]: the name binds the value.
+			if crossed {
+				// A call's argument list is no pair: f("password", "value").
+				opener := strings.TrimRight(trimmed[:open], " \t\r\n")
+				call := len(opener) >= 2 && (isAlnum(opener[len(opener)-2]) || strings.IndexByte("_$)]", opener[len(opener)-2]) >= 0)
+				if !call && (strings.HasSuffix(opener, "(") || strings.HasSuffix(opener, "[")) {
+					if name := trimmed[open+1 : len(trimmed)-1]; SecretName(name) {
+						return name + " = "
+					}
+				}
+			}
 			p = trimmed[:open]
 			if !crossed {
 				// An adjacent literal, password="" "…": implicit concatenation
@@ -548,6 +566,143 @@ func bindingWord(prefix string) string {
 	return prefix
 }
 
+// maxRunPieces bounds how many literals one run joins.
+const maxRunPieces = 64
+
+// literalRun extends a run of string literals from the literal ending at
+// next: the following literal joins it when only whitespace, line breaks and
+// at most one '+' separate them (a Python string prefix may lead it). It
+// returns the pieces' content spans and the index just past the run.
+func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]int, int) {
+	for len(pieces) < maxRunPieces {
+		j, plus := next, false
+		for j < len(text) && j-next < maxBinding {
+			switch {
+			case text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n':
+				j++
+				continue
+			case text[j] == '+' && !plus && (j+1 >= len(text) || text[j+1] != '+' && text[j+1] != '='):
+				plus = true
+				j++
+				continue
+			}
+			break
+		}
+		k := j
+		for k < len(text) && k-j < 2 && strings.IndexByte("rbfuRBFU", text[k]) >= 0 {
+			k++
+		}
+		if k >= len(text) || strings.IndexByte("\"'`", text[k]) < 0 || (j == next && k == j) {
+			return pieces, next
+		}
+		from, to, after, ok := literalAt(text, k, state)
+		if !ok {
+			return pieces, next
+		}
+		pieces, next = append(pieces, [2]int{from, to}), after
+	}
+	return pieces, next
+}
+
+type maskedPiece struct {
+	from, to int
+	masked   string
+}
+
+// maskRun applies the shared rule to a run of literal pieces bound by
+// before: under a credential-shaped binding, or when the joined text has a
+// credential's shape, every piece is masked; otherwise each piece is masked
+// line by line (maskLiteral).
+func maskRun(text, before string, pieces [][2]int) []maskedPiece {
+	var joined strings.Builder
+	for _, piece := range pieces {
+		joined.WriteString(text[piece[0]:piece[1]])
+	}
+	whole := secretKey(before) || (len(pieces) > 1 && (SecretText(joined.String()) || dsnAt(strings.TrimSpace(joined.String()))))
+	var out []maskedPiece
+	for _, piece := range pieces {
+		content := text[piece[0]:piece[1]]
+		var masked string
+		var changed bool
+		if whole {
+			masked, changed = maskLines(content)
+		} else {
+			masked, changed = maskLiteral(before, content)
+		}
+		if changed {
+			out = append(out, maskedPiece{piece[0], piece[1], masked})
+		}
+	}
+	return out
+}
+
+// maskLines masks every non-blank line of a literal's content, keeping its
+// indentation and line breaks.
+func maskLines(content string) (string, bool) {
+	lines := strings.Split(content, "\n")
+	changed := false
+	for index, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed == Marker || onlyAsterisks(trimmed) {
+			continue
+		}
+		lead := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		lines[index] = lead + mask(line[len(lead):])
+		changed = true
+	}
+	return strings.Join(lines, "\n"), changed
+}
+
+// SecretLine reports whether a line binds a credential-shaped name to a
+// value that reads as a credential: NAME=value (env, ini, properties, also
+// after "export ") or name: value (YAML, also as a "- " list item). The
+// value is one token of token characters with a letter and a digit, so
+// password: str or token=TOKEN stay readable. The Rust engine applies the
+// same rule (secrets::secret_lines).
+func SecretLine(line string) bool {
+	_, _, ok := secretLineValue(line)
+	return ok
+}
+
+// secretLineValue returns the span of the value a credential line binds.
+func secretLineValue(line string) (int, int, bool) {
+	offset := len(line) - len(strings.TrimLeft(line, " \t"))
+	rest := line[offset:]
+	for _, prefix := range []string{"- ", "export "} {
+		if tail, ok := strings.CutPrefix(rest, prefix); ok {
+			offset, rest = offset+len(prefix), tail
+		}
+	}
+	name := 0
+	for name < len(rest) && (isAlnum(rest[name]) || strings.IndexByte("_.-", rest[name]) >= 0) {
+		name++
+	}
+	if name == 0 || !SecretName(rest[:name]) {
+		return 0, 0, false
+	}
+	after := rest[name:]
+	spaced := strings.TrimLeft(after, " \t")
+	switch {
+	case strings.HasPrefix(spaced, "="):
+	case strings.HasPrefix(spaced, ":") && len(spaced) > 1 && (spaced[1] == ' ' || spaced[1] == '\t'):
+	default:
+		return 0, 0, false
+	}
+	value := strings.Trim(spaced[1:], " \t\r")
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		value = value[1 : len(value)-1]
+	}
+	if !bareCredential(value) {
+		return 0, 0, false
+	}
+	start := offset + name + len(after) - len(spaced) + 1
+	at := strings.Index(line[start:], value)
+	if at < 0 {
+		return 0, 0, false
+	}
+	return start + at, start + at + len(value), true
+}
+
 // maskLiteral masks a literal's content as Source describes, given the text
 // before it on its opening line.
 func maskLiteral(before, content string) (string, bool) {
@@ -569,6 +724,11 @@ func maskLiteral(before, content string) (string, bool) {
 		if all || inKey || SecretText(line) || dsnAt(trimmed) {
 			lead := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 			lines[index] = lead + mask(line[len(lead):])
+			changed = true
+		} else if from, to, ok := secretLineValue(line); ok {
+			// token=… or password: … as a line of a heredoc or multi-line
+			// string: the value is masked, the name stays.
+			lines[index] = line[:from] + mask(line[from:to]) + line[to:]
 			changed = true
 		}
 		if inKey && strings.HasPrefix(trimmed, "-----END") {

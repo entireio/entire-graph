@@ -236,6 +236,28 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
                 }
                 continue;
             }
+            // A readable default can still hold credentials inside its value:
+            // a string run under a credential-named key, keyword or pair
+            // (cfg={"secret": "…"}, dict(secret="…"), [("secret", "…")]),
+            // or a run whose joined text has a credential's shape
+            // (conn=("mysql://u:…" "@h"), url = "…" + "…"). Those spans are
+            // replaced in place; the rest of the default stays readable.
+            let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
+            let mut spans = Vec::new();
+            value_spans(value, src, false, &mut spans);
+            let shown = if spans.is_empty() {
+                whole.clone()
+            } else {
+                let mut text = Vec::with_capacity(value.end() - n.start());
+                let mut at = n.start();
+                for span in &spans {
+                    text.extend_from_slice(&src[at..span.start]);
+                    text.extend_from_slice(REDACTED.as_bytes());
+                    at = span.end;
+                }
+                text.extend_from_slice(&src[at..value.end()]);
+                normalize(&String::from_utf8_lossy(&text))
+            };
             // Defaults are met in source order, so the cursor moves past one
             // that stays readable: a later default's text inside its value
             // (note='password="x"', password="x") is not the later one. It
@@ -243,15 +265,18 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             // to come inside it: a destructuring pattern's own (in its left
             // side) or a lambda's or arrow function's in its value
             // (cb=lambda password="x": 0).
-            let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
             if let Some(at) = signature[cursor..].find(&whole) {
-                cursor += at;
+                let at = cursor + at;
+                if shown != whole {
+                    signature.replace_range(at..at + whole.len(), &shown);
+                }
+                cursor = at;
                 if matches!(
                     name.ty(),
                     b"identifier" | b"shorthand_property_identifier_pattern"
                 ) && !holds_default(value)
                 {
-                    cursor += whole.len();
+                    cursor += shown.len();
                 }
             }
         }
@@ -284,6 +309,169 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
     if signature != e.signature {
         e.id_signature = Some(std::mem::replace(&mut e.signature, signature).into());
     }
+}
+
+// The spans, in source order, of the string runs inside a default's value
+// that the shared rule replaces: a run that is the value of a key, keyword or
+// two-element pair whose name is credential-shaped (`named`), or whose joined
+// text has a credential's shape (secret_text) or holds a credential line
+// (secret_lines). Nested parameter defaults are left to the caller's walk.
+fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Range<usize>>) {
+    let mut stack = vec![(node, named, 0)];
+    while let Some((n, named, depth)) = stack.pop() {
+        if depth >= LIMIT || (depth > 0 && default_parts(n).is_some()) {
+            continue;
+        }
+        if let Some(joined) = string_run(n, src) {
+            if (named && !joined.is_empty())
+                || secret_text(joined.as_bytes())
+                || secret_lines(&joined)
+            {
+                spans.push(n.start()..n.end());
+            }
+            continue;
+        }
+        let children = n.children();
+        let pair = match n.ty() {
+            b"pair" => n.field(b"key").zip(n.field(b"value")),
+            b"keyword_argument" => n.field(b"name").zip(n.field(b"value")),
+            // A two-element tuple, list or array whose first element is a
+            // string naming the second: [("secret", "…")], [["token", "…"]].
+            b"tuple" | b"list" | b"array" => {
+                let elements: Vec<_> = children
+                    .iter()
+                    .copied()
+                    .filter(|c| !matches!(c.ty(), b"(" | b")" | b"[" | b"]" | b","))
+                    .collect();
+                match elements[..] {
+                    [key, value] if string_run(key, src).is_some() => Some((key, value)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((key, value)) = pair {
+            let name = string_run(key, src)
+                .unwrap_or_else(|| String::from_utf8_lossy(key.text(src)).into_owned());
+            // Under a credential name every string run is replaced, at any
+            // depth; the key itself is a name, not a value.
+            stack.push((value, named || secret_name(&name), depth + 1));
+            if string_run(key, src).is_none() {
+                stack.push((key, false, depth + 1));
+            }
+            continue;
+        }
+        stack.extend(children.into_iter().rev().map(|c| (c, named, depth + 1)));
+    }
+    spans.sort_by_key(|r| r.start);
+}
+
+// The joined content of a string literal or a run of them: adjacent
+// literals (Python implicit concatenation), `+`-joined literals, either in
+// parentheses. None when any part is not a literal.
+fn string_run(node: Node, src: &[u8]) -> Option<String> {
+    match node.ty() {
+        b"string" | b"template_string" => Some(literal_content(node.text(src))),
+        b"concatenated_string" => {
+            let mut joined = String::new();
+            for part in node.children() {
+                joined.push_str(&string_run(part, src)?);
+            }
+            Some(joined)
+        }
+        b"parenthesized_expression" => {
+            let inner: Vec<_> = node
+                .children()
+                .into_iter()
+                .filter(|c| !matches!(c.ty(), b"(" | b")"))
+                .collect();
+            match inner[..] {
+                [only] => string_run(only, src),
+                _ => None,
+            }
+        }
+        b"binary_expression" | b"binary_operator" => {
+            let operator = node.field(b"operator")?;
+            if trim(operator.text(src)) != b"+" {
+                return None;
+            }
+            let mut joined = string_run(node.field(b"left")?, src)?;
+            joined.push_str(&string_run(node.field(b"right")?, src)?);
+            Some(joined)
+        }
+        _ => None,
+    }
+}
+
+// A literal's text without its prefix letters (r, b, f, u, …) and quotes.
+fn literal_content(text: &[u8]) -> String {
+    let text = String::from_utf8_lossy(trim(text));
+    let body = text.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    for quote in ["\"\"\"", "\'\'\'", "\"", "\'", "`"] {
+        if let Some(inner) = body.strip_prefix(quote).and_then(|b| b.strip_suffix(quote)) {
+            return inner.to_owned();
+        }
+    }
+    body.to_owned()
+}
+
+/// Whether any line of text binds a credential-shaped name to a value that
+/// reads as a credential: `NAME=value` (env, ini, properties, also after
+/// `export`) or `name: value` (YAML, also as a `- ` list item). The value is
+/// one token of token characters with at least one letter and one digit, so
+/// `password: str` or `token=TOKEN` stay readable. internal/redact applies the
+/// same rule (SecretLine).
+pub(super) fn secret_lines(text: &str) -> bool {
+    text.lines().any(|line| secret_line_value(line).is_some())
+}
+
+/// The byte range of the value a credential line binds, as secret_lines.
+pub(super) fn secret_line_value(line: &str) -> Option<std::ops::Range<usize>> {
+    let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let mut rest = &line[lead..];
+    let mut offset = lead;
+    for prefix in ["- ", "export "] {
+        if let Some(tail) = rest.strip_prefix(prefix) {
+            offset += prefix.len();
+            rest = tail;
+        }
+    }
+    let name_len = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))
+        .count();
+    if name_len == 0 || !secret_name(&rest[..name_len]) {
+        return None;
+    }
+    let after = &rest[name_len..];
+    let spaced = after.trim_start_matches([' ', '\t']);
+    let separator = match spaced.as_bytes().first() {
+        Some(b'=') => 1,
+        Some(b':') if spaced[1..].starts_with([' ', '\t']) => 1,
+        _ => return None,
+    };
+    let value = spaced[separator..].trim_matches([' ', '\t', '\r']);
+    let value = value
+        .strip_prefix(['"', '\''])
+        .and_then(|v| v.strip_suffix(['"', '\'']))
+        .unwrap_or(value);
+    if !bare_credential(value) {
+        return None;
+    }
+    let start = offset + name_len + (after.len() - spaced.len()) + separator;
+    let start = start + line[start..].find(value)?;
+    Some(start..start + value.len())
+}
+
+// A bare value that reads as a credential rather than a type, keyword or
+// reference: token characters only, with a letter and a digit.
+fn bare_credential(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._~+/=-!#%^&*@".contains(&b))
+        && value.bytes().any(|b| b.is_ascii_alphabetic())
+        && value.bytes().any(|b| b.is_ascii_digit())
 }
 
 // Whether a parameter default sits anywhere under node.
@@ -657,6 +845,62 @@ mod tests {
         }
         let run = "<|".repeat(1 << 19);
         assert_eq!(neutralize_controls(&run).len(), run.len());
+    }
+
+    // The bindings and line tables internal/redact also runs on quoted
+    // source (TestSharedBindingCases): each case's composed secret is gone
+    // from every signature, and its keep strings that a signature carries
+    // are still there.
+    #[test]
+    fn shared_binding_cases() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../internal/redact/testdata/secret-cases.json"
+        ))
+        .unwrap();
+        let secret: String = cases["secret_parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        let bindings = cases["bindings"].as_array().unwrap();
+        assert!(!bindings.is_empty());
+        for case in bindings {
+            let name = case["name"].as_str().unwrap();
+            let source = case["source"].as_str().unwrap().replace("{S}", &secret);
+            let parsed = crate::syntax::parse(
+                case["file"].as_str().unwrap(),
+                case["lang"].as_str().unwrap(),
+                source.as_bytes(),
+            );
+            let all: Vec<_> = parsed
+                .entities
+                .iter()
+                .map(|e| e.signature.as_str())
+                .collect();
+            let all = all.join("\n");
+            assert!(
+                !all.contains(&secret),
+                "{name}: the secret survives in a signature"
+            );
+            for keep in case["keep"].as_array().unwrap() {
+                let keep = keep.as_str().unwrap();
+                if source
+                    .lines()
+                    .next()
+                    .is_some_and(|first| first.contains(keep))
+                {
+                    assert!(all.contains(keep), "{name}: lost {keep:?} in {all}");
+                }
+            }
+        }
+        for (case, line) in cases["secret_lines"].as_array().unwrap().iter().enumerate() {
+            let line = line.as_str().unwrap().replace("{S}", &secret);
+            assert!(secret_lines(&line), "secret line case {case}");
+        }
+        for line in cases["plain_lines"].as_array().unwrap() {
+            assert!(!secret_lines(line.as_str().unwrap()), "{line}");
+        }
     }
 
     #[test]
