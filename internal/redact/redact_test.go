@@ -361,6 +361,7 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		`x = "` + strings.Repeat(`\"`, 1<<19),
 		`x = '` + strings.Repeat(`\'`, 1<<19),
 		strings.Repeat(`=/"/x `, 1<<17),
+		strings.Repeat("/*x*/", 1<<18) + "\"y\"",
 		strings.Repeat("x // ", 1<<18) + "'''" + "\n",
 	} {
 		if got, _ := Source(text); len(got) != len(text) {
@@ -434,7 +435,7 @@ func TestHashCommentsTable(t *testing.T) {
 			t.Errorf("HashComments(%q) = false", path)
 		}
 	}
-	for _, path := range []string{"a.c", "a.h", "a.rs", "a.js", "a.ts", "a.go", "notes.txt", "Makefile.unknown"} {
+	for _, path := range []string{"a.c", "a.h", "a.rs", "a.js", "a.ts", "a.go", "a.php", "notes.txt", "Makefile.unknown"} {
 		if HashComments(path) {
 			t.Errorf("HashComments(%q) = true", path)
 		}

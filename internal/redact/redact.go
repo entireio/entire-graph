@@ -233,8 +233,13 @@ func commentSyntaxFor(path string) commentSyntax {
 	case "py", "pyi", "rb", "sh", "bash", "zsh", "fish", "yaml", "yml", "toml", "r", "pl", "pm",
 		"ps1", "psm1", "cfg", "conf", "env", "properties", "nim", "cr", "ex", "exs", "jl", "tcl", "mk":
 		return commentSyntax{hash: true}
-	case "tf", "tfvars", "hcl", "php":
+	case "tf", "tfvars", "hcl":
 		return commentSyntax{hash: true, slashes: true}
+	case "php":
+		// PHP's # also opens an attribute (#[Attr(...)]), so its # is
+		// told apart by shape and does not count as a comment for the
+		// call-site scanner, as before.
+		return commentSyntax{hash: true, slashes: true, guess: true}
 	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "go", "java", "kt",
 		"kts", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
@@ -299,7 +304,10 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 					start = close
 					changed = true
 				}
-				lineStart = strings.LastIndexByte(text[:close], '\n') + 1
+				// Only the comment itself can hold a new line start.
+				if newline := strings.LastIndexByte(text[body:close], '\n'); newline >= 0 {
+					lineStart = body + newline + 1
+				}
 				i = close + 1
 				continue
 			}
@@ -1010,7 +1018,8 @@ func maskLiteral(before, content string) (string, bool) {
 // commentBody returns the index just past a line-comment marker at i (#
 // or //, after a blank or at the start of a line) in a file with the given
 // syntax, or i. When the syntax is guessed, a '#' that starts an identifier
-// is a JavaScript private field (#privateKey = `…`), and a '//' after an
+// is a JavaScript private field (#privateKey = `…`), a '#[' an attribute
+// (PHP, Rust), and a '//' after an
 // operand on a line with an odd number of triple quotes is Python floor
 // division (n // 2 and a triple-quoted string): neither is a comment. The
 // line's parity is counted once per line, so the scan stays linear.
@@ -1021,7 +1030,7 @@ func (state *scanState) commentBody(syntax commentSyntax, i int) int {
 	}
 	switch {
 	case syntax.hash && text[i] == '#':
-		if syntax.guess && i+1 < len(text) && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$') {
+		if syntax.guess && i+1 < len(text) && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$' || text[i+1] == '[') {
 			return i
 		}
 		return i + 1
