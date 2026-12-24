@@ -59,6 +59,11 @@ const (
 	// unchanged, but cached snapshots of the same tree must not keep serving
 	// the credential values the old signatures carried.
 	//
+	// Revision 36: the Rust engine names Go methods on generic receivers
+	// after the receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push`
+	// rather than `V.Push`, and `Box[T]` methods are `Box.Get` rather than
+	// `Box[T.Get`. The frozen Go engine keeps the old names.
+	//
 	// Revision 35 invalidates cached snapshots that record a C++ header's
 	// `typedef Array(void) Array;` (a function-like macro in type position)
 	// as a parse failure. The Rust engine now parses it as C does.
@@ -1356,6 +1361,9 @@ type sourceContext struct {
 	// worktreeMounts are the mount points a working-tree listing skipped; see
 	// openedSource.worktreeMounts.
 	worktreeMounts []string
+	// aliases and skipped are openedSource's; see there.
+	aliases map[string]string
+	skipped []SkippedPath
 }
 
 // oversizeAt reports the oversize record for path when the source has one.
@@ -2513,6 +2521,8 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		// The readers above already refuse these paths; search needs them
 		// too, to keep its working-tree Git grep out of them.
 		worktreeMounts: opened.worktreeMounts,
+		aliases:        opened.aliases,
+		skipped:        opened.skipped,
 	}, nil
 }
 
@@ -14372,6 +14382,11 @@ type openedSource struct {
 	// worktreeMounts are the mount points a working-tree listing skipped. The
 	// readers above already refuse them; see refuseWorktreeMountReads.
 	worktreeMounts []string
+	// aliases maps a committed symlink to the listed regular file it names.
+	aliases map[string]string
+	// skipped are the committed paths the listing left out without a parse
+	// diagnostic: submodules, symlinks and the built-in directory rule.
+	skipped []SkippedPath
 }
 
 // openSource lists the repository's files and returns a per-file content reader
@@ -14403,7 +14418,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// Regular files only. A tracked symlink is a blob whose content is its
 		// target path, so listing one as source hands that path to a parser as
 		// if it were code; the worktree branch below already refuses them.
-		paths, err := gitutil.ListRegularFiles(ctx, repo, committedRevision)
+		paths, links, err := gitutil.ListTreeFiles(ctx, repo, committedRevision)
 		if err != nil {
 			return openedSource{}, err
 		}
@@ -14412,7 +14427,11 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return openedSource{}, err
 		}
 		ignores.nested = vendorRules.byDir
-		paths = filterVendoredPaths(paths, vendorRules)
+		var skipped []SkippedPath
+		// The caller's --ignore-file and --include-file rules can spare a
+		// vendored path as well as the committed .gitignore files can.
+		vendored := anyReincludes{vendorRules, ignores}
+		paths, skipped = filterVendoredPathsRecording(paths, vendored, ignores, skipped)
 		// Every path in a committed-tree listing is tracked by construction, so
 		// anything the ignore rules drop here is source Git itself would show the
 		// reader. That is precisely the set worth disclosing. A nil ledger (every
@@ -14506,6 +14525,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		closeReaders := func() error {
 			return errors.Join(batch.Close(), limited.Close())
 		}
+		aliases, skipped := resolveTreeLinks(links, paths, ignores, vendored, read, skipped)
 		prime := func(paths []string) error {
 			unsafeTreePaths := make([]string, 0, len(paths))
 			for _, path := range paths {
@@ -14526,6 +14546,8 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			close:       closeReaders,
 			warnings:    warnings,
 			repoIgnored: ledger.report(),
+			aliases:     aliases,
+			skipped:     skipped,
 		}, nil
 	}
 	ignores, err := loadWorktreeIgnoreMatcher(repo, options.ignoreFiles, options.includeFiles)
@@ -21732,9 +21754,18 @@ func visitWalkWorktreeFilesWithRawLimit(
 }
 
 func filterVendoredPaths(paths []string, ignores vendorIgnoreRules) []string {
+	return filterVendoredPathsVisit(paths, ignores, nil)
+}
+
+// filterVendoredPathsVisit is filterVendoredPaths that hands each dropped path
+// to dropped when it is not nil.
+func filterVendoredPathsVisit(paths []string, ignores vendorIgnoreRules, dropped func(string)) []string {
 	filtered := paths[:0]
 	for _, rel := range paths {
 		if vendoredPath(rel, ignores) {
+			if dropped != nil {
+				dropped(rel)
+			}
 			continue
 		}
 		filtered = append(filtered, rel)

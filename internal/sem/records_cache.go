@@ -77,7 +77,9 @@ import (
 // v53 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
 // marks every function in such a module as a test or test support, and limits
 // an inner #![cfg(test)] in an inline module to that module.
-const providerRecordsCacheVersion = "provider-records-v53-" + IdentityRevision
+// v54 retires snapshots listed before submodules, symlinks and the built-in
+// directory rule were reported, and before a rule could re-include that directory.
+const providerRecordsCacheVersion = "provider-records-v54-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+

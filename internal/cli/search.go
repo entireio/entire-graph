@@ -429,6 +429,11 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		if err := writeRunWarningLines(opts.Stdout, last, response.Warnings); err != nil {
 			return err
 		}
+		// A one-word query that found nothing may name a symbol in a file the
+		// graph skips. Like the warnings, this sits outside the answer.
+		if query := strings.TrimSpace(flags.Query); len(response.Results) == 0 && query != "" && !strings.ContainsAny(query, " \t\n") {
+			writeSkippedMentions(opts.Stdout, query, skippedMentions(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, query))
+		}
 	}
 	if session != nil {
 		payloadPaths := sem.SearchResponsePaths(response)

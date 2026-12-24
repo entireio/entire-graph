@@ -146,6 +146,9 @@ type defResponse struct {
 	IndexLatencyMS   int64                  `json:"index_latency_ms"`
 	QueryLatencyMS   int64                  `json:"query_latency_ms"`
 	TotalLatencyMS   int64                  `json:"total_latency_ms"`
+	// SkippedMentions names skipped files that contain the asked-for name
+	// when no declaration matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
 }
 
 func runDef(ctx context.Context, opts Options, args []string) error {
@@ -219,6 +222,9 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		query := flags
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
+		if len(response.Declarations) == 0 {
+			response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, symbol)
+		}
 		response.Overlay = snapshot.Overlay
 		response.IndexCacheHit = cacheHit
 		response.IndexLatencyMS = indexLatency.Milliseconds()
@@ -1260,6 +1266,7 @@ func renderDefText(response defResponse, limit int) []byte {
 	var buffer strings.Builder
 	if len(response.Declarations) == 0 {
 		writeNoFocusMatch(&buffer, response.Query, "", 0)
+		writeSkippedMentions(&buffer, response.Query, response.SkippedMentions)
 		return []byte(buffer.String())
 	}
 	// A fuzzy answer says so, once, above the cards. Silently returning a different symbol's

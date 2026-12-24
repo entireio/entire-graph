@@ -389,3 +389,94 @@ func TestImpactDoesNotListSuperCallsBetweenOverriddenMethods(t *testing.T) {
 		}
 	}
 }
+
+// impactSiblingSnapshot: Left.work and Right.work both override Root.work.
+// RootUser.viaRoot calls through Root, RightUser.direct calls Right.work.
+func impactSiblingSnapshot() sem.ProviderSnapshot {
+	return sem.ProviderSnapshot{
+		Symbols: []sem.SymbolRecord{
+			{ID: "root", Name: "Root", QualifiedName: "Root", Kind: "class", FilePath: "app.py", StartLine: 1},
+			{ID: "root.work", Name: "work", QualifiedName: "Root.work", Kind: "method", FilePath: "app.py", StartLine: 2, ContainerID: "root"},
+			{ID: "left", Name: "Left", QualifiedName: "Left", Kind: "class", FilePath: "app.py", StartLine: 5},
+			{ID: "left.work", Name: "work", QualifiedName: "Left.work", Kind: "method", FilePath: "app.py", StartLine: 6, ContainerID: "left"},
+			{ID: "right", Name: "Right", QualifiedName: "Right", Kind: "class", FilePath: "app.py", StartLine: 9},
+			{ID: "right.work", Name: "work", QualifiedName: "Right.work", Kind: "method", FilePath: "app.py", StartLine: 10, ContainerID: "right"},
+			{ID: "rootUser", Name: "RootUser", QualifiedName: "RootUser", Kind: "class", FilePath: "use.py", StartLine: 1},
+			{ID: "rootUser.viaRoot", Name: "viaRoot", QualifiedName: "RootUser.viaRoot", Kind: "method", FilePath: "use.py", StartLine: 2, ContainerID: "rootUser"},
+			{ID: "rightUser", Name: "RightUser", QualifiedName: "RightUser", Kind: "class", FilePath: "use.py", StartLine: 5},
+			{ID: "rightUser.direct", Name: "direct", QualifiedName: "RightUser.direct", Kind: "method", FilePath: "use.py", StartLine: 6, ContainerID: "rightUser"},
+			{ID: "top", Name: "top", QualifiedName: "top", Kind: "function", FilePath: "use.py", StartLine: 9},
+		},
+		Relations: []sem.RelationRecord{
+			{FromID: "left.work", ToID: "root.work", Type: "OVERRIDES", Resolution: "exact", Confidence: 0.85},
+			{FromID: "right.work", ToID: "root.work", Type: "OVERRIDES", Resolution: "exact", Confidence: 0.85},
+			{FromID: "rootUser.viaRoot", ToID: "root.work", Type: "CALLS", Resolution: "exact", Confidence: 0.9},
+			{FromID: "rightUser.direct", ToID: "right.work", Type: "CALLS", Resolution: "exact", Confidence: 0.9},
+			{FromID: "top", ToID: "rootUser.viaRoot", Type: "CALLS", Resolution: "exact", Confidence: 0.9},
+		},
+	}
+}
+
+// Break caught: the deep walk followed incoming OVERRIDES from Root.work into
+// Right.work, a sibling override, and on to callers of Right.work, none of
+// which a change to Left.work can affect.
+func TestImpactPathsDoNotReachSiblingOverridesThroughABase(t *testing.T) {
+	t.Parallel()
+	for _, depth := range []string{"3", "all"} {
+		flags, err := parseImpactFlags([]string{"--symbol", "Left.work", "--depth", depth})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := buildImpactAnalysis(t.Context(), impactSiblingSnapshot(), flags, nil)
+		if err != nil || response.Traversal == nil {
+			t.Fatalf("depth %s: impact: %v, %#v", depth, err, response)
+		}
+		found := map[string]impactPathResult{}
+		for _, result := range response.Traversal.Results {
+			found[result.Endpoint.ID] = result
+		}
+		for _, sibling := range []string{"right.work", "rightUser.direct"} {
+			if result, ok := found[sibling]; ok {
+				t.Fatalf("depth %s: %s is listed as a dependent of Left.work: %#v", depth, sibling, result.Paths)
+			}
+		}
+		// Control: the caller through the base and its own caller stay,
+		// labelled as reached through Root.work.
+		for _, id := range []string{"rootUser.viaRoot", "top"} {
+			result, ok := found[id]
+			if !ok {
+				t.Fatalf("depth %s: %s is missing: %#v", depth, id, response.Traversal.Results)
+			}
+			steps := result.Paths[0].Steps
+			if steps[0].Relation != "OVERRIDES" || steps[0].ToID != "root.work" || steps[1].FromID != "rootUser.viaRoot" {
+				t.Fatalf("depth %s: %s path = %#v", depth, id, steps)
+			}
+		}
+		if response.Traversal.EvidenceState == sem.EvidenceConfirmed {
+			t.Fatalf("depth %s: path report through a base is confirmed", depth)
+		}
+	}
+}
+
+// Control: the deep walk from the base method itself still lists both
+// overrides and the callers of each.
+func TestImpactOnABaseMethodStillListsItsOverrides(t *testing.T) {
+	t.Parallel()
+	flags, err := parseImpactFlags([]string{"--symbol", "Root.work", "--depth", "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deep, err := buildImpactAnalysis(t.Context(), impactSiblingSnapshot(), flags, nil)
+	if err != nil || deep.Traversal == nil {
+		t.Fatalf("impact: %v, %#v", err, deep)
+	}
+	found := map[string]bool{}
+	for _, result := range deep.Traversal.Results {
+		found[result.Endpoint.ID] = true
+	}
+	for _, id := range []string{"left.work", "right.work", "rightUser.direct", "rootUser.viaRoot", "top"} {
+		if !found[id] {
+			t.Fatalf("deep impact on Root.work lacks %s: %#v", id, deep.Traversal.Results)
+		}
+	}
+}
