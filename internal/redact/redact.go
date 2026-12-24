@@ -1316,9 +1316,18 @@ func literalRun(text string, start int, pieces [][2]int, next int, state *scanSt
 	// inside it, once per level, so groups nest at most maxRunGroups deep
 	// and the scan stays linear.
 	depth, groupPieces, groupNext, groupComments := 0, 0, 0, 0
+	// The outer groups crossed are popped only once the run is final, and
+	// only those inside it: a failed group rolls the run back before a ')'
+	// crossed after it opened, and Source's loop then closes that one.
+	var crossedCloses []int
 	done := func() ([][2]int, int, [][2]int, bool) {
 		if depth > 0 {
 			pieces, next, comments = pieces[:groupPieces], groupNext, comments[:groupComments]
+		}
+		for _, close := range crossedCloses {
+			if close < next {
+				state.track(close, close+1)
+			}
 		}
 		return pieces, next, comments, len(pieces) > maxRunPieces
 	}
@@ -1392,9 +1401,7 @@ func literalRun(text string, start int, pieces [][2]int, next int, state *scanSt
 		if !ok {
 			return done()
 		}
-		for _, close := range closes {
-			state.track(close, close+1)
-		}
+		crossedCloses = append(crossedCloses, closes...)
 		pieces, next = append(pieces, [2]int{from, to}), after
 		comments = append(comments, gap...)
 	}
