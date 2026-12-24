@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "fd318f351ba9",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/testdata/fixtures/quality_coverage.json",
+    "internal/sem/testdata/fixtures/vue-basic.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/edges/members/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fd/318f351ba9/0/metadata.json",
+      "transcript": "/fd/318f351ba9/0/full.jsonl",
+      "compact_transcript": "/fd/318f351ba9/0/transcript.jsonl",
+      "content_hash": "/fd/318f351ba9/0/content_hash.txt",
+      "prompt": "/fd/318f351ba9/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 33259,
+    "cache_read_tokens": 18713494,
+    "output_tokens": 12004,
+    "api_call_count": 25
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b96bd92f3c95cdb34aa3bfc5b4e1fd6aa70de58e"
+  ]
+}
