@@ -132,6 +132,7 @@ impl Calls<'_> {
         &self,
         from: &Symbol,
         block: &str,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
         for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
@@ -177,12 +178,8 @@ impl Calls<'_> {
             // which has no file of its own. `crate::` and an external crate
             // resolve as anywhere; `super::` from a module directly in the
             // file names the file's module; anything else stays unresolved.
-            // Inside the body's closing brace: within the function and any
-            // block or inline module that encloses it.
-            let inside = from
-                .source_end_byte
-                .saturating_sub(1)
-                .max(from.source_start_byte);
+            // The call site itself: scopes are checked where the call is.
+            let inside = offset + c.get(1).unwrap().start();
             let depth = self.modules.rust_inline_depth(&from.file_path, inside);
             let mut segments = segments;
             // A module declared in a block around the call shadows a file-level

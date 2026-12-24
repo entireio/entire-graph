@@ -1549,3 +1549,29 @@ fn a_use_inside_an_inline_module_does_not_name_a_file_level_child() {
     )
     .is_none_or(|r| r.resolution != "import_resolved"));
 }
+
+#[test]
+fn a_rust_module_declared_in_a_nested_block_shadows_only_there() {
+    // In the inner block `jobs` is the local inline module; after it, the
+    // file-level child again.
+    let lib = "mod jobs;\nfn inner_only() {\n    {\n        mod jobs { pub fn enqueue() {} }\n        jobs::enqueue();\n    }\n}\nfn after() {\n    { mod other {} }\n    jobs::enqueue();\n}";
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:inner_only",
+        "src/jobs.rs:function:enqueue"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+    resolved(
+        &rows,
+        "CALLS",
+        "function:after",
+        "src/jobs.rs:function:enqueue",
+    );
+}
