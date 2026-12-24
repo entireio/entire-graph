@@ -768,6 +768,11 @@ fn parse_masked(
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
     let js = matches!(lang, Language::TypeScript | Language::JavaScript);
+    // These grammars reject some identifiers outside ASCII. The others accept
+    // them, and their trees are left exactly as before.
+    if let Some(names) = mask::names_for(lang).filter(|_| !masked.is_ascii()) {
+        mask::identifiers(masked.to_mut(), names);
+    }
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(

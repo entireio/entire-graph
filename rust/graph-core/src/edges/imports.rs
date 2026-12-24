@@ -806,19 +806,14 @@ pub(super) fn declarations<'a>(
                     specs.insert(c[1].to_owned());
                 }
             }
-            let imported = re!(
-                r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?"
-            );
-            for c in imported.captures_iter(content) {
-                let module = &c[1];
+            for (module, alias) in kotlin_imports(content) {
                 if module.ends_with(".*") {
                     continue;
                 }
-                let local = c.get(2).map_or_else(
-                    || module.rsplit('.').next().unwrap(),
-                    |alias| alias.as_str(),
+                bind(
+                    alias.unwrap_or_else(|| module.rsplit('.').next().unwrap()),
+                    module,
                 );
-                bind(local, module);
             }
         }
         // emit_specs reads C# using directives together with their scoped targets.
@@ -883,6 +878,14 @@ pub(super) fn php_function_path(spec: &str) -> Option<&str> {
     }
     let path = parts.next()?.trim_start_matches('\\');
     (!path.is_empty()).then_some(path)
+}
+
+/// Each Kotlin import directive as its path, star imports keeping their
+/// `.*`, and its `as` alias.
+pub(super) fn kotlin_imports(content: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
+    re!(r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?")
+        .captures_iter(content)
+        .map(|c| (c.get(1).unwrap().as_str(), c.get(2).map(|a| a.as_str())))
 }
 
 pub(super) fn emit_specs(

@@ -251,6 +251,10 @@ fn prepared(src: &[u8], project: bool) -> Prepared {
     for e in &result {
         blank(&mut masked[e.source_start_byte..e.source_end_byte])
     }
+    // The grammar's identifiers stop at Latin Extended-A.
+    if !masked.is_ascii() {
+        super::mask::identifiers(&mut masked, super::mask::Names::Sql);
+    }
     // GO and square brackets also occur in ordinary PostgreSQL. Try
     // the grammar with the original tokens before rewriting for T-SQL.
     let ambiguous = masked.contains(&b'[')

@@ -30,13 +30,24 @@ fn header(text: &str, preserve_calls: bool) -> String {
     out
 }
 
-pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
+/// Each base with its relation kind: `Some(true)` extends, `Some(false)`
+/// implements, and `None` leaves the choice to the resolved target.
+pub(super) fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
     let mut out = Vec::new();
-    let mut add = |group: &str, extends| {
+    let mut add = |group: &str, extends: Option<bool>| {
         for item in group.split(',') {
             let name = hierarchy::last_segment(item);
             if re!(r"^[\p{L}_][\w$]*$").is_match(name) && name != symbol.name {
-                out.push((name.to_owned(), extends));
+                // Kotlin resolves a qualified supertype such as Outer.Base
+                // by its first segment, so keep the whole spelling.
+                let spelling = re!(r"\s*\.\s*").replace_all(item.trim(), ".");
+                if symbol.language == "Kotlin"
+                    && re!(r"^[\p{L}_][\w$]*(?:\.[\p{L}_][\w$]*)+$").is_match(&spelling)
+                {
+                    out.push((spelling.into_owned(), extends));
+                } else {
+                    out.push((name.to_owned(), extends));
+                }
             }
         }
     };
@@ -60,19 +71,21 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             if let Some((_, tail)) = decl.split_once(':') {
                 for (pos, item) in tail.split(',').enumerate() {
                     let name = item.split(" by ").next().unwrap().trim();
-                    // External interfaces cannot be disambiguated by local lookup.
-                    // Kotlin calls a superclass constructor, while Swift only
-                    // allows classes to inherit from another class.
+                    // A Kotlin superclass constructor call or an interface's
+                    // supertype extends; any other Kotlin supertype is a class
+                    // (a secondary constructor calls super()) or an interface,
+                    // so its resolved declaration decides. Swift only allows
+                    // classes to inherit from another class.
                     if kotlin {
                         let base = name.strip_suffix("()");
                         add(
                             base.unwrap_or(name),
-                            base.is_some() || symbol.kind == "interface",
+                            (base.is_some() || symbol.kind == "interface").then_some(true),
                         );
                     } else {
                         add(
                             name,
-                            symbol.kind == "protocol" || (pos == 0 && symbol.kind == "class"),
+                            Some(symbol.kind == "protocol" || (pos == 0 && symbol.kind == "class")),
                         );
                     }
                 }
@@ -82,7 +95,7 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             let sig = header(sig, false);
             if let Some((_, tail)) = sig.split_once(" extends ") {
                 for (pos, item) in tail.split(" with ").enumerate() {
-                    add(item, pos == 0 || symbol.kind == "trait");
+                    add(item, Some(pos == 0 || symbol.kind == "trait"));
                 }
             }
         }
@@ -91,7 +104,7 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             for c in
                 re!(r"\b(extends|implements|with)\s+([\w.]+(?:\s*,\s*[\w.]+)*)").captures_iter(&sig)
             {
-                add(&c[2], &c[1] == "extends");
+                add(&c[2], Some(&c[1] == "extends"));
             }
         }
         "C++" if matches!(symbol.kind.as_str(), "class" | "struct") => {
@@ -99,7 +112,7 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             if let Some(c) = re!(r"[^:]:([^:].*)$").captures(&sig) {
                 for item in c[1].split(',') {
                     if let Some(name) = item.split_whitespace().last() {
-                        add(name, true);
+                        add(name, Some(true));
                     }
                 }
             }
@@ -110,10 +123,10 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                     .captures(sig)
             {
                 if let Some(base) = c.get(2) {
-                    add(base.as_str(), true);
+                    add(base.as_str(), Some(true));
                 }
                 if let Some(protocols) = c.get(3) {
-                    add(protocols.as_str(), &c[1] == "protocol");
+                    add(protocols.as_str(), Some(&c[1] == "protocol"));
                 }
             }
         }
@@ -122,7 +135,7 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
                 r"^(?:mutable )?(?:abstract type|primitive type|struct)\s+\w+(?:\{[^}]*\})?\s*<:\s*([\w.]+)"
             );
             if let Some(c) = base.captures(sig) {
-                add(&c[1], true);
+                add(&c[1], Some(true));
             }
         }
         _ => {}

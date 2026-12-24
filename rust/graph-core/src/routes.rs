@@ -12,7 +12,8 @@ use std::{
 };
 macro_rules! re {
     ($p:literal) => {{
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap());
+        static RE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&crate::unicode::pattern($p)).unwrap());
         &*RE
     }};
 }
