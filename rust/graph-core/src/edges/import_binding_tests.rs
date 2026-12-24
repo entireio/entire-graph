@@ -1037,3 +1037,34 @@ fn java_on_demand_static_import_reaches_only_its_class() {
         );
     }
 }
+
+#[test]
+fn rust_auto_discovery_flags_and_nested_declared_modules() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nautobins = false\n\n[[test]]\nname = \"deep\"\npath = \"checks/deep.rs\"\n",
+        ),
+        // With autobins = false, src/bin/ is a library module.
+        (
+            "src/lib.rs",
+            "pub mod bin;\nuse crate::bin::f;\npub fn lib() {\n    f();\n}\n",
+        ),
+        ("src/bin/mod.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        // A declared root reaches the modules its modules declare.
+        ("checks/util.rs", "pub mod inner;\n"),
+        ("checks/util/inner.rs", "pub fn g() -> i32 {\n    2\n}\n"),
+        (
+            "checks/deep.rs",
+            "mod util;\nuse crate::util::inner::g;\nfn deep() {\n    g();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/lib.rs:lib"),
+        ["CALLS src/lib.rs:lib -> src/bin/mod.rs:f"]
+    );
+    assert_eq!(
+        calls(&rows, "checks/deep.rs:deep"),
+        ["CALLS checks/deep.rs:deep -> checks/util/inner.rs:g"]
+    );
+}

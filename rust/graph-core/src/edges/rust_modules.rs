@@ -42,13 +42,15 @@ fn join(base: &str, rest: &str) -> String {
     }
 }
 
-// The package name, the [lib] path, and the `path` of every [[bin]],
-// [[test]], [[example]] and [[bench]] target: each is a crate root.
-fn manifest(content: &str) -> (String, String, Vec<String>) {
+// The package name, the [lib] path, the `path` of every [[bin]], [[test]],
+// [[example]] and [[bench]] target (each a crate root), and the target
+// directories `autobins = false` and its siblings take out of discovery.
+fn manifest(content: &str) -> (String, String, Vec<String>, Vec<&'static str>) {
     let mut section = "";
     let mut package = String::new();
     let mut lib = String::new();
     let mut targets = vec![];
+    let mut undiscovered = vec![];
     for line in content.lines() {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.starts_with('[') && line.ends_with(']') {
@@ -63,6 +65,15 @@ fn manifest(content: &str) -> (String, String, Vec<String>) {
             package = value.to_lowercase().replace('-', "_");
         } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && lib.is_empty() {
             lib = value.to_owned();
+        } else if section == "[package]" && value.eq_ignore_ascii_case("false") {
+            let kind = match key.trim() {
+                "autobins" => "src/bin",
+                "autotests" => "tests",
+                "autoexamples" => "examples",
+                "autobenches" => "benches",
+                _ => continue,
+            };
+            undiscovered.push(kind);
         } else if matches!(
             section,
             "[[bin]]" | "[[test]]" | "[[example]]" | "[[bench]]"
@@ -72,7 +83,7 @@ fn manifest(content: &str) -> (String, String, Vec<String>) {
             targets.push(value.to_owned());
         }
     }
-    (package, lib, targets)
+    (package, lib, targets, undiscovered)
 }
 
 fn normalize(spec: &str) -> &str {
@@ -151,12 +162,13 @@ impl Registry {
         let mut this = Self::default();
         let mut packages = HashMap::new();
         let mut declared = vec![];
+        let mut undiscovered_dirs = HashSet::new();
         let paths: HashSet<&str> = inv.files.iter().map(|f| f.path.as_str()).collect();
         for (path, content) in manifest_sources(inv) {
             if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
                 continue;
             }
-            let (package, lib, paths) = manifest(&String::from_utf8_lossy(content));
+            let (package, lib, paths, undiscovered) = manifest(&String::from_utf8_lossy(content));
             if package.is_empty() {
                 continue;
             }
@@ -174,7 +186,8 @@ impl Registry {
                 // `[lib] path = "examples/lib.rs"` makes the directory the
                 // library's source root, not a target directory.
                 let prefix = format!("{}/", clean(dir, kind));
-                if format!("{root}/").starts_with(&prefix) {
+                if format!("{root}/").starts_with(&prefix) || undiscovered.contains(&kind) {
+                    undiscovered_dirs.insert(prefix);
                     continue;
                 }
                 this.targets.push(Target {
@@ -212,6 +225,9 @@ impl Registry {
             }) else {
                 continue;
             };
+            if undiscovered_dirs.contains(&format!("{parent}/")) {
+                continue;
+            }
             this.targets.push(Target {
                 dir: dir.to_owned(),
                 prefix: format!("{parent}/{name}/"),
@@ -239,19 +255,37 @@ impl Registry {
             }
             let krate = format!("{package}#{path}");
             this.modules.entry(krate.clone()).or_insert(i);
-            let source = String::from_utf8_lossy(&inv.files[i].content);
-            let masked = resolver::masked(&source);
-            let base = directory(&path);
-            for c in
-                re!(r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;")
-                    .captures_iter(&masked)
-            {
-                let name = &c[1];
-                let file = [format!("{name}.rs"), format!("{name}/mod.rs")]
-                    .iter()
-                    .find_map(|rel| index.get(clean(base, rel).as_str()).copied());
-                if let Some(j) = file {
-                    this.modules.entry(join(&krate, name)).or_insert(j);
+            // Walk the modules the root declares, and the modules they declare,
+            // as rustc does: children of a root or mod.rs sit beside it, those
+            // of name.rs in name/.
+            let mut stack = vec![(krate.clone(), i, directory(&path).to_owned())];
+            while let Some((key, file, base)) = stack.pop() {
+                let source = String::from_utf8_lossy(&inv.files[file].content);
+                let masked = resolver::masked(&source);
+                for c in re!(
+                    r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
+                )
+                .captures_iter(&masked)
+                {
+                    let name = &c[1];
+                    let child = [format!("{name}.rs"), format!("{name}/mod.rs")]
+                        .iter()
+                        .map(|rel| clean(&base, rel))
+                        .find_map(|path| Some((index.get(path.as_str()).copied()?, path)));
+                    let Some((j, child)) = child else {
+                        continue;
+                    };
+                    // Each module key is entered once, so the walk ends.
+                    let child_key = join(&key, name);
+                    if this.modules.contains_key(&child_key) {
+                        continue;
+                    }
+                    this.modules.insert(child_key.clone(), j);
+                    let next = match child.strip_suffix("/mod.rs") {
+                        Some(dir) => dir.to_owned(),
+                        None => child.strip_suffix(".rs").unwrap_or(&child).to_owned(),
+                    };
+                    stack.push((child_key, j, next));
                 }
             }
             this.explicit.insert(path, krate);
