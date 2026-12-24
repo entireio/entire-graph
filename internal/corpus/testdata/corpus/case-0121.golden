@@ -1,10 +1,12 @@
-stats files=3 parsed=3 symbols=1 relations=1 partial_failures=2 completeness=unsafe
-languages F#=semantic Python=semantic
-failure E_PARSE_ERROR "shader.fs"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"#\"; error ERROR at line 5 column 33 near \";\\n}\"; missing } at line 6 column 2 near \"}\""
-failure E_PARSE_ERROR "words.fs"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"\\\\\"; error ERROR at line 1 column 1 near \"\\\\\"; error ERROR at line 3 column 1 near \":\"; error ERROR at line 3 column 32 near \"* ;\""
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Forth=inventory-only GLSL=inventory-only Python=semantic
 file "ok.py" Python
-file "shader.fs" F#
-file "words.fs" F#
+file "shader.fs" GLSL
+file "words.fs" Forth
 symbol Python:ok.py:function:f 1-1 "def f()"
+symbol GLSL:shader.fs:document:shader 1-7 "glsl document shader"
+symbol Forth:words.fs:document:words 1-4 "forth document words"
 DEFINES file:ok.py -> Python:ok.py:function:f exact 1 file/symbol
-records sha256 feb2d5a381c44b46cb37081484a501d9d1697c822d7e43ed42de007125f3882b
+DEFINES file:shader.fs -> GLSL:shader.fs:document:shader exact 1 file/symbol
+DEFINES file:words.fs -> Forth:words.fs:document:words exact 1 file/symbol
+records sha256 4f232b67179a8b719a24c985f465c98d01495b9bad169bc24cc0fba553efe43e

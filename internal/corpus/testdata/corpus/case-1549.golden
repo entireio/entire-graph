@@ -1,5 +1,6 @@
 stats files=5 parsed=5 symbols=8 relations=14 partial_failures=4 completeness=unsafe
 languages JavaScript=semantic Python=semantic Ruby=semantic
+warning W_UNDECODED_SOURCE "bin.py" "source is not UTF-8 and contains NUL bytes; UTF-16 and UTF-32 are decoded only with a byte-order mark"
 failure E_PARSE_ERROR "bin.py"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 1 near \"��\\u0000\\u0000 garbage \\u0000\\u0000\"; error ERROR at line 3 column 1 near \"��\\u0000\\u0000\"; error ERROR at line 3 column 14 near \"\\u0000\\u0000\""
 failure E_PARSE_DEPTH_EXCEEDED "deep.js"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted; also: AST nesting exceeded the 5000-level walk limit during relation construction"
 failure E_PARSE_DEPTH_EXCEEDED "deep.py"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted"

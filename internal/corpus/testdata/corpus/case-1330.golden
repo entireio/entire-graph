@@ -1,4 +1,4 @@
-stats files=15 parsed=15 symbols=64 relations=109 partial_failures=0 completeness=ok
+stats files=16 parsed=16 symbols=65 relations=110 partial_failures=0 completeness=ok
 languages Bash=semantic C#=semantic Java=semantic Kotlin=semantic Markdown=semantic PHP=semantic Ruby=semantic Swift=semantic Zsh=semantic
 file "cs/Types.cs" C#
 file "ctor/A.cs" C#
@@ -14,6 +14,7 @@ file "fb/empty.kt" Kotlin
 file "fb/models.kt" Kotlin
 file "fb/notes.markdown" Markdown
 file "fb/payment.php" PHP
+file "fb/view.phtml" PHP
 file "kt/o.kt" Kotlin
 external external:import:System import "System"
 symbol C#:cs/Types.cs:interface:IRepository 4-4 "public interface IRepository"
@@ -73,6 +74,7 @@ symbol PHP:fb/payment.php:class:PaymentProcessor 3-7 "class PaymentProcessor"
 symbol PHP:fb/payment.php:method:PaymentProcessor.processPayment 4-6 "function processPayment($amount)" qualified "PaymentProcessor.processPayment" in PHP:fb/payment.php:class:PaymentProcessor
 symbol PHP:fb/payment.php:interface:Gateway 8-9 "interface Gateway"
 symbol PHP:fb/payment.php:function:helper 10-11 "function helper()"
+symbol PHP:fb/view.phtml:function:phtmlFunc 1-1 "function phtmlFunc()"
 symbol Kotlin:kt/o.kt:class:Bare 1-1 "object Bare"
 symbol Kotlin:kt/o.kt:class:WithBody 2-4 "object WithBody"
 symbol Kotlin:kt/o.kt:method:WithBody.f 3-3 "fun f(): Int" qualified "WithBody.f" in Kotlin:kt/o.kt:class:WithBody
@@ -177,6 +179,7 @@ DEFINES file:fb/payment.php -> PHP:fb/payment.php:class:PaymentProcessor exact 1
 DEFINES file:fb/payment.php -> PHP:fb/payment.php:function:helper exact 1 file/symbol
 DEFINES file:fb/payment.php -> PHP:fb/payment.php:interface:Gateway exact 1 file/symbol
 DEFINES file:fb/payment.php -> PHP:fb/payment.php:method:PaymentProcessor.processPayment exact 1 file/symbol
+DEFINES file:fb/view.phtml -> PHP:fb/view.phtml:function:phtmlFunc exact 1 file/symbol
 DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:class:Bare exact 1 file/symbol
 DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:class:Host exact 1 file/symbol
 DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:class:Host.Companion exact 1 file/symbol
@@ -189,4 +192,4 @@ IMPORTS file:cs/Types.cs -> external:import:System name_only 0.8 external/extern
 OVERRIDES C#:cs/Types.cs:method:UserService.Save -> C#:cs/Types.cs:method:IRepository.Save exact 0.85 module/symbol
 RETURNS_TYPE Kotlin:kt/o.kt:method:Host.Companion.make -> Kotlin:kt/o.kt:class:Host exact 0.85 file/symbol
 USES_TYPE Kotlin:kt/o.kt:method:Host.Companion.make -> Kotlin:kt/o.kt:class:Host exact 0.85 file/symbol
-records sha256 647b77b07b3fc14bea55528a2bf6111230e4eef01e019a61956b9f063da93e0f
+records sha256 210c3ab4c444ab305fd5c864cdbcb10fc04972f9ae47dbc69caa9e8c640de2c5

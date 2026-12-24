@@ -1,5 +1,6 @@
-stats files=1 parsed=1 symbols=0 relations=0 partial_failures=1 completeness=degraded
-languages Objective-C=semantic
-failure E_PARSE_ERROR "a.m.matlab/foo.m"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 3 near \"y\"; error ERROR at line 4 column 10 near \"y\"; error ERROR at line 5 column 3 near \"y\"; missing ; at line 6 column 4 near \"end\""
-file "a.m.matlab/foo.m" Objective-C
-records sha256 e565217909de958c217ea12d6a55c0ec5daa4bb3671e4991287f8aedc0f54284
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages MATLAB=inventory-only
+file "a.m.matlab/foo.m" MATLAB
+symbol MATLAB:a.m.matlab/foo.m:document:foo 1-7 "matlab document foo"
+DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:document:foo exact 1 file/symbol
+records sha256 646dab7aa0d3dd6eae258dfccc1ee1e551a80b767dc97a3e233bd911cd7da5b4

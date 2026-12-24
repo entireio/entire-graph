@@ -1,12 +1,14 @@
-stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=6 relations=11 partial_failures=0 completeness=ok
 languages Bash=semantic Python=semantic R=semantic
 file "n.r" R
 file "pyscript" Python
+file "rscript" R
 file "shscript" Bash
 symbol R:n.r:function:leaf 1-1 "leaf <- function(x) x"
 symbol R:n.r:function:outer_fn 2-7 "outer_fn <- function(v) { inner_fn <- function(q) { leaf(q) } inner_fn(v) }"
 symbol R:n.r:function:inner_fn 3-5 "inner_fn <- function(q) { leaf(q) }" in R:n.r:function:outer_fn
 symbol Python:pyscript:function:pyfn 2-3 "def pyfn()"
+symbol R:rscript:function:script_fn 2-4 "script_fn <- function(x) { x }"
 symbol Bash:shscript:function:shfn 2-2 "shfn()"
 CALLS R:n.r:function:inner_fn -> R:n.r:function:leaf exact 0.92 file/symbol
 CALLS R:n.r:function:outer_fn -> R:n.r:function:leaf exact 0.92 file/symbol
@@ -17,5 +19,6 @@ DEFINES file:n.r -> R:n.r:function:inner_fn exact 1 file/symbol
 DEFINES file:n.r -> R:n.r:function:leaf exact 1 file/symbol
 DEFINES file:n.r -> R:n.r:function:outer_fn exact 1 file/symbol
 DEFINES file:pyscript -> Python:pyscript:function:pyfn exact 1 file/symbol
+DEFINES file:rscript -> R:rscript:function:script_fn exact 1 file/symbol
 DEFINES file:shscript -> Bash:shscript:function:shfn exact 1 file/symbol
-records sha256 229be82ce6ddb612f104e18214cdb36dc6172627c97b6ee7bc4fefc01ff55b0f
+records sha256 0a447d14550204eca8495265e93103fb2cf1fdb3d183491a4fb2492059270f14

@@ -1,28 +1,36 @@
-stats files=3 parsed=3 symbols=7 relations=13 partial_failures=2 completeness=unsafe
+stats files=3 parsed=3 symbols=10 relations=20 partial_failures=0 completeness=ok
 languages C#=semantic
-failure E_PARSE_ERROR "A.cs"  "tree-sitter syntax error nodes present: error ERROR at line 6 column 19 near \"�fen\"; error ERROR at line 6 column 19 near \"�\"; error ERROR at line 7 column 15 near \"��e\"; error ERROR at line 7 column 15 near \"��\"; error ERROR at line 11 column 11 near \"�\""
-failure E_PARSE_ERROR "C.cs"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"��\"; error ERROR at line 1 column 1 near \"��\"; error ERROR at line 1 column 4 near \"\\u0000u\\u0000b\\u0000l\\u0000i\\u0000c\\u0000 \\u0000c\\u0000l\\u0000a\\u0000s\\u0000s\\u0000 \\u0000B\\u0000o\\u0000m\\u0000 \\u0000{\\u0000\\n\\u0000 \\u0000 \\u0000 \\u0000 \\u0000p\\u0000u\\u0000b\\u0000\"; error ERROR at line 1 column 4 near \"\\u0000\"; error ERROR at line 1 column 6 near \"\\u0000b\\u0000l\\u0000i\\u0000c\\u0000 \\u0000c\\u0000l\\u0000a\\u0000s\\u0000s\\u0000 \\u0000B\\u0000o\\u0000m\\u0000 \\u0000{\\u0000\\n\\u0000 \\u0000 \\u0000 \\u0000 \\u0000p\\u0000u\\u0000\""
 file "A.cs" C#
 file "B.cs" C#
 file "C.cs" C#
 symbol C#:A.cs:class:Enc 1-13 "public class Enc"
 symbol C#:A.cs:method:Enc.Before 3-4 "public void Before()" qualified "Enc.Before" in C#:A.cs:class:Enc
-symbol C#:A.cs:method:Enc.Pr 6-9 "public void Pr�fen()" qualified "Enc.Pr" in C#:A.cs:class:Enc
+symbol C#:A.cs:method:Enc.Prüfen 6-9 "public void Prüfen()" qualified "Enc.Prüfen" in C#:A.cs:class:Enc
 symbol C#:A.cs:method:Enc.After 10-12 "public void After()" qualified "Enc.After" in C#:A.cs:class:Enc
 symbol C#:B.cs:class:Utf 1-7 "public class Utf"
 symbol C#:B.cs:method:Utf.Prüfen 2-3 "public void Prüfen()" qualified "Utf.Prüfen" in C#:B.cs:class:Utf
 symbol C#:B.cs:method:Utf.After 4-6 "public void After()" qualified "Utf.After" in C#:B.cs:class:Utf
-CALLS C#:A.cs:method:Enc.Pr -> C#:A.cs:method:Enc.Before exact 0.92 file/symbol
+symbol C#:C.cs:class:Bom 1-7 "public class Bom"
+symbol C#:C.cs:method:Bom.One 2-3 "public void One()" qualified "Bom.One" in C#:C.cs:class:Bom
+symbol C#:C.cs:method:Bom.Two 4-6 "public void Two()" qualified "Bom.Two" in C#:C.cs:class:Bom
+CALLS C#:A.cs:method:Enc.Prüfen -> C#:A.cs:method:Enc.Before exact 0.92 file/symbol
+CALLS C#:C.cs:method:Bom.Two -> C#:C.cs:method:Bom.One exact 0.92 file/symbol
 CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.After exact 1 file/symbol
 CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Before exact 1 file/symbol
-CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Pr exact 1 file/symbol
+CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Prüfen exact 1 file/symbol
 CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.After exact 1 file/symbol
 CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.Prüfen exact 1 file/symbol
+CONTAINS C#:C.cs:class:Bom -> C#:C.cs:method:Bom.One exact 1 file/symbol
+CONTAINS C#:C.cs:class:Bom -> C#:C.cs:method:Bom.Two exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:class:Enc exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:Enc.After exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:Enc.Before exact 1 file/symbol
-DEFINES file:A.cs -> C#:A.cs:method:Enc.Pr exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Enc.Prüfen exact 1 file/symbol
 DEFINES file:B.cs -> C#:B.cs:class:Utf exact 1 file/symbol
 DEFINES file:B.cs -> C#:B.cs:method:Utf.After exact 1 file/symbol
 DEFINES file:B.cs -> C#:B.cs:method:Utf.Prüfen exact 1 file/symbol
-records sha256 0974399119007322c5039f798796b31a7ea216ab96fb40327896ca8ca00f2259
+DEFINES file:C.cs -> C#:C.cs:class:Bom exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:method:Bom.One exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:method:Bom.Two exact 1 file/symbol
+SIMILAR_TO C#:A.cs:method:Enc.After -> C#:B.cs:method:Utf.After pattern 1 workspace/symbol
+records sha256 8f1c492713ec8238f65ae28299e017f8a7d3b95c31672fc034161ac5b8351d3d

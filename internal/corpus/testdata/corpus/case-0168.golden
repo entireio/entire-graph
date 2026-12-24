@@ -1,11 +1,11 @@
-stats files=3 parsed=3 symbols=4 relations=9 partial_failures=2 completeness=unsafe
-languages Objective-C=semantic
-failure E_PARSE_ERROR "matlab/Shape.m"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 10 near \"Shape < handle\\n    properties\\n        Name\\n    end\\n    methods\\n        function\"; error ERROR at line 7 column 13 near \"obj\"; error ERROR at line 9 column 18 near \"a\"; error ERROR at line 10 column 13 near \"a\"; error ERROR at line 11 column 9 near \"end\\n    end\\nend\""
-failure E_PARSE_ERROR "matlab/loadjson.m"  "tree-sitter syntax error nodes present: missing ; at line 2 column 11 near \"% LOADJSON parse a JSON file\"; missing ; at line 2 column 19 near \"% LOADJSON parse a JSON file\"; error ERROR at line 3 column 5 near \"opt\"; error ERROR at line 8 column 10 near \"val = parse_value(str, opt)\\n    if str(1) == '['\\n        val\"; error ERROR at line 8 column 16 near \"parse_value(str, opt)\\n    if\""
-file "matlab/Shape.m" Objective-C
-file "matlab/loadjson.m" Objective-C
+stats files=3 parsed=3 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages MATLAB=inventory-only Objective-C=semantic
+file "matlab/Shape.m" MATLAB
+file "matlab/loadjson.m" MATLAB
 file "objc/Foo.m" Objective-C
 external external:type:NSObject type "NSObject"
+symbol MATLAB:matlab/Shape.m:document:Shape 1-14 "matlab document Shape"
+symbol MATLAB:matlab/loadjson.m:document:loadjson 1-22 "matlab document loadjson"
 symbol Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 2-4 "@interface Foo : NSObject - (int)bar; @end"
 symbol Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 5-8 "@implementation Foo - (int)bar { return [self baz]; } - (int)baz { return 1; } @end"
 symbol Objective-C:objc/Foo.m:method:Foo.bar 6-6 "- (int)bar" qualified "Foo.bar" in Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28
@@ -13,10 +13,12 @@ symbol Objective-C:objc/Foo.m:method:Foo.baz 7-7 "- (int)baz" qualified "Foo.baz
 CALLS Objective-C:objc/Foo.m:method:Foo.bar -> Objective-C:objc/Foo.m:method:Foo.baz type_inferred 0.9 file/symbol
 CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.bar exact 1 file/symbol
 CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.baz exact 1 file/symbol
+DEFINES file:matlab/Shape.m -> MATLAB:matlab/Shape.m:document:Shape exact 1 file/symbol
+DEFINES file:matlab/loadjson.m -> MATLAB:matlab/loadjson.m:document:loadjson exact 1 file/symbol
 DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 exact 1 file/symbol
 DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 exact 1 file/symbol
 DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.bar exact 1 file/symbol
 DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.baz exact 1 file/symbol
 EXTENDS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8 external/external
-records sha256 7b4dda2b0f48dacdb6fefcaf1573d849611fb734f900aeb0d463d209a61d0073
+records sha256 6a4aff61ee592d7721716a5bab0216e205e08d8c7c367978c5707ba2b73dbb74

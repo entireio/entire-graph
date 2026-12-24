@@ -1,8 +1,9 @@
-stats files=7 parsed=7 symbols=15 relations=23 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=17 relations=26 partial_failures=0 completeness=ok
 languages Elixir=semantic JavaScript=semantic Julia=semantic Lua=semantic Markdown=semantic Visual Basic .NET=semantic
 file "a.jsx" JavaScript
 file "b.exs" Elixir
 file "c.jl" Julia
+file "d.qmd" Markdown
 file "deploy.md" Markdown
 file "e.mdx" Markdown
 file "f.vb" Visual Basic .NET
@@ -11,6 +12,8 @@ symbol JavaScript:a.jsx:function:A 1-1 "function A()"
 symbol Elixir:b.exs:module:B 1-3 "defmodule B"
 symbol Elixir:b.exs:method:B.f 2-2 "def f(), do: 1" qualified "B.f" in Elixir:b.exs:module:B
 symbol Julia:c.jl:function:cj 1-1 "function cj(x)"
+symbol Markdown:d.qmd:section:Title 1-4 "markdown heading Title"
+symbol Markdown:d.qmd:code_fence:code_fence_1_text 2-2 "markdown code fence text" in Markdown:d.qmd:section:Title
 symbol Markdown:deploy.md:section:Deploy-Guide 4-20 "markdown heading Deploy Guide"
 symbol Markdown:deploy.md:section:Rollback-procedure 8-18 "markdown heading Rollback procedure" in Markdown:deploy.md:section:Deploy-Guide
 symbol Markdown:deploy.md:code_fence:code_fence_1_bash 10-10 "markdown code fence bash" in Markdown:deploy.md:section:Rollback-procedure
@@ -23,6 +26,7 @@ symbol Visual Basic .NET:f.vb:class:F 1-4 "Public Class F" in Visual Basic .NET:
 symbol Visual Basic .NET:f.vb:method:F.G 2-3 "Public Sub G()" qualified "F.G" in Visual Basic .NET:f.vb:class:F
 symbol Lua:h.luau:function:h 1-1 "local function h() end"
 CONTAINS Elixir:b.exs:module:B -> Elixir:b.exs:method:B.f exact 1 file/symbol
+CONTAINS Markdown:d.qmd:section:Title -> Markdown:d.qmd:code_fence:code_fence_1_text exact 1 file/symbol
 CONTAINS Markdown:deploy.md:section:Deploy-Guide -> Markdown:deploy.md:section:Monitoring exact 1 file/symbol
 CONTAINS Markdown:deploy.md:section:Deploy-Guide -> Markdown:deploy.md:section:Rollback-procedure exact 1 file/symbol
 CONTAINS Markdown:deploy.md:section:Rollback-procedure -> Markdown:deploy.md:code_fence:code_fence_1_bash exact 1 file/symbol
@@ -34,6 +38,8 @@ DEFINES file:a.jsx -> JavaScript:a.jsx:function:A exact 1 file/symbol
 DEFINES file:b.exs -> Elixir:b.exs:method:B.f exact 1 file/symbol
 DEFINES file:b.exs -> Elixir:b.exs:module:B exact 1 file/symbol
 DEFINES file:c.jl -> Julia:c.jl:function:cj exact 1 file/symbol
+DEFINES file:d.qmd -> Markdown:d.qmd:code_fence:code_fence_1_text exact 1 file/symbol
+DEFINES file:d.qmd -> Markdown:d.qmd:section:Title exact 1 file/symbol
 DEFINES file:deploy.md -> Markdown:deploy.md:code_fence:code_fence_1_bash exact 1 file/symbol
 DEFINES file:deploy.md -> Markdown:deploy.md:section:Database exact 1 file/symbol
 DEFINES file:deploy.md -> Markdown:deploy.md:section:Deploy-Guide exact 1 file/symbol
@@ -45,4 +51,4 @@ DEFINES file:f.vb -> Visual Basic .NET:f.vb:class:F exact 1 file/symbol
 DEFINES file:f.vb -> Visual Basic .NET:f.vb:document:f exact 1 file/symbol
 DEFINES file:f.vb -> Visual Basic .NET:f.vb:method:F.G exact 1 file/symbol
 DEFINES file:h.luau -> Lua:h.luau:function:h exact 1 file/symbol
-records sha256 2278ddeb3241189e94d70b0a6400df17cd059859d19e87d9e97fa66bb6f1f63f
+records sha256 e9cb1896fbb56eb8ca05f06bb67d4460198ca6af3fe8eadc07ea393ce84c9a97

@@ -1,7 +1,9 @@
-stats files=2 parsed=2 symbols=9 relations=13 partial_failures=0 completeness=ok
-languages Haskell=semantic
+stats files=3 parsed=3 symbols=10 relations=14 partial_failures=0 completeness=ok
+languages Haskell=semantic Literate Haskell=inventory-only
+file "Lit.lhs" Literate Haskell
 file "Main.hs" Haskell
 file "Shapes.hs" Haskell
+symbol Literate Haskell:Lit.lhs:document:Lit 1-9 "literate haskell document Lit"
 symbol Haskell:Main.hs:function:main 4-4 "main = print (area (Circle 1.0))"
 symbol Haskell:Shapes.hs:type:Shape 6-6 "data Shape = Circle Double | Rect Double Double"
 symbol Haskell:Shapes.hs:type:Wrapper 7-7 "newtype Wrapper = Wrapper Int"
@@ -14,6 +16,7 @@ symbol Haskell:Shapes.hs:function:sq 22-22 "sq x = x * x"
 CALLS Haskell:Main.hs:function:main -> Haskell:Shapes.hs:function:area import_resolved 0.8 module/symbol
 CALLS Haskell:Shapes.hs:function:area -> Haskell:Shapes.hs:function:sq exact 0.92 file/symbol
 CONTAINS Haskell:Shapes.hs:class:HasName -> Haskell:Shapes.hs:method:HasName.nameOf exact 1 file/symbol
+DEFINES file:Lit.lhs -> Literate Haskell:Lit.lhs:document:Lit exact 1 file/symbol
 DEFINES file:Main.hs -> Haskell:Main.hs:function:main exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:class:HasName exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:function:area exact 1 file/symbol
@@ -24,4 +27,4 @@ DEFINES file:Shapes.hs -> Haskell:Shapes.hs:type:Name exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:type:Shape exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:type:Wrapper exact 1 file/symbol
 USES_TYPE Haskell:Shapes.hs:method:HasName.nameOf -> Haskell:Shapes.hs:type:Name exact 0.85 file/symbol
-records sha256 a32c996db317fe10b6b8a15a828b2b41f6878f8e6e282819f0e87340be6eb940
+records sha256 f490fd091255bcb56ad36ab0f182a926a7e551061f55d4879c751218a2e0fe74
