@@ -64,6 +64,20 @@ fn tree_grammar(language: &str, path: &str, src: &[u8]) -> Option<*const c_void>
     }
 }
 
+fn comment_with_unicode_escape(root: Node, src: &[u8]) -> bool {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if is_comment(n.ty()) {
+            if n.text(src).windows(2).any(|w| w == b"\\u") {
+                return true;
+            }
+            continue;
+        }
+        stack.extend(n.all_children());
+    }
+    false
+}
+
 /// Keys for one parsed file, aligned with `entities`. `None` means the file
 /// could not be keyed, and the host falls back to its text comparison.
 pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) -> Option<Change> {
@@ -76,6 +90,11 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
             let root = unsafe { ts_tree_root_node(tree.0) };
             // A tree with errors may have taken code for a comment.
             if root.has_error() {
+                return None;
+            }
+            // Java decodes `\u` escapes before it reads comments, so one in
+            // a comment may end it (`// \u000a return 1;`).
+            if language == "Java" && comment_with_unicode_escape(root, src) {
                 return None;
             }
             Some(tree_keys(root, language, src, entities, &ranges))
@@ -160,7 +179,8 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
     let mut glue = false;
     let flush = |out: &mut Vec<(Range<usize>, Vec<u8>)>,
                  ws: &mut Option<(usize, Vec<u8>, Space)>,
-                 next: Option<u8>| {
+                 next: Option<u8>,
+                 next_at: usize| {
         let Some((start, bytes, rule)) = ws.take() else {
             return;
         };
@@ -180,7 +200,21 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
                 }
             }
             Space::BetweenTags => {
-                if !(prev == Some(b'>') && matches!(next, Some(b'<') | None)) {
+                // Layout only between a real tag (or dropped comment) and the
+                // next one: a `>` in text (`a> <Run/>`) is text.
+                // Tags and comments are sorted and do not overlap, so their
+                // ends are sorted too.
+                let ends_at = |list: &[Range<usize>], at: usize| {
+                    list.binary_search_by_key(&at, |r| r.end).is_ok()
+                };
+                let starts_at = |list: &[Range<usize>], at: usize| {
+                    list.binary_search_by_key(&at, |r| r.start).is_ok()
+                };
+                let after_tag = ends_at(&scan.tags, start) || ends_at(&scan.drops, start);
+                let before_tag = next.is_none()
+                    || starts_at(&scan.tags, next_at)
+                    || starts_at(&scan.drops, next_at);
+                if !(prev == Some(b'>') && after_tag && before_tag) {
                     out.push((start..start + 1, bytes));
                 }
             }
@@ -210,7 +244,7 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
         }
         if let Some(k) = holding(&scripts, i) {
             let (range, ts) = scan.scripts[k].clone();
-            flush(&mut out, &mut ws, None);
+            flush(&mut out, &mut ws, None, i);
             glue = false;
             // A script region that does not parse may have ended in the
             // wrong place (an Astro template literal holding `---`), which
@@ -224,7 +258,7 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
         if let (Some(r), Some(_)) = (raw, tag) {
             // A quoted attribute value or attribute expression is one token.
             let end = scan.raw[r].end;
-            flush(&mut out, &mut ws, Some(src[i]));
+            flush(&mut out, &mut ws, Some(src[i]), i);
             glue = false;
             out.push((i..end, src[i..end].to_vec()));
             i = end;
@@ -247,7 +281,7 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
             i += 1;
             continue;
         }
-        flush(&mut out, &mut ws, Some(b));
+        flush(&mut out, &mut ws, Some(b), i);
         let start = i;
         i += 1;
         while i < src.len() && !src[i].is_ascii_whitespace() && bounds.binary_search(&i).is_err() {
@@ -262,7 +296,7 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
         }
         glue = false;
     }
-    flush(&mut out, &mut ws, None);
+    flush(&mut out, &mut ws, None, src.len());
     Some(out)
 }
 
@@ -799,8 +833,8 @@ const C_LIBRARY_FUNCTIONS: &[&str] = &[
     "exp",
 ];
 
-// Word parts of macros that commonly stringify their arguments (assertion
-// and test macros, `stringify`, `str`/`xstr`).
+// Word parts of macros that commonly stringify their arguments (assertion,
+// test and precondition macros, `stringify`).
 const STRINGIFYING_WORDS: &[&str] = &[
     "assert",
     "stringify",
@@ -810,18 +844,190 @@ const STRINGIFYING_WORDS: &[&str] = &[
     "require",
     "verify",
     "ensure",
+    "fail",
 ];
 
 // Whether a callee name is spelled like a macro that may stringify its
 // arguments: all capitals (the C macro convention), `str`/`xstr`, or a name
-// holding a stringifying word.
+// with a stringifying word part (split at `_` and at a lowercase-uppercase
+// change: `ck_assert`, `assertEquals`, `g_return_if_fail`, not `checksum`).
 fn macro_like(name: &[u8]) -> bool {
     let caps = name.iter().any(u8::is_ascii_uppercase) && !name.iter().any(u8::is_ascii_lowercase);
-    let lower = name.to_ascii_lowercase();
-    caps || matches!(lower.as_slice(), b"str" | b"xstr")
-        || STRINGIFYING_WORDS
+    if caps || matches!(name, b"str" | b"xstr") {
+        return true;
+    }
+    let mut parts: Vec<Vec<u8>> = vec![Vec::new()];
+    for (i, &b) in name.iter().enumerate() {
+        let split =
+            b == b'_' || (i > 0 && b.is_ascii_uppercase() && name[i - 1].is_ascii_lowercase());
+        if split {
+            parts.push(Vec::new());
+        }
+        if b != b'_' {
+            parts.last_mut().unwrap().push(b.to_ascii_lowercase());
+        }
+    }
+    parts.iter().any(|p| {
+        STRINGIFYING_WORDS
             .iter()
-            .any(|w| lower.windows(w.len()).any(|p| p == w.as_bytes()))
+            .any(|w| w.as_bytes() == p.as_slice())
+    })
+}
+
+// Standard C, C++ and POSIX headers: they define no stringifying macro
+// other than `assert`, which `macro_like` covers.
+const STANDARD_HEADERS: &[&str] = &[
+    "assert.h",
+    "complex.h",
+    "ctype.h",
+    "errno.h",
+    "fenv.h",
+    "float.h",
+    "inttypes.h",
+    "iso646.h",
+    "limits.h",
+    "locale.h",
+    "math.h",
+    "setjmp.h",
+    "signal.h",
+    "stdalign.h",
+    "stdarg.h",
+    "stdatomic.h",
+    "stdbool.h",
+    "stddef.h",
+    "stdint.h",
+    "stdio.h",
+    "stdlib.h",
+    "stdnoreturn.h",
+    "string.h",
+    "strings.h",
+    "tgmath.h",
+    "threads.h",
+    "time.h",
+    "uchar.h",
+    "wchar.h",
+    "wctype.h",
+    "unistd.h",
+    "fcntl.h",
+    "pthread.h",
+    "dirent.h",
+    "dlfcn.h",
+    "poll.h",
+    "netdb.h",
+    "sys/types.h",
+    "sys/stat.h",
+    "sys/socket.h",
+    "sys/time.h",
+    "sys/wait.h",
+    "sys/mman.h",
+    "netinet/in.h",
+    "arpa/inet.h",
+    "algorithm",
+    "any",
+    "array",
+    "atomic",
+    "bit",
+    "bitset",
+    "cassert",
+    "cctype",
+    "cerrno",
+    "cfloat",
+    "charconv",
+    "chrono",
+    "cinttypes",
+    "climits",
+    "clocale",
+    "cmath",
+    "compare",
+    "complex",
+    "concepts",
+    "condition_variable",
+    "cstdarg",
+    "cstddef",
+    "cstdint",
+    "cstdio",
+    "cstdlib",
+    "cstring",
+    "ctime",
+    "cwchar",
+    "deque",
+    "exception",
+    "filesystem",
+    "format",
+    "forward_list",
+    "fstream",
+    "functional",
+    "future",
+    "initializer_list",
+    "iomanip",
+    "ios",
+    "iosfwd",
+    "iostream",
+    "istream",
+    "iterator",
+    "limits",
+    "list",
+    "locale",
+    "map",
+    "memory",
+    "mutex",
+    "new",
+    "numbers",
+    "numeric",
+    "optional",
+    "ostream",
+    "queue",
+    "random",
+    "ranges",
+    "ratio",
+    "regex",
+    "set",
+    "shared_mutex",
+    "source_location",
+    "span",
+    "sstream",
+    "stack",
+    "stdexcept",
+    "streambuf",
+    "string",
+    "string_view",
+    "system_error",
+    "thread",
+    "tuple",
+    "type_traits",
+    "typeindex",
+    "typeinfo",
+    "unordered_map",
+    "unordered_set",
+    "utility",
+    "valarray",
+    "variant",
+    "vector",
+];
+
+// Whether a C-family file includes a header other than the standard ones:
+// a quoted header, a library header or a computed `#include NAME`.
+fn includes_other_headers(src: &[u8]) -> bool {
+    src.split(|&b| b == b'\n').any(|line| {
+        let Some(rest) = line.trim_ascii().strip_prefix(b"#") else {
+            return false;
+        };
+        let rest = rest.trim_ascii_start();
+        let Some(target) = [&b"include_next"[..], b"include", b"import"]
+            .iter()
+            .find_map(|d| rest.strip_prefix(*d))
+        else {
+            return false;
+        };
+        let target = target.trim_ascii();
+        match target
+            .strip_prefix(b"<")
+            .and_then(|t| t.split(|&b| b == b'>').next())
+        {
+            Some(name) => !STANDARD_HEADERS.iter().any(|h| h.as_bytes() == name),
+            None => true,
+        }
+    })
 }
 
 // Names a C-family file defines or declares (prototypes included) as
@@ -969,6 +1175,8 @@ struct Walk<'a> {
     macros: Vec<Vec<u8>>,
     // Names a C-family file defines or declares as functions.
     functions: Vec<Vec<u8>>,
+    // The file includes a header that may define any macro.
+    headers: bool,
 }
 
 impl Walk<'_> {
@@ -1089,10 +1297,9 @@ impl Walk<'_> {
     // a function-like macro that stringifies its arguments. Only a plain name
     // can be one (`a.f()`, `p->f()` and `ns::f()` cannot). A name counts when
     // the file defines it as a macro, or when the file does not define or
-    // declare it as a function and it is spelled like a macro (all capitals)
-    // or like a stringifying one (`assert`, `stringify`, `check`, ...): a
-    // header may define those, while an ordinary lowercase call is taken to
-    // be a function.
+    // declare it as a function and either includes a header other than the
+    // standard C, C++ and POSIX ones (which may define any macro) or spells
+    // it like a macro (all capitals) or like a stringifying one (`assert`).
     fn may_be_macro_call(&self, list: Node) -> bool {
         let Some(call) = list.parent() else {
             return false;
@@ -1105,7 +1312,7 @@ impl Walk<'_> {
         }
         let name = trim(callee.text(self.src));
         self.macros.iter().any(|m| m == name)
-            || (!self.functions.iter().any(|f| f == name) && macro_like(name))
+            || (!self.functions.iter().any(|f| f == name) && (self.headers || macro_like(name)))
     }
 
     // The arguments of a possible macro call: a macro may stringify them, and
@@ -1327,6 +1534,7 @@ fn tree_keys(
         } else {
             Vec::new()
         },
+        headers: matches!(language, "C" | "C++" | "Objective-C") && includes_other_headers(src),
     };
     let whole = 0..src.len();
     walk.node(root, &whole);

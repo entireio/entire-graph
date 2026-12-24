@@ -1434,6 +1434,37 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         nested,
         &nested.replacen("old", "new", 1)
     ));
+    for header in [
+        "#include \"render.h\"\n",
+        "#include <glib.h>\n",
+        "#include RENDER_H\n",
+    ] {
+        let c = format!("{header}const char *f(int a, int b) {{\n    return render(a + b);\n}}\n");
+        assert!(
+            reported("C", "a.c", &c, &c.replacen("a + b", "a+b", 1)),
+            "{header}"
+        );
+    }
+    // Word parts, not substrings: `checksum` is a function.
+    let c = "#include <stdint.h>\nint f(int a) {\n    return checksum(a+1);\n}\n";
+    let replies = parse("C", "a.c", &[c.to_owned(), c.replacen("a+1", "a + 1", 1)]);
+    assert_eq!(replies[0].module, replies[1].module);
+    // Java decodes unicode escapes before comments.
+    let java = "class A {\n    int m() {\n        // note \\u000a return 1;\n        return 0;\n    }\n}\n";
+    assert!(reported(
+        "Java",
+        "A.java",
+        java,
+        &java.replacen("return 1", "return 2", 1)
+    ));
+    // A `>` in XAML text is text, not a tag end.
+    let xaml = "<TextBlock>a> <Run Text=\"b\"/></TextBlock>\n";
+    assert!(reported(
+        "XAML",
+        "a.xaml",
+        xaml,
+        &xaml.replacen("a> <", "a><", 1)
+    ));
     // Library calls, prototyped functions, lambdas passed to a qualified
     // callee and free-form Verilog statements keep spacing insignificant.
     for (language, path, base, from, to) in [
@@ -1502,6 +1533,8 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         "g_assert(a+1);",
         "xstr(a+1);",
         "CHECK(a+1);",
+        "g_return_if_fail(a+1);",
+        "assertEquals(a+1);",
     ] {
         let c = format!("void f(int a) {{\n    {call}\n}}\n");
         assert!(
@@ -1509,7 +1542,7 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "{call}"
         );
     }
-    // A header may define a lowercase macro: an unknown callee keeps spacing.
+    // A callee spelled like a stringifying macro keeps spacing.
     let c = "const char *f(void) {\n    return stringify(a + b);\n}\n";
     assert!(reported("C", "a.c", c, &c.replacen("a + b", "a+b", 1)));
     // Dollar-slashy escapes keep a Groovy literal whole.
