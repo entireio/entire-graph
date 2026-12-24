@@ -1615,6 +1615,9 @@ impl Scan {
                     // A destructuring declarator binds every name it unpacks.
                     pattern_names(node.field(b"name"), src, &mut declared);
                 }
+                // A single unparenthesized arrow parameter, as in
+                // require => require("x"), binds its name too.
+                b"arrow_function" => pattern_names(node.field(b"parameter"), src, &mut declared),
                 b"formal_parameters" | b"catch_clause" => {
                     for param in node.children() {
                         let pattern = match param.ty() {

@@ -424,13 +424,6 @@ impl Calls<'_> {
                     || stars
                         .named
                         .contains(&(python_stem(&s.file_path).to_owned(), s.name.to_string()))
-                    || stars.imports.iter().any(|(path, module)| {
-                        self.modules
-                            .python_origin(path, module, &s.name)
-                            .is_some_and(|(to, original)| {
-                                to == s.file_path.as_str() && original == s.name.as_str()
-                            })
-                    })
             }
             "JavaScript" | "TypeScript" => match s.language.as_str() {
                 // A component's script is module scoped. A Vue script can
@@ -517,9 +510,10 @@ impl Calls<'_> {
     }
 
     /// Modules whose names reach this Python file through `from m import *`,
-    /// followed through star imports in the modules they name. A module is
-    /// keyed by its path stem so that its `.pyi` stub is included. Each star
-    /// import is also kept, so that a name it re-exports can be followed.
+    /// followed through star imports in the modules they name, and the
+    /// names those modules re-export by name through any number of hops.
+    /// A module is keyed by its path stem so that its `.pyi` stub is
+    /// included.
     fn star_imported(&self) -> PythonStars {
         let mut stars = PythonStars::default();
         // A path walked for every name it exposes (None), or only for one
@@ -550,7 +544,6 @@ impl Calls<'_> {
                         }
                         return;
                     }
-                    stars.imports.push((path.to_string(), module.to_owned()));
                     if let Some(target) = target {
                         if stars.modules.insert(python_stem(target).to_owned()) {
                             pending.push((target.to_owned(), None));
@@ -591,7 +584,6 @@ impl Calls<'_> {
 #[derive(Default)]
 pub(in crate::edges) struct PythonStars {
     modules: HashSet<String>,
-    imports: Vec<(String, String)>,
     // (module stem, name) imported by name into a star-imported module.
     named: HashSet<(String, String)>,
 }

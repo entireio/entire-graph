@@ -981,6 +981,10 @@ async function shadow(work){ work() }"#,
             ("py3/caller.py", "from facade import *\n\ndef deepCaller():\n    deepHelper()\n    return notReexported()"),
             ("vue/Comp.vue", "<script lang=\"ts\">\nexport {};\ndeclare global {\n  function appSignal(): void;\n}\nfunction compLocal() {}\n</script>\n"),
             ("vue/use.ts", "export function go() { appSignal(); compLocal(); }"),
+            ("web/arrow.js", "const load = require => require(\"x\");\nfunction arrowSibling() { return 1; }"),
+            ("web/usearrow.js", "function useArrow() { return arrowSibling(); }"),
+            ("composables/useCounter.ts", "export function useCounter() { return 1; }"),
+            ("vue/Counter.vue", "<script setup lang=\"ts\">\nfunction mount() { return useCounter(); }\n</script>\n"),
             ("py/core.py", "def coreHelper():\n    return 1"),
             ("py/facade.py", "from core import coreHelper"),
             ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
@@ -1105,6 +1109,17 @@ async function shadow(work){ work() }"#,
                 ),
                 // A Vue script's declare global function is global too.
                 ("use.ts:function:go", "Comp.vue:function:appSignal"),
+                // A single arrow parameter named require is local too.
+                (
+                    "usearrow.js:function:useArrow",
+                    "arrow.js:function:arrowSibling",
+                ),
+                // Vue, Svelte and Astro callers keep the workspace fallback,
+                // as Nuxt-style auto-imports have no import statement.
+                (
+                    "Counter.vue:function:mount",
+                    "useCounter.ts:function:useCounter",
+                ),
                 // A file that declares its own require is not CommonJS.
                 ("usereq.js:function:useReq", "req.js:function:reqSibling"),
                 // A star import exposes what the module imports by name.
