@@ -1488,6 +1488,23 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "{expression}"
         );
     }
+    // A lone carriage return ends a line in JavaScript.
+    let cr = "<p>{(() => { let a = 1; a\r++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        cr,
+        &cr.replacen("f('x')", "f('evil')", 1)
+    ));
+    // Svelte's preserveWhitespace keeps template whitespace.
+    let pre =
+        "<svelte:options preserveWhitespace={true} /><p style=\"white-space: pre\">a  b</p>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        pre,
+        &pre.replacen("a  b", "a b", 1)
+    ));
     // A Vue custom block is not HTML.
     let i18n = "<template>\n  <p>hi</p>\n</template>\n<i18n lang=\"json\">{\"en\":{\"message\":\"<!-- old -->\"}}</i18n>\n";
     assert!(reported(

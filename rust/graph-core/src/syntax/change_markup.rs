@@ -169,7 +169,9 @@ fn balanced_from(
                     let trimmed = operand.trim_ascii_end();
                     if trimmed.ends_with(b")")
                         || trimmed.ends_with(b"*/")
-                        || operand[trimmed.len()..].contains(&b'\n')
+                        || operand[trimmed.len()..]
+                            .iter()
+                            .any(|&c| c == b'\n' || c == b'\r')
                     {
                         return None;
                     }

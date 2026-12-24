@@ -169,6 +169,10 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
         // `xml:space="preserve"` makes whitespace between tags significant.
         markup::Flavor::Xml if preserves_space(src) => Space::Verbatim,
         markup::Flavor::Xml => Space::BetweenTags,
+        // Svelte's `preserveWhitespace` option keeps template whitespace.
+        markup::Flavor::Svelte if src.windows(18).any(|w| w == b"preserveWhitespace") => {
+            Space::Verbatim
+        }
         markup::Flavor::Vue | markup::Flavor::Svelte | markup::Flavor::Astro => Space::Separator,
         _ => Space::Verbatim,
     };
