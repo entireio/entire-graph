@@ -1223,12 +1223,20 @@ impl Walk<'_> {
 
     // Whether a Rust macro invocation's token tree may be stringified:
     // `stringify!`, `assert!` and other names spelled like stringifying
-    // macros, and `macro_rules!` macros of this file that use `stringify!`.
+    // macros, and `macro_rules!` macros of this file that use `stringify!`,
+    // also when the call is nested in another macro's tokens.
     fn may_stringify_tokens(&self, tree: Node) -> bool {
-        let Some(call) = tree.parent().filter(|p| p.ty() == b"macro_invocation") else {
-            return false;
+        let name = match tree.parent() {
+            Some(call) if call.ty() == b"macro_invocation" => call.field(b"macro"),
+            // A macro call inside another macro's tokens is not parsed as
+            // one: it is a name, `!` and a token tree.
+            Some(outer) if outer.ty() == b"token_tree" => prev_sibling(tree)
+                .filter(|bang| bang.text(self.src) == b"!")
+                .and_then(prev_sibling)
+                .filter(|name| name.ty() == b"identifier"),
+            _ => None,
         };
-        let Some(name) = call.field(b"macro") else {
+        let Some(name) = name else {
             return false;
         };
         let text = trim(name.text(self.src));

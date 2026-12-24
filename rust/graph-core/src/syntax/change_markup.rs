@@ -146,8 +146,8 @@ fn balanced_from(
             if regex && b == b'/' && last == b'}' {
                 return None;
             }
-            // After a postfix `++` or `--` (one that follows a name, `)` or
-            // `]`) a `/` divides: nothing increments a regex. After a prefix
+            // After a postfix `++` or `--` (one that follows a name or `]` on
+            // the same line) a `/` divides: nothing increments a regex. After a prefix
             // one it opens a regex; `a+++/` could be either, so no keys.
             let mut postfix = false;
             if regex && b == b'/' {
@@ -157,8 +157,14 @@ fn balanced_from(
                     if operand.ends_with(b"+") || operand.ends_with(b"-") {
                         return None;
                     }
-                    postfix = operand.trim_ascii_end().last().is_some_and(|&c| {
-                        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b')' | b']')
+                    // After `)` (`if (c) ++x`) or a line break (a new
+                    // statement) the `++` may be a prefix one: no keys.
+                    let trimmed = operand.trim_ascii_end();
+                    if trimmed.ends_with(b")") || operand[trimmed.len()..].contains(&b'\n') {
+                        return None;
+                    }
+                    postfix = trimmed.last().is_some_and(|&c| {
+                        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b']')
                     }) && !after_keyword(src, before.len() - 2);
                 }
             }

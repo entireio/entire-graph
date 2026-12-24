@@ -1438,6 +1438,17 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "{body}"
         );
     }
+    for body in [
+        "println!(\"{}\", stringify!(a + b))",
+        "let _ = vec![stringify!(a + b)]",
+        "concat!(stringify!(a + b))",
+    ] {
+        let src = format!("fn f(a: i32, b: i32) {{\n    {body};\n}}\n");
+        assert!(
+            reported("Rust", "lib.rs", &src, &src.replacen("a + b", "a+b", 1)),
+            "{body}"
+        );
+    }
     let println = "fn f(a: i32, b: i32) {\n    println!(\"{}\", a + b);\n}\n";
     let replies = parse(
         "Rust",
@@ -1445,6 +1456,22 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         &[println.to_owned(), println.replacen("a + b", "a+b", 1)],
     );
     assert_eq!(replies[0].module, replies[1].module);
+    // A `++` after `)` or a line break may be a prefix one.
+    for expression in [
+        "{(() => { if (c) ++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}",
+        "{(() => { a\n++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}",
+    ] {
+        let src = format!("<p>{expression}</p>\n");
+        assert!(
+            reported(
+                "Svelte",
+                "a.svelte",
+                &src,
+                &src.replacen("f('x')", "f('evil')", 1)
+            ),
+            "{expression}"
+        );
+    }
     // A known macro after `::` is still expanded.
     let qualified = "#define S(x) g(#x)\nnamespace ns { const char *g(const char *s) { return s; } }\nconst char *f(int a, int b) {\n    return ns::S(a + b);\n}\n";
     assert!(reported(
