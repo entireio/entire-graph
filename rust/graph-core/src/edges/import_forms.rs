@@ -1189,3 +1189,18 @@ namespace Acme.Gen {
     resolved(&rows, "CONSTRUCTS", "method:User.Run", "B.cs:class:Widget");
     absent(&rows, "CONSTRUCTS", "method:C.Make", "B.cs:class:Widget");
 }
+
+#[test]
+fn a_csharp_method_type_parameter_hides_an_alias_despite_its_return_type() {
+    let user = "using T = Acme.Util.Widget;
+namespace Acme.Gen {
+  class MakeResult {}
+  class C {
+    MakeResult Make<T>() where T : new() { var t = new T(); return null; }
+    void Plain() { var t = new T(); }
+  }
+}";
+    let rows = snapshot(&[("A.cs", user), ("B.cs", CSHARP_UTIL)], true);
+    absent(&rows, "CONSTRUCTS", "method:C.Make", "B.cs:class:Widget");
+    resolved(&rows, "CONSTRUCTS", "method:C.Plain", "B.cs:class:Widget");
+}

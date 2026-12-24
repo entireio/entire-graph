@@ -499,15 +499,15 @@ impl<'a> Index<'a> {
         };
         // A type parameter of an enclosing type or method is found first.
         let generic = enclosing().any(|s| {
-            s.signature
-                .split_once(s.name.as_str())
-                .and_then(|(_, rest)| rest.trim_start().strip_prefix('<'))
-                .and_then(|rest| rest.split_once('>'))
-                .is_some_and(|(params, _)| {
-                    params
-                        .split(',')
+            // The list directly after the declared name as a whole word,
+            // not a return type that merely contains the name.
+            let pattern = format!(r"\b{}\s*<([^<>]*)>", regex::escape(&s.name));
+            regex::Regex::new(&pattern).is_ok_and(|re| {
+                re.captures_iter(&s.signature).any(|c| {
+                    c[1].split(',')
                         .any(|p| p.split_whitespace().last() == Some(name))
                 })
+            })
         });
         // Then a type nested in an enclosing type, in any partial part.
         let nested = enclosing()
