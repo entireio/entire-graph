@@ -14,6 +14,9 @@ pub(super) struct Registry {
     // Keyed by file: src/lib.rs and src/main.rs share a module key but are
     // separate crates, and a library's child is not in the binary's scope.
     children: HashMap<String, HashSet<String>>,
+    // Crate root files (lib.rs, main.rs) by path. Both map to the package's
+    // module key, but `crate` in each names its own root.
+    crate_roots: HashMap<String, usize>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
 }
@@ -194,6 +197,9 @@ impl Registry {
             let package = package.to_owned();
             if !current.is_empty() {
                 this.modules.entry(current.clone()).or_insert(i);
+                if current == package {
+                    this.crate_roots.insert(file.path.clone(), i);
+                }
             }
             let source = String::from_utf8_lossy(&file.content);
             // A file outside every source root has no module path to extend.
@@ -332,6 +338,11 @@ impl Registry {
         // prefix, finally remove an item name and try its enclosing module.
         for _ in 0..256 {
             if let Some(&i) = self.modules.get(&key) {
+                if key == package {
+                    if let Some(&own) = self.crate_roots.get(path) {
+                        return Some(own);
+                    }
+                }
                 return Some(i);
             }
             if key.is_empty() || !seen.insert(key.clone()) {

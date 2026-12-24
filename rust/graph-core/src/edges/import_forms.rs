@@ -866,3 +866,32 @@ fn a_library_child_module_is_not_in_the_binary_scope() {
         "src/jobs.rs:function:enqueue",
     );
 }
+
+#[test]
+fn crate_in_a_binary_names_the_binary_root() {
+    let files = [
+        ("Cargo.toml", CARGO),
+        (
+            "src/lib.rs",
+            "pub fn start() {}\npub fn lib_run() { crate::start(); }",
+        ),
+        (
+            "src/main.rs",
+            "fn start() {}\nfn main() { crate::start(); }",
+        ),
+    ];
+    let rows = snapshot(&files, true);
+    resolved(
+        &rows,
+        "CALLS",
+        "function:main",
+        "src/main.rs:function:start",
+    );
+    absent(&rows, "CALLS", "function:main", "src/lib.rs:function:start");
+    resolved(
+        &rows,
+        "CALLS",
+        "function:lib_run",
+        "src/lib.rs:function:start",
+    );
+}
