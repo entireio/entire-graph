@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "9cd704f626b0",
+  "strategy": "manual-commit",
+  "branch": "codex/3468-shared-extension-content",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/inventory/shared.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9c/d704f626b0/0/metadata.json",
+      "transcript": "/9c/d704f626b0/0/full.jsonl",
+      "compact_transcript": "/9c/d704f626b0/0/transcript.jsonl",
+      "content_hash": "/9c/d704f626b0/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 17389,
+    "cache_read_tokens": 2675538,
+    "output_tokens": 7642,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "f21558159a7de719d71d3c8e368c04e2727b62d1"
+  ]
+}
