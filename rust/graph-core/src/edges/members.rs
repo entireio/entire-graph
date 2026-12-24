@@ -273,8 +273,32 @@ impl<'p, 'a> Pass<'p, 'a> {
             // Any other path is left alone: a fully qualified name may
             // denote a type outside the repository with the same leaf.
             let root = root.trim();
-            if !self.bindings().contains_key(root) {
-                return None;
+            let path = self.f.path.clone();
+            let all = if accept == Accept::Annotations {
+                self.annotations
+            } else {
+                self.all
+            };
+            let binding = self.bindings().get(root)?;
+            // A JavaScript or TypeScript namespace import, `dec.Log`, names
+            // the member of that module itself.
+            if binding.module || binding.js_namespace {
+                if binding.external_package() {
+                    return None;
+                }
+                let ok = match accept {
+                    Accept::Types => is_type,
+                    Accept::Decorators => decorator,
+                    Accept::Annotations => annotation,
+                };
+                return unique(all.get(leaf)?.iter().copied().filter(|to| {
+                    ok(to)
+                        && signature::compatible(from, to)
+                        && to.id != from.id
+                        && to.file_path != path
+                        && binding.matches_call(&path, &to.file_path)
+                }))
+                .map(|to| (to, "import_resolved"));
             }
             Some(vec![root])
         } else {
@@ -1317,6 +1341,10 @@ fn keyword(token: &str) -> bool {
             | "delete"
             | "void"
             | "assert"
+            | "default"
+            | "export"
+            | "out"
+            | "ref"
     )
 }
 

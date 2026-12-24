@@ -608,3 +608,19 @@ fn a_sibling_closure_local_does_not_hide_the_constant() {
     );
     assert_eq!(rows, want(&["f READS_FIELD LIMIT"]));
 }
+
+// A decorator reached through a namespace import relates its declaration.
+#[test]
+fn a_namespaced_decorator_relates_its_declaration() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/decorators.ts", "export function Log(target: any): any { return target; }\n"),
+            (
+                "src/svc.ts",
+                "import * as dec from \"./decorators\";\n@dec.Log\nexport class C {}\n@dec.Missing\nexport class D {}\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["C CALLS Log"]));
+}
