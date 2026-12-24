@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "e19920f6b422",
+  "strategy": "manual-commit",
+  "branch": "codex/3475-fixture-corpus",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "internal/corpus/corpus_test.go",
+    "internal/corpus/harness_test.go",
+    "internal/corpus/testdata/README.md",
+    "mise.toml",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/e1/9920f6b422/0/metadata.json",
+      "transcript": "/e1/9920f6b422/0/full.jsonl",
+      "compact_transcript": "/e1/9920f6b422/0/transcript.jsonl",
+      "content_hash": "/e1/9920f6b422/0/content_hash.txt",
+      "prompt": "/e1/9920f6b422/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 28286,
+    "cache_read_tokens": 6423673,
+    "output_tokens": 14546,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 34,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 28,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3cd2221732d1c06296d23f940e8bebb5ed94a478"
+  ]
+}
