@@ -65,6 +65,8 @@ func TestCommandsDisplayDecodedSource(t *testing.T) {
 			t.Run("query", func(t *testing.T) {
 				out := run(t, "query", "--query", "measure", "--format", "text", "--top-k", "8")
 				want(t, out, "le.py:2", "cp.py:2", "    def measure(self):  # Größe €")
+				// A term with accented letters finds both decoded files too.
+				want(t, run(t, "query", "--query", "Größe", "--format", "text", "--top-k", "8"), "le.py:2", "cp.py:2")
 			})
 			t.Run("def", func(t *testing.T) {
 				for _, class := range []string{"LeBox", "CpBox"} {

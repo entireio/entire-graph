@@ -7,52 +7,100 @@
 use crate::model::Diagnostic;
 
 pub(crate) const UNSUPPORTED: &str = "E_UNSUPPORTED_ENCODING";
+pub(crate) const UNDECODED: &str = "W_UNDECODED_SOURCE";
+
+/// Why a source could not be decoded. A byte-order mark declares the
+/// encoding, so a source it misdescribes (`marked`) is not parsed at all.
+/// Unmarked text in some other encoding (Shift-JIS, GBK, a stray byte) is
+/// parsed as it is, as before decoding existed, so its ASCII identifiers
+/// survive.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Undecodable {
+    pub(crate) detail: String,
+    pub(crate) marked: bool,
+}
 
 /// Returns `Ok(None)` for content parsed as is, `Ok(Some(utf8))` for content
-/// decoded from another encoding, and `Err(detail)` for content that is
-/// neither UTF-8 nor decodable here.
+/// decoded from another encoding, and `Err` for content that is neither UTF-8
+/// nor decodable here.
 ///
-/// A file that is mostly well-formed UTF-8 with a few stray bytes stays as it
-/// is: decoding it as Windows-1252 would garble the identifiers it spells
-/// correctly.
-pub(crate) fn decode(data: &[u8]) -> Result<Option<Vec<u8>>, String> {
+/// A file whose well-formed multi-byte UTF-8 characters outnumber its invalid
+/// bytes is damaged UTF-8 and stays as it is: decoding it as Windows-1252
+/// would garble the identifiers it spells correctly. Otherwise a stray valid
+/// sequence (`é…”` in Windows-1252 is `E9 85 94`) does not stop decoding.
+pub(crate) fn decode(data: &[u8]) -> Result<Option<Vec<u8>>, Undecodable> {
+    let marked = |detail| Undecodable {
+        detail,
+        marked: true,
+    };
     // UTF-32 marks first: the UTF-32LE mark begins with the UTF-16LE one.
     if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE, 0, 0]) {
-        return utf32(rest, u32::from_le_bytes, "UTF-32LE").map(Some);
+        return utf32(rest, u32::from_le_bytes, "UTF-32LE")
+            .map(Some)
+            .map_err(marked);
     }
     if let Some(rest) = data.strip_prefix(&[0, 0, 0xFE, 0xFF]) {
-        return utf32(rest, u32::from_be_bytes, "UTF-32BE").map(Some);
+        return utf32(rest, u32::from_be_bytes, "UTF-32BE")
+            .map(Some)
+            .map_err(marked);
     }
     if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
-        return utf16(rest, u16::from_le_bytes, "UTF-16LE").map(Some);
+        return utf16(rest, u16::from_le_bytes, "UTF-16LE")
+            .map(Some)
+            .map_err(marked);
     }
     if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
-        return utf16(rest, u16::from_be_bytes, "UTF-16BE").map(Some);
+        return utf16(rest, u16::from_be_bytes, "UTF-16BE")
+            .map(Some)
+            .map_err(marked);
     }
     if std::str::from_utf8(data).is_ok() {
         return Ok(None);
     }
-    if data.utf8_chunks().any(|c| !c.valid().is_ascii()) {
+    let (mut multibyte, mut invalid) = (0, 0);
+    for chunk in data.utf8_chunks() {
+        multibyte += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        invalid += chunk.invalid().len();
+    }
+    if multibyte > invalid {
         return Ok(None);
     }
+    let unmarked = |detail| Undecodable {
+        detail,
+        marked: false,
+    };
     if data.contains(&0) {
-        return Err(
+        return Err(unmarked(
             "source is not UTF-8 and contains NUL bytes; UTF-16 and UTF-32 \
-                    are decoded only with a byte-order mark"
+             are decoded only with a byte-order mark"
                 .into(),
-        );
+        ));
     }
-    windows_1252(data).map(Some)
+    windows_1252(data).map(Some).map_err(unmarked)
 }
 
-pub(crate) fn failure(path: &str, detail: String) -> Diagnostic {
+/// The diagnostic for a source `decode` refused: a partial failure for a
+/// marked source, which is not parsed, and a warning for an unmarked one,
+/// which is parsed as it is.
+pub(crate) fn diagnostic(path: &str, problem: Undecodable) -> Diagnostic {
+    let (code, effect) = if problem.marked {
+        (
+            UNSUPPORTED,
+            "file record emitted but symbol parsing skipped",
+        )
+    } else {
+        (
+            UNDECODED,
+            "file parsed as it is; identifiers and text outside ASCII may be lost",
+        )
+    };
     Diagnostic {
-        code: UNSUPPORTED.into(),
+        code: code.into(),
         severity: "warning".into(),
         file_path: path.into(),
-        effect_on_semantic_completeness: "file record emitted but symbol parsing skipped".into(),
+        effect_on_semantic_completeness: effect.into(),
         effect_scope: "file".into(),
-        detail,
+        detail: problem.detail,
         ..Default::default()
     }
 }
@@ -181,6 +229,8 @@ mod tests {
             input_hex: String,
             want: Option<String>,
             error: Option<String>,
+            #[serde(default)]
+            marked: bool,
         }
         #[derive(serde::Deserialize)]
         struct Cases {
@@ -201,7 +251,10 @@ mod tests {
                 (Ok(Some(got)), Some(want), None) => {
                     assert_eq!(String::from_utf8(got).unwrap(), *want, "{}", case.name)
                 }
-                (Err(got), None, Some(want)) => assert!(got.contains(want), "{}: {got}", case.name),
+                (Err(got), None, Some(want)) => {
+                    assert!(got.detail.contains(want), "{}: {got:?}", case.name);
+                    assert_eq!(got.marked, case.marked, "{}", case.name);
+                }
                 (got, _, _) => panic!("{}: {got:?}", case.name),
             }
         }
@@ -254,15 +307,19 @@ mod tests {
     fn undecodable_sources_are_named() {
         // UTF-16 without a mark.
         let bare = &bom16(true)[2..];
-        assert!(decode(bare).unwrap_err().contains("byte-order mark"));
+        assert!(decode(bare).unwrap_err().detail.contains("byte-order mark"));
         // A byte Windows-1252 leaves unassigned.
-        assert!(decode(b"x = '\x81\xE9'\n").unwrap_err().contains("0x81"));
+        assert!(decode(b"x = '\x81\xE9'\n")
+            .unwrap_err()
+            .detail
+            .contains("0x81"));
         // A truncated UTF-16 file and a lone surrogate.
         let mut odd = bom16(true);
         odd.push(b'x');
-        assert!(decode(&odd).unwrap_err().contains("odd number"));
+        assert!(decode(&odd).unwrap_err().detail.contains("odd number"));
         assert!(decode(&[0xFF, 0xFE, 0x00, 0xD8, b'a', 0])
             .unwrap_err()
+            .detail
             .contains("unpaired surrogate"));
     }
 }

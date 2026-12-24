@@ -2354,8 +2354,22 @@ func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores 
 		}
 		return ignored
 	})
+	// A UTF-16 or UTF-32 source spells no needle in its bytes. Every file
+	// holding a byte-order mark is a candidate too; callers read candidates
+	// decoded and count only real hits. One scan serves every needle.
+	marked := sync.OnceValues(func() ([]string, error) {
+		return gitutil.GrepFixedStringsPathsExcluding(ctx, repoRoot, treeish, sourceByteOrderMarks, exclude())
+	})
 	return func(pattern string) ([]string, bool) {
 		paths, grepErr := gitutil.GrepFixedStringPathsExcluding(ctx, repoRoot, treeish, pattern, exclude())
+		if grepErr == nil {
+			var more []string
+			if more, grepErr = marked(); grepErr == nil && len(more) > 0 {
+				paths = append(paths, more...)
+				sort.Strings(paths)
+				paths = dedupeSortedStrings(paths)
+			}
+		}
 		// nil ledger: these paths come from Git's whole-tree grep, not from the
 		// corpus listing, so what is dropped here was never disclosed as corpus.
 		return filterIgnoredPaths(paths, ignores, nil), grepErr == nil
@@ -3069,7 +3083,7 @@ func preselectSearchFiles(
 			// every term on its decoded text.
 			gitIndexPasses++
 			var marked []string
-			marked, grepErr = gitutil.GrepWorktreePathsIncludingBinary(ctx, source.absRepo, sourceByteOrderMarks)
+			marked, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, sourceByteOrderMarks, source.paths)
 			for _, filePath := range marked {
 				if grepErr != nil || !allowed[filePath] || fullyScanned[filePath] {
 					continue

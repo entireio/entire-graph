@@ -417,18 +417,31 @@ are defined and does not expand include files or evaluate compiler expressions.
 
 ## Source encodings
 
-The default Rust engine parses UTF-8. Before parsing, it decodes a source file
-that starts with a UTF-16 or UTF-32 byte-order mark, and a file that is not
-UTF-8 and contains no NUL bytes, as Windows-1252. Either yields the symbols of
-its UTF-8 twin. Line numbers are unchanged, and the file record keeps the size
-and digest of the bytes on disk. A file that is mostly UTF-8 with a few
-malformed bytes is parsed as UTF-8.
-A source that is neither UTF-8 nor decodable produces an
-`E_UNSUPPORTED_ENCODING` partial failure naming the file, with a file record
-and no symbols. Examples are UTF-16 without a byte-order mark and text with a
-byte Windows-1252 leaves unassigned. Source quoted by `query`, `def`,
-`neighbors` and `impact` is decoded by the same rule, and `query` ranks
-the decoded text. `ENTIRE_GRAPH_ENGINE=go` does not decode for parsing.
+The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of
+source file:
+
+- a file that starts with a UTF-16 or UTF-32 byte-order mark;
+- a file that is not UTF-8 and contains no NUL bytes, decoded as
+  Windows-1252.
+
+Either yields the symbols of its UTF-8 twin. Line numbers are unchanged, and
+the file record keeps the size and digest of the bytes on disk. A file whose
+well-formed multi-byte UTF-8 characters outnumber its invalid bytes is
+damaged UTF-8 and is parsed as UTF-8.
+
+A file whose byte-order mark its bytes contradict, such as UTF-16 with an odd
+length, produces an `E_UNSUPPORTED_ENCODING` partial failure naming the file,
+with a file record and no symbols. Other text that is neither UTF-8 nor
+decodable is parsed as it is, with a `W_UNDECODED_SOURCE` warning naming the
+file. That covers Shift-JIS, GBK, a byte Windows-1252 leaves unassigned, and
+UTF-16 without a byte-order mark. Its ASCII identifiers survive; other text
+may be lost.
+
+Source quoted by `query`, `def`, `neighbors` and `impact` is decoded by the
+same rule, and `query` ranks the decoded text. In a working tree of 10,000 or
+more files, a query term with letters outside ASCII does not select a
+Windows-1252 file by its text, because Git's preselection compares UTF-8
+bytes. `ENTIRE_GRAPH_ENGINE=go` does not decode for parsing.
 
 ## Inventory-Only Languages
 

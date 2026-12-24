@@ -13,9 +13,15 @@ import (
 )
 
 // UnsupportedEncodingCode is the companion's partial failure for a source file
-// that is neither UTF-8 nor an encoding it decodes (UTF-16 or UTF-32 with a
-// byte-order mark, Windows-1252). The file record stays; its symbols do not.
+// whose byte-order mark declares UTF-16 or UTF-32 but whose bytes are not
+// valid in it. The file record stays; its symbols do not.
 const UnsupportedEncodingCode = "E_UNSUPPORTED_ENCODING"
+
+// UndecodedSourceCode is the companion's warning for a source file that is
+// neither UTF-8 nor an encoding it decodes, and has no byte-order mark
+// (Shift-JIS, GBK, a stray byte). The file is parsed as it is: its ASCII
+// identifiers survive, other text may not.
+const UndecodedSourceCode = "W_UNDECODED_SOURCE"
 
 // Only release builds carry an embedded copy for single-file plugin installers.
 var releaseCompanion func() (string, error)

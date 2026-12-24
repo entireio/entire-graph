@@ -17,8 +17,8 @@ var sourceByteOrderMarks = []string{"\xff\xfe", "\xfe\xff"}
 // body reads as the symbols parsed from it. Both sides run the cases in
 // testdata/source_encodings.json.
 //
-// It returns data itself for content shown as is: UTF-8, and mostly UTF-8 with
-// a few stray bytes. A UTF-16 or UTF-32 file with a byte-order mark, and any
+// It returns data itself for content shown as is: UTF-8, and damaged UTF-8
+// whose multi-byte characters outnumber its invalid bytes. A UTF-16 or UTF-32 file with a byte-order mark, and any
 // other non-UTF-8 file without NUL bytes, is decoded (the latter as
 // Windows-1252). The error names why anything else cannot be decoded.
 func DecodeSource(data []byte) ([]byte, error) {
@@ -32,7 +32,7 @@ func DecodeSource(data []byte) ([]byte, error) {
 	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
 		return decodeUTF16(data[2:], true, "UTF-16BE")
 	}
-	if utf8.Valid(data) || hasMultibyteUTF8(data) {
+	if utf8.Valid(data) || mostlyUTF8(data) {
 		return data, nil
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
@@ -41,19 +41,23 @@ func DecodeSource(data []byte) ([]byte, error) {
 	return decodeWindows1252(data)
 }
 
-// hasMultibyteUTF8 reports whether data holds at least one well-formed
-// multi-byte UTF-8 sequence, which marks damaged UTF-8 rather than another
-// encoding.
-func hasMultibyteUTF8(data []byte) bool {
+// mostlyUTF8 reports whether data's well-formed multi-byte UTF-8 characters
+// outnumber its invalid bytes, which marks damaged UTF-8 rather than another
+// encoding. A stray valid sequence in Windows-1252 text (`é…”` is E9 85 94)
+// does not.
+func mostlyUTF8(data []byte) bool {
+	multibyte, invalid := 0, 0
 	for len(data) > 0 {
 		// An invalid byte decodes with size 1; a real U+FFFD has size 3.
 		_, size := utf8.DecodeRune(data)
 		if size > 1 {
-			return true
+			multibyte++
+		} else if data[0] >= utf8.RuneSelf {
+			invalid++
 		}
 		data = data[size:]
 	}
-	return false
+	return multibyte > invalid
 }
 
 func decodeUTF16(data []byte, bigEndian bool, name string) ([]byte, error) {

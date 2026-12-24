@@ -134,7 +134,12 @@ pub(crate) fn run() -> io::Result<()> {
                 match crate::encoding::decode(&content) {
                     Ok(None) => {}
                     Ok(Some(text)) => content = text,
-                    Err(detail) => failures.push(crate::encoding::failure(&src.path, detail)),
+                    Err(problem) if problem.marked => {
+                        failures.push(crate::encoding::diagnostic(&src.path, problem))
+                    }
+                    Err(problem) => inv
+                        .warnings
+                        .push(crate::encoding::diagnostic(&src.path, problem)),
                 }
             }
             let undecodable = !failures.is_empty();

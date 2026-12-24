@@ -637,7 +637,12 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
                 digest.get_or_insert_with(|| format!("{:x}", Sha256::digest(&data)));
                 data = text;
             }
-            Err(detail) => failures.push(crate::encoding::failure(path, detail)),
+            Err(problem) if problem.marked => {
+                failures.push(crate::encoding::diagnostic(path, problem))
+            }
+            Err(problem) => inv
+                .warnings
+                .push(crate::encoding::diagnostic(path, problem)),
         }
     }
     if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
@@ -1068,7 +1073,23 @@ mod tests {
             assert_eq!(inv.files[0].bytes, data.len());
             assert_eq!(inv.files[0].blob, format!("{:x}", Sha256::digest(&data)));
         }
-        let inv = fixture_bytes("bad.py", b"def caf\xe9():\n    return '\x81'\n");
+        // Unmarked text in another encoding (a byte Windows-1252 leaves
+        // unassigned; Shift-JIS punctuation 、。 is 81 41 81 42) is parsed as
+        // it is, as before decoding, so its ASCII identifiers survive.
+        for data in [
+            b"def plain():\n    return '\x81'\n".as_slice(),
+            b"# \x81\x41\x81\x42\ndef plain():\n    return 1\n",
+        ] {
+            let inv = fixture_bytes("other.py", data);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert!(!inv.files[0].skip);
+            assert_eq!(names(&inv), ["plain def plain()"]);
+            assert_eq!(inv.warnings.len(), 1, "{:?}", inv.warnings);
+            assert_eq!(inv.warnings[0].code, "W_UNDECODED_SOURCE");
+            assert_eq!(inv.warnings[0].file_path, "other.py");
+        }
+        // A byte-order mark that misdescribes the file: nothing to parse.
+        let inv = fixture_bytes("bad.py", b"\xff\xfed\x00e\x00f");
         assert!(inv.files[0].symbols.is_empty() && inv.files[0].skip);
         assert_eq!(inv.failures.len(), 1);
         assert_eq!(inv.failures[0].code, "E_UNSUPPORTED_ENCODING");

@@ -1,5 +1,5 @@
 {
- "comment": "Shared by the Rust core (rust/graph-core/src/encoding.rs) and the Go host (internal/sem/source_encoding.go): both decode source text by this one rule.",
+ "comment": "Shared by the Rust core (rust/graph-core/src/encoding.rs) and the Go host (internal/sem/source_encoding.go): both decode source text by this one rule. A case with error is not decoded; marked says whether a byte-order mark declared the encoding (the Rust core then skips the file) or not (the file is parsed as it is).",
  "cases": [
   {
    "name": "utf-8 is unchanged",
@@ -59,32 +59,49 @@
   {
    "name": "utf-16 without a byte-order mark",
    "input_hex": "63006c00610073007300200047007200fc00df0065003a000a002000200020002000640065006600200067007200f600df0065002800730065006c00660029003a000a0020002000200020002000200020002000720065007400750072006e0020002700ac2027000d000a00",
-   "error": "byte-order mark"
+   "error": "byte-order mark",
+   "marked": false
   },
   {
    "name": "byte unassigned in windows-1252",
    "input_hex": "78203d202781e9270a",
-   "error": "0x81"
+   "error": "0x81",
+   "marked": false
   },
   {
    "name": "utf-16 with an odd length",
    "input_hex": "fffe6100620078",
-   "error": "odd number"
+   "error": "odd number",
+   "marked": true
   },
   {
    "name": "utf-16 unpaired surrogate",
    "input_hex": "fffe00d86100",
-   "error": "unpaired surrogate"
+   "error": "unpaired surrogate",
+   "marked": true
   },
   {
    "name": "utf-32 length not a multiple of four",
    "input_hex": "fffe0000610000",
-   "error": "multiple of four"
+   "error": "multiple of four",
+   "marked": true
   },
   {
    "name": "utf-32 code point out of range",
    "input_hex": "0000feff00110000",
-   "error": "invalid code point"
+   "error": "invalid code point",
+   "marked": true
+  },
+  {
+   "name": "windows-1252 holding an accidental utf-8 sequence",
+   "input_hex": "64656620636166e928293a2072657475726e20312020232093636166e985940a",
+   "want": "def café(): return 1  # “café…”\n"
+  },
+  {
+   "name": "shift-jis comment is parsed as is",
+   "input_hex": "64656620706c61696e28293a20202320814181420a",
+   "error": "0x81",
+   "marked": false
   }
  ]
 }

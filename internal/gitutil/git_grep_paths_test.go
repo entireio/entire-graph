@@ -254,9 +254,18 @@ func TestGrepFindsByteOrderMarksExactly(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(tree, want) {
 		t.Fatalf("committed tree = %q, %v; want %q", tree, err, want)
 	}
-	worktree, err := GrepWorktreePathsIncludingBinary(t.Context(), repo, marks)
+	worktree, err := GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(t.Context(), repo, marks, []string{"le.py", "be.py", "plain.py", "other.py"})
 	sort.Strings(worktree)
 	if err != nil || !reflect.DeepEqual(worktree, want) {
 		t.Fatalf("working tree = %q, %v; want %q", worktree, err, want)
+	}
+	// Scoped: a marked file outside the inventory is not listed.
+	scoped, err := GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(t.Context(), repo, marks, []string{"le.py", "other.py"})
+	if err != nil || !reflect.DeepEqual(scoped, []string{"le.py"}) {
+		t.Fatalf("scoped working tree = %q, %v", scoped, err)
+	}
+	all, err := GrepFixedStringsPathsExcluding(t.Context(), repo, "HEAD", marks, []string{"be.py"})
+	if err != nil || !reflect.DeepEqual(all, []string{"le.py"}) {
+		t.Fatalf("excluding = %q, %v", all, err)
 	}
 }

@@ -30,7 +30,17 @@ func GrepTreePathsIncludingBinaryInFiles(ctx context.Context, repo, treeish stri
 // matching also accepts patterns that are not UTF-8, such as a byte-order
 // mark, which a case-folding grep refuses in a UTF-8 locale.
 func GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx context.Context, repo, treeish string, patterns, files []string) ([]string, error) {
+	if treeish == "" {
+		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
+	}
 	return grepTreePathsInFilesCase(ctx, repo, treeish, patterns, files, false, true, grepPathBatchBytes())
+}
+
+// GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles is
+// GrepTreePathsCaseSensitiveIncludingBinaryInFiles for the tracked working
+// tree.
+func GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx context.Context, repo string, patterns, files []string) ([]string, error) {
+	return grepTreePathsInFilesCase(ctx, repo, "", patterns, files, false, true, grepPathBatchBytes())
 }
 
 func grepPathBatchBytes() int {
@@ -43,11 +53,15 @@ func grepPathBatchBytes() int {
 }
 
 func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, files []string, textOnly bool, batchBytes int) ([]string, error) {
+	if treeish == "" {
+		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
+	}
 	return grepTreePathsInFilesCase(ctx, repo, treeish, patterns, files, textOnly, false, batchBytes)
 }
 
+// An empty treeish greps the tracked working tree.
 func grepTreePathsInFilesCase(ctx context.Context, repo, treeish string, patterns, files []string, textOnly, caseSensitive bool, batchBytes int) ([]string, error) {
-	if treeish == "" || strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
+	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
 	if err := ctx.Err(); err != nil {

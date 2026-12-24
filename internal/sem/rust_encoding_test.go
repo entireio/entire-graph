@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
 const encodingTwinPython = "class Grüße:\n    def größe(self):\n        return 1\n\ndef café():\n    return Grüße().größe()\n"
@@ -43,9 +45,14 @@ func TestRustDecodesSourceEncodings(t *testing.T) {
 	writeFile(t, repo, "be.py", string(utf16WithMark(encodingTwinPython, binary.BigEndian)))
 	writeFile(t, repo, "cp1252.py", string(windows1252(t, encodingTwinPython)))
 	writeFile(t, repo, "ascii.py", "class Plain:\n    def size(self):\n        return 1\n")
-	// Undecodable: a byte Windows-1252 leaves unassigned, and UTF-16 without a mark.
-	writeFile(t, repo, "unassigned.py", "def caf\xe9():\n    return '\x81'\n")
+	// Undecodable without a mark, parsed as is with a warning: a byte
+	// Windows-1252 leaves unassigned, a Shift-JIS comment (、。), and UTF-16
+	// without a mark.
+	writeFile(t, repo, "unassigned.py", "def plain_unassigned():\n    return '\x81'\n")
+	writeFile(t, repo, "shiftjis.py", "# \x81\x41\x81\x42\ndef plain_sjis():\n    return 1\n")
 	writeFile(t, repo, "bare16.py", string(utf16WithMark(encodingTwinPython, binary.LittleEndian)[2:]))
+	// A byte-order mark the bytes contradict (odd length): not parsed.
+	writeFile(t, repo, "malformed.py", string(utf16WithMark("def x(): pass\n", binary.LittleEndian))+"x")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "fixture")
 
@@ -75,16 +82,32 @@ func TestRustDecodesSourceEncodings(t *testing.T) {
 			for _, failure := range s.Header.PartialFailures {
 				failed[failure.FilePath] = failure
 			}
-			for path, detail := range map[string]string{"unassigned.py": "0x81", "bare16.py": "byte-order mark"} {
-				failure := failed[path]
-				if failure.Code != UnsupportedEncodingCode || failure.EffectScope != EffectScopeFile || !strings.Contains(failure.Detail, detail) {
-					t.Errorf("%s failure = %+v", path, failure)
+			if failure := failed["malformed.py"]; failure.Code != UnsupportedEncodingCode || failure.EffectScope != EffectScopeFile || !strings.Contains(failure.Detail, "odd number") || len(symbols["malformed.py"]) != 0 {
+				t.Errorf("malformed.py failure = %+v, symbols = %q", failure, symbols["malformed.py"])
+			}
+			warned := map[string]ProviderWarning{}
+			for _, warning := range s.Header.Warnings {
+				warned[warning.FilePath] = warning
+			}
+			for path, detail := range map[string]string{"unassigned.py": "0x81", "shiftjis.py": "0x81", "bare16.py": "byte-order mark"} {
+				warning := warned[path]
+				if warning.Code != UndecodedSourceCode || warning.EffectScope != EffectScopeFile || !strings.Contains(warning.Detail, detail) {
+					t.Errorf("%s warning = %+v", path, warning)
 				}
-				if len(symbols[path]) != 0 {
-					t.Errorf("%s symbols = %q", path, symbols[path])
+			}
+			// Parsed as is, as before decoding: the ASCII identifiers survive.
+			for path, want := range map[string]string{"unassigned.py": "function plain_unassigned 1-2 def plain_unassigned()", "shiftjis.py": "function plain_sjis 2-3 def plain_sjis()"} {
+				if got := symbols[path]; !slices.Equal(got, []string{want}) {
+					t.Errorf("%s symbols = %q, want %q", path, got, want)
+				}
+				if failure, ok := failed[path]; ok {
+					t.Errorf("%s reported %+v", path, failure)
 				}
 			}
 			for _, path := range []string{"utf8.py", "le.py", "be.py", "cp1252.py", "ascii.py"} {
+				if warning, ok := warned[path]; ok {
+					t.Errorf("%s warned %+v", path, warning)
+				}
 				if failure, ok := failed[path]; ok {
 					t.Errorf("%s reported %+v", path, failure)
 				}
@@ -144,10 +167,10 @@ func TestRustDiffDecodesSourceEncodings(t *testing.T) {
 	}
 	var named bool
 	for _, warning := range result.Warnings {
-		named = named || (warning.Code == UnsupportedEncodingCode && warning.FilePath == "unassigned.py")
+		named = named || (warning.Code == UndecodedSourceCode && warning.FilePath == "unassigned.py")
 	}
 	if !named {
-		t.Errorf("warnings = %+v, want %s for unassigned.py", result.Warnings, UnsupportedEncodingCode)
+		t.Errorf("warnings = %+v, want %s for unassigned.py", result.Warnings, UndecodedSourceCode)
 	}
 }
 
@@ -174,5 +197,38 @@ func TestSearchLargeWorktreeFindsByteOrderMarkedSource(t *testing.T) {
 	}
 	if len(response.Results) == 0 || response.Results[0].FilePath != "le.py" || !strings.Contains(response.Results[0].Snippet, "# Größe €") {
 		t.Fatalf("results = %+v", response.Results)
+	}
+}
+
+// A literal's repository-wide total counts a UTF-16 source: Git cannot see
+// the literal in its bytes, so files holding a byte-order mark are
+// candidates too, and the decoded read decides.
+func TestSearchNeedleGrepCountsByteOrderMarkedSources(t *testing.T) {
+	repo := t.TempDir()
+	initRepo(t, repo)
+	writeFile(t, repo, "a.py", "x = 'NEEDLE_LITERAL'\n")
+	writeFile(t, repo, "b.py", "y = 'NEEDLE_LITERAL'\n")
+	writeFile(t, repo, "le.py", string(utf16WithMark("z = 'NEEDLE_LITERAL'\n", binary.LittleEndian)))
+	writeFile(t, repo, "other.py", string(utf16WithMark("w = 1\n", binary.LittleEndian)))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "needles")
+	head := rev(t, repo, "HEAD")
+	read, closeRead, err := openSearchContentReader(t.Context(), repo, head, true, nil, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeRead()
+	// The control: Git alone names only the UTF-8 files.
+	if raw, err := gitutil.GrepFixedStringPaths(t.Context(), repo, head, "NEEDLE_LITERAL"); err != nil || len(raw) != 2 {
+		t.Fatalf("control grep = %q, %v", raw, err)
+	}
+	index := &searchNeedleIndex{read: decodedContentReader(read), grep: newSearchNeedleGrep(t.Context(), repo, head, ignoreMatcher{}, nil)}
+	paths, ok := index.grep("NEEDLE_LITERAL")
+	if !ok || !slices.Contains(paths, "le.py") {
+		t.Fatalf("candidates = %q, %v", paths, ok)
+	}
+	scan := index.locate("NEEDLE_LITERAL", paths, 2, 10)
+	if !scan.complete || scan.occurrences != 3 || scan.files != 3 {
+		t.Fatalf("occurrences/files = %d/%d (complete %v), want 3/3", scan.occurrences, scan.files, scan.complete)
 	}
 }
