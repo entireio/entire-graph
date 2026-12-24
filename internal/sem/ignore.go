@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 type ignoreMatcher struct {
@@ -1461,6 +1463,17 @@ func (m *ignoreMatcher) loadReaderWithBudget(
 			return err
 		}
 	}
+	// Git reads exclude files as bytes, so .gitignore and .git/info/exclude keep
+	// that tolerance. The rules Git never sees (.graphignore, --ignore-file,
+	// --include-file) are UTF-8 text: a UTF-16 file decoded as bytes yields
+	// rules that match nothing, and the files it was written to hide were
+	// indexed with no word anywhere. Refuse such a file instead.
+	requireUTF8 := origin.gitInvisible
+	if head, _ := reader.Peek(2); requireUTF8 && len(head) == 2 &&
+		((head[0] == 0xff && head[1] == 0xfe) || (head[0] == 0xfe && head[1] == 0xff)) {
+		return errors.New("ignore file is UTF-16; save it as UTF-8")
+	}
+	lineNumber := 0
 	totalBytes := 0
 	charged := 0
 	defer func() {
@@ -1477,10 +1490,15 @@ func (m *ignoreMatcher) loadReaderWithBudget(
 		if errors.Is(readErr, bufio.ErrBufferFull) {
 			return fmt.Errorf("ignore rule line exceeds %d bytes", maxIgnoreRuleBytes)
 		}
+		lineNumber++
 		if len(line) > 0 {
 			line = bytes.TrimSuffix(line, []byte{'\n'})
 			if len(line) > maxIgnoreRuleBytes {
 				return fmt.Errorf("ignore rule line exceeds %d bytes", maxIgnoreRuleBytes)
+			}
+			// A NUL never occurs in a path; it is how UTF-16 without a byte-order mark arrives.
+			if requireUTF8 && (!utf8.Valid(line) || bytes.IndexByte(line, 0) >= 0) {
+				return fmt.Errorf("ignore file line %d is not valid UTF-8 text", lineNumber)
 			}
 			rule, ok := parseIgnoreRule(string(line), includeMode, origin)
 			if ok {
@@ -1661,7 +1679,8 @@ func trimIgnoreRule(line string) string {
 }
 
 func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignoreRule, bool) {
-	line = strings.TrimRight(line, "\r")
+	// Compile in normal form C; ignoreMatchPath brings every path to the same form.
+	line = norm.NFC.String(strings.TrimRight(line, "\r"))
 	line = trimIgnoreRule(line)
 	if line == "" || strings.HasPrefix(line, "#") {
 		return ignoreRule{}, false
@@ -1737,7 +1756,7 @@ func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
 // A filesystem walk must apply the exclusions itself. Nested .graphignore
 // applies in both views, below caller policy and the built-in secret rules.
 func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
-	rel = cleanIgnorePath(rel)
+	rel = ignoreMatchPath(rel)
 	winner, matched := m.localRule(rel, isDir)
 	if (len(levels) == 0 && len(m.nested) == 0) || (matched && winner.origin.callerControlled && !winner.origin.localExclude) {
 		return winner, matched
@@ -1859,7 +1878,7 @@ func (m ignoreMatcher) decideSelf(rel string, isDir bool) (bool, bool) {
 // decideSelfRule is decideSelf's single source of truth, so the verdict and the
 // attribution of that verdict cannot come from different rules.
 func (m ignoreMatcher) decideSelfRule(rel string, isDir bool) (ignoreRule, bool) {
-	rel = cleanIgnorePath(rel)
+	rel = ignoreMatchPath(rel)
 	if rel == "" {
 		return ignoreRule{}, false
 	}
@@ -1880,7 +1899,7 @@ func (m ignoreMatcher) decideSelfRule(rel string, isDir bool) (ignoreRule, bool)
 // the final call, so an include file that reopens a directory does not override a
 // rule naming one file inside it.
 func (m ignoreMatcher) Reincluded(rel string, isDir bool) bool {
-	rel = cleanIgnorePath(rel)
+	rel = ignoreMatchPath(rel)
 	if rel == "" {
 		return false
 	}
@@ -2049,9 +2068,10 @@ func (s *nestedIgnoreStack) enter(dir string) error {
 // same trade the walk budget and the unreadable-path disclosure already make.
 func (s *nestedIgnoreStack) enterCharged(ledger *repoIgnoreLedger, dir string) (bool, error) {
 	dir = cleanIgnorePath(dir)
+	matchDir := norm.NFC.String(dir) // level.dir is in the form ignoreMatchPath returns
 	kept := s.levels[:0]
 	for _, level := range s.levels {
-		if level.dir == dir || strings.HasPrefix(dir, level.dir+"/") {
+		if level.dir == matchDir || strings.HasPrefix(matchDir, level.dir+"/") {
 			kept = append(kept, level)
 			continue
 		}
@@ -2146,7 +2166,7 @@ func parseNestedLevel(dir, file, content string, budget *ignoreRuleBudget) (nest
 	origin := repoIgnoreOrigin(file)
 	origin.gitInvisible = path.Base(file) == graphIgnoreFileName
 	matcher, err := loadNestedIgnoreMatcher(content, budget, origin)
-	return nestedIgnoreLevel{dir: dir, matcher: matcher, graph: origin.gitInvisible}, err
+	return nestedIgnoreLevel{dir: ignoreMatchPath(dir), matcher: matcher, graph: origin.gitInvisible}, err
 }
 
 func (s *nestedIgnoreStack) Ignored(rel string, isDir bool) bool {
@@ -2311,7 +2331,7 @@ func (s *nestedIgnoreStack) notePrunedRepoExclusion(ledger *repoIgnoreLedger, re
 	}
 	defer func() { _ = sub.close() }()
 	for _, level := range s.levels {
-		if level.dir == dir {
+		if level.dir == norm.NFC.String(dir) {
 			continue
 		}
 		sub.levels = append(sub.levels, level)
@@ -2694,6 +2714,7 @@ func (s *nestedIgnoreStack) ignoredByGit(rel string, isDir bool) bool {
 // A graph rule can reopen a child of a graph-ignored directory. Git
 // exclusions still require an explicit caller include to enter a pruned tree.
 func (s *nestedIgnoreStack) MayIncludeDescendant(rel string) bool {
+	rel = ignoreMatchPath(rel)
 	if s.base.MayIncludeDescendant(rel) {
 		return true
 	}
@@ -2815,7 +2836,7 @@ func newNestedIgnoreRulesWithBudget(base ignoreMatcher, budget *ignoreRuleBudget
 // file. Refusals are reported rather than turning a resource limit into a
 // successful but incomplete listing.
 func (r *nestedIgnoreRules) addFile(file, content string) error {
-	dir := cleanIgnorePath(path.Dir(filepath.ToSlash(file)))
+	dir := ignoreMatchPath(path.Dir(filepath.ToSlash(file)))
 	if dir == "" {
 		return nil
 	}
@@ -2908,7 +2929,7 @@ func subtreesOverlap(a, b string) bool {
 }
 
 func (m ignoreMatcher) MayIncludeDescendant(rel string) bool {
-	rel = cleanIgnorePath(rel)
+	rel = ignoreMatchPath(rel)
 	if rel == "" {
 		return false
 	}
@@ -2938,11 +2959,11 @@ func (m ignoreMatcher) ReincludesDescendant(rel string) bool {
 // in dir rather than at the repository root: its patterns are relative to dir, so
 // each literal prefix is resolved against dir before being compared to rel.
 func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
-	rel = cleanIgnorePath(rel)
+	rel = ignoreMatchPath(rel)
 	if rel == "" {
 		return false
 	}
-	dir = cleanIgnorePath(dir)
+	dir = ignoreMatchPath(dir)
 	for _, rule := range m.rules {
 		if rule.ignore || rule.includeFile {
 			continue
@@ -2982,11 +3003,11 @@ func (m ignoreMatcher) ReincludesPath(rel string) bool {
 // the negation never names. Ancestors still count, because a directory
 // negation (`!/mypkg/`) re-includes the files beneath it.
 func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
-	rel = cleanIgnorePath(rel)
+	rel = ignoreMatchPath(rel)
 	if rel == "" {
 		return false
 	}
-	dir = cleanIgnorePath(dir)
+	dir = ignoreMatchPath(dir)
 	sub, ok := pathUnder(dir, rel)
 	if !ok || sub == "" {
 		return false
@@ -3129,6 +3150,16 @@ func cleanIgnorePath(value string) string {
 		return ""
 	}
 	return strings.TrimPrefix(cleaned, "/")
+}
+
+// ignoreMatchPath is cleanIgnorePath in Unicode normal form C, the form every
+// rule pattern is compiled in (parseIgnoreRule). macOS file systems and editors
+// hand out decomposed (NFD) names while most others write composed (NFC) ones,
+// so the same "café" can arrive in either form on either side; comparing raw
+// bytes made a rule naming it match nothing. Use it only for matching: paths
+// reported back or opened keep the bytes Git and the file system returned.
+func ignoreMatchPath(value string) string {
+	return norm.NFC.String(cleanIgnorePath(value))
 }
 
 func literalPatternPrefix(pattern string) string {
