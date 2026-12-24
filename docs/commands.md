@@ -58,6 +58,15 @@ requests also fail when their complete structural envelope cannot fit.
 
 The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
 The caller and callee lists in `impact` also include `ASYNC_CALLS`.
+`impact` on a method also lists the callers of every method it overrides or
+implements, following `OVERRIDES` up to eight levels, marked
+`[via Base.run, through base]`. Such a call may dispatch to another override,
+so the entry is at best partial evidence. `impact` on a class, interface or
+struct lists the callers of its methods, marked `[via Type.method, through member]`.
+JSON carries the same `via` and `detail` fields. An entry reached through a
+partial hop is never labelled confirmed. With `--depth N` above two or `all`, the
+walk also starts from those methods, and each path shows the step back to the
+focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth.
 For a Go function or method, `neighbors` (direction `in` or `both`) and
 `impact` warn that value references are excluded from caller lists
 (`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for

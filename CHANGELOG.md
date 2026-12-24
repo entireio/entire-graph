@@ -573,6 +573,17 @@ auto-generated notes on
   shell suite (`sh scripts/entire-graph-statusline_test.sh`) died at its second
   line with exit 2. The pin changes checkout only, never committed content, and
   no CI runner could see the problem because all of them check out LF.
+- `impact` no longer says "no callers" for a method called only through its
+  base type or interface, or for a class called only through its methods. A
+  method's callers now include those of every method it overrides or
+  implements, marked `through base`, and a type's include those of its
+  methods, marked `through member`. A caller reached through a partial hop is
+  no longer labelled confirmed. The Rust engine now emits `OVERRIDES` to a
+  grandparent's method when the parent does not redeclare it, links calls
+  through an interface to its implementations at lower confidence in Java,
+  Kotlin, C#, Python and TypeScript (with two or more implementers, not only
+  one), and resolves a Java or Kotlin interface default method called on an
+  implementing class.
 
 ## [0.5.0] - 2026-10-23
 

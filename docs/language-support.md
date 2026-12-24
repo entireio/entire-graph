@@ -133,6 +133,22 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
 
+## Overrides and interface calls
+
+In the full profile, a method that redefines a method of a supertype gets an
+`OVERRIDES` edge to the nearest declaration up the hierarchy, even when an
+intermediate class does not redeclare it (confidence 0.8, against 0.85 for a
+direct supertype). A call through a receiver typed as an interface links to
+the interface method and also, at confidence 0.7 or less, to each implementing
+method. This applies in Java, Kotlin, C# and Python, where a class based on
+`Protocol`, `ABC` or `metaclass=ABCMeta` counts as an interface, and in
+TypeScript, which records no method for an interface member, so the call links
+only to the implementations. Go already did this. Above eight implementations
+no implementation edge is emitted. A call through a concrete base class links
+only to the base method. In Java and Kotlin, a call on a class that inherits an
+interface default method links to that method when exactly one supertype
+supplies it.
+
 ## Astro and Svelte
 
 The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and
