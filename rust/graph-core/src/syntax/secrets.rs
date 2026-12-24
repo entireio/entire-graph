@@ -573,43 +573,60 @@ pub(super) fn redact_supplemented(root: Node, src: &[u8], entities: &mut [Entity
                 | b"generator_function_declaration"
                 | b"method_definition"
         ) {
-            // Only the first function-like node on a row: a recovered
-            // declaration starts its line, and one match per entity keeps a
-            // long line of functions linear.
             let row = unsafe { ts_node_start_point(n).row as usize } + 1;
-            let slot = by_row.entry(row).or_default();
-            match slot.first() {
-                Some(first) if first.start() <= n.start() => {}
-                _ => *slot = vec![n],
-            }
+            by_row.entry(row).or_default().push(n);
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
     }
-    // A recovered signature is its raw first line; past MAX_RECOVERED_LINE
-    // bytes it is a minified-style line not worth matching.
-    const MAX_RECOVERED_LINE: usize = 64 * 1024;
-    for e in entities
-        .iter_mut()
-        .filter(|e| e.signature.contains('=') && e.signature.len() <= MAX_RECOVERED_LINE)
-    {
+    for nodes in by_row.values_mut() {
+        nodes.sort_by_key(|n| n.start());
+    }
+    let line_starts: Vec<usize> = std::iter::once(0)
+        .chain(
+            src.iter()
+                .enumerate()
+                .filter(|(_, &b)| b == b'\n')
+                .map(|(i, _)| i + 1),
+        )
+        .collect();
+    for e in entities.iter_mut().filter(|e| e.signature.contains('=')) {
+        // A recovered signature runs from the declaration to the end of its
+        // first line (recovery::first_line), so the declaration starts where
+        // that suffix does; its function is the first function-like node at
+        // or after that byte on the row. One node per entity keeps a long
+        // line of functions linear.
+        let Some(&line_start) = line_starts.get(e.start_line.wrapping_sub(1)) else {
+            continue;
+        };
+        let line_end = src[line_start..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(src.len(), |end| line_start + end);
+        let line = trim(&src[line_start..line_end]);
+        let line_offset = line.as_ptr() as usize - src.as_ptr() as usize;
+        let Some(declaration) = line
+            .ends_with(e.signature.as_bytes())
+            .then(|| line_offset + line.len() - e.signature.len())
+        else {
+            continue;
+        };
         let nodes = by_row
             .get(&e.start_line)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        for &n in nodes {
-            redact_defaults(n, src, e);
-        }
-        // A recovered signature is the raw first line; when its spacing hid
-        // a default from the normalized search, retry on the normalized line.
+        let Some(&node) = nodes.get(nodes.partition_point(|n| n.start() < declaration)) else {
+            continue;
+        };
+        redact_defaults(node, src, e);
+        // When the raw line's spacing hid a default from the normalized
+        // search, retry on the normalized line.
         let normalized = normalize(&e.signature);
         if e.id_signature.is_none() && normalized != e.signature {
             let mut probe = Entity {
                 signature: normalized,
                 ..Default::default()
             };
-            for &n in nodes {
-                redact_defaults(n, src, &mut probe);
-            }
+            redact_defaults(node, src, &mut probe);
             if probe.id_signature.is_some() {
                 e.id_signature = Some(std::mem::replace(&mut e.signature, probe.signature).into());
             }
@@ -1058,6 +1075,26 @@ mod tests {
         assert!(!all.contains(&pw()), "{all}");
         assert!(all.contains("password = <redacted>"), "{all}");
         assert!(all.contains("mode = \"fast\""), "{all}");
+    }
+
+    #[test]
+    fn recovered_default_export_after_other_code_on_its_line_is_redacted() {
+        let text = format!(
+            "foo(() => 0); export default function(password = \"{}\") {{}}\n",
+            pw()
+        );
+        let got = signatures("late.js", "JavaScript", &text);
+        let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
+        let all = all.join("\n");
+        assert!(!all.contains(&pw()), "{all}");
+        let long = format!(
+            "{}export default function(password = \"{}\") {{}}\n",
+            "foo(() => 0); ".repeat(6_000),
+            pw()
+        );
+        let got = signatures("long.js", "JavaScript", &long);
+        let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
+        assert!(!all.join("\n").contains(&pw()));
     }
 
     #[test]

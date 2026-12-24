@@ -198,6 +198,7 @@ func Source(text string) (string, bool) {
 	for i := 0; i < len(text); i++ {
 		if text[i] == '\n' {
 			lineStart = i + 1
+			state.endCarry(len(state.stack))
 			continue
 		}
 		// A regular-expression literal holding a quote (pattern = /"/) is
@@ -249,7 +250,13 @@ func Source(text string) (string, bool) {
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
-		for _, piece := range maskRun(text, bindingPrefix(text, i, closes), state.enclosingNamed(), pieces) {
+		before := bindingPrefix(text, i, closes)
+		if secretKey(before) {
+			// The rest of this value's expression is still the value of the
+			// credential name: "a" if enabled else "b", c ? "a" : "b".
+			state.carry, state.carryDepth = true, len(state.stack)
+		}
+		for _, piece := range maskRun(text, before, state.enclosingNamed() || state.carry, pieces) {
 			out.WriteString(text[start:piece.from])
 			out.WriteString(piece.masked)
 			start = piece.to
@@ -455,9 +462,14 @@ type scanState struct {
 	// openers are the brackets met outside literals, in order, and stack
 	// the indexes of those still open (overflow counts pushes past
 	// maxBracketDepth, so pops stay balanced). See enclosingNamed.
-	openers  []bracketOpener
-	stack    []int
-	overflow int
+	// carry holds while the expression after a literal bound to a
+	// credential name continues, at bracket depth carryDepth; a ',' ';' or
+	// line break at that depth, or closing its bracket, ends it.
+	carry      bool
+	carryDepth int
+	openers    []bracketOpener
+	stack      []int
+	overflow   int
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
@@ -518,7 +530,55 @@ func (state *scanState) track(from, to int) {
 			} else if len(state.stack) > 0 {
 				state.stack = state.stack[:len(state.stack)-1]
 			}
+			if len(state.stack) < state.carryDepth {
+				state.carry = false
+			}
+		case ',', ';':
+			state.endCarry(len(state.stack))
+		case '=', ':':
+			// password = …, token: … : the rest of this expression is the
+			// value of a credential name (a ternary, a fallback, a
+			// conditional). Comparison and compound operators are no binding.
+			if state.bindsCredential(k) {
+				state.carry, state.carryDepth = true, len(state.stack)
+			}
 		}
+	}
+}
+
+// maxCarryName bounds how far before an operator the name is looked for.
+const maxCarryName = 128
+
+// bindsCredential reports whether the '=' or ':' at k binds a
+// credential-shaped name (secretKey's rules: annotations, quoted keys, the
+// key-or-annotation position of a ':').
+func (state *scanState) bindsCredential(k int) bool {
+	text := state.text
+	operator := text[k]
+	next := byte(0)
+	if k+1 < len(text) {
+		next = text[k+1]
+	}
+	prev := byte(0)
+	if k > 0 {
+		prev = text[k-1]
+	}
+	if operator == '=' && (next == '=' || next == '>' || strings.IndexByte("=!<>+-*/%&|^:?", prev) >= 0) {
+		return false
+	}
+	if operator == ':' && (next == ':' || next == '=' || prev == ':') {
+		return false
+	}
+	prefix := text[max(0, k-maxCarryName):k]
+	if line := strings.LastIndexByte(prefix, '\n'); line >= 0 {
+		prefix = prefix[line+1:]
+	}
+	return secretKey(prefix + string(operator) + " ")
+}
+
+func (state *scanState) endCarry(depth int) {
+	if depth <= state.carryDepth {
+		state.carry = false
 	}
 }
 
@@ -989,10 +1049,20 @@ func secretKey(before string) bool {
 		return SecretName(name) || strings.Contains(name, "${") || strings.Contains(name, "%{")
 	}
 	name := trailingIdentifier(head)
-	if SecretName(name) {
-		return true
+	if !SecretName(name) {
+		return false
 	}
-	return false
+	// A bare `name:` binds only as a key or an annotation: after { ( [ , or
+	// at the start of a line. After `if`, `lambda`, `else` or a ternary's
+	// `?` it is a condition or a parameter, and what follows is no value of
+	// it (if password: log("checked"), ok ? token : "y").
+	if operator := strings.TrimSpace(before[len(key):]); operator == ":" {
+		lead := strings.TrimRight(head[:len(head)-len(name)], " \t")
+		if lead != "" && !strings.HasSuffix(lead, "\n") && strings.IndexByte("{([,", lead[len(lead)-1]) < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // annotatedName returns the name of the last parameter or field in head
