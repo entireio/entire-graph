@@ -58,8 +58,10 @@ fn aliases(source: &str) -> Imports {
             continue;
         }
         let spec = line;
-        if let Some(c) = re!(r#"^(?:([A-Za-z0-9_]+|\.)\s+)?"([^"]+)""#).captures(spec) {
-            let path = &c[2];
+        // An import path is an interpreted or a raw string literal.
+        if let Some(c) = re!(r#"^(?:([A-Za-z0-9_]+|\.)\s+)?(?:"([^"]+)"|`([^`]+)`)"#).captures(spec)
+        {
+            let path = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
             // A dot import is keyed so that it can never be an identifier.
             if c.get(1).is_some_and(|alias| alias.as_str() == ".") {
                 imports.insert(format!(". {path}"), path.to_owned());

@@ -506,12 +506,23 @@ impl Calls<'_> {
             .filter(|(callee, at)| callee == name && inside(*at))
             .map(|(_, at)| *at)
             .peekable();
-        sites.peek().is_some()
-            && sites.all(|at| {
-                own.bindings
-                    .iter()
-                    .any(|(bound, scope)| bound == name && scope.contains(&at))
-            })
+        if sites.peek().is_none() {
+            // A name used without a recorded call site, such as a callback
+            // argument, is shadowed by any binding of it in or over the caller.
+            return own.bindings.iter().any(|(bound, scope)| {
+                bound == name
+                    && from.is_none_or(|caller| {
+                        scope.contains(&caller.source_start_byte)
+                            || (caller.source_start_byte <= scope.start
+                                && scope.end <= caller.source_end_byte)
+                    })
+            });
+        }
+        sites.all(|at| {
+            own.bindings
+                .iter()
+                .any(|(bound, scope)| bound == name && scope.contains(&at))
+        })
     }
 
     fn module_facts<'c>(

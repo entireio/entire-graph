@@ -1072,6 +1072,8 @@ async function shadow(work){ work() }"#,
             ("jss/a.js", "class Holder { static { var helperSB = 1; } }\nfunction runSB() { return helperSB(); }"),
             ("jss/b.js", "function helperSB() { return 2; }"),
             ("jsp/block.js", "function runBlock() { jcb(); { let jcb = 1; } }"),
+            ("jsp/cb.js", "function runCallback(jcb) { return items.forEach(jcb); }\nfunction runThen(jcb) { return p.then(jcb); }\nfunction runNew(Widget) { return new Widget(); }\nfunction ctlCallback() { return items.forEach(jcb); }"),
+            ("jsp/widget.js", "class Widget {}"),
             ("pyall/mutated.py", "__all__ = []\n__all__.append(\"appended\")\ndef appended():\n    return 8"),
             ("pyall/usemutated.py", "from mutated import *\ndef mutatedMain():\n    return appended()"),
             ("jsp/g.js", "function jcb() { return 1; }"),
@@ -1152,6 +1154,29 @@ async function shadow(work){ work() }"#,
             }
             // A parameter, catch parameter or callback parameter named jcb
             // shadows the classic script's global jcb.
+            // A callback argument or constructed parameter shadows too.
+            for from in ["runCallback", "runThen"] {
+                assert!(
+                    !calls(&format!("cb.js:function:{from}"), "jsp/g.js:function:jcb"),
+                    "{full} {from}"
+                );
+            }
+            if full {
+                // Passing the global itself as a callback still links it.
+                assert!(
+                    calls("cb.js:function:ctlCallback", "jsp/g.js:function:jcb"),
+                    "{rows:?}"
+                );
+            }
+            assert!(
+                !has_edge(
+                    &rows,
+                    "CONSTRUCTS",
+                    "cb.js:function:runNew",
+                    "widget.js:class:Widget"
+                ),
+                "{full} {rows:?}"
+            );
             for from in ["runParam", "runCatch", "runArrow"] {
                 assert!(
                     !calls(&format!("use.js:function:{from}"), "jsp/g.js:function:jcb"),
@@ -1332,7 +1357,7 @@ async function shadow(work){ work() }"#,
     fn go_bare_calls_reach_only_names_in_scope() {
         let a = r#"package a
 
-import (. "ex/d")
+import (. `ex/d`)
 
 type T struct{ m interface{ Read() int } }
 

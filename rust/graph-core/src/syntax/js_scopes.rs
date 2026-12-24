@@ -1703,6 +1703,14 @@ impl Scan {
                         bind(pattern, &function);
                     }
                 }
+                b"new_expression" => {
+                    if let Some(ctor) = node
+                        .field(b"constructor")
+                        .filter(|f| f.ty() == b"identifier")
+                    {
+                        facts.calls.push((text(src, ctor).to_owned(), ctor.start()));
+                    }
+                }
                 b"call_expression" => {
                     if let Some(callee) =
                         node.field(b"function").filter(|f| f.ty() == b"identifier")
