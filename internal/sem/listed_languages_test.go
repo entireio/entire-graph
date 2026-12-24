@@ -79,6 +79,8 @@ func TestRscriptFileUnderTheGoEngineMatchesMain(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 	repo := t.TempDir()
 	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
 	write(t, repo, "bin/analyze", "#!/usr/bin/env Rscript\nsquare <- function(x) x * x\n")
 	write(t, repo, "tool.py", "def run():\n    return 1\n")
 	ancestorTestCommit(t, repo, "rscript")
