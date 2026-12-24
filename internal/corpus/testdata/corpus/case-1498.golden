@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=22 relations=66 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=22 relations=64 partial_failures=0 completeness=ok
 languages Java=semantic Kotlin=semantic Python=semantic
 file "Pet.java" Java
 file "abc.py" Python
@@ -29,8 +29,6 @@ symbol Kotlin:k.kt:class:KB 2-2 "open class KB"
 symbol Kotlin:k.kt:method:KB.hi 2-2 "open fun hi(): String" qualified "KB.hi" in Kotlin:k.kt:class:KB
 symbol Kotlin:k.kt:class:Polite 3-3 "class Polite : KB(), Greeter"
 symbol Kotlin:k.kt:method:Polite.greet 3-3 "override fun greet(): String" qualified "Polite.greet" in Kotlin:k.kt:class:Polite
-CALLS Java:Pet.java:method:Pet.owner -> Java:Pet.java:method:Pet.tag exact 0.92 file/symbol
-CALLS Java:Pet.java:method:Pet.tag -> Java:Pet.java:method:Pet.owner name_only 0.62 file/symbol
 CALLS Java:Pet.java:method:Use.go -> Java:Pet.java:method:Animal.sound type_inferred 0.83 file/symbol
 CALLS Java:Pet.java:method:Use.go -> Java:Pet.java:method:Dog.owner type_inferred 0.7 file/symbol
 CALLS Java:Pet.java:method:Use.go -> Java:Pet.java:method:Pet.owner type_inferred 0.83 file/symbol
@@ -95,4 +93,4 @@ SIMILAR_TO Java:Pet.java:method:Pet.owner -> Java:Pet.java:method:Pet.tag patter
 USES_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:class:Animal exact 0.85 file/symbol
 USES_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:class:Dog exact 0.85 file/symbol
 USES_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:interface:Pet exact 0.85 file/symbol
-records sha256 428be0e555e56ae6413c9fc9da16b085d5e753be032d9711861e9b40914d78d0
+records sha256 3726fad013603bfdb11393eea6986eba578e8c75749da0b3021efe2d658fd68b

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=35 relations=86 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=34 relations=83 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Sources/Animal.swift" Swift
 file "Sources/Ext.swift" Swift
@@ -34,7 +34,6 @@ symbol Swift:Sources/Ext.swift:field:Vet.patient 15-15 "patient Animal" qualifie
 symbol Swift:Sources/Ext.swift:field:Vet.repo 16-16 "repo Repo" qualified "Vet.repo" in Swift:Sources/Ext.swift:class:Vet
 symbol Swift:Sources/Ext.swift:method:Vet.init 17-17 "init(a: Animal)" qualified "Vet.init" in Swift:Sources/Ext.swift:class:Vet
 symbol Swift:Sources/Ext.swift:method:Vet.check 18-26 "func check() -> String" qualified "Vet.check" in Swift:Sources/Ext.swift:class:Vet
-symbol Swift:Sources/Ext.swift:field:Vet.check.d 23-23 "d" qualified "Vet.check.d" in Swift:Sources/Ext.swift:method:Vet.check
 symbol Swift:Sources/Ext.swift:class:Repo 28-28 "class Repo"
 symbol Swift:Sources/Ext.swift:method:Repo.store 28-28 "func store()" qualified "Repo.store" in Swift:Sources/Ext.swift:class:Repo
 symbol Swift:Sources/Ext.swift:function:cl 30-33 "func cl()"
@@ -45,7 +44,6 @@ CALLS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:method:Vet.
 CALLS Swift:Sources/Ext.swift:function:run -> Swift:Sources/Ext.swift:method:Point.norm type_inferred 0.83 file/symbol
 CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Animal.census name_only 0.66 module/symbol
 CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Dog.bark type_inferred 0.85 module/symbol
-CONSTRUCTS Swift:Sources/Ext.swift:field:Vet.check.d -> Swift:Sources/Animal.swift:class:Dog name_only 0.68 workspace/symbol
 CONSTRUCTS Swift:Sources/Ext.swift:field:Vet.repo -> Swift:Sources/Ext.swift:class:Repo exact 0.92 file/symbol
 CONSTRUCTS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:class:Vet exact 0.92 file/symbol
 CONSTRUCTS Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.swift:class:Animal name_only 0.68 workspace/symbol
@@ -72,7 +70,6 @@ CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:field:Vet.
 CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:field:Vet.repo exact 1 file/symbol
 CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:method:Vet.check exact 1 file/symbol
 CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:method:Vet.init exact 1 file/symbol
-CONTAINS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Ext.swift:field:Vet.check.d exact 1 file/symbol
 DATA_FLOWS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Ext.swift:function:makeAnimal name_only 0.68 workspace/symbol
 DATA_FLOWS Swift:Sources/Animal.swift:method:Animal.greet -> Swift:Sources/Animal.swift:method:Animal.walk name_only 0.62 file/symbol
 DATA_FLOWS Swift:Sources/Animal.swift:method:Animal.walk -> Swift:Sources/Animal.swift:method:Dog.bark exact 0.75 file/symbol
@@ -100,7 +97,6 @@ DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:struct:Point exa
 DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:type:Id exact 1 file/symbol
 DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:class:Repo exact 1 file/symbol
 DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:class:Vet exact 1 file/symbol
-DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:field:Vet.check.d exact 1 file/symbol
 DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:field:Vet.patient exact 1 file/symbol
 DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:field:Vet.repo exact 1 file/symbol
 DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:function:cl exact 1 file/symbol
@@ -124,4 +120,4 @@ USES_TYPE Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.sw
 USES_TYPE Swift:Sources/Ext.swift:function:run -> Swift:Sources/Animal.swift:struct:Point name_only 0.75 module/symbol
 USES_TYPE Swift:Sources/Ext.swift:method:Vet.init -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
 WRITES_FIELD Swift:Sources/Animal.swift:method:Animal.init -> Swift:Sources/Animal.swift:field:Animal.legs type_inferred 0.9 file/symbol
-records sha256 86bea070a1f75a35ddc21effcabea482fa54d3db506a642e39066ce03da18855
+records sha256 791e40f14211f7a09d9d68273c3f734858e2fbe9b2fc5f47661ea7ba7c1ecd26

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=38 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=36 partial_failures=0 completeness=ok
 languages Java=semantic TypeScript=semantic
 file "A.java" Java
 file "a.ts" TypeScript
@@ -16,8 +16,6 @@ symbol TypeScript:a.ts:class:Middle 2-2 "class Middle extends Base"
 symbol TypeScript:a.ts:method:Middle.compute 2-2 "compute(): number" qualified "Middle.compute" in TypeScript:a.ts:class:Middle
 symbol TypeScript:a.ts:class:Derived 3-3 "class Derived extends Middle"
 symbol TypeScript:a.ts:method:Derived.shared 3-3 "shared(): string" qualified "Derived.shared" in TypeScript:a.ts:class:Derived
-CALLS Java:A.java:method:JBase.compute -> Java:A.java:method:JBase.shared name_only 0.62 file/symbol
-CALLS Java:A.java:method:JBase.shared -> Java:A.java:method:JBase.compute name_only 0.62 file/symbol
 CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.compute exact 1 file/symbol
 CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.shared exact 1 file/symbol
 CONTAINS Java:A.java:class:JDerived -> Java:A.java:method:JDerived.shared exact 1 file/symbol
@@ -54,4 +52,4 @@ OVERRIDES TypeScript:a.ts:method:Derived.shared -> TypeScript:a.ts:method:Base.s
 OVERRIDES TypeScript:a.ts:method:Middle.compute -> TypeScript:a.ts:method:Base.compute exact 0.85 module/symbol
 SIMILAR_TO Java:A.java:method:JBase.compute -> Java:A.java:method:JBase.shared pattern 1 workspace/symbol
 SIMILAR_TO TypeScript:a.ts:method:Base.compute -> TypeScript:a.ts:method:Base.shared pattern 1 workspace/symbol
-records sha256 4d911e2690a05eac3bd830ef57471346d4eb767880446d22b65c101eacfefab1
+records sha256 934ec0e7678e8636c96cc6f9c7827643d11e501fe380ed7a0a0dbb201b15628f

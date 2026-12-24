@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=11 relations=18 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=11 relations=17 partial_failures=0 completeness=ok
 languages JavaScript=semantic Python=semantic Rust=semantic TOML=inventory-only TypeScript=semantic
 file "Cargo.toml" TOML
 file "src/jobs.rs" Rust
@@ -21,7 +21,6 @@ symbol JavaScript:web/q.js:function:go 1-1 "function go()"
 symbol Python:web/q.py:function:go 1-3 "def go()"
 symbol TypeScript:web/queue.ts:function:enqueue 1-1 "function enqueue(x: number): void"
 symbol TypeScript:web/queue.ts:function:schedule 2-2 "function schedule()"
-CALLS JavaScript:web/q.js:function:go -> TypeScript:web/queue.ts:function:enqueue name_only 0.68 workspace/symbol
 CALLS Rust:src/main.rs:function:main -> Rust:src/jobs.rs:function:enqueue name_only 0.68 workspace/symbol
 CALLS TypeScript:web/queue.ts:function:schedule -> TypeScript:web/queue.ts:function:enqueue exact 0.92 file/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
@@ -39,4 +38,4 @@ DEFINES file:web/q.js -> JavaScript:web/q.js:function:go exact 1 file/symbol
 DEFINES file:web/q.py -> Python:web/q.py:function:go exact 1 file/symbol
 DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:enqueue exact 1 file/symbol
 DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:schedule exact 1 file/symbol
-records sha256 2bb8b449ba052fd5704547a392fc4c4b935967ab4d76b81388ad6e50b42900ce
+records sha256 8ca5274cf4fe6cd601d383ef397923112f228d499a785bb5b33ae6b86834c300

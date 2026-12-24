@@ -174,7 +174,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		return Result{}, err
 	}
 	policyWarnings = append(policyWarnings, filterWarnings...)
+	gitChanged := slices.Clone(changed)
 	changed = admitChangedFiles(changed, basePolicy, headPolicy)
+	// A file the policy drops (a lockfile, a vendored tree) still changed. Name it, or a
+	// lockfile-only commit reads as nothing having changed at all.
+	notAnalyzed := policyExcludedWarnings(gitChanged, changed)
 	emitProgress("parse", 0, len(changed))
 	parser, err := newChangeParser(ctx, deadline)
 	if err != nil {
@@ -801,6 +805,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 
 	emitProgress("reconcile", len(changed), len(changed))
 	result.Warnings = append(result.Warnings, reconcileMoves(deltas)...)
+	notAnalyzed = append(notAnalyzed, inventoryOnlyWarnings(deltas)...)
+	result.Warnings = append(result.Warnings, capChangedNotAnalyzed(notAnalyzed)...)
 
 	for _, delta := range deltas {
 		changes := delta.changes

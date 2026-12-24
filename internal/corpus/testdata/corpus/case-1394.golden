@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=23 relations=59 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=23 relations=57 partial_failures=0 completeness=ok
 languages C++=semantic
 file "audio.cpp" C++
 file "game.cpp" C++
@@ -32,8 +32,6 @@ CALLS C++:game.cpp:function:loop -> C++:game.cpp:function:init#sig:872f49b17cfe2
 CALLS C++:game.cpp:function:loop -> C++:game.cpp:function:solve type_inferred 0.83 file/symbol
 CALLS C++:game.cpp:function:loop -> C++:physics.cpp:function:integrate type_inferred 0.83 module/symbol
 CALLS C++:game.cpp:function:loop -> C++:physics.cpp:function:snapEntityToFloor name_only 0.68 workspace/symbol
-CALLS C++:game.cpp:method:Other.init#sig:872f49b17cfe2731 -> C++:game.cpp:function:solve name_only 0.62 file/symbol
-CALLS C++:game.cpp:method:Other.solve#sig:f7b6c05266704b5c -> C++:game.cpp:function:init#sig:e8326344168f2ca0 name_only 0.62 file/symbol
 CALLS C++:physics.cpp:function:integrate -> C++:physics.cpp:function:solve exact 0.92 file/symbol
 CALLS C++:physics.cpp:function:snapEntityToFloor -> C++:physics.cpp:function:uniqueHelper exact 0.92 file/symbol
 CALLS C++:physics.cpp:function:step -> C++:physics.cpp:function:snapEntityToFloor exact 0.92 file/symbol
@@ -86,4 +84,4 @@ USES_TYPE C++:physics.cpp:function:solve -> C++:physics.h:class:Physics name_onl
 USES_TYPE C++:physics.cpp:function:step -> C++:physics.h:class:Physics name_only 0.75 module/symbol
 USES_TYPE C++:physics.cpp:function:tick#sig:14420b5ec678cdf1 -> C++:physics.h:class:Body name_only 0.75 module/symbol
 USES_TYPE C++:physics.cpp:function:tick#sig:4ce436c55e3ca2c8 -> C++:physics.h:class:Physics name_only 0.75 module/symbol
-records sha256 f88cf744e2532eb5f7a06d03378f7060c0cff1aaedd80e26041f2f68c26cd4b8
+records sha256 86aacc4e385ebfd1b976c90c93e100fbc1431ffc24f25493de2633fc55a54bc4

@@ -376,18 +376,38 @@ impl Calls<'_> {
         // A Svelte module cannot see instance declarations. Same-file
         // candidates have already been considered in the active script's
         // lexical scope. Do not reintroduce hidden names via the workspace.
-        let mut it = candidates.filter(|s| lang != "Svelte" || s.file_path != self.source.path);
+        let mut it = candidates.filter(|s| {
+            (lang != "Svelte" || s.file_path != self.source.path) && self.unbound_visible(from, s)
+        });
         let Some(first) = it.next() else {
             return vec![];
         };
         let Some(second) = it.next() else {
-            return vec![build(
-                first,
-                0.68,
-                "direct call expression matched globally unique symbol name",
-                "workspace",
-                "name_only",
-            )];
+            // Another file's name reaches this one through scope: a Python
+            // import or a JavaScript or TypeScript global declaration.
+            let (reason, scope) = match lang {
+                _ if first.file_path == self.source.path => (
+                    "direct call expression matched globally unique symbol name",
+                    "workspace",
+                ),
+                "Python" => (
+                    "direct call expression resolved through a star or named import",
+                    "module",
+                ),
+                "JavaScript" | "TypeScript"
+                    if matches!(first.language.as_str(), "JavaScript" | "TypeScript" | "Vue") =>
+                {
+                    (
+                        "direct call expression resolved to a global script declaration",
+                        "workspace",
+                    )
+                }
+                _ => (
+                    "direct call expression matched globally unique symbol name",
+                    "workspace",
+                ),
+            };
+            return vec![build(first, 0.68, reason, scope, "name_only")];
         };
         if lang == "PHP" {
             let mut remaining = vec![first, second];
@@ -405,4 +425,331 @@ impl Calls<'_> {
         }
         vec![]
     }
+
+    /// Report whether a name with no binding in the caller's file can still
+    /// see `s`. Python reaches another file only through an import, and a
+    /// star import is the only one that leaves no binding. A JavaScript or
+    /// TypeScript module or component never exposes its top-level names
+    /// globally, but a classic script and a `declare global` block do. Builtins and undeclared names stay unresolved.
+    fn unbound_visible(&self, from: Option<&Symbol>, s: &Symbol) -> bool {
+        if s.file_path == self.source.path {
+            return true;
+        }
+        match self.source.language.as_str() {
+            "Python" => {
+                let stars = self.python_stars.get_or_init(|| self.star_imported());
+                stars
+                    .modules
+                    .get(python_stem(&s.file_path))
+                    .is_some_and(|filters| filters.iter().any(|f| f.allows(&s.name)))
+                    || stars
+                        .named
+                        .contains(&(python_stem(&s.file_path).to_owned(), s.name.to_string()))
+            }
+            "JavaScript" | "TypeScript" => match s.language.as_str() {
+                // A component's script is module scoped. A Vue script can
+                // still declare globals inside declare global.
+                "Svelte" | "Astro" => false,
+                "JavaScript" | "TypeScript" | "Vue" => {
+                    !self.js_shadowed(from, &s.name) && self.js_visible(from, s)
+                }
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    /// Report whether a JavaScript or TypeScript declaration is global: it
+    /// sits inside declare global, or at the top level of a classic script
+    /// outside any declare module "name" block. A namespace member is seen
+    /// only from inside the same namespace path or one nested in it. A file
+    /// whose tree is unavailable (parse failure or timeout) is treated as a
+    /// module, so it contributes no unbound edges.
+    fn js_visible(&self, from: Option<&Symbol>, s: &Symbol) -> bool {
+        let at = s.source_start_byte;
+        let path = {
+            let mut cache = self.js_scripts.borrow_mut();
+            let Some(facts) = self.module_facts(&mut cache, &s.file_path) else {
+                return false;
+            };
+            if facts.globals.iter().any(|r| r.contains(&at)) {
+                return true;
+            }
+            if facts.module || s.language == "Vue" || facts.hidden.iter().any(|r| r.contains(&at)) {
+                return false;
+            }
+            facts.namespace_at(at).to_owned()
+        };
+        if path.is_empty() {
+            return true;
+        }
+        let mut cache = self.js_scripts.borrow_mut();
+        let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
+            return false;
+        };
+        let inside = |enclosing: &str| {
+            enclosing == path
+                || enclosing
+                    .strip_prefix(path.as_str())
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        match from {
+            Some(caller) => inside(own.namespace_at(caller.source_start_byte)),
+            // A file-owned call, such as a namespace initializer statement,
+            // has no position here. Accept it when this file opens the same
+            // namespace path.
+            None => own
+                .namespaces
+                .iter()
+                .any(|(enclosing, _)| inside(enclosing)),
+        }
+    }
+
+    /// Report whether every reference to `name` in the caller (a call, a
+    /// constructor or a callback argument) sits where the caller's own file
+    /// binds that name (a parameter, catch parameter or local). Such a use
+    /// never reaches another file's function. A binding elsewhere in the
+    /// caller, such as a later inner block, does not shadow a use outside it.
+    fn js_shadowed(&self, from: Option<&Symbol>, name: &str) -> bool {
+        let mut cache = self.js_scripts.borrow_mut();
+        let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
+            return false;
+        };
+        let inside = |at: usize| {
+            from.is_none_or(|caller| caller.source_start_byte <= at && at < caller.source_end_byte)
+        };
+        let mut sites = own
+            .calls
+            .iter()
+            .filter(|(callee, at)| callee == name && inside(*at))
+            .map(|(_, at)| *at)
+            .peekable();
+        sites.peek().is_some()
+            && sites.all(|at| {
+                own.bindings
+                    .iter()
+                    .any(|(bound, scope)| bound == name && scope.contains(&at))
+            })
+    }
+
+    fn module_facts<'c>(
+        &self,
+        cache: &'c mut HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>,
+        path: &str,
+    ) -> Option<&'c crate::syntax::js_scopes::ModuleFacts> {
+        cache
+            .entry(path.to_owned())
+            .or_insert_with(|| {
+                let file = self.modules.file(path)?;
+                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
+                    return None;
+                }
+                let mut failures = Vec::new();
+                let facts = crate::syntax::js_scopes::Scan::module_facts(
+                    file,
+                    self.scope_timeout,
+                    &mut failures,
+                );
+                let mut reported = self.scope_failures.borrow_mut();
+                for d in failures {
+                    reported.entry(path.to_owned()).or_insert(d);
+                }
+                facts
+            })
+            .as_ref()
+    }
+
+    /// Modules whose names reach this Python file through `from m import *`,
+    /// followed through star imports in the modules they name, and the
+    /// names those modules re-export by name through any number of hops.
+    /// A module is keyed by its path stem so that its `.pyi` stub is
+    /// included.
+    fn star_imported(&self) -> PythonStars {
+        let mut stars = PythonStars::default();
+        // A path walked through stars with the export filter of the modules
+        // above it, or for one name it re-exports (Some((name in this module,
+        // name the caller sees))). Aliases are followed; a target counts only
+        // when the name finally defined is the one the caller sees. A star
+        // import binds only a module's literal __all__, or else its names
+        // without a leading underscore. The seen sets stop cycles: filters
+        // only narrow, so each module is walked a bounded number of times.
+        let mut pending: Vec<(String, Walk)> =
+            vec![(self.source.path.clone(), Walk::Star(Exports::default()))];
+        let mut seen_names = HashSet::new();
+        let mut seen_stars = HashSet::new();
+        while let Some((path, walk)) = pending.pop() {
+            let Some(file) = self.modules.file(&path) else {
+                continue;
+            };
+            let walked = path != self.source.path;
+            let Some(imports) = self.from_imports(&path, file) else {
+                continue;
+            };
+            // What this module exports through a star, combined with the
+            // modules above it. The caller's own file filters nothing.
+            let here = match &walk {
+                Walk::Star(above) if walked => {
+                    let here = above.and(&imports.all);
+                    let filters = stars
+                        .modules
+                        .entry(python_stem(&path).to_owned())
+                        .or_default();
+                    if !filters.contains(&here) {
+                        filters.push(here.clone());
+                    }
+                    Some(here)
+                }
+                Walk::Star(above) => Some(above.clone()),
+                Walk::Name(..) => None,
+            };
+            for (module, names) in imports.imports.iter().cloned() {
+                let target = self
+                    .modules
+                    .resolve(&path, &module)
+                    .map(|(i, ..)| self.modules.path(i));
+                let Some(target) = target else {
+                    continue;
+                };
+                let stem = python_stem(target).to_owned();
+                let mut follow = |name: String, top: String, stars: &mut PythonStars| {
+                    if name == top {
+                        stars.named.insert((stem.clone(), name.clone()));
+                    }
+                    if seen_names.insert((stem.clone(), name.clone(), top.clone())) {
+                        pending.push((target.to_owned(), Walk::Name(name, top)));
+                    }
+                };
+                let Some(names) = names else {
+                    match (&walk, &here) {
+                        // The followed name may come through a further star,
+                        // which binds it only if that module exports it.
+                        (Walk::Name(name, top), _) => {
+                            let exported = self
+                                .modules
+                                .file(target)
+                                .and_then(|f| self.from_imports(target, f))
+                                .is_none_or(|m| Exports::default().and(&m.all).allows(name));
+                            if exported {
+                                follow(name.clone(), top.clone(), &mut stars);
+                            }
+                        }
+                        (Walk::Star(_), Some(here)) => {
+                            if seen_stars.insert((stem.clone(), here.clone())) {
+                                pending.push((target.to_owned(), Walk::Star(here.clone())));
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                };
+                // A star import also exposes the names a walked module
+                // imports by name, such as from core import helper or
+                // from core import helper as public, through any number of
+                // further named re-exports. The caller's own named imports
+                // count too: one the import binding missed, such as an
+                // import in try that except rebinds, still names its module.
+                for (original, local) in names {
+                    let top = match (&walk, &here) {
+                        (Walk::Name(name, top), _) if *name == local => top.clone(),
+                        (Walk::Name(..), _) => continue,
+                        (Walk::Star(_), Some(here)) if here.allows(&local) => local,
+                        _ => continue,
+                    };
+                    follow(original, top, &mut stars);
+                }
+            }
+        }
+        stars
+    }
+}
+
+/// How the star walk reached a module.
+enum Walk {
+    Star(Exports),
+    Name(String, String),
+}
+
+/// The names a chain of star imports lets through: those in every literal
+/// __all__ along it, and, if any module in it has no __all__, only names
+/// without a leading underscore.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub(in crate::edges) struct Exports {
+    all: Option<std::collections::BTreeSet<String>>,
+    public: bool,
+}
+
+impl Exports {
+    fn and(&self, all: &Option<Vec<String>>) -> Self {
+        match all {
+            Some(names) => {
+                let names: std::collections::BTreeSet<String> = names.iter().cloned().collect();
+                Exports {
+                    all: Some(match &self.all {
+                        Some(above) => above.intersection(&names).cloned().collect(),
+                        None => names,
+                    }),
+                    public: self.public,
+                }
+            }
+            None => Exports {
+                all: self.all.clone(),
+                public: true,
+            },
+        }
+    }
+
+    fn allows(&self, name: &str) -> bool {
+        self.all.as_ref().is_none_or(|all| all.contains(name))
+            && !(self.public && name.starts_with('_'))
+    }
+}
+
+pub(in crate::edges) type FromImports = std::rc::Rc<crate::syntax::python_scopes::ModuleImports>;
+
+impl Calls<'_> {
+    /// A Python file's from-imports, parsed once per snapshot under the
+    /// relation-phase scope budget. A parse failure is reported once and
+    /// leaves the file without visible imports.
+    fn from_imports(&self, path: &str, file: &File) -> Option<FromImports> {
+        if let Some(cached) = self.python_imports.borrow().get(path) {
+            return cached.clone();
+        }
+        let content = String::from_utf8_lossy(&file.content);
+        let parsed = crate::syntax::python_scopes::from_imports(
+            &content,
+            self.scope_timeout.map(|(micros, _)| *micros),
+        )
+        .map(std::rc::Rc::new);
+        if parsed.is_none() {
+            let duration = self.scope_timeout.map_or("5s", |(_, label)| label.as_str());
+            let mut d = crate::syntax::diagnostic(
+                path,
+                "E_PARSE_TIMEOUT",
+                format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+            );
+            d.effect_on_semantic_completeness = "relation-phase scope parse failed; star imports of this file are not followed, so calls through them get no by-name edge".into();
+            self.scope_failures
+                .borrow_mut()
+                .entry(path.to_owned())
+                .or_insert(d);
+        }
+        self.python_imports
+            .borrow_mut()
+            .insert(path.to_owned(), parsed.clone());
+        parsed
+    }
+}
+
+#[derive(Default)]
+pub(in crate::edges) struct PythonStars {
+    // Star-walked module stems with the export filters that reach them.
+    modules: HashMap<String, Vec<Exports>>,
+    // (module stem, name) imported by name into a star-imported module.
+    named: HashSet<(String, String)>,
+}
+
+fn python_stem(path: &str) -> &str {
+    path.strip_suffix(".pyi")
+        .or_else(|| path.strip_suffix(".py"))
+        .unwrap_or(path)
 }

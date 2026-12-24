@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=18 relations=34 partial_failures=1 completeness=unsafe
+stats files=3 parsed=3 symbols=18 relations=32 partial_failures=1 completeness=unsafe
 languages Java=semantic Kotlin=semantic TypeScript=semantic
 failure E_PARSE_ERROR "Nested.kt"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"class LeftK { class Builder { fun set() {} } }\\nclass RightK { class Builder { fu...\"; error ERROR at line 1 column 31 near \"fun set() {} }\"; error ERROR at line 2 column 32 near \"fun set() {} }\""
 file "Nested.java" Java
@@ -22,8 +22,6 @@ symbol TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085 1-1 "class Builde
 symbol TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3 1-1 "set()" qualified "Builder.set" in TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085
 symbol TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085#2 2-2 "class Builder"
 symbol TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3#2 2-2 "set()" qualified "Builder.set" in TypeScript:nested.ts:class:Builder#sig:c75d284049c0e085#2
-CALLS Java:Nested.java:method:Builder.only -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 name_only 0.62 file/symbol
-CALLS Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 -> Java:Nested.java:method:Builder.only exact 0.92 file/symbol
 CALLS Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6 type_inferred 0.85 file/symbol
 CONSTRUCTS Java:Nested.java:method:Caller.go -> Java:Nested.java:class:Builder#sig:f09f6fada08eb526 import_resolved 0.86 module/symbol
 CONTAINS Java:Nested.java:class:Builder#sig:f09f6fada08eb526#2 -> Java:Nested.java:method:Builder.only exact 1 file/symbol
@@ -56,4 +54,4 @@ DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87
 DEFINES file:nested.ts -> TypeScript:nested.ts:method:Builder.set#sig:513b0cfc87b24ef3#2 exact 1 file/symbol
 SIMILAR_TO Java:Nested.java:method:Builder.only -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6#2 pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8 -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8#2 pattern 0.86 workspace/symbol
-records sha256 d3cdcb79f95effd0b130c03cd0df5b05615e9cb512a199036e51082f0ada3475
+records sha256 26e817246ba8406dd8585b00ce5d5c5c9f6be364507373db336d965a3b3c3bf8
