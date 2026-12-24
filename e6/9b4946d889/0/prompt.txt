@@ -1,0 +1,9 @@
+What do you mean with "Go and shared Rust scanner"?
+
+---
+
+Which other languages use the shared scanner, and how much additional work would it take to support them in phase 1?
+
+---
+
+I want the 4-7 weeks option.
