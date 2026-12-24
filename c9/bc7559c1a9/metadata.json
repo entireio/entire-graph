@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "c9bc7559c1a9",
+  "strategy": "manual-commit",
+  "branch": "codex/3471-head-drift-notice",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/gitutil/git_grep_paths.go",
+    "internal/sem/skipped_paths.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/c9/bc7559c1a9/0/metadata.json",
+      "transcript": "/c9/bc7559c1a9/0/full.jsonl",
+      "compact_transcript": "/c9/bc7559c1a9/0/transcript.jsonl",
+      "content_hash": "/c9/bc7559c1a9/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 8691,
+    "cache_read_tokens": 3206469,
+    "output_tokens": 5609,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 36,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 47,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3408842a720c5e862bc7b8bf8346c483915ea3a0"
+  ]
+}
