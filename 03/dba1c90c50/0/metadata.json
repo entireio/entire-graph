@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "03dba1c90c50",
+  "session_id": "db2a4924-7b16-4b5a-8325-56f863169db3",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T01:41:12.180548Z",
+  "branch": "codex/3472-signature-secrets",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/syntax/hcl.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "7bdb24123da4",
+  "previous_checkpoint_id": "c019582b11a0",
+  "checkpoint_transcript_start": 620,
+  "transcript_lines_at_start": 620,
+  "compact_transcript_start": 90,
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 6658,
+    "cache_read_tokens": 1642288,
+    "output_tokens": 3055,
+    "api_call_count": 10
+  },
+  "session_token_usage": {
+    "input_tokens": 191,
+    "cache_creation_tokens": 155515,
+    "cache_read_tokens": 10436874,
+    "output_tokens": 33893,
+    "api_call_count": 96
+  },
+  "redaction": {
+    "replacements": 65,
+    "layers": {
+      "betterleaks": 40,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 25,
+      "credentialed_uri": 12,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
