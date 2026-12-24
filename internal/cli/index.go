@@ -25,6 +25,9 @@ type indexFlags struct {
 	// Force rebuilds the committed-tree snapshot from scratch and overwrites the
 	// cache entry even when a valid one already exists for this tree.
 	Force bool
+	// Strict turns any structural failure into exit status ExitIncomplete,
+	// after the partial graph has been cached and reported as usual.
+	Strict bool
 }
 
 type indexResponse struct {
@@ -134,7 +137,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		bar.clear()
 	}
 	if err != nil {
-		return err
+		return explainMissingHead(ctx, repo, err)
 	}
 	warnings := header.Warnings
 	if warnings == nil {
@@ -171,8 +174,15 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 			Detail:               err.Error(),
 		})
 	}
+	command := "index"
 	if health {
-		return writeHealth(opts.Stdout, response, outputText, flags.Force)
+		command = "health"
+	}
+	if health {
+		if err := writeHealth(opts.Stdout, response, outputText, flags.Force); err != nil {
+			return err
+		}
+		return strictIndexOutcome(command, flags.Strict, response)
 	}
 	if flags.Report != "" {
 		// writeOutputFile, not os.WriteFile: --report names a path anywhere on the
@@ -185,11 +195,42 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		}
 	}
 	if outputText {
-		return writeIndexText(opts.Stdout, response, flags.Report)
+		err = writeIndexText(opts.Stdout, response, flags.Report)
+	} else {
+		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
+		encoder.SetEscapeHTML(false)
+		err = encoder.Encode(response)
 	}
-	encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
-	encoder.SetEscapeHTML(false)
-	return encoder.Encode(response)
+	if err != nil {
+		return err
+	}
+	return strictIndexOutcome(command, flags.Strict, response)
+}
+
+// strictIndexOutcome is the --strict verdict on a graph that has already been
+// built, cached and reported: any file the graph tried and failed to analyze,
+// or a health status other than "ok", is a structural failure. Intentional
+// skips (oversized or minified files the graph chose not to open) are not.
+func strictIndexOutcome(command string, strict bool, response indexResponse) error {
+	if !strict {
+		return nil
+	}
+	failed := make(map[string]bool)
+	for _, failure := range response.PartialFailures {
+		if !sem.IsIntentionalSkip(failure.Code) {
+			failed[failure.FilePath] = true
+		}
+	}
+	status := response.Completeness.Health.Status
+	if len(failed) == 0 && (status == "" || status == "ok") {
+		return nil
+	}
+	if status == "" {
+		status = "unknown"
+	}
+	return &ResultError{Code: ExitIncomplete, Reason: termsafe.Line(fmt.Sprintf(
+		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)",
+		command, status, len(failed)))}
 }
 
 // indexTextPartialFailures caps how many unparsed files the summary names before it defers the rest
@@ -335,6 +376,8 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 			flags.Format, index = value, next
 		case "--force":
 			flags.Force = true
+		case "--strict":
+			flags.Strict = true
 		case "--head", "--no-network":
 			// Indexing is always local-only and always targets committed HEAD.
 		case "--worktree":

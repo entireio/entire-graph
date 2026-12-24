@@ -670,7 +670,7 @@ func TestGoMultilangDeclarations(t *testing.T) {
 	}
 	got := buildFixtureNDJSON(t, name)
 	checkSessionDeclaration(t, got, false)
-	if got != normalizeSnapshotText(string(want)) {
+	if goldenSnapshotRecords(t, got, true) != goldenSnapshotRecords(t, string(want), false) {
 		t.Fatalf("Go fallback differs from the multilang declaration fixture:\n%s", got)
 	}
 }

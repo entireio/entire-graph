@@ -69,6 +69,8 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	SearchStoreUnavailableCode:            true,
 	"W_SKIP_REPORT_UNAVAILABLE":           true,
 	SnapshotNotCachedCode:                 true,
+	TSConfigParseCode:                     true,
+	TSConfigPatternLimitCode:              true,
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
 	"W_WALK_MOUNT_SKIPPED":                true,
 	"W_WALK_UNREADABLE_DIRECTORY":         true,

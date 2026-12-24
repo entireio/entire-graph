@@ -457,7 +457,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 				// the named definitions and omits the rest of the ranking, so replaying it for a later,
 				// different question would answer every one of them with names only. It still counts
 				// as a search; the slot stays empty and the task's next search runs and fills it.
-				replayable = !exactAnswer && searchResponseCanReplay(flags.Format, response) &&
+				// A miss is never the replayed payload either: the replay path writes stored bytes
+				// and exits 0, so replaying a miss would hide its exit status.
+				replayable = !exactAnswer && !searchResponseIsMiss(response) && searchResponseCanReplay(flags.Format, response) &&
 					currentPolicy.Fingerprint() == replayPolicy.Fingerprint() &&
 					currentPolicy.MatchesTree(response.Tree) &&
 					currentPolicy.AllowsReplayPaths(payloadPaths)
@@ -472,7 +474,16 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			replayable,
 		)
 	}
+	if searchResponseIsMiss(response) {
+		return noMatchError("query", "no results for %q", flags.Query)
+	}
 	return nil
+}
+
+// searchResponseIsMiss reports a query that found nothing, which exits ExitNoMatch. Results that a
+// tight --max-context-bytes dropped were found, so they are not a miss.
+func searchResponseIsMiss(response sem.SearchResponse) bool {
+	return len(response.Results) == 0 && response.Stats.ResultsDropped == 0
 }
 
 // searchSessionScopeForFlags is searchSessionScopeFor plus the render choices that shape the opaque
@@ -3543,14 +3554,13 @@ func parseSearchFlags(args []string) (searchFlags, []string, error) {
 		case "--head":
 			flags.Worktree = false
 		default:
-			// A single trailing argument is shorthand for --query. Never consume
-			// unknown flags or override an explicitly supplied (even empty) query.
-			if i == len(args)-1 && !queryProvided && len(rest) == 0 && !strings.HasPrefix(args[i], "-") {
-				flags.Query = args[i]
-			} else {
-				rest = append(rest, args[i])
-			}
+			rest = append(rest, args[i])
 		}
+	}
+	// A single positional argument, anywhere among the flags, is shorthand for --query. Never
+	// consume unknown flags or override an explicitly supplied (even empty) query.
+	if len(rest) == 1 && !queryProvided && !strings.HasPrefix(rest[0], "-") {
+		flags.Query, rest = rest[0], nil
 	}
 	return flags, rest, nil
 }

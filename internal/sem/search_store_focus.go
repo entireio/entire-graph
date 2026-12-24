@@ -66,6 +66,10 @@ type FocusHop struct {
 	// it reached. impact reads its focus's callees and type edges that way:
 	// only its callers are walked a second hop.
 	Terminal bool
+	// Widen keeps the frontier this hop expanded in the next one, beside the
+	// symbols it reached. impact reaches its focus's overridden methods and
+	// members that way, and then walks the callers of all of them.
+	Widen bool
 }
 
 // walks reports whether the hop reads relations of this type.
@@ -488,6 +492,9 @@ func (read *focusedStoreRead) walk(names []string, focus SnapshotFocus) error {
 		}
 		if index == 0 && hop.Out && hop.walks("CONTAINS") {
 			next = append(next, members...)
+		}
+		if hop.Widen {
+			next = append(next, frontier...)
 		}
 		frontier = dedupeStrings(next)
 	}

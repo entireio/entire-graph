@@ -489,7 +489,8 @@ func runSourceViewCommand(t *testing.T, repo, cacheDir, stdin string, args ...st
 	if stdin != "" {
 		options.Stdin = strings.NewReader(stdin)
 	}
-	if err := Run(t.Context(), options, commandArgs); err != nil {
+	// An ambiguous name still answers with every definition; only its exit status differs.
+	if err := Run(t.Context(), options, commandArgs); err != nil && ExitCode(err) != ExitAmbiguous {
 		t.Fatalf("entire graph %s: %v\nstderr:\n%s\nstdout:\n%s", strings.Join(commandArgs, " "), err, stderr.String(), stdout.String())
 	}
 	return stdout.String()

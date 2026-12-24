@@ -175,12 +175,17 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(response)
+		err = encoder.Encode(response)
 	case "text":
-		return writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
+		err = writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
 	default:
 		return fmt.Errorf("impact --format must be text or json, got %q", flags.Format)
 	}
+	if err != nil {
+		return err
+	}
+	// A miss or an ambiguous name is reported after the answer, which still lists the candidates.
+	return symbolLookupOutcome("impact", response.Query, response.FocusMatchesTotal, response.FuzzyMatch)
 }
 
 func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report impactProgressReporter) (impactResponse, error) {
@@ -532,12 +537,14 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		}
 	}
 
+	through := impactThroughSymbols(snapshot, focus, endpoints)
+
 	if flags.deepImpact() {
 		graph, err := indexImpactPaths(ctx, snapshot, flags.ExcludeTests)
 		if err != nil {
 			return impactResponse{}, err
 		}
-		report, err := graph.traverse(ctx, focus.ID, endpoints, &snapshot.Header, flags)
+		report, err := graph.traverse(ctx, focus.ID, through, endpoints, &snapshot.Header, flags)
 		if err != nil {
 			return impactResponse{}, err
 		}
@@ -548,7 +555,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		}
 		response.Traversal = &report
 		// Keep the existing overview independent of the traversal budgets.
-		snapshot.Relations = graph.overview(focus.ID, focusFileID)
+		snapshot.Relations = graph.overview(focus.ID, focusFileID, impactThroughIDs(through))
 		flags.Depth = 2
 	}
 
@@ -640,18 +647,34 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// user may need to update the prose — but it is labelled, sorted to the end so it can
 	// never displace a real caller under --limit, and NEVER traversed: expanding it a
 	// second hop manufactures "callers" that do not contain the symbol's name at all.
+	//
+	// The first hop also starts from every symbol whose callers reach the focus
+	// through it (impact_through.go): a method the focus overrides, or a member
+	// of a focus type. Those callers are labelled with the symbol they go
+	// through. An entry is never more certain than the weakest hop that reached
+	// it, so a caller of a partial caller is at best partial. Those symbols are
+	// not callers of one another: a super call or a call between members never
+	// dispatches to the focus. One that calls the focus itself, or a caller of
+	// it, is still listed.
 	type callerNode struct {
-		id   string
-		name string
+		id     string
+		name   string
+		detail string
+		state  sem.EvidenceState
 	}
 	callers := make([]impactEntry, 0)
 	seenCaller := map[string]bool{focus.ID: true}
-	frontier := []callerNode{{id: focus.ID}}
+	frontier := []callerNode{{id: focus.ID, state: sem.EvidenceConfirmed}}
+	throughIDs := map[string]bool{}
+	for _, t := range through {
+		throughIDs[t.id] = true
+		frontier = append(frontier, callerNode{id: t.id, name: t.name, detail: t.detail, state: t.state})
+	}
 	for depth := 1; depth <= flags.Depth; depth++ {
 		var next []callerNode
 		for _, node := range frontier {
 			for _, relation := range callsIn[node.id] {
-				if seenCaller[relation.FromID] {
+				if seenCaller[relation.FromID] || (node.detail != "" && throughIDs[relation.FromID]) {
 					continue
 				}
 				endpoint, ok := endpoints[relation.FromID]
@@ -659,14 +682,16 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 					continue
 				}
 				mention := impactNonCodeMention(relation, endpoint, &snapshot.Header)
-				if mention && depth > 1 {
+				if mention && (depth > 1 || node.detail != "") {
 					// Not marked seen: a later real edge to the same node must still land.
+					// A mention of a base or member names that symbol, not the focus.
 					continue
 				}
 				seenCaller[relation.FromID] = true
+				state := sem.WorstEvidenceState(node.state, sem.RelationEvidenceState(relation))
 				entry := impactEntry{
 					Endpoint: endpoint, Relation: relation.Type, Direction: "in", Depth: depth,
-					EvidenceState: sem.RelationEvidenceState(relation),
+					EvidenceState: state,
 				}
 				// Keep the caller-body span and written call text so the call
 				// LINE can replace the definition line in the answer.
@@ -682,7 +707,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 					// fallback, because that is what appears at a call site.
 					entry.callToken = callTokenFromDetail(detail, endpoints[relation.ToID].Name)
 				}
-				if depth > 1 {
+				if depth > 1 || node.detail != "" {
 					entry.Via = node.name
 				}
 				if mention {
@@ -690,8 +715,9 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 					callers = append(callers, entry)
 					continue
 				}
+				entry.Detail = node.detail
 				callers = append(callers, entry)
-				next = append(next, callerNode{id: relation.FromID, name: endpointDisplayName(endpoint)})
+				next = append(next, callerNode{id: relation.FromID, name: endpointDisplayName(endpoint), state: state})
 			}
 		}
 		frontier = next
@@ -989,8 +1015,9 @@ func writeImpactSection(out io.Writer, header string, section impactSection, arr
 		if entry.Via != "" {
 			annotations = append(annotations, "via "+entry.Via)
 		}
-		if entry.Detail == "member" {
-			annotations = append(annotations, "member")
+		switch entry.Detail {
+		case "member", impactThroughBaseDetail, impactThroughMemberDetail:
+			annotations = append(annotations, entry.Detail)
 		}
 		if entry.Detail == impactMentionDetail {
 			annotations = append(annotations, impactMentionDetail)
