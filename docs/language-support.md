@@ -402,6 +402,16 @@ The Rust engine records the module declaration in each `go.mod` file as
 a Go Module symbol. It does not extract dependencies from the manifest.
 The Go engine uses these files only to resolve imports.
 
+The Rust engine reads the source of two shared extensions before choosing
+the language. A `.m` file is MATLAB when it has MATLAB markers, such as a
+`function` or `classdef` line or a `%` comment, and no C preprocessor line,
+Objective-C directive or C comment; otherwise it is Objective-C. A `.fs` file
+is GLSL when it has a `#version` line. Without one, any F# declaration keeps
+it F#, and only GLSL markers or Forth colon definitions, backslash comments or
+stack comments select GLSL or Forth. MATLAB, GLSL and Forth files selected this
+way are inventoried without parse failures. The legacy Go engine keeps the
+extension's language.
+
 - ABAP
 - ANTLR
 - ActionScript

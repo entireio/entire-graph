@@ -3,6 +3,7 @@
 pub(crate) mod history;
 mod languages;
 mod platform;
+mod shared;
 mod vendor;
 
 use crate::model::{Diagnostic, File, Inventory};
@@ -540,7 +541,10 @@ pub(crate) fn verilog_source(data: &[u8]) -> bool {
     matches!(state, State::Body) && !matches!(v_decl, VDecl::Found)
 }
 
-pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
+pub(crate) fn classify_content<'a>(path: &str, language: &'a str, data: &[u8]) -> &'a str {
+    if let Some(other) = shared::classify(path, language, data) {
+        return other;
+    }
     if language == "Puppet" && crate::pascal::is_source(data) {
         return "Pascal";
     }
@@ -637,7 +641,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Apex" && crate::syntax::apex::unrelated_class(path, &data) {
         return;
     }
-    let language = classify_content(language, &data);
+    let language = classify_content(path, language, &data);
     if language == "Go Module" && size <= LIMIT {
         // Full Go import resolution reads the manifests independently of symbols.
         inv.manifests.insert(path.to_owned(), data.clone());
@@ -1159,6 +1163,38 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn shared_m_and_fs_extensions_follow_content() {
+        for (path, source, language) in [
+            (
+                "foo.m",
+                "function y = foo(x)\n  y = bar(x);\nend\nfunction y = bar(x)\n  y = x + 1;\nend\n",
+                "MATLAB",
+            ),
+            (
+                "shader.fs",
+                "#version 330 core\nout vec4 FragColor;\nvoid main() {\n  FragColor = vec4(1.0);\n}\n",
+                "GLSL",
+            ),
+            ("forth.fs", ": square ( n -- n ) dup * ;\n", "Forth"),
+        ] {
+            let inv = fixture(path, source);
+            assert_eq!(inv.files[0].language, language, "{path}");
+            assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+            assert_eq!(inv.files[0].symbols[0].kind, "document", "{path}");
+        }
+        // Controls keep the extension's parsed language.
+        let inv = fixture(
+            "ctrl.m",
+            "#import <Foundation/Foundation.h>\n@implementation Foo\n- (int)bar { return 1; }\n@end\n",
+        );
+        assert_eq!(inv.files[0].language, "Objective-C");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name.ends_with("bar")));
+        let inv = fixture("a.fs", "module M\nlet f x = x + 1\n");
+        assert_eq!(inv.files[0].language, "F#");
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     }
 
     #[test]

@@ -1,0 +1,141 @@
+//! Extensions that two languages share. The extension picks the parsed
+//! language; the content can move the file to an inventory-only language
+//! when it carries that language's markers and none of the default's.
+use regex::Regex;
+use std::sync::LazyLock;
+
+macro_rules! re {
+    ($pattern:literal) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
+        &*RE
+    }};
+}
+
+pub(super) fn classify(path: &str, language: &str, data: &[u8]) -> Option<&'static str> {
+    let (_, ext) = path.rsplit_once('.')?;
+    match language {
+        "Objective-C" if ext.eq_ignore_ascii_case("m") => {
+            matlab(&String::from_utf8_lossy(data)).then_some("MATLAB")
+        }
+        "F#" if ext.eq_ignore_ascii_case("fs") => fs_alternative(&String::from_utf8_lossy(data)),
+        _ => None,
+    }
+}
+
+// A C preprocessor line, an Objective-C directive or a C comment keeps the
+// file Objective-C. Octave's `#` comments name no directive.
+fn matlab(text: &str) -> bool {
+    let c_family = re!(
+        r"(?m)^[ \t]*(?:#[ \t]*(?:import|include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma)\b|@(?:interface|implementation|protocol|class|end|import|property|synthesize)\b|//|/\*)"
+    );
+    let matlab =
+        re!(r"(?m)^[ \t]*(?:%|function(?:[ \t]+[A-Za-z_\[]|[ \t]*\[)|classdef[ \t]+[A-Za-z_(])");
+    matlab.is_match(text) && !c_family.is_match(text)
+}
+
+// `#version` occurs only in GLSL. Otherwise any F# declaration keeps the
+// default, and GLSL or Forth needs a marker of its own.
+fn fs_alternative(text: &str) -> Option<&'static str> {
+    if re!(r"(?m)^[ \t]*#[ \t]*version\b").is_match(text) {
+        return Some("GLSL");
+    }
+    let fsharp = re!(
+        r"(?m)^[ \t]*(?:(?:module|namespace)[ \t]+[A-Za-z_]|open[ \t]+[A-Za-z_]|let[ \t]+(?:rec[ \t]+|mutable[ \t]+|inline[ \t]+|private[ \t]+)*[A-Za-z_(]|type[ \t]+[A-Za-z_][^\n]*[=(]|\[<|\(\*|#(?:light|nowarn|r|load|I)\b)"
+    );
+    if fsharp.is_match(text) {
+        return None;
+    }
+    let glsl = re!(
+        r"(?m)^[ \t]*(?:(?:precision|uniform|varying|attribute)[ \t]+[A-Za-z_]|layout[ \t]*\(|void[ \t]+main[ \t]*\()|\bgl_(?:FragColor|FragCoord|Position|FragData)\b"
+    );
+    if glsl.is_match(text) {
+        return Some("GLSL");
+    }
+    // A colon definition at the margin, a backslash comment or a stack
+    // comment such as `( n -- n )`.
+    let forth = re!(r"(?m)^(?::[ \t]+\S|\\(?:[ \t]|$)|[ \t]*\([ \t][^)\n]*--[^)\n]*\))");
+    forth.is_match(text).then_some("Forth")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify;
+
+    #[test]
+    fn m_files_split_matlab_from_objective_c() {
+        for (source, want) in [
+            ("function y = foo(x)\n  y = bar(x);\nend\n", Some("MATLAB")),
+            ("% script\nx = 1;\nplot(x)\n", Some("MATLAB")),
+            ("function [a, b] = pair(x)\na = x; b = x;\n", Some("MATLAB")),
+            ("classdef Account < handle\nend\n", Some("MATLAB")),
+            (
+                "# Octave comment\nfunction r = f(x)\n r = x;\nend\n",
+                Some("MATLAB"),
+            ),
+            // Controls: Objective-C and plain C stay with the extension.
+            (
+                "#import <Foundation/Foundation.h>\n@implementation Foo\n@end\n",
+                None,
+            ),
+            ("@interface Foo : NSObject\n- (void)run;\n@end\n", None),
+            ("int add(int a, int b) { return a + b; }\n", None),
+            ("/*\n% not MATLAB\n*/\nint x;\n", None),
+            ("// function y = f(x)\nint f(int x) { return x; }\n", None),
+            ("#include \"a.h\"\nfunction f;\n", None),
+            ("int function = 3;\n", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                classify("lib/a.m", "Objective-C", source.as_bytes()),
+                want,
+                "{source:?}"
+            );
+        }
+        // Only the .m extension is shared; the language must also match.
+        let matlab = b"function y = foo(x)\nend\n";
+        assert_eq!(classify("A.M", "Objective-C", matlab), Some("MATLAB"));
+        assert_eq!(classify("a.h", "Objective-C", matlab), None);
+        assert_eq!(classify("a.mm", "Objective-C++", matlab), None);
+        assert_eq!(classify("a.m", "MATLAB", matlab), None);
+        assert_eq!(classify("noext", "Objective-C", matlab), None);
+    }
+
+    #[test]
+    fn fs_files_split_glsl_and_forth_from_fsharp() {
+        for (source, want) in [
+            (
+                "#version 330 core\nout vec4 FragColor;\nvoid main() { FragColor = vec4(1.0); }\n",
+                Some("GLSL"),
+            ),
+            (
+                "precision mediump float;\nvoid main() { gl_FragColor = vec4(1.0); }\n",
+                Some("GLSL"),
+            ),
+            ("uniform sampler2D tex;\nvoid main() {}\n", Some("GLSL")),
+            (
+                ": square ( n -- n ) dup * ;\n: cube dup square * ;\n",
+                Some("Forth"),
+            ),
+            ("\\ Forth comment\nvariable x\n", Some("Forth")),
+            // Controls: F# stays with the extension.
+            ("module M\nlet f x = x + 1\n", None),
+            ("namespace App\ntype Point = { X: int }\n", None),
+            ("open System\n[<EntryPoint>]\nlet main _ = 0\n", None),
+            ("(* comment *)\nlet x = 1\n", None),
+            ("let main () =\n    printfn \"void main()\"\n", None),
+            ("let f (x: int)\n    : int = x\n", None),
+            ("// just a comment\n", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                classify("src/a.fs", "F#", source.as_bytes()),
+                want,
+                "{source:?}"
+            );
+        }
+        let glsl = b"#version 330\nvoid main() {}\n";
+        assert_eq!(classify("A.FS", "F#", glsl), Some("GLSL"));
+        assert_eq!(classify("a.fsx", "F#", glsl), None);
+        assert_eq!(classify("a.fsi", "F#", glsl), None);
+    }
+}
