@@ -492,28 +492,56 @@ impl<'a> Index<'a> {
 
     // The type or namespace a C# using alias names at this offset.
     pub(super) fn csharp_alias(&self, file: &File, at: usize, name: &str) -> Option<&str> {
-        // A type nested in an enclosing type, in any of its partial parts,
-        // is found before the alias.
-        let nested = file
-            .symbols
-            .iter()
-            .filter(|s| is_type(s) && s.source_start_byte <= at && at < s.source_end_byte)
+        let enclosing = || {
+            file.symbols
+                .iter()
+                .filter(move |s| s.source_start_byte <= at && at < s.source_end_byte)
+        };
+        // A type parameter of an enclosing type or method is found first.
+        let generic = enclosing().any(|s| {
+            s.signature
+                .split_once(s.name.as_str())
+                .and_then(|(_, rest)| rest.trim_start().strip_prefix('<'))
+                .and_then(|rest| rest.split_once('>'))
+                .is_some_and(|(params, _)| {
+                    params
+                        .split(',')
+                        .any(|p| p.split_whitespace().last() == Some(name))
+                })
+        });
+        // Then a type nested in an enclosing type, in any partial part.
+        let nested = enclosing()
+            .filter(|s| is_type(s))
             .filter_map(|s| self.names.get(s.id.as_str()))
             .any(|owner| self.csharp_types.contains(&format!("{owner}.{name}")));
-        // So is a member of an enclosing namespace, searched before the
-        // compilation unit's aliases.
-        let mut level = self.namespace(&file.path, at);
-        let mut member = false;
-        while !level.is_empty() && !member {
-            member = self.csharp_types.contains(&format!("{level}.{name}"));
-            level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
-        }
-        if nested || member {
+        if generic || nested {
             return None;
         }
-        self.csharp_scopes(&file.path, at)
-            .find_map(|s| s.csharp_aliases.get(name))
-            .map(|(target, _)| target.as_str())
+        // Then, from the innermost namespace declaration outward, each
+        // namespace's members before that declaration's aliases, and the
+        // implicit parents of a dotted declaration before the next one out.
+        let scopes: Vec<_> = self.csharp_scopes(&file.path, at).collect();
+        let member = |level: &str| self.csharp_types.contains(&format!("{level}.{name}"));
+        for (k, scope) in scopes.iter().enumerate() {
+            if !scope.namespace.is_empty() && member(&scope.namespace) {
+                return None;
+            }
+            if let Some((target, _)) = scope.csharp_aliases.get(name) {
+                return Some(target.as_str());
+            }
+            let outer = scopes.get(k + 1).map_or("", |s| s.namespace.as_str());
+            let mut level = scope
+                .namespace
+                .rsplit_once('.')
+                .map_or("", |(parent, _)| parent);
+            while level.len() > outer.len() {
+                if member(level) {
+                    return None;
+                }
+                level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+            }
+        }
+        None
     }
 
     // Types whose static members `using static` makes callable unqualified.

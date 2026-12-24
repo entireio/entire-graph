@@ -1163,3 +1163,29 @@ fn a_rust_path_call_skips_function_local_items() {
     assert!(edge(&rows, "CALLS", "function:main", "function:enqueue")
         .is_none_or(|r| r.resolution != "import_resolved"));
 }
+
+#[test]
+fn csharp_alias_precedence_by_namespace_declaration() {
+    // An alias in an inner namespace block wins over an outer member.
+    let inner = "namespace Acme.App {
+  using W = Acme.Util.Widget;
+  class User { void Run() { var w = new W(); } }
+}";
+    // A type parameter hides an alias.
+    let generic = "using T = Acme.Util.Widget;
+namespace Acme.Gen {
+  class C<T> where T : new() { void Make() { var t = new T(); } }
+}";
+    let outer = "namespace Acme { class W {} }";
+    let rows = snapshot(
+        &[
+            ("A.cs", inner),
+            ("G.cs", generic),
+            ("B.cs", CSHARP_UTIL),
+            ("O.cs", outer),
+        ],
+        true,
+    );
+    resolved(&rows, "CONSTRUCTS", "method:User.Run", "B.cs:class:Widget");
+    absent(&rows, "CONSTRUCTS", "method:C.Make", "B.cs:class:Widget");
+}
