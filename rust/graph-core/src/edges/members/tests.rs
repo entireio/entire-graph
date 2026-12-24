@@ -956,3 +956,28 @@ fn a_grouped_go_local_hides_the_constant() {
     );
     assert_eq!(rows, want(&["h READS_FIELD LIMIT"]));
 }
+
+// A typed-only Go group entry, and destructured locals and parameters, hide
+// the constant.
+#[test]
+fn typed_group_entries_and_destructuring_hide_the_constant() {
+    let rows = edges(
+        "Go",
+        &[(
+            "m/m.go",
+            "package m\n\nconst LIMIT = 10\n\nfunc g() int {\n\tx := f()\n\tvar (\n\t\tLIMIT int\n\t)\n\treturn LIMIT + x\n}\n\nfunc f() int { return LIMIT }\n",
+        )],
+    );
+    assert_eq!(rows, want(&["f READS_FIELD LIMIT"]));
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT } from \"./c\";\nexport function a(o: any) { const { LIMIT } = o; return LIMIT; }\nexport function b(o: any) { const [x, LIMIT] = o; return LIMIT + x; }\nexport function c({ LIMIT }: any) { return LIMIT; }\nexport function d(o: any) { const { k: LIMIT } = o; return LIMIT; }\nexport function e() { return { LIMIT }; }\nexport function g() { const v = { k: LIMIT }; return v; }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["e READS_FIELD LIMIT", "g READS_FIELD LIMIT"]));
+}

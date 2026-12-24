@@ -1385,13 +1385,22 @@ fn shadowed(
                 // A typed parameter, `int LIMIT)`.
                 || !token.is_empty() && !keyword(token))
             && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'));
-        if parameter || keyword_before("var") {
+        // A destructuring pattern, `const { LIMIT } = o` or `[a, LIMIT]`.
+        let pattern = destructured(body, i, after);
+        if parameter || keyword_before("var") || pattern == Some(Pattern::Parameter) {
             return vec![scope];
         }
         // A Go grouped declaration, `const ( LIMIT = 2 )` or `var (...)`:
         // the name opens a line or the group inside an unclosed `(` that
         // follows the keyword.
-        let grouped = (after.starts_with('=') && !after.starts_with("==") || !token.is_empty())
+        let line_start = {
+            let lead = body[..i].trim_end_matches([' ', '\t', '\r']);
+            lead.is_empty() || lead.ends_with(['\n', '('])
+        };
+        let grouped = line_start
+            && (after.starts_with('=') && !after.starts_with("==")
+                || after.starts_with(',')
+                || after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '*' || c == '['))
             && go_group(body, i);
         if keyword_before("const")
             || keyword_before("let")
@@ -1400,10 +1409,13 @@ fn shadowed(
             || after.starts_with(":=")
         {
             blocks.push(at);
+        } else if let Some(Pattern::Local(start)) = pattern {
+            blocks.push(scope.0 + start);
         }
     }
     // A block-scoped binding hides the name from its declaration to the end
     // of the innermost block around it; one pass finds every block.
+    blocks.sort_unstable();
     block_ends(masked.as_bytes(), scope, &blocks)
         .into_iter()
         .zip(blocks)
@@ -1439,13 +1451,69 @@ fn block_ends(b: &[u8], scope: (usize, usize), at: &[usize]) -> Vec<usize> {
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pattern {
+    // `const { LIMIT } = o`, block-scoped like the declaration, which
+    // starts at this byte, before the pattern's own brace.
+    Local(usize),
+    // `function f({ LIMIT })`, bound for the whole callable.
+    Parameter,
+}
+
+// Whether the name at `i` of `body` is bound by a destructuring pattern:
+// inside an unclosed `{` or `[` that a declaration keyword or a parameter
+// list opens, in a binding position (not an object value or a key).
+fn destructured(body: &str, i: usize, after: &str) -> Option<Pattern> {
+    let before = body[..i].trim_end();
+    if !before.ends_with(['{', '[', ',', ':']) || !after.starts_with([',', '}', ']', '=']) {
+        return None;
+    }
+    if after.starts_with('=') && after.starts_with("==") {
+        return None;
+    }
+    let floor = i.saturating_sub(4096);
+    let mut depth = 0usize;
+    for (p, b) in body.as_bytes()[floor..i].iter().enumerate().rev() {
+        let p = floor + p;
+        match b {
+            b'}' | b']' => depth += 1,
+            b'{' | b'[' if depth > 0 => depth -= 1,
+            b'{' | b'[' => {
+                let head = body[..p].trim_end();
+                let keyword = ["const", "let", "var"].iter().any(|k| {
+                    head.strip_suffix(k).is_some_and(|rest| {
+                        !rest
+                            .as_bytes()
+                            .last()
+                            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$')
+                    })
+                });
+                if keyword {
+                    return Some(Pattern::Local(head.len()));
+                }
+                // A pattern nested in another pattern, `{ a: { LIMIT } }`.
+                if head.ends_with(':') || head.ends_with(',') && depth == 0 {
+                    if let Some(outer) = destructured(body, p, &body[p..]) {
+                        return Some(outer);
+                    }
+                }
+                if head.ends_with('(') || head.ends_with(',') {
+                    let open = body.find('{').unwrap_or(0);
+                    return (p < open || open == 0 && body[..p].contains('('))
+                        .then_some(Pattern::Parameter);
+                }
+                return None;
+            }
+            b';' | b'(' | b')' => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 // Whether the name at `i` of `body` starts a line of, or opens, a Go
 // `const (...)` or `var (...)` group.
 fn go_group(body: &str, i: usize) -> bool {
-    let line = body[..i].rfind(['\n', '(']).map_or(0, |p| p + 1);
-    if !body[line..i].trim().is_empty() {
-        return false;
-    }
     // A group lies within a bounded window before the name.
     let floor = i.saturating_sub(4096);
     let mut depth = 0usize;
