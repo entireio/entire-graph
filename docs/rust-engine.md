@@ -100,6 +100,15 @@ mise run build
 mise run check
 ```
 
+`mise run check` is the local gate. It runs the Go tests CI runs: the plain
+suite, the race-detector equivalence guard
+(`TestLookupsAnswerIdenticallyFromSidecarAndFullLoad`, as
+`mise run test:race:guard`) and the cache-encoder tests built with
+`GOEXPERIMENT=nojsonv2`. It does not run the whole suite under the race
+detector, which outlasts the 30-minute package limit on an 8-core machine.
+After changing Go code that shares state across goroutines, also run
+`mise run test:race`.
+
 Without mise, build the companion and CLI in the repository root. Test
 binaries live in temporary directories, so pass an absolute path to the
 trusted companion for direct Go tests. On Windows append `.exe`.

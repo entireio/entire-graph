@@ -21,11 +21,35 @@ run = "go test -timeout 30m ./..."
 description = "Run go vet"
 run = "go vet ./..."
 
-[tasks."test:ci"]
-description = "Run tests with race detection"
+# The whole suite under the race detector takes over 30 minutes on an 8-core
+# machine and trips the 30-minute package limit in internal/cli, so it is opt-in
+# and not part of `check`. Run it after changing Go code that shares state across
+# goroutines.
+[tasks."test:race"]
+description = "Run the Go suite with race detection (opt-in, not part of check)"
 depends = ["build:rust"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -race -timeout 30m ./..."
+
+# The one race test CI runs (the equivalence-guard-race job): every lookup verb
+# concurrently in one process. `check` runs it so the local gate matches CI.
+# wait_for keeps it from competing with the plain suite for cores under `check`
+# without making a standalone run start the whole suite.
+[tasks."test:race:guard"]
+description = "Run the sidecar/full-load equivalence guard with race detection, as CI does"
+depends = ["build:rust"]
+wait_for = ["test"]
+env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "go test -race -count=1 -timeout 25m -run '^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$' ./internal/cli"
+
+# The lint job's cache-encoder fallback step: the buffering encoder that Go
+# builds without the default jsonv2 experiment.
+[tasks."test:nojsonv2"]
+description = "Run the cache encoder tests without the jsonv2 experiment, as CI's lint job does"
+depends = ["build:rust"]
+wait_for = ["test"]
+env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null", GOEXPERIMENT = "nojsonv2" }
+run = "go test -count=1 -run 'Cache|EncodeCacheValue' ./internal/sem"
 
 [tasks."test:statusline"]
 description = "Test the Claude Code status line compatibility shim"
@@ -49,9 +73,11 @@ run = "scripts/install-local.sh"
 description = "Build checksum-backed release archives under dist/"
 run = "scripts/release.sh"
 
+# `check` runs the Go tests CI requires and no more: the plain suite, the one
+# race test and the nojsonv2 cache step. The full race run is `test:race`.
 [tasks.check]
-description = "Run formatting, vet, tests, and build"
-depends = ["fmt", "vet", "test:ci", "test:rust", "test:statusline", "test:prompt-context", "build"]
+description = "Run formatting, vet, the Go tests CI runs, Rust tests, and build"
+depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "test:statusline", "test:prompt-context", "build"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"

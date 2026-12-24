@@ -266,8 +266,15 @@ If your task is modifying this repository (not just using it), the build/test su
 ```sh
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + race tests + Rust tests + build
+mise run check   # fmt + vet + the Go tests CI runs + Rust tests + build
 ```
+
+`check` runs the Go tests CI runs and no more: the plain suite (`test`), the
+one race test CI runs (`test:race:guard`, the sidecar/full-load equivalence
+guard) and the cache-encoder step without the jsonv2 experiment
+(`test:nojsonv2`). The whole suite under the race detector is the opt-in
+`mise run test:race`; it takes over 30 minutes on an 8-core machine. Run it
+when you change Go code that shares state across goroutines.
 
 For direct Go test commands on Unix, first run `mise run build:rust` and
 `export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"`. On Windows,
