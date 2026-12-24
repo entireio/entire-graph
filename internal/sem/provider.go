@@ -54,6 +54,14 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 42: Kotlin declarations that the grammar read as annotated
+	// expressions (stacked annotations, or one annotation in some contexts)
+	// are recovered, so their classes reappear and their former free
+	// functions become methods. PHP enums that declare a constant parse,
+	// keeping the enum's later members and publishing the constant as a
+	// variable. Unchanged source yields different symbols and IDs, so cached
+	// snapshots and records must not be served.
+	//
 	// Revision 38 invalidates cached Rust snapshots that list a MATLAB .m file
 	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
 	// The Rust engine now reads the source of these shared extensions.
@@ -192,7 +200,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "38"
+	IdentityRevision     = "42"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
