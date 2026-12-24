@@ -515,13 +515,6 @@ jobs:
   #     packages that take under a minute, so it gets the same 35.
   #   - compile-and-plan and vet have no package budget; 15 and 10 minutes are
   #     several times their cold-cache worst case (about four and three).
-  # Runners: the Windows test chain and both aggregate jobs run on GitHub-hosted
-  # runners. Depot's Windows machines ran the tests about 1.5 times faster, but
-  # each job waited 80 to 90 seconds for a runner and the chain pays that twice
-  # (compile and plan, then a shard). Over five interleaved pairs of runs the
-  # hosted chain finished about 95 seconds earlier (median 409 s against 494 s
-  # after trigger). The aggregates are hosted for the same reason: they sit at
-  # the tail of the chain and waited up to 185 s for a Depot runner.
   windows-test-prepare:
     name: test (windows-latest) / compile and plan
     runs-on: windows-latest

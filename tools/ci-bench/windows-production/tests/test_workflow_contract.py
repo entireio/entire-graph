@@ -592,6 +592,8 @@ def contract_failures(text):
     # The plan a workflow asks for is the one the committed settings describe.
     for prefix, target in TARGETS.items():
         settings = json.loads((HARNESS / target["settings"]).read_text(encoding="utf-8"))
+        if settings["timeout"] != "30m":
+            failures.append(f"{target['settings']}: package timeout must match the local full suite")
         if settings["shardCount"] != target["shardCount"]:
             failures.append(f"{target['settings']}: shardCount {settings['shardCount']} is not pinned")
     return failures
