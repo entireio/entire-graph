@@ -1156,3 +1156,17 @@ fn php_enum_text_inside_strings_and_heredocs_is_not_rewritten() {
     assert_eq!(super::mask::php(&open), open);
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
+
+#[test]
+fn php_heredoc_header_at_end_of_file_does_not_panic() {
+    for src in [
+        &b"<?php $s = <<<'EOT"[..],
+        b"<?php $s = <<<\"EOT",
+        b"<?php $s = <<<EOT",
+        b"<?php $s = <<<'",
+        b"<?php $s = <<<",
+    ] {
+        assert_eq!(super::mask::php(src), src);
+        parse("H.php", "PHP", src);
+    }
+}

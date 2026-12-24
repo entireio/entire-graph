@@ -1180,7 +1180,10 @@ fn php_heredoc_end(text: &[u8], at: usize) -> Option<usize> {
         return None;
     }
     i += quoted as usize;
-    let Some(first) = text[i..].iter().position(|&c| c == b'\n') else {
+    let Some(first) = text
+        .get(i..)
+        .and_then(|rest| rest.iter().position(|&c| c == b'\n'))
+    else {
         return Some(text.len());
     };
     let mut line = i + first + 1;
