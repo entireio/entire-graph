@@ -24,6 +24,53 @@ func GrepTreePathsIncludingBinaryInFiles(ctx context.Context, repo, treeish stri
 	return grepTreePathsInFiles(ctx, repo, treeish, patterns, files, false, grepPathBatchBytes())
 }
 
+// GrepWordPathsInFiles returns which of files in treeish contain word as a
+// whole word, case-sensitively (`git grep -w -F`), with the batching and the
+// empty-inventory contract of GrepTreePathsInFiles. Binary files are searched
+// too: it is for files the caller could not read itself, such as oversized
+// ones.
+func GrepWordPathsInFiles(ctx context.Context, repo, treeish, word string, files []string) ([]string, error) {
+	if treeish == "" || strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
+		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
+	}
+	if word == "" || len(files) == 0 {
+		return []string{}, nil
+	}
+	seen := make(map[string]bool, len(files))
+	paths := make([]string, 0, len(files))
+	for _, path := range files {
+		if path == "" || strings.ContainsRune(path, '\x00') {
+			return nil, errors.New("git grep file name is empty or contains NUL")
+		}
+		if !seen[path] {
+			seen[path] = true
+			paths = append(paths, path)
+		}
+	}
+	sort.Strings(paths)
+	batchBytes := grepPathBatchBytes()
+	matches := make([]string, 0)
+	for start := 0; start < len(paths); {
+		end, size := start, 0
+		for end < len(paths) {
+			cost := len(":(literal)") + len(paths[end]) + 1
+			if end > start && size+cost > batchBytes {
+				break
+			}
+			size += cost
+			end++
+		}
+		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, []string{word}, false, true, paths[start:end], nil, "-w")
+		if err != nil {
+			return nil, err
+		}
+		matches = append(matches, batch...)
+		start = end
+	}
+	sort.Strings(matches)
+	return matches, nil
+}
+
 func grepPathBatchBytes() int {
 	// Leave room for patterns, environment and Git's fixed arguments. Windows
 	// has a smaller command-line limit and quotes/escapes arguments as UTF-16.

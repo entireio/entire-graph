@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
+	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 // An evidence_state says how far an answer can be trusted at face value, and
@@ -59,7 +60,8 @@ func capEdgeEvidence(state sem.EvidenceState, flagged map[string]bool, paths ...
 const maxNoteLocations = 5
 
 // verificationNote is sem.EvidenceVerificationNote made specific to one
-// answer: when completeness capped the verdict it names the files whose parse
+// answer. It is printed as one line, so every path in it is escaped
+// (termsafe.Line): when completeness capped the verdict it names the files whose parse
 // failed, and it lists the locations of the requires_verification results it
 // tells the reader to check, so it never points at locations it does not show.
 func verificationNote(name string, scope completenessScope, flagged []string) string {
@@ -67,9 +69,9 @@ func verificationNote(name string, scope completenessScope, flagged []string) st
 	if completenessEvidenceCap(scope) != sem.EvidenceConfirmed {
 		failed := make([]string, 0, len(scope.InScopeFailures))
 		for _, failure := range scope.InScopeFailures {
-			failed = append(failed, failure.FilePath)
+			failed = append(failed, termsafe.Line(failure.FilePath))
 		}
-		language := scope.Language
+		language := termsafe.Line(scope.Language)
 		if language == "" {
 			language = "source"
 		}
@@ -85,7 +87,11 @@ func verificationNote(name string, scope completenessScope, flagged []string) st
 	}
 	if len(flagged) > 0 {
 		shown := flagged[:min(len(flagged), maxNoteLocations)]
-		note += "; flagged locations: " + strings.Join(shown, ", ")
+		escaped := make([]string, len(shown))
+		for i, location := range shown {
+			escaped[i] = termsafe.Line(location)
+		}
+		note += "; flagged locations: " + strings.Join(escaped, ", ")
 		if more := len(flagged) - len(shown); more > 0 {
 			note += fmt.Sprintf(" and %d more", more)
 		}

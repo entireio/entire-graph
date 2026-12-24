@@ -316,3 +316,27 @@ func TestImpactTruncatesByRelevanceWithCounts(t *testing.T) {
 		t.Fatalf("neighbors JSON: %d of %d", len(focus.Matches[0].Incoming), focus.Matches[0].IncomingTotal)
 	}
 }
+
+// The note is one line: a path with a line break cannot add lines to it.
+func TestVerificationNoteEscapesPaths(t *testing.T) {
+	scope := completenessScope{Level: "unsafe", Language: "Go", LanguageFailed: 1, LanguageFiles: 2,
+		InScopeFailures: []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: "bad\nWARNING: forged.go"}}}
+	note := verificationNote("X", scope, []string{"evil\n- warning W_FORGED:1"})
+	if strings.ContainsAny(note, "\r\n") {
+		t.Fatalf("note carries a raw line break: %q", note)
+	}
+}
+
+func TestSkippedMentionsHeaderSaysAParseFailed(t *testing.T) {
+	var out bytes.Buffer
+	writeSkippedMentions(&out, "X", []sem.SkippedPath{{Path: "a.go", Reason: sem.MentionPartialFailure, Detail: "E_PARSE_ERROR"}}, 1)
+	if !strings.Contains(out.String(), `"X" appears in 1 file(s) the graph skips or could not fully parse at HEAD`) ||
+		!strings.Contains(out.String(), "  a.go (partial_failure: E_PARSE_ERROR)") {
+		t.Fatalf("header = %q", out.String())
+	}
+	out.Reset()
+	writeSkippedMentions(&out, "X", []sem.SkippedPath{{Path: "v/a.go", Reason: sem.SkipBuiltinDirectoryRule}}, 1)
+	if !strings.Contains(out.String(), "file(s) the graph skips at HEAD") {
+		t.Fatalf("skip header = %q", out.String())
+	}
+}

@@ -31081,22 +31081,41 @@ var intentionalSkipFailureCodes = map[string]bool{
 // completenessLevel takes unique flagged source files and eligible source files.
 // It also serves the recorded-file safeguards with a zero failure count.
 func completenessLevel(failures, files, parsedFiles, symbols int) string {
+	level, _ := completenessDecision(failures, files, parsedFiles, symbols)
+	return level
+}
+
+// completenessRule names the case of completenessDecision that set a level, so
+// the reason a report gives (GraphHealthReason) comes from the same decision.
+type completenessRule int
+
+const (
+	completenessRuleNone completenessRule = iota
+	completenessRuleMostUnparsed
+	completenessRuleNoSymbols
+	completenessRuleQuarterFailed
+	completenessRuleQuarterUnparsed
+	completenessRuleThreshold
+)
+
+// completenessDecision is completenessLevel with the rule that decided it.
+func completenessDecision(failures, files, parsedFiles, symbols int) (string, completenessRule) {
 	switch {
 	case files == 0:
 		// Genuinely empty repo/scope — nothing to parse, so "ok" (not "unsafe":
 		// there is no missing coverage to warn about).
-		return "ok"
+		return "ok", completenessRuleNone
 	case parsedFiles*2 < files:
 		// A majority of the discovered files were never parsed — likely an
 		// unsupported-language or mis-scoped run; the graph is missing most of
 		// the repo. Loud "unsafe" so the caller does not trust a partial graph.
-		return "unsafe"
+		return "unsafe", completenessRuleMostUnparsed
 	case parsedFiles > 0 && symbols == 0:
 		// Files were parsed but zero symbols came out — the graph is empty and
 		// unusable even though no hard parse failure occurred.
-		return "degraded"
+		return "degraded", completenessRuleNoSymbols
 	case failures*4 > files:
-		return "unsafe"
+		return "unsafe", completenessRuleQuarterFailed
 	case parsedFiles*4 < files*3:
 		// More than a quarter of the RECORDED files were never parsed. Only an
 		// intentional skip can land here — every other unparsed file leaves no
@@ -31108,11 +31127,11 @@ func completenessLevel(failures, files, parsedFiles, symbols int) string {
 		// reported "ok" with no stderr banner while every trust gate keyed on this
 		// level stayed quiet about 40% of the code. It sits AFTER the failure
 		// ratio so it can never soften an "unsafe".
-		return "degraded"
+		return "degraded", completenessRuleQuarterUnparsed
 	case failures*100 >= files*DegradationThresholdPercent:
-		return "degraded"
+		return "degraded", completenessRuleThreshold
 	default:
-		return "ok"
+		return "ok", completenessRuleNone
 	}
 }
 

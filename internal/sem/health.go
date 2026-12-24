@@ -135,34 +135,48 @@ func flaggedPercentage(flagged, total int) float64 {
 	return 100 * float64(flagged) / float64(total)
 }
 
-// GraphHealthReason says why health is below "ok", from the counts the level
-// was computed from (calculateGraphHealth, completenessLevel), so a degraded or
-// unsafe status never stands without one. It is derived when a report is
-// rendered rather than stored, so a cached snapshot gets one too. It is empty
-// for "ok".
+// GraphHealthReason says why health is below "ok", so a degraded or unsafe
+// status never stands without one. It replays the decision calculateGraphHealth
+// made (completenessDecision over the source counts, then the recorded-file
+// guard) and phrases the rule that set the level. It is derived when a report
+// is rendered rather than stored, so a cached snapshot gets one too. The parsed
+// source count is not stored and is taken as source files minus intentional
+// skips; should that replay not reach the stored status, the reason states the
+// counts instead of naming a rule that did not fire. It is empty for "ok".
 func GraphHealthReason(health GraphHealth, stats ProviderStats) string {
 	if health.Status == "" || health.Status == "ok" {
 		return ""
 	}
 	sources, flagged, skipped := health.SourceFiles, health.FlaggedFiles, health.IntentionalSkippedFiles
-	parsedSources := sources - skipped
-	unsafe := health.Status == "unsafe"
-	switch {
-	case unsafe && stats.Files > 0 && stats.ParsedFiles*2 < stats.Files:
-		return fmt.Sprintf("only %d of %d recorded files were parsed", stats.ParsedFiles, stats.Files)
-	case unsafe && sources > 0 && parsedSources*2 < sources:
-		return fmt.Sprintf("only %d of %d source files were parsed; %d were skipped intentionally (too large, minified or generated)", max(parsedSources, 0), sources, skipped)
-	case unsafe && flagged*4 > sources:
-		return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, more than a quarter", flagged, sources, health.FlaggedPercentage)
-	case !unsafe && stats.ParsedFiles > 0 && stats.Symbols == 0:
-		return fmt.Sprintf("%d file(s) were parsed but no symbols were extracted", stats.ParsedFiles)
-	case !unsafe && sources > 0 && parsedSources*4 < sources*3:
-		return fmt.Sprintf("%d of %d source files were skipped intentionally (too large, minified or generated), more than a quarter", skipped, sources)
-	case !unsafe && stats.Files > 0 && stats.ParsedFiles*4 < stats.Files*3:
-		return fmt.Sprintf("only %d of %d recorded files were parsed", stats.ParsedFiles, stats.Files)
-	case !unsafe && flagged > 0 && flagged*100 >= sources*DegradationThresholdPercent:
-		return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, at or above the %d%% threshold", flagged, sources, health.FlaggedPercentage, DegradationThresholdPercent)
+	parsedSources := max(sources-skipped, 0)
+	level, rule := completenessDecision(flagged, sources, parsedSources, stats.Symbols)
+	files, parsed, unit := sources, parsedSources, "source"
+	guard, guardRule := completenessDecision(0, stats.Files, stats.ParsedFiles, stats.Symbols)
+	if guard == "unsafe" || (guard == "degraded" && level == "ok") {
+		level, rule = guard, guardRule
+		files, parsed, unit = stats.Files, stats.ParsedFiles, "recorded"
+	}
+	if level == health.Status {
+		switch rule {
+		case completenessRuleMostUnparsed:
+			return fmt.Sprintf("only %d of %d %s files were parsed%s", parsed, files, unit, skippedClause(unit, skipped))
+		case completenessRuleNoSymbols:
+			return fmt.Sprintf("%d file(s) were parsed but no symbols were extracted", parsed)
+		case completenessRuleQuarterFailed:
+			return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, more than a quarter", flagged, sources, health.FlaggedPercentage)
+		case completenessRuleQuarterUnparsed:
+			return fmt.Sprintf("%d of %d %s files were not parsed, more than a quarter%s", files-parsed, files, unit, skippedClause(unit, skipped))
+		case completenessRuleThreshold:
+			return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, at or above the %d%% threshold", flagged, sources, health.FlaggedPercentage, DegradationThresholdPercent)
+		}
 	}
 	return fmt.Sprintf("%d of %d source files have parser diagnostics, %d were skipped intentionally, and %d of %d recorded files were parsed into %d symbols",
 		flagged, sources, skipped, stats.ParsedFiles, stats.Files, stats.Symbols)
+}
+
+func skippedClause(unit string, skipped int) string {
+	if unit != "source" || skipped == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d were skipped intentionally (too large, minified or generated)", skipped)
 }

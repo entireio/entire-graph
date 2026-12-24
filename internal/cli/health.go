@@ -211,7 +211,15 @@ func writeSkippedMentions(out io.Writer, name string, mentions []sem.SkippedPath
 		return
 	}
 	total = max(total, len(mentions))
-	fmt.Fprintf(out, "%q appears in %d file(s) the graph skips at HEAD, so it may be defined there:\n", termsafe.Line(name), total)
+	where := "the graph skips"
+	for _, m := range mentions {
+		if m.Reason == sem.MentionPartialFailure {
+			// The graph read such a file; its parse is what failed.
+			where = "the graph skips or could not fully parse"
+			break
+		}
+	}
+	fmt.Fprintf(out, "%q appears in %d file(s) %s at HEAD, so it may be defined there:\n", termsafe.Line(name), total, where)
 	for _, m := range mentions {
 		if m.Reason == sem.MentionPartialFailure || m.Reason == sem.MentionRepoIgnored {
 			fmt.Fprintf(out, "  %s (%s: %s)\n", termsafe.Line(m.Path), termsafe.Line(m.Reason), termsafe.Line(m.Detail))

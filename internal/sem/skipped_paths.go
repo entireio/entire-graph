@@ -244,18 +244,41 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 		return nil, 0, err
 	}
 	pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_$])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_$])`)
+	// The oversized and failed files are the ones expected to refuse a read.
+	// Git checks the whole word in them, case-sensitively, as the pattern does
+	// for the files read here: its substring hit alone would name a file that
+	// only holds a longer identifier.
+	var unread []string
+	readable := make(map[string]string, len(candidates))
+	for _, path := range candidates {
+		if content, ok := sc.read(path); ok {
+			readable[path] = content
+			continue
+		}
+		switch byPath[path].Reason {
+		case SkipSize, SkipMinified, MentionPartialFailure:
+			unread = append(unread, path)
+		}
+	}
+	wordHits := map[string]bool{}
+	if len(unread) > 0 {
+		hits, err := gitutil.GrepWordPathsInFiles(ctx, sc.absRepo, sc.commit, word, unread)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, path := range hits {
+			wordHits[path] = true
+		}
+	}
 	var mentions []SkippedPath
 	total := 0
 	for _, path := range candidates {
 		mention := byPath[path]
-		content, ok := sc.read(path)
-		switch {
-		case ok && !pattern.MatchString(content):
-			continue
-		case !ok && mention.Reason != SkipSize && mention.Reason != SkipMinified && mention.Reason != MentionPartialFailure:
-			// A file the provider would not read either; only the oversized and
-			// failed files are expected to refuse a read, and Git found the word
-			// in them.
+		if content, ok := readable[path]; ok {
+			if !pattern.MatchString(content) {
+				continue
+			}
+		} else if !wordHits[path] {
 			continue
 		}
 		if mention.Reason == SkipUnrecognizedExtension && shebangRouted(sc, path) {
