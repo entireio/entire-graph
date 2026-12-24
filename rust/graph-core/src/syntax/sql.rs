@@ -253,7 +253,7 @@ fn prepared(src: &[u8], project: bool) -> Prepared {
     }
     // The grammar's identifiers stop at Latin Extended-A.
     if !masked.is_ascii() {
-        super::mask::identifiers(&mut masked, super::mask::Names::Latin);
+        super::mask::identifiers(&mut masked, super::mask::Names::Sql);
     }
     // GO and square brackets also occur in ordinary PostgreSQL. Try
     // the grammar with the original tokens before rewriting for T-SQL.

@@ -35,6 +35,9 @@ pub(super) enum Names {
     /// other characters become `é` (or `É`) and ASCII filler, so a masked
     /// name still holds a non-ASCII letter and cannot form an ASCII token.
     Latin,
+    /// SQL is masked as Latin, except dollar-quoted strings, tags included:
+    /// `$ж$` must not become another string's `$é$`.
+    Sql,
     /// Haskell layout and Scala 3 indentation measure columns in characters:
     /// one letter those grammars accept, of the same UTF-8 width and case.
     Columns,
@@ -48,7 +51,8 @@ pub(super) fn names_for(lang: super::Language) -> Option<Names> {
     use super::Language::*;
     match lang {
         OCaml => Some(Names::Ascii),
-        Sql | Elixir | Kotlin => Some(Names::Latin),
+        Sql => Some(Names::Sql),
+        Elixir | Kotlin => Some(Names::Latin),
         Haskell | Scala => Some(Names::Columns),
         Ruby => Some(Names::Constants),
         _ => None,
@@ -101,7 +105,7 @@ pub(super) fn identifiers(src: &mut [u8], names: Names) {
         let upper = c.is_uppercase();
         let accepted = match names {
             Names::Ascii => false,
-            Names::Latin => ('\u{c0}'..='\u{17f}').contains(&c),
+            Names::Latin | Names::Sql => ('\u{c0}'..='\u{17f}').contains(&c),
             Names::Columns => false,
             Names::Constants => !upper || word(before),
         };
@@ -115,7 +119,7 @@ pub(super) fn identifiers(src: &mut [u8], names: Names) {
                 span[0] = if upper { b'X' } else { b'x' };
                 span[1..].fill(b'x');
             }
-            Names::Latin => {
+            Names::Latin | Names::Sql => {
                 (if upper { '\u{c9}' } else { '\u{e9}' }).encode_utf8(span);
                 span[2..].fill(b'x');
             }
@@ -205,6 +209,21 @@ fn literal_bodies(src: &[u8], names: Names) -> Vec<std::ops::Range<usize>> {
                 };
                 bodies.push(open.end()..open.end() + p);
                 at = open.end() + p + close.len();
+            }
+        }
+        Names::Sql => {
+            // A dollar quote runs from `$tag$` to the next `$tag$`.
+            static DOLLAR: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"\$([^$\s]*)\$").unwrap());
+            let mut at = 0;
+            while let Some(open) = DOLLAR.find_at(src, at) {
+                let tag = open.as_bytes();
+                let Some(p) = src[open.end()..].windows(tag.len()).position(|w| w == tag) else {
+                    break;
+                };
+                let end = open.end() + p + tag.len();
+                bodies.push(open.start()..end);
+                at = end;
             }
         }
         Names::Latin | Names::Columns => {}
@@ -1742,6 +1761,19 @@ mod identifier_tests {
         assert_eq!(
             String::from_utf8(masked).unwrap(),
             "let s = {xx|\u{e9}|xx}\nlet cafxx = 1\n"
+        );
+    }
+
+    // Dollar-quoted SQL strings keep their bytes, tags included, so one
+    // string's tag cannot be masked into another's; names around them are.
+    #[test]
+    fn sql_dollar_quotes_are_never_masked() {
+        let sql = "SELECT $\u{e9}$before $\u{436}$ after$\u{e9}$, \u{436}\u{436} FROM t;\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "SELECT $\u{e9}$before $\u{436}$ after$\u{e9}$, \u{e9}\u{e9} FROM t;\n"
         );
     }
 
