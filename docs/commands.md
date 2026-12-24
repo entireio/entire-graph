@@ -195,7 +195,9 @@ constructs it models; on meeting anything else, or a literal, comment, tag or
 block left open, it keys nothing for the file, and every definition in that
 file is compared by its bytes, as before this rule existed. Hiding a real
 change is the error this rule prevents; reporting a comment-only edit as a
-change in a construct listed below is the accepted cost.
+change in a construct listed below is the accepted cost. A decoded source
+(UTF-16, UTF-32, Windows-1252) carries its encoding in its module key, so
+re-saving it in another encoding is still reported.
 
 Keyed with certainty:
 
@@ -243,15 +245,19 @@ Compared by bytes (the file falls back):
   literal, comment, tag or block left open.
 - Java and Scala comments holding a `\u` escape; Groovy files with a `\u`
   escape, a `$` (GString interpolation, dollar-slashy strings) or a `/` outside
-  a comment marker (slashy strings and division read alike).
+  a `//` or `/* */` comment (slashy strings and division read alike);
+  free-form Fortran with a Hollerith constant (`5H !x`).
 - DreamMaker embedded `[...]` expressions and raw strings (`@"`, `@{`, ...);
   GDScript node paths (`$Node/Path`, `%Unique`) and `&"..."`, `^"..."`
   literals; SystemVerilog macro stringification and token pasting; Visual Basic
   interpolated strings, curly quotes and XML literals; COBOL with
   `DECIMAL-POINT IS COMMA`; Robot Framework backslash escapes.
+- Template code inside a Razor, Blade or Liquid raw-text element
+  (`<script>`, `<style>`, `<pre>`, ...), which the engine runs before the
+  element ends.
 - Razor control blocks (`@if`, `@foreach`, ...), code blocks holding markup,
   other Razor transitions or a literal that is not simple, and Razor
-  expressions that are not plain; Svelte and Astro expressions that are not
+  expressions that are not plain or continue with `?.`, `?[` or `!.`; Svelte and Astro expressions that are not
   plain (a regex or division, a template literal, a comment, nested braces,
   markup); Blade directive arguments that are not plain; Vue custom blocks such
   as `<i18n>` and templates in another language such as Pug; a DOCTYPE with an

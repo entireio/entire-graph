@@ -44,6 +44,16 @@ pub(crate) struct Change {
     pub entities: Vec<Keys>,
 }
 
+impl Change {
+    /// Folds the source's original encoding into the module key, so that
+    /// re-saving a decoded file (UTF-16, UTF-32, Windows-1252) in another
+    /// encoding is still reported.
+    pub(crate) fn mark_encoding(&mut self, original: &[u8]) {
+        let prefix = &original[..original.len().min(4)];
+        self.module = hash(&format!("{}\u{3}{prefix:?}", self.module));
+    }
+}
+
 // Close markers are byte 1, so the placeholder uses byte 2.
 const NESTED: &str = "\u{2}";
 
@@ -1848,17 +1858,61 @@ pub(crate) mod lexical {
     }
 
     // Groovy: `\u` escapes (decoded before comments and literals are read),
-    // `$` (GString interpolation and dollar-slashy strings) and any `/` that
-    // is not part of a comment marker (slashy string or division, which only
-    // the parser tells apart) are not modelled.
+    // `$` (GString interpolation and dollar-slashy strings) and any `/`
+    // outside a `//` or `/* */` comment (a slashy string or a division, which
+    // only the parser tells apart) are not modelled.
     fn groovy_unmodelled(src: &[u8]) -> bool {
-        contains(src, b"\\u")
-            || src.contains(&b'$')
-            || (0..src.len()).any(|i| {
-                src[i] == b'/'
-                    && src.get(i + 1).is_none_or(|n| !matches!(n, b'/' | b'*'))
-                    && (i == 0 || !matches!(src[i - 1], b'/' | b'*'))
-            })
+        if contains(src, b"\\u") || src.contains(&b'$') {
+            return true;
+        }
+        let mut i = 0;
+        while i < src.len() {
+            let rest = &src[i..];
+            if rest.starts_with(b"//") {
+                i += rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+            } else if rest.starts_with(b"/*") {
+                match rest[2..].windows(2).position(|w| w == b"*/") {
+                    Some(p) => i += p + 4,
+                    None => return true,
+                }
+            } else if rest[0] == b'/' {
+                return true;
+            } else if rest[0] == b'"' || rest[0] == b'\'' {
+                let quote = rest[0];
+                let triple = rest.len() >= 3 && rest[1] == quote && rest[2] == quote;
+                let close: &[u8] = if triple { &rest[..3] } else { &rest[..1] };
+                let mut j = close.len();
+                loop {
+                    if j >= rest.len() || (!triple && rest[j] == b'\n') {
+                        return true;
+                    }
+                    if rest[j] == b'\\' {
+                        j += 2;
+                    } else if rest[j..].starts_with(close) {
+                        break;
+                    } else {
+                        j += 1;
+                    }
+                }
+                i += j + close.len();
+            } else {
+                i += 1;
+            }
+        }
+        false
+    }
+
+    // Fortran Hollerith constants (`5H !old` in a FORMAT) outside fixed form,
+    // where the table reads `!` as a comment, are not modelled.
+    fn fortran_unmodelled(src: &[u8]) -> bool {
+        (0..src.len()).any(|i| {
+            src[i].is_ascii_digit()
+                && (i == 0 || !(src[i - 1].is_ascii_alphanumeric() || src[i - 1] == b'_'))
+                && {
+                    let digits = src[i..].iter().take_while(|b| b.is_ascii_digit()).count();
+                    matches!(src.get(i + digits), Some(b'H' | b'h'))
+                }
+        })
     }
 
     // GDScript: `$Node/Path` and `%Unique` node paths and the `&"name"` and
@@ -1975,6 +2029,7 @@ pub(crate) mod lexical {
                 strings: &[("'", "'", false), ("\"", "\"", false)],
                 escape: Escape::Doubled,
                 lines: true,
+                unmodelled: fortran_unmodelled,
                 ..base
             },
             // '...' and "..." with doubled quotes; *> comments. A column-7 *

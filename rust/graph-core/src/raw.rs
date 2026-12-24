@@ -89,9 +89,12 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         // A marked source that does not decode is not parsed; an unmarked
         // one is parsed as it is, with a warning.
         let (mut undecodable, mut undecoded) = (None, None);
+        // The original bytes of a decoded source: its encoding is part of the
+        // change, so it goes into the module key.
+        let mut decoded_from = None;
         match crate::encoding::decode(&content) {
             Ok(None) => {}
-            Ok(Some(text)) => content = text,
+            Ok(Some(text)) => decoded_from = Some(std::mem::replace(&mut content, text)),
             Err(problem) if problem.marked => {
                 undecodable = Some(crate::encoding::diagnostic(&path, problem))
             }
@@ -143,7 +146,13 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     &parsed.entities,
                 )
             })
-            .flatten();
+            .flatten()
+            .map(|mut change| {
+                if let Some(original) = &decoded_from {
+                    change.mark_encoding(original);
+                }
+                change
+            });
         sequence += 1;
         serde_json::to_writer(
             &mut output,

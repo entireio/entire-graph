@@ -1131,7 +1131,7 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         let replies = parse(language, path, &[base.to_owned(), edited.to_owned()]);
         assert_eq!(replies[0].module, replies[1].module, "{language}");
     }
-    // A regex literal holding `}` does not end a Svelte expression early.
+    // A regex in a Svelte expression is not modelled: the edit is reported.
     let svelte = "<p>{/[}]/.test('}') ? '<!-- old -->' : ''}</p>\n";
     assert!(reported(
         "Svelte",
@@ -1139,39 +1139,32 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         svelte,
         &svelte.replacen("old", "new", 1)
     ));
-    // Svelte block tags keep the file keyed: a comment-only edit next to
-    // them changes nothing. Razor control blocks and Astro expressions that
-    // hold markup are not modelled, so there the edit is reported.
-    for (language, path, base) in [
+    // Razor control blocks and Astro expressions that hold markup are not
+    // modelled, so a comment-only edit beside them is reported.
+    for (language, path, base, comment) in [
         (
             "Razor",
             "a.cshtml",
             "@foreach (var x in xs) {\n    <li>@x</li>\n}\n<p>y</p>\n",
+            "@* c *@",
         ),
         (
             "Astro",
             "a.astro",
             "---\nconst items = [1];\n---\n<ul>{items.map(i => <li>{i}</li>)}</ul>\n<p>y</p>\n",
+            "<!-- c -->",
         ),
     ] {
-        let edited = base.replacen("<p>y</p>", "<!-- c -->\n<p>y</p>", 1);
+        let edited = base.replacen("<p>y</p>", &format!("{comment}\n<p>y</p>"), 1);
         assert!(reported(language, path, base, &edited), "{language}");
     }
-    for (language, path, base) in [(
-        "Svelte",
-        "a.svelte",
-        "<ul>{#each items as i}<li>{i}</li>{/each}</ul>\n<p>y</p>\n",
-    )] {
-        let comment = if language == "Razor" {
-            "@* c *@\n"
-        } else {
-            "<!-- c -->\n"
-        };
-        let edited = base.replacen("<p>y</p>", &format!("{comment}<p>y</p>"), 1);
-        let replies = parse(language, path, &[base.to_owned(), edited]);
-        assert_eq!(replies[0].module, replies[1].module, "{language}");
-    }
-    // A regex in a Svelte block tag's expression is read as one.
+    // Svelte block tags are plain code: a comment-only edit beside them
+    // changes no key.
+    let svelte = "<ul>{#each items as i}<li>{i}</li>{/each}</ul>\n<p>y</p>\n";
+    let edited = svelte.replacen("<p>y</p>", "<!-- c -->\n<p>y</p>", 1);
+    let replies = parse("Svelte", "a.svelte", &[svelte.to_owned(), edited]);
+    assert_eq!(replies[0].module, replies[1].module);
+    // A regex in a Svelte block tag is not modelled: the edit is reported.
     let svelte = "{#if /[}]/.test('}') && value === '<!-- old -->'}<p>x</p>{/if}\n";
     assert!(reported(
         "Svelte",
@@ -1391,14 +1384,6 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         groovy,
         &groovy.replacen("old", "new", 1)
     ));
-    // A property named like a keyword is a value, so `/` after it is division.
-    let svelte = "<p>{item.new / 2 + '/' + '}' + '<!--' + f('old') + '-->'}</p>\n";
-    assert!(reported(
-        "Svelte",
-        "a.svelte",
-        svelte,
-        &svelte.replacen("old", "new", 1)
-    ));
     // A comment in a DreamMaker embedded expression may hold the closing `]`.
     let dm = "/proc/f()\n\treturn \"[g(1) /* ] */] // old\"\n";
     assert!(reported(
@@ -1413,30 +1398,6 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         keyed[0].is_none(),
         "DreamMaker embedded expression falls back"
     );
-    // A `/` after a postfix increment divides.
-    let postfix = "<p>{x++ / 2 + '/' + '}' + '<!-- old -->'}</p>\n";
-    assert!(reported(
-        "Svelte",
-        "a.svelte",
-        postfix,
-        &postfix.replacen("old", "new", 1)
-    ));
-    // `a+++/` and a prefix `++/` may open a regex: no keys, or a regex.
-    for expression in [
-        "{a+++/}/.source + '<!--' + f('x') + '-->'}",
-        "{++/}/.lastIndex + '<!--' + f('x') + '-->'}",
-    ] {
-        let src = format!("<p>{expression}</p>\n");
-        assert!(
-            reported(
-                "Svelte",
-                "a.svelte",
-                &src,
-                &src.replacen("f('x')", "f('evil')", 1)
-            ),
-            "{expression}"
-        );
-    }
     // Rust macros that may stringify their tokens keep spacing; others do not.
     for body in ["stringify!(a + b)", "assert!(a + b == 2)", "show!(a + b)"] {
         let src = format!("macro_rules! show {{ ($e:expr) => {{ stringify!($e) }} }}\nfn f(a: i32, b: i32) -> &'static str {{\n    {body};\n    \"\"\n}}\n");
@@ -1463,46 +1424,6 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         &[println.to_owned(), println.replacen("a + b", "a+b", 1)],
     );
     assert_eq!(replies[0].module, replies[1].module);
-    // A `++` after `)` or a line break may be a prefix one.
-    for expression in [
-        "{(() => { if (c) ++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}",
-        "{(() => { a\n++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}",
-    ] {
-        let src = format!("<p>{expression}</p>\n");
-        assert!(
-            reported(
-                "Svelte",
-                "a.svelte",
-                &src,
-                &src.replacen("f('x')", "f('evil')", 1)
-            ),
-            "{expression}"
-        );
-    }
-    // A comment beside `++` hides whether it is postfix.
-    for expression in [
-        "{(() => { let a = 1; return a/**/++ / '/' + '}' + '<!--' + f('x') + '-->' })()}",
-        "{(() => { let a = 1; return a++/**/ / '/' + '}' + '<!--' + f('x') + '-->' })()}",
-    ] {
-        let src = format!("<p>{expression}</p>\n");
-        assert!(
-            reported(
-                "Svelte",
-                "a.svelte",
-                &src,
-                &src.replacen("f('x')", "f('evil')", 1)
-            ),
-            "{expression}"
-        );
-    }
-    // A lone carriage return ends a line in JavaScript.
-    let cr = "<p>{(() => { let a = 1; a\r++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n";
-    assert!(reported(
-        "Svelte",
-        "a.svelte",
-        cr,
-        &cr.replacen("f('x')", "f('evil')", 1)
-    ));
     // Svelte's preserveWhitespace keeps template whitespace.
     let pre =
         "<svelte:options preserveWhitespace={true} /><p style=\"white-space: pre\">a  b</p>\n";
@@ -1525,7 +1446,7 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         );
         assert_eq!(replies[0].module, replies[1].module, "{off}");
     }
-    // A non-ASCII or vertical-tab operand before `++` cannot be classified.
+    // A `/` after `++` in a Svelte expression is not modelled.
     for operand in ["café", "a\u{a0}", "a\x0b"] {
         let src = format!("<p>{{{operand}++ / '/' + '}}' + '<!--' + f('x') + '-->'}}</p>\n");
         assert!(
@@ -1538,7 +1459,7 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "{operand:?}"
         );
     }
-    // A `/` after a byte JavaScript reads as whitespace may open a regex.
+    // A `/` in a Svelte expression is not modelled, whatever precedes it.
     for lead in ["\u{a0}", "(\x0b"] {
         let src = format!("<p>{{{lead}/}}/.source + '<!--' + f('x') + '-->'}}</p>\n");
         assert!(
@@ -1854,40 +1775,41 @@ fn mutating_any_code_byte_is_never_reported_as_no_change() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// Each finding of the last review rounds as a pair: the real change is
-// reported, whether the file is keyed or falls back to its bytes.
+// Constructs the tokenizers do not model, or model only when plain, each as
+// a pair: the real change is reported, whether the file stays keyed or falls
+// back to its bytes.
 #[test]
-fn findings_of_the_last_rounds_are_reported() {
+fn unmodelled_and_plain_template_constructs_report_real_changes() {
     let rows: &[(&str, &str, &str, &str, &str)] = &[
-        // 01MAMHTJ53CZ: two Razor expressions in one quoted attribute.
+        // Two Razor expressions in one quoted attribute.
         ("Razor", "a.cshtml", "<input value=\"@(1)@System.String.Concat(\"a  b\")\" />\n", "a  b", "a b"),
-        // 01MAMHMKY71J: an implicit Razor call with a string argument.
+        // An implicit Razor call with a string argument.
         ("Razor", "a.cshtml", "<a class=\"@GetClass(\"a b\")\">x</a>\n", "a b", "a  b"),
-        // 01MAMHQ3XKZD: Razor code whose literals hold markup and comment openers.
+        // Razor code whose literals hold markup and comment openers.
         ("Razor", "a.cshtml", "<a title=\"@Foo(\"x>@*\", Evil(), \"*@\")\">x</a>\n", "Evil()", "Other()"),
-        // 01MAMHTJ4Q83: a Groovy `/` after a postfix increment.
+        // A Groovy `/` after a postfix increment.
         ("Groovy", "a.groovy", "class C {\n    def m() {\n        def x = 1; return x++ / 2 + '/' + ' // old ';\n    }\n}\n", "old", "new"),
-        // 01MAMGQYGYNS: a `/` after a byte JavaScript reads as whitespace.
+        // A `/` after a byte JavaScript reads as whitespace.
         ("Svelte", "a.svelte", "<p>{\u{a0}/}/.source + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
         ("Svelte", "a.svelte", "<p>{(\u{b}/}/.source + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
-        // 01MAMFPVV1KM: a Razor expression whose literal holds the attribute's quote.
+        // A Razor expression whose literal holds the attribute's quote.
         ("Razor", "a.cshtml", "<input value=\"@(\"a  b\")\" />\n", "a  b", "a b"),
-        // 01MAMFJM8XEF: non-ASCII and vertical-tab operands before `++`.
+        // Non-ASCII and vertical-tab operands before `++`.
         ("Svelte", "a.svelte", "<p>{café++ / '/' + '}' + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
         ("Svelte", "a.svelte", "<p>{a\u{b}++ / '/' + '}' + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
-        // 01MAMF0968PY: Svelte's preserveWhitespace.
+        // Svelte's preserveWhitespace.
         ("Svelte", "a.svelte", "<svelte:options preserveWhitespace={true} /><p style=\"white-space: pre\">a  b</p>\n", "a  b", "a b"),
-        // 01MAMEYGC736: a lone carriage return before a prefix `++`.
+        // A lone carriage return before a prefix `++`.
         ("Svelte", "a.svelte", "<p>{(() => { let a = 1; a\r++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n", "f('x')", "f('evil')"),
-        // 01MAME6GB82H: a Vue custom block.
+        // A Vue custom block.
         ("Vue", "a.vue", "<template>\n  <p>hi</p>\n</template>\n<i18n lang=\"json\">{\"en\":{\"message\":\"<!-- old -->\"}}</i18n>\n", "old", "new"),
-        // 01MAME2SS5XM: comments beside `++`.
+        // Comments beside `++`.
         ("Svelte", "a.svelte", "<p>{(() => { let a = 1; return a/**/++ / '/' + '}' + '<!--' + f('x') + '-->' })()}</p>\n", "f('x')", "f('evil')"),
         ("Svelte", "a.svelte", "<p>{(() => { let a = 1; return a++/**/ / '/' + '}' + '<!--' + f('x') + '-->' })()}</p>\n", "f('x')", "f('evil')"),
-        // 01MAMD8YSERH: a prefix `++` after `)` or a line break.
+        // A prefix `++` after `)` or a line break.
         ("Svelte", "a.svelte", "<p>{(() => { if (c) ++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n", "f('x')", "f('evil')"),
         ("Svelte", "a.svelte", "<p>{(() => { a\n++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n", "f('x')", "f('evil')"),
-        // Prefix and `+++` ambiguity (01MAMBGF0DMK), `}` before `/` (01MAM7DV9YT4).
+        // Prefix and `+++` ambiguity, `}` before `/`.
         ("Svelte", "a.svelte", "<p>{a+++/}/.source + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
         ("Svelte", "a.svelte", "<p>{({} / 2 + '/' + '}' + '<!-- old -->')}</p>\n", "old", "new"),
         // Groovy slashy and dollar-slashy strings, GString holes.
@@ -1899,6 +1821,15 @@ fn findings_of_the_last_rounds_are_reported() {
         ("DreamMaker", "a.dm", "/proc/f()\n\treturn @| // old|\n", "old", "new"),
         // GDScript node paths, where spacing around `/` changes the meaning.
         ("GDScript", "a.gd", "func m():\n\treturn $Root/Child\n", "$Root/Child", "$Root / Child"),
+        // Template code inside a raw-text element may hold its end tag.
+        ("Razor", "a.cshtml", "<script>var a = @Foo(\"</script>\", \"@*\", Evil(), \"*@\");</script>\n", "Evil()", "Other()"),
+        ("Blade", "a.blade.php", "<script>@php $a = '</script>{{--'; evil(); $b = '--}}'; @endphp</script>\n", "evil()", "other()"),
+        // Razor's `?.` and `!.` continue an implicit expression.
+        ("Razor", "a.cshtml", "<p>@Model?.Foo(\"@*\", Evil(), \"*@\")</p>\n", "Evil()", "Other()"),
+        // A Groovy slashy string straight after a block comment.
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        def x = /* c *//ab /*2; evil() /* x */\n    }\n}\n", "evil()", "other()"),
+        // A Hollerith constant in a free-form FORMAT.
+        ("Fortran", "a.f90", "program p\n  print 10\n10 format(5H !old)\nend program p\n", "old", "new"),
         // SystemVerilog macro stringification.
         ("SystemVerilog", "a.sv", "`define S(x) `\"x`\"\nmodule a;\n  string s = `S(a + b);\nendmodule\n", "a + b", "a+b"),
     ];
@@ -1967,4 +1898,47 @@ fn plain_template_code_stays_keyed() {
         &[blade.to_owned(), blade.replacen("OLD", "NEW", 1)],
     );
     assert_eq!(replies[0].module, replies[1].module);
+}
+
+// Many Svelte block tags scan in linear time.
+#[test]
+fn many_svelte_block_tags_scan_in_linear_time() {
+    let svelte = "{#if x}<p>y</p>{/if}\n".repeat(20_000);
+    let started = std::time::Instant::now();
+    let keyed = try_parse("Svelte", "a.svelte", &[svelte]);
+    assert!(keyed[0].is_some());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "block tag scan is linear"
+    );
+}
+
+// Re-saving a decoded file in another encoding changes its module key, so
+// the diff still reports it.
+#[test]
+fn a_new_encoding_changes_the_module_key() {
+    let text = "package p\n\nfunc F() int {\n\treturn 1\n}\n";
+    let utf16: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    let mut input = Vec::new();
+    for source in [text.as_bytes(), &utf16[..]] {
+        for field in [&b"p.go"[..], b"Go", source] {
+            input.extend((field.len() as u32).to_le_bytes());
+            input.extend(field);
+        }
+    }
+    let mut output = Vec::new();
+    serve(&input[..], &mut output).unwrap();
+    let modules: Vec<String> = serde_json::Deserializer::from_slice(&output)
+        .into_iter::<Value>()
+        .map(|reply| {
+            reply.unwrap()["change"]["module"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_ne!(modules[0], modules[1]);
 }

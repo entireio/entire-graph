@@ -100,10 +100,16 @@ fn simple_literal_end(src: &[u8], at: usize) -> Option<usize> {
 // also no `/` at all, since a regex and a division read differently, and no
 // nested braces. Code holding anything else is not modelled: None.
 fn plain_code_end(src: &[u8], at: usize, script: bool) -> Option<usize> {
+    plain_code_end_from(src, at, script, None)
+}
+
+// `plain_code_end`, reading the byte at `sigil` (a Svelte block tag's `#`,
+// `:` or `@`) as a space.
+fn plain_code_end_from(src: &[u8], at: usize, script: bool, sigil: Option<usize>) -> Option<usize> {
     let mut open: Vec<u8> = Vec::new();
     let mut j = at;
     while j < src.len() {
-        let b = src[j];
+        let b = if Some(j) == sigil { b' ' } else { src[j] };
         match b {
             b'"' | b'\'' => {
                 j = simple_literal_end(src, j)?;
@@ -149,11 +155,8 @@ fn expression_end(src: &[u8], at: usize) -> Option<usize> {
     if !matches!(rest.get(1), Some(b'#' | b':' | b'@')) {
         return plain_code_end(src, at, true);
     }
-    // The sigil is not code: read the rest as if the brace opened there.
-    let mut probe = src[..at + 2].to_vec();
-    probe[at + 1] = b' ';
-    probe.extend_from_slice(&src[at + 2..]);
-    plain_code_end(&probe, at, true)
+    // The sigil is not code.
+    plain_code_end_from(src, at, true, Some(at + 1))
 }
 
 // Razor keywords that open control flow or markup blocks, whose mix of C#
@@ -305,6 +308,11 @@ fn template(
             loop {
                 match src.get(end) {
                     Some(b'(' | b'[') => end = plain_code_end(src, end, false)?,
+                    // `?.`, `?[` and `!.` continue an expression in Razor;
+                    // they are not modelled.
+                    Some(b'?' | b'!') if matches!(src.get(end + 1), Some(b'.' | b'[')) => {
+                        return None
+                    }
                     Some(b'.')
                         if src
                             .get(end + 1)
@@ -676,6 +684,23 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                     }
                     from = at + close.len();
                 };
+                // In Razor, Blade and Liquid the engine runs template code
+                // before the browser sees the element, so the code may hold
+                // the end tag: a body with template code is not modelled.
+                let body = &src[i..body_end];
+                let templated = match flavor {
+                    Flavor::Razor => body.contains(&b'@'),
+                    Flavor::Blade => {
+                        body.contains(&b'@')
+                            || find(body, b"{{").is_some()
+                            || find(body, b"{!!").is_some()
+                    }
+                    Flavor::Liquid => find(body, b"{{").is_some() || find(body, b"{%").is_some(),
+                    _ => false,
+                };
+                if templated {
+                    return None;
+                }
                 let tag = &src[out.tags.last().unwrap().clone()];
                 let lang = attribute(tag, b"lang").map(|v| v.to_ascii_lowercase());
                 let kind = attribute(tag, b"type").map(|v| v.to_ascii_lowercase());
