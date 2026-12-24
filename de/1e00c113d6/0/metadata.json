@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "de1e00c113d6",
+  "session_id": "5fcd70ea-79ea-4e02-a69e-d69f835ccb0e",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T18:02:23.794216Z",
+  "branch": "codex/3544-secret-redaction",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/trust-and-security.md",
+    "internal/cli/secret_redaction_test.go",
+    "internal/redact/redact.go",
+    "internal/redact/testdata/secret-cases.json",
+    "internal/sem/provider.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "799f225d9780",
+  "previous_checkpoint_id": "7744e9976b2a",
+  "checkpoint_transcript_start": 5880,
+  "transcript_lines_at_start": 5880,
+  "compact_transcript_start": 635,
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 29810,
+    "cache_read_tokens": 2057500,
+    "output_tokens": 8378,
+    "api_call_count": 27
+  },
+  "session_token_usage": {
+    "input_tokens": 1282,
+    "cache_creation_tokens": 1032675,
+    "cache_read_tokens": 310759265,
+    "output_tokens": 498987,
+    "api_call_count": 640
+  },
+  "redaction": {
+    "replacements": 473,
+    "layers": {
+      "betterleaks": 306,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 111,
+      "credentialed_uri": 66,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 6
+  }
+}

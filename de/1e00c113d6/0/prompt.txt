@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bipev32nk</task-id>
+<tool-use-id>toolu_01SrWMt9uPLXyj5yrTxRX5mL</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/5fcd70ea-79ea-4e02-a69e-d69f835ccb0e/tasks/bipev32nk.output</output-file>
+<status>completed</status>
+<summary>Background command "sleep 1; echo waiting" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>biemn2wgn</task-id>
+<tool-use-id>toolu_01TPLZxujsYjASBxqd4cU7Ey</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/5fcd70ea-79ea-4e02-a69e-d69f835ccb0e/tasks/biemn2wgn.output</output-file>
+<status>completed</status>
+<summary>Background command "until s=$(gh pr checks 521 --json name,bucket 2&gt;/dev/null) &amp;&amp; [ -n "$s" ] &amp;&amp; echo "$s" | python3 -c "import json,sys;d=json.load(sys.stdin);sys.exit(0 if d and all(c['bucket']!='pending' for c in d) else 1)"; do sleep 60; done; gh pr checks 521 2&gt;&amp;1 | grep -v mise | awk -F'\t' '{print $1": "$2}' | sort | uniq -c | sort -rn | head -40" completed (exit code 0)</summary>
+</task-notification>
