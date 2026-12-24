@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "0bda10533678",
+  "strategy": "manual-commit",
+  "branch": "codex/incremental-commit-index",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/operations.md",
+    "internal/cli/index.go",
+    "internal/cli/index_test.go",
+    "internal/sem/index_extraction.go",
+    "internal/sem/index_extraction_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/search_cache.go",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/provider.rs",
+    "scripts/benchmark-commit-index.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0b/da10533678/0/metadata.json",
+      "transcript": "/0b/da10533678/0/full.jsonl",
+      "compact_transcript": "/0b/da10533678/0/transcript.jsonl",
+      "content_hash": "/0b/da10533678/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 21242,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3409818,
+    "output_tokens": 6508,
+    "api_call_count": 19
+  },
+  "redaction": {
+    "replacements": 193,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 180,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
