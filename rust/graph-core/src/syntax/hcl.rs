@@ -147,13 +147,19 @@ mod tests {
             .map(|(n, s)| (n.to_owned(), s.to_owned()))
         );
         let all = format!("{got:?}");
-        for secret in [
+        for (i, value) in [
             "FAKETOKEN123abc",
             "Hunter2SecretPass",
             "FAKEKEYdefault999",
             "AKIAFAKE",
-        ] {
-            assert!(!all.contains(secret), "{secret} leaked: {all}");
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(
+                !all.contains(value),
+                "fixture value {i} reached a signature"
+            );
         }
     }
 
