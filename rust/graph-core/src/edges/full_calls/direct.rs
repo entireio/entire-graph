@@ -203,18 +203,14 @@ impl Calls<'_> {
             if visited > 64 {
                 break;
             }
-            // `class Box<T extends Number> extends Base`: skip the bound.
-            let signature = hierarchy::strip_generics(&s.signature);
+            // The header reader skips type-parameter bounds, annotations and
+            // a sealed class's `permits` list.
+            let header = java_header::java_class_header(&s.signature);
             let mut spellings = vec![];
-            if let Some(c) =
-                re!(r"\bextends\s+([\w.\s,]+?)\s*(?:\bimplements\b|\{|$)").captures(&signature)
-            {
-                spellings.extend(c[1].split(',').map(|t| t.trim().to_owned()));
-            }
-            if interfaces {
-                if let Some(c) = re!(r"\bimplements\s+([\w.\s,]+?)\s*(?:\{|$)").captures(&signature)
-                {
-                    spellings.extend(c[1].split(',').map(|t| t.trim().to_owned()));
+            if let Some(class) = header.classes.first() {
+                spellings.extend(class.extends.iter().cloned());
+                if interfaces {
+                    spellings.extend(class.implements.iter().cloned());
                 }
             }
             for spelling in spellings.iter().filter(|t| !t.is_empty()) {

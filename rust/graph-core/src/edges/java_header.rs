@@ -1,0 +1,241 @@
+//! Java class headers and static imports, read once from masked source so
+//! that comments, strings and annotations never declare a supertype or an
+//! import. Every Java caller that needs them uses this reader.
+use super::*;
+
+// A class, interface, enum or record header with its supertype clauses.
+// Names are written as in source, without type arguments or annotations.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct ClassHeader {
+    pub kind: String,
+    pub name: String,
+    pub extends: Vec<String>,
+    pub implements: Vec<String>,
+    pub permits: Vec<String>,
+}
+
+// `import static X.member;`, or `import static X.*;` when `member` is None.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct StaticImport {
+    pub class: String,
+    pub member: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct JavaHeader {
+    pub classes: Vec<ClassHeader>,
+    pub static_imports: Vec<StaticImport>,
+}
+
+fn ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+// The index after the bracket that closes the one at `i`.
+fn close(m: &[u8], i: usize, open: u8, shut: u8) -> usize {
+    let mut depth = 0usize;
+    for (j, &b) in m.iter().enumerate().skip(i) {
+        if b == open {
+            depth += 1;
+        } else if b == shut {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return j + 1;
+            }
+        }
+    }
+    m.len()
+}
+
+fn skip_space(m: &[u8], mut i: usize) -> usize {
+    while i < m.len() && m[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+// The type names of one clause: `A<B>, @Ann p.C` gives `A` and `p.C`.
+fn type_list(text: &str) -> Vec<String> {
+    let plain = strip_generics(text);
+    let plain = re!(r"@[\w.$]+\s*(?:\([^)]*\))?").replace_all(&plain, " ");
+    plain
+        .split(',')
+        .filter_map(|item| {
+            let item = re!(r"\s*\.\s*").replace_all(item.trim(), ".");
+            let name = re!(r"^[A-Za-z_$][\w.$]*").find(&item)?.as_str().to_owned();
+            Some(name)
+        })
+        .collect()
+}
+
+fn strip_generics(text: &str) -> String {
+    let mut depth = 0usize;
+    text.chars()
+        .filter(|ch| match ch {
+            '<' => {
+                depth += 1;
+                false
+            }
+            '>' => {
+                depth = depth.saturating_sub(1);
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect()
+}
+
+pub(super) fn java_class_header(source: &str) -> JavaHeader {
+    let masked = resolver::masked(source);
+    let m = masked.as_bytes();
+    let mut header = JavaHeader::default();
+    for c in re!(r"\bimport\s+static\s+([^;]+);").captures_iter(&masked) {
+        let spec: String = c[1].chars().filter(|ch| !ch.is_whitespace()).collect();
+        let Some((class, member)) = spec.rsplit_once('.') else {
+            continue;
+        };
+        if !re!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").is_match(class) {
+            continue;
+        }
+        header.static_imports.push(StaticImport {
+            class: class.to_owned(),
+            member: (member != "*").then(|| member.to_owned()),
+        });
+    }
+    for c in re!(r"\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)").captures_iter(&masked) {
+        let keyword = c.get(1).unwrap();
+        // `Foo.class` is an expression, not a declaration.
+        let before = masked[..keyword.start()].trim_end();
+        if before.ends_with('.') {
+            continue;
+        }
+        let mut class = ClassHeader {
+            kind: if before.ends_with('@') {
+                "@interface"
+            } else {
+                &c[1]
+            }
+            .to_owned(),
+            name: c[2].to_owned(),
+            ..Default::default()
+        };
+        let mut i = skip_space(m, c.get(0).unwrap().end());
+        if m.get(i) == Some(&b'<') {
+            i = skip_space(m, close(m, i, b'<', b'>'));
+        }
+        if class.kind == "record" && m.get(i) == Some(&b'(') {
+            i = skip_space(m, close(m, i, b'(', b')'));
+        }
+        loop {
+            i = skip_space(m, i);
+            let start = i;
+            while i < m.len() && ident(m[i]) {
+                i += 1;
+            }
+            let clause = match &masked[start..i] {
+                "extends" => &mut class.extends,
+                "implements" => &mut class.implements,
+                "permits" => &mut class.permits,
+                _ => break,
+            };
+            // The clause runs to the next clause keyword or the body, outside
+            // type arguments and annotation arguments.
+            let list_start = i;
+            let (mut angle, mut paren) = (0usize, 0usize);
+            while i < m.len() {
+                match m[i] {
+                    b'<' => angle += 1,
+                    b'>' => angle = angle.saturating_sub(1),
+                    b'(' => paren += 1,
+                    b')' => paren = paren.saturating_sub(1),
+                    b'{' | b';' if angle == 0 && paren == 0 => break,
+                    b if angle == 0 && paren == 0 && ident(b) && !ident(m[i - 1]) => {
+                        let mut end = i;
+                        while end < m.len() && ident(m[end]) {
+                            end += 1;
+                        }
+                        if matches!(&masked[i..end], "extends" | "implements" | "permits") {
+                            break;
+                        }
+                        i = end;
+                        continue;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            clause.extend(type_list(&masked[list_start..i]));
+        }
+        header.classes.push(class);
+    }
+    header
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn class<'h>(header: &'h JavaHeader, name: &str) -> &'h ClassHeader {
+        header.classes.iter().find(|c| c.name == name).unwrap()
+    }
+
+    #[test]
+    fn static_imports_explicit_and_on_demand_outside_comments_and_strings() {
+        let header = java_class_header(
+            "package app;\n// import static fake.Commented.gone;\n/* import static fake.Block.*; */\nimport static com.acme.Util.pad;\nimport static com.acme . Strings . * ;\nimport static p.Outer.Inner.*;\nimport com.acme.Plain;\nclass A { String s = \"import static fake.InString.x;\"; }\n",
+        );
+        assert_eq!(
+            header.static_imports,
+            [
+                StaticImport {
+                    class: "com.acme.Util".into(),
+                    member: Some("pad".into())
+                },
+                StaticImport {
+                    class: "com.acme.Strings".into(),
+                    member: None
+                },
+                StaticImport {
+                    class: "p.Outer.Inner".into(),
+                    member: None
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn class_headers_with_generics_annotations_records_sealed_and_nested() {
+        let header = java_class_header(
+            "@Deprecated\npublic sealed class Child<T extends Number>\n    extends @Ann(\"x\") p.Parent<Map<K, V>>\n    implements Runnable, java.io.Serializable\n    permits Leaf, other.Twig {\n    static final class Leaf extends Child<Integer> {}\n    record Point(int x, java.util.List<String> y) implements Shape {}\n    enum Mode implements Flag { A, B }\n    interface Shape extends Base, Other<T> {}\n    void m() { Object o = Child.class; String s = \"class Fake extends Nope {\"; }\n    // class Commented extends Nope {}\n}\n@interface Marker {}\n",
+        );
+        let child = class(&header, "Child");
+        assert_eq!(child.kind, "class");
+        assert_eq!(child.extends, ["p.Parent"]);
+        assert_eq!(child.implements, ["Runnable", "java.io.Serializable"]);
+        assert_eq!(child.permits, ["Leaf", "other.Twig"]);
+        assert_eq!(class(&header, "Leaf").extends, ["Child"]);
+        let point = class(&header, "Point");
+        assert_eq!(
+            (point.kind.as_str(), point.implements.as_slice()),
+            ("record", &["Shape".to_owned()][..])
+        );
+        assert_eq!(class(&header, "Mode").implements, ["Flag"]);
+        assert_eq!(class(&header, "Shape").extends, ["Base", "Other"]);
+        assert_eq!(class(&header, "Marker").kind, "@interface");
+        let names: Vec<_> = header.classes.iter().map(|c| c.name.as_str()).collect();
+        assert!(
+            !names.contains(&"Fake") && !names.contains(&"Commented"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn a_signature_alone_is_a_header() {
+        let header = java_class_header("public sealed class Child extends Parent permits Leaf");
+        let child = class(&header, "Child");
+        assert_eq!(
+            (child.extends.as_slice(), child.permits.as_slice()),
+            (&["Parent".to_owned()][..], &["Leaf".to_owned()][..])
+        );
+    }
+}

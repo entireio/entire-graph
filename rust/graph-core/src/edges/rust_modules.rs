@@ -115,6 +115,184 @@ fn manifest(content: &str) -> (String, String, Vec<String>, Vec<&'static str>) {
     (package, lib, targets, undiscovered)
 }
 
+// One `mod name;` declaration, with the file its `#[path = "..."]`
+// attribute names. A declaration inside braces (an inline module or a
+// function body) is nested: its path is relative to that inner module.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ModDecl {
+    pub name: String,
+    pub path: Option<String>,
+    pub nested: bool,
+}
+
+// The out-of-line module declarations of a Rust file, read from masked
+// source so that comments and strings never declare a module. Attributes
+// may sit on their own lines before an optional visibility.
+pub(super) fn rust_mod_decls(source: &str) -> Vec<ModDecl> {
+    if !source.contains("mod") {
+        return vec![];
+    }
+    let masked = resolver::masked(source);
+    let m = masked.as_bytes();
+    let raw = source.as_bytes();
+    let n = m.len().min(raw.len());
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let skip_space = |mut i: usize| {
+        while i < n && m[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        i
+    };
+    // The index after the bracket that closes the one at `i`.
+    let close = |i: usize, open: u8, shut: u8| {
+        let mut depth = 0usize;
+        let mut j = i;
+        while j < n {
+            if m[j] == open {
+                depth += 1;
+            } else if m[j] == shut {
+                depth -= 1;
+                if depth == 0 {
+                    return j + 1;
+                }
+            }
+            j += 1;
+        }
+        n
+    };
+    let mut out = vec![];
+    let mut depth = 0usize;
+    let mut path: Option<String> = None;
+    let mut i = 0;
+    while i < n {
+        let c = m[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'#' {
+            let open = skip_space(i + 1 + usize::from(m.get(i + 1) == Some(&b'!')));
+            if m.get(open) != Some(&b'[') {
+                path = None;
+                i += 1;
+                continue;
+            }
+            let end = close(open, b'[', b']');
+            let attribute = String::from_utf8_lossy(&raw[i..end]);
+            if let Some(c) = re!(r#"^#\s*\[\s*path\s*=\s*"([^"\\]*)"\s*\]$"#).captures(&attribute) {
+                path = Some(c[1].to_owned());
+            }
+            i = end;
+        } else if c == b'{' {
+            depth += 1;
+            path = None;
+            i += 1;
+        } else if c == b'}' {
+            depth = depth.saturating_sub(1);
+            path = None;
+            i += 1;
+        } else if word(c) && (i == 0 || !word(m[i - 1])) {
+            let start = i;
+            while i < n && word(m[i]) {
+                i += 1;
+            }
+            match &masked[start..i] {
+                "pub" => {
+                    let next = skip_space(i);
+                    if m.get(next) == Some(&b'(') {
+                        i = close(next, b'(', b')');
+                    }
+                }
+                "mod" => {
+                    let name_start = skip_space(i);
+                    let mut name_end = name_start;
+                    while name_end < n && word(m[name_end]) {
+                        name_end += 1;
+                    }
+                    let after = skip_space(name_end);
+                    if name_end > name_start && m.get(after) == Some(&b';') {
+                        out.push(ModDecl {
+                            name: masked[name_start..name_end].to_owned(),
+                            path: path.take(),
+                            nested: depth > 0,
+                        });
+                        i = after + 1;
+                    } else {
+                        i = name_end.max(i);
+                    }
+                    path = None;
+                }
+                _ => path = None,
+            }
+        } else {
+            path = None;
+            i += 1;
+        }
+    }
+    out
+}
+
+// The bounds of a declared root's module walk: a module nested deeper, or
+// a walk past this many files, is not followed.
+const MODULE_DEPTH: usize = 32;
+const MODULE_FILES: usize = 4096;
+
+// The modules a crate root at file `root` declares, and the modules they
+// declare, as (key, file), and the number of files read. Children of a root
+// or mod.rs sit beside it, those of name.rs in name/, and `#[path]` names
+// a file relative to the declaring file. A file already on the path from
+// the root is never entered again, so a `#[path]` cycle ends.
+fn declared_modules(
+    inv: &Inventory,
+    index: &HashMap<&str, usize>,
+    root: usize,
+    krate: &str,
+) -> (Vec<(String, usize)>, usize) {
+    let mut out = vec![];
+    let mut visited = 0;
+    let path = &inv.files[root].path;
+    let mut stack = vec![(
+        krate.to_owned(),
+        root,
+        directory(path).to_owned(),
+        vec![root],
+    )];
+    while let Some((key, file, base, ancestry)) = stack.pop() {
+        visited += 1;
+        if visited > MODULE_FILES {
+            break;
+        }
+        let source = String::from_utf8_lossy(&inv.files[file].content);
+        for decl in rust_mod_decls(&source).into_iter().filter(|d| !d.nested) {
+            let child = match &decl.path {
+                Some(rel) => {
+                    let path = clean(directory(&inv.files[file].path), rel);
+                    index.get(path.as_str()).map(|&j| (j, path))
+                }
+                None => [format!("{}.rs", decl.name), format!("{}/mod.rs", decl.name)]
+                    .iter()
+                    .map(|rel| clean(&base, rel))
+                    .find_map(|path| Some((index.get(path.as_str()).copied()?, path))),
+            };
+            let Some((j, child)) = child else {
+                continue;
+            };
+            let child_key = join(&key, &decl.name);
+            out.push((child_key.clone(), j));
+            if ancestry.contains(&j) || ancestry.len() >= MODULE_DEPTH {
+                continue;
+            }
+            let next = match child.strip_suffix("/mod.rs") {
+                Some(dir) => dir.to_owned(),
+                None if decl.path.is_some() => directory(&child).to_owned(),
+                None => child.strip_suffix(".rs").unwrap_or(&child).to_owned(),
+            };
+            let mut ancestry = ancestry.clone();
+            ancestry.push(j);
+            stack.push((child_key, j, next, ancestry));
+        }
+    }
+    (out, visited)
+}
+
 fn normalize(spec: &str) -> &str {
     let spec = spec.trim();
     let spec = spec.split_once(" as ").map_or(spec, |p| p.0);
@@ -284,50 +462,9 @@ impl Registry {
             }
             let krate = format!("{package}#{path}");
             this.modules.entry(krate.clone()).or_insert(i);
-            // Walk the modules the root declares, and the modules they declare,
-            // as rustc does: children of a root or mod.rs sit beside it, those
-            // of name.rs in name/.
-            let mut stack = vec![(krate.clone(), i, directory(&path).to_owned())];
-            while let Some((key, file, base)) = stack.pop() {
-                let source = String::from_utf8_lossy(&inv.files[file].content);
-                let masked = resolver::masked(&source);
-                // `#[path = "actual.rs"] mod util;` names its file, relative to
-                // the declaring file's directory.
-                let attributed: HashMap<String, String> = re!(
-                    r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#
-                )
-                .captures_iter(&source)
-                .map(|c| (c[2].to_owned(), clean(directory(&inv.files[file].path), &c[1])))
-                .collect();
-                for c in re!(
-                    r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
-                )
-                .captures_iter(&masked)
-                {
-                    let name = &c[1];
-                    let child = match attributed.get(name) {
-                        Some(path) => index.get(path.as_str()).map(|&j| (j, path.clone())),
-                        None => [format!("{name}.rs"), format!("{name}/mod.rs")]
-                            .iter()
-                            .map(|rel| clean(&base, rel))
-                            .find_map(|path| Some((index.get(path.as_str()).copied()?, path))),
-                    };
-                    let Some((j, child)) = child else {
-                        continue;
-                    };
-                    // Each module key is entered once, so the walk ends.
-                    let child_key = join(&key, name);
-                    if this.modules.contains_key(&child_key) {
-                        continue;
-                    }
-                    this.modules.insert(child_key.clone(), j);
-                    let next = match child.strip_suffix("/mod.rs") {
-                        Some(dir) => dir.to_owned(),
-                        None if attributed.contains_key(name) => directory(&child).to_owned(),
-                        None => child.strip_suffix(".rs").unwrap_or(&child).to_owned(),
-                    };
-                    stack.push((child_key, j, next));
-                }
+            let (declared, _) = declared_modules(inv, &index, i, &krate);
+            for (key, file) in declared {
+                this.modules.entry(key).or_insert(file);
             }
             this.explicit.insert(path, krate);
         }
@@ -342,6 +479,7 @@ impl Registry {
                 this.modules.entry(current.clone()).or_insert(i);
             }
             let source = String::from_utf8_lossy(&file.content);
+            let decls = rust_mod_decls(&source);
             let flat_root = this
                 .target(&file.path)
                 .filter(|(stem, target)| target.flat && !stem.contains('/'))
@@ -350,13 +488,8 @@ impl Registry {
                 // Only the modules a root declares are its own: tests/integ.rs
                 // reaches tests/common/mod.rs by `mod common;`, and a sibling
                 // root such as tests/common.rs by the same declaration.
-                let masked = resolver::masked(&source);
-                for c in re!(
-                    r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
-                )
-                .captures_iter(&masked)
-                {
-                    let name = &c[1];
+                for decl in decls.iter().filter(|d| !d.nested && d.path.is_none()) {
+                    let name = decl.name.as_str();
                     let module = if paths.contains(format!("{prefix}{name}.rs").as_str()) {
                         format!("{krate}/{name}")
                     } else {
@@ -365,9 +498,14 @@ impl Registry {
                     this.aliases.insert(join(&current, name), module);
                 }
             }
-            for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
-                let (target,_) = this.context(&clean(directory(&file.path),&c[1]));
-                if !target.is_empty() { this.aliases.insert(join(&current,&c[2]),target); }
+            for decl in decls.iter().filter(|d| !d.nested) {
+                let Some(path) = &decl.path else {
+                    continue;
+                };
+                let (target, _) = this.context(&clean(directory(&file.path), path));
+                if !target.is_empty() {
+                    this.aliases.insert(join(&current, &decl.name), target);
+                }
             }
             for c in re!(r"(?m)^\s*pub\s+use\s+([^;]+);").captures_iter(&source) {
                 let spec = c[1].trim();
@@ -641,5 +779,108 @@ mod macro_tests {
         assert!(!masked.contains("generated"));
         assert!(!masked.contains("c()"));
         assert!(mask_codegen("parse_quote! { unclosed()").is_none());
+    }
+}
+
+#[cfg(test)]
+mod mod_decl_tests {
+    use super::*;
+
+    fn decl(name: &str, path: Option<&str>, nested: bool) -> ModDecl {
+        ModDecl {
+            name: name.into(),
+            path: path.map(str::to_owned),
+            nested,
+        }
+    }
+
+    #[test]
+    fn declarations_skip_comments_and_strings_and_read_attributes_on_their_own_lines() {
+        let source = "// #[path = \"old.rs\"] mod util;\nmod util;\n/* mod gone; */\nconst S: &str = \"mod fake;\";\n#[path = \"generated/db.rs\"]\n#[cfg(feature = \"db\")]\npub(crate) mod storage;\n#[cfg(test)]\nmod tests;\npub(in crate::a) mod scoped;\nmod outer {\n    mod inner;\n}\nfn f() { mod local; }\nmod inline { }\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [
+                decl("util", None, false),
+                decl("storage", Some("generated/db.rs"), false),
+                decl("tests", None, false),
+                decl("scoped", None, false),
+                decl("inner", None, true),
+                decl("local", None, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_attribute_applies_only_to_the_next_item() {
+        let source = "#[path = \"a.rs\"]\nuse x::y;\nmod plain;\n#[path = \"cli.rs\"]\nmod a;\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [decl("plain", None, false), decl("a", Some("cli.rs"), false)]
+        );
+    }
+
+    fn inventory(files: &[(&str, &str)]) -> (Inventory, HashMap<String, usize>) {
+        let inv = Inventory {
+            files: files
+                .iter()
+                .map(|(path, content)| File {
+                    path: (*path).into(),
+                    content: content.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let index = inv
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.clone(), i))
+            .collect();
+        (inv, index)
+    }
+
+    fn walk(files: &[(&str, &str)]) -> (Vec<(String, usize)>, usize) {
+        let (inv, index) = inventory(files);
+        let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        declared_modules(&inv, &index, 0, "demo#root")
+    }
+
+    #[test]
+    fn a_path_cycle_is_entered_once_per_file() {
+        // A root that includes itself.
+        let (modules, visited) = walk(&[("tools/cli.rs", "#[path = \"cli.rs\"]\nmod a;\n")]);
+        assert_eq!((modules.len(), visited), (1, 1));
+        // Two files that include each other.
+        let (modules, visited) = walk(&[
+            ("tools/cli.rs", "#[path = \"b.rs\"]\nmod b;\n"),
+            ("tools/b.rs", "#[path = \"cli.rs\"]\nmod a;\n"),
+        ]);
+        assert_eq!((modules.len(), visited), (2, 2));
+        // A file reached by two modules is read once along each path, never
+        // inside its own path.
+        let (modules, visited) = walk(&[
+            ("tools/cli.rs", "mod a;\n#[path = \"a.rs\"]\nmod b;\n"),
+            ("tools/a.rs", "#[path = \"a.rs\"]\nmod again;\n"),
+        ]);
+        assert_eq!((modules.len(), visited), (4, 3));
+    }
+
+    #[test]
+    fn the_walk_is_bounded_in_depth() {
+        let files: Vec<(String, String)> = (0..100)
+            .map(|i| {
+                (
+                    format!("deep/m{i}.rs"),
+                    format!("#[path = \"m{}.rs\"]\nmod next;\n", i + 1),
+                )
+            })
+            .collect();
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let (_, visited) = walk(&files);
+        assert_eq!(visited, MODULE_DEPTH);
     }
 }

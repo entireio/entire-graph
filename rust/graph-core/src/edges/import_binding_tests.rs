@@ -1101,3 +1101,56 @@ fn rust_name_only_targets_and_path_attributes_in_declared_roots() {
         ["CALLS src/tool.rs:main -> src/actual.rs:f"]
     );
 }
+
+#[test]
+fn rust_declared_root_with_a_path_cycle_or_commented_attribute() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[bin]]\nname = \"cli\"\npath = \"tools/cli.rs\"\n\n[[bin]]\nname = \"other\"\npath = \"tools/other.rs\"\n",
+        ),
+        ("src/lib.rs", ""),
+        // A root that includes itself finishes.
+        (
+            "tools/cli.rs",
+            "#[path = \"cli.rs\"]\nmod a;\nfn main() {}\n",
+        ),
+        ("tools/old.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ("tools/util.rs", "pub fn f() -> i32 {\n    2\n}\n"),
+        // A commented-out attribute names no file.
+        (
+            "tools/other.rs",
+            "// #[path = \"old.rs\"] mod util;\nmod util;\nuse crate::util::f;\nfn main() {\n    f();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "tools/other.rs:main"),
+        ["CALLS tools/other.rs:main -> tools/util.rs:f"]
+    );
+}
+
+#[test]
+fn java_sealed_class_supertypes_stop_at_permits() {
+    let rows = graph(&[
+        (
+            "src/p/Parent.java",
+            "package p;\n\npublic class Parent {\n    public static int foo() {\n        return 1;\n    }\n}\n",
+        ),
+        (
+            "src/p/Child.java",
+            "package p;\n\npublic sealed class Child extends Parent permits Leaf {\n}\n",
+        ),
+        (
+            "src/p/Leaf.java",
+            "package p;\n\npublic final class Leaf extends Child {\n}\n",
+        ),
+        (
+            "src/app/App.java",
+            "package app;\n\nimport static p.Child.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/p/Parent.java:Parent.foo"]
+    );
+}
