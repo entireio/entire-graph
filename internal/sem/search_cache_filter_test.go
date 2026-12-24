@@ -60,10 +60,10 @@ func relationKey(relation RelationRecord) string {
 //   - only the documented classes are DROPPED: edges a selection-only resolver
 //     had to externalize or guess, never an exact edge between selected symbols.
 //
-// And it holds the reason the filter is not merely cheaper: the direct build
-// resolves alpha.Run's helper() call to beta's same-named decoy, because the
-// real target is outside the selection; the complete graph had resolved it to
-// alpha's own helper, so the derived view carries no edge to the decoy.
+// And it holds that neither view links alpha.Run's helper() call to beta's
+// same-named decoy: the complete graph resolves it to alpha's own helper, and
+// a selection-only build that cannot see that helper still has no way to
+// reach beta's, which lives in a package alpha never imports.
 func TestSelectiveDerivationFiltersCompleteGraph(t *testing.T) {
 	repo := selectiveFilterFixture(t)
 	full, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull})
@@ -110,8 +110,11 @@ func TestSelectiveDerivationFiltersCompleteGraph(t *testing.T) {
 	if !callsTo(full, run, alphaHelper) || callsTo(full, run, betaHelper) {
 		t.Fatalf("premise lost: complete graph no longer resolves Run -> alpha.helper exactly: %v", full.Relations)
 	}
-	if !callsTo(direct, run, betaHelper) {
-		t.Fatalf("premise lost: a selection-only build no longer guesses beta.helper; this test no longer discriminates filter from re-extraction: %v", direct.Relations)
+	// Go resolves a bare call only to names in scope, so even a build that
+	// cannot see alpha/helper.go must not guess beta's helper from a package
+	// alpha never imports (trail #3459). Neither view may carry that edge.
+	if callsTo(direct, run, betaHelper) {
+		t.Fatalf("a selection-only build guessed beta.helper from an unimported package: %v", direct.Relations)
 	}
 	if callsTo(derived, run, betaHelper) {
 		t.Fatal("derived view re-resolved the call against the selection and kept the decoy edge Run -> beta.helper")
