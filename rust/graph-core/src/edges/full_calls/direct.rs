@@ -161,9 +161,9 @@ impl Calls<'_> {
         )
     }
     // The qualified names of the workspace superclasses of a Java class
-    // declared in one of `files`. A superclass resolves as written, through
-    // its subclass file's imports, or in that file's package; the chain ends
-    // at the first superclass the workspace does not declare.
+    // declared in one of `files`. A superclass resolves as Java resolves it
+    // from its subclass file; the chain ends at the first superclass the
+    // workspace does not declare.
     fn java_supers(&self, class: &str, files: &HashSet<&str>) -> HashSet<String> {
         let class_decl =
             |s: &&Symbol| s.language == "Java" && matches!(s.kind.as_str(), "class" | "interface");
@@ -192,22 +192,39 @@ impl Calls<'_> {
                 break;
             };
             let spelling = c.get(1).map_or("", |m| m.as_str());
-            let name = if spelling.contains('.') {
-                spelling.to_owned()
+            // Java's order: a qualified name, a single-type import, the
+            // file's own package, then on-demand (`import base.*;`) imports.
+            let mut options = vec![];
+            if spelling.contains('.') {
+                options.push(spelling.to_owned());
+            } else if let Some(spec) = self
+                .type_imports
+                .specs(&s.file_path)
+                .find(|spec| spec.rsplit('.').next() == Some(spelling))
+            {
+                options.push(spec.clone());
             } else {
-                self.type_imports
-                    .specs(&s.file_path)
-                    .find(|spec| spec.rsplit('.').next() == Some(spelling))
-                    .cloned()
-                    .unwrap_or_else(|| qualified(package(&s.file_path), spelling))
+                options.push(qualified(package(&s.file_path), spelling));
+                options.extend(
+                    self.type_imports
+                        .specs(&s.file_path)
+                        .filter_map(|spec| spec.strip_suffix(".*"))
+                        .map(|package| format!("{package}.{spelling}")),
+                );
+            }
+            let Some((name, next)) = options.into_iter().find_map(|name| {
+                let simple = name.rsplit('.').next().unwrap_or_default();
+                let next = self.global.get(simple).into_iter().flatten().find(|d| {
+                    class_decl(d) && qualified(package(&d.file_path), &d.qualified_name) == name
+                })?;
+                Some((name, next))
+            }) else {
+                break;
             };
-            if !supers.insert(name.clone()) {
+            if !supers.insert(name) {
                 break;
             }
-            let simple = name.rsplit('.').next().unwrap_or_default();
-            declaration = self.global.get(simple).into_iter().flatten().find(|d| {
-                class_decl(d) && qualified(package(&d.file_path), &d.qualified_name) == name
-            });
+            declaration = Some(next);
         }
         supers
     }

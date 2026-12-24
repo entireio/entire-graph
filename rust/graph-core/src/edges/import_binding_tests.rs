@@ -478,6 +478,19 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/pkg/Receiver.java",
             "package pkg;\n\nimport pkg.Util;\n\npublic class Receiver {\n    public int go() {\n        return Util.helper();\n    }\n}\n",
         ),
+        // An on-demand import names the superclass's package.
+        (
+            "src/wild/base/Root.java",
+            "package wild.base;\n\npublic class Root {\n    public static int deep() {\n        return 7;\n    }\n}\n",
+        ),
+        (
+            "src/wild/local/Leaf.java",
+            "package wild.local;\n\nimport wild.base.*;\n\npublic class Leaf extends Root {\n}\n",
+        ),
+        (
+            "src/app/Wildcard.java",
+            "package app;\n\nimport static wild.local.Leaf.deep;\n\npublic class Wildcard {\n    public int go() {\n        return deep();\n    }\n}\n",
+        ),
     ]);
     assert!(
         !calls(&rows, "src/app/External.java:External.go")
@@ -502,6 +515,10 @@ fn java_static_import_binds_only_its_declaring_class() {
     assert_eq!(
         calls(&rows, "src/pkg/Receiver.java:Receiver.go"),
         ["CALLS src/pkg/Receiver.java:Receiver.go -> src/pkg/Helpers.java:Util.helper"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Wildcard.java:Wildcard.go"),
+        ["CALLS src/app/Wildcard.java:Wildcard.go -> src/wild/base/Root.java:Root.deep"]
     );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),
