@@ -74,11 +74,14 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
             let mut parser = Parser::new(grammar);
             let tree = parser.parse(src)?;
             let root = unsafe { ts_tree_root_node(tree.0) };
+            // A tree with errors may have taken code for a comment.
+            if root.has_error() {
+                return None;
+            }
             Some(tree_keys(root, language, src, entities, &ranges))
         }
-        None => {
-            lexical::syntax(language).map(|syntax| lexical_keys(&syntax, src, entities, &ranges))
-        }
+        None => lexical::syntax(language)
+            .and_then(|syntax| lexical_keys(&syntax, src, entities, &ranges)),
     }
 }
 
@@ -167,7 +170,7 @@ fn is_comment(ty: &[u8]) -> bool {
 // references and checker pragmas, Flow and JSX pragmas, and Python encoding
 // declarations.
 fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
-    if start == 0 && text.starts_with(b"#!") {
+    if (start == 0 && text.starts_with(b"#!")) || tool_comment(text) {
         return true;
     }
     let has = |prefixes: &[&str]| prefixes.iter().any(|p| text.starts_with(p.as_bytes()));
@@ -193,6 +196,36 @@ fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
         }
         _ => false,
     }
+}
+
+// Whether a comment's text (with or without its leader) reads as an
+// instruction to a tool rather than prose: after the leader it opens with a
+// symbol (`@ts-check`, `+build`, `$IFDEF`, `<reference`, `#__PURE__`), or its
+// first word carries one (`go:build`, `type:`, `coding:`, `!DIR$`). Such a
+// comment stays in every key. Prose that happens to match is reported, which
+// is the safe direction.
+pub(crate) fn tool_comment(text: &[u8]) -> bool {
+    let mut body = text.trim_ascii_start();
+    while let Some((&b, rest)) = body.split_first() {
+        if b"/*#;%-!'{([=|".contains(&b) {
+            body = rest;
+        } else {
+            break;
+        }
+    }
+    let body = body.trim_ascii_start();
+    let Some(&first) = body.first() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return true;
+    }
+    let word = body
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .map_or(body, |end| &body[..end]);
+    word.iter()
+        .any(|b| matches!(b, b':' | b'$' | b'@' | b'+' | b'='))
 }
 
 // Whether only whitespace and comments separate `end` from `import "C"`.
@@ -270,10 +303,10 @@ impl Walk<'_> {
         if range.start >= range.end {
             return;
         }
+        // Text no child node covers is something the grammar left
+        // unclassified, so all of it but its outer whitespace is content.
         let src = self.src;
-        for piece in src[range].split(|b| b.is_ascii_whitespace()) {
-            self.token(piece);
-        }
+        self.token(src[range].trim_ascii());
     }
 
     // Tokens of `node` clipped to `window`, in source order.
@@ -625,8 +658,8 @@ fn lexical_keys(
     src: &[u8],
     entities: &[Entity],
     ranges: &[Range<usize>],
-) -> Change {
-    let tokens = lexical::tokens(syntax, src);
+) -> Option<Change> {
+    let tokens = lexical::tokens(syntax, src)?;
     let join = |selected: &mut dyn Iterator<Item = &[u8]>| {
         let mut out = Vec::new();
         for t in selected {
@@ -665,34 +698,52 @@ fn lexical_keys(
             }
         }
         let body = join(&mut selected.into_iter());
-        let signature_tokens = lexical::tokens(syntax, entity.signature.as_bytes());
-        let signature = join(
-            &mut signature_tokens
-                .iter()
-                .map(|t| &entity.signature.as_bytes()[t.clone()]),
-        );
+        let signature = match lexical::tokens(syntax, entity.signature.as_bytes()) {
+            Some(tokens) => join(
+                &mut tokens
+                    .iter()
+                    .map(|t| &entity.signature.as_bytes()[t.clone()]),
+            ),
+            // A signature cut through a literal: compare it as written.
+            None => hash(&entity.signature),
+        };
         keys.push(Keys {
             signature,
             body,
             decoration: String::new(),
         });
     }
-    Change {
+    Some(Change {
         module,
         entities: keys,
-    }
+    })
 }
 
-/// A comment- and string-aware tokenizer for semantic languages that the diff
-/// cannot hand to a Tree-sitter grammar.
+/// A comment- and literal-aware tokenizer for the semantic languages the diff
+/// cannot hand to a Tree-sitter grammar. It keys only languages whose literal,
+/// escape and comment rules are listed here; any other language, and any
+/// input it cannot read with certainty (an unclosed literal or comment, a
+/// construct listed as ambiguous), gets no keys, so the diff compares that
+/// file as it always did.
 pub(crate) mod lexical {
     use std::ops::Range;
 
-    #[derive(Default)]
+    #[derive(Clone, Copy, PartialEq)]
+    pub(crate) enum Escape {
+        /// `\` escapes the next byte.
+        Backslash,
+        /// A doubled closing quote stands for one; `\` is an ordinary byte.
+        Doubled,
+    }
+
     pub(crate) struct Syntax {
         pub line: &'static [&'static str],
         pub block: &'static [(&'static str, &'static str)],
-        pub strings: &'static [&'static str],
+        /// Block comments nest (Common Lisp `#| #| |# |#`).
+        pub nested_blocks: bool,
+        /// Literal forms: open, close, may span lines.
+        pub strings: &'static [(&'static str, &'static str, bool)],
+        pub escape: Escape,
         /// A line comment marker counts only at a line or cell start.
         pub line_at_start: bool,
         /// Newlines separate statements.
@@ -701,23 +752,162 @@ pub(crate) mod lexical {
         pub indent: bool,
         /// Two or more spaces separate cells.
         pub cells: bool,
-        /// Fixed-form column-7 comment lines (COBOL).
+        /// Fixed-form column-7 comment lines (COBOL, unless free format).
         pub column7: bool,
-        /// Comment markers that count only inside the file's script regions,
-        /// so `//` in markup text (a URL, say) stays content.
-        pub script_line: &'static [&'static str],
-        pub script_block: &'static [(&'static str, &'static str)],
-        pub regions: Option<fn(&[u8]) -> Vec<Range<usize>>>,
-        /// A comment that opens with one of these is a directive and stays
-        /// a token (PowerShell `#Requires`, Pascal `{$IFDEF}`).
-        pub directives: &'static [&'static str],
-        /// Literals with distinct open and close delimiters, kept byte for
-        /// byte like `strings` (Groovy `$/.../$`).
-        pub delimited: &'static [(&'static str, &'static str)],
-        /// Spans where nothing is a comment, such as Markdown code.
-        pub literal_regions: Option<fn(&[u8]) -> Vec<Range<usize>>>,
-        /// Block comments nest (Common Lisp `#| #| |# |#`).
-        pub nested_blocks: bool,
+        /// A character literal prefix: it and the next byte are one token
+        /// (Common Lisp `#\;`, `#\"`).
+        pub char_prefix: Option<&'static str>,
+        /// `\` starts an escaped identifier that runs to whitespace (Verilog).
+        pub escaped_identifiers: bool,
+        /// Source this table cannot read with certainty; such a file gets no
+        /// keys.
+        pub ambiguous: fn(&[u8]) -> bool,
+    }
+
+    const NONE: &[&str] = &[];
+    const C: &[&str] = &["//"];
+    const CB: &[(&str, &str)] = &[("/*", "*/")];
+
+    fn never(_: &[u8]) -> bool {
+        false
+    }
+
+    // Visual Basic: interpolated strings hold code with their own quotes,
+    // curly quotes are also quote and comment characters, and XML literals
+    // hold text where an apostrophe is not a comment.
+    fn visual_basic_ambiguous(src: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(src);
+        text.contains("$\"")
+            || text.contains(['\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}'])
+            || src.windows(2).any(|w| {
+                w[0] == b'<' && (w[1].is_ascii_alphabetic() || matches!(w[1], b'?' | b'!' | b'/'))
+            })
+    }
+
+    /// The verified table. Each entry lists every literal form, the escape
+    /// rule, every comment form and whether it nests, as the language defines
+    /// them; directives inside comments are kept by `super::tool_comment`.
+    pub(crate) fn syntax(language: &str) -> Option<Syntax> {
+        let base = Syntax {
+            line: NONE,
+            block: &[],
+            nested_blocks: false,
+            strings: &[],
+            escape: Escape::Backslash,
+            line_at_start: false,
+            lines: false,
+            indent: false,
+            cells: false,
+            column7: false,
+            char_prefix: None,
+            escaped_identifiers: false,
+            ambiguous: never,
+        };
+        Some(match language {
+            // '...' only, backslash escapes; // and non-nesting /* */.
+            "Apex" => Syntax {
+                line: C,
+                block: CB,
+                strings: &[("'", "'", false)],
+                ..base
+            },
+            // "..." and SystemVerilog """...""", backslash escapes; // and
+            // /* */; `(* *)` is an attribute, not a comment; `\name` is an
+            // escaped identifier ending at whitespace.
+            "Verilog" | "SystemVerilog" => Syntax {
+                line: C,
+                block: CB,
+                strings: &[("\"\"\"", "\"\"\"", true), ("\"", "\"", false)],
+                escaped_identifiers: true,
+                ..base
+            },
+            // "..." and |...| (both backslash), #\x characters; ; and nesting
+            // #| |#.
+            "Common Lisp" => Syntax {
+                line: &[";"],
+                block: &[("#|", "|#")],
+                nested_blocks: true,
+                strings: &[("\"", "\"", true), ("|", "|", true)],
+                char_prefix: Some("#\\"),
+                ..base
+            },
+            // '...' with doubled quotes and no backslash escape; //, { } and
+            // (* *), which do not nest; {$ } and (*$ *) are directives.
+            "Pascal" => Syntax {
+                line: C,
+                block: &[("{", "}"), ("(*", "*)")],
+                strings: &[("'", "'", false)],
+                escape: Escape::Doubled,
+                ..base
+            },
+            // '...' and "..." with doubled quotes; ! comments (!$omp and
+            // !DIR$ are directives). Fixed-form column-1 comments stay code.
+            "Fortran" => Syntax {
+                line: &["!"],
+                strings: &[("'", "'", false), ("\"", "\"", false)],
+                escape: Escape::Doubled,
+                lines: true,
+                ..base
+            },
+            // '...' and "..." with doubled quotes; *> comments and, in fixed
+            // format, column-7 * and / lines. A literal continued onto the
+            // next line is unclosed on its first line, so the file gets no
+            // keys.
+            "COBOL" => Syntax {
+                line: &["*>"],
+                strings: &[("'", "'", false), ("\"", "\"", false)],
+                escape: Escape::Doubled,
+                lines: true,
+                column7: true,
+                ..base
+            },
+            // "..." with doubled quotes; ' comments (REM is left as code).
+            "Visual Basic .NET" => Syntax {
+                line: &["'"],
+                strings: &[("\"", "\"", false)],
+                escape: Escape::Doubled,
+                lines: true,
+                ambiguous: visual_basic_ambiguous,
+                ..base
+            },
+            // """...""", '''...''', "..." and '...', backslash escapes (raw
+            // r"..." strings too, as in Python); # comments; indentation is
+            // structure.
+            "GDScript" => Syntax {
+                line: &["#"],
+                strings: &[
+                    ("\"\"\"", "\"\"\"", true),
+                    ("'''", "'''", true),
+                    ("\"", "\"", false),
+                    ("'", "'", false),
+                ],
+                lines: true,
+                indent: true,
+                ..base
+            },
+            // No literals; # starts a comment only at a cell start, and `\#`
+            // is an escaped hash; cells are separated by two or more spaces.
+            "Robot Framework" => Syntax {
+                line: &["#"],
+                line_at_start: true,
+                lines: true,
+                cells: true,
+                ..base
+            },
+            _ => return None,
+        })
+    }
+
+    fn word(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+    }
+
+    fn bracket(b: u8) -> bool {
+        matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';')
+    }
+
+    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack.windows(needle.len()).position(|w| w == needle)
     }
 
     // The end of a block comment whose body starts at `body`, or None when it
@@ -742,286 +932,73 @@ pub(crate) mod lexical {
         None
     }
 
-    // Markdown code: fenced blocks (``` or ~~~ lines) and inline code spans
-    // (a backtick run closed by an equal run on the same line).
-    fn markdown_code(src: &[u8]) -> Vec<Range<usize>> {
-        let mut out = Vec::new();
-        let mut fence: Option<(usize, &[u8])> = None;
-        let mut at = 0;
-        while at < src.len() {
-            let end = src[at..]
-                .iter()
-                .position(|&b| b == b'\n')
-                .map_or(src.len(), |p| at + p);
-            let line = &src[at..end];
-            let trimmed = line.trim_ascii_start();
-            let marker: &[u8] = if trimmed.starts_with(b"```") {
-                b"```"
-            } else if trimmed.starts_with(b"~~~") {
-                b"~~~"
-            } else {
-                b""
-            };
-            match fence {
-                Some((start, open)) if marker == open => {
-                    out.push(start..end);
-                    fence = None;
+    // The end of a literal whose body starts at `body`, or None when it is
+    // never closed (or breaks at a line end it may not span).
+    fn literal_end(
+        src: &[u8],
+        body: usize,
+        close: &str,
+        multiline: bool,
+        escape: Escape,
+    ) -> Option<usize> {
+        let close = close.as_bytes();
+        let mut j = body;
+        while j < src.len() {
+            if src[j..].starts_with(close) {
+                if escape == Escape::Doubled && src[j + close.len()..].starts_with(close) {
+                    j += 2 * close.len();
+                    continue;
                 }
-                Some(_) => {}
-                None if !marker.is_empty() => fence = Some((at, marker)),
-                None => {
-                    let mut i = 0;
-                    while i < line.len() {
-                        if line[i] != b'`' {
-                            i += 1;
-                            continue;
-                        }
-                        let run = line[i..].iter().take_while(|&&b| b == b'`').count();
-                        let ticks = &line[i..i + run];
-                        let close = (i + run..line.len().saturating_sub(run - 1)).find(|&j| {
-                            &line[j..j + run] == ticks && line.get(j + run) != Some(&b'`')
-                        });
-                        match close {
-                            Some(j) => {
-                                out.push(at + i..at + j + run);
-                                i = j + run;
-                            }
-                            None => i += run,
-                        }
-                    }
-                }
+                return Some(j + close.len());
             }
-            at = end + 1;
+            if src[j] == b'\n' && !multiline {
+                return None;
+            }
+            if escape == Escape::Backslash && src[j] == b'\\' {
+                j += 1;
+            }
+            j += 1;
         }
-        if let Some((start, _)) = fence {
-            out.push(start..src.len());
+        None
+    }
+
+    /// Byte ranges of the tokens, comments dropped, or None when the source
+    /// cannot be read with certainty. A literal is one token, a run of
+    /// operator characters is one token, and so is each bracket. A comment
+    /// marker counts only where a token surely starts: at the start, after
+    /// whitespace or after a bracket.
+    pub(crate) fn tokens(syntax: &Syntax, src: &[u8]) -> Option<Vec<Range<usize>>> {
+        if (syntax.ambiguous)(src) {
+            return None;
         }
-        out
-    }
-
-    // The bodies of `<script>` elements.
-    fn script_elements(src: &[u8]) -> Vec<Range<usize>> {
-        let lower = src.to_ascii_lowercase();
-        let mut out = Vec::new();
-        let mut at = 0;
-        while let Some(open) = find(&lower[at..], b"<script").map(|p| at + p) {
-            let Some(body) = find(&lower[open..], b">").map(|p| open + p + 1) else {
-                break;
-            };
-            let end = find(&lower[body..], b"</script").map_or(src.len(), |p| body + p);
-            out.push(body..end);
-            at = end;
-        }
-        out
-    }
-
-    // Astro: the leading `---` frontmatter fence plus `<script>` elements.
-    fn astro_regions(src: &[u8]) -> Vec<Range<usize>> {
-        let mut out = script_elements(src);
-        let trimmed = src.len() - src.trim_ascii_start().len();
-        if src[trimmed..].starts_with(b"---") {
-            let body = trimmed + 3;
-            let end = find(&src[body..], b"\n---").map_or(src.len(), |p| body + p);
-            out.push(body..end);
-        }
-        out
-    }
-
-    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-        haystack.windows(needle.len()).position(|w| w == needle)
-    }
-
-    pub(crate) fn syntax(language: &str) -> Option<Syntax> {
-        const C: &[&str] = &["//"];
-        const CB: &[(&str, &str)] = &[("/*", "*/")];
-        const HTML: &[(&str, &str)] = &[("<!--", "-->")];
-        const Q: &[&str] = &["\"", "'"];
-        Some(match language {
-            "Apex" => Syntax {
-                line: C,
-                block: CB,
-                strings: &["'"],
-                ..Default::default()
-            },
-            "Groovy" => Syntax {
-                line: C,
-                block: CB,
-                strings: &["\"\"\"", "'''", "\"", "'"],
-                delimited: &[("$/", "/$")],
-                ..Default::default()
-            },
-            "Verilog" | "SystemVerilog" => Syntax {
-                line: C,
-                block: CB,
-                strings: &["\""],
-                ..Default::default()
-            },
-            "DreamMaker" => Syntax {
-                line: C,
-                block: CB,
-                strings: Q,
-                delimited: &[("{\"", "\"}")],
-                indent: true,
-                lines: true,
-                ..Default::default()
-            },
-            "PowerShell" => Syntax {
-                line: &["#"],
-                block: &[("<#", "#>")],
-                strings: Q,
-                directives: &["#requires", "#Requires", "#REQUIRES"],
-                ..Default::default()
-            },
-            "GDScript" => Syntax {
-                line: &["#"],
-                strings: &["\"\"\"", "\'\'\'", "\"", "'"],
-                lines: true,
-                indent: true,
-                ..Default::default()
-            },
-            "Common Lisp" => Syntax {
-                line: &[";"],
-                block: &[("#|", "|#")],
-                strings: &["\""],
-                nested_blocks: true,
-                ..Default::default()
-            },
-            "Pascal" => Syntax {
-                line: C,
-                block: &[("(*", "*)"), ("{", "}")],
-                strings: &["'"],
-                directives: &["{$", "(*$"],
-                ..Default::default()
-            },
-            "Fortran" => Syntax {
-                line: &["!"],
-                strings: Q,
-                lines: true,
-                ..Default::default()
-            },
-            "COBOL" => Syntax {
-                line: &["*>"],
-                strings: Q,
-                lines: true,
-                column7: true,
-                ..Default::default()
-            },
-            "Visual Basic .NET" => Syntax {
-                line: &["'"],
-                strings: &["\""],
-                lines: true,
-                ..Default::default()
-            },
-            "Robot Framework" => Syntax {
-                line: &["#"],
-                line_at_start: true,
-                lines: true,
-                cells: true,
-                ..Default::default()
-            },
-            "Markdown" => Syntax {
-                block: HTML,
-                literal_regions: Some(markdown_code),
-                ..Default::default()
-            },
-            "MSBuild Project" | "XAML" => Syntax {
-                block: HTML,
-                strings: Q,
-                delimited: &[("<![CDATA[", "]]>")],
-                ..Default::default()
-            },
-            "Liquid" => Syntax {
-                block: &[
-                    ("{% comment %}", "{% endcomment %}"),
-                    ("{% #", "%}"),
-                    ("<!--", "-->"),
-                ],
-                strings: Q,
-                ..Default::default()
-            },
-            "Blade" => Syntax {
-                block: &[("{{--", "--}}"), ("<!--", "-->")],
-                strings: Q,
-                ..Default::default()
-            },
-            // Razor mixes C# into markup without a cheap boundary, so only its
-            // own and HTML comments are dropped; a C# `//` comment counts.
-            "Razor" => Syntax {
-                block: &[("@*", "*@"), ("<!--", "-->")],
-                strings: &["\""],
-                ..Default::default()
-            },
-            "Vue" | "Svelte" | "Astro" => Syntax {
-                block: HTML,
-                script_line: C,
-                script_block: CB,
-                regions: Some(if language == "Astro" {
-                    astro_regions
-                } else {
-                    script_elements
-                }),
-                strings: &["`", "\"", "'"],
-                ..Default::default()
-            },
-            _ => return None,
-        })
-    }
-
-    fn word(b: u8) -> bool {
-        b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
-    }
-
-    fn bracket(b: u8) -> bool {
-        matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';')
-    }
-
-    /// Byte ranges of the tokens, comments dropped. A string is one token,
-    /// a run of operator characters is one token, and so is each bracket.
-    pub(crate) fn tokens(syntax: &Syntax, src: &[u8]) -> Vec<Range<usize>> {
-        let regions = syntax.regions.map_or_else(Vec::new, |find| find(src));
-        let in_script = |at: usize| regions.iter().any(|r| r.contains(&at));
-        let literals = syntax
-            .literal_regions
-            .map_or_else(Vec::new, |find| find(src));
-        // A marker is a comment only where the tokenizer is sure a token
-        // starts: at the start, after whitespace or after a bracket, and
-        // outside a literal region. Anywhere else (`#\;` in Lisp, `://` in
-        // a literal the table does not model) the bytes count as code, so an
-        // edit there is reported rather than hidden.
-        let sure = |at: usize| {
-            (at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1]))
-                && !literals.iter().any(|r| r.contains(&at))
+        let column7 = syntax.column7 && {
+            let upper = src.to_ascii_uppercase();
+            !(find(&upper, b">>SOURCE").is_some() && find(&upper, b"FREE").is_some())
         };
+        let sure = |at: usize| at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1]);
         let line_marker = |at: usize| {
-            let rest = &src[at..];
-            sure(at)
-                && syntax
-                    .line
-                    .iter()
-                    .chain(if in_script(at) {
-                        syntax.script_line
-                    } else {
-                        &[]
-                    })
-                    .any(|m| rest.starts_with(m.as_bytes()))
+            if !sure(at) {
+                return None;
+            }
+            syntax
+                .line
+                .iter()
+                .find(|m| src[at..].starts_with(m.as_bytes()))
         };
         let block_marker = |at: usize| {
-            let rest = &src[at..];
             if !sure(at) {
                 return None;
             }
             syntax
                 .block
                 .iter()
-                .chain(if in_script(at) {
-                    syntax.script_block
-                } else {
-                    &[]
-                })
-                .find(|(o, _)| rest.starts_with(o.as_bytes()))
-                .copied()
-                // An unclosed comment is not one the tokenizer can be sure of.
-                .filter(|(o, c)| block_end(src, at + o.len(), o, c, syntax.nested_blocks).is_some())
+                .find(|(o, _)| src[at..].starts_with(o.as_bytes()))
+        };
+        let literal = |at: usize| {
+            syntax
+                .strings
+                .iter()
+                .find(|(o, _, _)| src[at..].starts_with(o.as_bytes()))
         };
         let mut out = Vec::new();
         let mut i = 0;
@@ -1029,6 +1006,11 @@ pub(crate) mod lexical {
         let mut cell_start = true;
         // A run of newlines (blank lines included) is one token.
         let mut newline: Option<usize> = None;
+        let flush = |out: &mut Vec<Range<usize>>, newline: &mut Option<usize>| {
+            if let Some(at) = newline.take() {
+                out.push(at..at + 1);
+            }
+        };
         while i < src.len() {
             let rest = &src[i..];
             let b = src[i];
@@ -1045,26 +1027,25 @@ pub(crate) mod lexical {
                 let run = rest
                     .iter()
                     .take_while(|c| **c == b' ' || **c == b'\t' || **c == b'\r')
-                    .count();
+                    .count()
+                    .max(1);
                 // Whitespace before a line end or a comment carries nothing.
                 let at = i + run;
                 let carries = src.get(at).is_some_and(|c| !matches!(c, b'\n' | b'\r'))
-                    && !line_marker(at)
+                    && line_marker(at).is_none()
                     && block_marker(at).is_none();
                 let cell = syntax.cells && (run >= 2 || rest.starts_with(b"\t"));
                 if cell {
                     cell_start = true;
                 }
                 if carries && ((line_start && syntax.indent) || cell) {
-                    if let Some(at) = newline.take() {
-                        out.push(at..at + 1);
-                    }
+                    flush(&mut out, &mut newline);
                     out.push(i..i + if cell { run.min(2) } else { run });
                 }
-                i += run.max(1);
+                i += run;
                 continue;
             }
-            if syntax.column7 && line_start {
+            if column7 && line_start {
                 let col = src[..i].iter().rev().take_while(|c| **c != b'\n').count();
                 if col == 6 && matches!(b, b'*' | b'/') {
                     while i < src.len() && src[i] != b'\n' {
@@ -1076,7 +1057,7 @@ pub(crate) mod lexical {
             let at_start = line_start || cell_start;
             line_start = false;
             cell_start = false;
-            if line_marker(i) && (!syntax.line_at_start || at_start) {
+            if let Some(marker) = line_marker(i).filter(|_| !syntax.line_at_start || at_start) {
                 let start = i;
                 while i < src.len() && src[i] != b'\n' {
                     i += 1;
@@ -1084,69 +1065,49 @@ pub(crate) mod lexical {
                 // A shebang or a directive is read by a tool, so it stays.
                 let comment = &src[start..i];
                 if (start == 0 && comment.starts_with(b"#!"))
-                    || syntax
-                        .directives
-                        .iter()
-                        .any(|d| comment.starts_with(d.as_bytes()))
+                    || super::tool_comment(&comment[marker.len()..])
                 {
+                    flush(&mut out, &mut newline);
                     out.push(start..i);
                 }
                 continue;
             }
             if let Some((open, close)) = block_marker(i) {
-                let end = block_end(src, i + open.len(), open, close, syntax.nested_blocks)
-                    .unwrap_or(src.len());
-                if syntax
-                    .directives
-                    .iter()
-                    .any(|d| src[i..end].starts_with(d.as_bytes()))
-                {
-                    if let Some(at) = newline.take() {
-                        out.push(at..at + 1);
-                    }
+                let end = block_end(src, i + open.len(), open, close, syntax.nested_blocks)?;
+                if super::tool_comment(&src[i + open.len()..end - close.len()]) {
+                    flush(&mut out, &mut newline);
                     out.push(i..end);
                 }
                 i = end;
                 continue;
             }
-            if let Some(at) = newline.take() {
-                out.push(at..at + 1);
-            }
-            if let Some((open, close)) = syntax
-                .delimited
-                .iter()
-                .find(|(o, _)| rest.starts_with(o.as_bytes()))
+            flush(&mut out, &mut newline);
+            if let Some(prefix) = syntax
+                .char_prefix
+                .filter(|p| rest.starts_with(p.as_bytes()))
             {
-                let body = i + open.len();
-                let end = find(&src[body..], close.as_bytes())
-                    .map_or(src.len(), |p| body + p + close.len());
+                // The prefix, the character, and a character name (#\Space).
+                let mut end = (i + prefix.len() + 1).min(src.len());
+                while end < src.len() && word(src[end]) {
+                    end += 1;
+                }
                 out.push(i..end);
                 i = end;
                 continue;
             }
-            if let Some(q) = syntax
-                .strings
-                .iter()
-                .find(|q| rest.starts_with(q.as_bytes()))
-            {
-                let multiline = q.len() == 3 || *q == "`";
-                let mut j = i + q.len();
-                while j < src.len() && !src[j..].starts_with(q.as_bytes()) {
-                    if src[j] == b'\n' && !multiline {
-                        break;
-                    }
-                    if src[j] == b'\\' && j + 1 < src.len() {
-                        j += 1;
-                    }
-                    j += 1;
-                }
-                let end = if src[j.min(src.len())..].starts_with(q.as_bytes()) {
-                    j + q.len()
-                } else {
-                    j
-                };
-                out.push(i..end.min(src.len()));
-                i = end.max(i + 1);
+            if syntax.escaped_identifiers && b == b'\\' {
+                let end = rest
+                    .iter()
+                    .position(|c| c.is_ascii_whitespace())
+                    .map_or(src.len(), |p| i + p);
+                out.push(i..end);
+                i = end;
+                continue;
+            }
+            if let Some((open, close, multiline)) = literal(i) {
+                let end = literal_end(src, i + open.len(), close, *multiline, syntax.escape)?;
+                out.push(i..end);
+                i = end;
                 continue;
             }
             let start = i;
@@ -1161,16 +1122,10 @@ pub(crate) mod lexical {
                     && !word(src[i])
                     && !bracket(src[i])
                     && !src[i].is_ascii_whitespace()
-                    && !syntax
-                        .delimited
-                        .iter()
-                        .any(|(o, _)| src[i..].starts_with(o.as_bytes()))
-                    && !syntax
-                        .strings
-                        .iter()
-                        .any(|q| src[i..].starts_with(q.as_bytes()))
-                    && !line_marker(i)
-                    && block_marker(i).is_none()
+                    && literal(i).is_none()
+                    && syntax
+                        .char_prefix
+                        .is_none_or(|p| !src[i..].starts_with(p.as_bytes()))
                 {
                     i += 1;
                 }
@@ -1178,6 +1133,6 @@ pub(crate) mod lexical {
             }
             out.push(start..i);
         }
-        out
+        Some(out)
     }
 }

@@ -32,7 +32,32 @@ struct Reply {
     entities: Vec<(String, String, Value)>,
 }
 
+// Languages whose literal and comment rules are not verified, so the worker
+// sends no keys and the diff compares them as it always did.
+const UNVERIFIED: &[&str] = &[
+    "Astro",
+    "Blade",
+    "DreamMaker",
+    "Groovy",
+    "Liquid",
+    "MSBuild Project",
+    "Markdown",
+    "PowerShell",
+    "Razor",
+    "Svelte",
+    "Vue",
+    "XAML",
+];
+
 fn parse(language: &str, path: &str, sources: &[String]) -> Vec<Reply> {
+    try_parse(language, path, sources)
+        .into_iter()
+        .map(|reply| reply.unwrap_or_else(|| panic!("{language}: no change keys")))
+        .collect()
+}
+
+// One reply per source; None when the worker sent no keys for it.
+fn try_parse(language: &str, path: &str, sources: &[String]) -> Vec<Option<Reply>> {
     let mut input = Vec::new();
     for source in sources {
         for field in [path, language, source.as_str()] {
@@ -47,11 +72,13 @@ fn parse(language: &str, path: &str, sources: &[String]) -> Vec<Reply> {
         .map(|reply| {
             let reply = reply.unwrap();
             let change = &reply["change"];
-            assert!(change.is_object(), "{language}: no change keys in {reply}");
+            if change.is_null() {
+                return None;
+            }
             let keys = change["entities"].as_array().unwrap();
             let entities = reply["entities"].as_array().unwrap();
             assert_eq!(keys.len(), entities.len(), "{language}");
-            Reply {
+            Some(Reply {
                 module: change["module"].as_str().unwrap().to_owned(),
                 entities: entities
                     .iter()
@@ -64,9 +91,20 @@ fn parse(language: &str, path: &str, sources: &[String]) -> Vec<Reply> {
                         )
                     })
                     .collect(),
-            }
+            })
         })
         .collect()
+}
+
+// Whether the diff would report editing `base` into `edited`: the keys differ,
+// or either side has none (so the host compares the text, as main does).
+fn reported(language: &str, path: &str, base: &str, edited: &str) -> bool {
+    match &try_parse(language, path, &[base.to_owned(), edited.to_owned()])[..] {
+        [Some(before), Some(after)] => {
+            before.module != after.module || !changed(before, after).is_empty()
+        }
+        _ => true,
+    }
 }
 
 fn names(reply: &Reply) -> Vec<(&str, &str)> {
@@ -94,6 +132,15 @@ fn check(case: &Case) {
         apply(case.base, case.whitespace),
         apply(case.base, &[case.edit]),
     ];
+    if UNVERIFIED.contains(&case.language) {
+        let replies = try_parse(case.language, case.path, &sources);
+        assert!(
+            replies.iter().all(Option::is_none),
+            "{}: an unverified language must keep the host's comparison",
+            case.language
+        );
+        return;
+    }
     let replies = parse(case.language, case.path, &sources);
     let base = &replies[0];
     assert!(
@@ -507,13 +554,8 @@ fn real_changes_still_change_the_key() {
         ("Robot Framework", "a.robot", "*** Keywords ***\nDo One\n    Log    one two\n", ("one two", "one    two")),
     ];
     for &(language, path, base, (from, to)) in changes {
-        let replies = parse(
-            language,
-            path,
-            &[base.to_owned(), base.replacen(from, to, 1)],
-        );
         assert!(
-            !changed(&replies[0], &replies[1]).is_empty(),
+            reported(language, path, base, &base.replacen(from, to, 1)),
             "{language}: {from:?} -> {to:?} changed no key"
         );
     }
@@ -542,6 +584,8 @@ fn directives_and_markup_text_still_change_a_key() {
         ("Go", "a.go", "package p\n\n//go:noinline\nfunc F() {}\n", ("noinline", "nosplit")),
         ("TypeScript", "a.ts", "/// <reference types=\"node\" />\nexport function f(): number {\n  return 1;\n}\n", ("node", "deno")),
         ("TypeScript", "a.ts", "export function f(): number {\n  // @ts-ignore\n  return g();\n}\n", ("@ts-ignore", "@ts-expect-error")),
+        ("TypeScript", "a.ts", "//  @ts-nocheck\nexport function f(): number {\n  return 1;\n}\n", ("@ts-nocheck", "@ts-check")),
+        ("Pascal", "a.pas", "unit A;\ninterface\nimplementation\nfunction M: string;\nbegin\n  Result := 'C:\\' + ' // old';\nend;\nend.\n", ("old", "new")),
         ("Bash", "a.sh", "#!/bin/bash\nf() {\n  echo 1\n}\n", ("bash", "zsh")),
         ("Python", "a.py", "# -*- coding: utf-8 -*-\ndef f():\n    return 1\n", ("utf-8", "latin-1")),
         ("PowerShell", "a.ps1", "#Requires -Version 5\nfunction M {\n    return 1\n}\n", ("5", "7")),
@@ -566,33 +610,11 @@ fn directives_and_markup_text_still_change_a_key() {
         ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <Button x:Name=\"One\" Content='a b' />\n</Window>\n", ("'a b'", "'a  b'")),
     ];
     for &(language, path, base, (from, to)) in changes {
-        let replies = parse(
-            language,
-            path,
-            &[base.to_owned(), base.replacen(from, to, 1)],
-        );
-        let (before, after) = (&replies[0], &replies[1]);
         assert!(
-            before.module != after.module || !changed(before, after).is_empty(),
+            reported(language, path, base, &base.replacen(from, to, 1)),
             "{language}: {from:?} -> {to:?} changed no key"
         );
     }
-    // Inside a script region `//` is still a comment.
-    let base = "<script>\n  function m() {\n    return 1;\n  }\n</script>\n";
-    let replies = parse(
-        "Svelte",
-        "a.svelte",
-        &[
-            base.to_owned(),
-            base.replacen(
-                "    return 1;",
-                "    // https://one.example\n    return 1;",
-                1,
-            ),
-        ],
-    );
-    assert_eq!(replies[0].module, replies[1].module);
-    assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
 }
 
 // A declaration with no body keeps value edits out of its signature key. A
@@ -641,4 +663,95 @@ fn bodyless_signature_prefix_ignores_comments_and_keeps_type_edits() {
         field(&replies[2])["signature"],
         "type edit"
     );
+}
+
+// One row per verified language: a literal whose text looks like a comment
+// changes, and the keys must see it. Both sides must be keyed, so a row
+// cannot pass by falling back to the host's text comparison.
+#[test]
+fn literal_that_looks_like_a_comment_is_content_in_every_verified_language() {
+    #[rustfmt::skip]
+    let rows: &[(&str, &str, &str)] = &[
+        ("Go", "a.go", "package p\n\nfunc F() string {\n\treturn \"a // OLD\"\n}\n"),
+        ("TypeScript", "a.ts", "export function f(): string {\n  return `a /* OLD */`;\n}\n"),
+        ("JavaScript", "a.js", "function f() {\n  return '/* OLD */';\n}\n"),
+        ("Bash", "a.sh", "f() {\n  echo \"a # OLD\"\n}\n"),
+        ("Zsh", "a.zsh", "f() {\n  echo 'a # OLD'\n}\n"),
+        ("Python", "a.py", "def f():\n    return \"a # OLD\"\n"),
+        ("Rust", "a.rs", "fn f() -> &'static str {\n    \"a // OLD\"\n}\n"),
+        ("Perl", "a.pl", "sub f {\n    return \"a # OLD\";\n}\n"),
+        ("Ruby", "a.rb", "def f\n  \"a # OLD\"\nend\n"),
+        ("Objective-C", "a.m", "int f(void) {\n    puts(\"a // OLD\");\n    return 0;\n}\n"),
+        ("Clojure", "a.clj", "(defn f []\n  \"a ; OLD\")\n"),
+        ("ClojureScript", "a.cljs", "(defn f []\n  \"a ; OLD\")\n"),
+        ("C#", "a.cs", "class C {\n    string M() {\n        return \"a // OLD\";\n    }\n}\n"),
+        ("CUE", "a.cue", "package p\n\na: \"x // OLD\"\n"),
+        ("Dart", "a.dart", "String f() {\n  return 'a // OLD';\n}\n"),
+        ("Elixir", "a.ex", "defmodule M do\n  def f do\n    \"a # OLD\"\n  end\nend\n"),
+        ("Erlang", "a.erl", "-module(a).\n\nf() ->\n    \"a % OLD\".\n"),
+        ("F#", "a.fs", "module M\n\nlet f () =\n    \"a // OLD\"\n"),
+        ("Haskell", "a.hs", "module A where\n\nf :: String\nf = \"a -- OLD\"\n"),
+        ("HCL", "a.tf", "resource \"a\" \"b\" {\n  x = \"y # OLD\"\n}\n"),
+        ("Java", "a.java", "class C {\n    String m() {\n        return \"a // OLD\";\n    }\n}\n"),
+        ("Julia", "a.jl", "function f()\n    return \"a # OLD\"\nend\n"),
+        ("Kotlin", "a.kt", "fun f(): String {\n    return \"a // OLD\"\n}\n"),
+        ("Lua", "a.lua", "function f()\n  return \"a -- OLD\"\nend\n"),
+        ("OCaml", "a.ml", "let f () =\n  \"a (* OLD *)\"\n"),
+        ("PHP", "a.php", "<?php\nfunction f() {\n    return \"a // OLD\";\n}\n"),
+        ("R", "a.R", "f <- function() {\n  \"a # OLD\"\n}\n"),
+        ("Scala", "a.scala", "object O {\n  def f(): String = \"a // OLD\"\n}\n"),
+        ("SQL", "a.sql", "CREATE VIEW v AS SELECT 'a -- OLD' AS y;\n"),
+        ("Swift", "a.swift", "func f() -> String {\n    return \"a // OLD\"\n}\n"),
+        ("Zig", "a.zig", "fn f() []const u8 {\n    return \"a // OLD\";\n}\n"),
+        ("C", "a.c", "const char *f(void) {\n    return \"a /* OLD */\";\n}\n"),
+        ("C++", "a.cpp", "const char *f() {\n    return \"a // OLD\";\n}\n"),
+        ("Solidity", "a.sol", "pragma solidity ^0.8.0;\n\ncontract C {\n    function f() public pure returns (string memory) {\n        return \"a // OLD\";\n    }\n}\n"),
+        ("YAML", "a.yaml", "a:\n  x: \"y # OLD\"\n"),
+        ("Protocol Buffers", "a.proto", "syntax = \"proto3\";\n\nmessage A {\n  string x = 1 [json_name = \"a // OLD\"];\n}\n"),
+        ("Apex", "Foo.cls", "public class Foo {\n    public String m() {\n        return 'a // OLD';\n    }\n}\n"),
+        ("Verilog", "a.v", "module a;\n  initial $display(\"a // OLD\");\nendmodule\n"),
+        ("SystemVerilog", "a.sv", "module a;\n  initial $display(\"a /* OLD */\");\nendmodule\n"),
+        ("Common Lisp", "a.lisp", "(defun f () (list \"a ; OLD\" '|b ; c| #\\;))\n"),
+        ("Pascal", "a.pas", "unit A;\ninterface\nimplementation\nfunction M: string;\nbegin\n  Result := 'C:\\' + ' // OLD';\nend;\nend.\n"),
+        ("Fortran", "a.f90", "module demo\ncontains\n  function f() result(r)\n    character(len=8) :: r\n    r = 'a ! OLD'\n  end function f\nend module demo\n"),
+        ("COBOL", "a.cob", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           DISPLAY \"A *> OLD\".\n"),
+        ("Visual Basic .NET", "a.vb", "Class C\n    Function M() As String\n        Return \"a ' OLD\"\n    End Function\nEnd Class\n"),
+        ("GDScript", "a.gd", "func f():\n\treturn \"a # OLD\"\n"),
+        ("Robot Framework", "a.robot", "*** Keywords ***\nDo One\n    Log    \\# OLD\n"),
+    ];
+    let mut failures = Vec::new();
+    for &(language, path, base) in rows {
+        let edited = base.replacen("OLD", "NEW", 1);
+        match &try_parse(language, path, &[base.to_owned(), edited])[..] {
+            [Some(before), Some(after)]
+                if before.module != after.module || !changed(before, after).is_empty() => {}
+            [Some(_), Some(_)] => failures.push(format!("{language}: the edit changed no key")),
+            _ => failures.push(format!("{language}: not keyed")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// What the tokenizer cannot read with certainty keeps the host's comparison:
+// an unclosed literal or comment, Visual Basic interpolation, curly quotes or
+// XML literals, and a tree with syntax errors.
+#[test]
+fn uncertain_sources_get_no_keys() {
+    #[rustfmt::skip]
+    let cases: &[(&str, &str, &str)] = &[
+        ("Apex", "Foo.cls", "public class Foo {\n    public String m() {\n        return 'a // b;\n    }\n}\n"),
+        ("Apex", "Foo.cls", "public class Foo {\n    /* never closed\n    public Integer m() { return 1; }\n}\n"),
+        ("Pascal", "a.pas", "unit A;\nimplementation\nfunction M: string;\nbegin\n  Result := '''\n  // text\n  ''';\nend;\nend.\n"),
+        ("Visual Basic .NET", "a.vb", "Class C\n    Function M() As String\n        Return $\"{x}' b\"\n    End Function\nEnd Class\n"),
+        ("Visual Basic .NET", "a.vb", "Class C\n    Function M() As Object\n        Return <a>it's</a>\n    End Function\nEnd Class\n"),
+        ("Common Lisp", "a.lisp", "(defun f () #| never closed\n  1)\n"),
+        ("Go", "a.go", "package p\n\nfunc F() int {\n\treturn (1\n}\n"),
+    ];
+    for &(language, path, source) in cases {
+        let replies = try_parse(language, path, &[source.to_owned()]);
+        assert!(
+            replies[0].is_none(),
+            "{language}: keyed an uncertain source: {source:?}"
+        );
+    }
 }
