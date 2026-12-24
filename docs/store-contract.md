@@ -69,6 +69,8 @@ declaration even when a symbol's source span includes Python decorators or
 C++ template heads. Version 4 added the views. Version 5 added the indexed
 symbol columns `name_fold`, `qname_fold` and `container_id` and the
 `relation_type_counts` meta key for focused `--head` lookups.
+The optional internal `generated_files` meta key lists the IDs of files whose
+opening comments carry a code generator's notice, for search ranking.
 This does not change provider schema 1.x or symbol identity. Release this contract
 before the Brain consumer that retires its duplicate code graph.
 
