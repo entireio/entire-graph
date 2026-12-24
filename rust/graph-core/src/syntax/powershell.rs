@@ -42,6 +42,20 @@ pub(crate) struct ModuleImport {
     pub functions: Option<regex::RegexSet>,
 }
 
+// A scope modifier selects where a function is defined or looked up. It is
+// not part of the name: `function script:Get-X` declares `Get-X`, and
+// `global:Get-X` calls it. Drive-qualified names such as `function:` are not
+// scope modifiers. Returns the modifier and the bare name.
+pub(crate) fn scope_modifier(name: &[u8]) -> Option<(&[u8], &[u8])> {
+    let colon = name.iter().position(|&b| b == b':')?;
+    let (scope, bare) = (&name[..colon], &name[colon + 1..]);
+    (!bare.is_empty()
+        && [b"script".as_slice(), b"global", b"local", b"private"]
+            .iter()
+            .any(|s| scope.eq_ignore_ascii_case(s)))
+    .then_some((scope, bare))
+}
+
 // Export-ModuleMember commands are additive. Keep only static names and
 // PowerShell wildcard patterns. Never interpret an expression as an export.
 fn add_exports(value: &str, patterns: &mut Vec<String>) {
@@ -100,7 +114,9 @@ fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Opti
     }
     let export = text.eq_ignore_ascii_case("Export-ModuleMember");
     if !export && !text.eq_ignore_ascii_case("Import-Module") {
-        return Some(Invocation::Call(text.to_lowercase()));
+        let bare = scope_modifier(text.as_bytes())
+            .map_or(text, |(_, bare)| &text[text.len() - bare.len()..]);
+        return Some(Invocation::Call(bare.to_lowercase()));
     }
     if export {
         exports.get_or_insert_with(Vec::new);
@@ -291,7 +307,12 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 scope = Some(script.parents.len() - 1);
                 in_block = false;
                 script.owners.push(owner);
-                owner = Some(declarations.emit(node, kind, owner, name.text(src), flags));
+                // The signature keeps the written modifier; the name drops it.
+                let mut name = name.text(src);
+                if kind == Kind::Function {
+                    name = scope_modifier(name).map_or(name, |(_, bare)| bare);
+                }
+                owner = Some(declarations.emit(node, kind, owner, name, flags));
             }
         } else if !in_block && read_manifest && node.ty() == b"hash_literal_body" && owner.is_none()
         {
