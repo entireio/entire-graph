@@ -54,9 +54,10 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 36: Go methods on generic receivers are named after the
-	// receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push` rather
-	// than `V.Push`, and `Box[T]` methods are `Box.Get` rather than `Box[T.Get`.
+	// Revision 36: the Rust engine names Go methods on generic receivers
+	// after the receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push`
+	// rather than `V.Push`, and `Box[T]` methods are `Box.Get` rather than
+	// `Box[T.Get`. The frozen Go engine keeps the old names.
 	//
 	// Revision 35 invalidates cached snapshots that record a C++ header's
 	// `typedef Array(void) Array;` (a function-like macro in type position)

@@ -133,8 +133,8 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
 
-In the full profile, signature type edges (`USES_TYPE`, `PARAM_TYPE` and
-`RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
+With the default Rust engine, in the full profile, signature type edges
+(`USES_TYPE`, `PARAM_TYPE` and `RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
 one enclosing it, in TypeScript, Java, C#, Go, Rust, Kotlin, Scala, C++, Swift
 and Python. This covers Go receiver type arguments such as `Queue[K, V]`,
 C++ `template` parameters and Python `TypeVar` names. Names hidden from a
@@ -144,7 +144,8 @@ the declaration, a Python class's own member in its methods, a qualified
 parameter is in scope: the base type of a Go receiver `Box[Box]`, a TypeScript
 variable annotation before a generic initializer, and a Python annotation
 before the `TypeVar` assignment name the real type. Go methods on generic
-types are named after the receiver type, such as `Queue.Push`.
+types are named after the receiver type, such as `Queue.Push`. The frozen Go
+engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
 ## Overrides and interface calls
 
