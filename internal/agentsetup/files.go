@@ -66,7 +66,7 @@ func Install(root string, render func() (string, error), out io.Writer) error {
 }
 
 // installResult is what install did beyond the lines it prints: whether the guide it replaced
-// held text this binary never writes (installOverwroteGuideEdits).
+// held text this binary never writes (InstallReport.GuideEditsOverwritten).
 type installResult struct {
 	guideEdited bool
 }
