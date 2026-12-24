@@ -95,9 +95,12 @@ func TestFixtureCommitIgnoresUserGitFiles(t *testing.T) {
 // note ends with check lines that hold while the described wrong output is
 // recorded: "check: shows <prefix>" needs a golden line starting with the
 // prefix (the wrong line), "check: lacks <prefix>" needs none (the line a
-// fix would add). When -update records output that no longer shows the gap,
-// a check stops holding and this test fails until the note is removed or
-// rewritten; a note without checks fails at once.
+// fix would add). When -update records output where a check stops holding,
+// this test fails until the note is removed or rewritten; a note without
+// checks fails at once. A lacks check names the line it expects a fix to
+// add, so a fix that spells that line differently (another kind, name or
+// signature suffix) leaves it holding: only shows checks are certain to
+// notice a fix, and 88 notes have none because the gap is a missing line.
 func TestGapNotesStillHold(t *testing.T) {
 	notes := 0
 	for _, name := range listFixtures(t) {

@@ -55,6 +55,9 @@ var (
 )
 
 func runCorpusShard(t *testing.T, shard int) {
+	if raceEnabled {
+		t.Skip("the corpus replays output, not concurrency; it runs without -race (mise run test:corpus, part of mise run check)")
+	}
 	t.Parallel()
 	if *pack != "" {
 		packOnce.Do(func() { packFixtures(t, *pack, filepath.Join("testdata", *packTo)) })

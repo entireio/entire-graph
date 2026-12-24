@@ -3,7 +3,8 @@
 About 1,800 small fixtures (1,753 distinct), each a few files that exercise
 one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
-every one of them in `go test`, and so in `mise run check` and CI.
+every one of them in `go test`, and so in CI and in `mise run check`
+(task `test:corpus`; the shards skip under `-race`, which `test:ci` uses).
 
 - `cases/NAME.fixture`: fixtures named for the behaviour they show.
 - `corpus/case-NNNN.fixture`: fixtures without descriptions.
@@ -63,8 +64,11 @@ Each note ends with check lines that tie it to the golden:
 
 `shows` needs a golden line starting with the prefix (the wrong output);
 `lacks` needs none (the line a fix would add). `TestGapNotesStillHold` fails
-when a check stops holding, so a note cannot outlive its gap after
-`-update`, and a note without check lines fails at once.
+when a check stops holding after `-update`, and a note without check lines
+fails at once. A `shows` check notices any fix that removes the wrong line. A
+`lacks` check notices a fix only if it adds the line as named; a fix that
+spells it differently (another kind, name or signature suffix) leaves the
+note in place, so review `.gap` notes of fixtures whose golden changed.
 
 ## Adding fixtures
 

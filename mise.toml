@@ -17,6 +17,14 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
 
+# The fixture corpus checks output, not concurrency, and skips under -race
+# (test:ci), where it takes several times longer; check replays it here.
+[tasks."test:corpus"]
+description = "Replay the fixture corpus against its golden files"
+depends = ["build:rust"]
+env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "go test -timeout 30m ./internal/corpus"
+
 [tasks.vet]
 description = "Run go vet"
 run = "go vet ./..."
@@ -51,7 +59,7 @@ run = "scripts/release.sh"
 
 [tasks.check]
 description = "Run formatting, vet, tests, and build"
-depends = ["fmt", "vet", "test:ci", "test:rust", "test:statusline", "test:prompt-context", "build"]
+depends = ["fmt", "vet", "test:ci", "test:corpus", "test:rust", "test:statusline", "test:prompt-context", "build"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"
