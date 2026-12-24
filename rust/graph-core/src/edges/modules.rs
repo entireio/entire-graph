@@ -491,16 +491,8 @@ impl<'a> Modules<'a> {
             .or_else(|| self.csharp.resolve(spec))
     }
 
-    pub(super) fn rust_inline_depth(&self, path: &str, offset: usize) -> usize {
-        self.rust.inline_depth(path, offset)
-    }
-
-    pub(super) fn rust_is_scoped(&self, path: &str, head: &str, offset: usize) -> bool {
-        self.rust.is_scoped(path, head, offset)
-    }
-
-    pub(super) fn rust_is_child(&self, path: &str, head: &str, offset: usize) -> bool {
-        self.rust.is_child(path, head, offset)
+    pub(super) fn rust_is_child(&self, path: &str, head: &str) -> bool {
+        self.rust.is_child(path, head)
     }
 
     // The local file of the Rust module that a whole path names, if any.

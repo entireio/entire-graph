@@ -4,8 +4,8 @@ use super::*;
 use std::collections::BTreeMap;
 
 mod direct;
-pub(in crate::edges) use direct::csharp_local_declares;
 mod hierarchy;
+mod scope_chain;
 pub(super) use hierarchy::has_bases;
 mod nominal;
 mod python_calls;

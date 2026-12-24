@@ -21,7 +21,6 @@ pub(super) struct Registry {
     // belong to that module, and relative paths in them start from it.
     inline: HashMap<String, Vec<std::ops::Range<usize>>>,
     // Module names declared by `mod name;` inside a brace of a file.
-    nested_children: HashMap<String, Vec<(std::ops::Range<usize>, String)>>,
     // Every file-level `mod name;`, including names that are ambiguous for
     // the line-based use scan and so left out of `children`.
     top_modules: HashMap<String, HashSet<String>>,
@@ -295,46 +294,36 @@ impl Registry {
             // without the use statement's lexical module, so it stays unresolved.
             let mut top = HashSet::new();
             let mut nested = HashSet::new();
-            // Each open brace: its start, whether it opens an inline module,
-            // and the modules declared directly inside it.
-            let mut blocks: Vec<(usize, bool, Vec<String>)> = vec![];
+            // Each open brace: its start, and whether it opens an inline module.
+            // This feeds the line-based `use` scan, which has no syntax tree;
+            // path calls use the lexical scope chain instead.
+            let mut blocks: Vec<(usize, bool)> = vec![];
             let mut inline_top = HashSet::new();
             let mut spans = vec![];
-            let mut scoped = vec![];
             for c in re!(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])|[{}]")
                 .captures_iter(masked.as_deref().unwrap_or_default())
             {
-                // Only a declaration outside every brace is file-level; one
-                // inside a function or an inline module is local to it.
+                // Only a declaration outside every brace is file-level.
                 let at = c.get(0).unwrap();
                 match (c.get(1), &c[0]) {
-                    (Some(name), _) if &c[2] == ";" => match blocks.last_mut() {
-                        Some((_, _, names)) => {
-                            nested.insert(name.as_str());
-                            names.push(name.as_str().to_owned());
+                    (Some(name), _) if &c[2] == ";" => {
+                        if blocks.is_empty() {
+                            &mut top
+                        } else {
+                            &mut nested
                         }
-                        None => {
-                            top.insert(name.as_str());
-                        }
-                    },
-                    (Some(name), _) => {
-                        // An inline `mod name { }` is a module of that name in
-                        // the enclosing scope, too.
-                        match blocks.last_mut() {
-                            Some((_, _, names)) => names.push(name.as_str().to_owned()),
-                            None => {
-                                inline_top.insert(name.as_str());
-                            }
-                        }
-                        blocks.push((at.start(), true, vec![]));
+                        .insert(name.as_str());
                     }
-                    (None, "{") => blocks.push((at.start(), false, vec![])),
+                    (Some(name), _) => {
+                        if blocks.is_empty() {
+                            inline_top.insert(name.as_str());
+                        }
+                        blocks.push((at.start(), true));
+                    }
+                    (None, "{") => blocks.push((at.start(), false)),
                     _ => {
-                        if let Some((start, inline, names)) = blocks.pop() {
-                            if inline {
-                                spans.push(start..at.end());
-                            }
-                            scoped.extend(names.into_iter().map(|n| (start..at.end(), n)));
+                        if let Some((start, true)) = blocks.pop() {
+                            spans.push(start..at.end());
                         }
                     }
                 }
@@ -360,9 +349,6 @@ impl Registry {
             }
             if !spans.is_empty() {
                 this.inline.insert(file.path.clone(), spans);
-            }
-            if !scoped.is_empty() {
-                this.nested_children.insert(file.path.clone(), scoped);
             }
             if !top.is_empty() || !inline_top.is_empty() {
                 this.top_modules.insert(
@@ -441,33 +427,11 @@ impl Registry {
         )
     }
 
-    // How many inline `mod` blocks enclose `offset` in `path`.
-    pub fn inline_depth(&self, path: &str, offset: usize) -> usize {
-        self.inline.get(path).map_or(0, |spans| {
-            spans.iter().filter(|span| span.contains(&offset)).count()
-        })
-    }
-
-    // Whether a module of this name is in scope at `offset`: declared at
-    // file level, or inside a brace that encloses `offset`.
-    pub fn is_child(&self, path: &str, head: &str, offset: usize) -> bool {
+    // Whether the file declares a top-level module of this name.
+    pub fn is_child(&self, path: &str, head: &str) -> bool {
         self.top_modules
             .get(path)
             .is_some_and(|children| children.contains(head))
-            || self.nested_children.get(path).is_some_and(|scoped| {
-                scoped
-                    .iter()
-                    .any(|(span, name)| name == head && span.contains(&offset))
-            })
-    }
-
-    // Whether a block enclosing `offset` declares a module of this name.
-    pub fn is_scoped(&self, path: &str, head: &str, offset: usize) -> bool {
-        self.nested_children.get(path).is_some_and(|scoped| {
-            scoped
-                .iter()
-                .any(|(span, name)| name == head && span.contains(&offset))
-        })
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {

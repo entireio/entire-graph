@@ -1,0 +1,112 @@
+//! One scope chain for C# and Rust import bindings, built from the syntax
+//! tree: block locals, parameters and items first, then enclosing types or
+//! modules (with C# partial parts and bases), and only then the file's
+//! import bindings. An import binds a name only when no nearer scope
+//! declares it.
+use super::*;
+use crate::syntax::lexical::{self, Scopes};
+use std::rc::Rc;
+
+impl Calls<'_> {
+    /// The lexical scopes of a file, parsed once per resolution pass. `None`
+    /// when the file cannot be parsed in time: callers then withhold the
+    /// import binding rather than guess.
+    pub(in crate::edges) fn lexical(&self, path: &str) -> Option<Rc<Scopes>> {
+        if let Some(found) = self.lexical.borrow().get(path) {
+            return found.clone();
+        }
+        let file = if path == self.source.path {
+            Some(self.source)
+        } else {
+            self.modules.file(path)
+        };
+        let scopes = file.and_then(|f| {
+            let source = String::from_utf8_lossy(&f.content);
+            lexical::scopes(f, &source, self.scope_timeout)
+                .ok()
+                .map(Rc::new)
+        });
+        self.lexical
+            .borrow_mut()
+            .insert(path.to_owned(), scopes.clone());
+        scopes
+    }
+
+    /// Whether a scope nearer than the file's imports declares `name` for a
+    /// C# call in `from`: a local or parameter of the caller, or a member of
+    /// a type that encloses it, in any partial part or base type.
+    pub(in crate::edges) fn csharp_scope_declares(&self, from: &Symbol, name: &str) -> bool {
+        let Some(scopes) = self.lexical(&from.file_path) else {
+            return true;
+        };
+        if scopes.declares_in(name, &(from.source_start_byte..from.source_end_byte)) {
+            return true;
+        }
+        let types = |n: &str| {
+            self.global
+                .get(n)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|s| is_type(s) && s.language == "C#")
+        };
+        // The enclosing types, innermost first, as type symbols of this file.
+        let mut queue: Vec<&Symbol> = scopes
+            .enclosing(from.source_start_byte)
+            .filter(|c| !c.module)
+            .filter_map(|c| {
+                self.source.symbols.iter().find(|s| {
+                    is_type(s) && s.name == c.name && c.span.contains(&s.source_start_byte)
+                })
+            })
+            .collect();
+        queue.reverse();
+        let mut seen = HashSet::new();
+        while let Some(ty) = queue.pop() {
+            if seen.len() > 64 || !seen.insert(ty.id.as_str()) {
+                continue;
+            }
+            let path = self.type_imports.type_path(&ty.id);
+            let parts = types(&ty.name).filter(|s| {
+                s.id == ty.id || path.is_some() && self.type_imports.type_path(&s.id) == path
+            });
+            for part in parts {
+                let file = if part.file_path == self.source.path {
+                    Some(self.source)
+                } else {
+                    self.modules.file(&part.file_path)
+                };
+                if file.is_some_and(|f| {
+                    f.symbols
+                        .iter()
+                        .any(|m| m.container_id == part.id && m.name == name)
+                }) {
+                    return true;
+                }
+                let Some(part_scopes) = self.lexical(&part.file_path) else {
+                    return true;
+                };
+                if let Some(declared) = part_scopes.container(&part.name, part.source_start_byte) {
+                    for base in &declared.bases {
+                        queue.extend(types(base));
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether a block, item or inline module around a Rust call site at
+    /// `at` declares `name` (a local, parameter, generic or item).
+    pub(in crate::edges) fn rust_scope_declares(&self, path: &str, name: &str, at: usize) -> bool {
+        self.lexical(path)
+            .is_none_or(|scopes| scopes.declares(name, at))
+    }
+
+    /// How many inline modules enclose `at` in a Rust file.
+    pub(in crate::edges) fn rust_module_depth(&self, path: &str, at: usize) -> usize {
+        self.lexical(path).map_or(0, |scopes| {
+            scopes.enclosing(at).filter(|c| c.module).count()
+        })
+    }
+}

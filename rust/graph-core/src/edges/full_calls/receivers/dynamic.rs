@@ -88,45 +88,6 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
     props
 }
 
-// The type parameters a Rust function, type or impl signature declares,
-// e.g. `T` and `Wrapper` in `fn make<'a, T: Clone, Wrapper: Default>(...)`.
-fn rust_generics(signature: &str) -> impl Iterator<Item = &str> {
-    // After `fn`, or the first list of a type or impl header.
-    let open = signature
-        .find("fn ")
-        .or_else(|| (!signature.contains('(')).then_some(0))
-        .and_then(|fun| {
-            let rest = &signature[fun..];
-            let lt = rest.find('<')?;
-            (lt < rest.find(['(', '{']).unwrap_or(usize::MAX)).then_some(fun + lt + 1)
-        });
-    let list = open.and_then(|start| {
-        let mut depth = 0usize;
-        signature[start..]
-            .char_indices()
-            .find_map(|(i, c)| match c {
-                '<' => {
-                    depth += 1;
-                    None
-                }
-                '>' if depth == 0 => Some(&signature[start..start + i]),
-                '>' => {
-                    depth -= 1;
-                    None
-                }
-                _ => None,
-            })
-    });
-    list.into_iter()
-        .flat_map(|list| list.split(','))
-        .filter_map(|p| {
-            let p = p.trim().strip_prefix("const ").unwrap_or(p.trim());
-            p.split([':', '=', ' '])
-                .next()
-                .filter(|n| !n.is_empty() && !n.starts_with('\''))
-        })
-}
-
 impl Calls<'_> {
     pub(in crate::edges) fn rust_paths(
         &self,
@@ -139,6 +100,10 @@ impl Calls<'_> {
             let Some(bound) = self.bindings.get(&c[1]) else {
                 continue;
             };
+            if self.rust_scope_declares(&from.file_path, &c[1], offset + c.get(1).unwrap().start())
+            {
+                continue;
+            }
             for to in self.named(&c[2]).filter(|s| {
                 s.id != from.id
                     && s.kind != "field"
@@ -174,43 +139,29 @@ impl Calls<'_> {
             if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
                 continue;
             }
+            // The scope chain at the call site: a local, parameter, generic or
+            // item of an enclosing block or inline module named like the head
+            // binds it, before any `use`, child module or crate.
+            let inside = offset + c.get(1).unwrap().start();
+            if self.rust_scope_declares(&from.file_path, head, inside) {
+                continue;
+            }
             // In an inline module a relative path starts from that module,
             // which has no file of its own. `crate::` and an external crate
             // resolve as anywhere; `super::` from a module directly in the
             // file names the file's module; anything else stays unresolved.
-            // The call site itself: scopes are checked where the call is.
-            let inside = offset + c.get(1).unwrap().start();
-            let depth = self.modules.rust_inline_depth(&from.file_path, inside);
+            let depth = self.rust_module_depth(&from.file_path, inside);
             let mut segments = segments;
-            // A module declared in a block around the call shadows a file-level
-            // child or crate of the same name.
-            if self.modules.rust_is_scoped(&from.file_path, head, inside) {
-                continue;
-            }
             if depth > 0 {
                 match head {
                     "crate" => {}
                     "super" if depth == 1 => segments[0] = "self",
                     "self" | "super" => continue,
-                    _ if bound.is_some()
-                        || self.modules.rust_is_child(&from.file_path, head, inside) =>
-                    {
+                    _ if bound.is_some() || self.modules.rust_is_child(&from.file_path, head) => {
                         continue
                     }
                     _ => {}
                 }
-            }
-            // A generic parameter of the caller hides an imported type.
-            let container = self
-                .source
-                .symbols
-                .iter()
-                .find(|s| s.id == from.container_id && !from.container_id.is_empty());
-            if bound.is_some()
-                && (rust_generics(&from.signature).any(|g| g == head)
-                    || container.is_some_and(|c| rust_generics(&c.signature).any(|g| g == head)))
-            {
-                continue;
             }
             let mut spec = segments.join("::");
             if let Some(b) = bound {
@@ -242,7 +193,7 @@ impl Calls<'_> {
                         None => {
                             s.kind == "function"
                                 && s.container_id.is_empty()
-                                && self.modules.rust_inline_depth(path, s.source_start_byte) == 0
+                                && self.rust_module_depth(path, s.source_start_byte) == 0
                         }
                     }
             });

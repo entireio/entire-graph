@@ -24,6 +24,7 @@ use parameters::{parameter_names, signature_types};
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
+pub(crate) mod lexical;
 mod mask;
 pub(crate) mod module_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
@@ -175,6 +176,8 @@ fn receiver_tree(
         match file.language.as_str() {
             "Java" => (tree_sitter_java(), None),
             "PHP" => (tree_sitter_php(), Some(mask::php(source.as_bytes()))),
+            "C#" => (tree_sitter_c_sharp(), None),
+            "Rust" => (tree_sitter_rust(), None),
             _ => unreachable!(),
         }
     };

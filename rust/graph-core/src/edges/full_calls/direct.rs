@@ -1,43 +1,5 @@
 use super::*;
 
-// Whether the caller declares `name` as a parameter, local or lambda
-// parameter. A local binding hides any member, imported or not.
-pub(in crate::edges) fn csharp_local_declares(file: &File, from: &Symbol, name: &str) -> bool {
-    let Some(text) = file
-        .content
-        .get(from.source_start_byte..from.source_end_byte)
-        .map(String::from_utf8_lossy)
-    else {
-        return false;
-    };
-    let code = resolver::masked(&text);
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    // `Type name` followed by `=`, `;`, `,`, `)` or `in`, or a lambda
-    // parameter `name =>` / `(a, name) =>`.
-    code.match_indices(name).any(|(at, _)| {
-        let before = &code[..at];
-        let after = &code[at + name.len()..];
-        if before.ends_with(word) || after.starts_with(word) {
-            return false;
-        }
-        let rest = after.trim_start();
-        let typed = before.len() > before.trim_end().len()
-            && before
-                .trim_end()
-                .ends_with(|c: char| word(c) || matches!(c, '>' | ']' | '?'));
-        let declared = rest.starts_with(['=', ';', ',', ')']) && !rest.starts_with("==")
-            || rest.starts_with("in") && !rest[2..].starts_with(word);
-        let lambda = rest.starts_with("=>")
-            || rest
-                .strip_prefix(')')
-                .is_some_and(|r| r.trim_start().starts_with("=>"));
-        let open = before.is_empty()
-            || before.ends_with(char::is_whitespace)
-            || before.ends_with(['(', ',']);
-        typed && declared || lambda && (open || typed)
-    })
-}
-
 // Whether the caller spells a call to `name` bare (`name(`) and/or rooted
 // (`\name(`). A namespace-qualified spelling (`A\name(`) counts as neither.
 fn php_call_spellings(file: &File, from: Option<&Symbol>, name: &str) -> (bool, bool) {
@@ -202,64 +164,6 @@ impl Calls<'_> {
         targets.extend(imported);
         targets
     }
-    // Whether the caller's type, a partial part of it, or one of its base
-    // types declares `name` (any member, or one of `all`), following base
-    // lists by name.
-    fn csharp_hierarchy_declares(&self, from: &Symbol, name: &str, all: &[&Symbol]) -> bool {
-        let Some(owner) = self
-            .source
-            .symbols
-            .iter()
-            .find(|s| s.id == from.container_id)
-        else {
-            return false;
-        };
-        let types = |name: &str| {
-            self.global
-                .get(name)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|s| is_type(s) && s.language == "C#")
-        };
-        let mut queue = vec![owner];
-        let mut seen = HashSet::new();
-        while let Some(ty) = queue.pop() {
-            if seen.len() > 32 || !seen.insert(ty.id.as_str()) {
-                continue;
-            }
-            let path = self.type_imports.type_path(&ty.id);
-            for part in types(&ty.name).filter(|s| {
-                s.id == ty.id || path.is_some() && self.type_imports.type_path(&s.id) == path
-            }) {
-                // Fields and properties (a delegate field, say) are members too,
-                // though the call index does not hold them.
-                let field = self.modules.file(&part.file_path).is_some_and(|f| {
-                    f.symbols
-                        .iter()
-                        .any(|m| m.container_id == part.id && m.name == name)
-                });
-                if field
-                    || all
-                        .iter()
-                        .any(|m| m.language == "C#" && m.container_id == part.id)
-                {
-                    return true;
-                }
-                let bases = part.signature.split_once(':').map_or("", |(_, rest)| rest);
-                let bases = bases.split(" where ").next().unwrap_or_default();
-                let bases = re!(r"<[^<>]*>").replace_all(bases, "");
-                for base in bases.split(',') {
-                    let base = base.trim().rsplit('.').next().unwrap_or_default();
-                    if !base.is_empty() {
-                        queue.extend(types(base));
-                    }
-                }
-            }
-        }
-        false
-    }
-
     pub(super) fn python_target(
         &self,
         from: Option<&Symbol>,
@@ -394,14 +298,10 @@ impl Calls<'_> {
                 .type_imports
                 .csharp_static_types(&self.source.path, at)
                 .collect();
-            // C# member lookup finds the caller's own and inherited members
-            // first. Walk the hierarchy only when a static import exists.
-            if !types.is_empty()
-                && !from.is_some_and(|f| {
-                    csharp_local_declares(self.source, f, name)
-                        || self.csharp_hierarchy_declares(f, name, all)
-                })
-            {
+            // The scope chain first: locals and parameters, then members of
+            // the enclosing types, their partial parts and bases. Built only
+            // when a static import exists.
+            if !types.is_empty() && !from.is_some_and(|f| self.csharp_scope_declares(f, name)) {
                 let members: Vec<_> = all
                     .iter()
                     .copied()

@@ -1592,3 +1592,163 @@ fn a_qualified_php_call_is_not_bound_to_an_included_namesake() {
             .is_none_or(|r| r.reason != "PHP function call resolved through included file")
     );
 }
+
+// The scope chain: every nearer declaration hides a `using static` member.
+#[test]
+fn csharp_scope_chain_shadows_a_static_import() {
+    let logger = "namespace N { public static class Logger { public static void Write() {} } }";
+    let base = "namespace App { public class Base { protected void Write() {} } }";
+    let outer_part = "namespace App { public partial class Outer { void Write() {} } }";
+    let user = "using static N.Logger;
+namespace App {
+  public partial class Outer {
+    class Inner { void Run() { Write(); } }
+  }
+  public class C : Base {
+    void Inherited() { Write(); }
+  }
+  public class D {
+    void Write(int x) {}
+    void Member() { Write(); }
+    void Local() { System.Action Write = () => {}; Write(); }
+    void Parameter(System.Action Write) { Write(); }
+    void Nested() { void Write() {} Write(); }
+    void Control() { Write(); }
+  }
+}";
+    let control =
+        "using static N.Logger;\nnamespace App { public class E { void Control() { Write(); } } }";
+    let rows = snapshot(
+        &[
+            ("A.cs", user),
+            ("E.cs", control),
+            ("L.cs", logger),
+            ("B.cs", base),
+            ("P.cs", outer_part),
+        ],
+        true,
+    );
+    // The reproduction: partial Outer declares Write in another file.
+    for from in [
+        "method:Outer.Inner.Run",
+        "method:Inner.Run",
+        "method:C.Inherited",
+        "method:D.Member",
+        "method:D.Local",
+        "method:D.Parameter",
+        "method:D.Nested",
+        "method:D.Control",
+    ] {
+        assert!(
+            edge(&rows, "CALLS", from, "L.cs:method:Logger.Write")
+                .is_none_or(|r| r.resolution != "import_resolved"),
+            "{from}"
+        );
+    }
+    // The unshadowed control keeps its edge.
+    resolved(
+        &rows,
+        "CALLS",
+        "method:E.Control",
+        "L.cs:method:Logger.Write",
+    );
+}
+
+// The scope chain: every nearer declaration hides a `use`d path head.
+#[test]
+fn rust_scope_chain_shadows_an_imported_head() {
+    let lib = "mod wrap;
+use crate::wrap::Wrapper;
+fn nested_item() {
+    struct Wrapper;
+    impl Wrapper { fn build() -> Self { Wrapper } }
+    Wrapper::build();
+}
+fn generic<Wrapper: Default>() { Wrapper::build(); }
+pub struct Holder<T>(T);
+impl<Wrapper> Holder<Wrapper> { fn impl_generic() { Wrapper::build(); } }
+mod inner {
+    struct Wrapper;
+    fn in_module() { Wrapper::build(); }
+}
+";
+    // The control sits in its own module, beside the same import.
+    let control = "use crate::wrap::Wrapper;\nfn control() { Wrapper::build(); }";
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/control.rs", control),
+        (
+            "src/wrap.rs",
+            "pub struct Wrapper;\nimpl Wrapper { pub fn build() -> Self { Wrapper } }",
+        ),
+        (
+            "src/other.rs",
+            "pub struct Wrapper;\nimpl Wrapper { pub fn build() -> Self { Wrapper } }",
+        ),
+    ];
+    let rows = snapshot(&files, true);
+    for from in [
+        "function:nested_item",
+        "function:generic",
+        "method:Holder.impl_generic",
+        "function:in_module",
+    ] {
+        assert!(
+            edge(&rows, "CALLS", from, "src/wrap.rs:method:Wrapper.build")
+                .is_none_or(|r| r.resolution != "import_resolved"),
+            "{from}: {rows:#?}"
+        );
+    }
+    resolved(
+        &rows,
+        "CALLS",
+        "function:control",
+        "src/wrap.rs:method:Wrapper.build",
+    );
+}
+
+// Locals and parameters named like a bound module head hide it, too.
+#[test]
+fn rust_scope_chain_locals_and_parameters_hide_a_module_head() {
+    let lib = "mod jobs;
+use crate::jobs as j;
+fn local() { let j = Runner; j::start(); }
+fn parameter(j: Runner) { j::start(); }
+fn control() { j::start(); }";
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn start() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    for from in ["function:local", "function:parameter"] {
+        assert!(
+            edge(&rows, "CALLS", from, "src/jobs.rs:function:start")
+                .is_none_or(|r| r.resolution != "import_resolved"),
+            "{from}"
+        );
+    }
+    resolved(
+        &rows,
+        "CALLS",
+        "function:control",
+        "src/jobs.rs:function:start",
+    );
+}
+
+// Reproduction of 01MAMYG856ST: the enclosing type's partial part declares
+// the name, in another file.
+#[test]
+fn csharp_enclosing_partial_member_hides_a_static_import() {
+    let logger = "namespace N { public static class Logger { public static void Write() {} } }";
+    let outer = "using static N.Logger;\nnamespace App { public partial class Outer { class Inner { void Run() { Write(); } } } }";
+    let part = "namespace App { public partial class Outer { static void Write() {} } }";
+    let rows = snapshot(&[("A.cs", outer), ("P.cs", part), ("L.cs", logger)], true);
+    for r in rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with("Run"))
+    {
+        assert!(!r.to_id.ends_with("L.cs:method:Logger.Write"), "{r:?}");
+    }
+}

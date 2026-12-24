@@ -1054,7 +1054,7 @@ impl<'a> Calls<'a> {
                 .copied()
                 .filter(eligible.clone())
                 .any(|s| s.language == self.source.language && !is_type(s))
-                || from.is_some_and(|f| full_calls::csharp_local_declares(self.source, f, name)))
+                || from.is_some_and(|f| self.csharp_scope_declares(f, name)))
         {
             return Choice::Unconstrained;
         }
