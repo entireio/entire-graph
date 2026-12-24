@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "1127699d38ba",
+  "strategy": "manual-commit",
+  "branch": "codex/3544-secret-redaction",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/callsite.go",
+    "internal/redact/redact.go",
+    "internal/redact/redact_test.go",
+    "internal/redact/testdata/secret-cases.json"
+  ],
+  "sessions": [
+    {
+      "metadata": "/11/27699d38ba/0/metadata.json",
+      "transcript": "/11/27699d38ba/0/full.jsonl",
+      "compact_transcript": "/11/27699d38ba/0/transcript.jsonl",
+      "content_hash": "/11/27699d38ba/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 9573,
+    "cache_read_tokens": 4757038,
+    "output_tokens": 5444,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 390,
+    "layers": {
+      "betterleaks": 248,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 107,
+      "credentialed_uri": 43,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "2bed7cac62d4400e3cddd478b061dcbf3f35e5a2"
+  ]
+}
