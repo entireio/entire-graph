@@ -94,3 +94,25 @@ func TestSkippedNameMentionsChecksWholeWordsInUnreadFiles(t *testing.T) {
 		t.Fatalf("mentions = %+v (total %d), want only exact.go", mentions, total)
 	}
 }
+
+// An ignored file too large to read is still searched, by Git, for the name.
+func TestSkippedNameMentionsSearchesAnOversizedIgnoredFile(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	pad := strings.Repeat("// padding to pass the parser's input limit\n", 110000)
+	write(t, repo, ".graphignore", "gen/\n")
+	write(t, repo, "a.go", "package p\n")
+	write(t, repo, "gen/huge.go", "package gen\n\nfunc HugeFn() {}\n"+pad)
+	write(t, repo, "gen/near.go", "package gen\n\nfunc HugeFnX() {}\n"+pad)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	mentions, total, err := SkippedNameMentions(t.Context(), repo, ProviderSnapshotOptions{NoNetwork: true}, nil, "HugeFn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(mentions) != 1 || mentions[0].Path != "gen/huge.go" || mentions[0].Reason != MentionRepoIgnored {
+		t.Fatalf("mentions = %+v (total %d), want gen/huge.go as repo_ignored", mentions, total)
+	}
+}

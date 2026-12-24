@@ -244,10 +244,11 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 		return nil, 0, err
 	}
 	pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_$])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_$])`)
-	// The oversized and failed files are the ones expected to refuse a read.
-	// Git checks the whole word in them, case-sensitively, as the pattern does
-	// for the files read here: its substring hit alone would name a file that
-	// only holds a longer identifier.
+	// A candidate the reader refuses (too large, minified, failed, or an
+	// oversized ignored or vendored file) is checked by Git for the whole word,
+	// case-sensitively, as the pattern does for the files read here: its
+	// substring hit alone would name a file that only holds a longer
+	// identifier. Candidates are text files already (GrepTreePathsInFiles).
 	// Each read file is matched as it is read and only the verdict is kept, so
 	// memory holds one file at a time however many candidates there are.
 	var unread []string
@@ -257,10 +258,7 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 			readMatched[path] = pattern.MatchString(content)
 			continue
 		}
-		switch byPath[path].Reason {
-		case SkipSize, SkipMinified, MentionPartialFailure:
-			unread = append(unread, path)
-		}
+		unread = append(unread, path)
 	}
 	wordHits := map[string]bool{}
 	if len(unread) > 0 {
