@@ -45,12 +45,12 @@ pub(crate) struct Scopes {
 
 /// Every `from module import ...` statement, found in the syntax tree so
 /// that any statement boundary counts. Each entry is the module text and
-/// either None for `*` or the names imported under their own name.
+/// either None for `*` or the imported (original, local) name pairs.
 /// None means the parse failed or exceeded `timeout_us`.
 pub(crate) fn from_imports(
     source: &str,
     timeout_us: Option<u64>,
-) -> Option<Vec<(String, Option<Vec<String>>)>> {
+) -> Option<Vec<(String, Option<Vec<(String, String)>>)>> {
     #[cfg(test)]
     FROM_IMPORT_PARSES.with(|n| n.set(n.get() + 1));
     let mut parser = Parser::new(unsafe { tree_sitter_python() });
@@ -87,11 +87,10 @@ pub(crate) fn from_imports(
             }
             match item.ty() {
                 b"wildcard_import" => star = true,
-                b"dotted_name" => names.push(text(item)),
+                b"dotted_name" => names.push((text(item), text(item))),
                 b"aliased_import" => {
-                    let name = item.field(b"name").map(text);
-                    if name.is_some() && name == item.field(b"alias").map(text) {
-                        names.extend(name);
+                    if let (Some(name), Some(alias)) = (item.field(b"name"), item.field(b"alias")) {
+                        names.push((text(name), text(alias)));
                     }
                 }
                 _ => {}

@@ -516,10 +516,27 @@ impl Calls<'_> {
     /// included.
     fn star_imported(&self) -> PythonStars {
         let mut stars = PythonStars::default();
-        // A path walked for every name it exposes (None), or only for one
-        // name it re-exports by name (Some).
-        let mut pending: Vec<(String, Option<String>)> = vec![(self.source.path.clone(), None)];
+        // A path walked for every name it exposes (None), or for one name
+        // it re-exports (Some((name in this module, name the caller sees))).
+        // Aliases are followed; a target counts only when the name finally
+        // defined is the one the caller sees. `seen` stops cycles.
+        let mut pending: Vec<(String, Option<(String, String)>)> =
+            vec![(self.source.path.clone(), None)];
         let mut seen = HashSet::new();
+        let mut follow =
+            |target: &str,
+             name: String,
+             top: String,
+             stars: &mut PythonStars,
+             pending: &mut Vec<(String, Option<(String, String)>)>| {
+                let stem = python_stem(target).to_owned();
+                if name == top {
+                    stars.named.insert((stem.clone(), name.clone()));
+                }
+                if seen.insert((stem, name.clone(), top.clone())) {
+                    pending.push((target.to_owned(), Some((name, top))));
+                }
+            };
         while let Some((path, only)) = pending.pop() {
             let Some(file) = self.modules.file(&path) else {
                 continue;
@@ -533,38 +550,37 @@ impl Calls<'_> {
                     .modules
                     .resolve(&path, &module)
                     .map(|(i, ..)| self.modules.path(i));
+                let Some(target) = target else {
+                    continue;
+                };
                 let Some(names) = names else {
-                    let Some(target) = target else {
-                        continue;
-                    };
-                    if let Some(name) = &only {
+                    match &only {
                         // The followed name may come through a further star.
-                        stars
-                            .named
-                            .insert((python_stem(target).to_owned(), name.clone()));
-                        if seen.insert((python_stem(target).to_owned(), Some(name.clone()))) {
-                            pending.push((target.to_owned(), Some(name.clone())));
+                        Some((name, top)) => {
+                            follow(target, name.clone(), top.clone(), &mut stars, &mut pending)
                         }
-                    } else if stars.modules.insert(python_stem(target).to_owned()) {
-                        pending.push((target.to_owned(), None));
+                        None => {
+                            if stars.modules.insert(python_stem(target).to_owned()) {
+                                pending.push((target.to_owned(), None));
+                            }
+                        }
                     }
                     continue;
                 };
                 // A star import also exposes the names a walked module
-                // imports by name, such as from core import helper, through
-                // any number of further named re-exports.
-                let Some(target) = target.filter(|_| walked) else {
+                // imports by name, such as from core import helper or
+                // from core import helper as public, through any number of
+                // further named re-exports.
+                if !walked {
                     continue;
-                };
-                for name in names {
-                    if only.as_ref().is_some_and(|only| *only != name) {
-                        continue;
-                    }
-                    let key = (python_stem(target).to_owned(), name);
-                    stars.named.insert(key.clone());
-                    if seen.insert((key.0.clone(), Some(key.1.clone()))) {
-                        pending.push((target.to_owned(), Some(key.1)));
-                    }
+                }
+                for (original, local) in names {
+                    let top = match &only {
+                        Some((name, top)) if *name == local => top.clone(),
+                        Some(_) => continue,
+                        None => local,
+                    };
+                    follow(target, original, top, &mut stars, &mut pending);
                 }
             }
         }
@@ -572,7 +588,7 @@ impl Calls<'_> {
     }
 }
 
-pub(in crate::edges) type FromImports = std::rc::Rc<Vec<(String, Option<Vec<String>>)>>;
+pub(in crate::edges) type FromImports = std::rc::Rc<Vec<(String, Option<Vec<(String, String)>>)>>;
 
 impl Calls<'_> {
     /// A Python file's from-imports, parsed once per snapshot under the

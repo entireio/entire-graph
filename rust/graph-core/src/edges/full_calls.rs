@@ -1053,6 +1053,10 @@ async function shadow(work){ work() }"#,
             ("nsx/inner.ts", "namespace NSO.inner {\n  export function innerCall() { return outerFn(); }\n}\nnamespace NSD {\n  export function shallowCall() { return deepFn(); }\n}"),
             ("nsx/spaced.ts", "namespace NSS . inner {\n  export function spacedHelper() { return 1; }\n}"),
             ("nsx/unspaced.ts", "namespace NSS.inner {\n  export function spacedRun() { return spacedHelper(); }\n}"),
+            ("pya/core.py", "def aliasedHelper():\n    return 1\ndef renamedOnly():\n    return 2"),
+            ("pya/bridge.py", "from core import aliasedHelper as renamedHop\nfrom core import renamedOnly as publicName"),
+            ("pya/facade.py", "from bridge import renamedHop as aliasedHelper\nfrom bridge import publicName"),
+            ("pya/caller.py", "from facade import *\ndef aliasCaller():\n    aliasedHelper()\n    return renamedOnly()"),
             ("pyc/a.py", "from b import *\ndef cycCaller():\n    return cycTarget()"),
             ("pyc/b.py", "from a import *\ndef cycTarget():\n    return 1"),
             ("pyn/x.py", "from y import loopName"),
@@ -1103,6 +1107,14 @@ async function shadow(work){ work() }"#,
             ] {
                 assert!(!calls(from, to), "{full} {from} -> {to} {rows:?}");
             }
+            // renamedOnly is visible only as publicName, not by its own name.
+            assert!(
+                !calls(
+                    "caller.py:function:aliasCaller",
+                    "pya/core.py:function:renamedOnly"
+                ),
+                "{full} {rows:?}"
+            );
             // NSD cannot see a member of the nested NSD.deep.
             assert!(
                 !calls("inner.ts:function:shallowCall", "outer.ts:function:deepFn"),
@@ -1209,6 +1221,11 @@ async function shadow(work){ work() }"#,
                 (
                     "unspaced.ts:function:spacedRun",
                     "spaced.ts:function:spacedHelper",
+                ),
+                // Aliases along the re-export chain are followed.
+                (
+                    "caller.py:function:aliasCaller",
+                    "pya/core.py:function:aliasedHelper",
                 ),
                 // A star-import cycle terminates and still resolves.
                 ("a.py:function:cycCaller", "pyc/b.py:function:cycTarget"),
