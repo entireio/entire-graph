@@ -1,0 +1,153 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
+)
+
+// resolveRepoCacheDir is resolveCacheDir for a command that works on one
+// repository. Two things differ from the plain precedence:
+//
+//   - A relative cache path (from --cache-dir or ENTIRE_PLUGIN_DATA_DIR) is
+//     resolved against the repository root, not the directory the command runs
+//     from. Otherwise `index` at the root and `query --repo ..` from a
+//     subfolder each make their own cache and the index never warms the query.
+//   - A cache directory that lands inside the repository is added to the
+//     repository's `info/exclude`, so `git status` stays clean and the
+//     working-tree walk (which honours Git's standard excludes) never indexes
+//     the cache's own files as source.
+//
+// Failing to write the exclude entry never fails the command: the cache still
+// works, it is only visible to Git.
+func resolveRepoCacheDir(ctx context.Context, repo, flagValue, pluginDataDir string) string {
+	dir := resolveCacheDir(flagValue, pluginDataDir)
+	if dir == "" || repo == "" {
+		return dir
+	}
+	root, err := filepath.Abs(repo)
+	if err != nil {
+		return dir
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(root, dir)
+	}
+	dir = filepath.Clean(dir)
+	if rel, ok := cacheDirInsideRepo(root, dir); ok && !strings.ContainsAny(rel, "\n\r") {
+		_ = excludeCacheDirFromRepo(ctx, root, rel)
+	}
+	return dir
+}
+
+// cacheDirInsideRepo reports the slash-separated path of dir below root, when
+// dir is strictly inside root. Symlinks are resolved on both sides where they
+// exist, so a cache reached through a link into the checkout is still found.
+func cacheDirInsideRepo(root, dir string) (string, bool) {
+	if rel, ok := strictlyBelow(root, dir); ok {
+		return rel, true
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", false
+	}
+	return strictlyBelow(realRoot, evalExistingPrefix(dir))
+}
+
+func strictlyBelow(root, dir string) (string, bool) {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	rel = filepath.ToSlash(rel)
+	// The repository's own metadata is already invisible to every walk.
+	if rel == ".git" || strings.HasPrefix(rel, ".git/") {
+		return "", false
+	}
+	return rel, true
+}
+
+// evalExistingPrefix resolves symlinks in the longest existing prefix of path
+// and keeps the not-yet-created remainder, because the cache directory itself
+// may not exist before the first write.
+func evalExistingPrefix(path string) string {
+	rest := ""
+	current := path
+	for {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
+}
+
+// excludeCacheDirFromRepo appends an anchored `/<rel>/` pattern to the
+// repository's info/exclude unless an equivalent line is already there.
+// info/exclude is local to the clone and never committed, so this changes
+// nothing a collaborator sees.
+func excludeCacheDirFromRepo(ctx context.Context, root, rel string) error {
+	path, err := gitutil.InfoExcludePath(ctx, root)
+	if err != nil {
+		return err
+	}
+	existing, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	pattern := "/" + escapeExcludePattern(rel) + "/"
+	for _, line := range strings.Split(string(existing), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == pattern || line == strings.TrimSuffix(pattern, "/") {
+			return nil
+		}
+	}
+	var entry bytes.Buffer
+	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
+		entry.WriteByte('\n')
+	}
+	entry.WriteString("# entire graph cache directory\n")
+	entry.WriteString(pattern)
+	entry.WriteByte('\n')
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(entry.Bytes()); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+// escapeExcludePattern makes every byte of a path literal in a gitignore
+// pattern: glob metacharacters and trailing spaces. The leading `/` already
+// keeps a `#` or `!` from starting the line.
+func escapeExcludePattern(rel string) string {
+	var out strings.Builder
+	for index := 0; index < len(rel); index++ {
+		switch c := rel[index]; c {
+		case '\\', '*', '?', '[', ']':
+			out.WriteByte('\\')
+			out.WriteByte(c)
+		case ' ':
+			if strings.TrimRight(rel[index:], " ") == "" {
+				out.WriteByte('\\')
+			}
+			out.WriteByte(c)
+		default:
+			out.WriteByte(c)
+		}
+	}
+	return out.String()
+}

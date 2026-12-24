@@ -89,7 +89,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	if cacheDir == "" {
 		return errors.New("index requires --cache-dir or ENTIRE_PLUGIN_DATA_DIR: this platform has no resolvable per-user cache directory")
 	}

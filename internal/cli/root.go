@@ -737,7 +737,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	} else if compact {
 		cacheMode = "snapshot:compact-ndjson-v1"
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	useCache := !flags.DisableCache && !flags.Worktree && !scip && cacheDir != ""
 	var commit, tree string
 	cacheContext := ctx

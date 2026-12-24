@@ -48,7 +48,9 @@ without version linker flags reports `dev`.
 ## Cache
 
 Queries build a snapshot of the repository graph and cache it as compressed
-derivative state. Nothing in the cache modifies repository files, and deleting
+derivative state. Nothing in the cache modifies repository files (a cache root
+inside the work tree adds one line to the clone-local `.git/info/exclude`, see
+below), and deleting
 the cache directory costs a rebuild, nothing else.
 
 ### Location
@@ -61,6 +63,15 @@ and `edges`. Of the interactive commands, only `explain` stops at
 `ENTIRE_PLUGIN_DATA_DIR` and
 rebuilds when neither the flag nor the variable is set. Repositories and
 worktrees sharing a cache root use keys to separate entries.
+
+For these repository commands a relative cache path, from the flag or the
+variable, is resolved against the repository root rather than the directory
+the command runs from, so `index` at the root warms `query --repo ..` run from
+a subfolder. A cache root inside the repository's work tree is added to the
+repository's `info/exclude` (the common one for linked worktrees): `git status`
+stays clean and working-tree reads never index cache files as source. That
+file is local to the clone and never committed. `stats` and `statusline` take
+a cache path as given.
 
 The caller-selected cache root is the filesystem trust boundary and may itself
 be a symlink. Beneath it, Entire Graph owns the family and version directories;
