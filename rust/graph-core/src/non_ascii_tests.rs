@@ -833,6 +833,17 @@ fn masking_never_ends_a_heredoc() {
             &["run", "\u{c9}cran"][..],
         ),
         (
+            "punct.rb",
+            "text = <<\"Xx!\"\n\u{c9}!\n\"\nXx!\n\ndef run; 1; end\nclass \u{c9}cran; end\n",
+            &["run", "\u{c9}cran"][..],
+        ),
+        (
+            "append.rb",
+            // `(1)<<Shift` is a shift: no heredoc, so the constant is masked.
+            "list = []\nlist << Item\nbits = (1)<<Shift\nclass \u{c9}cran\n  def run; 1; end\nend\n",
+            &["run", "\u{c9}cran"][..],
+        ),
+        (
             "quoted.ml",
             "let s = {xx|a|\u{e9}}\"b|xx}\nlet caf\u{e9}_total () = 1\nlet run () = caf\u{e9}_total ()\n",
             &["caf\u{e9}_total", "run"][..],
