@@ -6,6 +6,7 @@ and reports the SCIP export separately.
 
 The results below describe Phase 1. Related measurements cover
 [254 pairs on Django, TiDB and Prometheus](large.md), the
+[Phase 2 comparison of 198 agent pairs](integrated.md), the
 [Phase 2 full SCIP export cost](profile.md) and the
 [Phase 3 annotation experiment](agent_sites.md). The annotation timings
 exclude graph lookup and rendering.

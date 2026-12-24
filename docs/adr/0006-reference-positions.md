@@ -284,6 +284,22 @@ and median companion peak RSS rose from 61.4 to 66.3 MiB. The per-edge
 cap does not bound memory across many distinct edges. These measurements
 apply only to export.
 
+#### Agent performance after Phase 2
+
+The [integrated comparison](../../bench/scip/integrated.md) tested
+`a1d630940` against `87b41c928` with collection off for agent commands.
+All 198 agent pairs matched on JSON after stripping timings. All 12 cold
+index pairs matched on SQLite and total cache bytes. Three initial p95
+increases cleared on 20-pair repeats. Context p95 was still 11.2% higher,
+below the 15% threshold. Verified clean-query p95 changed by −6.7% on
+the repeated-call fixture and +0.2% on medium.
+
+No regression reproduced under these gates. Among the large repositories
+only Prometheus was rerun, with two pairs per command. Cold indexing
+took 20.17 → 21.93 seconds (+8.7% against a 39.0% noise threshold).
+Both builds fell back to 384 files for worktree queries. This limited
+sample cannot exclude a smaller regression on large repositories.
+
 ### Phase 3 — Decide whether agents benefit
 
 **Keep current agent behavior.** The [annotation experiment](../../bench/scip/agent_sites.md)
