@@ -390,6 +390,9 @@ pub(crate) struct ModuleFacts {
     pub hidden: Vec<std::ops::Range<usize>>,
     /// Bodies of namespaces with their dotted path.
     pub namespaces: Vec<(String, std::ops::Range<usize>)>,
+    /// Every local name the file binds, with the byte range of its scope:
+    /// parameters, catch parameters, var, let, const and declarations.
+    pub bindings: Vec<(String, std::ops::Range<usize>)>,
 }
 
 impl ModuleFacts {
@@ -1757,6 +1760,8 @@ impl Scan {
                 .iter()
                 .any(|(bound, scope)| bound == name && scope.contains(at))
         });
+        bindings.sort_by(|a, b| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
+        facts.bindings = bindings;
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);

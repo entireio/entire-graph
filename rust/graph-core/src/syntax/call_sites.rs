@@ -97,7 +97,7 @@ static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
 
 pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
-        Language::Clojure => true,
+        Language::Clojure | Language::Go => true,
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
         Language::Php => src.windows(3).any(|s| s == b"..."),
@@ -136,14 +136,16 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
     let mut todo = vec![root];
     // Depth-first order keeps a parameter active through nested lambdas,
     // and expires it before scanning the next sibling.
-    let mut params = Vec::<(&[u8], usize)>::new();
+    // (name, active from, scope end). A Go local is active only after its
+    // own declaration, so `cb := func() { cb() }` still calls the outer cb.
+    let mut params = Vec::<(&[u8], usize, usize)>::new();
     while let Some(n) = todo.pop() {
         if lang == Language::Clojure && n.ty() == b"syn_quoting_lit" {
             syntax_quote(n, &mut ranges, &mut todo);
             continue;
         }
         // Expire the preceding lambda before a sibling pushes a new binding.
-        while params.last().is_some_and(|(_, end)| *end <= n.start()) {
+        while params.last().is_some_and(|(_, _, end)| *end <= n.start()) {
             params.pop();
         }
         let children = n.children();
@@ -173,7 +175,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                             .into_iter()
                             .filter(|c| c.ty() == b"simple_identifier")
                         {
-                            params.push((id.text(src), n.end()));
+                            params.push((id.text(src), 0, n.end()));
                         }
                     }
                 }
@@ -183,7 +185,60 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                 // Only a bare callee can be mistaken for a member call.
                 // Retain receiver, declaration and argument text for inference.
                 if let Some(callee) = children.first().filter(|c| c.ty() == b"simple_identifier") {
-                    if params.iter().any(|&(name, _)| name == callee.text(src)) {
+                    if params.iter().any(|&(name, _, _)| name == callee.text(src)) {
+                        ranges.push(callee.start()..callee.end());
+                    }
+                }
+                false
+            }
+            // A method signature inside an interface type is never a call.
+            (Language::Go, b"interface_type") => true,
+            (Language::Go, b"function_declaration" | b"method_declaration" | b"func_literal") => {
+                // Parameters, the receiver and named results shadow
+                // package-level and imported functions in the body.
+                for list in children.iter().filter(|c| c.ty() == b"parameter_list") {
+                    for param in list.children() {
+                        for id in param
+                            .children()
+                            .into_iter()
+                            .filter(|c| c.ty() == b"identifier")
+                        {
+                            params.push((id.text(src), n.start(), n.end()));
+                        }
+                    }
+                }
+                false
+            }
+            (Language::Go, b"short_var_declaration" | b"var_spec" | b"range_clause") => {
+                let names = if n.ty() == b"var_spec" {
+                    children
+                        .iter()
+                        .filter(|c| c.ty() == b"identifier")
+                        .copied()
+                        .collect()
+                } else {
+                    n.field(b"left")
+                        .map(|left| {
+                            left.children()
+                                .into_iter()
+                                .filter(|c| c.ty() == b"identifier")
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
+                };
+                if let Some(end) = go_scope_end(n) {
+                    for id in names {
+                        params.push((id.text(src), n.end(), end));
+                    }
+                }
+                false
+            }
+            (Language::Go, b"call_expression") => {
+                if let Some(callee) = n.field(b"function").filter(|c| c.ty() == b"identifier") {
+                    if params
+                        .iter()
+                        .any(|&(name, from, _)| name == callee.text(src) && from <= callee.start())
+                    {
                         ranges.push(callee.start()..callee.end());
                     }
                 }
@@ -200,12 +255,38 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
     ranges
 }
 
+// The end of the block a Go local belongs to. A package-level var has
+// none: it is a package member, which the resolver handles.
+fn go_scope_end(n: Node) -> Option<usize> {
+    let mut p = n.parent();
+    while let Some(node) = p {
+        match node.ty() {
+            b"source_file" => return None,
+            b"block"
+            | b"for_statement"
+            | b"if_statement"
+            | b"expression_switch_statement"
+            | b"type_switch_statement"
+            | b"select_statement"
+            | b"expression_case"
+            | b"type_case"
+            | b"default_case"
+            | b"communication_case"
+            | b"func_literal"
+            | b"function_declaration"
+            | b"method_declaration" => return Some(node.end()),
+            _ => p = node.parent(),
+        }
+    }
+    None
+}
+
 // Cached inputs already have symbols. Rebuild only the transient syntax
 // ranges, in the same worker pool as newly parsed inputs.
 pub(crate) fn restore(f: &mut File, full: bool) {
     let parsed = match f.language.as_str() {
         "C" if full => c_family::parse(f),
-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" => {
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" => {
             parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
         }
         _ => return,

@@ -625,6 +625,10 @@ pub fn resolve_masked(
             .symbols
             .iter()
             .find(|s| s.kind == "component" && js(&f.language));
+        // Symbols that share a line with a sibling, such as members of a
+        // one-line Rust impl, are scanned by their exact byte range so one
+        // member's declaration is not read as a call from the other.
+        let shared = shared_lines(&f.symbols);
         for (index, from) in f.symbols.iter().enumerate() {
             if component.is_some()
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
@@ -648,7 +652,8 @@ pub fn resolve_masked(
                         | "Kotlin"
                         | "PHP"
                         | "SQL"
-                ))
+                )
+                || shared.contains(&index))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
@@ -703,7 +708,8 @@ pub fn resolve_masked(
                 }
             } else if !is_type(from) {
                 if let Some(go) = go {
-                    go.scan(f, Some(from), block, range.start, emit);
+                    // Interface method specs and calls of locals are excluded.
+                    go.scan(f, Some(from), executable, range.start, emit);
                 } else if let Some(c) = c {
                     c.scan(f, Some(from), call_block, &calls.children, emit);
                 } else if scans(&f.language) {
@@ -907,6 +913,36 @@ pub fn resolve_masked(
     }
     failures.extend(scope_failures.into_inner().into_values());
     failures
+}
+
+/// Indexes of symbols that share their first or last line with a sibling
+/// that neither contains them nor is contained in them.
+fn shared_lines(symbols: &[Symbol]) -> HashSet<usize> {
+    let mut starts: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut ends: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, s) in symbols.iter().enumerate() {
+        starts.entry(s.start_line).or_default().push(i);
+        ends.entry(s.end_line).or_default().push(i);
+    }
+    let nested = |a: &Symbol, b: &Symbol| {
+        a.source_start_byte <= b.source_start_byte && b.source_end_byte <= a.source_end_byte
+    };
+    let mut shared = HashSet::new();
+    for (i, s) in symbols.iter().enumerate() {
+        let touching = starts
+            .get(&s.end_line)
+            .into_iter()
+            .chain(ends.get(&s.start_line))
+            .flatten()
+            .map(|&j| &symbols[j]);
+        if touching
+            .into_iter()
+            .any(|o| o.id != s.id && o.source_end_byte > 0 && !nested(o, s) && !nested(s, o))
+        {
+            shared.insert(i);
+        }
+    }
+    shared
 }
 
 struct Calls<'a> {

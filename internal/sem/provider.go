@@ -54,6 +54,19 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 41 (trail #3459): the Rust engine no longer turns attributes
+	// or locals into symbols, and no longer drops a declaration behind an
+	// attribute. An Objective-C class, implementation or protocol after
+	// `__attribute__((...))` is named by its own identifier instead of the
+	// attribute's argument; a C or C++ attribute (`__attribute__`,
+	// `__declspec`, `alignas`, `[[...]]`) no longer yields a symbol or hides
+	// the declaration it decorates; a Swift `let`/`var` inside a function,
+	// accessor or closure is no longer a field. Relations change with them:
+	// unbound bare calls resolve only to names in scope (Python star imports
+	// honour __all__ and private names; Go builtins, parameters and locals
+	// never bind elsewhere) and one-line members do not call each other.
+	// Revisions 38 to 40 are held by other open changes.
+	//
 	// Revision 37: HCL block signatures stop at the block header and
 	// secret-shaped top-level settings show a redaction marker. IDs are
 	// unchanged, but cached snapshots of the same tree must not keep serving
@@ -188,7 +201,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "37"
+	IdentityRevision     = "41"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

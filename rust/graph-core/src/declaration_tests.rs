@@ -412,3 +412,49 @@ fn object_arrow_can_invoke_same_named_module_function() {
         }
     }
 }
+
+#[test]
+fn attributes_are_not_declarations() {
+    // A leading attribute must neither name a class nor hide a declaration.
+    declarations("Objective-C", "A.h",
+        "__attribute__((objc_root_class))\n@interface Root\n- (void)go;\n@end\n__attribute__((visibility(\"default\")))\n@interface Vis : Root\n@end\n__attribute__((objc_subclassing_restricted))\n@protocol Proto\n- (void)p;\n@end\n",
+        "class:Root class:Vis interface:Proto");
+    declarations("Objective-C", "A.m",
+        "#import \"A.h\"\n__attribute__((objc_root_class))\n@implementation Root\n- (void)go {}\n@end\n",
+        "class:Root method:Root.go");
+    declarations("C", "a.c",
+        "struct __attribute__((packed)) Packed { int a; };\n__attribute__((visibility(\"default\"))) int vis_fn(void) { return 1; }\n__attribute__((noreturn)) void die(void) { for (;;) {} }\n__declspec(dllexport) void exported(void) {}\n",
+        "struct:Packed field:Packed.a function:vis_fn function:die function:exported");
+    declarations("C++", "k.cpp",
+        "class [[nodiscard]] Keep { public: int v(); };\nstruct alignas(16) Aligned { int a; };\n[[nodiscard]] int pure_fn() { return 1; }\nclass __attribute__((visibility(\"default\"))) Vc { void m(); };\n[[deprecated(\"x\")]] void old_fn() {}\n",
+        "class:Keep method:Keep.v struct:Aligned field:Aligned.a function:pure_fn class:Vc method:Vc.m function:old_fn");
+    // The fast profile reads C and C++ declarations from text.
+    for (language, path, source, want) in [
+        ("C", "a.c", "__attribute__((visibility(\"default\"))) int vis_fn(void) { return 1; }\nstruct __attribute__((packed)) Packed { int a; };\n__declspec(dllexport) void exported(void) {}\n", ["vis_fn", "Packed", "exported"]),
+        ("C++", "k.cpp", "struct alignas(16) Aligned { int a; };\n[[nodiscard]] int pure_fn() { return 1; }\nclass __attribute__((visibility(\"default\"))) Vc { void m(); };\n", ["Aligned", "pure_fn", "Vc"]),
+    ] {
+        let mut inv = parse_fixture(language, path, source);
+        inv.full = false;
+        let mut fast = Inventory { key: "repo".into(), ..Default::default() };
+        fast.files = std::mem::take(&mut inv.files);
+        for f in &mut fast.files {
+            f.symbols.clear();
+            f.cached = false;
+        }
+        populate_with_options(&mut fast, 1, false);
+        let names: Vec<_> = fast.files[0].symbols.iter().map(|s| s.name.as_str()).collect();
+        for bad in ["__attribute__", "__declspec", "alignas", "visibility", "packed", "nodiscard"] {
+            assert!(!names.contains(&bad), "{path}: {names:?}");
+        }
+        for name in want {
+            assert!(names.contains(&name), "{path}: {names:?}");
+        }
+    }
+}
+
+#[test]
+fn swift_locals_are_not_fields() {
+    declarations("Swift", "S.swift",
+        "struct P {\n  var x: Int\n  let y = 1\n  static let z = 2\n  var c: Int { let t = 1; return t + x }\n  func f() -> Int {\n    let local = 3\n    guard let g = Optional(1) else { return 0 }\n    if let h = Optional(2) { _ = h }\n    for i in 0..<2 { let inner = i; _ = inner }\n    switch x { case let s: _ = s }\n    let closure = { () -> Int in let cl = 1; return cl }\n    return local + g + closure()\n  }\n}\nenum E { case a; static let shared = 1 }\nclass K { var k = 0; init() { let tmp = 1; k = tmp } }\n",
+        "struct:P field:P.x field:P.y field:P.z field:P.c method:P.f enum:E field:E.a field:E.shared class:K field:K.k method:K.init");
+}

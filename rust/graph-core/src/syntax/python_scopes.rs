@@ -43,14 +43,20 @@ pub(crate) struct Scopes {
     generic: HashMap<String, HashMap<String, bool>>,
 }
 
-/// Every `from module import ...` statement, found in the syntax tree so
-/// that any statement boundary counts. Each entry is the module text and
-/// either None for `*` or the imported (original, local) name pairs.
+/// A Python module's `from module import ...` statements and its literal
+/// `__all__`, found in the syntax tree so that any statement boundary
+/// counts.
+#[derive(Default)]
+pub(crate) struct ModuleImports {
+    /// Module text and either None for `*` or (original, local) pairs.
+    pub(crate) imports: Vec<(String, Option<Vec<(String, String)>>)>,
+    /// The names a module-level `__all__` lists, when every assignment to
+    /// it is a literal list or tuple of strings.
+    pub(crate) all: Option<Vec<String>>,
+}
+
 /// None means the parse failed or exceeded `timeout_us`.
-pub(crate) fn from_imports(
-    source: &str,
-    timeout_us: Option<u64>,
-) -> Option<Vec<(String, Option<Vec<(String, String)>>)>> {
+pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<ModuleImports> {
     #[cfg(test)]
     FROM_IMPORT_PARSES.with(|n| n.set(n.get() + 1));
     let mut parser = Parser::new(unsafe { tree_sitter_python() });
@@ -69,8 +75,54 @@ pub(crate) fn from_imports(
     );
     let src = source.as_bytes();
     let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
-    let mut out = Vec::new();
-    let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut out = ModuleImports::default();
+    // __all__ is read at module level only. Any form other than a literal
+    // list or tuple of plain strings leaves it unknown.
+    let mut all: Option<Vec<String>> = None;
+    let mut known = true;
+    for statement in root.children() {
+        let Some(assign) = statement
+            .children()
+            .into_iter()
+            .find(|c| matches!(c.ty(), b"assignment" | b"augmented_assignment"))
+        else {
+            continue;
+        };
+        if assign.field(b"left").map(|l| l.text(src)) != Some(b"__all__") {
+            continue;
+        }
+        let items = assign
+            .field(b"right")
+            .filter(|r| matches!(r.ty(), b"list" | b"tuple"))
+            .map(|r| r.children());
+        let names: Option<Vec<String>> = items.and_then(|items| {
+            items
+                .into_iter()
+                .map(|item| {
+                    let parts = item.children();
+                    (item.ty() == b"string"
+                        && parts.iter().all(|p| {
+                            matches!(p.ty(), b"string_start" | b"string_content" | b"string_end")
+                        }))
+                    .then(|| {
+                        parts
+                            .iter()
+                            .filter(|p| p.ty() == b"string_content")
+                            .map(|p| text(*p))
+                            .collect::<String>()
+                    })
+                })
+                .collect()
+        });
+        match (names, assign.ty() == b"augmented_assignment") {
+            (Some(names), false) => all = Some(names),
+            (Some(names), true) => all.get_or_insert_with(Vec::new).extend(names),
+            (None, _) => known = false,
+        }
+    }
+    out.all = all.filter(|_| known);
+    let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         if node.ty() != b"import_from_statement" {
             stack.extend(node.children());
@@ -96,9 +148,9 @@ pub(crate) fn from_imports(
                 _ => {}
             }
         }
-        out.push((text(module), (!star).then_some(names)));
+        out.imports.push((text(module), (!star).then_some(names)));
     }
-    out.sort();
+    out.imports.sort();
     Some(out)
 }
 

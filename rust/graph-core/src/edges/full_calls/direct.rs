@@ -420,7 +420,10 @@ impl Calls<'_> {
         match self.source.language.as_str() {
             "Python" => {
                 let stars = self.python_stars.get_or_init(|| self.star_imported());
-                stars.modules.contains(python_stem(&s.file_path))
+                stars
+                    .modules
+                    .get(python_stem(&s.file_path))
+                    .is_some_and(|filters| filters.iter().any(|f| f.allows(&s.name)))
                     || stars
                         .named
                         .contains(&(python_stem(&s.file_path).to_owned(), s.name.to_string()))
@@ -429,7 +432,9 @@ impl Calls<'_> {
                 // A component's script is module scoped. A Vue script can
                 // still declare globals inside declare global.
                 "Svelte" | "Astro" => false,
-                "JavaScript" | "TypeScript" | "Vue" => self.js_visible(from, s),
+                "JavaScript" | "TypeScript" | "Vue" => {
+                    !self.js_shadowed(from, &s.name) && self.js_visible(from, s)
+                }
                 _ => true,
             },
             _ => true,
@@ -482,6 +487,28 @@ impl Calls<'_> {
         }
     }
 
+    /// Report whether the caller's own file binds `name` over the caller,
+    /// as a parameter, catch parameter or local. Such a call never reaches
+    /// another file's function. Without a call position, a binding inside
+    /// the caller counts too: a missing edge is safer than a wrong one.
+    fn js_shadowed(&self, from: Option<&Symbol>, name: &str) -> bool {
+        let mut cache = self.js_scripts.borrow_mut();
+        let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
+            return false;
+        };
+        own.bindings.iter().any(|(bound, scope)| {
+            bound == name
+                && match from {
+                    Some(caller) => {
+                        scope.contains(&caller.source_start_byte)
+                            || (caller.source_start_byte <= scope.start
+                                && scope.end <= caller.source_end_byte)
+                    }
+                    None => scope.start == 0,
+                }
+        })
+    }
+
     fn module_facts<'c>(
         &self,
         cache: &'c mut HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>,
@@ -516,28 +543,18 @@ impl Calls<'_> {
     /// included.
     fn star_imported(&self) -> PythonStars {
         let mut stars = PythonStars::default();
-        // A path walked for every name it exposes (None), or for one name
-        // it re-exports (Some((name in this module, name the caller sees))).
-        // Aliases are followed; a target counts only when the name finally
-        // defined is the one the caller sees. `seen` stops cycles.
-        let mut pending: Vec<(String, Option<(String, String)>)> =
-            vec![(self.source.path.clone(), None)];
-        let mut seen = HashSet::new();
-        let mut follow =
-            |target: &str,
-             name: String,
-             top: String,
-             stars: &mut PythonStars,
-             pending: &mut Vec<(String, Option<(String, String)>)>| {
-                let stem = python_stem(target).to_owned();
-                if name == top {
-                    stars.named.insert((stem.clone(), name.clone()));
-                }
-                if seen.insert((stem, name.clone(), top.clone())) {
-                    pending.push((target.to_owned(), Some((name, top))));
-                }
-            };
-        while let Some((path, only)) = pending.pop() {
+        // A path walked through stars with the export filter of the modules
+        // above it, or for one name it re-exports (Some((name in this module,
+        // name the caller sees))). Aliases are followed; a target counts only
+        // when the name finally defined is the one the caller sees. A star
+        // import binds only a module's literal __all__, or else its names
+        // without a leading underscore. The seen sets stop cycles: filters
+        // only narrow, so each module is walked a bounded number of times.
+        let mut pending: Vec<(String, Walk)> =
+            vec![(self.source.path.clone(), Walk::Star(Exports::default()))];
+        let mut seen_names = HashSet::new();
+        let mut seen_stars = HashSet::new();
+        while let Some((path, walk)) = pending.pop() {
             let Some(file) = self.modules.file(&path) else {
                 continue;
             };
@@ -545,7 +562,24 @@ impl Calls<'_> {
             let Some(imports) = self.from_imports(&path, file) else {
                 continue;
             };
-            for (module, names) in imports.iter().cloned() {
+            // What this module exports through a star, combined with the
+            // modules above it. The caller's own file filters nothing.
+            let here = match &walk {
+                Walk::Star(above) if walked => {
+                    let here = above.and(&imports.all);
+                    let filters = stars
+                        .modules
+                        .entry(python_stem(&path).to_owned())
+                        .or_default();
+                    if !filters.contains(&here) {
+                        filters.push(here.clone());
+                    }
+                    Some(here)
+                }
+                Walk::Star(above) => Some(above.clone()),
+                Walk::Name(..) => None,
+            };
+            for (module, names) in imports.imports.iter().cloned() {
                 let target = self
                     .modules
                     .resolve(&path, &module)
@@ -553,17 +587,35 @@ impl Calls<'_> {
                 let Some(target) = target else {
                     continue;
                 };
+                let stem = python_stem(target).to_owned();
+                let mut follow = |name: String, top: String, stars: &mut PythonStars| {
+                    if name == top {
+                        stars.named.insert((stem.clone(), name.clone()));
+                    }
+                    if seen_names.insert((stem.clone(), name.clone(), top.clone())) {
+                        pending.push((target.to_owned(), Walk::Name(name, top)));
+                    }
+                };
                 let Some(names) = names else {
-                    match &only {
-                        // The followed name may come through a further star.
-                        Some((name, top)) => {
-                            follow(target, name.clone(), top.clone(), &mut stars, &mut pending)
-                        }
-                        None => {
-                            if stars.modules.insert(python_stem(target).to_owned()) {
-                                pending.push((target.to_owned(), None));
+                    match (&walk, &here) {
+                        // The followed name may come through a further star,
+                        // which binds it only if that module exports it.
+                        (Walk::Name(name, top), _) => {
+                            let exported = self
+                                .modules
+                                .file(target)
+                                .and_then(|f| self.from_imports(target, f))
+                                .is_none_or(|m| Exports::default().and(&m.all).allows(name));
+                            if exported {
+                                follow(name.clone(), top.clone(), &mut stars);
                             }
                         }
+                        (Walk::Star(_), Some(here)) => {
+                            if seen_stars.insert((stem.clone(), here.clone())) {
+                                pending.push((target.to_owned(), Walk::Star(here.clone())));
+                            }
+                        }
+                        _ => {}
                     }
                     continue;
                 };
@@ -575,12 +627,13 @@ impl Calls<'_> {
                     continue;
                 }
                 for (original, local) in names {
-                    let top = match &only {
-                        Some((name, top)) if *name == local => top.clone(),
-                        Some(_) => continue,
-                        None => local,
+                    let top = match (&walk, &here) {
+                        (Walk::Name(name, top), _) if *name == local => top.clone(),
+                        (Walk::Name(..), _) => continue,
+                        (Walk::Star(_), Some(here)) if here.allows(&local) => local,
+                        _ => continue,
                     };
-                    follow(target, original, top, &mut stars, &mut pending);
+                    follow(original, top, &mut stars);
                 }
             }
         }
@@ -588,7 +641,48 @@ impl Calls<'_> {
     }
 }
 
-pub(in crate::edges) type FromImports = std::rc::Rc<Vec<(String, Option<Vec<(String, String)>>)>>;
+/// How the star walk reached a module.
+enum Walk {
+    Star(Exports),
+    Name(String, String),
+}
+
+/// The names a chain of star imports lets through: those in every literal
+/// __all__ along it, and, if any module in it has no __all__, only names
+/// without a leading underscore.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub(in crate::edges) struct Exports {
+    all: Option<std::collections::BTreeSet<String>>,
+    public: bool,
+}
+
+impl Exports {
+    fn and(&self, all: &Option<Vec<String>>) -> Self {
+        match all {
+            Some(names) => {
+                let names: std::collections::BTreeSet<String> = names.iter().cloned().collect();
+                Exports {
+                    all: Some(match &self.all {
+                        Some(above) => above.intersection(&names).cloned().collect(),
+                        None => names,
+                    }),
+                    public: self.public,
+                }
+            }
+            None => Exports {
+                all: self.all.clone(),
+                public: true,
+            },
+        }
+    }
+
+    fn allows(&self, name: &str) -> bool {
+        self.all.as_ref().is_none_or(|all| all.contains(name))
+            && !(self.public && name.starts_with('_'))
+    }
+}
+
+pub(in crate::edges) type FromImports = std::rc::Rc<crate::syntax::python_scopes::ModuleImports>;
 
 impl Calls<'_> {
     /// A Python file's from-imports, parsed once per snapshot under the
@@ -626,7 +720,8 @@ impl Calls<'_> {
 
 #[derive(Default)]
 pub(in crate::edges) struct PythonStars {
-    modules: HashSet<String>,
+    // Star-walked module stems with the export filters that reach them.
+    modules: HashMap<String, Vec<Exports>>,
     // (module stem, name) imported by name into a star-imported module.
     named: HashSet<(String, String)>,
 }

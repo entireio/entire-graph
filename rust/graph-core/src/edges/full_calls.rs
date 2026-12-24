@@ -568,6 +568,8 @@ mod tests {
             } else {
                 crate::parse(&f)
             };
+            // Keep syntax call exclusions, as populate does.
+            f.call_exclusions = parsed.call_exclusions;
             f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
             inv.files.push(f)
         }
@@ -1057,6 +1059,13 @@ async function shadow(work){ work() }"#,
             ("pya/bridge.py", "from core import aliasedHelper as renamedHop\nfrom core import renamedOnly as publicName"),
             ("pya/facade.py", "from bridge import renamedHop as aliasedHelper\nfrom bridge import publicName"),
             ("pya/caller.py", "from facade import *\ndef aliasCaller():\n    aliasedHelper()\n    return renamedOnly()"),
+            ("pyall/allpkg/__init__.py", "from .core import *\nfrom .helpers import *\nfrom .dyn import *"),
+            ("pyall/allpkg/core.py", "__all__ = [\"compute\"]\ndef compute():\n    return 1\ndef hiddenAll():\n    return 2"),
+            ("pyall/allpkg/helpers.py", "def assist():\n    return 3\ndef _privateHelper():\n    return 4"),
+            ("pyall/allpkg/dyn.py", "__all__ = names()\ndef dynPublic():\n    return 5\ndef _dynPrivate():\n    return 6"),
+            ("pyall/app.py", "from allpkg import *\ndef allMain():\n    compute()\n    assist()\n    dynPublic()\n    hiddenAll()\n    _dynPrivate()\n    return _privateHelper()"),
+            ("jsp/g.js", "function jcb() { return 1; }"),
+            ("jsp/use.js", "function runParam(jcb) { return jcb(); }\nfunction runCatch() { try {} catch (jcb) { jcb(); } }\nfunction runArrow() { return [1].map((jcb) => jcb()); }\nfunction ctlParam() { return jcb(); }"),
             ("pyc/a.py", "from b import *\ndef cycCaller():\n    return cycTarget()"),
             ("pyc/b.py", "from a import *\ndef cycTarget():\n    return 1"),
             ("pyn/x.py", "from y import loopName"),
@@ -1115,6 +1124,22 @@ async function shadow(work){ work() }"#,
                 ),
                 "{full} {rows:?}"
             );
+            // Names outside __all__ and underscore names are not star-imported.
+            for to in [
+                "core.py:function:hiddenAll",
+                "helpers.py:function:_privateHelper",
+                "dyn.py:function:_dynPrivate",
+            ] {
+                assert!(!calls("app.py:function:allMain", to), "{full} {to}");
+            }
+            // A parameter, catch parameter or callback parameter named jcb
+            // shadows the classic script's global jcb.
+            for from in ["runParam", "runCatch", "runArrow"] {
+                assert!(
+                    !calls(&format!("use.js:function:{from}"), "jsp/g.js:function:jcb"),
+                    "{full} {from}"
+                );
+            }
             // NSD cannot see a member of the nested NSD.deep.
             assert!(
                 !calls("inner.ts:function:shallowCall", "outer.ts:function:deepFn"),
@@ -1227,6 +1252,18 @@ async function shadow(work){ work() }"#,
                     "caller.py:function:aliasCaller",
                     "pya/core.py:function:aliasedHelper",
                 ),
+                // A star import binds a literal __all__, or else public
+                // names when __all__ is not a literal.
+                ("app.py:function:allMain", "allpkg/core.py:function:compute"),
+                (
+                    "app.py:function:allMain",
+                    "allpkg/helpers.py:function:assist",
+                ),
+                (
+                    "app.py:function:allMain",
+                    "allpkg/dyn.py:function:dynPublic",
+                ),
+                ("use.js:function:ctlParam", "jsp/g.js:function:jcb"),
                 // A star-import cycle terminates and still resolves.
                 ("a.py:function:cycCaller", "pyc/b.py:function:cycTarget"),
                 // A file that declares its own require is not CommonJS.
@@ -1235,6 +1272,154 @@ async function shadow(work){ work() }"#,
                 ("caller.py:function:caller", "core.py:function:coreHelper"),
             ] {
                 assert_eq!(calls(from, to), full, "{from} -> {to} {rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_line_members_do_not_call_each_other() {
+        let files = [(
+            "src/lib.rs",
+            "pub struct S;\nimpl S { pub fn a(&self) -> i32 { 1 } pub fn b(&self) -> i32 { 2 } pub fn c(&self) -> i32 { self.a() } }\npub fn ctl(s: &S) -> i32 { s.a() }\n",
+        )];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            let calls = |from: &str, to: &str| has_edge(&rows, "CALLS", from, to);
+            assert!(!calls("method:S.a", "method:S.b"), "{full} {rows:?}");
+            assert!(!calls("method:S.b", "method:S.a"), "{full} {rows:?}");
+            assert!(!calls("method:S.b", "method:S.c"), "{full} {rows:?}");
+            if full {
+                // A real call on the same line and one elsewhere still resolve.
+                assert!(calls("method:S.c", "method:S.a"), "{rows:?}");
+                assert!(calls("function:ctl", "method:S.a"), "{rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn go_bare_calls_reach_only_names_in_scope() {
+        let a = r#"package a
+
+import . "ex/d"
+
+type T struct{ m interface{ Read() int } }
+
+func len(x int) int { return x }
+
+func Builtins(xs []int) int {
+	m := map[int]int{}
+	ch := make(chan int)
+	s := append(xs, 1)
+	delete(m, 1)
+	close(ch)
+	copy(s, xs)
+	clear(m)
+	_ = new(int)
+	_ = cap(s) + max(1, 2) + min(1, 2)
+	_ = real(complex(1, 2)) + imag(complex(1, 2))
+	defer recover()
+	print(1)
+	println(1)
+	panic(1)
+	return len(3)
+}
+
+func Params(cb func() int) (res func() int) {
+	early := later()
+	loc := func() int { return 1 }
+	var later func() int
+	for _, rng := range []func() int{} {
+		rng()
+	}
+	clo := func(clo func() int) int { return clo() }
+	_ = clo
+	_ = early
+	return func() int { return cb() + loc() + res() + later() }
+}
+
+func (t T) Recv(recv func() int) int { return recv() + t.m.Read() }
+
+func Use(r interface{ Read() int }) int { return 0 }
+
+func Generic[G interface{ Read() int }](g G) int { return g.Read() }
+
+func Result() interface{ Read() int } { return nil }
+
+func UsesDot() int { return Dotted() }
+
+func Ctl() int { return Helper() }
+"#;
+        let files = [
+            ("go.mod", "module ex\n\ngo 1.22\n"),
+            ("a/a.go", a),
+            (
+                "a/helper.go",
+                "package a\n\nfunc Helper() int { return 1 }\nfunc later() int { return 2 }\nfunc Read() int { return 3 }\nfunc cb() int { return 4 }\nfunc res() int { return 5 }\nfunc loc() int { return 6 }\nfunc rng() int { return 7 }\nfunc clo() int { return 8 }\nfunc recv() int { return 9 }\n",
+            ),
+            ("b/b.go", concat!("package b\n\n", "func append() int { return 0 }\nfunc cap() int { return 0 }\nfunc clear() int { return 0 }\nfunc close() int { return 0 }\nfunc complex() int { return 0 }\nfunc copy() int { return 0 }\nfunc delete() int { return 0 }\nfunc imag() int { return 0 }\nfunc len() int { return 0 }\nfunc make() int { return 0 }\nfunc max() int { return 0 }\nfunc min() int { return 0 }\nfunc new() int { return 0 }\nfunc panic() int { return 0 }\nfunc print() int { return 0 }\nfunc println() int { return 0 }\nfunc real() int { return 0 }\nfunc recover() int { return 0 }\nfunc cb() int { return 0 }\nfunc res() int { return 0 }\nfunc loc() int { return 0 }\nfunc rng() int { return 0 }\nfunc clo() int { return 0 }\nfunc later() int { return 0 }\nfunc recv() int { return 0 }\nfunc Read() int { return 0 }\n")),
+            ("d/d.go", "package d\n\nfunc Dotted() int { return 1 }\n"),
+        ];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            let calls = |from: &str, to: &str| has_edge(&rows, "CALLS", from, to);
+            // Nothing in package a reaches package b: builtins, parameters,
+            // named results, receivers' parameters, locals, range and
+            // closure parameters never bind there.
+            assert!(
+                !rows.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.contains("a/a.go")
+                    && r.to_id.contains("b/b.go")),
+                "{full} {rows:?}"
+            );
+            // A method signature inside an interface type is never a call,
+            // even to a same-package function of that name.
+            for from in [
+                "field:T.m",
+                "function:Use",
+                "function:Generic",
+                "function:Result",
+                "method:T.Recv",
+            ] {
+                assert!(
+                    !calls(&format!("a/a.go:{from}"), "a/helper.go:function:Read"),
+                    "{full} {from}"
+                );
+            }
+            // Parameters, named results, locals, range and closure
+            // parameters shadow same-package functions.
+            for to in ["cb", "res", "loc", "rng", "clo"] {
+                assert!(
+                    !calls(
+                        "a/a.go:function:Params",
+                        &format!("a/helper.go:function:{to}")
+                    ),
+                    "{full} {to} {rows:?}"
+                );
+            }
+            assert!(
+                !calls("a/a.go:method:T.Recv", "a/helper.go:function:recv"),
+                "{full}"
+            );
+            if full {
+                // A package-level len shadows the builtin; a dot import and
+                // a same-package function still resolve; a call before the
+                // local `later` is declared reaches the package function.
+                assert!(
+                    calls("a/a.go:function:Builtins", "a/a.go:function:len"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("a/a.go:function:UsesDot", "d/d.go:function:Dotted"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("a/a.go:function:Ctl", "a/helper.go:function:Helper"),
+                    "{rows:?}"
+                );
+                assert!(
+                    calls("a/a.go:function:Params", "a/helper.go:function:later"),
+                    "{rows:?}"
+                );
             }
         }
     }

@@ -332,11 +332,19 @@ impl<'a> Index<'a> {
                 "package",
             )
         } else {
+            // Another package is visible only through an import. A builtin
+            // such as max, a parameter or a local never reaches one. A dot
+            // import brings that package's names into scope.
+            let dotted = dot_imports(f);
             (
-                unique(candidates)?,
+                unique(candidates.filter(|s| {
+                    self.packages
+                        .get(directory(&s.file_path))
+                        .is_some_and(|package| dotted.iter().any(|d| d == package))
+                }))?,
                 0.68,
-                "direct call expression matched globally unique symbol name".into(),
-                "workspace",
+                "direct call expression resolved through a dot import".into(),
+                "module",
                 "name_only",
             )
         };
@@ -375,10 +383,19 @@ impl<'a> Index<'a> {
             return;
         }
         let masked = resolver::masked(block);
-        for name in resolver::scan_names(&masked, false, false, true)
-            .keys()
-            .copied()
+        let mut names = resolver::scan_names(&masked, false, false, true);
+        // The shared scanner skips names of Go builtins such as len. A
+        // package may redefine one, which then shadows the builtin; direct
+        // resolution only reaches names in scope, so a builtin itself never
+        // binds to another package's function.
+        for cap in re!(
+            r"(?:^|[^.\w])(append|cap|close|complex|copy|delete|imag|len|make|new|panic|print|println|real|recover)\s*\("
+        )
+        .captures_iter(&masked)
         {
+            names.entry(cap.get(1).unwrap().as_str()).or_insert(false);
+        }
+        for name in names.keys().copied() {
             if from.is_some_and(|s| {
                 s.name == name
                     || f.symbols
@@ -424,3 +441,12 @@ impl<'a> Index<'a> {
 
 #[cfg(test)]
 mod tests;
+
+/// Import paths a Go file imports with `import . "path"`.
+fn dot_imports(f: &File) -> Vec<String> {
+    let source = String::from_utf8_lossy(&f.content);
+    re!(r#"(?m)^[ \t]*(?:import[ \t]+)?\.[ \t]+"([^"]+)""#)
+        .captures_iter(&source)
+        .map(|c| c[1].to_owned())
+        .collect()
+}
