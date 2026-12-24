@@ -96,8 +96,16 @@ impl Modules<'_> {
                 continue;
             }
             let file = &self.inv.files[i];
-            out.extend(self.dart_library(file));
-            let Some(sites) = file.module_sites.as_deref() else {
+            let library = self.dart_library(file);
+            // A library's own declaration hides a re-exported namesake.
+            let declared = library.iter().any(|&j| {
+                self.inv.files[j]
+                    .symbols
+                    .iter()
+                    .any(|s| s.name == name && s.container_id.is_empty() && !s.local)
+            });
+            out.extend(library);
+            let Some(sites) = file.module_sites.as_deref().filter(|_| !declared) else {
                 continue;
             };
             for export in &sites.exports {

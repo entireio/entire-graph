@@ -706,3 +706,53 @@ fn python_star_import_calls_resolve_through_the_module() {
         "pkg/util.py:function:helper",
     );
 }
+
+#[test]
+fn php_include_operands_and_multiline_strings() {
+    let index = "<?php\n$sql = \"SELECT 1\nrequire 'lib/ghost.php';\n\";\nrequire './lib/real.php' or die('unavailable');\ninclude('lib/more.php') || exit(1);\nrequire 'lib/' . $name . '.php';\nfunction page() { loaded(); more(); }\n?>\nrequire 'lib/html.php';";
+    let files = [
+        ("index.php", index),
+        ("lib/ghost.php", "<?php\nfunction ghost() {}"),
+        ("lib/real.php", "<?php\nfunction loaded() {}"),
+        ("lib/more.php", "<?php\nfunction more() {}"),
+        ("lib/html.php", "<?php\nfunction html() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "index.php"),
+        ["file:lib/more.php", "file:lib/real.php"]
+    );
+    resolved(
+        &rows,
+        "CALLS",
+        "function:page",
+        "lib/real.php:function:loaded",
+    );
+}
+
+#[test]
+fn a_dart_library_declaration_hides_a_reexported_namesake() {
+    let files = [
+        ("pubspec.yaml", "name: app\n"),
+        ("lib/api.dart", "export 'impl.dart';\nvoid ping() {}"),
+        ("lib/impl.dart", "void ping() {}\nvoid pong() {}"),
+        (
+            "lib/main.dart",
+            "import 'api.dart';\nvoid run() { ping(); pong(); }",
+        ),
+    ];
+    let rows = snapshot(&files, true);
+    resolved(&rows, "CALLS", "function:run", "lib/api.dart:function:ping");
+    resolved(
+        &rows,
+        "CALLS",
+        "function:run",
+        "lib/impl.dart:function:pong",
+    );
+    absent(
+        &rows,
+        "CALLS",
+        "function:run",
+        "lib/impl.dart:function:ping",
+    );
+}

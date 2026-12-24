@@ -885,10 +885,11 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
     if !content.contains("include") && !content.contains("require") {
         return vec![];
     }
-    // Strings, comments and heredocs are blank in the mask, at the same
-    // offsets: an include keyword there is text, not a statement.
-    let masked = full_calls::php_mask(content);
-    re!(r#"(?i)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")[ \t]*\)?[ \t]*(?:;|\?>)"#)
+    // Strings, comments, heredocs and text outside PHP tags are blank in
+    // the mask, at the same offsets: an include keyword there is text.
+    let masked = php_code(content);
+    // The operand is the whole path: a following `.` would concatenate.
+    re!(r#"(?im)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")[ \t]*\)?[ \t]*(?:;|\?>|\bor\b|\band\b|\bxor\b|\|\||&&|\r?$)"#)
         .captures_iter(content)
         .filter_map(|c| {
             // Only a statement position: not a method, a comment or a string.
@@ -896,8 +897,6 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
             if masked.get(start..start + 7) != content.get(start..start + 7) {
                 return None;
             }
-            // The raw prefix keeps a heredoc terminator's `;`, the masked one
-            // drops a preceding comment; a line start is a statement either way.
             let statement = |before: &str| {
                 let before = before.trim_end_matches([' ', '\t', '\r']);
                 before.is_empty()
@@ -911,7 +910,7 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
                         .next()
                         .is_some_and(|word| word.eq_ignore_ascii_case("else"))
             };
-            if !statement(&content[..start]) && !statement(masked.get(..start)?.trim_end()) {
+            if !statement(masked.get(..start)?) {
                 return None;
             }
             let path = c.get(2).or_else(|| c.get(3))?.as_str().trim();
@@ -925,6 +924,99 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
             })
         })
         .collect()
+}
+
+// Blank every byte that is not PHP code: text outside <?php ... ?>, string
+// literals (which may span lines), comments, and heredoc or nowdoc bodies.
+// Quotes and newlines stay, so offsets and line starts are preserved.
+fn php_code(content: &str) -> String {
+    let b = content.as_bytes();
+    let mut out = b.to_vec();
+    let mut blank = |from: usize, to: usize| {
+        for byte in &mut out[from..to.min(b.len())] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    let (mut i, mut code) = (0, false);
+    while i < b.len() {
+        let rest = &b[i..];
+        if !code {
+            let tag = [&b"<?php"[..], b"<?="]
+                .into_iter()
+                .find(|t| rest.len() >= t.len() && rest[..t.len()].eq_ignore_ascii_case(t))
+                .map_or(if rest.starts_with(b"<?") { 2 } else { 0 }, <[u8]>::len);
+            if tag > 0 {
+                code = true;
+                i += tag;
+            } else {
+                blank(i, i + 1);
+                i += 1;
+            }
+            continue;
+        }
+        match rest {
+            [b'?', b'>', ..] => {
+                code = false;
+                i += 2;
+            }
+            [q @ (b'\'' | b'"' | b'`'), ..] => {
+                let mut j = i + 1;
+                while j < b.len() && b[j] != *q {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                blank(i + 1, j);
+                i = j + 1;
+            }
+            [b'/', b'*', ..] => {
+                let end = content[i + 2..]
+                    .find("*/")
+                    .map_or(b.len(), |e| i + 2 + e + 2);
+                blank(i, end);
+                i = end;
+            }
+            [b'/', b'/', ..] | [b'#', ..] if !rest.starts_with(b"#[") => {
+                let line = content[i..].find('\n').map_or(b.len(), |e| i + e);
+                let end = content[i..line].find("?>").map_or(line, |e| i + e);
+                blank(i, end);
+                i = end;
+            }
+            [b'<', b'<', b'<', ..] => {
+                let header = &content[i + 3..];
+                let label = header
+                    .trim_start_matches([' ', '\t'])
+                    .trim_start_matches(['\'', '"']);
+                let label: String = label
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                let body = content[i..].find('\n').map_or(b.len(), |e| i + e + 1);
+                if label.is_empty() {
+                    i += 3;
+                    continue;
+                }
+                // The body ends at a line whose first token is the label.
+                let mut end = b.len();
+                let mut at = body;
+                while at < b.len() {
+                    let line_end = content[at..].find('\n').map_or(b.len(), |e| at + e);
+                    let line = content[at..line_end].trim_start();
+                    if line.strip_prefix(label.as_str()).is_some_and(|after| {
+                        !after.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    }) {
+                        end = at + (content[at..line_end].len() - line.len()) + label.len();
+                        break;
+                    }
+                    at = line_end + 1;
+                }
+                blank(body, end);
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 // PHP's namespace scanner expands groups into individual specs. Strip
