@@ -160,11 +160,17 @@ impl Calls<'_> {
             (member == name).then_some(name),
         )
     }
-    // The qualified names of the workspace superclasses of a Java class
-    // declared in one of `files`. A superclass resolves as Java resolves it
-    // from its subclass file; the chain ends at the first superclass the
-    // workspace does not declare.
-    fn java_supers(&self, class: &str, files: &HashSet<&str>) -> HashSet<String> {
+    // The workspace supertypes of a Java class declared in one of `files`,
+    // by qualified name, each marked when it is an interface. A supertype
+    // resolves as Java resolves it from the file that names it; a branch
+    // ends at the first supertype the workspace does not declare. Only
+    // `extends` is followed unless `interfaces` asks for `implements` too.
+    fn java_supers(
+        &self,
+        class: &str,
+        files: &HashSet<&str>,
+        interfaces: bool,
+    ) -> HashMap<String, bool> {
         let class_decl = |s: &&Symbol| {
             s.language == "Java"
                 && matches!(s.kind.as_str(), "class" | "interface" | "enum" | "record")
@@ -177,75 +183,92 @@ impl Calls<'_> {
                 format!("{package}.{name}")
             }
         };
-        let mut supers = HashSet::new();
-        let mut declaration = self
+        let mut supers = HashMap::new();
+        let mut queue: Vec<&Symbol> = self
             .global
             .get(class)
             .into_iter()
             .flatten()
-            .find(|s| class_decl(s) && files.contains(s.file_path.as_str()));
-        for _ in 0..16 {
-            let Some(s) = declaration else {
+            .find(|s| class_decl(s) && files.contains(s.file_path.as_str()))
+            .map(|s| *s)
+            .into_iter()
+            .collect();
+        let mut visited = 0;
+        while let Some(s) = queue.pop() {
+            visited += 1;
+            if visited > 64 {
                 break;
-            };
+            }
             // `class Box<T extends Number> extends Base`: skip the bound.
             let signature = hierarchy::strip_generics(&s.signature);
-            let Some(c) = re!(r"\bextends\s+([\w.]+)").captures(&signature) else {
-                break;
-            };
-            let spelling = c.get(1).map_or("", |m| m.as_str());
-            // Java's order: a qualified name, a single-type import, the
-            // file's own package, then on-demand (`import base.*;`) imports.
-            let mut options = vec![];
-            if spelling.contains('.') {
-                options.push(spelling.to_owned());
-            } else if let Some(spec) = self
-                .type_imports
-                .specs(&s.file_path)
-                .find(|spec| spec.rsplit('.').next() == Some(spelling))
+            let mut spellings = vec![];
+            if let Some(c) =
+                re!(r"\bextends\s+([\w.\s,]+?)\s*(?:\bimplements\b|\{|$)").captures(&signature)
             {
-                options.push(spec.clone());
-            } else {
-                options.push(qualified(package(&s.file_path), spelling));
-                options.extend(
-                    self.type_imports
-                        .specs(&s.file_path)
-                        .filter_map(|spec| spec.strip_suffix(".*"))
-                        .map(|package| format!("{package}.{spelling}")),
-                );
+                spellings.extend(c[1].split(',').map(|t| t.trim().to_owned()));
             }
-            let Some((name, next)) = options.into_iter().find_map(|name| {
-                let simple = name.rsplit('.').next().unwrap_or_default();
-                let next = self.global.get(simple).into_iter().flatten().find(|d| {
-                    class_decl(d) && qualified(package(&d.file_path), &d.qualified_name) == name
-                })?;
-                Some((name, next))
-            }) else {
-                break;
-            };
-            if !supers.insert(name) {
-                break;
+            if interfaces {
+                if let Some(c) = re!(r"\bimplements\s+([\w.\s,]+?)\s*(?:\{|$)").captures(&signature)
+                {
+                    spellings.extend(c[1].split(',').map(|t| t.trim().to_owned()));
+                }
             }
-            declaration = Some(next);
+            for spelling in spellings.iter().filter(|t| !t.is_empty()) {
+                // Java's order: a qualified name, a single-type import, the
+                // file's own package, then on-demand (`import base.*;`) imports.
+                let mut options = vec![];
+                if spelling.contains('.') {
+                    options.push(spelling.clone());
+                } else if let Some(spec) = self
+                    .type_imports
+                    .specs(&s.file_path)
+                    .find(|spec| spec.rsplit('.').next() == Some(spelling.as_str()))
+                {
+                    options.push(spec.clone());
+                } else {
+                    options.push(qualified(package(&s.file_path), spelling));
+                    options.extend(
+                        self.type_imports
+                            .specs(&s.file_path)
+                            .filter_map(|spec| spec.strip_suffix(".*"))
+                            .map(|package| format!("{package}.{spelling}")),
+                    );
+                }
+                let found = options.into_iter().find_map(|name| {
+                    let simple = name.rsplit('.').next().unwrap_or_default();
+                    let next = self.global.get(simple).into_iter().flatten().find(|d| {
+                        class_decl(d) && qualified(package(&d.file_path), &d.qualified_name) == name
+                    })?;
+                    Some((name, *next))
+                });
+                if let Some((name, next)) = found {
+                    if supers.insert(name, next.kind == "interface").is_none() {
+                        queue.push(next);
+                    }
+                }
+            }
         }
         supers
     }
-    // Whether a Java member of one of the qualified superclass names is
-    // inherited: a private member is not.
-    fn java_member_of(&self, member: &Symbol, classes: &HashSet<String>) -> bool {
+    // Whether a Java member of one of the supertypes is inherited: a private
+    // member is not, and of an interface only a default method is.
+    fn java_member_of(&self, member: &Symbol, supers: &HashMap<String, bool>) -> bool {
         let head = member.signature.split('(').next().unwrap_or_default();
-        !re!(r"\bprivate\b").is_match(head)
-            && member
-                .qualified_name
-                .rsplit_once('.')
-                .is_some_and(|(owner, _)| {
-                    let package = self.type_imports.namespace(&member.file_path, 0);
-                    classes.contains(&if package.is_empty() {
-                        owner.to_owned()
-                    } else {
-                        format!("{package}.{owner}")
-                    })
-                })
+        if re!(r"\bprivate\b").is_match(head) {
+            return false;
+        }
+        let Some((owner, _)) = member.qualified_name.rsplit_once('.') else {
+            return false;
+        };
+        let package = self.type_imports.namespace(&member.file_path, 0);
+        let owner = if package.is_empty() {
+            owner.to_owned()
+        } else {
+            format!("{package}.{owner}")
+        };
+        supers
+            .get(&owner)
+            .is_some_and(|&interface| !interface || re!(r"\bdefault\b").is_match(head))
     }
     pub(super) fn bound_targets(
         &self,
@@ -374,7 +397,7 @@ impl Calls<'_> {
                     .map(|(owner, _)| owner.rsplit('.').next().unwrap_or(owner));
                 if let Some(owner) = owner {
                     let files = HashSet::from([self.source.path.as_str()]);
-                    let supers = self.java_supers(owner, &files);
+                    let supers = self.java_supers(owner, &files, true);
                     let inherited: Vec<_> = candidates
                         .clone()
                         .filter(|s| self.java_member_of(s, &supers))
@@ -471,7 +494,7 @@ impl Calls<'_> {
             // that class inherits: link it only through its superclasses.
             if lang == "Java" && !bound.resolved.is_empty() {
                 let class = bound.raw.first().and_then(|raw| raw.rsplit('.').next());
-                let supers = self.java_supers(class.unwrap_or_default(), &bound.resolved);
+                let supers = self.java_supers(class.unwrap_or_default(), &bound.resolved, false);
                 let mut inherited = candidates
                     .clone()
                     .filter(|s| self.java_member_of(s, &supers));

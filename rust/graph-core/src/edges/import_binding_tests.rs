@@ -557,6 +557,24 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/app/Overloads.java",
             "package app;\n\nimport over.Base;\nimport static over.Ops.mix;\n\npublic class Overloads extends Base {\n    public int go() {\n        return mix();\n    }\n}\n",
         ),
+        // An interface default method is inherited and shadows the import;
+        // an interface static method is not inherited.
+        (
+            "src/iface/Greeter.java",
+            "package iface;\n\npublic interface Greeter {\n    default int hello() {\n        return 18;\n    }\n}\n",
+        ),
+        (
+            "src/iface/Statics.java",
+            "package iface;\n\npublic interface Statics {\n    static int bye() {\n        return 19;\n    }\n}\n",
+        ),
+        (
+            "src/iface/Words.java",
+            "package iface;\n\npublic class Words {\n    public static int hello() {\n        return 20;\n    }\n    public static int bye() {\n        return 21;\n    }\n}\n",
+        ),
+        (
+            "src/app/Polite.java",
+            "package app;\n\nimport iface.Greeter;\nimport iface.Statics;\nimport static iface.Words.hello;\nimport static iface.Words.bye;\n\npublic class Polite implements Greeter, Statics {\n    public int go() {\n        return hello();\n    }\n    public int leave() {\n        return bye();\n    }\n}\n",
+        ),
     ]);
     assert!(
         !calls(&rows, "src/app/External.java:External.go")
@@ -609,6 +627,14 @@ fn java_static_import_binds_only_its_declaring_class() {
             .iter()
             .any(|r| r.contains("Ops.mix")),
         "{rows:#?}"
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Polite.java:Polite.go"),
+        ["CALLS src/app/Polite.java:Polite.go -> src/iface/Greeter.java:Greeter.hello"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Polite.java:Polite.leave"),
+        ["CALLS src/app/Polite.java:Polite.leave -> src/iface/Words.java:Words.bye"]
     );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),
