@@ -108,6 +108,24 @@ including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
 and hashes; genuinely malformed files still surface as partial failures.
 
+With the default Rust engine, JavaScript, TypeScript and Vue imports resolve
+path aliases and `baseUrl` from the nearest `tsconfig.json` above each source
+file, or `jsconfig.json` when that folder has no `tsconfig.json`. Configs are
+read as JSON with comments and trailing commas, follow relative `extends`
+chains, and expand a leading `${configDir}`. A solution config (`"files": []`
+with no `include`, an empty one, or only invalid patterns) defers to the project in its `references` whose `files`,
+`include` and `exclude` list the file, following a referenced solution config
+to the projects it references. A config a source depends on that
+cannot be parsed produces an `E_TSCONFIG_PARSE` partial failure naming it.
+That includes a referenced project in or above the file's folder, because
+whether it lists the file cannot be told; its aliases are not used. A
+reference to a missing file is skipped, as TypeScript builds the other
+references. A config applies at most 256 `include` and 256 `exclude`
+patterns, each at most 256 bytes long; the rest are skipped and reported as
+an `E_TSCONFIG_PATTERN_LIMIT` partial failure naming the config.
+`extends` from a package in `node_modules` is not followed. The Go fallback
+reads only the repository-root config.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
