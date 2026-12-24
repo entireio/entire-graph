@@ -687,3 +687,61 @@ fn a_decorator_parameter_hides_the_import() {
     );
     assert_eq!(rows, want(&["D CALLS Log"]));
 }
+
+// A template substitution reads its constant; JSX closing tags are no
+// regular expressions.
+#[test]
+fn template_substitutions_and_jsx_tags_keep_their_reads() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\nexport const A = 2;\n"),
+            (
+                "src/u.tsx",
+                "import { LIMIT, A } from \"./c\";\nexport function label() { return `n=${LIMIT} \\`x\\``; }\nexport function cells() { return <tr><td>{A}</td><td>{LIMIT}</td></tr>; }\nexport function tags() { return <><Foo a={A} /><Bar b={LIMIT} /></>; }\nexport function text() { return `LIMIT`; }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "cells READS_FIELD A",
+            "cells READS_FIELD LIMIT",
+            "label READS_FIELD LIMIT",
+            "tags READS_FIELD A",
+            "tags READS_FIELD LIMIT",
+        ])
+    );
+}
+
+// An annotation type's own annotations relate it too.
+#[test]
+fn an_annotation_type_carries_its_own_annotations() {
+    let rows = edges(
+        "Java",
+        &[
+            ("p/Marker.java", "package p;\npublic @interface Marker {}\n"),
+            (
+                "p/Audited.java",
+                "package p;\n@Marker\npublic @interface Audited {}\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["Audited USES_TYPE Marker"]));
+}
+
+// A decorator's name declared inside a nested helper does not hide it.
+#[test]
+fn a_nested_helper_binding_does_not_hide_a_decorator() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/deco.ts", "export function Log(target: any): any { return target; }\n"),
+            (
+                "src/svc.ts",
+                "import { Log } from \"./deco\";\nexport function wrap() {\n  const helper = () => { const Log = 1; return Log; };\n  @Log\n  class C {}\n  return [C, helper];\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["C CALLS Log"]));
+}

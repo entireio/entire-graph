@@ -210,7 +210,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             if is_type(s)
                 || matches!(
                     s.kind.as_str(),
-                    "function" | "method" | "constructor" | "field" | "property"
+                    "function" | "method" | "constructor" | "field" | "property" | "annotation"
                 )
             {
                 self.annotations(s, emit);
@@ -785,11 +785,12 @@ impl<'p, 'a> Pass<'p, 'a> {
         } else {
             Vec::new()
         };
+        let nested = callable_spans(self.f);
         for (at, spelling) in names {
             let root = spelling.split('.').next().unwrap_or(&spelling);
             if scopes
                 .iter()
-                .any(|scope| shadowed(&self.masked, scope, root, &[]))
+                .any(|scope| shadowed(&self.masked, scope, root, &nested))
             {
                 continue;
             }
@@ -1004,12 +1005,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         let mut cursor = owners.cursor();
         let mut seen = HashSet::new();
         let mut hidden = HashMap::new();
-        let callables: Vec<(usize, usize)> = owners
-            .spans
-            .iter()
-            .filter(|s| matches!(s.kind.as_str(), "function" | "method" | "constructor"))
-            .map(|s| (s.source_start_byte, s.source_end_byte))
-            .collect();
+        let callables = callable_spans(self.f);
         for m in re!(r"\$?[A-Za-z_]\w*").find_iter(&masked) {
             let name = m.as_str();
             if name.starts_with('$')
@@ -1347,6 +1343,21 @@ fn closes_type(before: &str) -> bool {
     false
 }
 
+// The byte ranges of the file's callables, sorted by start.
+fn callable_spans(f: &File) -> Vec<(usize, usize)> {
+    let mut spans: Vec<_> = f
+        .symbols
+        .iter()
+        .filter(|s| {
+            s.language == f.language
+                && matches!(s.kind.as_str(), "function" | "method" | "constructor")
+        })
+        .map(|s| (s.source_start_byte, s.source_end_byte))
+        .collect();
+    spans.sort_unstable();
+    spans
+}
+
 // Words that can stand before a value without declaring it.
 fn keyword(token: &str) -> bool {
     matches!(
@@ -1611,6 +1622,80 @@ fn depths(text: &str) -> Vec<u16> {
         .collect()
 }
 
+// Restores the code inside `${...}` of JavaScript template literals, which
+// the string masker blanks with the literal: `${LIMIT}` reads LIMIT. String
+// literals inside a substitution stay blank; nested templates recurse.
+fn template_expressions(text: &[u8], masked: &mut [u8]) {
+    let mut i = 0;
+    while i < text.len() {
+        match text[i] {
+            b'/' if text.get(i + 1) == Some(&b'/') => {
+                while i < text.len() && text[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if text.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                while i + 1 < text.len() && &text[i..i + 2] != b"*/" {
+                    i += 1;
+                }
+                i += 2;
+            }
+            b'\'' | b'"' => i = skip_string(text, i),
+            b'`' => i = template(text, masked, i),
+            _ => i += 1,
+        }
+    }
+}
+
+// The index after the quoted string at `start`, which ends at its quote or
+// the end of the line.
+fn skip_string(text: &[u8], start: usize) -> usize {
+    let quote = text[start];
+    let mut i = start + 1;
+    while i < text.len() && text[i] != quote && text[i] != b'\n' {
+        i += if text[i] == b'\\' { 2 } else { 1 };
+    }
+    i + 1
+}
+
+// Restores the substitutions of the template at `start` and returns the
+// index after it.
+fn template(text: &[u8], masked: &mut [u8], start: usize) -> usize {
+    let mut i = start + 1;
+    while i < text.len() {
+        match text[i] {
+            b'\\' => i += 2,
+            b'`' => return i + 1,
+            b'$' if text.get(i + 1) == Some(&b'{') => {
+                i += 2;
+                let mut depth = 1usize;
+                while i < text.len() && depth > 0 {
+                    match text[i] {
+                        b'{' => depth += 1,
+                        b'}' => depth -= 1,
+                        b'\'' | b'"' => {
+                            i = skip_string(text, i);
+                            continue;
+                        }
+                        b'`' => {
+                            i = template(text, masked, i);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    if depth > 0 {
+                        masked[i] = text[i];
+                    }
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
 // Blanks the bodies of JavaScript regular expression literals, which the
 // string masker leaves: `/ERROR/.test(s)` reads no binding named ERROR. A
 // slash opens a literal where an operand is expected: after an operator,
@@ -1632,8 +1717,13 @@ fn mask_regexps(masked: String) -> String {
             .iter()
             .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')))
             .map_or(0, |p| p + 1);
+        // `</a>` closes a JSX tag and `/>` ends one: neither opens a literal.
+        if bytes.get(i + 1) == Some(&b'>') || k > 0 && bytes[k - 1] == b'<' {
+            i += 1;
+            continue;
+        }
         let operand = k == 0
-            || b"(,=:[!&|?{};+-*%<>~^\n".contains(&bytes[k - 1])
+            || b"(,=:[!&|?{};+-*%>~^\n".contains(&bytes[k - 1])
             || matches!(
                 &bytes[word_start..k],
                 b"return" | b"typeof" | b"case" | b"in" | b"of" | b"yield" | b"await" | b"void"
@@ -1691,7 +1781,11 @@ fn mask(language: &str, text: &str) -> String {
             }
             String::from_utf8(masked).unwrap_or_default()
         }
-        "JavaScript" | "TypeScript" | "Vue" => mask_regexps(resolver::masked(text)),
+        "JavaScript" | "TypeScript" | "Vue" => {
+            let mut masked = resolver::masked(text).into_bytes();
+            template_expressions(text.as_bytes(), &mut masked);
+            mask_regexps(String::from_utf8(masked).unwrap_or_default())
+        }
         _ => resolver::masked(text),
     }
 }
