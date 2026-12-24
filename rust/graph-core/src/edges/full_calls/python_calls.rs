@@ -87,13 +87,21 @@ impl Calls<'_> {
                     }
                     continue;
                 }
-                for (member, module) in scopes.targets(from, name) {
+                for (binding, (member, module)) in scopes.targets(from, name).iter().enumerate() {
                     let targets = self.python_target(from, name, member, module, false);
                     if let Some(from) = from.filter(|_| targets.is_empty()) {
                         external(from, module, member, member, emit);
                     }
                     for mut r in targets {
                         self.call_site(&mut r, from, name);
+                        if let Some(sites) = self.sites {
+                            sites.record_offsets(
+                                &r,
+                                name,
+                                0,
+                                scopes.direct_sites(from, name, Some(binding)),
+                            );
+                        }
                         emit(r)
                     }
                 }
@@ -101,6 +109,9 @@ impl Calls<'_> {
                 let targets = self.targets(from, name, false);
                 for mut r in targets {
                     self.call_site(&mut r, from, name);
+                    if let (Some(sites), Some(scopes)) = (self.sites, &self.py) {
+                        sites.record_offsets(&r, name, 0, scopes.direct_sites(from, name, None));
+                    }
                     emit(r)
                 }
             }

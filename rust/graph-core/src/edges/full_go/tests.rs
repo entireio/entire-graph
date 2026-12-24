@@ -130,6 +130,7 @@ fn bare_async_call_and_conversion_keep_evidence() {
         "func run(){ go work(); x:= ID(2) }",
         0,
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(
         relations
@@ -192,6 +193,7 @@ fn import_bindings_distinguish_direct_calls_and_method_flow_targets() {
         "func run(){ sync() }",
         0,
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(relations[0].to_id, "external:symbol:sync.sync");
     let targets = idx.targets(&f.symbols[0], "sync");

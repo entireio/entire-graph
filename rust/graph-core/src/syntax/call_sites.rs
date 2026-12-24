@@ -3,6 +3,177 @@
 use super::*;
 use std::ops::Range;
 
+// Private validation facts are allocated only on measured exports. Keep
+// the native case the size of its existing Vec and its masks unchanged.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Exclusions {
+    Native(Vec<Range<usize>>),
+    Measured(Box<Validation>),
+}
+
+impl Default for Exclusions {
+    fn default() -> Self {
+        Self::Native(Vec::new())
+    }
+}
+
+impl Exclusions {
+    pub(crate) fn native(&self) -> &[Range<usize>] {
+        match self {
+            Self::Native(ranges) => ranges,
+            Self::Measured(facts) => &facts.native,
+        }
+    }
+
+    pub(crate) fn validation(&self) -> Option<&Validation> {
+        match self {
+            Self::Native(_) => None,
+            Self::Measured(facts) => Some(facts),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Validation {
+    native: Vec<Range<usize>>,
+    pub excluded: Vec<Range<usize>>,
+    // Only shadowed calls need an override. None means the binding is
+    // a parameter, local value, or other unsupported target.
+    pub bindings: std::collections::HashMap<usize, Option<usize>>,
+}
+
+pub(crate) fn needs_validation(language: &str) -> bool {
+    matches!(
+        language,
+        "Go" | "Elixir" | "Lua" | "Perl" | "R" | "Rust" | "JavaScript" | "TypeScript"
+    )
+}
+
+pub(super) fn scip_exclusions(root: Node, src: &[u8], lang: Language) -> Exclusions {
+    let mut facts = Validation {
+        native: collect(root, src, lang),
+        ..Default::default()
+    };
+    match lang {
+        Language::Go => go_dispatch::validate_calls(root, src, &mut facts),
+        Language::JavaScript | Language::TypeScript => {
+            js_scopes::validate_calls(root, src, &mut facts)
+        }
+        Language::Rust => rust_calls(root, src, &mut facts),
+        _ => facts.excluded = trivia(root),
+    }
+    Exclusions::Measured(Box::new(facts))
+}
+
+// Rust let bindings enter scope after the initializer. Parameters and
+// closure arguments cover their body. Preserve the byte ranges of nested
+// functions separately from the local values they may shadow.
+fn rust_calls(root: Node, src: &[u8], facts: &mut Validation) {
+    let mut locals = std::collections::HashMap::<&[u8], Vec<Range<usize>>>::new();
+    let mut stack = vec![(root, root.end())];
+    while let Some((node, mut end)) = stack.pop() {
+        let mut bind = |pattern: Node, scope: Range<usize>| {
+            let mut parts = vec![pattern];
+            while let Some(part) = parts.pop() {
+                match part.ty() {
+                    b"identifier" | b"shorthand_field_identifier" => {
+                        locals
+                            .entry(part.text(src))
+                            .or_default()
+                            .push(scope.clone());
+                    }
+                    b"parameter" => parts.extend(part.field(b"pattern")),
+                    _ => parts.extend(part.children()),
+                }
+            }
+        };
+        match node.ty() {
+            b"block" => end = node.end(),
+            b"function_item" | b"closure_expression" => {
+                if let Some(name) = node.field(b"name") {
+                    facts.excluded.push(name.start()..name.end());
+                }
+                if let (Some(params), Some(body)) = (node.field(b"parameters"), node.field(b"body"))
+                {
+                    bind(params, body.start()..body.end());
+                }
+            }
+            b"let_declaration" => {
+                if let Some(pattern) = node.field(b"pattern") {
+                    bind(pattern, node.end()..end);
+                }
+            }
+            b"for_expression" | b"match_arm" => {
+                if let (Some(pattern), Some(body)) = (
+                    node.field(b"pattern"),
+                    node.field(b"body").or_else(|| node.field(b"value")),
+                ) {
+                    bind(pattern, body.start()..body.end());
+                }
+            }
+            b"call_expression" => {
+                if let Some(mut callee) = node.field(b"function") {
+                    if callee.ty() == b"generic_function" {
+                        if let Some(function) = callee.field(b"function") {
+                            callee = function;
+                        }
+                    }
+                    if callee.ty() == b"identifier" {
+                        if let Some(scopes) = locals.get_mut(callee.text(src)) {
+                            while scopes
+                                .last()
+                                .is_some_and(|range| range.end <= callee.start())
+                            {
+                                scopes.pop();
+                            }
+                            if scopes
+                                .iter()
+                                .rev()
+                                .any(|range| range.contains(&callee.start()))
+                            {
+                                facts.bindings.insert(callee.start(), None);
+                            }
+                        }
+                    } else if callee.ty() == b"scoped_identifier" {
+                        facts.excluded.push(callee.start()..callee.end());
+                    }
+                }
+            }
+            b"line_comment"
+            | b"block_comment"
+            | b"string_literal"
+            | b"raw_string_literal"
+            | b"char_literal"
+            | b"macro_definition" => {
+                facts.excluded.push(node.start()..node.end());
+                continue;
+            }
+            _ => {}
+        }
+        stack.extend(node.children().into_iter().rev().map(|child| (child, end)));
+    }
+    facts.excluded.sort_unstable_by_key(|r| r.end);
+}
+
+fn trivia(root: Node) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut todo = vec![root];
+    while let Some(n) = todo.pop() {
+        let kind = n.ty();
+        if kind.ends_with(b"comment")
+            || kind.ends_with(b"string")
+            || kind.ends_with(b"string_literal")
+            // Lua aliases the comment node to its enclosing body.
+            || matches!(kind, b"comment_content" | b"function_name" | b"heredoc" | b"sigil" | b"pod" | b"regex")
+        {
+            ranges.push(n.start()..n.end());
+        } else {
+            todo.extend(n.all_children().into_iter().rev());
+        }
+    }
+    ranges
+}
+
 pub(super) fn c_exclusions(root: Node) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut todo = vec![root];
@@ -218,11 +389,11 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
     if f.language == "SQL" {
         return Some(super::sql::calls(source));
     }
-    if f.call_exclusions.is_empty() || source.len() != f.content.len() {
+    if f.call_exclusions.native().is_empty() || source.len() != f.content.len() {
         return None;
     }
     let mut code = source.as_bytes().to_vec();
-    for range in &f.call_exclusions {
+    for range in f.call_exclusions.native() {
         for b in &mut code[range.clone()] {
             if !matches!(*b, b'\n' | b'\r') {
                 *b = b' ';
@@ -291,7 +462,7 @@ mod tests {
                 file.cached = true;
                 restore(&mut file, full);
                 if language == "C" && !full {
-                    assert!(file.call_exclusions.is_empty());
+                    assert!(file.call_exclusions.native().is_empty());
                     continue;
                 }
                 assert_eq!(file.call_exclusions, cold.call_exclusions, "{path}");
@@ -315,9 +486,9 @@ mod tests {
             content: src.into(),
             ..Default::default()
         };
-        file.call_exclusions.push(1..3);
+        file.call_exclusions = Exclusions::Native(vec![1..3]);
         assert!(filtered(&file, src).is_none());
-        file.call_exclusions[0] = 0..4;
+        file.call_exclusions = Exclusions::Native(vec![0..4]);
         assert_eq!(filtered(&file, src).as_deref(), Some("    xyz\n"));
         assert!(filtered(&file, "short").is_none());
     }

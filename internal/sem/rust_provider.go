@@ -24,6 +24,7 @@ type rustProvider struct {
 	reused           int
 	full             bool
 	flowBufferBudget int
+	scip             *SCIPSnapshotEncoder
 }
 
 type rustSource struct {
@@ -42,7 +43,7 @@ func (p *rustProvider) close() {
 	}
 }
 
-func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int) (*rustProvider, error) {
+func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *SCIPSnapshotEncoder) (*rustProvider, error) {
 	cmd := rustCommand(ctx, engine, false)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -57,6 +58,9 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 		return nil, err
 	}
 	p := &rustProvider{cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out), flowBufferBudget: spec.flowBufferBudget}
+	if p.full {
+		p.scip = scip
+	}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
 	if err == nil {
@@ -74,10 +78,14 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 
 func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
 	enc := json.NewEncoder(w)
-	if err := enc.Encode(map[string]any{
+	header := map[string]any{
 		"version": 2, "key": rustWirePath(sc.key), "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
-	}); err != nil {
+	}
+	if p.scip != nil {
+		header["scip_sites"] = true
+	}
+	if err := enc.Encode(header); err != nil {
 		return err
 	}
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
@@ -209,7 +217,14 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 	}
 	// A companion must explicitly confirm reuse. Older binaries can still
 	// serve a fresh request after the host discards the overlay.
-	if (p.reused == 0 && len(header) != 2) || (p.reused > 0 && (len(header) != 3 || header[2] != p.reused)) || header[0] != 2 || header[1] != p.count {
+	if p.scip != nil {
+		// Older companions ignore unknown request fields. Never interpret
+		// their whole-declaration evidence as measured references.
+		if len(header) != 4 || header[0] != 2 || header[1] != p.count || header[2] != p.reused || header[3] != 1 {
+			return fmt.Errorf("Rust companion did not acknowledge SCIP reference positions (header %v)", header)
+		}
+		p.scip.sites = make(map[scipEdge]*scipSites)
+	} else if (p.reused == 0 && len(header) != 2) || (p.reused > 0 && (len(header) != 3 || header[2] != p.reused)) || header[0] != 2 || header[1] != p.count {
 		return fmt.Errorf("invalid Rust provider header %v", header)
 	}
 	for _, r := range p.pending {
@@ -282,6 +297,12 @@ type rustDiagnostics struct {
 	Warnings []ProviderWarning
 }
 
+type rustRelationRow struct {
+	RelationRecord
+	rustDiagnostics
+	FlowFile int `json:"flow_file"`
+}
+
 func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) error) (result rustDiagnostics, err error) {
 	// Rust resolves each flow and reports the later endpoint's file.
 	// Use the same ordered, spillable reducer as the native producer.
@@ -293,12 +314,12 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 	}()
 	finished := 0
 	for {
-		var row struct {
-			RelationRecord
-			rustDiagnostics
-			FlowFile int `json:"flow_file"`
-		}
-		if err := p.decode(ctx, &row); err != nil {
+		var row rustRelationRow
+		if p.scip != nil {
+			if err := p.decodeSCIPRelation(ctx, &row); err != nil {
+				return rustDiagnostics{}, err
+			}
+		} else if err := p.decode(ctx, &row); err != nil {
 			return rustDiagnostics{}, err
 		}
 		row.FromID, row.ToID = rustHostPath(row.FromID), rustHostPath(row.ToID)

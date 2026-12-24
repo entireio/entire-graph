@@ -23,6 +23,12 @@ pub(crate) struct NestedDefinition {
     pub(crate) body: std::ops::Range<usize>,
 }
 
+// One entry per owner and written spelling, with the index into Scopes::calls
+// (None for normal name resolution) and absolute identifier byte position.
+// Retain these only for a measured export. Class body scans use synthetic
+// source and cannot recover a position from the text passed to the scanner.
+type DirectSites = HashMap<String, HashMap<String, Vec<(Option<usize>, usize)>>>;
+
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
@@ -41,6 +47,7 @@ pub(crate) struct Scopes {
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
+    direct_sites: Option<Box<DirectSites>>,
 }
 
 // Do not let tree-sitter nodes escape the lifetime of the parsed tree.
@@ -248,12 +255,17 @@ pub(crate) fn annotations(
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
-        Self::with_module_bindings(source, symbols, |_, _| {})
+        Self::new_with_sites(source, symbols, false)
+    }
+
+    pub(crate) fn new_with_sites(source: &str, symbols: &[Symbol], sites: bool) -> Self {
+        Self::with_module_bindings(source, symbols, sites, |_, _| {})
     }
 
     pub(crate) fn with_module_bindings(
         source: &str,
         symbols: &[Symbol],
+        sites: bool,
         mut visit: impl FnMut(&str, Option<(&str, &str)>),
     ) -> Self {
         walk(source, symbols, |mut walker, malformed, root| {
@@ -271,6 +283,7 @@ impl Scopes {
                 return state;
             }
             state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
+            state.direct_sites = sites.then(Box::default);
             state.attribute_calls = walker.attribute_calls();
             state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
             // Package attribute lookup uses the final binding in the module
@@ -398,15 +411,33 @@ impl Scopes {
                     .or_default()
                     .entry((*name).to_owned())
                     .or_default() |= generic;
-                if let Some((target, module)) = binding {
+                let index = if let Some((target, module)) = binding {
                     let targets = state
                         .calls
                         .entry(owner.to_owned())
                         .or_default()
                         .entry((*name).to_owned())
                         .or_default();
-                    if !targets.iter().any(|(t, m)| t == target && m == module) {
-                        targets.push((target.to_owned(), module.to_owned()));
+                    Some(
+                        targets
+                            .iter()
+                            .position(|(t, m)| t == target && m == module)
+                            .unwrap_or_else(|| {
+                                targets.push((target.to_owned(), module.to_owned()));
+                                targets.len() - 1
+                            }),
+                    )
+                } else {
+                    None
+                };
+                if let Some(output) = &mut state.direct_sites {
+                    if index.is_some() || generic {
+                        output
+                            .entry(owner.to_owned())
+                            .or_default()
+                            .entry((*name).to_owned())
+                            .or_default()
+                            .push((index, *pos));
                     }
                 }
             }
@@ -456,6 +487,21 @@ impl Scopes {
             .get(from.map_or("", |s| s.id.as_str()))
             .and_then(|owner| owner.get(local))
             .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn direct_sites(
+        &self,
+        from: Option<&Symbol>,
+        local: &str,
+        binding: Option<usize>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.direct_sites
+            .as_ref()
+            .and_then(|m| m.get(from.map_or("", |s| s.id.as_str())))
+            .and_then(|names| names.get(local))
+            .into_iter()
+            .flatten()
+            .filter_map(move |&(target, pos)| (target == binding).then_some(pos))
     }
 }
 
@@ -1290,6 +1336,54 @@ impl<'a> Walker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synthetic_class_scan_keeps_original_decorator_and_body_positions() {
+        let source = "@factory\r\nclass Box:\r\n    # 🐍 factory()\r\n    value = factory()\r\n";
+        let class = Symbol {
+            id: "Box".into(),
+            name: "Box".into(),
+            kind: "class".into(),
+            source_start_byte: source.find("class").unwrap(),
+            start_line: 2,
+            end_line: 4,
+            ..Default::default()
+        };
+        let scopes = Scopes::new_with_sites(source, std::slice::from_ref(&class), true);
+        assert!(scopes.class_bodies.contains_key(&class.id));
+        let mut sites: Vec<_> = scopes.direct_sites(Some(&class), "factory", None).collect();
+        sites.sort_unstable();
+        assert_eq!(sites, [1, source.rfind("factory").unwrap()]);
+        assert!(scopes.direct_sites(None, "factory", None).next().is_none());
+    }
+
+    #[test]
+    fn direct_sites_follow_each_alias_binding_and_skip_non_calls() {
+        let source = concat!(
+            "from one import first as call\r\n",
+            "s = '🐍 call()'; call(); call()\r\n",
+            "from two import second as call\r\n",
+            "call() # call()\r\n",
+        );
+        let sites = Scopes::new_with_sites(source, &[], true);
+        let starts: Vec<_> = source.match_indices("call()").map(|(i, _)| i).collect();
+        for (binding, (member, _)) in sites.targets(None, "call").iter().enumerate() {
+            let expected = match member.as_str() {
+                "first" => &starts[1..3],
+                "second" => &starts[3..4],
+                _ => panic!("unexpected imported target {member}"),
+            };
+            assert_eq!(
+                sites
+                    .direct_sites(None, "call", Some(binding))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert_eq!(sites.targets(None, "call").len(), 2);
+        assert!(sites.direct_sites(None, "call", None).next().is_none());
+        assert!(Scopes::new(source, &[]).direct_sites.is_none());
+    }
+
     #[test]
     fn parameter_blocks_workspace_fallback_but_declaration_is_not_a_call() {
         let source =

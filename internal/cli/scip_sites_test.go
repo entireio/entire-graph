@@ -1,0 +1,328 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
+	scippb "github.com/scip-code/scip/bindings/go/scip"
+	"google.golang.org/protobuf/proto"
+)
+
+func exportSCIPSites(t *testing.T, repo string, args ...string) (*scippb.Index, sem.SCIPOmissionNote) {
+	t.Helper()
+	var out, stderr bytes.Buffer
+	opts := Options{Version: "scip-test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out, Stderr: &stderr}
+	if err := Run(t.Context(), opts, append([]string{"snapshot", "--repo", repo, "--format", "scip"}, args...)); err != nil {
+		t.Fatalf("SCIP export: %v (%s)", err, stderr.String())
+	}
+	index := new(scippb.Index)
+	if err := proto.Unmarshal(out.Bytes(), index); err != nil {
+		t.Fatal(err)
+	}
+	var note sem.SCIPOmissionNote
+	if err := json.Unmarshal(stderr.Bytes(), &note); err != nil {
+		t.Fatalf("invalid SCIP note: %v (%s)", err, stderr.String())
+	}
+	return index, note
+}
+
+// @ marks actual references. The identical spelling in a declaration,
+// comment or string must not produce an occurrence. Columns count bytes.
+func scipMarkedSource(source, target string) (string, []scippb.Range) {
+	source = strings.ReplaceAll(source, "TARGET", target)
+	lines := strings.Split(source, "\n")
+	var want []scippb.Range
+	for i, s := range lines {
+		for {
+			col := strings.Index(s, "@"+target)
+			if col < 0 {
+				break
+			}
+			s = s[:col] + s[col+1:]
+			want = append(want, scippb.Range{
+				Start: scippb.Position{Line: int32(i), Character: int32(col)},
+				End:   scippb.Position{Line: int32(i), Character: int32(col + len(target))},
+			})
+		}
+		lines[i] = s
+	}
+	return strings.Join(lines, "\n"), want
+}
+
+func checkSCIPSites(t *testing.T, index *scippb.Index, path, target string, want []scippb.Range) {
+	t.Helper()
+	var symbol string
+	for _, doc := range index.Documents {
+		for _, info := range doc.Symbols {
+			if info.DisplayName == target {
+				if symbol != "" {
+					t.Fatalf("ambiguous fixture target %s", target)
+				}
+				symbol = info.Symbol
+			}
+		}
+	}
+	if symbol == "" {
+		t.Fatalf("missing definition of %s", target)
+	}
+	checkSCIPSymbolSites(t, index, path, symbol, want)
+}
+
+func checkSCIPSymbolSites(t *testing.T, index *scippb.Index, path, symbol string, want []scippb.Range) {
+	t.Helper()
+	for _, doc := range index.Documents {
+		if doc.RelativePath != path {
+			continue
+		}
+		if doc.PositionEncoding != scippb.PositionEncoding_UTF8CodeUnitOffsetFromLineStart {
+			t.Fatalf("encoding = %v", doc.PositionEncoding)
+		}
+		var got []scippb.Range
+		for _, occ := range doc.Occurrences {
+			if occ.Symbol != symbol || occ.SymbolRoles&int32(scippb.SymbolRole_Definition) != 0 {
+				continue
+			}
+			span, ok := occ.SourceRange()
+			if !ok {
+				t.Fatal("unlocated reference")
+			}
+			got = append(got, span)
+		}
+		if !slices.Equal(got, want) {
+			var missing, misplaced []scippb.Range
+			for _, r := range want {
+				if !slices.Contains(got, r) {
+					missing = append(missing, r)
+				}
+			}
+			for _, r := range got {
+				if !slices.Contains(want, r) {
+					misplaced = append(misplaced, r)
+				}
+			}
+			t.Errorf("%s: %s references = %d, want %d in source order. Missing %d %v, misplaced %d %v",
+				path, symbol, len(got), len(want), len(missing), missing[:min(5, len(missing))], len(misplaced), misplaced[:min(5, len(misplaced))])
+		}
+		return
+	}
+	t.Fatalf("missing document %s", path)
+}
+
+// TestSCIPDirectCallLanguages runs as one full snapshot so mixed-language
+// resolution and file ownership are tested along with the private transport.
+func TestSCIPDirectCallLanguages(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	type fixture struct {
+		target string
+		want   []scippb.Range
+	}
+	cases := map[string]fixture{}
+	for _, group := range []struct{ extensions, source string }{
+		{"go", "package sample\nfunc TARGET() {}\nfunc CALLER() {\n @TARGET()\n // TARGET()\n @TARGET()\n}"},
+		{"rs", "fn TARGET() {}\nfn CALLER() {\n @TARGET();\n // TARGET()\n @TARGET();\n}"},
+		{"c cpp m", "void TARGET(void) {}\nvoid CALLER(void) {\n @TARGET();\n // TARGET()\n @TARGET();\n}"},
+		{"cs java", "class Sample {\n void TARGET() {}\n void CALLER() {\n  @TARGET();\n  // TARGET()\n  @TARGET();\n }\n}"},
+		{"dart groovy", "void TARGET() {}\nvoid CALLER() {\n @TARGET();\n // TARGET()\n @TARGET();\n}"},
+		{"scala", "object Sample {\n def TARGET(): Unit = {}\n def CALLER(): Unit = {\n  @TARGET()\n  // TARGET()\n  @TARGET()\n }\n}"},
+		{"swift", "func TARGET() {}\nfunc CALLER() {\n @TARGET()\n // TARGET()\n @TARGET()\n}"},
+		{"kt", "fun TARGET() {}\nfun CALLER() {\n @TARGET()\n // TARGET()\n @TARGET()\n}"},
+		{"js ts", "function TARGET() {}\nfunction CALLER() {\n @TARGET();\n // TARGET()\n @TARGET();\n}"},
+		{"vue svelte", "<script>\nfunction TARGET() {}\nfunction CALLER() {\n @TARGET();\n // TARGET()\n @TARGET();\n}\n</script>"},
+		{"astro", "---\nfunction TARGET() {}\nfunction CALLER() {\n @TARGET();\n // TARGET()\n @TARGET();\n}\n---\n<div/>"},
+		{"php", "<?php\nfunction TARGET() {}\nfunction CALLER() {\n @TARGET();\n // TARGET()\n @TARGET();\n}"},
+		{"py", "def TARGET(): pass\ndef CALLER():\n @TARGET()\n # TARGET()\n @TARGET()"},
+		{"fs", "module Sample\nlet TARGET() = 1\nlet CALLER() =\n    @TARGET()\n    // TARGET()\n    @TARGET()"},
+		{"lua", "function TARGET() end\nfunction CALLER()\n @TARGET()\n -- TARGET()\n @TARGET()\nend"},
+		{"zig", "fn TARGET() void {}\nfn CALLER() void {\n @TARGET();\n // TARGET()\n @TARGET();\n}"},
+		{"pl", "sub TARGET {}\nsub CALLER {\n @TARGET();\n # TARGET()\n @TARGET();\n}"},
+		{"rb", "def TARGET()\nend\ndef CALLER()\n @TARGET()\n # TARGET()\n @TARGET()\nend"},
+		{"r", "TARGET <- function() {}\nCALLER <- function() {\n @TARGET()\n # TARGET()\n @TARGET()\n}"},
+		{"ex", "defmodule Sample do\n def TARGET(), do: 1\n def CALLER() do\n  @TARGET()\n  # TARGET()\n  @TARGET()\n end\nend"},
+		{"clj cljs", "(ns sample)\n(defn TARGET [] 1)\n(defn CALLER []\n (@TARGET)\n ; (TARGET)\n (@TARGET))"},
+		{"sh zsh", "TARGET() { :; }\nCALLER() {\n @TARGET\n # TARGET\n @TARGET\n}"},
+		{"sql", "CREATE FUNCTION TARGET() RETURNS INTEGER AS $$ SELECT 1; $$ LANGUAGE SQL;\nCREATE FUNCTION CALLER() RETURNS INTEGER AS $$\n SELECT @TARGET() + @TARGET(); -- TARGET()\n$$ LANGUAGE SQL;"},
+	} {
+		for _, ext := range strings.Fields(group.extensions) {
+			path, target := "Sample."+ext, "target"+ext
+			input := strings.ReplaceAll(group.source, "CALLER", "caller"+ext)
+			source, want := scipMarkedSource(input+"\n", target)
+			if len(want) != 2 {
+				t.Fatal("bad fixture", path, want)
+			}
+			write(t, repo, path, source)
+			cases[path] = fixture{target, want}
+		}
+	}
+	if len(cases) != 31 {
+		t.Fatalf("covered %d languages", len(cases))
+	}
+	index, note := exportSCIPSites(t, repo, "--profile", "full", "--worktree")
+	if note.ReferenceSites == nil || note.PartialFailureCount != 0 {
+		t.Fatalf("site report missing or partial: %+v", note)
+	}
+
+	// Native consumers must still see one edge per caller and target.
+	counts := map[string]int{}
+	err := sem.StreamSnapshot(t.Context(), repo, "test", sem.ProviderSnapshotOptions{Profile: sem.ProfileFull, Worktree: true}, func(record any) error {
+		if rel, ok := record.(sem.RelationRecord); ok && rel.Type == "CALLS" && len(rel.Evidence) > 0 {
+			counts[rel.Evidence[0].FilePath]++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, c := range cases {
+		t.Run(path, func(t *testing.T) {
+			if counts[path] != 1 {
+				t.Errorf("native CALLS edges = %d, want 1", counts[path])
+			}
+			checkSCIPSites(t, index, path, c.target, c.want)
+		})
+	}
+}
+
+func TestSCIPCallSiteRevisionAndByteColumns(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	git(t, repo, "config", "core.autocrlf", "false")
+	const prefix = "package p\r\nfunc TARGET() int { return 1 }\r\n"
+	head, headSites := scipMarkedSource(prefix+"var _ = @TARGET()\r\nfunc caller() {\r\n _ = \"🐈 TARGET()\"; @TARGET(); @TARGET(); /* TARGET() */ go @TARGET()\r\n}\r\n", "work")
+	write(t, repo, "main.go", head)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "committed")
+	// The nested binding has the same spelling as the package function.
+	edit, editSites := scipMarkedSource(prefix+"func caller() { @TARGET(); if true { TARGET := func() {}; TARGET() }; @TARGET() }\r\n", "work")
+	write(t, repo, "main.go", edit)
+	index, note := exportSCIPSites(t, repo)
+	checkSCIPSites(t, index, "main.go", "work", headSites)
+	if note.ReferenceSites == nil || note.ReferenceSites.DuplicateSites != 1 || note.EmittedReferences != 4 || note.WorktreeSnapshot {
+		t.Errorf("unexpected committed accounting: %+v, %+v", note, note.ReferenceSites)
+	}
+	index, note = exportSCIPSites(t, repo, "--worktree")
+	checkSCIPSites(t, index, "main.go", "work", editSites)
+	if !note.WorktreeSnapshot || note.Commit != "" || note.ReferenceSites == nil || note.ReferenceSites.DuplicateSites != 0 || note.EmittedReferences != 2 {
+		t.Errorf("unexpected worktree accounting: %+v, %+v", note, note.ReferenceSites)
+	}
+}
+
+func TestSCIPCallSiteRepetitionLimit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	const limit = 4096
+	src, want := scipMarkedSource("package p\nfunc TARGET() {}\nfunc caller() {\n"+strings.Repeat(" @TARGET()\n", limit+11)+"}\n", "work")
+	write(t, repo, "many.go", src)
+	index, note := exportSCIPSites(t, repo, "--worktree")
+	if note.ReferenceSites == nil || note.ReferenceSites.TruncatedSites != 11 || note.EmittedReferences != limit {
+		t.Fatalf("repeated calls: references=%d sites=%+v", note.EmittedReferences, note.ReferenceSites)
+	}
+	checkSCIPSites(t, index, "many.go", "work", want[:limit])
+}
+
+func TestSCIPScriptCallAndRender(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	src, want := scipMarkedSource("function TARGET() { return null; }\nfunction View() {\n @TARGET();\n return <TARGET/>;\n}\n", "Icon")
+	write(t, repo, "View.jsx", src)
+	index, _ := exportSCIPSites(t, repo, "--worktree")
+	// A render line on the same relation cannot stand in for a measured
+	// identifier. Preserve the explicit script call.
+	checkSCIPSites(t, index, "View.jsx", "Icon", want)
+}
+
+func TestSCIPImportedAliasAndReceiver(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	write(t, repo, "lib.ts", "export function compute() {}\n")
+	source, want := scipMarkedSource("import { compute as TARGET } from './lib';\nfunction run() {\n @TARGET();\n if (true) { @TARGET(); }\n}\n", "exec")
+	write(t, repo, "main.ts", source)
+	write(t, repo, "main.go", "package p\ntype S struct{}\nfunc (s S) Method() {}\nfunc call(s S) { s.Method() }\n")
+	index, note := exportSCIPSites(t, repo, "--worktree")
+	checkSCIPSites(t, index, "main.ts", "compute", want)
+	checkSCIPSites(t, index, "main.go", "Method", nil)
+	if note.ReferenceSites == nil || !note.WorktreeSnapshot {
+		t.Fatal("expected measured worktree export")
+	}
+	if calls := note.ReferenceSites.ByLanguage["Go"]["CALLS"]; calls == nil || calls.MissingEvidence != 1 || calls.Emitted != 0 {
+		t.Errorf("unmeasured receiver call: %+v", calls)
+	}
+}
+
+func TestSCIPShadowedAndQualifiedCalls(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	rust, run := scipMarkedSource(`fn run() {}
+fn another() { @run(); let run = || {}; run(); }
+fn other(run: fn()) { run(); }
+fn target() {}
+fn receiver() { @target(); z::target(); /* target() */ }
+`, "run")
+	rust, target := scipMarkedSource(rust, "target")
+	write(t, repo, "a.rs", rust)
+	// The native graph resolves wrap -> inner doIt. The outer calls in
+	// wrap have no matching edge. Do not attach them to the inner binding.
+	ts, calls := scipMarkedSource(`function doIt() {}
+function wrap() { doIt(); { const doIt = () => {}; @doIt() }; doIt() }
+function pass(doIt: ()=> void){ doIt(); }
+function next(){ const z=/doIt()/; @doIt() }
+`, "doIt")
+	write(t, repo, "c.ts", ts)
+	index, note := exportSCIPSites(t, repo, "--worktree")
+	checkSCIPSites(t, index, "a.rs", "run", run)
+	checkSCIPSites(t, index, "a.rs", "target", target)
+	byLine := map[int32]string{}
+	for _, doc := range index.Documents {
+		if doc.RelativePath != "c.ts" {
+			continue
+		}
+		for _, occ := range doc.Occurrences {
+			if occ.SymbolRoles&int32(scippb.SymbolRole_Definition) != 0 {
+				for _, info := range doc.Symbols {
+					if info.Symbol == occ.Symbol && info.DisplayName == "doIt" {
+						span, _ := occ.SourceRange()
+						byLine[span.Start.Line] = occ.Symbol
+					}
+				}
+			}
+		}
+	}
+	if byLine[0] == "" || byLine[1] == "" || byLine[0] == byLine[1] {
+		t.Fatalf("expected distinct doIt definitions: %v", byLine)
+	}
+	checkSCIPSymbolSites(t, index, "c.ts", byLine[1], calls[:1])
+	checkSCIPSymbolSites(t, index, "c.ts", byLine[0], calls[1:])
+	// Count the two Rust and three TypeScript binding mismatches. The
+	// regex, comment and qualified call aren't candidates for direct calls.
+	if note.EmittedReferences != 4 || note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 5 {
+		t.Errorf("got %d references and sites %+v, want 4 emitted and 5 omitted", note.EmittedReferences, note.ReferenceSites)
+	}
+}
+
+func TestSCIPPositionProfiles(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "main.go", "package p\nfunc caller() { callee() }\nfunc callee() {}\n")
+	for _, profile := range []string{"fast", "syntax-only"} {
+		t.Run(profile, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+			_, note := exportSCIPSites(t, repo, "--profile", profile, "--worktree")
+			if note.ReferenceSites != nil || note.EmittedReferences != 0 || note.EmittedDefinitions != 2 {
+				t.Fatalf("unexpected %s export: %+v", profile, note)
+			}
+		})
+	}
+	t.Run("rollback", func(t *testing.T) {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+		_, note := exportSCIPSites(t, repo, "--profile", "full", "--worktree")
+		if note.ReferenceSites != nil || note.EmittedReferences != 1 {
+			t.Fatalf("unexpected rollback export: %+v", note)
+		}
+	})
+}

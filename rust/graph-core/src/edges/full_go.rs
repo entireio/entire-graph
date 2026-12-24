@@ -368,16 +368,19 @@ impl<'a> Index<'a> {
         f: &File,
         from: Option<&Symbol>,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
     ) {
         if from.is_some_and(is_type) {
             return;
         }
         let masked = resolver::masked(block);
-        for name in resolver::scan_names(&masked, false, false, true)
-            .keys()
-            .copied()
+        let mut tokens = sites.map(|_| scip::Tokens::default());
+        for name in
+            resolver::scan_names_with_sites(&masked, false, false, true, None, tokens.as_mut())
+                .keys()
+                .copied()
         {
             if from.is_some_and(|s| {
                 s.name == name
@@ -388,13 +391,23 @@ impl<'a> Index<'a> {
                 continue;
             }
             if let Some(r) = self.direct(f, from, name, false) {
+                if let (Some(sites), Some(tokens)) = (sites, &tokens) {
+                    sites.record(&r, name, offset, tokens);
+                }
                 emit(r);
             }
         }
         if let Some(s) = from {
+            let mut async_tokens = sites.map(|_| scip::Tokens::default());
             let names: BTreeSet<_> = re!(r"(?-u)\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
                 .captures_iter(&masked)
-                .map(|cap| cap.get(1).unwrap().as_str())
+                .map(|cap| {
+                    let name = cap.get(1).unwrap();
+                    if let Some(tokens) = &mut async_tokens {
+                        tokens.push(name.as_str(), name.start());
+                    }
+                    name.as_str()
+                })
                 .collect();
             for name in names {
                 if s.name == name {
@@ -408,6 +421,9 @@ impl<'a> Index<'a> {
                     r.confidence = r.confidence.min(0.85);
                     r.reason = "async call site resolved to symbol".into();
                     r.evidence[0].kind = "async_call_site".into();
+                    if let (Some(sites), Some(tokens)) = (sites, &async_tokens) {
+                        sites.record(&r, name, offset, tokens);
+                    }
                     emit(r);
                 }
             }

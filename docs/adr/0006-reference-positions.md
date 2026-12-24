@@ -10,24 +10,52 @@ full SCIP exports. Decide separately whether agent commands should use
 these ranges after measuring the cost and the improvement in navigation.
 
 A graph edge answers “which symbols call this function?” A SCIP occurrence
-also answers “which identifier is under the cursor?” Today a call in a
-100-line function can make every line of the function look like a reference
+also answers “which identifier is under the cursor?” In the baseline export,
+a call in a 100-line function could make every line look like a reference
 to its callee. Two calls on the same line expose a second problem. Even an
 accurate line number cannot tell an editor which token to select.
 
 The earlier recommendation was to remove multi-line references immediately
-(Option A). That would discard 97.2% of references and still admit some
-unmeasured spans. Keep the existing export until the first measured sites
-are available. This draft changes no runtime behavior.
+(Option A). On the baseline input, this filter discarded 97.2% of references and
+still admitted some unmeasured spans.
 
-## What the Rust engine emits today
+## Phase 1 implementation status
+
+The Rust engine collects direct call positions only for
+`snapshot --profile full --format scip`. The [snapshot contract](../snapshot-format.md#reference-positions)
+describes the supported calls and omission counters. Agent commands do
+not request or cache these positions. The [local benchmark](../../bench/scip/README.md)
+compares agent workflows separately from SCIP export. The broader
+[performance gates](#performance-gates) still apply.
+
+On this repository at `99c926c124d4`, the Phase 1 export emitted
+**36,033 reference occurrences**. Each reference fit within one source line.
+With references removed, the Phase 1 and baseline indexes matched across
+all 1,718 documents, including 26,636 definitions and 213 implementation
+relationships. Both runs reported the same seven partial parse failures.
+Native NDJSON and compact NDJSON each matched the baseline byte for byte.
+
+The export skips references without a measured token, including imports
+and type uses. The omission note counted 44,709 relations with a target
+but no usable site and 735 without a target. Separately, it reported 418
+omitted sites, 10 duplicates and no truncation at the 4,096-site limit
+per source, target and relation type. The relation counts cannot tell us
+how many source tokens went unrecognized.
+
+The [direct call fixture](../../internal/cli/scip_sites_test.go) checked
+all 31 language modes. Each produced two expected identifier ranges for
+one native call edge and ignored a matching spelling in a comment. These
+62 occurrences exercise specific examples. Scope checks vary by language,
+and a measured position does not increase confidence in the resolved target.
+
+## Baseline before Phase 1
 
 The baseline uses the Go host and Rust companion built from `main` at
 `99c926c124d4` and this repository's committed tree at the same revision.
 The comparison uses decoded full-profile SCIP indexes. A temporary build
 added only a check for equal start and end lines in the evidence loop.
 
-| SCIP on the same input | Current export | Option A |
+| SCIP on the same input | Baseline export | Option A |
 |---|---:|---:|
 | Reference occurrences | 63,074 | 1,760 |
 | Definition occurrences | 26,636 | 26,636 |
@@ -40,7 +68,7 @@ in memory, all 1,670 documents containing symbols or occurrences matched the
 filtered build. The omission note counts relations. One relation can have
 several occurrences, some of which may survive a filter.
 
-The native stream explains why the export looks this way.
+The baseline native stream explains the wide ranges.
 
 | Full-profile `CALLS` measurement | Count |
 |---|---:|
@@ -63,15 +91,15 @@ They do not measure recall or generalize to every language. Target resolution
 also remains independent of position accuracy. For example, 1,018 `CALLS`
 edges used `name_only` resolution and 3,686 used `type_inferred`.
 
-## Where sites disappear
+### Where the baseline lost positions
 
 - [The shared scanner](../../rust/graph-core/src/shared/relations.rs)
-  has token byte offsets and lengths. `scan_names_with_sites` reduces them
-  to names and can keep the first line per name. [Svelte and Astro](../../rust/graph-core/src/edges/full_calls.rs)
-  use this path. Two calls on successive lines in a Svelte fixture yielded
+  had token byte offsets and lengths. `scan_names_with_sites` reduced them
+  to names and could keep the first line per name. [Svelte and Astro](../../rust/graph-core/src/edges/full_calls.rs)
+  used this path. Two calls on successive lines in a Svelte fixture yielded
   only the first line. Three calls in a Rust function yielded one body span.
-- [Go direct calls](../../rust/graph-core/src/edges/full_go.rs) ignore
-  the block offset and iterate the name map's keys. [Receiver calls](../../rust/graph-core/src/edges/full_go/receivers.rs)
+- [Go direct calls](../../rust/graph-core/src/edges/full_go.rs) ignored
+  the block offset and iterated the name map's keys. [Receiver calls](../../rust/graph-core/src/edges/full_go/receivers.rs)
   deduplicate receiver and method pairs. In a Go fixture, two calls on one
   line shared one occurrence. A goroutine also produced overlapping
   `CALLS` and `ASYNC_CALLS` occurrences.
@@ -79,8 +107,8 @@ edges used `name_only` resolution and 3,686 used `type_inferred`.
   keep the first relation per source, target and type. Emitting a duplicate
   edge for each match would lose later sites. [JSX renders](../../rust/graph-core/src/edges/jsx.rs)
   already collect and merge sites before that boundary.
-- [The SCIP encoder](../../internal/sem/compact_snapshot.go) emits one
-  reference per positioned evidence entry and covers every inclusive line
+- [The SCIP encoder](../../internal/sem/compact_snapshot.go) emitted one
+  reference per positioned evidence entry and covered every inclusive line
   in the span. The [native evidence model](../../rust/graph-core/src/model.rs)
   has no columns. The encoder already declares UTF-8 byte columns and builds
   implementation relationships independently of reference occurrences.

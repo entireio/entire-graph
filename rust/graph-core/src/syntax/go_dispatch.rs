@@ -405,21 +405,80 @@ fn variables(n: Node, src: &str, bindings: &Scope) -> Vec<(Node, Receiver)> {
 
 fn plan(decl: Node, body: Node, src: &str, masks: &[(usize, usize)]) -> Plan {
     let mut plan = Plan::default();
-    scan_scope(decl, body, src, masks, None, &mut plan, 0);
+    let mut incomplete = false;
+    scan_scope(
+        decl,
+        body,
+        src,
+        None,
+        &mut |callee, bindings| {
+            if callee.ty() == b"selector_expression" {
+                record_selector(callee, src, masks, bindings, &mut plan);
+            }
+        },
+        &mut incomplete,
+        0,
+    );
+    plan.incomplete = incomplete;
     plan
+}
+
+// Retain only exclusions, not a repository-wide copy of the call list.
+// A parameter, local value or local type can shadow a package function for
+// part of a body. Its initializer still sees the preceding binding.
+pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sites::Validation) {
+    let ranges = &mut facts.excluded;
+    let Ok(src) = std::str::from_utf8(src) else {
+        return;
+    };
+    for decl in root.children() {
+        let body = match decl.ty() {
+            b"function_declaration" | b"method_declaration" => {
+                if let Some(name) = decl.field(b"name") {
+                    ranges.push(name.start()..name.end());
+                }
+                let Some(body) = decl.field(b"body") else {
+                    continue;
+                };
+                body
+            }
+            b"var_declaration" => decl,
+            _ => continue,
+        };
+        let mut incomplete = false;
+        scan_scope(
+            decl,
+            body,
+            src,
+            None,
+            &mut |callee, bindings| {
+                if callee.ty() == b"identifier" {
+                    let name = &src[callee.start()..callee.end()];
+                    if bindings.get(name).is_some() || bindings.shadows(name) {
+                        facts.bindings.insert(callee.start(), None);
+                    }
+                }
+            },
+            &mut incomplete,
+            0,
+        );
+        if incomplete {
+            ranges.push(body.start()..body.end());
+        }
+    }
 }
 
 fn scan_scope(
     decl: Node,
     body: Node,
     src: &str,
-    masks: &[(usize, usize)],
     parent: Option<&Scope>,
-    plan: &mut Plan,
+    visit_call: &mut impl FnMut(Node, &Scope),
+    incomplete: &mut bool,
     depth: usize,
 ) {
     if depth >= 64 {
-        plan.incomplete = true;
+        *incomplete = true;
         return;
     }
     let text = |n: Node| &src[n.start()..n.end()];
@@ -498,12 +557,28 @@ fn scan_scope(
             | b"communication_case"
                 if n.start() != body.start() || n.end() != body.end() =>
             {
-                scan_scope(n, n, src, masks, Some(&bindings), plan, depth + 1);
+                scan_scope(
+                    n,
+                    n,
+                    src,
+                    Some(&bindings),
+                    visit_call,
+                    incomplete,
+                    depth + 1,
+                );
                 continue;
             }
             b"func_literal" => {
                 if let Some(body) = n.field(b"body") {
-                    scan_scope(n, body, src, masks, Some(&bindings), plan, depth + 1);
+                    scan_scope(
+                        n,
+                        body,
+                        src,
+                        Some(&bindings),
+                        visit_call,
+                        incomplete,
+                        depth + 1,
+                    );
                 }
                 continue;
             }
@@ -532,11 +607,8 @@ fn scan_scope(
                 }
             }
             b"call_expression" => {
-                if let Some(sel) = n
-                    .field(b"function")
-                    .filter(|s| s.ty() == b"selector_expression")
-                {
-                    record_selector(sel, src, masks, &bindings, plan);
+                if let Some(callee) = n.field(b"function") {
+                    visit_call(callee, &bindings);
                 }
             }
             _ => {}

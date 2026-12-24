@@ -82,6 +82,7 @@ mod python;
 mod python_modules;
 pub(crate) mod routes;
 mod ruby;
+pub(crate) mod scip;
 mod shell;
 
 fn directory(path: &str) -> &str {
@@ -197,6 +198,16 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    resolve_masked_with_sites(inv, emit, masks, handled, None)
+}
+
+pub(crate) fn resolve_masked_with_sites(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+    masks: &HashMap<String, Vec<(usize, usize)>>,
+    handled: &HashSet<String>,
+    site_sink: Option<&scip::Sink<'_>>,
+) -> Vec<Diagnostic> {
     crate::legacy::resolve(inv, emit);
     crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);
@@ -207,7 +218,7 @@ pub fn resolve_masked(
     }
     let modules = modules::Modules::new(inv);
     let type_imports = &modules.type_imports;
-    let mut initializers = modules.python_initializers();
+    let mut initializers = modules.python_initializers(site_sink.is_some());
     let templates = templates::Index::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
@@ -506,10 +517,33 @@ pub fn resolve_masked(
             }
             (bindings, stores, tests)
         };
-        let direct = modules.module_calls(f, &global, &source, emit);
+        let lines = std::cell::OnceCell::new();
+        let offsets = || {
+            lines.get_or_init(|| {
+                std::iter::once(0)
+                    .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+                    .collect::<Vec<usize>>()
+            })
+        };
+        // Lossy UTF-8 conversion can shift bytes. Such files still produce
+        // their normal relations but cannot substantiate byte ranges.
+        let sink = site_sink.filter(|_| {
+            (scans(&f.language) || matches!(f.language.as_str(), "C" | "C++"))
+                && !matches!(
+                    f.language.as_str(),
+                    "Erlang" | "Haskell" | "Julia" | "OCaml"
+                )
+                && std::str::from_utf8(&f.content).is_ok()
+        });
+        let positions = sink.map(|_| scip::Sites::new(f, &source, offsets()));
+        let sites = positions.as_ref();
+        let direct = modules.module_calls(f, &global, &source, emit, sites);
         let store = vue.bindings(f);
         if f.language == "F#" {
-            fsharp.scan(f, &source, index_file, &mut pending, emit);
+            fsharp.scan(f, &source, index_file, &mut pending, emit, sites);
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
             continue;
         }
         let c = c
@@ -546,11 +580,10 @@ pub fn resolve_masked(
         if f.language == "Vue" {
             vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
         }
-        let offsets = std::iter::once(0)
-            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-            .collect::<Vec<usize>>();
+        let offsets = offsets();
         let calls = Calls {
-            line_starts: &offsets,
+            sites,
+            line_starts: offsets,
             type_imports,
             modules: &modules,
             stores: &stores,
@@ -572,7 +605,11 @@ pub fn resolve_masked(
                         .any(|s| s[0].end_line >= s[1].relation_start())))
             .then(|| {
                 initializers.remove(&index_file).unwrap_or_else(|| {
-                    crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)
+                    crate::syntax::python_scopes::Scopes::new_with_sites(
+                        &source,
+                        &f.symbols,
+                        sites.is_some(),
+                    )
                 })
             }),
         };
@@ -692,9 +729,17 @@ pub fn resolve_masked(
                 }
             } else if !is_type(from) {
                 if let Some(go) = go {
-                    go.scan(f, Some(from), block, range.start, emit);
+                    go.scan(f, Some(from), block, range.start, emit, sites);
                 } else if let Some(c) = c {
-                    c.scan(f, Some(from), call_block, &calls.children, emit);
+                    c.scan(
+                        f,
+                        Some(from),
+                        call_block,
+                        &calls.children,
+                        emit,
+                        range.start,
+                        sites,
+                    );
                 } else if scans(&f.language) {
                     // Module resolution masks consumed callees. Other languages
                     // use their syntax exclusions and Python owner ranges.
@@ -760,7 +805,7 @@ pub fn resolve_masked(
                     from,
                     &constants,
                     handled,
-                    (&f.symbols, &offsets),
+                    (&f.symbols, offsets),
                     emit,
                 );
             }
@@ -777,7 +822,7 @@ pub fn resolve_masked(
                     from,
                     block,
                     &source,
-                    &offsets,
+                    offsets,
                     &constants,
                     store.is_some(),
                     emit,
@@ -823,18 +868,28 @@ pub fn resolve_masked(
             let sig = re!(
                 r"(?m)^[ \t\r]*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};\n]*\)\s*:\s*[^{};\n]+;?\s*$"
             );
-            top = sig.replace_all(&top, "").into_owned();
+            top = if sites.is_some() {
+                sig.replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
+                    .into_owned()
+            } else {
+                sig.replace_all(&top, "").into_owned()
+            };
         } else if f.language == "Python" {
             // Ellipsis stubs have no symbol to mask their declaration line.
             let stub = re!(
                 r"(?m)^[ \t\r]*(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^{}\n]*\)[ \t]*(?:->[^:\n]+)?:[ \t]*\.\.\.[ \t\r]*$"
             );
-            top = stub.replace_all(&top, "").into_owned();
+            top = if sites.is_some() {
+                stub.replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
+                    .into_owned()
+            } else {
+                stub.replace_all(&top, "").into_owned()
+            };
         }
         if let Some(go) = go {
-            go.scan(f, None, &top, 0, emit);
+            go.scan(f, None, &top, 0, emit, sites);
         } else if let Some(c) = c {
-            c.scan(f, None, &top, &calls.children, emit);
+            c.scan(f, None, &top, &calls.children, emit, 0, sites);
         } else if scans(&f.language) {
             if inv.full {
                 if let Some(owner) = component.filter(|_| f.language == "Vue") {
@@ -871,6 +926,9 @@ pub fn resolve_masked(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        if let Some((sites, sink)) = positions.zip(sink) {
+            sites.flush(sink);
+        }
         if module {
             // The paired instance is next in the same file. Its own
             // declarations and imports take precedence over this outer scope.
@@ -898,6 +956,7 @@ pub fn resolve_masked(
 }
 
 struct Calls<'a> {
+    sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
     type_imports: &'a type_imports::Index<'a>,
     modules: &'a modules::Modules<'a>,
@@ -973,11 +1032,16 @@ impl Calls<'_> {
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
-            self.php_names(from, block, false, emit)
+            self.php_names(from, block, false, emit, None)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };
-        call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        call_forms::extend(
+            lang,
+            julia_mask.as_deref().unwrap_or(block),
+            &mut names,
+            None,
+        );
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
         }
@@ -996,7 +1060,7 @@ impl Calls<'_> {
             }
         }
         if from.is_some() && matches!(lang, "Bash" | "Zsh") {
-            shell::scan(block, &mut names);
+            shell::scan(block, &mut names, None);
         }
         if let Some(extra) = self
             .js
@@ -1612,7 +1676,7 @@ import(unbound);
     #[test]
     fn shell_commands_track_substitutions_quotes_and_assignments() {
         let mut out = std::collections::BTreeMap::new();
-        shell::scan("name=$(get-name)\nif yes; then\n  ENV=x run-task\nfi\nlocal note=\"internal-only\"\n# comment\n",&mut out);
+        shell::scan("name=$(get-name)\nif yes; then\n  ENV=x run-task\nfi\nlocal note=\"internal-only\"\n# comment\n",&mut out, None);
         assert_eq!(
             out.into_keys().collect::<Vec<_>>(),
             ["get-name", "run-task", "yes"]

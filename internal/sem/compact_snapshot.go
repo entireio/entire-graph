@@ -269,6 +269,8 @@ type SCIPOmissionNote struct {
 	MissingEvidenceRelations  int            `json:"missing_evidence_relations"`
 	EmittedDefinitions        int            `json:"emitted_definitions"`
 	EmittedReferences         int            `json:"emitted_references"`
+	// Only full Rust exports carry private, measured identifier ranges.
+	ReferenceSites *SCIPSiteReport `json:"reference_sites,omitempty"`
 	// MissingSourceRelations counts relations whose resolved target needs a
 	// local source symbol to carry the SCIP relationship, but has none.
 	MissingSourceRelations int    `json:"missing_source_relations,omitempty"`
@@ -333,6 +335,7 @@ type SCIPSnapshotEncoder struct {
 	externals map[string]ExternalRecord
 	symbols   map[string]SymbolRecord
 	relations []RelationRecord
+	sites     map[scipEdge]*scipSites
 	// projectVersion is the SCIP package version: the project's own declared
 	// version, never the commit. A commit here would give every symbol a new
 	// identity on every commit, which defeats the cross-index linking the field
@@ -471,6 +474,18 @@ func (encoder *SCIPSnapshotEncoder) OmissionNote() SCIPOmissionNote {
 	for key, value := range encoder.note.UnsupportedRelationCounts {
 		note.UnsupportedRelationCounts[key] = value
 	}
+	if note.ReferenceSites != nil {
+		report := *note.ReferenceSites
+		report.ByLanguage = make(map[string]map[string]*SCIPReferenceCoverage, len(report.ByLanguage))
+		for lang, families := range note.ReferenceSites.ByLanguage {
+			report.ByLanguage[lang] = make(map[string]*SCIPReferenceCoverage, len(families))
+			for family, coverage := range families {
+				counts := *coverage
+				report.ByLanguage[lang][family] = &counts
+			}
+		}
+		note.ReferenceSites = &report
+	}
 	return note
 }
 
@@ -608,6 +623,10 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		externalInfos = append(externalInfos, info)
 	}
 
+	var measured *scipProjection
+	if encoder.sites != nil {
+		measured = encoder.newSCIPProjection()
+	}
 	for _, relation := range encoder.relations {
 		relationType := strings.ToUpper(relation.Type)
 		if relationType == "DEFINES" || relationType == "CONTAINS" {
@@ -663,6 +682,9 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		}
 		if target == "" {
 			encoder.note.MissingTargetRelations++
+			if measured != nil {
+				measured.project(encoder, relation, "", documents)
+			}
 			continue
 		}
 		if scipImplementationRelation(relationType) {
@@ -692,6 +714,10 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 				encoder.note.MissingSourceRelations++
 			}
 		}
+		if measured != nil {
+			measured.project(encoder, relation, target, documents)
+			continue
+		}
 		emitted := false
 		for _, evidence := range relation.Evidence {
 			if evidence.FilePath == "" || evidence.StartLine <= 0 {
@@ -707,6 +733,9 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		}
 	}
 
+	if measured != nil && measured.matched != len(encoder.sites) {
+		return nil, errors.New("Rust SCIP positions without a matching relation")
+	}
 	index := &scippb.Index{Metadata: scipMetadata(header, explicitWorktree)}
 	for _, info := range infos {
 		if len(info.Relationships) > 0 {

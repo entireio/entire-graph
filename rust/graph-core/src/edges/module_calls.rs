@@ -66,6 +66,7 @@ impl Modules<'_> {
         global: &ByName,
         source: &'s str,
         emit: &mut dyn FnMut(Relation),
+        positions: Option<&scip::Sites<'_>>,
     ) -> Cow<'s, str> {
         let Some(sites) = &f.module_sites else {
             return Cow::Borrowed(source);
@@ -283,6 +284,18 @@ impl Modules<'_> {
                     edge.resolution = "exact".into();
                 }
                 edge.to_id = to.id.clone();
+                // These tokens were just masked out of the generic scan. A Dart
+                // span can include whitespace or comments before the arguments.
+                // Only the leading, unqualified identifier is a direct call.
+                if let Some(output) = positions.filter(|_| rest.is_empty() || lang == "Bash") {
+                    let quoted =
+                        lang == "Bash" && matches!(source.as_bytes().get(at), Some(b'\'' | b'"'));
+                    let start = at + usize::from(quoted);
+                    output.token(&edge, member, start);
+                    if self.full() && call.awaited {
+                        output.asynchronous(&edge, member, 0, &[start]);
+                    }
+                }
                 if self.full() && call.awaited && edge.kind == "CALLS" {
                     let mut awaited = edge.clone();
                     awaited.kind = "ASYNC_CALLS".into();
@@ -919,9 +932,13 @@ function ok() tools.ping() end
         let modules = Modules::new(&inv);
         let client = &inv.files[0];
         let source = std::str::from_utf8(&client.content).unwrap();
-        let direct = modules.module_calls(client, &global, source, &mut |_| {
-            panic!("no unique module should win")
-        });
+        let direct = modules.module_calls(
+            client,
+            &global,
+            source,
+            &mut |_| panic!("no unique module should win"),
+            None,
+        );
         assert_eq!(direct, source);
     }
 

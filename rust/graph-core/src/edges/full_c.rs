@@ -1,7 +1,7 @@
 //! Full-profile C and C++ call and construction resolution. Preserve declaration
 //! order in overload sets, and do not allocate a Vec for every global name.
 use super::full_calls::variables::{Shadow, Shadows};
-use super::{is_type, resolved_call, resolver};
+use super::{is_type, resolved_call, resolver, scip};
 use crate::model::*;
 use std::collections::{HashMap, HashSet};
 
@@ -238,6 +238,8 @@ impl<'a> Index<'a> {
         block: &str,
         children: &HashSet<(&str, &str)>,
         emit: &mut dyn FnMut(Relation),
+        offset: usize,
+        sites: Option<&scip::Sites<'_>>,
     ) {
         let top = from.is_none();
         let file_symbol;
@@ -266,11 +268,14 @@ impl<'a> Index<'a> {
         // fallback cannot emit a second, unrelated method for p->run().
         let cpp =
             (from.language == "C++" && block.contains("->")).then(|| block.replace("->", " ."));
-        for name in resolver::scan_names(
+        let mut tokens = sites.map(|_| scip::Tokens::default());
+        for name in resolver::scan_names_with_sites(
             stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
             false,
             false,
             fields,
+            None,
+            tokens.as_mut(),
         )
         .into_keys()
         {
@@ -288,6 +293,9 @@ impl<'a> Index<'a> {
                 } else {
                     r.evidence.push(Evidence::symbol("call_site", from, name));
                 }
+                if let (Some(sites), Some(tokens)) = (sites, &tokens) {
+                    sites.record(&r, name, offset, tokens);
+                }
                 emit(r);
             });
         }
@@ -295,9 +303,14 @@ impl<'a> Index<'a> {
             super::full_calls::async_calls(
                 from,
                 block,
-                |name, _| {
+                |name, offsets| {
                     let mut out = Vec::new();
-                    self.resolve(from, name, false, &mut |r| out.push(r));
+                    self.resolve(from, name, false, &mut |r| {
+                        if let Some(output) = sites {
+                            output.asynchronous(&r, name, offset, offsets);
+                        }
+                        out.push(r);
+                    });
                     out
                 },
                 emit,

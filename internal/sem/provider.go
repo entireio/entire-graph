@@ -715,6 +715,9 @@ type ProviderSnapshotOptions struct {
 	// can move underneath it. A caller reading the manifest itself gets none of
 	// that. Called at most once, before the summary.
 	ProjectVersion func(string)
+	// Only a complete SCIP export opts into private Rust reference frames.
+	// No site data is part of the provider records or either cache family.
+	scip *SCIPSnapshotEncoder
 	// Progress, when non-nil, receives coarse local-only indexing telemetry.
 	// Callbacks run synchronously and should return quickly.
 	Progress func(ProgressEvent)
@@ -1816,7 +1819,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
 	if engine != "" {
-		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
+		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
 			return err
 		}

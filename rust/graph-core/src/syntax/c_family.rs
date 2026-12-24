@@ -638,7 +638,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
-        parsed.call_exclusions = call_sites::c_exclusions(root);
+        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
         if file.cached {
             return parsed;
         }

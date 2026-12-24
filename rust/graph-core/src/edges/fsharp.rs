@@ -240,6 +240,7 @@ impl<'a> Project<'a> {
         index_file: usize,
         pending: &mut flows::Pending<'_>,
         emit: &mut dyn FnMut(Relation),
+        positions: Option<&scip::Sites<'_>>,
     ) {
         let text = mask(source);
         let direct = source
@@ -323,10 +324,27 @@ impl<'a> Project<'a> {
                     .join("\n")
             });
             let direct_code = bare.as_deref().unwrap_or(&code);
-            let mut names = resolver::scan_names(direct_code, false, false, false);
-            if !top {
-                application::scan(direct_code, &callable_names, &mut names);
-            }
+            // Module and file scans replace nested lines with empty strings.
+            // Their line numbers and byte columns survive, absolute bytes do not.
+            let block_lines = positions.map(|_| {
+                std::iter::once(0)
+                    .chain(direct_code.match_indices('\n').map(|(i, _)| i + 1))
+                    .collect::<Vec<_>>()
+            });
+            let mut tokens = positions.map(|_| scip::Tokens::default());
+            let mut names = resolver::scan_names_with_sites(
+                direct_code,
+                false,
+                false,
+                false,
+                None,
+                tokens.as_mut(),
+            );
+            let bound = if top {
+                None
+            } else {
+                application::scan(direct_code, &callable_names, &mut names, tokens.as_mut())
+            };
             let mut sites = BTreeSet::new();
             for name in names.keys() {
                 if !file.symbols.iter().any(|s| {
@@ -358,8 +376,16 @@ impl<'a> Project<'a> {
             {
                 let m = c.get(1).unwrap();
                 if !code[m.end()..].starts_with('.') {
+                    if let Some(tokens) = &mut tokens {
+                        tokens.push(m.as_str(), m.start());
+                    }
                     sites.insert((m.as_str(), None));
                 }
+            }
+            // An application can also match a pipeline or parenthesized
+            // expression. Count it once, including beyond the export cap.
+            if let Some(tokens) = &mut tokens {
+                tokens.sort_dedup();
             }
             for (name, scope) in sites {
                 if name == from.name {
@@ -377,6 +403,18 @@ impl<'a> Project<'a> {
                 } else {
                     Evidence::symbol("call_site", from, name)
                 });
+                let direct = positions.filter(|_| {
+                    scope.is_none() && !bound.as_ref().is_some_and(|names| names.contains(name))
+                });
+                if let (Some(output), Some(starts), Some(tokens)) = (direct, &block_lines, &tokens)
+                {
+                    let offsets = tokens.offsets(name).iter().filter_map(|&pos| {
+                        let row = starts.partition_point(|&start| start <= pos) - 1;
+                        let base = output.line_start(from.start_line - 1 + row)?;
+                        Some(base + (pos - starts[row]))
+                    });
+                    output.record_offsets(&r, name, 0, offsets);
+                }
                 emit(r);
             }
             if self.full && !top && from.kind != "module" {

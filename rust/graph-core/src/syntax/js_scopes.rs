@@ -346,6 +346,10 @@ impl ScopedUse {
         }
     }
 
+    pub(crate) fn binding_at(&self, offset: usize) -> Option<Option<usize>> {
+        self.sites.get(&offset).copied()
+    }
+
     pub(crate) fn at(&self, offsets: &[usize]) -> Self {
         let mut selected = Self::default();
         for pos in offsets {
@@ -909,6 +913,96 @@ impl<'a> InlineBindings<'a> {
         bindings.bindings.retain(|(_, span, _)| span.0 >= 0);
         Some(bindings)
     }
+}
+
+// Reuse the declaration tree to check names without import collisions too.
+// Keep only calls affected by a local binding. Enter lexical declarations
+// before visiting calls, since a later let/const also hides an outer name.
+pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sites::Validation) {
+    let scope = Span(-1, src.len());
+    let mut stack = vec![(
+        root,
+        Context {
+            this_owner: None,
+            lexical: scope,
+            function: scope,
+            prefix: String::new(),
+        },
+    )];
+    let mut hidden = vec![];
+    let mut calls = HashMap::<&str, Vec<usize>>::new();
+    while let Some((node, mut ctx)) = stack.pop() {
+        if matches!(
+            node.ty(),
+            b"regex" | b"comment" | b"string" | b"jsx_text" | b"string_fragment"
+        ) {
+            facts.excluded.push(node.start()..node.end());
+            continue;
+        }
+        let children = node.children();
+        match ctx.bind_node(node, src, &mut hidden) {
+            Binding::Declaration(name) => {
+                hidden.push((name, ctx.lexical, Some(node.start())));
+            }
+            Binding::Variables(scope) if scope.0 >= 0 => {
+                for decl in children.iter().filter(|n| n.ty() == b"variable_declarator") {
+                    match decl.field(b"name") {
+                        Some(id) if id.ty() == b"identifier" => {
+                            hidden.push((text(src, id), scope, Some(decl.start())))
+                        }
+                        pattern => bindings(src, pattern, scope, &mut hidden),
+                    }
+                }
+            }
+            _ => {}
+        }
+        if node.ty() == b"call_expression" {
+            if let Some(id) = node
+                .field(b"function")
+                .filter(|id| id.ty() == b"identifier")
+            {
+                calls.entry(text(src, id)).or_default().push(id.start());
+            }
+        } else if matches!(
+            node.ty(),
+            b"method_definition"
+                | b"method_signature"
+                | b"function_declaration"
+                | b"function_signature"
+                | b"function_expression"
+                | b"generator_function_declaration"
+        ) {
+            if let Some(id) = node.field(b"name") {
+                facts.excluded.push(id.start()..id.end());
+            }
+        }
+        stack.extend(children.into_iter().rev().map(|child| (child, ctx.clone())));
+    }
+    let mut locals = HashMap::<_, Vec<_>>::new();
+    for (name, span, declaration) in hidden {
+        if span.0 >= 0 && calls.contains_key(name) {
+            locals.entry(name).or_default().push((span, declaration));
+        }
+    }
+    // A source-ordered sweep handles many sibling blocks without rescanning
+    // every binding for each occurrence of a common name.
+    for (name, mut scopes) in locals {
+        scopes.sort_by_key(|(s, _)| (s.0, std::cmp::Reverse(s.1)));
+        let mut scopes = scopes.into_iter().peekable();
+        let mut active = vec![];
+        for &pos in &calls[name] {
+            while let Some(item) = scopes.next_if(|(s, _)| s.0 < pos as isize) {
+                active.push(item);
+            }
+            while active.last().is_some_and(|(s, _)| !s.contains(pos)) {
+                active.pop();
+            }
+            if let Some((_, target)) = active.last() {
+                facts.bindings.insert(pos, *target);
+            }
+        }
+    }
+    facts.excluded.sort_unstable_by_key(|r| r.end);
 }
 
 struct LexicalScopes<'a> {
