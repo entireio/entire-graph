@@ -2033,6 +2033,7 @@ pub(crate) mod lexical {
         let mut cell_start = true;
         // The line holds a directive that runs to its line end.
         let mut directive_line = false;
+        let mut line_begin = 0;
         // A run of newlines (blank lines included) is one token.
         let mut newline: Option<usize> = None;
         // Whitespace (or a dropped comment) since the last token.
@@ -2090,7 +2091,9 @@ pub(crate) mod lexical {
                 if !kept {
                     space = true;
                 }
-                directive_line = directive_line && src[..i].trim_ascii_end().last() == Some(&b'\\');
+                directive_line =
+                    directive_line && src[line_begin..i].trim_ascii_end().last() == Some(&b'\\');
+                line_begin = i + 1;
                 line_start = true;
                 cell_start = true;
                 i += 1;

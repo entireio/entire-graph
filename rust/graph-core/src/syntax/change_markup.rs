@@ -479,6 +479,14 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                 spelled.to_ascii_lowercase()
             };
             i = end;
+            // A template in another language (Pug) is not HTML: `<!--` in it
+            // may be text, so the file gets no keys.
+            if !closing && flavor.html() && name == "template" {
+                let tag = &src[out.tags.last().unwrap().clone()];
+                if attribute(tag, b"lang").is_some_and(|l| !l.eq_ignore_ascii_case(b"html")) {
+                    return None;
+                }
+            }
             if !closing
                 && !self_closing
                 && flavor != Flavor::Xml

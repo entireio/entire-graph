@@ -1434,6 +1434,29 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         continued,
         &continued.replacen("+ 1\n  assign", "+ 1 assign", 1)
     ));
+    // A template in another language is not read as HTML.
+    let pug = "<template lang=\"pug\">\np= '<!-- old -->'\n</template>\n";
+    assert!(
+        try_parse("Vue", "a.vue", &[pug.to_owned()])[0].is_none(),
+        "Pug template gets no keys"
+    );
+    assert!(reported(
+        "Vue",
+        "a.vue",
+        pug,
+        &pug.replacen("old", "new", 1)
+    ));
+    // A continued directive followed by many blank lines scans in linear time.
+    let blank = format!(
+        "module a;\n  `define W \\\n{}endmodule\n",
+        "\n".repeat(200_000)
+    );
+    let started = std::time::Instant::now();
+    try_parse("Verilog", "a.v", &[blank]);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "continued directive scan is linear"
+    );
     // A lambda passed to a possible macro may be stringified with it.
     let lambda = "#define S(x) #x\nconst char *f() {\n    return S([] { return 1 + 2; });\n}\n";
     assert!(reported(
