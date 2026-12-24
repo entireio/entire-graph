@@ -67,11 +67,11 @@ symbol TypeScript:ts/other/types.ts:function:clone 1-1 "function clone(n: number
 symbol TypeScript:ts/other/types.ts:function:check 2-2 "function check(n: number)"
 CALLS C:deep2/ifs.c:function:afterc -> C:deep2/ifs.c:function:deepc exact 0.92 file/symbol
 CALLS Python:py/main.py:function:run -> external:symbol:os.path.join import_external 0.78 external/external
-CALLS Python:py/main.py:function:run -> Python:py/pkg/helpers.py:function:helper name_only 0.68 workspace/symbol
+CALLS Python:py/main.py:function:run -> Python:py/pkg/helpers.py:function:helper name_only 0.68 module/symbol
 CALLS Python:py/main2.py:method:K.n -> Python:py/main2.py:method:K.m type_inferred 0.9 file/symbol
 CALLS Python:py/main2.py:method:K.n -> Python:py/pkg/helpers.py:function:format_output import_resolved 0.86 module/symbol
 CALLS Python:py/main2.py:method:K.n -> Python:py/pkg/helpers.py:function:helper import_resolved 0.86 module/symbol
-CALLS Python:py2/main.py:function:run -> Python:py2/pkg/helpers.py:function:helper name_only 0.68 workspace/symbol
+CALLS Python:py2/main.py:function:run -> Python:py2/pkg/helpers.py:function:helper name_only 0.68 module/symbol
 CALLS TypeScript:deep2/ok.ts:function:ok -> TypeScript:deep2/deep.ts:function:deepts import_resolved 0.86 module/symbol
 CALLS TypeScript:ts/main.ts:function:run -> external:symbol:path.resolve import_external 0.78 external/external
 CALLS TypeScript:ts/main.ts:function:run -> TypeScript:ts/main.ts:function:validate exact 0.92 file/symbol
@@ -80,8 +80,8 @@ CALLS TypeScript:ts/main.ts:function:run -> TypeScript:ts/other/types.ts:functio
 CONTAINS Python:py/main2.py:class:K -> Python:py/main2.py:method:K.m exact 1 file/symbol
 CONTAINS Python:py/main2.py:class:K -> Python:py/main2.py:method:K.n exact 1 file/symbol
 DATA_FLOWS C:deep2/ifs.c:function:deepc -> C:deep2/ifs.c:function:afterc exact 0.75 file/symbol
-DATA_FLOWS Python:py/pkg/helpers.py:function:helper -> Python:py/main.py:function:run name_only 0.68 workspace/symbol
-DATA_FLOWS Python:py2/pkg/helpers.py:function:helper -> Python:py2/main.py:function:run name_only 0.68 workspace/symbol
+DATA_FLOWS Python:py/pkg/helpers.py:function:helper -> Python:py/main.py:function:run name_only 0.68 module/symbol
+DATA_FLOWS Python:py2/pkg/helpers.py:function:helper -> Python:py2/main.py:function:run name_only 0.68 module/symbol
 DATA_FLOWS TypeScript:deep2/deep.ts:function:deepts -> TypeScript:deep2/ok.ts:function:ok import_resolved 0.75 module/symbol
 DEFINES file:deep/deep.py -> Python:deep/deep.py:function:deeppy exact 1 file/symbol
 DEFINES file:deep/ok.ts -> TypeScript:deep/ok.ts:function:ok exact 1 file/symbol
@@ -123,4 +123,4 @@ IMPORTS file:ts/main.ts -> external:import:path name_only 0.8 external/external
 IMPORTS file:ts/main.ts -> file:ts/other/types.ts import_resolved 0.95 module/file
 SIMILAR_TO Python:deep/deep.py:function:deeppy -> Python:deep2/deep.py:function:deeppy pattern 1 workspace/symbol
 SIMILAR_TO TypeScript:deep/ok.ts:function:ok -> TypeScript:deep2/ok.ts:function:ok pattern 1 workspace/symbol
-records sha256 2c8e022a44612995e0039fc119f29ea5b8de5e6017d83f4bb5f5b396725d796c
+records sha256 fea12b8fb5a76fd4a710ec8c16d4bc4431137281bc12e7aa2428d46216e37fa4

@@ -383,13 +383,31 @@ impl Calls<'_> {
             return vec![];
         };
         let Some(second) = it.next() else {
-            return vec![build(
-                first,
-                0.68,
-                "direct call expression matched globally unique symbol name",
-                "workspace",
-                "name_only",
-            )];
+            // Another file's name reaches this one through scope: a Python
+            // import or a JavaScript or TypeScript global declaration.
+            let (reason, scope) = match lang {
+                _ if first.file_path == self.source.path => (
+                    "direct call expression matched globally unique symbol name",
+                    "workspace",
+                ),
+                "Python" => (
+                    "direct call expression resolved through a star or named import",
+                    "module",
+                ),
+                "JavaScript" | "TypeScript"
+                    if matches!(first.language.as_str(), "JavaScript" | "TypeScript" | "Vue") =>
+                {
+                    (
+                        "direct call expression resolved to a global script declaration",
+                        "workspace",
+                    )
+                }
+                _ => (
+                    "direct call expression matched globally unique symbol name",
+                    "workspace",
+                ),
+            };
+            return vec![build(first, 0.68, reason, scope, "name_only")];
         };
         if lang == "PHP" {
             let mut remaining = vec![first, second];

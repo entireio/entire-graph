@@ -77,7 +77,7 @@ symbol Python:hard/stdlib_shadow.py:function:uses_shadows 16-17 "def uses_shadow
 CALLS Python:hard/aliased.py:function:via_alias -> Python:hard/reexport_base.py:function:original_function import_resolved 0.86 module/symbol
 CALLS Python:hard/aliased.py:function:via_module_alias -> Python:hard/reexport_base.py:function:original_function import_resolved 0.86 module/symbol
 CALLS Python:hard/conditional.py:function:function_local_import -> Python:hard/shadowed.py:function:process import_resolved 0.86 module/symbol
-CALLS Python:hard/conditional.py:function:maybe -> Python:hard/reexport_base.py:function:original_function name_only 0.68 workspace/symbol
+CALLS Python:hard/conditional.py:function:maybe -> Python:hard/reexport_base.py:function:original_function name_only 0.68 module/symbol
 CALLS Python:hard/decorated.py:function:calls_decorated -> Python:hard/decorated.py:function:flaky exact 0.92 file/symbol
 CALLS Python:hard/decorated.py:function:deco -> external:symbol:functools.wraps import_external 0.78 external/external
 CALLS Python:hard/deep_chain.py:function:entry_deep -> Python:hard/deep_chain.py:function:step_19 exact 0.92 file/symbol
@@ -163,7 +163,7 @@ DATA_FLOWS Python:hard/deep_chain.py:function:step_18 -> Python:hard/deep_chain.
 DATA_FLOWS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:entry_deep exact 0.75 file/symbol
 DATA_FLOWS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:step_18 exact 0.7 file/symbol
 DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/aliased.py:function:via_alias import_resolved 0.75 module/symbol
-DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/conditional.py:function:maybe name_only 0.68 workspace/symbol
+DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/conditional.py:function:maybe name_only 0.68 module/symbol
 DATA_FLOWS Python:hard/shadow_other.py:function:process -> Python:hard/shadow_other.py:function:other_caller exact 0.75 file/symbol
 DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/conditional.py:function:function_local_import import_resolved 0.75 module/symbol
 DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/shadowed.py:function:caller exact 0.75 file/symbol
@@ -243,4 +243,4 @@ PARAM_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_sh
 SIMILAR_TO Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:retrying pattern 0.83 workspace/symbol
 SIMILAR_TO Python:hard/inheritance.py:method:Base.shared -> Python:hard/inheritance.py:method:Derived.shared pattern 1 workspace/symbol
 USES_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
-records sha256 e5ffa11817cb806c70d9f81670364b63c82a86c2c43e0d6ed609ffbf5d6556a2
+records sha256 982ec2e227f5aef1cf76ce70a1e5700498bffd13788b55644b9f9045de766c78

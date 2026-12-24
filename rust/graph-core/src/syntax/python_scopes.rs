@@ -107,12 +107,25 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
                             matches!(p.ty(), b"string_start" | b"string_content" | b"string_end")
                         }))
                     .then(|| {
-                        parts
+                        let prefix = parts
+                            .first()
+                            .map(|p| text(*p).trim_end_matches(['"', '\'']).to_ascii_lowercase())
+                            .unwrap_or_default();
+                        let body = parts
                             .iter()
                             .filter(|p| p.ty() == b"string_content")
                             .map(|p| text(*p))
-                            .collect::<String>()
+                            .collect::<String>();
+                        // A bytes or formatted literal is not a plain name.
+                        if prefix.contains(['b', 'f', 't']) {
+                            None
+                        } else if prefix.contains('r') {
+                            Some(body)
+                        } else {
+                            unescape(&body)
+                        }
                     })
+                    .flatten()
                 })
                 .collect()
         });
@@ -185,6 +198,65 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
     }
     out.imports.sort();
     Some(out)
+}
+
+/// Decode the escapes of a plain (not raw) Python string body. None for a
+/// named escape such as \N{...}, which needs the Unicode name table, or for
+/// an escape that yields no character.
+fn unescape(body: &str) -> Option<String> {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(e) = chars.next() else {
+            out.push('\\');
+            break;
+        };
+        match e {
+            '\n' => {}
+            '\\' | '\'' | '"' => out.push(e),
+            'a' => out.push('\u{7}'),
+            'b' => out.push('\u{8}'),
+            'f' => out.push('\u{c}'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'v' => out.push('\u{b}'),
+            'x' => out.push(hex(&mut chars, 2)?),
+            'u' => out.push(hex(&mut chars, 4)?),
+            'U' => out.push(hex(&mut chars, 8)?),
+            'N' => return None,
+            '0'..='7' => {
+                let mut value = e.to_digit(8)?;
+                for _ in 0..2 {
+                    match chars.peek().and_then(|d| d.to_digit(8)) {
+                        Some(d) => {
+                            value = value * 8 + d;
+                            chars.next();
+                        }
+                        None => break,
+                    }
+                }
+                out.push(char::from_u32(value)?);
+            }
+            other => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    Some(out)
+}
+
+fn hex(chars: &mut std::iter::Peekable<std::str::Chars>, n: usize) -> Option<char> {
+    let digits: String = chars.by_ref().take(n).collect();
+    (digits.len() == n)
+        .then(|| u32::from_str_radix(&digits, 16).ok())
+        .flatten()
+        .and_then(char::from_u32)
 }
 
 #[cfg(test)]

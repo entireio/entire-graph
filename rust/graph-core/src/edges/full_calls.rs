@@ -1090,6 +1090,8 @@ async function shadow(work){ work() }"#,
             ("spec/a.spec.ts", "import { describe } from \"vitest\";\nit(\"x\", () => {});\nexport function local() { it(\"y\"); }"),
             ("pyt/base.py", "def condTarget(n):\n    return n"),
             ("pyt/cond.py", "try:\n    from base import condTarget\nexcept ImportError:\n    condTarget = None\n\ndef condCaller(n):\n    return condTarget(n)"),
+            ("pyesc/lib.py", "__all__ = [\"\\x65scHelper\", \"\\u0075niHelper\", r\"\\x72awHelper\"]\ndef escHelper():\n    return 1\ndef uniHelper():\n    return 2\ndef rawHelper():\n    return 3"),
+            ("pyesc/use.py", "from lib import *\ndef escMain():\n    escHelper()\n    uniHelper()\n    return rawHelper()"),
         ];
         for full in [false, true] {
             let rows = snapshot(&files, full);
@@ -1108,6 +1110,42 @@ async function shadow(work){ work() }"#,
                 full,
                 "{rows:?}"
             );
+            // __all__ names are decoded: escapes in a plain string name the
+            // function, while a raw string keeps the backslash.
+            for to in [
+                "pyesc/lib.py:function:escHelper",
+                "pyesc/lib.py:function:uniHelper",
+            ] {
+                assert_eq!(calls("use.py:function:escMain", to), full, "{to} {rows:?}");
+            }
+            assert!(
+                !calls("use.py:function:escMain", "pyesc/lib.py:function:rawHelper"),
+                "{full} {rows:?}"
+            );
+            // An edge found through scope says how it was found.
+            if full {
+                let label = |from: &str, to: &str| {
+                    rows.iter()
+                        .find(|r| {
+                            r.kind == "CALLS" && r.from_id.ends_with(from) && r.to_id.ends_with(to)
+                        })
+                        .map(|r| (r.reason.clone(), r.relation_scope.clone()))
+                };
+                assert_eq!(
+                    label("deep.py:function:deep", "shadow.py:function:helper"),
+                    Some((
+                        "direct call expression resolved through a star or named import".into(),
+                        "module".into()
+                    ))
+                );
+                assert_eq!(
+                    label("b.js:function:useGlobal", "a.js:function:helperGlobal"),
+                    Some((
+                        "direct call expression resolved to a global script declaration".into(),
+                        "workspace".into()
+                    ))
+                );
+            }
             assert!(
                 !calls("main.ts:function:main", "arr.ts:function:validate"),
                 "{full} {rows:?}"
