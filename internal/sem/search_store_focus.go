@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // A lookup verb (neighbors, def, impact, explain) answers one question about a
@@ -319,9 +321,12 @@ type focusedSymbolRow struct {
 }
 
 // meets reports whether the symbol passes focus.File and focus.Kind, with the
-// comparisons exact resolution makes.
+// comparisons exact resolution makes: the file case-insensitively and in
+// Unicode Normalization Form C, so a path typed decomposed selects the one
+// recorded composed.
 func (row *focusedSymbolRow) meets(focus SnapshotFocus) bool {
-	return (focus.File == "" || strings.EqualFold(row.filePath, focus.File)) &&
+	return (focus.File == "" || strings.EqualFold(row.filePath, focus.File) ||
+		strings.EqualFold(norm.NFC.String(row.filePath), norm.NFC.String(focus.File))) &&
 		(focus.Kind == "" || strings.EqualFold(row.kind, focus.Kind))
 }
 
@@ -348,6 +353,9 @@ func readFocusedSearchStore(ctx context.Context, db *sql.DB, meta searchStoreMet
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
+		return cachedSearchSnapshot{}, storedRelationCounts{}, err
+	}
+	if err := readSearchStoreGenerated(ctx, db, meta, &cache); err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
 

@@ -20,16 +20,22 @@ pub(crate) fn nfc(text: &str) -> Cow<'_, str> {
 /// `A-Z` also admits upper- and titlecase letters, and `a-z` every other
 /// letter, so a lowercase-initial pattern accepts scripts without case. A
 /// class that admits letters and ASCII digits, which continues a name, also
-/// admits combining marks and other decimal digits. Patterns that turn
-/// Unicode off are returned unchanged.
+/// admits combining marks and other decimal digits. A negated class is left
+/// as it is: it delimits or replaces text (slugs, separators, names built for
+/// IDs), and widening it would change what existing names are made of. Once
+/// a class is widened, an ASCII word boundary `(?-u:\b)` becomes a Unicode
+/// one, so a name that starts with a non-ASCII letter still has a boundary.
+/// Patterns that turn Unicode off are returned unchanged.
 pub(crate) fn pattern(p: &str) -> Cow<'_, str> {
     if unicode_off(p) || !(p.contains("A-Z") || p.contains("a-z")) {
         return Cow::Borrowed(p);
     }
     let mut out = String::with_capacity(p.len() + 64);
     let mut chars = p.char_indices().peekable();
-    // Where the members of the open bracket class begin in `out`.
-    let mut class: Option<usize> = None;
+    // Where the members of the open bracket class begin in `out`, and
+    // whether the class is negated.
+    let mut class: Option<(usize, bool)> = None;
+    let mut widened = false;
     while let Some((i, c)) = chars.next() {
         match c {
             '\\' => {
@@ -41,13 +47,14 @@ pub(crate) fn pattern(p: &str) -> Cow<'_, str> {
             '[' if class.is_none() => {
                 out.push(c);
                 // A leading '^' negates; a leading ']' or '-' is a literal.
+                let negated = chars.peek().is_some_and(|&(_, n)| n == '^');
                 for lead in ['^', ']', '-'] {
                     if chars.peek().is_some_and(|&(_, n)| n == lead) {
                         out.push(lead);
                         chars.next();
                     }
                 }
-                class = Some(out.len());
+                class = Some((out.len(), negated));
             }
             '[' if p[i..].starts_with("[:") => {
                 // A POSIX class inside a bracket class.
@@ -58,7 +65,11 @@ pub(crate) fn pattern(p: &str) -> Cow<'_, str> {
                 }
             }
             ']' if class.is_some() => {
-                let start = class.take().unwrap();
+                let (start, negated) = class.take().unwrap();
+                if negated {
+                    out.push(c);
+                    continue;
+                }
                 let members = &out[start..];
                 let upper = members.contains("A-Z");
                 let lower = members.contains("a-z");
@@ -74,13 +85,17 @@ pub(crate) fn pattern(p: &str) -> Cow<'_, str> {
                 if (upper || lower) && digits {
                     extra.push_str(r"\p{M}\p{Nd}");
                 }
+                widened |= !extra.is_empty();
                 out.insert_str(start, &extra);
                 out.push(c);
             }
             _ => out.push(c),
         }
     }
-    Cow::Owned(out)
+    if !widened {
+        return Cow::Borrowed(p);
+    }
+    Cow::Owned(out.replace(r"(?-u:\b)", r"\b"))
 }
 
 // A flag group such as `(?-u)` or `(?m-u:` that clears the Unicode flag.
@@ -126,8 +141,8 @@ mod tests {
         assert!(!lower.is_match("Écran"));
         let bounded = regex::Regex::new(&pattern(r"(?-u:\b)return ([A-Za-z_]\w*)\(")).unwrap();
         assert_eq!(&bounded.captures("return 合计()").unwrap()[1], "合计");
-        let other = regex::Regex::new(&pattern(r"^[^A-Za-z0-9_]+$")).unwrap();
-        assert!(other.is_match("->") && !other.is_match("é"));
+        let assigned = regex::Regex::new(&pattern(r"(?m)(?-u:\b)\$?([A-Za-z_]\w*)\s*:?=")).unwrap();
+        assert_eq!(&assigned.captures("  合计 = f()").unwrap()[1], "合计");
     }
 
     #[test]
@@ -148,12 +163,23 @@ mod tests {
             r"[0-9a-fA-F]+",
             r"\[A-Z\]",
             r"[[:alpha:]]+",
+            // Negated classes delimit or replace text and keep their meaning.
+            r"[^A-Za-z0-9_.:/-]+",
+            r"^[^A-Za-z0-9_]+$",
+            r"(?-u:\b)[^a-z]",
         ] {
             assert_eq!(pattern(p), p, "{p}");
         }
         assert_eq!(pattern(r"[]A-Z]"), r"[]\p{Lu}\p{Lt}A-Z]");
         assert_eq!(pattern(r"[-A-Z]"), r"[-\p{Lu}\p{Lt}A-Z]");
-        assert_eq!(pattern(r"[^A-Z-]"), r"[^\p{Lu}\p{Lt}A-Z-]");
+        assert_eq!(
+            pattern(r"[^A-Z-][a-z]"),
+            r"[^A-Z-][\p{Ll}\p{Lm}\p{Lo}\p{Nl}a-z]"
+        );
+        assert_eq!(
+            pattern(r"(?-u:\b)[a-z]"),
+            r"\b[\p{Ll}\p{Lm}\p{Lo}\p{Nl}a-z]"
+        );
         assert_eq!(pattern(r"[[:digit:]A-Z]"), r"[\p{Lu}\p{Lt}[:digit:]A-Z]");
         assert_eq!(pattern(r"\[[A-Z]"), r"\[[\p{Lu}\p{Lt}A-Z]");
     }

@@ -12,5 +12,9 @@
   {"path":"empty.resource","language":"Robot Framework","source":"# header\n","accept":false},
   {"path":"prefix.resource","language":"Robot Framework","source":"# header\n","partial":true,"accept":true},
   {"path":"xml.resource","language":"Robot Framework","source":"# header\n<resources>","partial":true,"accept":false},
-  {"path":"other.resource","language":"Robot Framework","source":"*** Wrong ***","accept":false}
+  {"path":"other.resource","language":"Robot Framework","source":"*** Wrong ***","accept":false},
+  {"path":"rtl/counter.vhd","language":"VHDL","source":"library ieee;\nentity counter is\nend counter;\n","accept":true},
+  {"path":"rtl/partial.VHD","language":"VHDL","source":"-- header\nentity e is","partial":true,"accept":true},
+  {"path":"disk.vhd","language":"VHDL","source":"conectix\u0000\u0000\u0002","accept":false},
+  {"path":"disk-prefix.vhd","language":"VHDL","source":"conectix\u0000\u0000","partial":true,"accept":false}
 ]

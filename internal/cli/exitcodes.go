@@ -74,7 +74,7 @@ func symbolLookupOutcome(command, query string, total int, fuzzy bool) error {
 	case total == 0:
 		return noMatchError(command, "no symbol named %q", query)
 	case total > 1:
-		return ambiguousError(command, "%q matches %d definitions; narrow with --file and --line", query, total)
+		return ambiguousError(command, "%q matches %d definitions; narrow with --file, --line or --kind", query, total)
 	}
 	return nil
 }

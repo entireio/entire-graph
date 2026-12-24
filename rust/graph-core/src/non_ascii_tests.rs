@@ -625,7 +625,15 @@ fn committed_paths_outside_ascii_and_windows_names_round_trip() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("graph-paths-{}-{id}", std::process::id()));
+    // Removed on drop, so a failed assertion does not leak the repository.
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let temp = Temp(std::env::temp_dir().join(format!("graph-paths-{}-{id}", std::process::id())));
+    let root = temp.0.clone();
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q"], None);
     git(&root, &["config", "core.quotepath", "true"], None);
@@ -680,9 +688,7 @@ fn committed_paths_outside_ascii_and_windows_names_round_trip() {
     );
 
     let mut out = Vec::new();
-    let result = crate::snapshot(&root, crate::Profile::Full, &mut out);
-    let _ = std::fs::remove_dir_all(&root);
-    result.unwrap();
+    crate::snapshot(&root, crate::Profile::Full, &mut out).unwrap();
     let mut paths = BTreeSet::new();
     let mut imports = BTreeSet::new();
     for line in String::from_utf8(out).unwrap().lines() {
@@ -705,4 +711,68 @@ fn committed_paths_outside_ascii_and_windows_names_round_trip() {
             .any(|to| to.ends_with(&format!(":file:{decomposed}.py"))),
         "{imports:?}"
     );
+}
+
+// A value assigned on both branches and returned flows from its callees,
+// whatever script the variable is named in.
+#[test]
+fn branch_assigned_return_flows_match_ascii_twin() {
+    check(&[(
+        "JavaScript branch-assigned return",
+        &[(
+            "flow.js",
+            "function f() { return 1 }\nfunction g() { return 2 }\nexport function ⟦K⟧(c) {\n  let ⟦C⟧\n  if (c) {\n    ⟦C⟧ = f()\n  } else {\n    ⟦C⟧ = g()\n  }\n  return ⟦C⟧\n}\n",
+        )],
+        &["zakaz"],
+    )]);
+}
+
+// Masking widens identifiers only. A character literal holds exactly one
+// character, so masking it to several ASCII letters would turn valid source
+// into a parse error.
+#[test]
+fn character_literals_outside_ascii_still_parse() {
+    for (path, code, name) in [
+        (
+            "Letter.kt",
+            "fun letter(): Char = '\u{e9}'\nfun other(): Char = '\u{5408}'\n",
+            "letter",
+        ),
+        (
+            "Letter.scala",
+            "object Letter {\n  def letter: Char = '\u{e9}'\n}\n",
+            "letter",
+        ),
+        (
+            "Letter.hs",
+            "module Letter where\n\nletter :: Char\nletter = '\u{e9}'\n",
+            "letter",
+        ),
+        ("letter.rb", "def letter\n  ?\u{e9}\nend\n", "letter"),
+        (
+            "letter.ex",
+            "defmodule Letter do\n  def letter, do: ?\u{e9}\nend\n",
+            "letter",
+        ),
+        (
+            "letter.rs",
+            "fn letter() -> char {\n    '\u{e9}'\n}\n",
+            "letter",
+        ),
+    ] {
+        let mut inv = crate::inventory::fixture_files(&[(path.into(), code.into())]);
+        crate::populate(&mut inv);
+        let file = &inv.files[0];
+        assert!(
+            file.failures.is_empty() && inv.failures.is_empty(),
+            "{path}: {:?} {:?}",
+            file.failures,
+            inv.failures
+        );
+        assert!(
+            file.symbols.iter().any(|s| s.name == name),
+            "{path}: {:?}",
+            file.symbols.iter().map(|s| &s.name).collect::<Vec<_>>()
+        );
+    }
 }

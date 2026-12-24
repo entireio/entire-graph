@@ -36,6 +36,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"E_UNSUPPORTED_LANGUAGE":         true,
 	"W_ANALYSIS_BUDGET_EXCEEDED":     true,
 	GoGrammarGapCode:                 true,
+	HeadWorktreeDiffersCode:          true,
 	"W_UNSUPPORTED_FILE":             true,
 }
 
@@ -49,6 +50,7 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	CacheEntryRebuiltCode:                 true,
 	"E_NO_GIT_HEAD":                       true,
 	repoIgnoreGitUnavailableCode:          true,
+	HeadDriftUncheckedCode:                true,
 	repoIgnoreIncompleteCode:              true,
 	repoIgnoreTruncatedCode:               true,
 	CochangeHistoryUnavailableCode:        true,

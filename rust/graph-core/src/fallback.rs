@@ -3,8 +3,7 @@ use regex::Regex;
 use std::{collections::HashSet, sync::LazyLock};
 macro_rules! re {
     ($p:literal) => {{
-        static RE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(&crate::unicode::pattern($p)).unwrap());
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap());
         &*RE
     }};
 }

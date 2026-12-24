@@ -47,7 +47,9 @@ type healthResponse struct {
 	CacheFreshness   string                    `json:"cache_freshness"`
 	Categories       map[string]healthCategory `json:"diagnostic_categories"`
 	IntentionalSkips []sem.PartialFailure      `json:"intentional_skips"`
-	Interpretation   string                    `json:"interpretation"`
+	// HealthReason says why completeness.health.status is below ok; empty when ok.
+	HealthReason   string `json:"health_reason,omitempty"`
+	Interpretation string `json:"interpretation"`
 }
 
 const healthInterpretation = "Parser diagnostics describe analysis limitations; they do not establish that source code is invalid. Diagnostic locations, when available, are in detail."
@@ -60,6 +62,7 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 		IntentionalSkips: []sem.PartialFailure{},
 		Interpretation:   healthInterpretation,
 	}
+	r.HealthReason = sem.GraphHealthReason(index.Completeness.Health, index.Counts)
 	if index.IndexCacheHit {
 		r.CacheFreshness = "matching_index"
 	} else if refresh {
@@ -89,6 +92,9 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 	}
 	h := r.Completeness.Health
 	fmt.Fprintf(out, "Graph health: %s\n", h.Status)
+	if r.HealthReason != "" {
+		fmt.Fprintf(out, "  Reason: %s\n", r.HealthReason)
+	}
 	fmt.Fprintf(out, "  Source files: %d; flagged: %d (%.4f%%); degradation threshold: %d%%\n",
 		h.SourceFiles, h.FlaggedFiles, h.FlaggedPercentage, h.ThresholdPercentage)
 	fmt.Fprintf(out, "  Revision: %s; tree: %s; profile: %s\n", termsafe.Line(r.Commit), termsafe.Line(r.Tree), termsafe.Line(r.Profile))
@@ -183,27 +189,45 @@ func writeSkippedPath(out io.Writer, skipped sem.SkippedPath) {
 }
 
 // skippedMentions is the best-effort hint for a lookup that matched nothing:
-// the skipped committed files that contain name. A failure to compute it
+// the committed files the answer could not see that contain name (skipped,
+// failed to parse per failures, or excluded by the repository's own ignore
+// rules), at most a few, and how many matched in all. A failure to compute it
 // leaves the answer as it was.
-func skippedMentions(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, name string) []sem.SkippedPath {
-	mentions, err := sem.SkippedNameMentions(ctx, repo, sem.ProviderSnapshotOptions{
+func skippedMentions(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, failures []sem.PartialFailure, name string) ([]sem.SkippedPath, int) {
+	mentions, total, err := sem.SkippedNameMentions(ctx, repo, sem.ProviderSnapshotOptions{
 		NoNetwork:    true,
 		IgnoreFiles:  ignoreFiles,
 		IncludeFiles: includeFiles,
 		Profile:      profile,
-	}, name)
+	}, failures, name)
 	if err != nil {
-		return nil
+		return nil, 0
 	}
-	return mentions
+	return mentions, total
 }
 
-func writeSkippedMentions(out io.Writer, name string, mentions []sem.SkippedPath) {
+func writeSkippedMentions(out io.Writer, name string, mentions []sem.SkippedPath, total int) {
 	if len(mentions) == 0 {
 		return
 	}
-	fmt.Fprintf(out, "%q appears in %d file(s) the graph skips at HEAD, so it may be defined there:\n", termsafe.Line(name), len(mentions))
+	total = max(total, len(mentions))
+	where := "the graph skips"
 	for _, m := range mentions {
+		if m.Reason == sem.MentionPartialFailure {
+			// The graph read such a file; its parse is what failed.
+			where = "the graph skips or could not fully parse"
+			break
+		}
+	}
+	fmt.Fprintf(out, "%q appears in %d file(s) %s at HEAD, so it may be defined there:\n", termsafe.Line(name), total, where)
+	for _, m := range mentions {
+		if m.Reason == sem.MentionPartialFailure || m.Reason == sem.MentionRepoIgnored {
+			fmt.Fprintf(out, "  %s (%s: %s)\n", termsafe.Line(m.Path), termsafe.Line(m.Reason), termsafe.Line(m.Detail))
+			continue
+		}
 		fmt.Fprintf(out, "  %s (%s)\n", termsafe.Line(m.Path), termsafe.Line(m.Reason))
+	}
+	if more := total - len(mentions); more > 0 {
+		fmt.Fprintf(out, "  ... and %d more not listed\n", more)
 	}
 }
