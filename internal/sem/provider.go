@@ -54,7 +54,7 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 48: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
+	// Revision 53: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
 	// decorator arguments, recovered declarations) show a redaction marker in
 	// place of credential values: literals under a credential-named binding,
 	// key, pair or read fallback, or with a credential's shape. HCL settings
@@ -63,7 +63,15 @@ const (
 	// ID digest uses the signature as written), but cached snapshots of the
 	// same tree must not keep serving the credential values the old
 	// signatures carried. Development builds of this change wrote caches under
-	// revision 39, which is therefore not reused.
+	// revisions 39 and 48, which are therefore not reused.
+	//
+	// Revision 52 (trail #3580): a PowerShell function's scope modifier
+	// (`script:`, `global:`, `local:`, `private:`, in any case) is no longer
+	// part of its name. `function script:Write-Log` is the function
+	// `Write-Log`, so its symbol ID and qualified name drop the modifier,
+	// and so do the names of functions nested in it. The modifier stays in
+	// the symbol's signature as written. Calls written with a modifier
+	// (`script:Write-Log`) resolve to the bare name.
 	//
 	// Revision 47 (trail #3459): the Rust engine no longer turns attributes
 	// or locals into symbols, and no longer drops a declaration behind an
@@ -234,7 +242,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "48"
+	IdentityRevision     = "53"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

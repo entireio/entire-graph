@@ -41,6 +41,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	GoGrammarGapCode:                 true,
 	HeadWorktreeDiffersCode:          true,
 	"W_UNSUPPORTED_FILE":             true,
+	GeneratedFileCode:                true,
 	// Only the quoted lines of the file it names differ from that file.
 	QuotedSourceRewrittenCode: true,
 }
