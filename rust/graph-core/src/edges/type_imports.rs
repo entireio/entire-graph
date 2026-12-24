@@ -267,6 +267,23 @@ impl Scope {
                     root.add_import(&c[1], false, None);
                 }
             }
+            if file.language == "Kotlin" {
+                // Only kotlin_type() reads these: Kotlin IMPORTS come from
+                // the module bindings, so the specs stay empty.
+                for c in re!(r"(?m)^[ \t]*import[ \t]+([\w.]+?)(\.\*)?(?:[ \t]+as[ \t]+(\w+))?[ \t]*;?[ \t]*$")
+                    .captures_iter(&text)
+                {
+                    if c.get(2).is_some() {
+                        root.opened.insert(c[1].to_owned());
+                    } else {
+                        let name = c.get(3).map_or_else(
+                            || c[1].rsplit('.').next().unwrap(),
+                            |alias| alias.as_str(),
+                        );
+                        root.imports.entry(name.to_owned()).or_default().push(c[1].to_owned());
+                    }
+                }
+            }
         }
         vec![root]
     }
@@ -305,6 +322,78 @@ impl<'a> Index<'a> {
             Choice::Bound(ty) => &ty.name,
             _ => name.rsplit('\\').next().unwrap(),
         }
+    }
+
+    /// The declaration name a Kotlin import gives `name`, as for
+    /// `import a.Marker as M`, when the file imports it explicitly.
+    pub(super) fn kotlin_imported_name(&self, file: &File, name: &str) -> Option<&str> {
+        let paths = self
+            .scopes
+            .get(file.path.as_str())?
+            .first()?
+            .imports
+            .get(name)?;
+        let leaf = paths[0].rsplit('.').next().unwrap();
+        paths
+            .iter()
+            .all(|p| p.rsplit('.').next() == Some(leaf))
+            .then_some(leaf)
+    }
+
+    /// Resolve a Kotlin type spelling by visibility: an explicit import,
+    /// aliases included, then the file's package, then star imports. `None`
+    /// leaves the name unconstrained; `Some(None)` names a type imported from
+    /// outside the repository, or one that several declarations match.
+    pub(super) fn kotlin_type<'s>(
+        &self,
+        file: &File,
+        spelling: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<Option<&'s Symbol>> {
+        let scope = self.scopes.get(file.path.as_str())?.first()?;
+        let (root, rest) = spelling
+            .split_once('.')
+            .map_or((spelling, ""), |(root, rest)| (root, rest));
+        let join = |parts: &[&str]| {
+            parts
+                .iter()
+                .chain([&rest])
+                .filter(|p| !p.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(".")
+        };
+        let only = |names: &[String]| {
+            let mut found = candidates.clone().filter(|s| {
+                self.names
+                    .get(s.id.as_str())
+                    .is_some_and(|n| names.contains(n))
+            });
+            let first = found.next()?;
+            if found.clone().next().is_none() {
+                return Some(Some(first));
+            }
+            // A declaration in the class's own file is the visible one,
+            // even when another language declares the name in the same
+            // (default) package.
+            let mut local = std::iter::once(first)
+                .chain(found)
+                .filter(|s| s.file_path == file.path);
+            Some(local.next().filter(|_| local.next().is_none()))
+        };
+        if let Some(paths) = scope.imports.get(root) {
+            let names: Vec<_> = paths.iter().map(|p| join(&[p])).collect();
+            return Some(only(&names).flatten());
+        }
+        if let Some(found) = only(&[join(&[&scope.namespace, root])]) {
+            return Some(found);
+        }
+        let mut opened: Vec<_> = scope.opened.iter().map(|p| join(&[p, root])).collect();
+        if !rest.is_empty() {
+            // A qualified spelling may also name its package in full.
+            opened.push(spelling.to_owned());
+        }
+        only(&opened)
     }
 
     // PHP type names, namespace segments and type aliases ignore ASCII

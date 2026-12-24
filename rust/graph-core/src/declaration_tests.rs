@@ -318,6 +318,10 @@ fn external_kotlin_and_swift_bases_use_declaration_syntax() {
 }
 
 fn kotlin_files(files: &[(&str, &str)]) -> Inventory {
+    kotlin_inventory(files, 1)
+}
+
+fn kotlin_inventory(files: &[(&str, &str)], workers: usize) -> Inventory {
     let mut inv = Inventory {
         key: "repo".into(),
         full: true,
@@ -326,14 +330,19 @@ fn kotlin_files(files: &[(&str, &str)]) -> Inventory {
             .map(|(path, source)| File {
                 id: format!("repo:file:{path}"),
                 path: (*path).into(),
-                language: "Kotlin".into(),
+                language: if path.ends_with(".java") {
+                    "Java"
+                } else {
+                    "Kotlin"
+                }
+                .into(),
                 content: source.as_bytes().to_vec(),
                 ..Default::default()
             })
             .collect(),
         ..Default::default()
     };
-    populate_with_options(&mut inv, 1, false);
+    populate_with_options(&mut inv, workers, false);
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     inv
 }
@@ -380,6 +389,140 @@ fn kotlin_supertype_without_parentheses_takes_its_kind_from_the_declaration() {
     assert_eq!(
         relations(&sub, &["EXTENDS", "INHERITS", "IMPLEMENTS"]),
         ["Sub:EXTENDS:Marker", "Sub:INHERITS:Marker"]
+    );
+}
+
+/// Inheritance relations with each target's file, so a test can tell
+/// same-named declarations apart.
+fn kotlin_bases(files: &[(&str, &str)], workers: usize) -> Vec<String> {
+    let inv = kotlin_inventory(files, workers);
+    let mut got = Vec::new();
+    edges::resolve(&inv, &mut |r| {
+        if matches!(r.kind.as_str(), "EXTENDS" | "INHERITS" | "IMPLEMENTS") {
+            let to = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .find(|s| s.id == r.to_id)
+                .map_or_else(
+                    || r.to_id.clone(),
+                    |s| format!("{}:{}", s.file_path, s.name),
+                );
+            got.push(format!("{} {to}", r.kind));
+        }
+    });
+    got.sort();
+    got
+}
+
+#[test]
+fn kotlin_ambiguous_supertype_kind_needs_agreeing_candidates() {
+    let class = |pkg: &str| format!("package {pkg}\nopen class Thing\n");
+    let interface = |pkg: &str| format!("package {pkg}\ninterface Thing\n");
+    let child = "package c\nclass C : Thing\n";
+    let undetermined = ["INHERITS external:type:Thing"];
+    // A class in one package and an interface in another, no import: the
+    // result is the same whichever file or worker comes first.
+    for (a, b) in [(class("a"), interface("b")), (interface("a"), class("b"))] {
+        for files in [
+            [
+                ("a/Thing.kt", a.as_str()),
+                ("b/Thing.kt", b.as_str()),
+                ("c/C.kt", child),
+            ],
+            [
+                ("c/C.kt", child),
+                ("b/Thing.kt", b.as_str()),
+                ("a/Thing.kt", a.as_str()),
+            ],
+        ] {
+            for workers in [1, 4] {
+                assert_eq!(kotlin_bases(&files, workers), undetermined, "{files:?}");
+            }
+        }
+    }
+    let both = |a: &str, b: &str| {
+        kotlin_bases(
+            &[("a/Thing.kt", a), ("b/Thing.kt", b), ("c/C.kt", child)],
+            1,
+        )
+    };
+    let extends = both(&class("a"), &class("b"));
+    assert_eq!(extends.len(), 2, "{extends:?}");
+    assert!(
+        extends[0].starts_with("EXTENDS ") && extends[1].starts_with("INHERITS "),
+        "{extends:?}"
+    );
+    let implements = both(&interface("a"), &interface("b"));
+    assert_eq!(implements.len(), 1, "{implements:?}");
+    assert!(implements[0].starts_with("IMPLEMENTS "), "{implements:?}");
+    // An import or the class's own package chooses the declaration.
+    let mixed = [("a/Thing.kt", class("a")), ("b/Thing.kt", interface("b"))];
+    let with = |path: &str, source: &str| {
+        let mut files: Vec<_> = mixed.iter().map(|(p, s)| (*p, s.as_str())).collect();
+        files.push((path, source));
+        kotlin_bases(&files, 1)
+    };
+    assert_eq!(
+        with("c/C.kt", "package c\nimport b.Thing\nclass C : Thing\n"),
+        ["IMPLEMENTS b/Thing.kt:Thing"]
+    );
+    assert_eq!(
+        with("c/C.kt", "package c\nimport a.*\nclass C : Thing\n"),
+        ["EXTENDS a/Thing.kt:Thing", "INHERITS a/Thing.kt:Thing"]
+    );
+    assert_eq!(
+        with("b/C.kt", "package b\nclass C : Thing\n"),
+        ["IMPLEMENTS b/Thing.kt:Thing"]
+    );
+    // An import from outside the repository is not a same-named local type.
+    assert_eq!(
+        with("c/C.kt", "package c\nimport ext.Thing\nclass C : Thing\n"),
+        undetermined
+    );
+}
+
+#[test]
+fn kotlin_same_file_supertype_wins_in_a_shared_default_package() {
+    let files = [
+        ("Base.java", "class Base {}\ninterface Shape {}\n"),
+        (
+            "a.kt",
+            "open class Base\ninterface Shape\nclass Kid : Base(), Shape\n",
+        ),
+    ];
+    assert_eq!(
+        kotlin_bases(&files, 1),
+        [
+            "EXTENDS a.kt:Base",
+            "IMPLEMENTS a.kt:Shape",
+            "INHERITS a.kt:Base"
+        ]
+    );
+}
+
+#[test]
+fn kotlin_aliased_supertype_takes_the_kind_of_its_declaration() {
+    let decls = (
+        "a/Decl.kt",
+        "package a\nopen class Base\ninterface Marker\n",
+    );
+    assert_eq!(
+        kotlin_bases(
+            &[
+                decls,
+                (
+                    "c/C.kt",
+                    "package c\nimport a.Base as B\nimport a.Marker as M\nclass C : B, M {\n    constructor() : super()\n}\n",
+                ),
+            ],
+            1
+        ),
+        [
+            "EXTENDS a/Decl.kt:Base",
+            "IMPLEMENTS a/Decl.kt:Marker",
+            "INHERITS a/Decl.kt:Base"
+        ]
     );
 }
 

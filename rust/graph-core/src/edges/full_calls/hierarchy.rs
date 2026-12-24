@@ -471,6 +471,13 @@ impl<'a> Index<'a> {
                 let mut leaf = last_segment(type_imports.lookup_name(file, Some(from), &spelling));
                 let root = spelling.split('.').next().unwrap();
                 let mut binding = bindings.and_then(|b| b.get(root));
+                let kotlin = from.language == "Kotlin";
+                if kotlin && root == spelling {
+                    // `import a.Marker as M` declares M as Marker.
+                    if let Some(imported) = type_imports.kotlin_imported_name(file, root) {
+                        leaf = imported;
+                    }
+                }
                 let mut local = None;
                 let mut imported = None;
                 if file.language == "Python" && (binding.is_some() || root != spelling) {
@@ -518,14 +525,21 @@ impl<'a> Index<'a> {
                 {
                     continue;
                 }
-                let to = choice.or_else(|| {
-                    candidates
-                        .clone()
-                        .find(|s| s.file_path == from.file_path)
-                        .or_else(|| candidates.into_iter().next())
-                });
-                let interface = to
-                    .is_some_and(|t| matches!(t.kind.as_str(), "protocol" | "interface" | "trait"));
+                let visible = kotlin
+                    .then(|| type_imports.kotlin_type(file, &spelling, candidates.clone()))
+                    .flatten();
+                let mut to = match visible {
+                    Some(to) => to,
+                    None => choice.or_else(|| {
+                        candidates
+                            .clone()
+                            .find(|s| s.file_path == from.file_path)
+                            .or_else(|| candidates.clone().next())
+                    }),
+                };
+                let is_interface =
+                    |t: &Symbol| matches!(t.kind.as_str(), "protocol" | "interface" | "trait");
+                let interface = to.is_some_and(is_interface);
                 let extends = match extends {
                     Some(extends) => Some(
                         extends
@@ -536,7 +550,18 @@ impl<'a> Index<'a> {
                                 )
                                 && interface),
                     ),
-                    None => to.map(|_| !interface),
+                    // Only a declaration chosen by visibility, or a name that
+                    // every candidate declares the same way, decides the kind.
+                    None if visible.is_some() => to.map(|_| !interface),
+                    None => {
+                        let mut sorts = candidates.clone().map(is_interface);
+                        let first = sorts.next();
+                        let agreed = first.filter(|&sort| sorts.all(|s| s == sort));
+                        if agreed.is_none() {
+                            to = None;
+                        }
+                        agreed.map(|interface| !interface)
+                    }
                 };
                 if let Some(to) = to {
                     if from.language != "Rust" {
