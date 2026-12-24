@@ -225,54 +225,26 @@ const COMMENT_LEADERS: &[&str] = &[
 // Colon-less words that tell a tool what to do, matched case-insensitively
 // against the first word up to any punctuation (`NOLINT(...)`, `noqa`).
 const TOOL_WORDS: &[&str] = &[
-    "noqa",
-    "nolint",
-    "nolintnextline",
-    "nolintbegin",
-    "nolintend",
     "nosec",
     "nocover",
-    "eslint",
-    "eslint-disable",
-    "eslint-disable-line",
-    "eslint-disable-next-line",
-    "eslint-enable",
-    "eslint-env",
-    "jshint",
     "jscs",
     "jslint",
-    "tslint",
-    "prettier-ignore",
     "istanbul",
     "c8",
     "rustfmt",
-    "clang-format",
     "noinspection",
     "shellcheck",
     "sourcemappingurl",
-    "rubocop",
-    "pylint",
-    "mypy",
-    "pyright",
     "flake8",
     "yapf",
     "isort",
     "pytype",
     "ruff",
     "swiftlint",
-    "ktlint",
     "detekt",
-    "phpcs",
     "codecov",
-    "lcov_excl_line",
-    "lcov_excl_start",
-    "lcov_excl_stop",
     "gcovr",
     "nocheck",
-    "global",
-    "globals",
-    "exported",
-    "nosonar",
     "resharper",
     "lgtm",
     "codeql",
@@ -280,13 +252,10 @@ const TOOL_WORDS: &[&str] = &[
     "nosemgrep",
     "semgrep",
     "cspell",
-    "jsx",
-    "jsximportsource",
-    "flow",
 ];
 
 // Families of tool words matched by prefix (`eslint-disable-line`,
-// `ktlint-disable`, `deno-lint-ignore`, `biome-ignore`).
+// `ktlint-disable`, `deno-lint-ignore`, `biome-ignore`, `NOLINTNEXTLINE`).
 const TOOL_PREFIXES: &[&str] = &[
     "eslint",
     "stylelint",
@@ -302,7 +271,6 @@ const TOOL_PREFIXES: &[&str] = &[
     "pylint",
     "mypy",
     "pyright",
-    "sonar",
     "nosonar",
     "phpstan",
     "psalm",
@@ -310,6 +278,7 @@ const TOOL_PREFIXES: &[&str] = &[
     "clang-",
     "markdownlint",
     "prettier-",
+    "lcov_excl",
 ];
 
 // Lowercase synthesis and tool pragmas that read as a single word.
@@ -973,8 +942,10 @@ pub(crate) mod lexical {
         pub indent: bool,
         /// Two or more spaces separate cells.
         pub cells: bool,
-        /// Fixed-form column-7 comment lines (COBOL, unless free format).
-        pub column7: bool,
+        /// Bytes that are not brackets in this language although they are
+        /// elsewhere (Common Lisp `,` is the unquote reader macro, so `,@x`
+        /// and `, @x` differ).
+        pub not_brackets: &'static [u8],
         /// A character literal prefix: it and the next byte are one token
         /// (Common Lisp `#\;`, `#\"`).
         pub char_prefix: Option<&'static str>,
@@ -1028,7 +999,7 @@ pub(crate) mod lexical {
             lines: false,
             indent: false,
             cells: false,
-            column7: false,
+            not_brackets: b"",
             char_prefix: None,
             escaped_identifiers: false,
             word_extra: b"",
@@ -1060,6 +1031,7 @@ pub(crate) mod lexical {
                 nested_blocks: true,
                 strings: &[("\"", "\"", true), ("|", "|", true)],
                 char_prefix: Some("#\\"),
+                not_brackets: b",",
                 word_extra: b"-*+/<>=!?%&:.~^",
                 ..base
             },
@@ -1144,10 +1116,6 @@ pub(crate) mod lexical {
         matches!(b, b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';')
     }
 
-    fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-        haystack.windows(needle.len()).position(|w| w == needle)
-    }
-
     // The end of a block comment whose body starts at `body`, or None when it
     // is never closed. Nested comments close only at their own depth.
     fn block_end(src: &[u8], body: usize, open: &str, close: &str, nested: bool) -> Option<usize> {
@@ -1206,13 +1174,10 @@ pub(crate) mod lexical {
     /// marker counts only where a token surely starts: at the start, after
     /// whitespace or after a bracket.
     pub(crate) fn tokens(syntax: &Syntax, src: &[u8]) -> Option<Vec<Range<usize>>> {
+        let bracket = |b: u8| bracket(b) && !syntax.not_brackets.contains(&b);
         if (syntax.ambiguous)(src) {
             return None;
         }
-        let column7 = syntax.column7 && {
-            let upper = src.to_ascii_uppercase();
-            !(find(&upper, b">>SOURCE").is_some() && find(&upper, b"FREE").is_some())
-        };
         let sure = |at: usize| at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1]);
         let line_marker = |at: usize| {
             if !sure(at) {
@@ -1327,15 +1292,6 @@ pub(crate) mod lexical {
                 }
                 i += run;
                 continue;
-            }
-            if column7 && line_start {
-                let col = src[..i].iter().rev().take_while(|c| **c != b'\n').count();
-                if col == 6 && matches!(b, b'*' | b'/') {
-                    while i < src.len() && src[i] != b'\n' {
-                        i += 1;
-                    }
-                    continue;
-                }
             }
             let at_start = line_start || cell_start;
             line_start = false;

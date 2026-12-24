@@ -834,6 +834,7 @@ fn hints_symbols_tool_words_and_prose_labels() {
         ("Common Lisp", "a.lisp", "(defun f () (list *global* 1))\n", ("*global*", "* global*")),
         ("Common Lisp", "a.lisp", "(defun f () (g -1))\n", ("-1", "- 1")),
         ("Common Lisp", "a.lisp", "(defun f (&optional x) x)\n", ("&optional x", "& optional x")),
+        ("Common Lisp", "a.lisp", "(defun f (xs) `(,@xs))\n", (",@xs", ", @xs")),
         ("COBOL", "a.cob", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           COMPUTE X = A-1.\n", ("A-1", "A - 1")),
         ("COBOL", "a.cob", "IDENTIFICATION DIVISION.\nPROGRAM-ID. DEMO.\nPROCEDURE DIVISION.\nMAIN-PARA.\n    COMPUTE X = A\n      * B.\n", ("* B", "* C")),
     ];
@@ -865,7 +866,6 @@ fn hints_symbols_tool_words_and_prose_labels() {
         "ruff: noqa",
         "yapf: disable",
         "c8 ignore next",
-        "global window",
         "ktlint-disable",
         "NOSONAR",
         "ReSharper disable once x",
@@ -887,6 +887,8 @@ fn hints_symbols_tool_words_and_prose_labels() {
         ("Go", "a.go", "package p\n\nfunc F() int {\n\t// Why: old\n\treturn 1\n}\n"),
         ("Python", "a.py", "def f():\n    # Note: old\n    return 1\n"),
         ("Python", "a.py", "def f():\n    # Summary: old\n    return 1\n"),
+        ("TypeScript", "a.ts", "export function f(): number {\n  // Global cache for old values\n  return 1;\n}\n"),
+        ("JavaScript", "a.js", "function f() {\n  // flow of old data\n  return 1;\n}\n"),
     ];
     for &(language, path, base) in prose {
         let replies = parse(
