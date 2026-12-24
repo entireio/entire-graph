@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "78a20b0499b0",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/semantic-provider-requirements.md",
+    "internal/cli/query_annotation_types_test.go",
+    "internal/cli/testdata/search-annotation-types/main-results.json",
+    "internal/cli/testdata/search-annotation-types/repo/Animals.java",
+    "internal/cli/testdata/search-annotation-types/repo/src/lombok/Generated.java",
+    "internal/cli/testdata/search-annotation-types/repo/src/lombok/NonNull.java",
+    "internal/cli/testdata/search-annotation-types/repo/src/lombok/javac/handlers/HandleNonNull.java",
+    "internal/sem/compact_snapshot.go",
+    "internal/sem/java_members_test.go",
+    "internal/sem/parser.go",
+    "internal/sem/search.go",
+    "internal/sem/search_excluded.go",
+    "internal/sem/search_store_context.go",
+    "internal/sem/search_store_lazy.go",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/edges/members/tests.rs",
+    "rust/graph-core/src/edges/type_imports.rs",
+    "rust/graph-core/src/shared/syntax.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/extra.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/78/a20b0499b0/0/metadata.json",
+      "transcript": "/78/a20b0499b0/0/full.jsonl",
+      "compact_transcript": "/78/a20b0499b0/0/transcript.jsonl",
+      "content_hash": "/78/a20b0499b0/0/content_hash.txt",
+      "prompt": "/78/a20b0499b0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 127,
+    "cache_creation_tokens": 95581,
+    "cache_read_tokens": 27244817,
+    "output_tokens": 41111,
+    "api_call_count": 64
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a7539d806d2611ea54ec9d3ce16e765e55677072"
+  ]
+}
