@@ -1058,8 +1058,8 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
         r"(?i)^((?:(?:final|public|protected|private)\s+)*const)\s+[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*="
     );
     // A string or comment may hold enum-like text, a quote or a semicolon.
-    let comments = php_blank_comments(src);
-    let code = php_blank_code(src);
+    let comments = php_blank_comments(src, false);
+    let code = php_blank_code(src, false);
     let mut out = src.to_vec();
     // Each byte is scanned once: a match inside an enum already scanned is
     // skipped, and an enum that never closes ends the search.
@@ -1101,28 +1101,44 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
 }
 
 // A copy of PHP source with its comments blanked, line breaks kept, and
-// its strings kept.
-pub(super) fn php_blank_comments(text: &[u8]) -> Vec<u8> {
-    php_blank(text, false)
+// its strings kept. `in_php` says whether the text starts inside PHP code
+// rather than inline HTML.
+pub(super) fn php_blank_comments(text: &[u8], in_php: bool) -> Vec<u8> {
+    php_blank(text, false, in_php)
 }
 
-// A copy of PHP source with comments and string literals blanked, line
-// breaks kept. Strings, heredocs and nowdocs can span lines.
-pub(super) fn php_blank_code(text: &[u8]) -> Vec<u8> {
-    php_blank(text, true)
+// A copy of PHP source with comments, string literals and inline HTML
+// blanked, line breaks kept. Strings, heredocs and nowdocs can span lines.
+pub(super) fn php_blank_code(text: &[u8], in_php: bool) -> Vec<u8> {
+    php_blank(text, true, in_php)
 }
 
-fn php_blank(text: &[u8], strings: bool) -> Vec<u8> {
-    let line_end = |text: &[u8], from: usize| {
+fn php_blank(text: &[u8], code: bool, mut in_php: bool) -> Vec<u8> {
+    let find = |text: &[u8], from: usize, needle: &[u8]| {
         text[from..]
-            .iter()
-            .position(|&c| c == b'\n')
-            .map_or(text.len(), |p| from + p)
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|p| from + p)
     };
     let mut out = text.to_vec();
     let mut i = 0;
     while i < out.len() {
+        if !in_php {
+            // Inline HTML runs to the next open tag; its quotes open nothing.
+            let open = find(&out, i, b"<?").unwrap_or(out.len());
+            if code {
+                blank(&mut out[i..open]);
+            }
+            i = open + 2;
+            in_php = true;
+            continue;
+        }
         let (end, literal) = match out[i] {
+            b'?' if out.get(i + 1) == Some(&b'>') => {
+                i += 2;
+                in_php = false;
+                continue;
+            }
             quote @ (b'\'' | b'"' | b'`') => {
                 let mut j = i + 1;
                 while j < out.len() && out[j] != quote {
@@ -1137,21 +1153,24 @@ fn php_blank(text: &[u8], strings: bool) -> Vec<u8> {
                     continue;
                 }
             },
-            b'/' if out.get(i + 1) == Some(&b'*') => (
-                out[i + 2..]
-                    .windows(2)
-                    .position(|w| w == b"*/")
-                    .map_or(out.len(), |p| i + 2 + p + 2),
-                false,
-            ),
-            b'/' if out.get(i + 1) == Some(&b'/') => (line_end(&out, i), false),
-            b'#' if out.get(i + 1) != Some(&b'[') => (line_end(&out, i), false),
+            b'/' if out.get(i + 1) == Some(&b'*') => {
+                (find(&out, i + 2, b"*/").map_or(out.len(), |p| p + 2), false)
+            }
+            // A line comment ends at the line break or at a close tag.
+            b'/' | b'#'
+                if out[i] == b'#' && out.get(i + 1) != Some(&b'[')
+                    || out[i] == b'/' && out.get(i + 1) == Some(&b'/') =>
+            {
+                let line = find(&out, i, b"\n").unwrap_or(out.len());
+                let close = find(&out[..line], i, b"?>").unwrap_or(line);
+                (close, false)
+            }
             _ => {
                 i += 1;
                 continue;
             }
         };
-        if strings || !literal {
+        if code || !literal {
             blank(&mut out[i..end]);
         }
         i = end;
@@ -1239,6 +1258,10 @@ fn php_enum_const(
     };
     pattern!(ELEMENT, r"^\s*[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*=");
     let value = at + cap.get(0).unwrap().end();
+    // Never rewrite across a close tag into inline HTML.
+    if comments[at..code.len()].windows(2).any(|w| w == b"?>") {
+        return;
+    }
     // Each element is `NAME = value` with a value: the strings are blank in
     // `code`, so read the value from the text with only comments blanked.
     let (mut depth, mut from) = (0usize, value);

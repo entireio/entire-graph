@@ -1170,3 +1170,49 @@ fn php_heredoc_header_at_end_of_file_does_not_panic() {
         parse("H.php", "PHP", src);
     }
 }
+
+#[test]
+fn php_enum_mask_stays_inside_php_code() {
+    // Inline HTML is no code: its enum-like text and its quotes are inert,
+    // and a rewrite never reaches across a close tag.
+    for src in [
+        &b"<p>enum E { const A = <?php echo 1; function f() {} ?>\n"[..],
+        b"<p>don't</p><?php\nfunction f() {}\n?>enum E { const A = 1; }\n",
+        b"<?php\nenum E {\n    const A = 1 ?><b>x</b><?php ;\n}\n",
+        b"<?php // enum E { const A = 1; ?> enum F { const B = 2; }\n",
+    ] {
+        assert_eq!(
+            super::mask::php(src),
+            src,
+            "{}",
+            String::from_utf8_lossy(src)
+        );
+    }
+    let src = b"<p>don't</p><?php\nenum R {\n    const A = 1;\n    public function g() {}\n}\n?><i>it's</i>\n";
+    let p = parse("T.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    tests::lookup(&p, "variable", "R.A");
+    tests::lookup(&p, "method", "R.g");
+    let p = parse(
+        "F.php",
+        "PHP",
+        b"<p>enum E { const A = <?php echo 1; function f() {} ?>\n",
+    );
+    tests::lookup(&p, "function", "f");
+}
+
+#[test]
+fn php_enum_constant_with_invalid_utf8_name_does_not_panic() {
+    // The published name is decoded lossily, so it is longer than the raw
+    // bytes; the span lookup must not slice by the raw length.
+    let src = b"<?php\nenum E {\n    const A = 1, b\xe9 = 2;\n    public function g() {}\n}\n";
+    let p = parse("L.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    tests::lookup(&p, "method", "E.g");
+    let latin = tests::lookup(&p, "variable", "E.b\u{fffd}");
+    assert_eq!(latin.start_line, 3);
+    assert_eq!(
+        &src[latin.source_start_byte..latin.source_end_byte],
+        b"b\xe9 = 2"
+    );
+}

@@ -534,8 +534,8 @@ fn php_const_elements(n: Node, src: &[u8]) -> Vec<(usize, usize)> {
         return Vec::new();
     };
     let base = name.start();
-    let comments = super::mask::php_blank_comments(&src[base..n.end()]);
-    let code = super::mask::php_blank_code(&src[base..n.end()]);
+    let comments = super::mask::php_blank_comments(&src[base..n.end()], true);
+    let code = super::mask::php_blank_code(&src[base..n.end()], true);
     let mut spans = Vec::new();
     let (mut depth, mut from) = (0usize, 0);
     for (i, &c) in code.iter().enumerate() {
@@ -975,10 +975,12 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
         Language::Php if n.ty() == b"enum_case" && row.kind == Kind::Variable => {
             // Publish the span a class constant's const_element would have:
             // from the name through the value, which the mask blanked.
-            let name = &e.name[e.name.len() - row.unqualified..];
+            // The name was decoded lossily: compare decoded names, never a
+            // byte length of the raw one.
+            let name = e.name.rsplit_once('.').map_or(e.name.as_str(), |(_, n)| n);
             let Some((start, end)) = php_const_elements(n, src)
                 .into_iter()
-                .find(|&(start, _)| php_const_name(src, start) == name.as_bytes())
+                .find(|&(start, _)| String::from_utf8_lossy(php_const_name(src, start)) == name)
             else {
                 return e;
             };
