@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "4db08a1f868b",
+  "session_id": "01a2a888-0154-75f3-bd53-1fc8eb945098",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T15:20:25.32376Z",
+  "branch": "codex/3497-windows-no-console",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "cmd/graph-bench/main.go",
+    "docs/agents.md",
+    "docs/windows-verification.md",
+    "internal/agentsetup/claude_hook.go",
+    "internal/agentsetup/claude_hook_windows_test.go",
+    "internal/bench/worker.go",
+    "internal/childproc/command_other.go",
+    "internal/childproc/command_windows.go",
+    "internal/gitutil/console_other.go",
+    "internal/gitutil/console_windows.go",
+    "internal/gitutil/git.go",
+    "internal/gitutil/process_job_windows.go",
+    "internal/sem/launch_windows_test.go",
+    "internal/sem/rust_engine.go"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "75dc6e46bc06",
+  "checkpoint_transcript_start": 1096,
+  "transcript_lines_at_start": 1096,
+  "compact_transcript_start": 182,
+  "token_usage": {
+    "input_tokens": 6501,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 922305,
+    "output_tokens": 3781,
+    "api_call_count": 7
+  },
+  "session_token_usage": {
+    "input_tokens": 140647,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12249156,
+    "output_tokens": 28108,
+    "api_call_count": 148
+  },
+  "redaction": {
+    "replacements": 180,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 12,
+      "entropy": 165,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "4db08a1f868b",
+  "strategy": "manual-commit",
+  "branch": "codex/3497-windows-no-console",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "cmd/graph-bench/main.go",
+    "docs/agents.md",
+    "docs/windows-verification.md",
+    "internal/agentsetup/claude_hook.go",
+    "internal/agentsetup/claude_hook_windows_test.go",
+    "internal/bench/worker.go",
+    "internal/childproc/command_other.go",
+    "internal/childproc/command_windows.go",
+    "internal/gitutil/console_other.go",
+    "internal/gitutil/console_windows.go",
+    "internal/gitutil/git.go",
+    "internal/gitutil/process_job_windows.go",
+    "internal/sem/launch_windows_test.go",
+    "internal/sem/rust_engine.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/4d/b08a1f868b/0/metadata.json",
+      "transcript": "/4d/b08a1f868b/0/full.jsonl",
+      "compact_transcript": "/4d/b08a1f868b/0/transcript.jsonl",
+      "content_hash": "/4d/b08a1f868b/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6501,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 922305,
+    "output_tokens": 3781,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 180,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 12,
+      "entropy": 165,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
