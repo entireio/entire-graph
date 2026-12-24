@@ -323,6 +323,7 @@ enum Generics<'a> {
 fn type_parameter<'a>(
     f: &'a File,
     s: &Symbol,
+    text: &str,
     name: &str,
     assigned: bool,
     state: &mut Generics<'a>,
@@ -352,6 +353,17 @@ fn type_parameter<'a>(
     let Generics::Parsed(_, scopes) = state else {
         return false;
     };
+    // Each bare use of the name in `text` is a parameter only inside a scope
+    // that binds it: in `func (b Box[Box])` the receiver's base type, and in
+    // `const f: (x: T) => T = <T>(x: T) => x` the annotation, name the real
+    // type. Qualified uses are left to the caller.
+    if let Some(uses) = source_uses(f, s, text, name) {
+        if !uses.is_empty() {
+            return uses
+                .into_iter()
+                .all(|b| generics::binds(scopes, generics::At::Byte(b), name, assigned));
+        }
+    }
     let (start, end) = (s.source_start_byte, s.source_end_byte);
     let at = if start < end && end <= f.content.len() {
         let short = s.name.as_bytes();
@@ -363,6 +375,58 @@ fn type_parameter<'a>(
         generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
     };
     generics::binds(scopes, at, name, assigned)
+}
+
+// The source bytes of the bare uses of `name` in `text`, a slice of the
+// symbol's signature, found by aligning the signature with the declaration's
+// source while skipping whitespace on either side. None when `text` is not
+// part of the signature or the two do not align, as when a comment sits in
+// the declaration.
+fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize>> {
+    let sig = s.signature.as_bytes();
+    let offset = (text.as_ptr() as usize).checked_sub(sig.as_ptr() as usize)?;
+    if offset + text.len() > sig.len() || name.is_empty() {
+        return None;
+    }
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    let src = f.content.get(start..end)?;
+    let head = sig.iter().position(|b| !b.is_ascii_whitespace())?;
+    let first = &sig[head..];
+    let first = &first[..first
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .unwrap_or(first.len())];
+    let mut j = src.windows(first.len()).position(|w| w == first)?;
+    let mut at = vec![usize::MAX; sig.len()];
+    let mut i = head;
+    while i < sig.len() {
+        if j < src.len() && sig[i] == src[j] {
+            at[i] = start + j;
+            i += 1;
+            j += 1;
+        } else if sig[i].is_ascii_whitespace() {
+            i += 1;
+        } else if j < src.len() && src[j].is_ascii_whitespace() {
+            j += 1;
+        } else {
+            return None;
+        }
+    }
+    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
+    let bytes = text.as_bytes();
+    Some(
+        text.match_indices(name)
+            .filter(|(i, _)| {
+                let before = text[..*i].trim_end();
+                !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+                    && !bytes.get(i + name.len()).is_some_and(word)
+                    && !before.ends_with('.')
+                    && !before.ends_with("::")
+                    && !before.ends_with('\\')
+            })
+            .map(|(i, _)| at[offset + i])
+            .collect(),
+    )
 }
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
@@ -484,7 +548,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     if !test
                         && !apex
                         && name == spelling
-                        && type_parameter(f, s, name, annotation.is_none(), scopes)
+                        && type_parameter(f, s, text, name, annotation.is_none(), scopes)
                     {
                         bound = qualifiers(text, bindings)
                             .into_iter()

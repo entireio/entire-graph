@@ -199,11 +199,12 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         return Vec::new();
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let module_vars = if language == "Python" {
+    let assignments = if language == "Python" {
         python_type_vars(root, src)
     } else {
         Vec::new()
     };
+    let module_vars: Vec<String> = assignments.iter().map(|(n, _)| n.clone()).collect();
     let mut out = Vec::new();
     let mut stack = vec![(root, 0)];
     while let Some((n, depth)) = stack.pop() {
@@ -222,51 +223,86 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
             out.push(scope);
         }
         if !names.is_empty() || barrier {
-            // `const id = <T,>(x: T) => x` names the function outside its node.
-            let mut node = n;
+            // `const id = <T,>(x: T) => x` names the function outside its node:
+            // its name is in scope, but an annotation such as `const f: (x: T)
+            // => T = <T>(x: T) => x` sits before the parameter list and names
+            // the outer T.
             let parent = unsafe { ts_node_parent(n) };
-            if matches!(
+            let label = if matches!(
                 n.ty(),
                 b"arrow_function" | b"function_expression" | b"function"
             ) && !parent.id.is_null()
-                && matches!(
-                    parent.ty(),
-                    b"variable_declarator"
-                        | b"public_field_definition"
-                        | b"pair"
-                        | b"assignment_expression"
-                )
             {
-                node = parent;
+                match parent.ty() {
+                    b"variable_declarator" | b"public_field_definition" => parent.field(b"name"),
+                    b"pair" => parent.field(b"key"),
+                    b"assignment_expression" => parent.field(b"left"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            // A Go receiver's parameters start at `[`: in `func (b Box[Box])`
+            // the receiver's base type is the named type itself.
+            let first = receiver_type_arguments(n, language).unwrap_or(n);
+            for (from, to) in [(first, n)].into_iter().chain(label.map(|l| (l, l))) {
+                out.push(Scope {
+                    start: from.start(),
+                    end: to.end(),
+                    row: (point(from, true), point(to, false)),
+                    names: names.clone(),
+                    hides: Vec::new(),
+                    barrier,
+                    assigned: false,
+                });
             }
-            let (start, end) = unsafe { (ts_node_start_point(node), ts_node_end_point(node)) };
-            out.push(Scope {
-                start: node.start(),
-                end: node.end(),
-                row: (start.row as usize, end.row as usize),
-                names,
-                hides: Vec::new(),
-                barrier,
-                assigned: false,
-            });
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
     }
-    if language == "Python" {
-        let names = module_vars;
-        if !names.is_empty() {
-            out.push(Scope {
-                start: 0,
-                end: src.len(),
-                row: (0, usize::MAX),
-                names,
-                hides: Vec::new(),
-                barrier: false,
-                assigned: true,
-            });
-        }
+    // An eagerly evaluated annotation before `T = TypeVar("T")` names
+    // whatever T was then, so each assignment binds from its own statement on.
+    for (name, statement) in assignments {
+        out.push(Scope {
+            start: statement.start(),
+            end: src.len(),
+            row: (point(statement, true), usize::MAX),
+            names: vec![name],
+            hides: Vec::new(),
+            barrier: false,
+            assigned: true,
+        });
     }
     out
+}
+
+// The zero-based row where `n` starts or ends.
+fn point(n: Node, start: bool) -> usize {
+    let p = unsafe {
+        if start {
+            ts_node_start_point(n)
+        } else {
+            ts_node_end_point(n)
+        }
+    };
+    p.row as usize
+}
+
+// A Go method's receiver type arguments, as `[K, V]` in `Box[K, V]`.
+fn receiver_type_arguments(n: Node, language: &str) -> Option<Node> {
+    if language != "Go" || n.ty() != b"method_declaration" {
+        return None;
+    }
+    let list = n.field(b"receiver")?;
+    list.children().into_iter().find_map(|param| {
+        let mut typ = param.field(b"type");
+        while let Some(t) =
+            typ.filter(|t| matches!(t.ty(), b"pointer_type" | b"parenthesized_type"))
+        {
+            typ = t.children().into_iter().next();
+        }
+        typ.filter(|t| t.ty() == b"generic_type")
+            .and_then(|t| t.field(b"type_arguments"))
+    })
 }
 
 // Declarations that cannot see the type parameters of enclosing ones: Java
@@ -493,7 +529,7 @@ fn python_members(class: Node, src: &[u8], out: &mut Vec<Scope>) {
     let (mut names, mut hides, mut methods) = (Vec::new(), Vec::new(), Vec::new());
     for statement in body.children() {
         if let Some(n) = python_type_var(statement, src) {
-            names.push(n);
+            names.push((n, statement.start()));
             continue;
         }
         let definition = if statement.ty() == b"decorated_definition" {
@@ -520,6 +556,15 @@ fn python_members(class: Node, src: &[u8], out: &mut Vec<Scope>) {
         return;
     }
     for method in methods {
+        // A TypeVar assigned after the method binds nothing in its header.
+        let names: Vec<_> = names
+            .iter()
+            .filter(|(_, at)| *at < method.start())
+            .map(|(n, _)| n.clone())
+            .collect();
+        if names.is_empty() && hides.is_empty() {
+            continue;
+        }
         let Some(block) = method.field(b"body") else {
             continue;
         };
@@ -536,7 +581,7 @@ fn python_members(class: Node, src: &[u8], out: &mut Vec<Scope>) {
             start: method.start(),
             end: header.end(),
             row: (start.row as usize, end.row as usize),
-            names: names.clone(),
+            names,
             hides: hides.clone(),
             barrier: false,
             assigned: true,
@@ -556,7 +601,7 @@ fn python_locals(function: Node, src: &[u8], module_vars: &[String], out: &mut V
     let (mut names, mut hides) = (Vec::new(), Vec::new());
     for statement in body.children() {
         if let Some(n) = python_type_var(statement, src) {
-            names.push(n);
+            names.push((n, statement));
             continue;
         }
         let definition = if statement.ty() == b"decorated_definition" {
@@ -583,23 +628,29 @@ fn python_locals(function: Node, src: &[u8], module_vars: &[String], out: &mut V
     if names.is_empty() && hides.is_empty() {
         return;
     }
-    let (start, end) = unsafe { (ts_node_start_point(body), ts_node_end_point(body)) };
-    out.push(Scope {
-        start: body.start(),
-        end: body.end(),
-        row: (start.row as usize, end.row as usize),
-        names,
-        hides,
-        barrier: false,
-        assigned: true,
-    });
+    // Each TypeVar binds from its own assignment to the end of the body.
+    let scopes = (!hides.is_empty())
+        .then(|| (body, Vec::new(), hides))
+        .into_iter()
+        .chain(names.into_iter().map(|(n, at)| (at, vec![n], Vec::new())));
+    for (from, names, hides) in scopes {
+        out.push(Scope {
+            start: from.start(),
+            end: body.end(),
+            row: (point(from, true), point(body, false)),
+            names,
+            hides,
+            barrier: false,
+            assigned: true,
+        });
+    }
 }
 
-// Module assignments such as `T = TypeVar("T")` bind T for the whole file.
-fn python_type_vars(root: Node, src: &[u8]) -> Vec<String> {
+// Module assignments such as `T = TypeVar("T")`, with where each starts.
+fn python_type_vars(root: Node, src: &[u8]) -> Vec<(String, Node)> {
     root.children()
         .into_iter()
-        .filter_map(|statement| python_type_var(statement, src))
+        .filter_map(|statement| Some((python_type_var(statement, src)?, statement)))
         .collect()
 }
 

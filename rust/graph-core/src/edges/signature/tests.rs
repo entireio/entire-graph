@@ -671,3 +671,74 @@ fn root_qualified_types_named_like_a_parameter_keep_their_edges() {
     want.dedup();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn go_receiver_base_type_named_like_its_parameter() {
+    let edges = type_edges(
+        "Go",
+        &[(
+            "box.go",
+            "package p\n\ntype Box[T any] struct{}\n\nfunc (b Box[Box]) Get() {}\n\nfunc (b Box[Box]) Peek() Box { var z Box; return z }\n\nfunc (b *Box[T]) Put(x T) T { return x }\n",
+        )],
+    );
+    // The receiver's base type is the named type, never the parameter written
+    // inside its brackets; `Peek`'s result is that parameter.
+    let want: Vec<String> = [
+        "Box.Get USES_TYPE Box",
+        "Box.Peek USES_TYPE Box",
+        "Box.Put USES_TYPE Box",
+    ]
+    .map(String::from)
+    .into();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn python_type_vars_bind_only_later_declarations() {
+    let edges = type_edges(
+        "Python",
+        &[(
+            "m.py",
+            r#"from typing import TypeVar
+
+class T: pass
+
+def concrete(x: T) -> T: ...
+
+T = TypeVar("T")
+
+def generic(x: T) -> T: ...
+
+def outer():
+    def early(x: T) -> T: ...
+    T = TypeVar("T")
+    def late(x: T) -> T: ...
+
+class Box:
+    def early(self) -> T: ...
+    T = TypeVar("T")
+    def late(self) -> T: ...
+"#,
+        )],
+    );
+    // An eagerly evaluated annotation names what T is when the declaration
+    // runs. `outer.early` and `Box.early` already see the module TypeVar.
+    let mut want = control("concrete", "T", "T");
+    want.dedup();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn typescript_variable_annotations_name_the_outer_type() {
+    let edges = type_edges(
+        "TypeScript",
+        &[(
+            "a.ts",
+            "class T {}\nexport const f: (x: T) => T = <T>(x: T): T => x\nexport const id = <T,>(x: T): T => x\nexport const g = { h: <T,>(x: T): T => x }\n",
+        )],
+    );
+    // The annotation sits before the initializer's parameter list; `id` and
+    // `h` use only the parameter.
+    let want: Vec<String> = ["f PARAM_TYPE T", "f USES_TYPE T"].map(String::from).into();
+    assert_eq!(edges, want);
+}
