@@ -238,6 +238,9 @@ enum Kind {
 const BODYLESS: u32 = 1;
 const LOCAL: u32 = 2;
 const METHOD_FIELD: u32 = 4;
+// One element of a multi-element declaration node: its own span is in
+// `Declarations::elements`, so per-row metadata must not cost the whole node.
+const ELEMENT: u32 = 1 << 30;
 
 #[repr(C)]
 struct Row {
@@ -253,6 +256,8 @@ struct Declarations {
     rows: Vec<Row>,
     names: Vec<u8>,
     exceeded: bool,
+    // Source span and start line of each ELEMENT row, by row index.
+    elements: std::collections::HashMap<usize, (usize, usize, usize)>,
 }
 impl Declarations {
     fn scope(&self, owner: Option<usize>) -> &[u8] {
