@@ -315,6 +315,7 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		{"// it's here " + dbURL(password), "// it's here <redacted>"},
 		{`def f(password=("` + password + `")):`, `def f(password=("<redacted>")):`},
 		{`def f(password="" "` + password + `"):`, `def f(password="" "<redacted>"):`},
+		{`def f(password="""x\"""` + password + `"""): pass`, `def f(password="""<redacted>"""): pass`},
 		{`TOKEN = ("` + token + `"` + "\n" + `         "` + password + `")`, `TOKEN = ("<redacted>"` + "\n" + `         "<redacted>")`},
 	} {
 		if got, changed := Source(testCase.in); !changed || got != testCase.want {

@@ -325,4 +325,20 @@ func TestQuotedRewritesNameOnlyShownFiles(t *testing.T) {
 	if got := paths(rewrites.withWarning(nil, "nothing quoted", false)); len(got) != 0 {
 		t.Errorf("an answer quoting nothing names %v", got)
 	}
+	// A long line the renderer dedents and cuts (callContextLineWidth) still
+	// shows its rewrite when the change point is inside the cut.
+	long := &quotedRewrites{}
+	raw := "        connect(password=\"" + value + "\", " + strings.Repeat("retries=3, ", 30) + "mode=1)"
+	rewritten := long.rewrite("long.py", []string{raw})[0]
+	cut := strings.TrimLeft(rewritten, " ")[:callContextLineWidth] + "…"
+	if got := paths(long.withWarning(nil, "    5 | "+cut+"\n", false)); !slices.Equal(got, []string{"long.py"}) {
+		t.Errorf("a cut long line names %v", got)
+	}
+	// A line whose rewrite lies past the cut shows none.
+	far := &quotedRewrites{}
+	farRaw := "x(" + strings.Repeat("a=1, ", 60) + "password=\"" + value + "\")"
+	farLine := far.rewrite("far.py", []string{farRaw})[0]
+	if got := paths(far.withWarning(nil, farLine[:callContextLineWidth]+"…", false)); len(got) != 0 {
+		t.Errorf("a cut before the rewrite names %v", got)
+	}
 }

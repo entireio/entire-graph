@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -999,17 +1000,37 @@ func (rewrites *quotedRewrites) rewrite(path string, lines []string) []string {
 	}
 	for index, line := range out {
 		if line != lines[index] {
-			if trimmed := strings.TrimSpace(line); trimmed != "" {
-				rewrites.lines[path] = append(rewrites.lines[path], trimmed)
-			}
+			rewrites.lines[path] = append(rewrites.lines[path], rewrittenFragment(lines[index], line))
 		}
 	}
 	return out
 }
 
+// rewrittenFragment is the part of a rewritten line a display shows when it
+// shows the rewrite: up to 24 bytes before the first changed byte, and that
+// byte (the start of a marker, an asterisk, U+FFFD or a bracket). Renderers
+// dedent and cut long lines (callContextLineWidth), so the whole line is not
+// what they print; a cut before the change point shows no rewrite at all.
+func rewrittenFragment(raw, rewritten string) string {
+	changed := 0
+	for changed < len(raw) && changed < len(rewritten) && raw[changed] == rewritten[changed] {
+		changed++
+	}
+	indent := len(rewritten) - len(strings.TrimLeft(rewritten, " \t"))
+	start := max(indent, changed-24)
+	for start > indent && !utf8.RuneStart(rewritten[start]) {
+		start--
+	}
+	end := min(len(rewritten), changed+1)
+	for end < len(rewritten) && !utf8.RuneStart(rewritten[end]) {
+		end++
+	}
+	return rewritten[min(start, end):end]
+}
+
 // withWarning appends one sem.QuotedSourceRewrittenCode warning per file,
-// in path order, whose rewritten lines appear in shown, the answer as it is
-// displayed. A file the reader rewrote but whose rewritten lines the answer
+// in path order, one of whose rewritten fragments (rewrittenFragment)
+// appears in shown, the answer as it is displayed. A file the reader rewrote but whose rewritten lines the answer
 // does not show (an inventory scan, a body cut by the budget) is not named.
 // The slice is fresh (warnings may be the snapshot's). Text output prints
 // each as "- warning CODE: path". jsonShown says shown is a JSON encoding

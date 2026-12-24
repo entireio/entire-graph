@@ -343,13 +343,13 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 	case strings.HasPrefix(rest, `"""`), strings.HasPrefix(rest, "'''"):
 		end := -1
 		if !unclosed[rest[:3]] {
-			end = strings.Index(text[i+3:], rest[:3])
+			end = closingTriple(text, i+3, rest[:3])
 		}
 		if end < 0 {
 			unclosed[rest[:3]] = true
 			return 0, 0, i + 3, false
 		}
-		return i + 3, i + 3 + end, i + 6 + end, true
+		return i + 3, end, end + 3, true
 	case rest[0] == '`':
 		end := -1
 		if !unclosed["`"] {
@@ -557,6 +557,21 @@ func maskLiteral(before, content string) (string, bool) {
 		return content, false
 	}
 	return strings.Join(lines, "\n"), true
+}
+
+// closingTriple returns the index of the triple quote that closes a literal
+// opened just before from, skipping backslash escapes (x\"""y does not close
+// a \"\"\" string), or -1 when the text ends first.
+func closingTriple(text string, from int, delim string) int {
+	for i := from; i < len(text); i++ {
+		switch {
+		case text[i] == '\\':
+			i++
+		case strings.HasPrefix(text[i:], delim):
+			return i
+		}
+	}
+	return -1
 }
 
 // closingQuote returns the index of the quote that closes a literal opened
