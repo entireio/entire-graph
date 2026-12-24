@@ -493,6 +493,14 @@ func bindingPrefix(text string, i int) string {
 		case strings.HasSuffix(trimmed, ","):
 			p, crossed = trimmed[:len(trimmed)-1], true
 			continue
+		case strings.HasSuffix(trimmed, "*/") && strings.Contains(trimmed, "/*"):
+			// A block comment between the binding and the literal,
+			// password = /* fallback */ "…", is read past.
+			p = trimmed[:strings.LastIndex(trimmed, "/*")]
+			if !crossed {
+				before = p
+			}
+			continue
 		case trimmed != "" && strings.IndexByte("\"'`", trimmed[len(trimmed)-1]) >= 0:
 			quote := trimmed[len(trimmed)-1]
 			open := strings.LastIndexByte(trimmed[:len(trimmed)-1], quote)

@@ -315,6 +315,7 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		{"// it's here " + dbURL(password), "// it's here <redacted>"},
 		{`def f(password=("` + password + `")):`, `def f(password=("<redacted>")):`},
 		{`def f(password="" "` + password + `"):`, `def f(password="" "<redacted>"):`},
+		{`function f(password = /* fallback */ "` + password + `") {}`, `function f(password = /* fallback */ "<redacted>") {}`},
 		{`function f(pattern = /"/, password = "` + password + `") {}`, `function f(pattern = /"/, password = "<redacted>") {}`},
 		{`const re = /[/"']+/g; const token = '` + token + `';`, `const re = /[/"']+/g; const token = '<redacted>';`},
 		{`def f(a, /, password="` + password + `", url="https://example.invalid/x"):`, `def f(a, /, password="<redacted>", url="https://example.invalid/x"):`},

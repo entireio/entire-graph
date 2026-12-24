@@ -238,16 +238,19 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             }
             // Defaults are met in source order, so the cursor moves past one
             // that stays readable: a later default's text inside its value
-            // (note='password="x"', password="x") is not the later one. A
-            // destructuring pattern's own defaults sit in its left side, so
-            // the cursor stops at the pattern's start.
+            // (note='password="x"', password="x") is not the later one. It
+            // stops at the default's start instead when defaults are still
+            // to come inside it: a destructuring pattern's own (in its left
+            // side) or a lambda's or arrow function's in its value
+            // (cb=lambda password="x": 0).
             let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
             if let Some(at) = signature[cursor..].find(&whole) {
                 cursor += at;
                 if matches!(
                     name.ty(),
                     b"identifier" | b"shorthand_property_identifier_pattern"
-                ) {
+                ) && !holds_default(value)
+                {
                     cursor += whole.len();
                 }
             }
@@ -281,6 +284,21 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
     if signature != e.signature {
         e.id_signature = Some(std::mem::replace(&mut e.signature, signature).into());
     }
+}
+
+// Whether a parameter default sits anywhere under node.
+fn holds_default(node: Node) -> bool {
+    let mut stack = vec![(node, 0)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            return true;
+        }
+        if depth > 0 && default_parts(n).is_some() {
+            return true;
+        }
+        stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
+    }
+    false
 }
 
 // The name and value of a parameter default: Python `name=value` and
@@ -503,27 +521,46 @@ mod tests {
 
     #[test]
     fn a_readable_default_holding_a_later_default_text_is_not_matched() {
+        // The readable note mentions `password="demo"`; the real default
+        // after it is the one redacted, and the fixture value is gone.
         let text = format!(
-            "def f(note='password=\"{p}\"', password=\"{p}\"):\n    pass\n",
-            p = pw()
+            "def f(note='password=\"demo\"', password=\"{}\"):\n    pass\n",
+            pw()
         );
         let got = signatures("n.py", "Python", &text);
         assert_eq!(
             got[0].1,
-            format!("def f(note='password=\"{}\"', password=<redacted>)", pw())
+            "def f(note='password=\"demo\"', password=<redacted>)"
         );
         let js = format!(
-            "function g(label = 'token = \"{t}\"', token = \"{t}\") {{}}\n",
-            t = tok()
+            "function g(label = 'token = \"demo\"', token = \"{}\") {{}}\n",
+            tok()
         );
         let got = signatures("n.js", "JavaScript", &js);
         assert_eq!(
             got[0].1,
-            format!(
-                "function g(label = 'token = \"{}\"', token = <redacted>)",
-                tok()
-            )
+            "function g(label = 'token = \"demo\"', token = <redacted>)"
         );
+    }
+
+    #[test]
+    fn defaults_inside_a_readable_lambda_or_arrow_default_are_redacted() {
+        let text = format!(
+            "def f(cb=lambda password=\"{}\": 0, n=1):\n    pass\n",
+            pw()
+        );
+        let got = signatures("l.py", "Python", &text);
+        assert!(!got[0].1.contains(&pw()), "{}", got[0].1);
+        assert!(got[0].1.contains("password=<redacted>"), "{}", got[0].1);
+        let js = format!(
+            "function g(cb = (token = \"{}\") => 0, n = 1) {{}}\n",
+            tok()
+        );
+        let got = signatures("l.js", "JavaScript", &js);
+        let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
+        let all = all.join("\n");
+        assert!(!all.contains(&tok()), "{all}");
+        assert!(all.contains("token = <redacted>"), "{all}");
     }
 
     #[test]
