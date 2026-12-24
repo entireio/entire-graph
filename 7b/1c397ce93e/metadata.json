@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7b1c397ce93e",
+  "strategy": "manual-commit",
+  "branch": "codex/3459-bare-call-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/cases/swift.gap",
+    "internal/corpus/testdata/corpus/case-1515.gap",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/direct.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/7b/1c397ce93e/0/metadata.json",
+      "transcript": "/7b/1c397ce93e/0/full.jsonl",
+      "compact_transcript": "/7b/1c397ce93e/0/transcript.jsonl",
+      "content_hash": "/7b/1c397ce93e/0/content_hash.txt",
+      "prompt": "/7b/1c397ce93e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 233,
+    "cache_creation_tokens": 197863,
+    "cache_read_tokens": 26831319,
+    "output_tokens": 53160,
+    "api_call_count": 117
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1097ae94053685566e7b70ead0729c2e57931e58"
+  ]
+}

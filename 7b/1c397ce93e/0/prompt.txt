@@ -1,0 +1,95 @@
+Trail #3459 (head 4e119b96, APPROVED, URGENT). Decision: revisions only ever increase on `main`. The orchestrator assigns you `IdentityRevision` **47** in place of 41 (same rule #3543 followed). Set 47 in the Go provider and its comment (what it changed; note that development builds of this branch wrote caches under 41; keep `main`'s notes for 46, 42, 38), the single Rust stream constant, the identity test, and every other "41" that meant the revision (description included).
+`origin/main` is now 4ebf90b9 or later and includes #3475, the fixture corpus (1,800+ fixtures replayed as a REQUIRED check on every platform). Merge `origin/main` (merge commit, rerere off), regenerate every golden through its generator with ALL owning tests, then regenerate the corpus goldens on the Git path with `-update` and REVIEW that diff before committing: summarise the changes by cause with counts (false call edges removed, edges newly found), confirm each is an intended result of this trail and none is a regression, and remove every `.gap` note this trail fixes (`TestGapNotesStillHold` must pass honestly, checks unchanged). Anything that looks wrong: fix it in this trail, do not bless it.
+Resolve the three revision findings naming the commit. Push once and stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict. Fix new real findings with a test as before. The merge worker starts the moment you report GREEN, so report as soon as it is.
+Report (at most 15 lines): RESULT: GREEN or NOT-GREEN (why); head; corpus golden changes by cause with counts; gap notes removed; findings; the three gating agent rows; `entire trail sessions 3459`.
+
+---
+
+<task-notification>
+<task-id>bi4kbu2oh</task-id>
+<tool-use-id>toolu_01V7yx9yGG3ktdGga65N6qHF</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bi4kbu2oh.output</output-file>
+<status>failed</status>
+<summary>Background command "Regenerate corpus goldens with -update" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b2brr0mj8</task-id>
+<tool-use-id>toolu_019nftnLR8QfY6jj9qb8CpUN</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b2brr0mj8.output</output-file>
+<status>failed</status>
+<summary>Background command "Wait for corpus update to finish" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bjfwtp6dr</task-id>
+<tool-use-id>toolu_015vu9KyQdm7iYPP4oXSbdJ4</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bjfwtp6dr.output</output-file>
+<status>completed</status>
+<summary>Background command "Corpus update in background" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>brtvafftd</task-id>
+<tool-use-id>toolu_01RFFymwrcjhtZxJDPFkCxo1</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/brtvafftd.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun corpus golden regeneration in background" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b571sjq2q</task-id>
+<tool-use-id>toolu_011ypufRHWNMf2XbUwPX8wuJ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b571sjq2q.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for corpus regeneration" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b2tl64l7p</task-id>
+<tool-use-id>toolu_01BUFQdSp45cNBJftHvwnUNz</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b2tl64l7p.output</output-file>
+<status>completed</status>
+<summary>Background command "Format Rust and rerun Rust tests" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bsrnf066a</task-id>
+<tool-use-id>toolu_01EFmU9SSFNNK8mkvyrgP9yg</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bsrnf066a.output</output-file>
+<status>killed</status>
+<summary>Background command "Wait for test results" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped.</note>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b0djciq7o</task-id>
+<tool-use-id>toolu_013VLP1Ei8MXGNwXuZggeh4M</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b0djciq7o.output</output-file>
+<status>completed</status>
+<summary>Background command "Run Rust tests and Go sem/groundtruth tests" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bqlp0789e</task-id>
+<tool-use-id>toolu_01HL1xp2pHbJBCbpjjHBLSc9</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bqlp0789e.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for Go sem tests" completed (exit code 0)</summary>
+</task-notification>
