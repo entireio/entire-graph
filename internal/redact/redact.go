@@ -941,15 +941,31 @@ func maskLiteral(before, content string) (string, bool) {
 }
 
 // commentBody returns the index just past a line-comment marker at i (# or
-// //, after a blank or at the start of a line), or i.
+// //, after a blank or at the start of a line), or i. A '#' that starts an
+// identifier is a JavaScript private field (#privateKey = `…`), and a '//'
+// after an operand whose line opens a multi-line literal is Python floor
+// division (n // 2 and """…): neither is a comment.
 func commentBody(text string, i int) int {
 	if i > 0 && text[i-1] != ' ' && text[i-1] != '\t' && text[i-1] != '\n' {
 		return i
 	}
 	switch {
 	case text[i] == '#':
+		if i+1 < len(text) && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$') {
+			return i
+		}
 		return i + 1
 	case strings.HasPrefix(text[i:], "//"):
+		before := strings.TrimRight(text[max(0, i-maxBinding):i], " \t")
+		operand := before != "" && (isAlnum(before[len(before)-1]) || strings.IndexByte("_)]", before[len(before)-1]) >= 0)
+		line := text[i+2:]
+		if end := strings.IndexByte(line, '\n'); end >= 0 {
+			line = line[:end]
+		}
+		opens := strings.Count(line, `"""`)%2 == 1 || strings.Count(line, "'''")%2 == 1 || strings.Count(line, "`")%2 == 1
+		if operand && opens {
+			return i
+		}
 		return i + 2
 	}
 	return i
