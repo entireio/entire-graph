@@ -233,7 +233,8 @@ of the cold index time. Its store publication must take less than one fifth
 of the corresponding forced publication.
 
 The index summary reports SQLite publication in `store_publication`. A
-`full` write builds every file, external, symbol and relation. An
+`full` write builds every file, external, symbol and relation. The optional
+`reason` identifies the fallback, including an error if a transaction failed. An
 `incremental` write starts from a private copy of a compatible preceding
 store and updates changed records in snapshot order. `records_written`
 counts new or replacement rows, `records_kept` counts unchanged rows,

@@ -1,10 +1,14 @@
 package sem
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -77,6 +81,21 @@ func comparePublishedStores(t *testing.T, actual, forced string) {
 			t.Fatalf("lost endpoint index in plan %v", plan)
 		}
 	}
+	// The view exposes dense computed IDs, not physical rowids. Keep its
+	// documented scan and sort costs visible if the access path changes.
+	for query, want := range map[string]string{
+		"WHERE id=1":  "SCAN relations",
+		"ORDER BY id": "USE TEMP B-TREE FOR ORDER BY",
+	} {
+		plan := publishedRows(t, db, "EXPLAIN QUERY PLAN SELECT * FROM brain_relations_v1 "+query)
+		found := false
+		for _, step := range plan {
+			found = found || strings.Contains(step[3].(string), want)
+		}
+		if !found {
+			t.Fatalf("review documented plan for %s: %v", query, plan)
+		}
+	}
 }
 
 // Keep a live reader across publication, and also verify the original
@@ -138,7 +157,7 @@ func TestIndexStoreDamagedBase(t *testing.T) {
 func TestStoreRowKeyBoundaries(t *testing.T) {
 	var rows storeRows
 	seen := map[[32]byte]bool{}
-	for _, values := range [][]any{{"a", "bc"}, {"ab", "c"}, {nil, 1}, {0, 1}, {"", 1}} {
+	for _, values := range [][]any{{"a", "bc"}, {"ab", "c"}, {nil, 1}, {0, 1}, {"", 1}, {uint32(0), 1}, {float64(0), 1}, {float64(1), 1}, {uint32(1), 1}, {1, 1}} {
 		key, err := rows.digest(values)
 		if err != nil || seen[key] {
 			t.Fatalf("indistinguishable bound values: %v, %v", values, err)
@@ -208,5 +227,146 @@ func TestStoreRowsDuplicateRelations(t *testing.T) {
 		}
 		prior = n
 		previous = pub.next
+	}
+}
+
+// Editing the same record must not consume space between its neighbors.
+func TestStoreHotRow(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(searchStoreSchema); err != nil {
+		t.Fatal(err)
+	}
+	var previous []byte
+	for i := range 62 {
+		pub := &storePublication{marker: "test", old: previous}
+		if i > 0 {
+			pub.stats.Mode = "incremental"
+		}
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := pub.table(ctx, tx, "externals", "id,record")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{"before", "hot", "after"}
+		if i == 61 {
+			ids = []string{"before", "new", "hot", "after"}
+		}
+		for _, id := range ids {
+			value := id
+			if id == "hot" {
+				value = strconv.Itoa(min(60, i))
+			}
+			if err := rows.put(ctx, id, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := rows.finish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 && (pub.stats.Written != 1 || pub.stats.Kept != len(ids)-1) {
+			t.Fatalf("edit %d: %+v", i, pub.stats)
+		}
+		previous = pub.next
+	}
+}
+
+func TestStoreRowIDOverflow(t *testing.T) {
+	rows := storeRows{last: math.MaxInt64 - 1}
+	if err := rows.put(t.Context(), "a"); err != errStoreRowIDOverflow {
+		t.Fatalf("full write: %v", err)
+	}
+	rows.last, rows.pending = math.MaxInt64-storeRowGap, 2
+	if err := rows.placePending(t.Context(), 0); err != errStoreRowIDOverflow {
+		t.Fatalf("append: %v", err)
+	}
+}
+
+// Keep the manifest checksum valid after injecting obsolete metadata,
+// a write failure, or an exhausted rowid range. Every result must
+// match the corresponding fresh database.
+func TestStoreTransactionFallback(t *testing.T) {
+	t.Setenv(searchStoreEnv, "1")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	var stats IndexStoreStats
+	run := func(root string, force bool) {
+		t.Helper()
+		opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexStore: &stats, ForceRebuild: force}
+		if _, hit, err := PreindexProviderSummary(t.Context(), repo, "test", opts, root); err != nil || hit {
+			t.Fatalf("hit=%v err=%v", hit, err)
+		}
+	}
+	run(dir, false)
+	markers, err := filepath.Glob(filepath.Join(dir, "search", "*", "*.store-base"))
+	if err != nil || len(markers) != 1 {
+		t.Fatalf("markers %v: %v", markers, err)
+	}
+	marker := markers[0]
+	root, err := os.OpenRoot(filepath.Dir(marker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for i, tc := range []struct{ sql, path, reason string }{
+		{"INSERT INTO meta VALUES ('retired_key','true')", "changed.go", ""},
+		{"CREATE TRIGGER fail_store BEFORE UPDATE ON meta BEGIN SELECT RAISE(ABORT,'injected failure'); END", "changed.go", "injected failure"},
+		{"UPDATE files SET rowid=9223372036854775807 WHERE rowid=(SELECT max(rowid) FROM files)", "zzzz.go", errStoreRowIDOverflow.Error()},
+	} {
+		data, err := os.ReadFile(marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := string(data[:64]) + ".sqlite"
+		db, err := sql.Open("sqlite", "file:"+sqliteURLPath(filepath.Join(root.Name(), store)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(tc.sql); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		payload := data[:len(data)-sha256.Size]
+		if tc.reason == errStoreRowIDOverflow.Error() {
+			// Files are the first stream after the store key.
+			files := payload[64:]
+			n := binary.LittleEndian.Uint64(files)
+			binary.LittleEndian.PutUint64(files[8+(n-1)*storeRowSize:], math.MaxInt64)
+		}
+		pub := storePublication{marker: filepath.Base(marker)}
+		sum := pub.checksum(t.Context(), root, store, payload)
+		if len(sum) != sha256.Size {
+			t.Fatal("checksum failed")
+		}
+		if err := os.WriteFile(marker, append(payload, sum...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		write(t, repo, tc.path, "package app\nfunc F"+strconv.Itoa(i)+"(){}\n")
+		ancestorTestCommit(t, repo, "edit")
+		run(dir, false)
+		if tc.reason == "" && stats.Mode != "incremental" {
+			t.Fatalf("stale metadata: %+v", stats)
+		}
+		if tc.reason != "" && (stats.Mode != "full" || stats.Kept != 0 || !strings.Contains(stats.Reason, tc.reason)) {
+			t.Fatalf("fallback: %+v", stats)
+		}
+		fresh := t.TempDir()
+		run(fresh, true)
+		matches, err := filepath.Glob(filepath.Join(fresh, "search", "*", "*.sqlite"))
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("stores %v: %v", matches, err)
+		}
+		comparePublishedStores(t, filepath.Join(root.Name(), filepath.Base(matches[0])), matches[0])
 	}
 }

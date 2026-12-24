@@ -18,6 +18,7 @@ import (
 // IndexStoreStats counts graph records, excluding metadata and SQL indexes.
 type IndexStoreStats struct {
 	Mode    string `json:"mode"`
+	Reason  string `json:"reason,omitempty"`
 	Written int    `json:"records_written"`
 	Kept    int    `json:"records_kept"`
 	Deleted int    `json:"records_deleted"`
@@ -44,7 +45,7 @@ const (
 func newStorePublication(opts ProviderSnapshotOptions) *storePublication {
 	p := &storePublication{force: opts.ForceRebuild}
 	if e := opts.extraction; e != nil {
-		variant := []byte(searchStoreVersion + "\x00" + e.entry.relative)
+		variant := []byte("typed-rows-v2\x00" + searchStoreVersion + "\x00" + e.entry.relative)
 		key := cacheDigest(sha256.Sum256(binary.LittleEndian.AppendUint64(variant, storeRowGap)))
 		p.marker = key.String() + ".store-base"
 	}
@@ -63,8 +64,17 @@ func (p *storePublication) build(ctx context.Context, root *os.Root, temp *os.Fi
 	if p != nil {
 		p.stats = IndexStoreStats{Mode: "full"}
 		count := storeRecordCount(cache)
-		if count > maxStoreRows || cache.indexSpool.active() {
+		switch {
+		case count > maxStoreRows:
 			p.marker = ""
+			p.stats.Reason = "row manifest size limit"
+		case cache.indexSpool.active():
+			p.marker = ""
+			p.stats.Reason = "spooled snapshot"
+		case p.force:
+			p.stats.Reason = "forced rebuild"
+		case p.marker == "":
+			p.stats.Reason = "missing store namespace"
 		}
 		if p.marker != "" {
 			p.next = make([]byte, 64, 128+count*storeRowSize)
@@ -78,18 +88,21 @@ func (p *storePublication) build(ctx context.Context, root *os.Root, temp *os.Fi
 	}
 	incremental := p.readBase(ctx, root, temp, name)
 	_ = temp.Close()
+	reason := "no usable compatible base store"
 	if incremental {
 		p.stats.Mode = "incremental"
-		if err := buildSearchStore(ctx, path, entryDigest, stamp, cache); err == nil {
+		err := buildSearchStore(ctx, path, entryDigest, stamp, cache)
+		if err == nil {
 			return nil
 		}
+		reason = "incremental publication failed: " + err.Error()
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
 	// A failed clone or transaction can leave a partial database. Never
 	// open that file as the destination of a full rebuild.
-	p.stats = IndexStoreStats{Mode: "full"}
+	p.stats = IndexStoreStats{Mode: "full", Reason: reason}
 	p.next = p.next[:64]
 	if err := root.Remove(name); err != nil && !os.IsNotExist(err) {
 		return err
@@ -224,17 +237,17 @@ func (p *storePublication) stage(ctx context.Context, root *os.Root, store cache
 // record is inserted in the middle. Stage new rows until deleted keys have
 // been retired, so a changed symbol can retain its primary key.
 type storeRows struct {
-	pub           *storePublication
-	tx            *sql.Tx
-	name, columns string
-	stmt          *sql.Stmt
-	old           []byte
-	positions     map[[sha256.Size]byte]int
-	cursor        int
-	inserting     bool
-	last          int64
-	start         int
-	buf           []byte
+	pub             *storePublication
+	tx              *sql.Tx
+	name, columns   string
+	stmt            *sql.Stmt
+	old             []byte
+	positions       map[[sha256.Size]byte]int
+	cursor          int
+	pending, staged int
+	last            int64
+	start           int
+	buf             []byte
 }
 
 func (p *storePublication) table(ctx context.Context, tx *sql.Tx, name, columns string) (*storeRows, error) {
@@ -273,14 +286,14 @@ func (r *storeRows) digest(values []any) ([sha256.Size]byte, error) {
 		case nil:
 			b = append(b, 0)
 		case string:
-			b = binary.AppendUvarint(b, uint64(len(x))+1)
+			b = binary.AppendUvarint(append(b, 2), uint64(len(x)))
 			b = append(b, x...)
 		case int:
 			b = binary.AppendVarint(append(b, 1), int64(x))
 		case uint32:
-			b = binary.AppendUvarint(b, uint64(x))
+			b = binary.AppendUvarint(append(b, 3), uint64(x))
 		case float64:
-			b = binary.LittleEndian.AppendUint64(b, math.Float64bits(x))
+			b = binary.LittleEndian.AppendUint64(append(b, 4), math.Float64bits(x))
 		default:
 			return [sha256.Size]byte{}, errors.New("unsupported store column type")
 		}
@@ -320,55 +333,83 @@ func (r *storeRows) put(ctx context.Context, values ...any) error {
 	return r.write(ctx, hash, values)
 }
 
+var errStoreRowIDOverflow = errors.New("store rowid space exhausted")
+
 func (r *storeRows) write(ctx context.Context, hash [sha256.Size]byte, values []any) error {
 	p := r.pub
-	if p == nil || p.marker == "" {
-		r.last += storeRowGap
-		if p != nil {
-			p.stats.Written++
+	var id int64
+	keep := false
+	if r.old == nil {
+		if r.last > math.MaxInt64-storeRowGap {
+			return errStoreRowIDOverflow
 		}
+		r.last += storeRowGap
+		id = r.last
 	} else {
-		keep := false
-		if r.old != nil {
-			if i := r.match(hash); i >= 0 {
-				id := int64(binary.LittleEndian.Uint64(r.old[i:]))
-				if id > r.last {
-					keep = true
-					r.last = id
-					r.cursor = i + storeRowSize
-					binary.LittleEndian.PutUint64(r.old[i:], 0)
+		if i := r.match(hash); i >= 0 {
+			next := int64(binary.LittleEndian.Uint64(r.old[i:]))
+			if next > r.last && next-r.last > int64(r.pending) {
+				if err := r.placePending(ctx, next); err != nil {
+					return err
 				}
+				r.last, id, keep = next, next, true
+				r.cursor = i + storeRowSize
+				binary.LittleEndian.PutUint64(r.old[i:], 0)
 			}
 		}
 		if !keep {
-			gap := int64(storeRowGap)
-			if r.cursor < len(r.old) {
-				room := int64(binary.LittleEndian.Uint64(r.old[r.cursor:])) - r.last
-				switch {
-				case r.last == 0 && room > 1<<24:
-					// Leave room for thousands of later prepends.
-					gap = room - (1 << 24)
-				case r.inserting:
-					// Don't halve the gap for every row in a run. Leave
-					// enough positions for the largest possible batch.
-					gap = max(1, room/maxStoreRows)
-				default:
-					gap = max(1, room/2)
-				}
-			}
-			r.last += gap
+			r.pending++
+			r.staged++
+			id = -int64(r.pending)
 		}
-		r.inserting = !keep
-		p.next = binary.LittleEndian.AppendUint64(p.next, uint64(r.last))
-		p.next = append(p.next, hash[:]...)
+	}
+	if p != nil {
+		if p.marker != "" {
+			p.next = binary.LittleEndian.AppendUint64(p.next, uint64(id))
+			p.next = append(p.next, hash[:]...)
+		}
 		if keep {
 			p.stats.Kept++
 			return nil
 		}
 		p.stats.Written++
 	}
-	_, err := r.stmt.ExecContext(ctx, append([]any{r.last}, values...)...)
+	_, err := r.stmt.ExecContext(ctx, append([]any{id}, values...)...)
 	return err
+}
+
+// A changed row's old position will disappear. Wait for the next retained
+// neighbor before distributing a run of replacements between the two kept
+// positions. Negative placeholders encode one-based ordinals within the run.
+func (r *storeRows) placePending(ctx context.Context, right int64) error {
+	if r.pending == 0 {
+		return nil
+	}
+	left, step := r.last, int64(storeRowGap)
+	if right != 0 {
+		slots := int64(r.pending) + 1
+		step = min(step, (right-left)/slots)
+		if left == 0 {
+			// Allocate from the right for repeated prepends.
+			step = min(step, 1<<24)
+			left = right - slots*step
+		}
+	}
+	// Check the full run before either SQLite or Go performs the
+	// multiplication. A full rebuild restores the initial spacing.
+	if int64(r.pending) > (math.MaxInt64-left)/step {
+		return errStoreRowIDOverflow
+	}
+	if _, err := r.tx.ExecContext(ctx, "UPDATE temp.delta_"+r.name+" SET pos=? - pos*? WHERE rowid>?", left, step, r.staged-r.pending); err != nil {
+		return err
+	}
+	data := r.pub.next
+	for i := len(data) - r.pending*storeRowSize; i < len(data); i += storeRowSize {
+		left += step
+		binary.LittleEndian.PutUint64(data[i:], uint64(left))
+	}
+	r.pending = 0
+	return nil
 }
 
 func (r *storeRows) finish(ctx context.Context) error {
@@ -381,6 +422,9 @@ func (r *storeRows) finish(ctx context.Context) error {
 	}
 	if r.old == nil {
 		return nil
+	}
+	if err := r.placePending(ctx, 0); err != nil {
+		return err
 	}
 	for i := 0; i < len(r.old); i += storeRowSize {
 		id := int64(binary.LittleEndian.Uint64(r.old[i:]))
@@ -451,7 +495,7 @@ func (r *storeRows) relationOffsets(ctx context.Context) error {
 // remains single-writer and sees exactly the same order as the full path.
 func writeStoreStream[T any](ctx context.Context, rows *storeRows, records []T, stream func(context.Context, func(*T) error) error, values func(*T) ([]any, error), count func(*T)) error {
 	const batchSize = 256
-	if rows.old == nil || len(records) < batchSize {
+	if rows.pub == nil || rows.pub.marker == "" || len(records) < batchSize {
 		return stream(ctx, func(record *T) error {
 			if count != nil {
 				count(record)

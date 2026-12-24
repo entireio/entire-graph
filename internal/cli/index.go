@@ -283,6 +283,9 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
 	if s := r.Store; s.Mode != "" {
 		fmt.Fprintf(w, "  store %s · %d records written · %d kept · %d deleted\n", s.Mode, s.Written, s.Kept, s.Deleted)
+		if s.Reason != "" {
+			fmt.Fprintf(w, "    %s\n", termsafe.Line(s.Reason))
+		}
 	}
 	shownMisses := min(len(r.FilesNotReused), indexTextPartialFailures)
 	for _, miss := range r.FilesNotReused[:shownMisses] {

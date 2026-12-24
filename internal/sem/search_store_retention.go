@@ -150,35 +150,6 @@ func searchStoreSidecarName(name string) bool {
 	return ok && validSHA256Hex(key)
 }
 
-// storeTrimLikely is only a scheduling hint. Count filenames without
-// opening SQLite or taking a lock. The locked policy below independently
-// checks group membership, size and concurrent publications.
-func storeTrimLikely(directory *os.Root) bool {
-	remaining := resolveSearchStoreKeep()
-	if remaining <= 0 {
-		return false
-	}
-	dir, err := directory.Open(".")
-	if err != nil {
-		return false
-	}
-	defer dir.Close()
-	for {
-		names, err := dir.Readdirnames(64)
-		for _, name := range names {
-			if searchStoreSidecarName(name) {
-				remaining--
-				if remaining == 0 {
-					return true
-				}
-			}
-		}
-		if err != nil {
-			return false
-		}
-	}
-}
-
 // Before paying for HEAD validation check whether a trim is possible.
 // If the entire group fits, hold the lock through the rename so a
 // concurrent publication cannot invalidate that decision. Otherwise
@@ -215,7 +186,14 @@ func lockStorePublication(ctx context.Context, directory *os.Root, path, temp st
 		}
 	}
 	lock.release()
-	if _, tree, err := resolveCommittedHEAD(ctx, root); err == nil {
+	// The build and its checksum can take seconds. Any setup receipt may
+	// have expired. Revalidate just before reading HEAD, and skip eviction
+	// if the repository metadata is unsafe for a Git subprocess.
+	fresh, safe := newGitMetadataValidation(ctx, root)
+	if !safe {
+		return searchStoreRetention{}, nil
+	}
+	if _, tree, err := resolveCommittedHEAD(fresh, root); err == nil {
 		retention.protectTree = tree
 	}
 	return retention, acquireSearchStoreRetentionLock(ctx, directory)

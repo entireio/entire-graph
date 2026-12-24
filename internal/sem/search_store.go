@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -267,25 +268,6 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	if stamp != nil {
 		metaValues["entry_stamp"] = stamp
 	}
-	if incremental {
-		for _, key := range []string{"cpp", "generated_files", "js_object_owners", "entry_stamp", searchStoreByteOrderMarkedKey} {
-			if _, present := metaValues[key]; !present && (key != searchStoreByteOrderMarkedKey || !cache.ByteOrderMarksRecorded) {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM meta WHERE key=?", key); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	for key, value := range metaValues {
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		if _, err := putMeta.ExecContext(ctx, key, string(encoded)); err != nil {
-			return err
-		}
-	}
-
 	putFile, err := pub.table(ctx, tx, "files", `path, lines, record`)
 	if err != nil {
 		return err
@@ -429,23 +411,29 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	// holds only part of the relations, yet must report the whole snapshot's
 	// Stats.Relations; reading these is O(1) where counting FILE_CHANGES_WITH
 	// rows in SQL would scan the whole relations table on every lookup.
-	encodedCounts, err := json.Marshal(relationTypeCounts)
-	if err != nil {
-		return err
-	}
-	if _, err := putMeta.ExecContext(ctx, "relation_type_counts", string(encodedCounts)); err != nil {
-		return err
-	}
+	metaValues["relation_type_counts"] = relationTypeCounts
 	if cache.ByteOrderMarksRecorded {
 		marked := cache.ByteOrderMarkedFiles
 		if marked == nil {
 			marked = []string{}
 		}
-		encodedMarked, err := json.Marshal(marked)
+		metaValues[searchStoreByteOrderMarkedKey] = marked
+	}
+	if incremental {
+		keys, err := json.Marshal(slices.Collect(maps.Keys(metaValues)))
 		if err != nil {
 			return err
 		}
-		if _, err := putMeta.ExecContext(ctx, searchStoreByteOrderMarkedKey, string(encodedMarked)); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM meta WHERE key NOT IN (SELECT value FROM json_each(?))", string(keys)); err != nil {
+			return err
+		}
+	}
+	for key, value := range metaValues {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		if _, err := putMeta.ExecContext(ctx, key, string(encoded)); err != nil {
 			return err
 		}
 	}
@@ -973,17 +961,6 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	pub := cache.publication
 	directoryPath := filepath.Join(entry.root, filepath.Dir(entry.relative))
 	temporaryPath := filepath.Join(directoryPath, temporaryName)
-	// Prepare the Git metadata check concurrently with a probable delta.
-	// Only the preflight overlaps the write. Read HEAD itself at publication
-	// time, after the transaction and before taking the eviction lock.
-	var validation sync.WaitGroup
-	retentionCtx := ctx
-	if root := cache.Snapshot.Header.RepoRoot; root != "" && pub != nil && !pub.force && pub.marker != "" && storeTrimLikely(directory) {
-		validation.Go(func() {
-			retentionCtx, _ = newGitMetadataValidation(ctx, root)
-		})
-		defer validation.Wait()
-	}
 	stamp := stampSearchEntry(entry, entryDigest)
 	if err := pub.build(ctx, directory, temporary, temporaryName, temporaryPath, entryDigest, stamp, cache); err != nil {
 		return err
@@ -999,11 +976,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	// pass in another process can list, then remove, a name this rename has
 	// just replaced. Without the lock the store is still published; only the
 	// eviction is skipped (see search_store_retention.go).
-	validation.Wait()
-	if pub == nil || pub.stats.Mode != "incremental" {
-		retentionCtx = ctx
-	}
-	retention, lock := lockStorePublication(retentionCtx, directory, directoryPath, temporaryName, store, cache)
+	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache)
 	defer lock.release()
 	if err := directory.Rename(temporaryName, filepath.Base(store.relative)); err != nil {
 		return err
