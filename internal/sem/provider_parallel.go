@@ -203,6 +203,8 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				Language:   language,
 				Bytes:      int(over.Bytes),
 				Lines:      over.Lines,
+				// The streamed prefix holds the raw leading bytes, when kept.
+				ByteOrderMarked: hasSourceByteOrderMark(over.Prefix),
 			}
 			result.failures = append(result.failures, PartialFailure{
 				Code:                 "E_FILE_TOO_LARGE",

@@ -24,16 +24,31 @@ func hasSourceByteOrderMark(content string) bool {
 		strings.HasPrefix(content, "\x00\x00\xfe\xff")
 }
 
-// byteOrderMarkedPaths lists the files of snapshot whose bytes start with a
-// byte-order mark, which its cache recorded.
-func byteOrderMarkedPaths(snapshot ProviderSnapshot) []string {
-	var paths []string
+// byteOrderMarkCoverage splits corpus by what snapshot, whose cache recorded
+// FileRecord.ByteOrderMarked, says about byte-order marks: marked lists the
+// files recorded as starting with one, and unrecorded the corpus paths it
+// cannot vouch for -- those without a file record (an unsupported language, a
+// build constraint) and those skipped as too large, whose bytes it may not
+// have seen. A query scans only the unrecorded paths.
+func byteOrderMarkCoverage(snapshot ProviderSnapshot, corpus []string) (marked, unrecorded []string) {
+	recorded := make(map[string]bool, len(snapshot.Files))
 	for _, file := range snapshot.Files {
+		recorded[file.Path] = true
 		if file.ByteOrderMarked {
-			paths = append(paths, file.Path)
+			marked = append(marked, file.Path)
 		}
 	}
-	return paths
+	for _, failure := range snapshot.Header.PartialFailures {
+		if failure.Code == "E_FILE_TOO_LARGE" {
+			delete(recorded, failure.FilePath)
+		}
+	}
+	for _, path := range corpus {
+		if !recorded[path] {
+			unrecorded = append(unrecorded, path)
+		}
+	}
+	return marked, unrecorded
 }
 
 // DecodeSource applies the Rust core's source-decoding rule

@@ -2837,9 +2837,7 @@ func TestSearchLargeWorktreeAliasBoundariesBeforePoolLimit(t *testing.T) {
 		if response.Stats.PreselectionBackend != "git-index-grep+go-content" {
 			t.Fatalf("expected large worktree path: %#v", response.Stats)
 		}
-		// Three term scans plus the one byte-order-mark scan that finds
-		// UTF-16 and UTF-32 sources Git cannot match terms in.
-		if query == "integer common" && response.Stats.PreselectionPasses != 4 {
+		if query == "integer common" && response.Stats.PreselectionPasses != 3 {
 			t.Fatalf("ordinary terms must share one Git scan: %#v", response.Stats)
 		}
 		if query == "integer database" || query == "authentication configuration database integer identifier environment" {

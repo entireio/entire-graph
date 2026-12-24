@@ -367,47 +367,89 @@ func TestRustRoutesDecodedShebang(t *testing.T) {
 }
 
 // A warm committed-tree query reads the byte-order-marked files from the
-// snapshot its tree was indexed into, so it starts no Git scan for the marks.
-// It finds the UTF-16 source through the SQLite store and the cache entry
-// alike.
+// snapshot its tree was indexed into, so it starts no Git scan for the marks,
+// through the SQLite store and the cache entry alike. Only corpus paths the
+// snapshot holds no record for -- here a UTF-16 Go file a build constraint
+// excludes -- are scanned, so cold and warm queries still find the same files.
 func TestWarmSearchReadsByteOrderMarksFromItsSnapshot(t *testing.T) {
 	for _, store := range []string{"1", "0"} {
-		t.Run("store="+store, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-			t.Setenv(searchStoreEnv, store)
-			repo := t.TempDir()
-			initRepo(t, repo)
-			writeFile(t, repo, "le.py", string(utf16WithMark("def measure_le():\n    return 1\n", binary.LittleEndian)))
-			writeFile(t, repo, "plain.py", "def measure_plain():\n    return 2\n")
-			git(t, repo, "add", ".")
-			git(t, repo, "commit", "-m", "marks")
-			scans := 0
-			byteOrderMarkScanHook = func() { scans++ }
-			t.Cleanup(func() { byteOrderMarkScanHook = nil })
-			search := func(cacheDir string) SearchResponse {
-				t.Helper()
-				response, err := SearchRepository(t.Context(), repo, "test-version", "measure_le", SearchOptions{
-					Profile: ProfileFull, TopK: 5, IndexAllFiles: true, CacheDir: cacheDir,
-				})
-				if err != nil {
+		for _, unrecorded := range []bool{false, true} {
+			t.Run(fmt.Sprintf("store=%s/unrecorded=%v", store, unrecorded), func(t *testing.T) {
+				t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+				t.Setenv(searchStoreEnv, store)
+				repo := t.TempDir()
+				initRepo(t, repo)
+				writeFile(t, repo, "le.py", string(utf16WithMark("def measure_le():\n    return 1\n", binary.LittleEndian)))
+				writeFile(t, repo, "plain.py", "def measure_plain():\n    return 2\n")
+				query, want, wantScans := "measure_le", "le.py", 0
+				if unrecorded {
+					writeFile(t, repo, "tagged.go", string(utf16WithMark("//go:build integration\n\npackage p\n\n// excludedneedle\nfunc Tagged() {}\n", binary.LittleEndian)))
+					query, want, wantScans = "excludedneedle", "tagged.go", 1
+				}
+				git(t, repo, "add", ".")
+				git(t, repo, "commit", "-m", "marks")
+				scans := 0
+				byteOrderMarkScanHook = func() { scans++ }
+				t.Cleanup(func() { byteOrderMarkScanHook = nil })
+				search := func(cacheDir string) SearchResponse {
+					t.Helper()
+					response, err := SearchRepository(t.Context(), repo, "test-version", query, SearchOptions{
+						Profile: ProfileFull, TopK: 5, IndexAllFiles: true, CacheDir: cacheDir,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					found := false
+					for _, result := range response.Results {
+						found = found || result.FilePath == want
+					}
+					if !found {
+						t.Fatalf("%s missing: %+v", want, response.Results)
+					}
+					return response
+				}
+				// Cold control: no snapshot of the tree yet; the file is found too.
+				search(t.TempDir())
+				cacheDir := t.TempDir()
+				if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir); err != nil {
 					t.Fatal(err)
 				}
-				if len(response.Results) == 0 || response.Results[0].FilePath != "le.py" {
-					t.Fatalf("results = %+v", response.Results)
+				scans = 0
+				warm := search(cacheDir)
+				if scans != wantScans || !warm.Stats.IndexCacheHit || warm.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionPasses != 1 {
+					t.Fatalf("warm query: %d byte-order-mark scans (want %d), stats %+v", scans, wantScans, warm.Stats)
 				}
-				return response
-			}
-			// Cold control: no snapshot of the tree yet; the file is found too.
-			search(t.TempDir())
-			cacheDir := t.TempDir()
-			if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull}, cacheDir); err != nil {
-				t.Fatal(err)
-			}
-			scans = 0
-			warm := search(cacheDir)
-			if scans != 0 || !warm.Stats.IndexCacheHit || warm.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionPasses != 1 {
-				t.Fatalf("warm query: %d byte-order-mark scans, stats %+v", scans, warm.Stats)
-			}
-		})
+			})
+		}
+	}
+}
+
+// A file too large to parse keeps its byte-order mark on its record when the
+// source streamed a raw prefix; either way search never takes the snapshot's
+// word for it: the file is marked or left to be scanned.
+func TestOversizeRecordKeepsItsByteOrderMark(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	initRepo(t, repo)
+	writeFile(t, repo, "big.py", string(utf16WithMark("x = 1\n"+strings.Repeat("# filler line\n", 200), binary.LittleEndian)))
+	writeFile(t, repo, "small.py", "y = 2\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "big")
+	for _, worktree := range []bool{false, true} {
+		s, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: worktree, Profile: ProfileFull, MaxParseBytes: 512})
+		if err != nil {
+			t.Fatal(err)
+		}
+		marks := map[string]bool{}
+		for _, file := range s.Files {
+			marks[file.Path] = file.ByteOrderMarked
+		}
+		if len(marks) != 2 || marks["small.py"] {
+			t.Fatalf("worktree=%v marks = %v, failures = %+v", worktree, marks, s.Header.PartialFailures)
+		}
+		marked, unrecorded := byteOrderMarkCoverage(s, []string{"big.py", "small.py"})
+		if !slices.Contains(append(marked, unrecorded...), "big.py") || slices.Contains(append(marked, unrecorded...), "small.py") {
+			t.Fatalf("worktree=%v coverage marked=%q unrecorded=%q", worktree, marked, unrecorded)
+		}
 	}
 }
