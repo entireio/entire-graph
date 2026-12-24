@@ -608,7 +608,7 @@ func regexLiteralEnd(text string, i int) (closing, end int) {
 		case b == '"' || b == '\'' || b == '`':
 			quoted = true
 		case b == '/' && !class:
-			if !quoted {
+			if !quoted || !regexQuotesConsistent(text, i+1, j) {
 				return i, i
 			}
 			end := j + 1
@@ -619,6 +619,27 @@ func regexLiteralEnd(text string, i int) (closing, end int) {
 		}
 	}
 	return i, i
+}
+
+// regexQuotesConsistent reports whether reading text[from:to] as a regex
+// body leaves the rest of its line with balanced quotes of every kind the
+// body holds an odd number of. A body such as /"/ is a regex only if the
+// line after it pairs up (password = "…"); a "regex" whose closing '/' sat
+// inside a string (HOME=/app TOKEN="ab/cd") leaves a dangling quote behind
+// it, and the ordinary scan reads the line instead.
+func regexQuotesConsistent(text string, from, to int) bool {
+	// Looking at most maxBareToken bytes ahead keeps a long line of
+	// candidates linear.
+	line := text[to+1 : min(len(text), to+1+maxBareToken)]
+	if newline := strings.IndexByte(line, '\n'); newline >= 0 {
+		line = line[:newline]
+	}
+	for _, quote := range []byte{'"', '\'', '`'} {
+		if strings.Count(text[from:to], string(quote))%2 == 1 && strings.Count(line, string(quote))%2 == 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // closingTriple returns the index of the triple quote that closes a literal

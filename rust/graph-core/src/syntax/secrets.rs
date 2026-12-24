@@ -236,6 +236,21 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
                 }
                 continue;
             }
+            // Defaults are met in source order, so the cursor moves past one
+            // that stays readable: a later default's text inside its value
+            // (note='password="x"', password="x") is not the later one. A
+            // destructuring pattern's own defaults sit in its left side, so
+            // the cursor stops at the pattern's start.
+            let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
+            if let Some(at) = signature[cursor..].find(&whole) {
+                cursor += at;
+                if matches!(
+                    name.ty(),
+                    b"identifier" | b"shorthand_property_identifier_pattern"
+                ) {
+                    cursor += whole.len();
+                }
+            }
         }
         // A default that is not redacted falls through: its pattern can hold
         // defaults of its own (`{ secret = "…" } = {}`). Bodies and value
@@ -484,6 +499,31 @@ mod tests {
         );
         let got = signatures("m.js", "JavaScript", &js);
         assert_eq!(got[0].1, "function g(token = <redacted>, url = <redacted>)");
+    }
+
+    #[test]
+    fn a_readable_default_holding_a_later_default_text_is_not_matched() {
+        let text = format!(
+            "def f(note='password=\"{p}\"', password=\"{p}\"):\n    pass\n",
+            p = pw()
+        );
+        let got = signatures("n.py", "Python", &text);
+        assert_eq!(
+            got[0].1,
+            format!("def f(note='password=\"{}\"', password=<redacted>)", pw())
+        );
+        let js = format!(
+            "function g(label = 'token = \"{t}\"', token = \"{t}\") {{}}\n",
+            t = tok()
+        );
+        let got = signatures("n.js", "JavaScript", &js);
+        assert_eq!(
+            got[0].1,
+            format!(
+                "function g(label = 'token = \"{}\"', token = <redacted>)",
+                tok()
+            )
+        );
     }
 
     #[test]

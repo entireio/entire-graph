@@ -319,6 +319,8 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		{`const re = /[/"']+/g; const token = '` + token + `';`, `const re = /[/"']+/g; const token = '<redacted>';`},
 		{`def f(a, /, password="` + password + `", url="https://example.invalid/x"):`, `def f(a, /, password="<redacted>", url="https://example.invalid/x"):`},
 		{`expect(h).toMatch(/password="` + password + `"/)`, `expect(h).toMatch(/password="<redacted>"/)`},
+		{`ENV HOME=/app DB_PASSWORD="ab/` + password + `"`, `ENV HOME=/app DB_PASSWORD="<redacted>"`},
+		{`ENV HOME=/app DATABASE_URL="` + dbURL(password) + `"`, `ENV HOME=/app DATABASE_URL="<redacted>"`},
 		{`command: /entrypoint "--token=` + "gh" + "p_" + strings.Repeat("a1", 18) + `" /data`, `command: /entrypoint "<redacted>" /data`},
 		{`def f(password="""x\"""` + password + `"""): pass`, `def f(password="""<redacted>"""): pass`},
 		{`TOKEN = ("` + token + `"` + "\n" + `         "` + password + `")`, `TOKEN = ("<redacted>"` + "\n" + `         "<redacted>")`},
@@ -356,6 +358,7 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		strings.Repeat(`"a"=`, 1<<18),
 		`x = "` + strings.Repeat(`\"`, 1<<19),
 		`x = '` + strings.Repeat(`\'`, 1<<19),
+		strings.Repeat(`=/"/x `, 1<<17),
 	} {
 		if got, _ := Source(text); len(got) != len(text) {
 			t.Fatal("a pathological input changed length")
