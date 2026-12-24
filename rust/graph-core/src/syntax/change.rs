@@ -187,8 +187,23 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
     let mut i = 0;
     while i < src.len() {
         if let Some(d) = holding(&scan.drops, i) {
-            glue = ws.is_none() && out.last().is_some_and(|(_, t)| !t.is_empty());
-            i = scan.drops[d].end;
+            // Join only plain text on both sides: a comment against a tag, a
+            // raw region or a script leaves the tokens apart, as without it.
+            let plain = |at: usize| {
+                holding(&scan.tags, at).is_none()
+                    && holding(&scan.raw, at).is_none()
+                    && holding(&scripts, at).is_none()
+            };
+            let end = scan.drops[d].end;
+            glue = ws.is_none()
+                && i > 0
+                && plain(i - 1)
+                && !src[i - 1].is_ascii_whitespace()
+                && out.last().is_some_and(|(_, t)| !t.is_empty())
+                && end < src.len()
+                && plain(end)
+                && !src[end].is_ascii_whitespace();
+            i = end;
             continue;
         }
         if let Some(k) = holding(&scripts, i) {

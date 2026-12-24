@@ -1123,6 +1123,23 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     );
     assert_eq!(replies[0].module, replies[1].module);
     assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
+    // A comment against a tag leaves the tokens as they were without it.
+    for (language, path, base, edited) in [
+        ("Vue", "a.vue", "<template>\n  <p><b>x</b></p>\n</template>\n<script>\nexport default {};\n</script>\n", "<template>\n  <p><!-- c --><b>x</b></p>\n</template>\n<script>\nexport default {};\n</script>\n"),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <A/><B/>\n</Window>\n", "<Window x:Class=\"A.Main\">\n  <A/><!-- c --><B/>\n</Window>\n"),
+        ("Svelte", "a.svelte", "<p>x</p>\n", "<p><!-- c -->x</p>\n"),
+    ] {
+        let replies = parse(language, path, &[base.to_owned(), edited.to_owned()]);
+        assert_eq!(replies[0].module, replies[1].module, "{language}");
+    }
+    // A regex literal holding `}` does not end a Svelte expression early.
+    let svelte = "<p>{/[}]/.test('}') ? '<!-- old -->' : ''}</p>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        svelte,
+        &svelte.replacen("old", "new", 1)
+    ));
     // An empty script element is keyed and does not stall the scan.
     for (language, path) in [
         ("Vue", "a.vue"),
@@ -1143,6 +1160,10 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     let fortran =
         "      PROGRAM P\n      PRINT 10\n   10 FORMAT (18446744073709551615HX)\n      END\n";
     assert!(try_parse("Fortran", "a.f", &[fortran.to_owned()])[0].is_none());
+    let doctype = "<!DOCTYPE x [ <!ENTITY e \"<!-- a -->\"> ]>\n<Window x:Class=\"A.Main\" />\n";
+    assert!(try_parse("XAML", "a.xaml", &[doctype.to_owned()])[0].is_none());
+    let nested = "{% capture one %}\n  {% comment %}a {% comment %}b{% endcomment %} c{% endcomment %}\n{% endcapture %}\n";
+    assert!(try_parse("Liquid", "a.liquid", &[nested.to_owned()])[0].is_none());
     // A large XAML file with many tags keys in one pass.
     let xaml = format!(
         "<Window x:Class=\"A.Main\">\n{}</Window>\n",

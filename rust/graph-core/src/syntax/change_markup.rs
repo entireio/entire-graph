@@ -108,8 +108,19 @@ fn balanced_end_at(src: &[u8], at: usize, open: u8, close: u8, level: usize) -> 
     }
     let mut depth = 0usize;
     let mut j = at;
+    // The last byte that is not whitespace, to tell a regex from division.
+    let mut last = b'(';
     while j < src.len() {
         let b = src[j];
+        if !b.is_ascii_whitespace() && !src[j..].starts_with(b"//") && !src[j..].starts_with(b"/*")
+        {
+            if b == b'/' && regex_may_start(last) {
+                j = regex_end(src, j)?;
+                last = b'/';
+                continue;
+            }
+            last = b;
+        }
         if src[j..].starts_with(b"//") {
             j += src[j..].iter().position(|&c| c == b'\n')?;
             continue;
@@ -137,6 +148,57 @@ fn balanced_end_at(src: &[u8], at: usize, open: u8, close: u8, level: usize) -> 
             if depth == 0 {
                 return Some(j + 1);
             }
+        }
+        j += 1;
+    }
+    None
+}
+
+// After these bytes a JavaScript `/` opens a regex literal, not division.
+fn regex_may_start(last: u8) -> bool {
+    matches!(
+        last,
+        b'(' | b','
+            | b'='
+            | b':'
+            | b'['
+            | b'!'
+            | b'&'
+            | b'|'
+            | b'?'
+            | b'{'
+            | b'}'
+            | b';'
+            | b'+'
+            | b'-'
+            | b'*'
+            | b'%'
+            | b'<'
+            | b'>'
+            | b'~'
+            | b'^'
+    )
+}
+
+// The end of a regex literal opened at `at`, character classes and escapes
+// honoured, flags included. None when it reaches a line end.
+fn regex_end(src: &[u8], at: usize) -> Option<usize> {
+    let mut j = at + 1;
+    let mut class = false;
+    while j < src.len() {
+        match src[j] {
+            b'\\' => j += 1,
+            b'\n' => return None,
+            b'[' => class = true,
+            b']' => class = false,
+            b'/' if !class => {
+                j += 1;
+                while j < src.len() && src[j].is_ascii_alphabetic() {
+                    j += 1;
+                }
+                return Some(j);
+            }
+            _ => {}
         }
         j += 1;
     }
@@ -260,6 +322,11 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
         }
         if rest.starts_with(b"<!") {
             let end = rest.iter().position(|&b| b == b'>')? + i + 1;
+            // A DOCTYPE internal subset holds `>` and comment-like entity
+            // values that this scan does not model.
+            if src[i..end].contains(&b'[') {
+                return None;
+            }
             out.raw.push(i..end);
             i = end;
             continue;
@@ -418,6 +485,12 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                             "endraw"
                         };
                         let close = liquid_tag(src, end, closing)?;
+                        // A comment block holding another one: which end
+                        // closes it differs between Liquid versions.
+                        if word == b"comment" && liquid_tag(&src[..close], end, "comment").is_some()
+                        {
+                            return None;
+                        }
                         if word == b"comment" {
                             out.drops.push(i..close);
                         } else {
