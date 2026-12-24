@@ -1,0 +1,23 @@
+fixture-archive v1
+file "app.py" 25
+def main():
+    return 1
+
+file "docs/guide.md" 287
+# Guide
+
+Intro text.
+
+## Data Integrity Rules
+
+The shrink guard refuses to overwrite a graph when the node count drops by more than half.
+It can be bypassed with the force flag.
+
+### Subsection
+
+More detail about the shrink guard thresholds.
+
+## Other
+
+Unrelated paragraph about zebras.
+

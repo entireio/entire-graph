@@ -1,0 +1,15 @@
+fixture-archive v1
+file "A.cs" 443
+using System.Linq;
+using System.Collections.Generic;
+public class S { public List<int> Items; }
+public class Look { public void LateUpdate() {} }
+public class Agent { public Look look; }
+public class U {
+    public int Count() { return 0; }
+    public void LateUpdate() { Pick().look.LateUpdate(); }
+    public Agent Pick() { return null; }
+    public int Go(S s) { return s.Items.Count(); }
+    public void N() { new Look().LateUpdate(); }
+}
+

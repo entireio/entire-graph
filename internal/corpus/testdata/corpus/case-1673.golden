@@ -1,0 +1,36 @@
+stats files=4 parsed=4 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages Astro=semantic Svelte=semantic TypeScript=semantic Vue=semantic
+file "C.svelte" Svelte
+file "P.astro" Astro
+file "V.vue" Vue
+file "util.ts" TypeScript
+symbol Svelte:C.svelte:component:C 1-6 "Svelte component C"
+symbol Svelte:C.svelte:function:onClick 3-3 "function onClick()" in Svelte:C.svelte:component:C
+symbol Astro:P.astro:document:P 1-10 "astro document P"
+symbol Astro:P.astro:component:P 1-10 "Astro component P"
+symbol Astro:P.astro:function:load 3-3 "function load()" in Astro:P.astro:component:P
+symbol Vue:V.vue:document:V 1-6 "html document V"
+symbol Vue:V.vue:component:V 1-6 "Vue component V"
+symbol Vue:V.vue:function:go 3-3 "function go()" in Vue:V.vue:component:V
+symbol TypeScript:util.ts:function:helper 1-1 "function helper()"
+CALLS Astro:P.astro:component:P -> Astro:P.astro:function:load exact 0.8 file/symbol
+CALLS Astro:P.astro:function:load -> TypeScript:util.ts:function:helper import_resolved 0.86 module/symbol
+CALLS Svelte:C.svelte:function:onClick -> TypeScript:util.ts:function:helper import_resolved 0.86 module/symbol
+CALLS Vue:V.vue:function:go -> TypeScript:util.ts:function:helper import_resolved 0.86 module/symbol
+CONTAINS Astro:P.astro:component:P -> Astro:P.astro:function:load exact 1 file/symbol
+CONTAINS Svelte:C.svelte:component:C -> Svelte:C.svelte:function:onClick exact 1 file/symbol
+CONTAINS Vue:V.vue:component:V -> Vue:V.vue:function:go exact 1 file/symbol
+DATA_FLOWS TypeScript:util.ts:function:helper -> Astro:P.astro:function:load import_resolved 0.75 module/symbol
+DEFINES file:C.svelte -> Svelte:C.svelte:component:C exact 1 file/symbol
+DEFINES file:C.svelte -> Svelte:C.svelte:function:onClick exact 1 file/symbol
+DEFINES file:P.astro -> Astro:P.astro:component:P exact 1 file/symbol
+DEFINES file:P.astro -> Astro:P.astro:document:P exact 1 file/symbol
+DEFINES file:P.astro -> Astro:P.astro:function:load exact 1 file/symbol
+DEFINES file:V.vue -> Vue:V.vue:component:V exact 1 file/symbol
+DEFINES file:V.vue -> Vue:V.vue:document:V exact 1 file/symbol
+DEFINES file:V.vue -> Vue:V.vue:function:go exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:helper exact 1 file/symbol
+IMPORTS file:C.svelte -> file:util.ts import_resolved 0.95 module/file
+IMPORTS file:P.astro -> file:util.ts import_resolved 0.95 module/file
+IMPORTS file:V.vue -> file:util.ts import_resolved 0.95 module/file
+records sha256 8b46113af3d81ee2aac2b863c5c82ebf6eab4e84a695b96f4424f1404ada4d41

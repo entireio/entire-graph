@@ -1,0 +1,20 @@
+stats files=2 parsed=2 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "cli.py" Python
+file "lib.py" Python
+external external:import:lib.alpha import "lib.alpha"
+external external:import:lib.beta import "lib.beta"
+symbol Python:cli.py:function:_main 3-4 "def _main()"
+symbol Python:cli.py:function:main 6-7 "def main()"
+symbol Python:lib.py:function:alpha 1-2 "def alpha()"
+symbol Python:lib.py:function:beta 4-5 "def beta()"
+CALLS Python:cli.py:function:_main -> Python:lib.py:function:beta import_resolved 0.86 module/symbol
+CALLS Python:cli.py:function:main -> Python:lib.py:function:alpha import_resolved 0.86 module/symbol
+DEFINES file:cli.py -> Python:cli.py:function:_main exact 1 file/symbol
+DEFINES file:cli.py -> Python:cli.py:function:main exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:alpha exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:beta exact 1 file/symbol
+IMPORTS file:cli.py -> external:import:lib.alpha name_only 0.8 external/external
+IMPORTS file:cli.py -> external:import:lib.beta name_only 0.8 external/external
+IMPORTS file:cli.py -> file:lib.py import_resolved 0.88 module/file
+records sha256 46f06caaa0063a1ecf7ffaa24f5a65caa5eeb19545bcd12cbd3b3e3159ef5a1f

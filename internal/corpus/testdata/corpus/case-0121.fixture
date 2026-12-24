@@ -1,0 +1,17 @@
+fixture-archive v1
+file "ok.py" 18
+def f(): return 1
+
+file "shader.fs" 108
+#version 330 core
+out vec4 FragColor;
+uniform vec3 color;
+void main() {
+    FragColor = vec4(color, 1.0);
+}
+
+file "words.fs" 80
+\ Forth source
+: SQUARE ( n -- n*n ) DUP * ;
+: CUBE ( n -- n^3 ) DUP SQUARE * ;
+

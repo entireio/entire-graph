@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:customers 1-1 "CREATE TABLE customers (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:orders 2-6 "CREATE TABLE orders ( id INT PRIMARY KEY, customer_id INT, CONSTRAINT fk_c FOREIGN KEY (customer_id) REFERENCES customers (id) )"
+symbol SQL:s.sql:view:open_orders 7-7 "CREATE VIEW open_orders AS SELECT id FROM orders"
+DEFINES file:s.sql -> SQL:s.sql:table:customers exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:orders exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:view:open_orders exact 1 file/symbol
+USES_TYPE SQL:s.sql:table:orders -> SQL:s.sql:table:customers name_only 0.8 file/symbol
+USES_TYPE SQL:s.sql:view:open_orders -> SQL:s.sql:table:orders name_only 0.8 file/symbol
+records sha256 be4a5cb1394252c44de7b0eeec08ee515dc0aae2301cae4f8207561a7ed3c0a2

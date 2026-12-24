@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/demo/Impl.java" Java
+file "src/demo/Main.java" Java
+symbol Java:src/demo/Impl.java:class:Impl 2-6 "public class Impl"
+symbol Java:src/demo/Impl.java:field:Impl.n 3-3 "n int" qualified "Impl.n" in Java:src/demo/Impl.java:class:Impl
+symbol Java:src/demo/Impl.java:method:Impl.Impl 4-4 "public Impl(int n)" qualified "Impl.Impl" in Java:src/demo/Impl.java:class:Impl
+symbol Java:src/demo/Impl.java:method:Impl.get 5-5 "public int get()" qualified "Impl.get" in Java:src/demo/Impl.java:class:Impl
+symbol Java:src/demo/Main.java:class:Main 2-4 "public class Main"
+symbol Java:src/demo/Main.java:method:Main.main 3-3 "public static void main(String[] a)" qualified "Main.main" in Java:src/demo/Main.java:class:Main
+CALLS Java:src/demo/Main.java:method:Main.main -> Java:src/demo/Impl.java:method:Impl.get type_inferred 0.85 module/symbol
+CONTAINS Java:src/demo/Impl.java:class:Impl -> Java:src/demo/Impl.java:field:Impl.n exact 1 file/symbol
+CONTAINS Java:src/demo/Impl.java:class:Impl -> Java:src/demo/Impl.java:method:Impl.Impl exact 1 file/symbol
+CONTAINS Java:src/demo/Impl.java:class:Impl -> Java:src/demo/Impl.java:method:Impl.get exact 1 file/symbol
+CONTAINS Java:src/demo/Main.java:class:Main -> Java:src/demo/Main.java:method:Main.main exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:class:Impl exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:field:Impl.n exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:method:Impl.Impl exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:method:Impl.get exact 1 file/symbol
+DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:class:Main exact 1 file/symbol
+DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:method:Main.main exact 1 file/symbol
+WRITES_FIELD Java:src/demo/Impl.java:method:Impl.Impl -> Java:src/demo/Impl.java:field:Impl.n type_inferred 0.9 file/symbol
+records sha256 95ce18569c6f3ac7b572be02470ddb2e1cebdcaa04b0593dcd1805cd8a3b8cbe

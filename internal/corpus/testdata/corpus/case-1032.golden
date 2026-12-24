@@ -1,0 +1,21 @@
+stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Foo.scala" Scala
+file "other/Trait.scala" Scala
+file "pkg/Base.scala" Scala
+symbol Scala:Foo.scala:class:Foo 2-2 "class Foo extends pkg.Base with other.Trait"
+symbol Scala:Foo.scala:class:Bar 3-3 "class Bar extends pkg.GBase[Int]"
+symbol Scala:other/Trait.scala:trait:Trait 2-2 "trait Trait"
+symbol Scala:pkg/Base.scala:class:Base 2-2 "class Base"
+symbol Scala:pkg/Base.scala:class:GBase 3-3 "class GBase[T]"
+DEFINES file:Foo.scala -> Scala:Foo.scala:class:Bar exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:class:Foo exact 1 file/symbol
+DEFINES file:other/Trait.scala -> Scala:other/Trait.scala:trait:Trait exact 1 file/symbol
+DEFINES file:pkg/Base.scala -> Scala:pkg/Base.scala:class:Base exact 1 file/symbol
+DEFINES file:pkg/Base.scala -> Scala:pkg/Base.scala:class:GBase exact 1 file/symbol
+EXTENDS Scala:Foo.scala:class:Bar -> Scala:pkg/Base.scala:class:GBase name_only 0.85 module/symbol
+EXTENDS Scala:Foo.scala:class:Foo -> Scala:pkg/Base.scala:class:Base name_only 0.85 module/symbol
+IMPLEMENTS Scala:Foo.scala:class:Foo -> Scala:other/Trait.scala:trait:Trait name_only 0.85 module/symbol
+INHERITS Scala:Foo.scala:class:Bar -> Scala:pkg/Base.scala:class:GBase name_only 0.85 module/symbol
+INHERITS Scala:Foo.scala:class:Foo -> Scala:pkg/Base.scala:class:Base name_only 0.85 module/symbol
+records sha256 5f387bbb33147f7fc30faffcc4da7825c28fccb9e3a4bfea79977d6b9795bd99

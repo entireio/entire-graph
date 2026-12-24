@@ -1,0 +1,50 @@
+stats files=3 parsed=3 symbols=13 relations=31 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/app/accounts.ex" Elixir
+file "lib/repo.ex" Elixir
+file "lib/svc.ex" Elixir
+symbol Elixir:lib/app/accounts.ex:module:App.Accounts 1-5 "defmodule App.Accounts" qualified "App.Accounts"
+symbol Elixir:lib/app/accounts.ex:method:App.Accounts.get_user 2-4 "def get_user(id)" qualified "App.Accounts.get_user" in Elixir:lib/app/accounts.ex:module:App.Accounts
+symbol Elixir:lib/repo.ex:module:Repo 1-5 "defmodule Repo"
+symbol Elixir:lib/repo.ex:method:Repo.insert 2-4 "def insert(x)" qualified "Repo.insert" in Elixir:lib/repo.ex:module:Repo
+symbol Elixir:lib/svc.ex:module:Svc 1-36 "defmodule Svc"
+symbol Elixir:lib/svc.ex:method:Svc.insert 5-7 "def insert(x)" qualified "Svc.insert" in Elixir:lib/svc.ex:module:Svc
+symbol Elixir:lib/svc.ex:method:Svc.save 9-11 "def save(x)" qualified "Svc.save" in Elixir:lib/svc.ex:module:Svc
+symbol Elixir:lib/svc.ex:method:Svc.upd 13-15 "def upd(m)" qualified "Svc.upd" in Elixir:lib/svc.ex:module:Svc
+symbol Elixir:lib/svc.ex:method:Svc.a 17-19 "def a(id)" qualified "Svc.a" in Elixir:lib/svc.ex:module:Svc
+symbol Elixir:lib/svc.ex:method:Svc.b 21-23 "def b(id)" qualified "Svc.b" in Elixir:lib/svc.ex:module:Svc
+symbol Elixir:lib/svc.ex:method:Svc.c 25-27 "def c(id)" qualified "Svc.c" in Elixir:lib/svc.ex:module:Svc
+symbol Elixir:lib/svc.ex:method:Svc.d 29-31 "def d(x)" qualified "Svc.d" in Elixir:lib/svc.ex:module:Svc
+symbol Elixir:lib/svc.ex:method:Svc.e 33-35 "def e(conn)" qualified "Svc.e" in Elixir:lib/svc.ex:module:Svc
+CALLS Elixir:lib/svc.ex:method:Svc.a -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user import_resolved 0.9 module/symbol
+CALLS Elixir:lib/svc.ex:method:Svc.b -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user import_resolved 0.9 module/symbol
+CALLS Elixir:lib/svc.ex:method:Svc.c -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user import_resolved 0.9 module/symbol
+CALLS Elixir:lib/svc.ex:method:Svc.save -> Elixir:lib/repo.ex:method:Repo.insert import_resolved 0.9 module/symbol
+CONTAINS Elixir:lib/app/accounts.ex:module:App.Accounts -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user exact 1 file/symbol
+CONTAINS Elixir:lib/repo.ex:module:Repo -> Elixir:lib/repo.ex:method:Repo.insert exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.a exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.b exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.c exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.d exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.e exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.insert exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.save exact 1 file/symbol
+CONTAINS Elixir:lib/svc.ex:module:Svc -> Elixir:lib/svc.ex:method:Svc.upd exact 1 file/symbol
+DATA_FLOWS Elixir:lib/svc.ex:method:Svc.d -> Elixir:lib/svc.ex:method:Svc.insert exact 0.7 file/symbol
+DATA_FLOWS Elixir:lib/svc.ex:method:Svc.save -> Elixir:lib/svc.ex:method:Svc.insert exact 0.7 file/symbol
+DATA_FLOWS Elixir:lib/svc.ex:method:Svc.upd -> Elixir:lib/svc.ex:method:Svc.insert exact 0.7 file/symbol
+DEFINES file:lib/app/accounts.ex -> Elixir:lib/app/accounts.ex:method:App.Accounts.get_user exact 1 file/symbol
+DEFINES file:lib/app/accounts.ex -> Elixir:lib/app/accounts.ex:module:App.Accounts exact 1 file/symbol
+DEFINES file:lib/repo.ex -> Elixir:lib/repo.ex:method:Repo.insert exact 1 file/symbol
+DEFINES file:lib/repo.ex -> Elixir:lib/repo.ex:module:Repo exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.a exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.b exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.c exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.d exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.e exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.insert exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.save exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:method:Svc.upd exact 1 file/symbol
+DEFINES file:lib/svc.ex -> Elixir:lib/svc.ex:module:Svc exact 1 file/symbol
+IMPORTS file:lib/svc.ex -> file:lib/app/accounts.ex import_resolved 0.9 module/file
+records sha256 fe691ff111a79a509347e70e93496580286763b4e76f9702be8f43c54fff0068

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "use.js" 317
+var normalizeType = require('./utils').normalizeType;
+const { arrow, decl } = require('./utils');
+const utils = require('./utils');
+function a(obj) {
+  return normalizeType(obj);
+}
+function b(obj) {
+  return arrow(obj);
+}
+function c(obj) {
+  return decl(obj);
+}
+function d(obj) {
+  return utils.normalizeType(obj);
+}
+
+file "utils.js" 148
+exports.normalizeType = function (t) {
+  return t;
+};
+exports.arrow = (t) => {
+  return t;
+};
+function decl(t) {
+  return t;
+}
+exports.decl = decl;
+

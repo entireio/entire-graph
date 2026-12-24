@@ -1,0 +1,31 @@
+stats files=3 parsed=3 symbols=10 relations=15 partial_failures=0 completeness=ok
+languages Go=semantic JavaScript=semantic Python=semantic
+file "a.py" Python
+file "b.js" JavaScript
+file "c.go" Go
+symbol Python:a.py:function:keep 1-3 "def keep(): # comment only"
+symbol Python:a.py:function:body 5-6 "def body()"
+symbol Python:a.py:function:sig 8-9 "def sig(a, b=0)"
+symbol Python:a.py:function:ws 11-12 "def ws(a)"
+symbol Python:a.py:function:caller 14-15 "def caller()"
+symbol JavaScript:b.js:function:keep 1-4 "function keep()"
+symbol JavaScript:b.js:function:ws 5-7 "function ws(a)"
+symbol JavaScript:b.js:function:body 8-10 "function body()"
+symbol Go:c.go:function:Keep 3-6 "func Keep() int"
+symbol Go:c.go:function:Ws 8-10 "func Ws() int"
+CALLS Python:a.py:function:caller -> Python:a.py:function:body exact 0.92 file/symbol
+CALLS Python:a.py:function:caller -> Python:a.py:function:keep exact 0.92 file/symbol
+CALLS Python:a.py:function:caller -> Python:a.py:function:sig exact 0.92 file/symbol
+CALLS Python:a.py:function:caller -> Python:a.py:function:ws exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:keep -> Python:a.py:function:caller exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:body exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:caller exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:keep exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:sig exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:ws exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:body exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:keep exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:ws exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:Keep exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:Ws exact 1 file/symbol
+records sha256 efe2c2c45f802ff5dc347b4fdd09bbb25deb93724b5eb343442ee2c2ea176e98

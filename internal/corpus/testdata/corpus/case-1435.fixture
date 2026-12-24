@@ -1,0 +1,31 @@
+fixture-archive v1
+file "lib/main.dart" 73
+import 'package:repro/src/home.dart';
+
+void main() {
+  Home().title();
+}
+
+file "lib/src/home.dart" 160
+import 'service.dart';
+
+class Home {
+  final AuthService auth = AuthService();
+
+  String title() => formatName(' home ');
+
+  bool ready() => auth.signedIn();
+}
+
+file "lib/src/service.dart" 97
+class AuthService {
+  bool signedIn() => true;
+}
+
+String formatName(String name) => name.trim();
+
+file "pubspec.yaml" 49
+name: repro
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+

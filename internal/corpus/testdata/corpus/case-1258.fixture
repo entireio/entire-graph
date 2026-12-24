@@ -1,0 +1,17 @@
+fixture-archive v1
+file ".obsidian/graph.json" 8
+{"a":1}
+
+file ".obsidian/plugin.js" 29
+function obsidianPlugin() {}
+
+file ".smart-env/state.js" 23
+function smartEnv() {}
+
+file "a.py" 22
+def a():
+    return 1
+
+file "project.json" 18
+[{"a":1},{"a":2}]
+

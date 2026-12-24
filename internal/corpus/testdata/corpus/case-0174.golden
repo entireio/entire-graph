@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Markdown=semantic TypeScript=semantic
+file "docs/decisions/0007-use-postgres.md" Markdown
+file "src/db.ts" TypeScript
+symbol Markdown:docs/decisions/0007-use-postgres.md:section:ADR-0007:-Use-Postgres 1-3 "markdown heading ADR-0007: Use Postgres"
+symbol TypeScript:src/db.ts:function:connect 2-2 "function connect(): number"
+DEFINES file:docs/decisions/0007-use-postgres.md -> Markdown:docs/decisions/0007-use-postgres.md:section:ADR-0007:-Use-Postgres exact 1 file/symbol
+DEFINES file:src/db.ts -> TypeScript:src/db.ts:function:connect exact 1 file/symbol
+records sha256 63355e905193de23b2d04bfbe9cf6404fffd44d77a62e9bfa225124e4cce2fb0

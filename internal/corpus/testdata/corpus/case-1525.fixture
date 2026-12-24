@@ -1,0 +1,27 @@
+fixture-archive v1
+file "Store.java" 94
+public class Store {
+  public void save(String x) {}
+  public void save(String x, int n) {}
+}
+
+file "Svc.java" 343
+public class Svc {
+  private final Store store;
+  public Svc(Store store) { this.store = store; }
+  public void put(String x) {
+    store.save(x);
+  }
+  public void put2(String x) {
+    store.save(x, 2);
+  }
+  void render(String s) {
+    render(s, 1);
+  }
+  void render(String s, int n) {
+  }
+  void param(Store p) {
+    p.save("b", 3);
+  }
+}
+

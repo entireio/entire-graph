@@ -1,0 +1,14 @@
+fixture-archive v1
+file "A.cs" 224
+using System;
+public enum State { Pause, Play }
+public class Handle { public void Pause() {} }
+public class U {
+    public Action<int> Delegate;
+    public Action Pause;
+    public void Go(int t) { Delegate(t); Pause(); }
+}
+
+file "B.cs" 52
+public class Far { public void Delegate(int t) {} }
+

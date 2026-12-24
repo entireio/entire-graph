@@ -1,0 +1,49 @@
+fixture-archive v1
+file "service-sonos/app/__init__.py" 0
+
+file "service-sonos/app/config.py" 97
+class Settings:
+    def load(self):
+        return 1
+
+
+def get_settings():
+    return Settings()
+
+file "service-sonos/app/main.py" 163
+from app.config import Settings, get_settings
+
+
+def create_app():
+    s = get_settings()
+    t = Settings()
+    return s, t
+
+
+def typed(s: Settings):
+    return s
+
+file "service/app/__init__.py" 0
+
+file "service/app/config.py" 97
+class Settings:
+    def load(self):
+        return 1
+
+
+def get_settings():
+    return Settings()
+
+file "service/app/main.py" 163
+from app.config import Settings, get_settings
+
+
+def create_app():
+    s = get_settings()
+    t = Settings()
+    return s, t
+
+
+def typed(s: Settings):
+    return s
+

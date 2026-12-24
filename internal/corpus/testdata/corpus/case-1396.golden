@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages C=semantic
+file "api.c" C
+file "api.h" C
+file "use.c" C
+symbol C:api.c:function:protoOnly 2-3 "void protoOnly(int id)"
+symbol C:api.c:function:another 4-6 "int another(void)"
+symbol C:use.c:function:main 2-5 "int main(void)"
+CALLS C:use.c:function:main -> C:api.c:function:another name_only 0.68 workspace/symbol
+CALLS C:use.c:function:main -> C:api.c:function:protoOnly name_only 0.68 workspace/symbol
+DATA_FLOWS C:api.c:function:another -> C:use.c:function:main name_only 0.68 workspace/symbol
+DEFINES file:api.c -> C:api.c:function:another exact 1 file/symbol
+DEFINES file:api.c -> C:api.c:function:protoOnly exact 1 file/symbol
+DEFINES file:use.c -> C:use.c:function:main exact 1 file/symbol
+IMPORTS file:api.c -> file:api.h import_resolved 0.95 module/file
+IMPORTS file:use.c -> file:api.h import_resolved 0.95 module/file
+records sha256 ae1713ca3c7e915d2386077448b21095219fb6febac1b5c7fd19c6445671a5bb

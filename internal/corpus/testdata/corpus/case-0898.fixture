@@ -1,0 +1,23 @@
+fixture-archive v1
+file "a/v1.ts" 179
+export function shorthand() {
+  const requestId = 'a';
+  submit({ requestId });
+}
+export function plain() {
+  const other = 'a';
+  submit(other);
+}
+function submit(x: unknown) {}
+
+file "a/v2.ts" 119
+import { requestId } from '../b/spec';
+export function ctl() {
+  submit2(requestId);
+}
+function submit2(x: unknown) {}
+
+file "b/spec.ts" 100
+export function requestId(): string { return 'x'; }
+export function other(): string { return 'y'; }
+

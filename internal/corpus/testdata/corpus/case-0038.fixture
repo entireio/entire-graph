@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/app/a.clj" 37
+(ns app.a)
+(defn helper [x] (inc x))
+
+file "src/app/b.clj" 37
+(ns app.b)
+(defn helper [x] (dec x))
+
+file "src/app/core.clj" 69
+(ns app.core
+  (:require [app.b :as b]))
+(defn run [x] (b/helper x))
+

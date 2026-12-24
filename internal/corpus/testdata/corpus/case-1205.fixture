@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.zig" 207
+const Box = struct {
+    v: i32,
+    pub fn size(self: Box) i32 { return self.v; }
+};
+const Other = struct {
+    pub fn run(self: Other, b: Box) i32 { return b.compute(); }
+};
+fn compute() i32 { return 2; }
+

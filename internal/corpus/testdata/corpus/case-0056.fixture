@@ -1,0 +1,21 @@
+fixture-archive v1
+file "alpha.py" 41
+def request_handler(req):
+    return req
+
+file "beta.py" 38
+def credential_store():
+    return {}
+
+file "delta.py" 50
+def render_widget(widget):
+    return str(widget)
+
+file "eps.py" 50
+def compute_total(values):
+    return sum(values)
+
+file "gamma.py" 52
+def unrelated_parser(text):
+    return text.split()
+

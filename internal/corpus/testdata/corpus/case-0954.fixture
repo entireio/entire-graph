@@ -1,0 +1,28 @@
+fixture-archive v1
+file "ctl/__init__.py" 0
+
+file "ctl/brain2.py" 27
+def think2():
+    return 1
+
+file "ctl/main2.py" 54
+from . import brain2
+
+def run2():
+    brain2.think2()
+
+file "pkg/brain.py" 26
+def think():
+    return 1
+
+file "pkg/ledger.py" 26
+def write():
+    return 1
+
+file "pkg/main.py" 77
+from . import brain, ledger
+
+def run():
+    brain.think()
+    ledger.write()
+

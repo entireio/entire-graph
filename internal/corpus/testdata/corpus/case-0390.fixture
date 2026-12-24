@@ -1,0 +1,31 @@
+fixture-archive v1
+file "copy2/m.py" 37
+CONST = 1
+
+
+def func():
+    return 1
+
+file "copy2/user.py" 77
+from m import CONST
+from m import func
+
+
+def go():
+    return func() + CONST
+
+file "live/m.py" 37
+CONST = 1
+
+
+def func():
+    return 1
+
+file "live/user.py" 77
+from m import CONST
+from m import func
+
+
+def go():
+    return func() + CONST
+

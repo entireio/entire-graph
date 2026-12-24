@@ -1,0 +1,7 @@
+fixture-archive v1
+file "s.sql" 216
+CREATE TABLE заказы (id INT PRIMARY KEY);
+CREATE TABLE клиенты (id INT PRIMARY KEY);
+CREATE TABLE товары_склад (id INT PRIMARY KEY);
+CREATE TABLE счета_клиент (id INT PRIMARY KEY);
+

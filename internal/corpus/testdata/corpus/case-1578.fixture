@@ -1,0 +1,31 @@
+fixture-archive v1
+file "a.php" 587
+<?php
+class WithHeredoc {
+    public function sql() {
+        $q = <<<SQL
+SELECT * FROM t WHERE a = "{$this->x}" AND b = '$y'
+  SQL;
+SQL;
+        return $q;
+    }
+    public function other() { return $this->sql(); }
+}
+class WithNowdoc {
+    const X = 1;
+    public function sql() {
+        $q = <<<'EOT'
+raw $text {$here} function fake() {}
+EOT;
+        return $q;
+    }
+    public function other() { return $this->sql(); }
+}
+enum Suit: string {
+    const Wild = self::Spades;
+    case Spades = 'S';
+    public function label(): string { return <<<TXT
+    hi {$this->value}
+    TXT; }
+}
+

@@ -1,0 +1,33 @@
+stats files=4 parsed=4 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/cb.py" Python
+file "pkg/cli.py" Python
+file "pkg/walker.py" Python
+symbol Python:pkg/cb.py:function:register 3-4 "def register(f)"
+symbol Python:pkg/cb.py:function:ctl 6-7 "def ctl()"
+symbol Python:pkg/cli.py:function:source 1-2 "def source(record)"
+symbol Python:pkg/cli.py:function:placeholder 4-5 "def placeholder(graph)"
+symbol Python:pkg/walker.py:function:read_text 1-2 "def read_text(node, source)"
+symbol Python:pkg/walker.py:function:extract_file 4-8 "def extract_file(path)"
+symbol Python:pkg/walker.py:function:walk 6-7 "def walk(node)" in Python:pkg/walker.py:function:extract_file
+CALLS Python:pkg/cb.py:function:ctl -> Python:pkg/cb.py:function:register exact 0.92 file/symbol
+CALLS Python:pkg/cli.py:function:placeholder -> Python:pkg/cli.py:function:source exact 0.92 file/symbol
+CALLS Python:pkg/walker.py:function:walk -> Python:pkg/walker.py:function:read_text exact 0.92 file/symbol
+CONTAINS Python:pkg/walker.py:function:extract_file -> Python:pkg/walker.py:function:walk exact 1 file/symbol
+DATA_FLOWS Python:pkg/cb.py:function:register -> Python:pkg/cb.py:function:ctl exact 0.75 file/symbol
+DATA_FLOWS Python:pkg/cli.py:function:placeholder -> Python:pkg/cli.py:function:source exact 0.7 file/symbol
+DATA_FLOWS Python:pkg/cli.py:function:source -> Python:pkg/cli.py:function:placeholder exact 0.75 file/symbol
+DATA_FLOWS Python:pkg/walker.py:function:extract_file -> Python:pkg/walker.py:function:read_text exact 0.7 file/symbol
+DATA_FLOWS Python:pkg/walker.py:function:read_text -> Python:pkg/walker.py:function:extract_file exact 0.75 file/symbol
+DATA_FLOWS Python:pkg/walker.py:function:read_text -> Python:pkg/walker.py:function:walk exact 0.75 file/symbol
+DATA_FLOWS Python:pkg/walker.py:function:walk -> Python:pkg/walker.py:function:read_text exact 0.7 file/symbol
+DEFINES file:pkg/cb.py -> Python:pkg/cb.py:function:ctl exact 1 file/symbol
+DEFINES file:pkg/cb.py -> Python:pkg/cb.py:function:register exact 1 file/symbol
+DEFINES file:pkg/cli.py -> Python:pkg/cli.py:function:placeholder exact 1 file/symbol
+DEFINES file:pkg/cli.py -> Python:pkg/cli.py:function:source exact 1 file/symbol
+DEFINES file:pkg/walker.py -> Python:pkg/walker.py:function:extract_file exact 1 file/symbol
+DEFINES file:pkg/walker.py -> Python:pkg/walker.py:function:read_text exact 1 file/symbol
+DEFINES file:pkg/walker.py -> Python:pkg/walker.py:function:walk exact 1 file/symbol
+IMPORTS file:pkg/cb.py -> file:pkg/cli.py import_resolved 0.88 module/file
+records sha256 7313c6e713f0555d762aba0e3b24b0b6a2c81dca7586f5086b3dde6411dbdb01

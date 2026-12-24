@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "main.ts" TypeScript
+file "ops.ts" TypeScript
+symbol TypeScript:main.ts:function:bad 2-2 "function bad()"
+symbol TypeScript:ops.ts:function:submit 1-1 "function submit(n: number)"
+symbol TypeScript:ops.ts:function:privateFn 2-2 "function privateFn()"
+DEFINES file:main.ts -> TypeScript:main.ts:function:bad exact 1 file/symbol
+DEFINES file:ops.ts -> TypeScript:ops.ts:function:privateFn exact 1 file/symbol
+DEFINES file:ops.ts -> TypeScript:ops.ts:function:submit exact 1 file/symbol
+IMPORTS file:main.ts -> file:ops.ts import_resolved 0.95 module/file
+records sha256 8b7f2f74017fdc5ec5690001e4c851d37ec6555b8510f484d4eacf41de7c5df9

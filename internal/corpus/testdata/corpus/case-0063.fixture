@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a|b <img src=x onerror=alert(1)> `x` [l](http:evil).py" 50
+def ok():
+    return 1
+def use():
+    return ok()
+
+file "new\n# Injected Heading.py" 26
+def other():
+    return 1
+

@@ -1,0 +1,33 @@
+fixture-archive v1
+file "src/Cart.vue" 266
+<template>
+  <div>{{ total }}</div>
+</template>
+
+<script setup lang="ts">
+import { formatPrice } from './util'
+
+function computeTotal(n: number): string {
+  return formatPrice(n)
+}
+const total = computeTotal(3)
+</script>
+
+<style scoped>
+div { color: red; }
+</style>
+
+file "src/Legacy.vue" 159
+<template><p>x</p></template>
+<script>
+import { formatPrice } from './util'
+export default {
+  methods: {
+    show() { return formatPrice(1) }
+  }
+}
+</script>
+
+file "src/util.ts" 72
+export function formatPrice(n: number): string { return n.toFixed(2); }
+

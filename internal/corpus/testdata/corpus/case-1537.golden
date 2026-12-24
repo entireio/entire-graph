@@ -1,0 +1,68 @@
+stats files=9 parsed=9 symbols=17 relations=39 partial_failures=0 completeness=ok
+languages Go=semantic Python=semantic TypeScript=semantic
+file "a/base.ts" TypeScript
+file "a/child.ts" TypeScript
+file "b/base.ts" TypeScript
+file "b/child.ts" TypeScript
+file "bom.go" Go
+file "bom.py" Python
+file "bom.ts" TypeScript
+file "iface.ts" TypeScript
+file "usebom.ts" TypeScript
+symbol TypeScript:a/base.ts:class:Base 1-5 "class Base"
+symbol TypeScript:a/base.ts:method:Base.run 2-4 "run(): number" qualified "Base.run" in TypeScript:a/base.ts:class:Base
+symbol TypeScript:a/child.ts:class:Child 2-6 "class Child extends Base"
+symbol TypeScript:a/child.ts:method:Child.go 3-5 "go(): number" qualified "Child.go" in TypeScript:a/child.ts:class:Child
+symbol TypeScript:b/base.ts:class:Base 1-8 "class Base"
+symbol TypeScript:b/base.ts:method:Base.run 2-4 "run(): number" qualified "Base.run" in TypeScript:b/base.ts:class:Base
+symbol TypeScript:b/base.ts:method:Base.only 5-7 "only(): number" qualified "Base.only" in TypeScript:b/base.ts:class:Base
+symbol TypeScript:b/child.ts:class:Child2 2-6 "class Child2 extends Base"
+symbol TypeScript:b/child.ts:method:Child2.go 3-5 "go(): number" qualified "Child2.go" in TypeScript:b/child.ts:class:Child2
+symbol Go:bom.go:function:BomGo 3-5 "func BomGo() int"
+symbol Python:bom.py:function:bom_py 1-2 "def bom_py()"
+symbol TypeScript:bom.ts:function:bomFn 1-3 "function bomFn(): number"
+symbol TypeScript:bom.ts:class:BomC 4-6 "class BomC"
+symbol TypeScript:bom.ts:method:BomC.m 5-5 "m(): number" qualified "BomC.m" in TypeScript:bom.ts:class:BomC
+symbol TypeScript:iface.ts:interface:Y 1-1 "interface Y"
+symbol TypeScript:iface.ts:interface:X 2-2 "interface X extends Y"
+symbol TypeScript:usebom.ts:function:u 2-4 "function u(): number"
+CALLS TypeScript:a/child.ts:method:Child.go -> TypeScript:a/base.ts:method:Base.run type_inferred 0.82 module/symbol
+CALLS TypeScript:b/child.ts:method:Child2.go -> TypeScript:b/base.ts:method:Base.only type_inferred 0.82 module/symbol
+CALLS TypeScript:b/child.ts:method:Child2.go -> TypeScript:b/base.ts:method:Base.run type_inferred 0.82 module/symbol
+CALLS TypeScript:bom.ts:method:BomC.m -> TypeScript:bom.ts:function:bomFn exact 0.92 file/symbol
+CALLS TypeScript:usebom.ts:function:u -> TypeScript:bom.ts:function:bomFn import_resolved 0.86 module/symbol
+CONTAINS TypeScript:a/base.ts:class:Base -> TypeScript:a/base.ts:method:Base.run exact 1 file/symbol
+CONTAINS TypeScript:a/child.ts:class:Child -> TypeScript:a/child.ts:method:Child.go exact 1 file/symbol
+CONTAINS TypeScript:b/base.ts:class:Base -> TypeScript:b/base.ts:method:Base.only exact 1 file/symbol
+CONTAINS TypeScript:b/base.ts:class:Base -> TypeScript:b/base.ts:method:Base.run exact 1 file/symbol
+CONTAINS TypeScript:b/child.ts:class:Child2 -> TypeScript:b/child.ts:method:Child2.go exact 1 file/symbol
+CONTAINS TypeScript:bom.ts:class:BomC -> TypeScript:bom.ts:method:BomC.m exact 1 file/symbol
+DATA_FLOWS TypeScript:bom.ts:function:bomFn -> TypeScript:bom.ts:method:BomC.m exact 0.75 file/symbol
+DATA_FLOWS TypeScript:bom.ts:function:bomFn -> TypeScript:usebom.ts:function:u import_resolved 0.75 module/symbol
+DEFINES file:a/base.ts -> TypeScript:a/base.ts:class:Base exact 1 file/symbol
+DEFINES file:a/base.ts -> TypeScript:a/base.ts:method:Base.run exact 1 file/symbol
+DEFINES file:a/child.ts -> TypeScript:a/child.ts:class:Child exact 1 file/symbol
+DEFINES file:a/child.ts -> TypeScript:a/child.ts:method:Child.go exact 1 file/symbol
+DEFINES file:b/base.ts -> TypeScript:b/base.ts:class:Base exact 1 file/symbol
+DEFINES file:b/base.ts -> TypeScript:b/base.ts:method:Base.only exact 1 file/symbol
+DEFINES file:b/base.ts -> TypeScript:b/base.ts:method:Base.run exact 1 file/symbol
+DEFINES file:b/child.ts -> TypeScript:b/child.ts:class:Child2 exact 1 file/symbol
+DEFINES file:b/child.ts -> TypeScript:b/child.ts:method:Child2.go exact 1 file/symbol
+DEFINES file:bom.go -> Go:bom.go:function:BomGo exact 1 file/symbol
+DEFINES file:bom.py -> Python:bom.py:function:bom_py exact 1 file/symbol
+DEFINES file:bom.ts -> TypeScript:bom.ts:class:BomC exact 1 file/symbol
+DEFINES file:bom.ts -> TypeScript:bom.ts:function:bomFn exact 1 file/symbol
+DEFINES file:bom.ts -> TypeScript:bom.ts:method:BomC.m exact 1 file/symbol
+DEFINES file:iface.ts -> TypeScript:iface.ts:interface:X exact 1 file/symbol
+DEFINES file:iface.ts -> TypeScript:iface.ts:interface:Y exact 1 file/symbol
+DEFINES file:usebom.ts -> TypeScript:usebom.ts:function:u exact 1 file/symbol
+EXTENDS TypeScript:a/child.ts:class:Child -> TypeScript:a/base.ts:class:Base name_only 0.85 module/symbol
+EXTENDS TypeScript:b/child.ts:class:Child2 -> TypeScript:b/base.ts:class:Base name_only 0.85 module/symbol
+EXTENDS TypeScript:iface.ts:interface:X -> TypeScript:iface.ts:interface:Y exact 0.9 file/symbol
+IMPORTS file:a/child.ts -> file:a/base.ts import_resolved 0.95 module/file
+IMPORTS file:b/child.ts -> file:b/base.ts import_resolved 0.95 module/file
+IMPORTS file:usebom.ts -> file:bom.ts import_resolved 0.95 module/file
+INHERITS TypeScript:a/child.ts:class:Child -> TypeScript:a/base.ts:class:Base name_only 0.85 module/symbol
+INHERITS TypeScript:b/child.ts:class:Child2 -> TypeScript:b/base.ts:class:Base name_only 0.85 module/symbol
+INHERITS TypeScript:iface.ts:interface:X -> TypeScript:iface.ts:interface:Y exact 0.9 file/symbol
+records sha256 fb20afac099db1472b86b6ae8d718bf81db3f49b21ff8e2e9474b78f8cb6b571

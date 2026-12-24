@@ -1,0 +1,18 @@
+stats files=5 parsed=5 symbols=5 relations=5 partial_failures=0 completeness=ok
+languages Dart=semantic Go=semantic Markdown=semantic Python=semantic TypeScript=semantic
+file "TOKENS.md" Markdown
+file "credentials.go" Go
+file "secrets.py" Python
+file "shell_tokens.dart" Dart
+file "tokens.ts" TypeScript
+symbol Markdown:TOKENS.md:section:Tokens 1-1 "markdown heading Tokens"
+symbol Go:credentials.go:function:Creds 3-3 "func Creds() int"
+symbol Python:secrets.py:function:load_secrets 1-2 "def load_secrets()"
+symbol Dart:shell_tokens.dart:class:ShellTokens 1-1 "class ShellTokens"
+symbol TypeScript:tokens.ts:function:designTokens 1-1 "function designTokens()"
+DEFINES file:TOKENS.md -> Markdown:TOKENS.md:section:Tokens exact 1 file/symbol
+DEFINES file:credentials.go -> Go:credentials.go:function:Creds exact 1 file/symbol
+DEFINES file:secrets.py -> Python:secrets.py:function:load_secrets exact 1 file/symbol
+DEFINES file:shell_tokens.dart -> Dart:shell_tokens.dart:class:ShellTokens exact 1 file/symbol
+DEFINES file:tokens.ts -> TypeScript:tokens.ts:function:designTokens exact 1 file/symbol
+records sha256 b249aa9e70732387cda37c5d3ddaaf8f77d328d37fc7cb53723b6dcf42f6e583

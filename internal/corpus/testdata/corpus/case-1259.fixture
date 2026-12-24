@@ -1,0 +1,22 @@
+fixture-archive v1
+file "panel.tsx" 139
+function doThing() {}
+
+export function Panel() {
+  function handleClick() {
+    doThing()
+  }
+
+  return <button onClick={handleClick} />
+}
+
+file "plain.js" 99
+function doOther() {}
+
+function outer() {
+  function innerFn() {
+    doOther();
+  }
+  innerFn();
+}
+

@@ -1,0 +1,18 @@
+fixture-archive v1
+file ".graphignore" 39
+/*
+!/backend/
+!/mobile/
+!/.graphignore
+
+file "backend/src/b.ts" 61
+export function b(){return 1}
+export function b2(){return 1}
+
+file "mobile/lib/m.ts" 30
+export function m(){return 1}
+
+file "other/o.ts" 61
+export function o(){return 1}
+export function o2(){return 1}
+

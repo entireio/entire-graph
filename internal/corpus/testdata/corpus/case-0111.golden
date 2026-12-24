@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "roas.py" Python
+symbol Python:roas.py:function:helper_note 1-3 "def helper_note()"
+symbol Python:roas.py:function:compute_roas 5-6 "def compute_roas(revenue, spend)"
+DEFINES file:roas.py -> Python:roas.py:function:compute_roas exact 1 file/symbol
+DEFINES file:roas.py -> Python:roas.py:function:helper_note exact 1 file/symbol
+records sha256 2a67f08eec7206bc7769c9c55eb1807628182ee378433a932c0cdcefc5e7af1a

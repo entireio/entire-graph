@@ -1,0 +1,70 @@
+stats files=7 parsed=7 symbols=17 relations=42 partial_failures=0 completeness=ok
+languages Java=semantic JavaScript=semantic Python=semantic TypeScript=semantic
+file "Base.java" Java
+file "Child.java" Java
+file "b.py" Python
+file "base.js" JavaScript
+file "c.py" Python
+file "child.js" JavaScript
+file "mid.ts" TypeScript
+external external:import:b.Base import "b.Base"
+symbol Java:Base.java:class:Base 1-1 "public class Base"
+symbol Java:Base.java:method:Base.ping 1-1 "int ping()" qualified "Base.ping" in Java:Base.java:class:Base
+symbol Java:Child.java:class:Child 1-1 "public class Child extends Base"
+symbol Java:Child.java:method:Child.ping 1-1 "int ping()" qualified "Child.ping" in Java:Child.java:class:Child
+symbol Python:b.py:class:Base 1-3 "class Base"
+symbol Python:b.py:method:Base.ping 2-3 "def ping(self)" qualified "Base.ping" in Python:b.py:class:Base
+symbol JavaScript:base.js:class:Base 1-1 "class Base"
+symbol JavaScript:base.js:method:Base.ping 1-1 "ping()" qualified "Base.ping" in JavaScript:base.js:class:Base
+symbol Python:c.py:class:Child 3-5 "class Child(Base)"
+symbol Python:c.py:method:Child.ping 4-5 "def ping(self)" qualified "Child.ping" in Python:c.py:class:Child
+symbol JavaScript:child.js:class:Child 2-4 "class Child extends Base"
+symbol JavaScript:child.js:method:Child.ping 3-3 "ping()" qualified "Child.ping" in JavaScript:child.js:class:Child
+symbol TypeScript:mid.ts:class:A 1-1 "class A"
+symbol TypeScript:mid.ts:method:A.ping 1-1 "ping(): number" qualified "A.ping" in TypeScript:mid.ts:class:A
+symbol TypeScript:mid.ts:class:B 2-2 "class B extends A"
+symbol TypeScript:mid.ts:class:C 3-3 "class C extends B"
+symbol TypeScript:mid.ts:method:C.run 3-3 "run(): number" qualified "C.run" in TypeScript:mid.ts:class:C
+CALLS TypeScript:mid.ts:method:C.run -> TypeScript:mid.ts:method:A.ping name_only 0.64 file/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.ping exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.ping exact 1 file/symbol
+CONTAINS JavaScript:base.js:class:Base -> JavaScript:base.js:method:Base.ping exact 1 file/symbol
+CONTAINS JavaScript:child.js:class:Child -> JavaScript:child.js:method:Child.ping exact 1 file/symbol
+CONTAINS Python:b.py:class:Base -> Python:b.py:method:Base.ping exact 1 file/symbol
+CONTAINS Python:c.py:class:Child -> Python:c.py:method:Child.ping exact 1 file/symbol
+CONTAINS TypeScript:mid.ts:class:A -> TypeScript:mid.ts:method:A.ping exact 1 file/symbol
+CONTAINS TypeScript:mid.ts:class:C -> TypeScript:mid.ts:method:C.run exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.ping exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:class:Child exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.ping exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:class:Base exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:Base.ping exact 1 file/symbol
+DEFINES file:base.js -> JavaScript:base.js:class:Base exact 1 file/symbol
+DEFINES file:base.js -> JavaScript:base.js:method:Base.ping exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:class:Child exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:method:Child.ping exact 1 file/symbol
+DEFINES file:child.js -> JavaScript:child.js:class:Child exact 1 file/symbol
+DEFINES file:child.js -> JavaScript:child.js:method:Child.ping exact 1 file/symbol
+DEFINES file:mid.ts -> TypeScript:mid.ts:class:A exact 1 file/symbol
+DEFINES file:mid.ts -> TypeScript:mid.ts:class:B exact 1 file/symbol
+DEFINES file:mid.ts -> TypeScript:mid.ts:class:C exact 1 file/symbol
+DEFINES file:mid.ts -> TypeScript:mid.ts:method:A.ping exact 1 file/symbol
+DEFINES file:mid.ts -> TypeScript:mid.ts:method:C.run exact 1 file/symbol
+EXTENDS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+EXTENDS JavaScript:child.js:class:Child -> JavaScript:base.js:class:Base name_only 0.85 module/symbol
+EXTENDS Python:c.py:class:Child -> Python:b.py:class:Base name_only 0.85 module/symbol
+EXTENDS TypeScript:mid.ts:class:B -> TypeScript:mid.ts:class:A exact 0.9 file/symbol
+EXTENDS TypeScript:mid.ts:class:C -> TypeScript:mid.ts:class:B exact 0.9 file/symbol
+IMPORTS file:c.py -> external:import:b.Base name_only 0.8 external/external
+IMPORTS file:c.py -> file:b.py import_resolved 0.88 module/file
+IMPORTS file:child.js -> file:base.js import_resolved 0.95 module/file
+INHERITS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS JavaScript:child.js:class:Child -> JavaScript:base.js:class:Base name_only 0.85 module/symbol
+INHERITS Python:c.py:class:Child -> Python:b.py:class:Base name_only 0.85 module/symbol
+INHERITS TypeScript:mid.ts:class:B -> TypeScript:mid.ts:class:A exact 0.9 file/symbol
+INHERITS TypeScript:mid.ts:class:C -> TypeScript:mid.ts:class:B exact 0.9 file/symbol
+OVERRIDES Java:Child.java:method:Child.ping -> Java:Base.java:method:Base.ping exact 0.85 module/symbol
+OVERRIDES JavaScript:child.js:method:Child.ping -> JavaScript:base.js:method:Base.ping exact 0.85 module/symbol
+OVERRIDES Python:c.py:method:Child.ping -> Python:b.py:method:Base.ping exact 0.85 module/symbol
+records sha256 d190f0550daa72ecb45e3b667992027d58626f8e03084db81ecd49a58737f331

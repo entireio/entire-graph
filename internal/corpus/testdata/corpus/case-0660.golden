@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "A.kt" Kotlin
+file "B.kt" Kotlin
+symbol Kotlin:A.kt:class:ScreenExt 1-4 "class ScreenExt"
+symbol Kotlin:A.kt:method:ScreenExt.width 2-2 "fun width(x: Int, name: String): Boolean" qualified "ScreenExt.width" in Kotlin:A.kt:class:ScreenExt
+symbol Kotlin:A.kt:field:ScreenExt.items 3-3 "items List<String>" qualified "ScreenExt.items" in Kotlin:A.kt:class:ScreenExt
+symbol Kotlin:B.kt:class:Other 1-3 "class Other"
+symbol Kotlin:B.kt:method:Other.height 2-2 "fun height(y: Int, label: String): Boolean" qualified "Other.height" in Kotlin:B.kt:class:Other
+symbol Kotlin:B.kt:class:Result 4-4 "class Result<T>"
+symbol Kotlin:B.kt:class:Uses 5-5 "class Uses"
+symbol Kotlin:B.kt:method:Uses.r 5-5 "fun r(): Result<" qualified "Uses.r" in Kotlin:B.kt:class:Uses
+CONSTRUCTS Kotlin:B.kt:method:Uses.r -> Kotlin:B.kt:class:Result exact 0.92 file/symbol
+CONTAINS Kotlin:A.kt:class:ScreenExt -> Kotlin:A.kt:field:ScreenExt.items exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:ScreenExt -> Kotlin:A.kt:method:ScreenExt.width exact 1 file/symbol
+CONTAINS Kotlin:B.kt:class:Other -> Kotlin:B.kt:method:Other.height exact 1 file/symbol
+CONTAINS Kotlin:B.kt:class:Uses -> Kotlin:B.kt:method:Uses.r exact 1 file/symbol
+DATA_FLOWS Kotlin:B.kt:class:Result -> Kotlin:B.kt:method:Uses.r exact 0.75 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:ScreenExt exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:field:ScreenExt.items exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:ScreenExt.width exact 1 file/symbol
+DEFINES file:B.kt -> Kotlin:B.kt:class:Other exact 1 file/symbol
+DEFINES file:B.kt -> Kotlin:B.kt:class:Result exact 1 file/symbol
+DEFINES file:B.kt -> Kotlin:B.kt:class:Uses exact 1 file/symbol
+DEFINES file:B.kt -> Kotlin:B.kt:method:Other.height exact 1 file/symbol
+DEFINES file:B.kt -> Kotlin:B.kt:method:Uses.r exact 1 file/symbol
+USES_TYPE Kotlin:B.kt:method:Uses.r -> Kotlin:B.kt:class:Result exact 0.85 file/symbol
+records sha256 045e716124123ef6f5e71d59cfa1c37f1c2ffed00196e31379c0336aae005570

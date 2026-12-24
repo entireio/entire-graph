@@ -1,0 +1,20 @@
+fixture-archive v1
+file "p.py" 318
+from typing import Self
+class Temp:
+    @property
+    def value(self):
+        return self._v
+    @value.setter
+    def value(self, v):
+        self._v = v
+    @value.deleter
+    def value(self):
+        del self._v
+    def clone(self) -> Self:
+        return self
+def setter():
+    return 1
+def Self2():
+    return 2
+

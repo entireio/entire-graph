@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+external external:type:From type "From"
+symbol Rust:src/lib.rs:struct:Celsius 1-1 "pub struct Celsius"
+symbol Rust:src/lib.rs:struct:Fahrenheit 2-2 "pub struct Fahrenheit"
+symbol Rust:src/lib.rs:struct:Job 3-3 "pub struct Job"
+symbol Rust:src/lib.rs:struct:Report 4-4 "pub struct Report"
+symbol Rust:src/lib.rs:method:Fahrenheit.from 5-5 "fn from(c: Celsius) -> Self" qualified "Fahrenheit.from" in Rust:src/lib.rs:struct:Fahrenheit
+symbol Rust:src/lib.rs:trait:Handler 6-6 "pub trait Handler: Fn(Job) -> Report"
+symbol Rust:src/lib.rs:trait:Conv 7-7 "pub trait Conv<T>"
+symbol Rust:src/lib.rs:method:Conv.conv 7-7 "fn conv(&self) -> T" qualified "Conv.conv" in Rust:src/lib.rs:trait:Conv
+symbol Rust:src/lib.rs:method:Fahrenheit.conv 8-8 "fn conv(&self) -> Celsius" qualified "Fahrenheit.conv" in Rust:src/lib.rs:struct:Fahrenheit
+CONSTRUCTS Rust:src/lib.rs:method:Fahrenheit.conv -> Rust:src/lib.rs:struct:Celsius exact 0.92 file/symbol
+CONSTRUCTS Rust:src/lib.rs:method:Fahrenheit.from -> Rust:src/lib.rs:struct:Fahrenheit exact 0.92 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Fahrenheit -> Rust:src/lib.rs:method:Fahrenheit.conv exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Fahrenheit -> Rust:src/lib.rs:method:Fahrenheit.from exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Conv -> Rust:src/lib.rs:method:Conv.conv exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Conv.conv exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Fahrenheit.conv exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Fahrenheit.from exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Celsius exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Fahrenheit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Job exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Report exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Conv exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Handler exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Fahrenheit -> external:type:From name_only 0.8 external/external
+IMPLEMENTS Rust:src/lib.rs:struct:Fahrenheit -> Rust:src/lib.rs:trait:Conv exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Fahrenheit.conv -> Rust:src/lib.rs:method:Conv.conv exact 0.85 module/symbol
+PARAM_TYPE Rust:src/lib.rs:method:Fahrenheit.from -> Rust:src/lib.rs:struct:Celsius exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:method:Fahrenheit.conv -> Rust:src/lib.rs:struct:Celsius exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Fahrenheit.conv -> Rust:src/lib.rs:struct:Celsius exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Fahrenheit.from -> Rust:src/lib.rs:struct:Celsius exact 0.85 file/symbol
+records sha256 7baaac5d5a629a3bf914c3235322ce9ab68dc25defce4f2b06e2771ee8d42284

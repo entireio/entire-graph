@@ -1,0 +1,41 @@
+fixture-archive v1
+file "lib/foo.ex" 340
+defmodule Foo do
+  def get(x) do
+    helper(x)
+  end
+
+  def get!(x) do
+    other(x)
+  end
+
+  def valid(x) do
+    x
+  end
+
+  def valid?(x) do
+    x
+  end
+
+  def bar do
+    helper(1)
+  end
+
+  def _bar do
+    other(1)
+  end
+
+  def helper(x) do
+    x
+  end
+
+  def other(x) do
+    x
+  end
+
+  def caller(x) do
+    get!(x)
+    valid?(x)
+  end
+end
+

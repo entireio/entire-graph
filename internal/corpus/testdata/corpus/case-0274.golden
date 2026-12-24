@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Main.java" Java
+file "pkg/Status.java" Java
+symbol Java:Main.java:class:Main 2-7 "public class Main"
+symbol Java:Main.java:method:Main.viaLocal 3-3 "public void viaLocal()" qualified "Main.viaLocal" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.viaParam 4-4 "public void viaParam(Status s)" qualified "Main.viaParam" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.imported 5-5 "public void imported()" qualified "Main.imported" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.valid 6-6 "public void valid()" qualified "Main.valid" in Java:Main.java:class:Main
+symbol Java:pkg/Status.java:enum:Status 2-5 "public enum Status"
+symbol Java:pkg/Status.java:method:Status.log 4-4 "public void log()" qualified "Status.log" in Java:pkg/Status.java:enum:Status
+CALLS Java:Main.java:method:Main.imported -> Java:pkg/Status.java:method:Status.log type_inferred 0.81 module/symbol
+CALLS Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:method:Status.log type_inferred 0.85 module/symbol
+CALLS Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:method:Status.log type_inferred 0.83 module/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.imported exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.valid exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaLocal exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaParam exact 1 file/symbol
+CONTAINS Java:pkg/Status.java:enum:Status -> Java:pkg/Status.java:method:Status.log exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Main exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.imported exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.valid exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.viaLocal exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.viaParam exact 1 file/symbol
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:enum:Status exact 1 file/symbol
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:method:Status.log exact 1 file/symbol
+IMPORTS file:Main.java -> file:pkg/Status.java import_resolved 0.9 module/file
+PARAM_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:enum:Status import_resolved 0.85 module/symbol
+records sha256 aebbb7409f6c9895feb3bfcb465d11a3fb1f12f803714d6ba17326688a48d0cc

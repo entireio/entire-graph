@@ -1,0 +1,33 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/p.go" 345
+package p
+
+type Base struct{}
+
+func (b *Base) Log(msg string) {}
+
+type Server struct{ Base }
+
+func (s *Server) Run() {
+	s.Log("x")
+}
+
+type PS struct{ *Base }
+
+func (s *PS) Run() { s.Log("y") }
+
+type Own struct{ Base }
+
+func (o *Own) Log(msg string) {}
+
+func (o *Own) Run() { o.Log("z") }
+
+type Decoy struct{}
+
+func (d *Decoy) Log(msg string) {}
+

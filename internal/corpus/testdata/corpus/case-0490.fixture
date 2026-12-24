@@ -1,0 +1,13 @@
+fixture-archive v1
+file "nested.h" 146
+namespace N {
+class Outer {
+public:
+    class Inner {
+    public:
+        static void Method() { }
+    };
+    void om() { Inner::Method(); }
+};
+}
+

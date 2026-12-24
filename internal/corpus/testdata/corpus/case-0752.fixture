@@ -1,0 +1,53 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "oth/oth.go" 74
+package oth
+
+type X struct{}
+
+func (x *X) Greet() {}
+func (x *X) Log() {}
+
+file "svc/svc.go" 480
+package svc
+
+type Greeter struct{}
+
+func (g *Greeter) Greet() {}
+
+type Logger struct{}
+
+func (l *Logger) Log() {}
+
+type Server struct{ logger *Logger }
+
+func (s *Server) Run() { s.logger.Log() }
+
+func ViaParam(g *Greeter) { g.Greet() }
+
+func ViaVar() {
+	var g Greeter
+	g.Greet()
+}
+
+func ViaLit() {
+	g := &Greeter{}
+	g.Greet()
+}
+
+func ViaVarLit() {
+	var g = Greeter{}
+	g.Greet()
+}
+
+func NewGreeter() *Greeter { return &Greeter{} }
+
+func ViaCtor() {
+	g := NewGreeter()
+	g.Greet()
+}
+

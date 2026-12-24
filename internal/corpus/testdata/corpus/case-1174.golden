@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "q.js" JavaScript
+symbol JavaScript:q.js:function:tag 1-1 "function tag(s)"
+symbol JavaScript:q.js:function:tagged 2-2 "function tagged()"
+symbol JavaScript:q.js:function:ctl 3-3 "function ctl()"
+CALLS JavaScript:q.js:function:ctl -> JavaScript:q.js:function:tag exact 0.92 file/symbol
+DATA_FLOWS JavaScript:q.js:function:tag -> JavaScript:q.js:function:ctl exact 0.75 file/symbol
+DEFINES file:q.js -> JavaScript:q.js:function:ctl exact 1 file/symbol
+DEFINES file:q.js -> JavaScript:q.js:function:tag exact 1 file/symbol
+DEFINES file:q.js -> JavaScript:q.js:function:tagged exact 1 file/symbol
+records sha256 f835263dec6e7a6fb9433ef4744ae839405f4a169cf4f22956ecfde7a85f95d2

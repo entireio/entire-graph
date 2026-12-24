@@ -1,0 +1,40 @@
+fixture-archive v1
+file "Cargo.toml" 59
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+file "src/main.rs" 107
+mod types;
+mod manager;
+mod other;
+pub use types::{StrategyMode as SM};
+
+fn main() {
+    manager::run();
+}
+
+file "src/manager.rs" 218
+use crate::types::{ModeTransition, StrategyMode as Mode, helper};
+use crate::types::Foo;
+
+pub fn run() -> i32 {
+    let t = ModeTransition { a: 1 };
+    let _m = Mode::A;
+    let f = Foo;
+    f.go() + helper() + t.a
+}
+
+file "src/other.rs" 88
+pub struct Foo;
+impl Foo { pub fn go(&self) -> i32 { 2 } }
+pub fn helper() -> i32 { 2 }
+
+file "src/types.rs" 160
+pub struct ModeTransition { pub a: i32 }
+pub enum StrategyMode { A, B }
+pub struct Foo;
+impl Foo { pub fn go(&self) -> i32 { 1 } }
+pub fn helper() -> i32 { 1 }
+

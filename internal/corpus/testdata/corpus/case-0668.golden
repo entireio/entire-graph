@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=1 relations=1 partial_failures=2 completeness=unsafe
+languages JavaScript=semantic Python=semantic
+failure E_PARSE_ERROR "a.js"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 8 near \"function broken( { return 1\""
+failure E_PARSE_ERROR "b.py"  "tree-sitter syntax error nodes present: missing ) at line 1 column 7 near \"def x(:\""
+file "a.js" JavaScript
+file "b.py" Python
+symbol Python:b.py:function:x 1-2 "def x("
+DEFINES file:b.py -> Python:b.py:function:x exact 1 file/symbol
+records sha256 65b81d5992000bda6a9d612cc6c0f1cd35232f3907286a7ec4e4597efaf44bb0

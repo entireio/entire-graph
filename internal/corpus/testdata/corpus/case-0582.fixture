@@ -1,0 +1,25 @@
+fixture-archive v1
+file ".env" 13
+API_KEY=real
+
+file ".env.example" 17
+API_KEY=changeme
+
+file ".env.local" 4
+A=1
+
+file "app.py" 24
+def app():
+    return 1
+
+file "credentials/manager.py" 24
+def mgr():
+    return 1
+
+file "internal/secrets/vault.py" 26
+def vault():
+    return 1
+
+file "secrets/db.json" 8
+{"a":1}
+

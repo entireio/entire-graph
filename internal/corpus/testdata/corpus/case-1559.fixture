@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Base.java" 45
+public class Base<T> { public void ok() {} }
+
+file "Child.java" 163
+public class Child extends Base<Item> implements Comparable<Item> {
+    public int compareTo(Item o) { return 0; }
+    void use(Child c) { c.ok(); c.poison(); }
+}
+
+file "Gen.java" 52
+public class Gen<T extends Item> extends Base<T> {}
+
+file "Item.java" 46
+public class Item { public void poison() {} }
+
+file "Outer.java" 52
+public class Outer { public static class Inner {} }
+
+file "Q.java" 38
+public class Q extends Outer.Inner {}
+

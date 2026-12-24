@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Audio.cs" 122
+namespace G { public class Audio { public static Audio Instance; public void Click() {} public static void Reset() {} } }
+
+file "O.cs" 62
+namespace G { public class Other { public void Click() {} } }
+
+file "U.cs" 276
+namespace G {
+  public class U {
+    private Audio audio;
+    public void A() { Audio.Instance.Click(); }
+    public void B() { Audio.Instance?.Click(); }
+    public void C() { var a = Audio.Instance; a.Click(); }
+    public void Ctl() { audio.Click(); Audio.Reset(); }
+  }
+}
+

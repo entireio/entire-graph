@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "backend/src/b.ts" TypeScript
+file "mobile/lib/m.ts" TypeScript
+symbol TypeScript:backend/src/b.ts:function:b 1-1 "function b()"
+symbol TypeScript:backend/src/b.ts:function:b2 2-2 "function b2()"
+symbol TypeScript:mobile/lib/m.ts:function:m 1-1 "function m()"
+DEFINES file:backend/src/b.ts -> TypeScript:backend/src/b.ts:function:b exact 1 file/symbol
+DEFINES file:backend/src/b.ts -> TypeScript:backend/src/b.ts:function:b2 exact 1 file/symbol
+DEFINES file:mobile/lib/m.ts -> TypeScript:mobile/lib/m.ts:function:m exact 1 file/symbol
+records sha256 5e070a73ab19e1963e0fa69a8f09acc228dd1e9d6b4ffb0d132d5e22bb28caad

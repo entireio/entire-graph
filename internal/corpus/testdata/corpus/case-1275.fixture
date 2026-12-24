@@ -1,0 +1,19 @@
+fixture-archive v1
+file "bar.h" 71
+#ifndef BAR_H
+#define BAR_H
+int bar(void);
+struct Q { int x; };
+#endif
+
+file "foo.h" 70
+#ifndef FOO_H
+#define FOO_H
+int foo(void);
+struct P { int x; };
+#endif
+file "k.hpp" 42
+#pragma once
+class K { public: int m(); };
+file "only.c" 28
+int only(void) { return 1; }

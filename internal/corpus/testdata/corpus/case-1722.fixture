@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.py" 124
+def verify_sig(tok):
+    return legacy_check(tok)
+
+def legacy_check(t):
+    return True
+
+def new_check(t):
+    return False
+

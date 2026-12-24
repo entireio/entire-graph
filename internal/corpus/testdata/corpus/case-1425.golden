@@ -1,0 +1,22 @@
+stats files=5 parsed=5 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic Vue=semantic
+file "src/components/SiteHeader.vue" Vue
+file "src/index.ts" TypeScript
+file "src/lib/helper.ts" TypeScript
+file "src/main.ts" TypeScript
+file "tsconfig.json" JSON
+symbol Vue:src/components/SiteHeader.vue:document:SiteHeader 1-5 "html document SiteHeader"
+symbol Vue:src/components/SiteHeader.vue:component:SiteHeader 1-5 "Vue component SiteHeader"
+symbol TypeScript:src/lib/helper.ts:function:tsHelper 1-1 "function tsHelper()"
+symbol TypeScript:src/main.ts:function:boot 3-3 "function boot()"
+CALLS TypeScript:src/main.ts:function:boot -> TypeScript:src/lib/helper.ts:function:tsHelper import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/lib/helper.ts:function:tsHelper -> TypeScript:src/main.ts:function:boot import_resolved 0.75 module/symbol
+DEFINES file:src/components/SiteHeader.vue -> Vue:src/components/SiteHeader.vue:component:SiteHeader exact 1 file/symbol
+DEFINES file:src/components/SiteHeader.vue -> Vue:src/components/SiteHeader.vue:document:SiteHeader exact 1 file/symbol
+DEFINES file:src/lib/helper.ts -> TypeScript:src/lib/helper.ts:function:tsHelper exact 1 file/symbol
+DEFINES file:src/main.ts -> TypeScript:src/main.ts:function:boot exact 1 file/symbol
+IMPORTS file:src/index.ts -> file:src/components/SiteHeader.vue import_resolved 0.95 module/file
+IMPORTS file:src/index.ts -> file:src/lib/helper.ts import_resolved 0.95 module/file
+IMPORTS file:src/main.ts -> file:src/components/SiteHeader.vue import_resolved 0.9 module/file
+IMPORTS file:src/main.ts -> file:src/lib/helper.ts import_resolved 0.9 module/file
+records sha256 8fea22314759c2468d45a8013f4c23ef8f2e941a41a7852acdfa19aab49c8577

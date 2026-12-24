@@ -1,0 +1,21 @@
+fixture-archive v1
+file "main.R" 117
+source("util.R")
+library(dplyr)
+run <- function() {
+  p <- Person$new()
+  p$greet()
+  dplyr::filter(1)
+  helper(2)
+}
+
+file "script" 52
+#!/usr/bin/env Rscript
+run2 <- function() helper(3)
+
+file "util.R" 113
+helper <- function(x) x + 1
+Person <- R6::R6Class("Person", public = list(
+  greet = function() { helper(1) }
+))
+

@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "base.py" Python
+file "child.py" Python
+external external:import:base.Base import "base.Base"
+external external:import:base.Config import "base.Config"
+symbol Python:base.py:class:Base 1-3 "class Base"
+symbol Python:base.py:method:Base.go 2-3 "def go(self)" qualified "Base.go" in Python:base.py:class:Base
+symbol Python:base.py:class:Config 5-6 "class Config"
+symbol Python:child.py:class:Child 3-5 "class Child(Base)"
+symbol Python:child.py:method:Child.run 4-5 "def run(self, cfg: Config) -> Config" qualified "Child.run" in Python:child.py:class:Child
+CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.go exact 1 file/symbol
+CONTAINS Python:child.py:class:Child -> Python:child.py:method:Child.run exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:class:Base exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:class:Config exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:method:Base.go exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:Child exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:method:Child.run exact 1 file/symbol
+EXTENDS Python:child.py:class:Child -> Python:base.py:class:Base name_only 0.85 module/symbol
+IMPORTS file:child.py -> external:import:base.Base name_only 0.8 external/external
+IMPORTS file:child.py -> external:import:base.Config name_only 0.8 external/external
+IMPORTS file:child.py -> file:base.py import_resolved 0.88 module/file
+INHERITS Python:child.py:class:Child -> Python:base.py:class:Base name_only 0.85 module/symbol
+PARAM_TYPE Python:child.py:method:Child.run -> Python:base.py:class:Config import_resolved 0.85 module/symbol
+RETURNS_TYPE Python:child.py:method:Child.run -> Python:base.py:class:Config import_resolved 0.85 module/symbol
+USES_TYPE Python:child.py:method:Child.run -> Python:base.py:class:Config import_resolved 0.85 module/symbol
+records sha256 4d826e3401cb966953baff146ba59ebffa4bae035afb7311674e1f33c2523846

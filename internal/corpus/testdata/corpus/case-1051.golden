@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:enum:Shape 1-1 "pub enum Shape"
+symbol Rust:src/lib.rs:function:mk 2-2 "pub fn mk() -> Shape"
+symbol Rust:src/lib.rs:function:mk2 3-3 "pub fn mk2() -> Shape"
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:enum:Shape exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:mk exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:mk2 exact 1 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:mk2 -> Rust:src/lib.rs:enum:Shape exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:mk -> Rust:src/lib.rs:enum:Shape exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:mk2 -> Rust:src/lib.rs:enum:Shape exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:mk -> Rust:src/lib.rs:enum:Shape exact 0.85 file/symbol
+records sha256 153e017f33549ee1bf83c0e4ec4589b36a6f9aef09946efccf47ad5bd349af2c

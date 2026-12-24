@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "s.sh" Bash
+symbol Bash:s.sh:function:helper 2-4 "helper()"
+symbol Bash:s.sh:function:unq 5-8 "unq()"
+symbol Bash:s.sh:function:quo 9-12 "quo()"
+symbol Bash:s.sh:function:loc 13-16 "loc()"
+CALLS Bash:s.sh:function:loc -> Bash:s.sh:function:helper exact 0.92 file/symbol
+CALLS Bash:s.sh:function:quo -> Bash:s.sh:function:helper exact 0.92 file/symbol
+CALLS Bash:s.sh:function:unq -> Bash:s.sh:function:helper exact 0.92 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:helper exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:loc exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:quo exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:unq exact 1 file/symbol
+records sha256 cb08a9fe486f68894adc4476e305aae18c9f5a8a16cea3855095eb6cf5f85c14

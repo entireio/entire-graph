@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.jsx" 38
+export function A(){ return <div/>; }
+
+file "b.js" 33
+export function b(){ return 1; }
+
+file "c.tsx" 38
+export function C(){ return <div/>; }
+
+file "d.mjs" 33
+export function d(){ return 1; }
+
+file "e.cjs" 46
+function e(){ return 1; } module.exports={e};
+
+file "f.mts" 42
+export function f(): number { return 1; }
+

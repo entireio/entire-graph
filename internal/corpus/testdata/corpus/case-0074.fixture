@@ -1,0 +1,17 @@
+fixture-archive v1
+file "emp.sql" 122
+CREATE TABLE employees (id INT, name TEXT);
+CREATE FUNCTION get_emp(p_id INT) RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql;
+
+file "emp_body.pkb" 122
+CREATE TABLE employees (id INT, name TEXT);
+CREATE FUNCTION get_emp(p_id INT) RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql;
+
+file "emp_spec.pks" 122
+CREATE TABLE employees (id INT, name TEXT);
+CREATE FUNCTION get_emp(p_id INT) RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql;
+
+file "util.pls" 122
+CREATE TABLE employees (id INT, name TEXT);
+CREATE FUNCTION get_emp(p_id INT) RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql;
+

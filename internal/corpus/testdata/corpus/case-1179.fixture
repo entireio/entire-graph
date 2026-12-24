@@ -1,0 +1,8 @@
+fixture-archive v1
+file "types.ts" 56
+export interface Owner { retire(): void; keep(): void }
+
+file "use.ts" 129
+import { Owner } from './types';
+export function run(owner: Owner) { const { retire: finish, keep } = owner; finish(); keep(); }
+

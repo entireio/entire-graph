@@ -1,0 +1,13 @@
+fixture-archive v1
+file "cli.hpp" 172
+namespace N {
+    public ref class Wrapper {
+    public:
+        static void Init() { }
+        static System::String^ Name() { return gcnew System::String(""); }
+    };
+}
+
+file "nested.h" 104
+namespace N { class Outer { public: class Inner { public: static void Method() { } }; void om() {} }; }
+

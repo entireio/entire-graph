@@ -1,0 +1,20 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/kind_string.go" 126
+package p
+
+type Kind int
+
+func _() {
+	var x [1]struct{}
+	_ = x[0]
+}
+
+func _() {}
+
+func (k Kind) String() string { return "" }
+

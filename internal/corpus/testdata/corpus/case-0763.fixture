@@ -1,0 +1,31 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/p.go" 390
+package p
+
+type Item struct{}
+
+type Box[T any] struct{ val T }
+
+func (b *Box[T]) Get() T { return b.val }
+
+type Plain struct{}
+
+func (p *Plain) Get() int { return 1 }
+
+func UseBox(b *Box[Item]) Item { return b.Get() }
+
+func UsePlain(p *Plain) int { return p.Get() }
+
+type K struct{}
+
+func Ident[K comparable](k K) K { return k }
+
+type Pair[A, B any] struct{}
+
+func (p Pair[A, B]) Swap() {}
+

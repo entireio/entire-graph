@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.cs" 284
+namespace T;
+public class ApiTestingWebApplication {}
+public class Other {}
+public interface IClassFixture<T> {}
+public class MyTests : IClassFixture<ApiTestingWebApplication> {
+    private List<ApiTestingWebApplication> apps;
+    private Other plain;
+    public void M(Other o) {}
+}
+

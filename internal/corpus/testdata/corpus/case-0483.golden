@@ -1,0 +1,29 @@
+stats files=1 parsed=1 symbols=8 relations=17 partial_failures=0 completeness=ok
+languages C=semantic
+file "ops.c" C
+symbol C:ops.c:struct:ops 1-1 "struct ops"
+symbol C:ops.c:field:ops.run 1-1 "(*run)(void) int" qualified "ops.run" in C:ops.c:struct:ops
+symbol C:ops.c:field:ops.stop 1-1 "(*stop)(void) int" qualified "ops.stop" in C:ops.c:struct:ops
+symbol C:ops.c:function:run 2-2 "int run(void)"
+symbol C:ops.c:function:stop 3-3 "int stop(void)"
+symbol C:ops.c:function:via_ptr 4-4 "int via_ptr(struct ops *ops)"
+symbol C:ops.c:function:via_val 5-5 "int via_val(struct ops o)"
+symbol C:ops.c:function:direct 6-6 "int direct(void)"
+CALLS C:ops.c:function:direct -> C:ops.c:function:run exact 0.92 file/symbol
+CALLS C:ops.c:function:via_ptr -> C:ops.c:function:run exact 0.92 file/symbol
+CONTAINS C:ops.c:struct:ops -> C:ops.c:field:ops.run exact 1 file/symbol
+CONTAINS C:ops.c:struct:ops -> C:ops.c:field:ops.stop exact 1 file/symbol
+DATA_FLOWS C:ops.c:function:run -> C:ops.c:function:direct exact 0.75 file/symbol
+DEFINES file:ops.c -> C:ops.c:field:ops.run exact 1 file/symbol
+DEFINES file:ops.c -> C:ops.c:field:ops.stop exact 1 file/symbol
+DEFINES file:ops.c -> C:ops.c:function:direct exact 1 file/symbol
+DEFINES file:ops.c -> C:ops.c:function:run exact 1 file/symbol
+DEFINES file:ops.c -> C:ops.c:function:stop exact 1 file/symbol
+DEFINES file:ops.c -> C:ops.c:function:via_ptr exact 1 file/symbol
+DEFINES file:ops.c -> C:ops.c:function:via_val exact 1 file/symbol
+DEFINES file:ops.c -> C:ops.c:struct:ops exact 1 file/symbol
+PARAM_TYPE C:ops.c:function:via_ptr -> C:ops.c:struct:ops exact 0.85 file/symbol
+PARAM_TYPE C:ops.c:function:via_val -> C:ops.c:struct:ops exact 0.85 file/symbol
+USES_TYPE C:ops.c:function:via_ptr -> C:ops.c:struct:ops exact 0.85 file/symbol
+USES_TYPE C:ops.c:function:via_val -> C:ops.c:struct:ops exact 0.85 file/symbol
+records sha256 dc03cb6c7121fe331904053b19e6592a7cdc2faaa50b111350ee230996ea37be

@@ -1,0 +1,19 @@
+fixture-archive v1
+file "m.py" 234
+class A:
+    @property
+    def total(self):
+        return 1
+
+    def helper(self):
+        return 2
+
+    def use(self):
+        return self.total
+
+    def use_call(self):
+        return self.helper()
+
+def f(a: A):
+    return a.total
+

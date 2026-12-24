@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "m.jl" Julia
+symbol Julia:m.jl:function:helper 1-1 "helper(x)"
+symbol Julia:m.jl:function:sayhello 2-4 "macro sayhello(name)"
+symbol Julia:m.jl:function:ctl 10-12 "function ctl()"
+CALLS Julia:m.jl:function:ctl -> Julia:m.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:m.jl:function:sayhello -> Julia:m.jl:function:helper exact 0.92 file/symbol
+DATA_FLOWS Julia:m.jl:function:sayhello -> Julia:m.jl:function:helper exact 0.7 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:ctl exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:helper exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:sayhello exact 1 file/symbol
+records sha256 6918ff520dd90372050e7c97b6b655a7d5188a9a6deec3786a10228d19473c0b

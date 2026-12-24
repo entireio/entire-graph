@@ -1,0 +1,15 @@
+fixture-archive v1
+file "lib/a/util.dart" 20
+int compute() => 1;
+
+file "lib/b/util.dart" 20
+int compute() => 2;
+
+file "lib/main/m.dart" 50
+import '../b/util.dart';
+
+int run() => compute();
+
+file "pubspec.yaml" 10
+name: app
+

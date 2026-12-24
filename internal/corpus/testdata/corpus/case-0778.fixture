@@ -1,0 +1,22 @@
+fixture-archive v1
+file "foo.c" 46
+#include "foo.h"
+int foo_fn(int x){return x;}
+
+file "foo.h" 17
+int foo_fn(int);
+
+file "main.c" 51
+#include "foo.h"
+int main(void){return foo_fn(1);}
+
+file "src/index.js" 30
+export function b(){return 1}
+
+file "src/index.ts" 30
+export function a(){return 1}
+
+file "src/use.ts" 59
+import {a} from './index';
+export function u(){return a()}
+

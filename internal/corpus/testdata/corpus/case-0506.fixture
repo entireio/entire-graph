@@ -1,0 +1,17 @@
+fixture-archive v1
+file "fwd.h" 38
+class Service;
+void take(Service* s);
+
+file "service.cpp" 79
+#include "service.h"
+void Service::Run() {}
+int Service::Count() { return 0; }
+
+file "service.h" 52
+class Service { public: void Run(); int Count(); };
+
+file "use.cpp" 56
+#include "service.h"
+void Use() { Service s; s.Run(); }
+

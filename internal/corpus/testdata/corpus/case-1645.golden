@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Go=semantic Python=semantic
+file "a.go" Go
+file "b.py" Python
+symbol Go:a.go:function:GoHelper 3-3 "func GoHelper() int"
+symbol Go:a.go:function:main 5-5 "func main()"
+symbol Python:b.py:function:py_helper 1-2 "def py_helper()"
+symbol Python:b.py:function:py_main 4-5 "def py_main()"
+CALLS Go:a.go:function:main -> Go:a.go:function:GoHelper exact 0.92 file/symbol
+CALLS Python:b.py:function:py_main -> Python:b.py:function:py_helper exact 0.92 file/symbol
+DATA_FLOWS Python:b.py:function:py_helper -> Python:b.py:function:py_main exact 0.75 file/symbol
+DEFINES file:a.go -> Go:a.go:function:GoHelper exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:main exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:py_helper exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:py_main exact 1 file/symbol
+records sha256 44a9698177facd1a3a518e5122b150764300ab291efcae880052f465af97e9ea

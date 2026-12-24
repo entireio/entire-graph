@@ -1,0 +1,33 @@
+fixture-archive v1
+file "a.ex" 177
+defmodule ChatServer.Channels do
+  def create_channel(attrs) do
+    attrs
+  end
+
+  def list_channels() do
+    []
+  end
+
+  def local_caller(a) do
+    create_channel(a)
+  end
+end
+
+file "b.ex" 253
+defmodule ChatServer.Api do
+  alias ChatServer.Channels
+
+  def full(attrs) do
+    ChatServer.Channels.create_channel(attrs)
+  end
+
+  def aliased(attrs) do
+    Channels.create_channel(attrs)
+  end
+
+  def lists() do
+    Channels.list_channels()
+  end
+end
+

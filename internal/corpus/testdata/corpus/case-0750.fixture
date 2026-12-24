@@ -1,0 +1,21 @@
+fixture-archive v1
+file "bin/lib/x.sh" 18
+xfn() { echo x; }
+
+file "bin/lib/z.sh" 18
+zfn() { echo z; }
+
+file "bin/run.sh" 158
+#!/bin/bash
+SCRIPT="$0"
+source "$(dirname "$SCRIPT")/lib/x.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/../lib/y.sh"
+source ./lib/z.sh
+xfn
+yfn
+zfn
+
+file "lib/y.sh" 18
+yfn() { echo y; }
+

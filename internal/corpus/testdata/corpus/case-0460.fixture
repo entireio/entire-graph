@@ -1,0 +1,13 @@
+fixture-archive v1
+file "k.sh" 147
+#!/bin/bash
+ok() { return 0; }
+first() { return 1; }
+main() {
+  if first "$1"; then
+    v=a w="$(echo b)"
+  elif ok "$1"; then
+    echo yes
+  fi
+}
+

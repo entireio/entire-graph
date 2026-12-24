@@ -1,0 +1,56 @@
+fixture-archive v1
+file "child.py" 258
+import pkg.base
+from pkg.base import Base as B
+from pkg import Base
+from pkg.base import GBase
+from y.dup import Dup
+
+
+class A(B):
+    pass
+
+
+class C(Base):
+    pass
+
+
+class D(pkg.base.Base):
+    pass
+
+
+class E(GBase[int]):
+    pass
+
+
+class F(Dup):
+    pass
+
+file "pkg/__init__.py" 23
+from .base import Base
+
+file "pkg/base.py" 139
+from typing import Generic, TypeVar
+T = TypeVar("T")
+
+
+class Base:
+    def run(self):
+        return 1
+
+
+class GBase(Generic[T]):
+    pass
+
+file "x/__init__.py" 0
+
+file "x/dup.py" 20
+class Dup:
+    pass
+
+file "y/__init__.py" 0
+
+file "y/dup.py" 20
+class Dup:
+    pass
+

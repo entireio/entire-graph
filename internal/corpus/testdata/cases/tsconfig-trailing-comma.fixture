@@ -1,0 +1,36 @@
+fixture-archive v1
+file "generated/g.ts" 27
+export function genFn() {}
+
+file "src/app/bare.ts" 30
+export function baseOnly() {}
+
+file "src/app/main.ts" 378
+import { coreFn } from "@core";
+import { utilFn } from "@utils/u";
+import { deepFn } from "@utils/deep/d";
+import { implFn } from "pre-x-suf";
+import { genFn } from "@multi/g";
+import { baseOnly } from "src/app/bare";
+import { coreFn as c2 } from "@/core";
+import React from "react";
+export function main() { coreFn(); utilFn(); deepFn(); implFn(); genFn(); baseOnly(); c2(); }
+
+file "src/app/x.impl.ts" 28
+export function implFn() {}
+
+file "src/core/index.ts" 28
+export function coreFn() {}
+
+file "src/utils/deep/d.ts" 28
+export function deepFn() {}
+
+file "src/utils/u.ts" 28
+export function utilFn() {}
+
+file "tsconfig.json" 260
+{
+ // c
+ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"], "@core": ["src/core/index.ts"], "@utils/*": ["src/utils/*"], "@utils/deep/*": ["src/utils/deep/*"], "pre-*-suf": ["src/app/*.impl.ts"], "@multi/*": ["missing/*", "generated/*"] }, },
+}
+

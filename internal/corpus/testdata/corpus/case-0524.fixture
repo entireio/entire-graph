@@ -1,0 +1,24 @@
+fixture-archive v1
+file "IReport.java" 42
+interface IReport {
+    String build();
+}
+
+file "Report.java" 150
+class Report implements IReport {
+    public String build() {
+        return format();
+    }
+    private String format() {
+        return "";
+    }
+}
+
+file "User.java" 79
+class User {
+    private IReport r;
+    void go() {
+        r.build();
+    }
+}
+

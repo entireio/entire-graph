@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages Python=semantic
+file "base.py" Python
+file "child.py" Python
+external external:import:base.Base import "base.Base"
+symbol Python:base.py:class:Base 1-8 "class Base"
+symbol Python:base.py:method:Base.helper 2-3 "def helper(self)" qualified "Base.helper" in Python:base.py:class:Base
+symbol Python:base.py:method:Base.make 4-6 "def make(cls)" qualified "Base.make" in Python:base.py:class:Base
+symbol Python:base.py:method:Base.over 7-8 "def over(self)" qualified "Base.over" in Python:base.py:class:Base
+symbol Python:child.py:class:Child 3-10 "class Child(Base)"
+symbol Python:child.py:method:Child.run 4-5 "def run(self)" qualified "Child.run" in Python:child.py:class:Child
+symbol Python:child.py:method:Child.build 6-8 "def build(cls)" qualified "Child.build" in Python:child.py:class:Child
+symbol Python:child.py:method:Child.over 9-10 "def over(self)" qualified "Child.over" in Python:child.py:class:Child
+CALLS Python:child.py:method:Child.run -> Python:base.py:method:Base.helper type_inferred 0.82 module/symbol
+CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.helper exact 1 file/symbol
+CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.make exact 1 file/symbol
+CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.over exact 1 file/symbol
+CONTAINS Python:child.py:class:Child -> Python:child.py:method:Child.build exact 1 file/symbol
+CONTAINS Python:child.py:class:Child -> Python:child.py:method:Child.over exact 1 file/symbol
+CONTAINS Python:child.py:class:Child -> Python:child.py:method:Child.run exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:class:Base exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:method:Base.helper exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:method:Base.make exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:method:Base.over exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:Child exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:method:Child.build exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:method:Child.over exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:method:Child.run exact 1 file/symbol
+EXTENDS Python:child.py:class:Child -> Python:base.py:class:Base name_only 0.85 module/symbol
+IMPORTS file:child.py -> external:import:base.Base name_only 0.8 external/external
+IMPORTS file:child.py -> file:base.py import_resolved 0.88 module/file
+INHERITS Python:child.py:class:Child -> Python:base.py:class:Base name_only 0.85 module/symbol
+OVERRIDES Python:child.py:method:Child.over -> Python:base.py:method:Base.over exact 0.85 module/symbol
+records sha256 4976a03e4226a439a053581ef89d549f1ac87f066e23a0495f432bfc1502a20f

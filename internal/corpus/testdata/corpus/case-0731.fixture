@@ -1,0 +1,35 @@
+fixture-archive v1
+file "src/com/example/app/JavaUser.java" 219
+package com.example.app;
+import com.example.log.Logger;
+import com.example.ui.BaseScreen;
+public class JavaUser extends BaseScreen {
+    public void run() {
+        Logger l = new Logger();
+        l.info("x");
+    }
+}
+
+file "src/com/example/app/KotlinUser.kt" 190
+package com.example.app
+import com.example.log.Logger
+import com.example.ui.BaseScreen
+class KotlinUser : BaseScreen() {
+    fun run() {
+        val l = Logger()
+        l.info("x")
+    }
+}
+
+file "src/com/example/log/Logger.java" 83
+package com.example.log;
+public class Logger {
+    public void info(String s) {}
+}
+
+file "src/com/example/ui/BaseScreen.kt" 72
+package com.example.ui
+open class BaseScreen {
+    open fun show() {}
+}
+

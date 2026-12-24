@@ -1,0 +1,24 @@
+stats files=7 parsed=7 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "packages/api/src/main.ts" TypeScript
+file "packages/api/src/util.ts" TypeScript
+file "packages/api/tsconfig.json" JSON
+file "packages/web/src/main.ts" TypeScript
+file "packages/web/src/util.ts" TypeScript
+file "packages/web/tsconfig.json" JSON
+file "tooling/base.json" JSON
+symbol TypeScript:packages/api/src/main.ts:function:main_api 2-2 "function main_api()"
+symbol TypeScript:packages/api/src/util.ts:function:help 1-1 "function help()"
+symbol TypeScript:packages/web/src/main.ts:function:main_web 2-2 "function main_web()"
+symbol TypeScript:packages/web/src/util.ts:function:help 1-1 "function help()"
+CALLS TypeScript:packages/api/src/main.ts:function:main_api -> TypeScript:packages/api/src/util.ts:function:help import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/src/main.ts:function:main_web -> TypeScript:packages/web/src/util.ts:function:help import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:packages/api/src/util.ts:function:help -> TypeScript:packages/api/src/main.ts:function:main_api import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:packages/web/src/util.ts:function:help -> TypeScript:packages/web/src/main.ts:function:main_web import_resolved 0.75 module/symbol
+DEFINES file:packages/api/src/main.ts -> TypeScript:packages/api/src/main.ts:function:main_api exact 1 file/symbol
+DEFINES file:packages/api/src/util.ts -> TypeScript:packages/api/src/util.ts:function:help exact 1 file/symbol
+DEFINES file:packages/web/src/main.ts -> TypeScript:packages/web/src/main.ts:function:main_web exact 1 file/symbol
+DEFINES file:packages/web/src/util.ts -> TypeScript:packages/web/src/util.ts:function:help exact 1 file/symbol
+IMPORTS file:packages/api/src/main.ts -> file:packages/api/src/util.ts import_resolved 0.9 module/file
+IMPORTS file:packages/web/src/main.ts -> file:packages/web/src/util.ts import_resolved 0.9 module/file
+records sha256 7efc919921b849a8b95ce81de8ee4090df545fcfce95977f74a63237654522e1

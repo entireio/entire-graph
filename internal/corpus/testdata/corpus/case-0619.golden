@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=1 completeness=unsafe
+languages Dart=semantic
+failure E_PARSE_ERROR "t.dart"  "tree-sitter syntax error nodes present: missing Function at line 2 column 24 near \"typedef Identity<T> = T;\""
+file "t.dart" Dart
+symbol Dart:t.dart:class:A 1-1 "class A"
+symbol Dart:t.dart:type:Identity 2-2 "typedef Identity<T> = T"
+symbol Dart:t.dart:function:f 3-3 "void f()"
+DEFINES file:t.dart -> Dart:t.dart:class:A exact 1 file/symbol
+DEFINES file:t.dart -> Dart:t.dart:function:f exact 1 file/symbol
+DEFINES file:t.dart -> Dart:t.dart:type:Identity exact 1 file/symbol
+records sha256 03f2b5503d30139ed996e0b4ccfbadb9c943e1e5bc79d372ff6824a01fba6c1b

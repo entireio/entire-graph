@@ -1,0 +1,50 @@
+fixture-archive v1
+file "api/Cargo.toml" 58
+[package]
+name = "api"
+version = "0.1.0"
+edition = "2021"
+
+file "api/src/billing.rs" 406
+pub struct Billing;
+impl Billing {
+    fn checkout_owner(&self) -> u32 { 1 }
+    fn destroy_inner() -> u32 { 2 }
+    pub async fn billing_history(&self) -> u32 { self.checkout_owner() + Self::destroy_inner() }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn t1() { let b = Billing; assert_eq!(b.checkout_owner(), 1); }
+    #[test]
+    fn t2() { assert_eq!(Billing::destroy_inner(), 2); }
+}
+
+file "api/src/dispatch.rs" 86
+use crate::jobs;
+pub fn run() -> u32 {
+    jobs::enqueue(1) + crate::jobs::worker()
+}
+
+file "api/src/jobs.rs" 119
+pub fn enqueue(n: u32) -> u32 { n + 1 }
+// a comment only
+pub fn worker() -> u32 { 1 }
+pub fn brand_new() -> u32 { 3 }
+
+file "api/src/main.rs" 68
+mod jobs;
+mod dispatch;
+mod billing;
+fn main() { dispatch::run(); }
+
+file "web/src/toast.tsx" 231
+export function ToastProvider() {
+  const queue: number[] = [];
+  function enqueue(n: number) { queue.push(n); }
+  enqueue(1);
+  return null;
+}
+export class Runner { start() { const q = { enqueue(x: number) {} }; q.enqueue(2); } }
+

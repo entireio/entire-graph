@@ -1,0 +1,58 @@
+stats files=1 parsed=1 symbols=18 relations=36 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:T 1-9 "public class T"
+symbol C#:A.cs:method:T.Action 2-2 "public void Action()" qualified "T.Action" in C#:A.cs:class:T
+symbol C#:A.cs:method:T._Action 3-3 "private void _Action()" qualified "T._Action" in C#:A.cs:class:T
+symbol C#:A.cs:method:T.Load 4-4 "public void Load()" qualified "T.Load" in C#:A.cs:class:T
+symbol C#:A.cs:method:T.load 5-5 "public void load()" qualified "T.load" in C#:A.cs:class:T
+symbol C#:A.cs:field:T.Size 6-6 "Size int" qualified "T.Size" in C#:A.cs:class:T
+symbol C#:A.cs:field:T._Size 7-7 "_Size int" qualified "T._Size" in C#:A.cs:class:T
+symbol C#:A.cs:method:T.Leaf 8-8 "void Leaf()" qualified "T.Leaf" in C#:A.cs:class:T
+symbol C#:A.cs:class:Pair 10-10 "public class Pair"
+symbol C#:A.cs:method:Pair.M 10-10 "public void M()" qualified "Pair.M" in C#:A.cs:class:Pair
+symbol C#:A.cs:class:_Pair 11-11 "public class _Pair"
+symbol C#:A.cs:method:_Pair.M 11-11 "public void M()" qualified "_Pair.M" in C#:A.cs:class:_Pair
+symbol C#:A.cs:class:Z 12-12 "public class Z : _Pair"
+symbol C#:A.cs:class:BaseP 13-13 "public class BaseP"
+symbol C#:A.cs:method:BaseP._Put 13-13 "public void _Put()" qualified "BaseP._Put" in C#:A.cs:class:BaseP
+symbol C#:A.cs:class:Mid 14-14 "public class Mid : BaseP"
+symbol C#:A.cs:class:GrandBase 15-15 "public class GrandBase"
+symbol C#:A.cs:method:GrandBase.Put 15-15 "public void Put()" qualified "GrandBase.Put" in C#:A.cs:class:GrandBase
+CALLS C#:A.cs:method:T.Action -> C#:A.cs:method:T._Action exact 0.92 file/symbol
+CALLS C#:A.cs:method:T._Action -> C#:A.cs:method:T.Leaf exact 0.92 file/symbol
+CALLS C#:A.cs:method:T.load -> C#:A.cs:method:T.Leaf exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:BaseP -> C#:A.cs:method:BaseP._Put exact 1 file/symbol
+CONTAINS C#:A.cs:class:GrandBase -> C#:A.cs:method:GrandBase.Put exact 1 file/symbol
+CONTAINS C#:A.cs:class:Pair -> C#:A.cs:method:Pair.M exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:field:T.Size exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:field:T._Size exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T.Action exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T.Leaf exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T.Load exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T._Action exact 1 file/symbol
+CONTAINS C#:A.cs:class:T -> C#:A.cs:method:T.load exact 1 file/symbol
+CONTAINS C#:A.cs:class:_Pair -> C#:A.cs:method:_Pair.M exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:BaseP exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:GrandBase exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Mid exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Pair exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:T exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Z exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:_Pair exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:T.Size exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:T._Size exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:BaseP._Put exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:GrandBase.Put exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Pair.M exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T.Action exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T.Leaf exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T.Load exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T._Action exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:T.load exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:_Pair.M exact 1 file/symbol
+EXTENDS C#:A.cs:class:Mid -> C#:A.cs:class:BaseP exact 0.7 file/symbol
+EXTENDS C#:A.cs:class:Z -> C#:A.cs:class:_Pair exact 0.7 file/symbol
+INHERITS C#:A.cs:class:Mid -> C#:A.cs:class:BaseP exact 0.7 file/symbol
+INHERITS C#:A.cs:class:Z -> C#:A.cs:class:_Pair exact 0.7 file/symbol
+records sha256 d870007f5a4edb91c8151459f3cd1c0dc0ea354d69be1e85a00e3883e3e552b3

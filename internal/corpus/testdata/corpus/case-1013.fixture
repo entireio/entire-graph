@@ -1,0 +1,19 @@
+fixture-archive v1
+file "mod.py" 224
+def main():
+    pass
+
+def target():
+    pass
+
+def caller():
+    from absent_external_package import main
+    main()
+
+def caller_alias():
+    import absent_external_package.x as target
+    target()
+
+def control():
+    main()
+

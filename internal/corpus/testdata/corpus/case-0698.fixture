@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.py" 118
+import requests
+import local_mod
+
+def fetch():
+    return requests.get("x")
+
+def use():
+    return local_mod.helper()
+
+file "local_mod.py" 27
+def helper():
+    return 1
+

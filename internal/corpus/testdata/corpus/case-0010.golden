@@ -1,0 +1,34 @@
+stats files=5 parsed=5 symbols=10 relations=16 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "caller.php" PHP
+file "m1.php" PHP
+file "m2.php" PHP
+file "m3.php" PHP
+file "m4.php" PHP
+symbol PHP:caller.php:function:run 2-4 "function run($x)"
+symbol PHP:caller.php:function:run2 5-8 "function run2()"
+symbol PHP:m1.php:class:Model1 2-4 "class Model1"
+symbol PHP:m1.php:method:Model1.get 3-3 "public function get()" qualified "Model1.get" in PHP:m1.php:class:Model1
+symbol PHP:m2.php:class:Model2 2-4 "class Model2"
+symbol PHP:m2.php:method:Model2.get 3-3 "public function get()" qualified "Model2.get" in PHP:m2.php:class:Model2
+symbol PHP:m3.php:class:Model3 2-4 "class Model3"
+symbol PHP:m3.php:method:Model3.get 3-3 "public function get()" qualified "Model3.get" in PHP:m3.php:class:Model3
+symbol PHP:m4.php:class:Model4 2-4 "class Model4"
+symbol PHP:m4.php:method:Model4.get 3-3 "public function get()" qualified "Model4.get" in PHP:m4.php:class:Model4
+CALLS PHP:caller.php:function:run2 -> PHP:m2.php:method:Model2.get type_inferred 0.85 module/symbol
+CONSTRUCTS PHP:caller.php:function:run2 -> PHP:m2.php:class:Model2 import_resolved 0.86 module/symbol
+CONTAINS PHP:m1.php:class:Model1 -> PHP:m1.php:method:Model1.get exact 1 file/symbol
+CONTAINS PHP:m2.php:class:Model2 -> PHP:m2.php:method:Model2.get exact 1 file/symbol
+CONTAINS PHP:m3.php:class:Model3 -> PHP:m3.php:method:Model3.get exact 1 file/symbol
+CONTAINS PHP:m4.php:class:Model4 -> PHP:m4.php:method:Model4.get exact 1 file/symbol
+DEFINES file:caller.php -> PHP:caller.php:function:run exact 1 file/symbol
+DEFINES file:caller.php -> PHP:caller.php:function:run2 exact 1 file/symbol
+DEFINES file:m1.php -> PHP:m1.php:class:Model1 exact 1 file/symbol
+DEFINES file:m1.php -> PHP:m1.php:method:Model1.get exact 1 file/symbol
+DEFINES file:m2.php -> PHP:m2.php:class:Model2 exact 1 file/symbol
+DEFINES file:m2.php -> PHP:m2.php:method:Model2.get exact 1 file/symbol
+DEFINES file:m3.php -> PHP:m3.php:class:Model3 exact 1 file/symbol
+DEFINES file:m3.php -> PHP:m3.php:method:Model3.get exact 1 file/symbol
+DEFINES file:m4.php -> PHP:m4.php:class:Model4 exact 1 file/symbol
+DEFINES file:m4.php -> PHP:m4.php:method:Model4.get exact 1 file/symbol
+records sha256 dc29ca65fbbef71e031bd6fec96476c274a3d89bf8475f03c37387c92922af6f

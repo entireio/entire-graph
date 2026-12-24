@@ -1,0 +1,11 @@
+fixture-archive v1
+file "App.tsx" 144
+import { Bubble, Card } from "./Bubble";
+export function App() { return <Card><Bubble /></Card>; }
+export function Plain() { return Bubble(); }
+
+file "Bubble.tsx" 153
+export function Bubble() { return <div/>; }
+export function Card(props: any) { return <div>{props.children}</div>; }
+export function div() { return 1; }
+

@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages C++=semantic
+file "Helper.cpp" C++
+file "Helper.h" C++
+file "User.cpp" C++
+symbol C++:Helper.cpp:function:FindNearest 2-5 "AHelper* AHelper::FindNearest(int World)"
+symbol C++:Helper.cpp:function:Count 6-6 "int AHelper::Count()"
+symbol C++:Helper.h:class:AHelper 2-7 "class AHelper"
+symbol C++:Helper.h:method:AHelper.FindNearest#sig:281ed2318cf4fdd8 5-5 "static AHelper* FindNearest(int World)" qualified "AHelper.FindNearest" in C++:Helper.h:class:AHelper
+symbol C++:Helper.h:method:AHelper.Count#sig:3cf77996094fcccb 6-6 "int Count()" qualified "AHelper.Count" in C++:Helper.h:class:AHelper
+symbol C++:User.cpp:function:UseIt 2-5 "void UseIt(int W)"
+CONTAINS C++:Helper.h:class:AHelper -> C++:Helper.h:method:AHelper.Count#sig:3cf77996094fcccb exact 1 file/symbol
+CONTAINS C++:Helper.h:class:AHelper -> C++:Helper.h:method:AHelper.FindNearest#sig:281ed2318cf4fdd8 exact 1 file/symbol
+DEFINES file:Helper.cpp -> C++:Helper.cpp:function:Count exact 1 file/symbol
+DEFINES file:Helper.cpp -> C++:Helper.cpp:function:FindNearest exact 1 file/symbol
+DEFINES file:Helper.h -> C++:Helper.h:class:AHelper exact 1 file/symbol
+DEFINES file:Helper.h -> C++:Helper.h:method:AHelper.Count#sig:3cf77996094fcccb exact 1 file/symbol
+DEFINES file:Helper.h -> C++:Helper.h:method:AHelper.FindNearest#sig:281ed2318cf4fdd8 exact 1 file/symbol
+DEFINES file:User.cpp -> C++:User.cpp:function:UseIt exact 1 file/symbol
+IMPORTS file:Helper.cpp -> file:Helper.h import_resolved 0.95 module/file
+IMPORTS file:User.cpp -> file:Helper.h import_resolved 0.95 module/file
+RETURNS_TYPE C++:Helper.cpp:function:FindNearest -> C++:Helper.h:class:AHelper name_only 0.75 module/symbol
+RETURNS_TYPE C++:Helper.h:method:AHelper.FindNearest#sig:281ed2318cf4fdd8 -> C++:Helper.h:class:AHelper exact 0.85 file/symbol
+USES_TYPE C++:Helper.cpp:function:Count -> C++:Helper.h:class:AHelper name_only 0.75 module/symbol
+USES_TYPE C++:Helper.cpp:function:FindNearest -> C++:Helper.h:class:AHelper name_only 0.75 module/symbol
+USES_TYPE C++:Helper.h:method:AHelper.FindNearest#sig:281ed2318cf4fdd8 -> C++:Helper.h:class:AHelper exact 0.85 file/symbol
+records sha256 a42c691a50a90bc8c6273526f508357d76f314f86604747127630bfb59b5590c

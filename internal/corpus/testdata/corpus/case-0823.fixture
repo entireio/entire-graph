@@ -1,0 +1,19 @@
+fixture-archive v1
+file "app/controllers/auth.ts" 167
+import { login } from '#services/zitadel';
+import { conf } from '#config';
+import { rel } from '../rel';
+export function handle() { return login() + conf() + rel(); }
+
+file "app/rel.ts" 36
+export function rel() { return 1; }
+
+file "app/services/zitadel.ts" 38
+export function login() { return 1; }
+
+file "config/index.ts" 37
+export function conf() { return 1; }
+
+file "package.json" 109
+{"name":"app","type":"module","imports":{"#services/*":"./app/services/*.js","#config":"./config/index.js"}}
+

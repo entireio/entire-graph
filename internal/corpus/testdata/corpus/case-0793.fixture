@@ -1,0 +1,33 @@
+fixture-archive v1
+file "Base.java" 47
+public class Base { int ping() { return 1; } }
+
+file "Child.java" 76
+public class Child extends Base { int ping() { return super.ping() + 1; } }
+
+file "b.py" 49
+class Base:
+    def ping(self):
+        return 1
+
+file "base.js" 42
+export class Base { ping() { return 1 } }
+
+file "c.py" 93
+from b import Base
+
+class Child(Base):
+    def ping(self):
+        return super().ping() + 1
+
+file "child.js" 105
+import {Base} from './base.js';
+export class Child extends Base {
+  ping() { return super.ping() + 1 }
+}
+
+file "mid.ts" 142
+export class A { ping(): number { return 1 } }
+export class B extends A {}
+export class C extends B { run(): number { return super.ping() } }
+

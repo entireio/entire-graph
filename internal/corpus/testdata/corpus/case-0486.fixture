@@ -1,0 +1,10 @@
+fixture-archive v1
+file "src/app/main/A.java" 94
+package app.main;
+import app.util.B;
+public class A { void go() { B b = new B(); b.run(); } }
+
+file "src/app/util/B.java" 58
+package app.util;
+public class B { public void run() {} }
+

@@ -1,0 +1,18 @@
+fixture-archive v1
+file "main.py" 98
+from pkg.thing import Widget, helper
+
+def build():
+    w = Widget()
+    return w.run() + helper()
+
+file "pkg/__init__.py" 0
+
+file "pkg/thing.py" 78
+class Widget:
+    def run(self):
+        return 1
+
+def helper():
+    return 2
+

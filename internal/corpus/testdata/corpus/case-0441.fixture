@@ -1,0 +1,26 @@
+fixture-archive v1
+file "View.m" 444
+#import <Foundation/Foundation.h>
+@interface Other : NSObject
+@property (nonatomic) int selectedValue;
+@end
+@implementation Other
+@end
+@interface View : NSObject
+@property (nonatomic) int selectedValue;
+- (int)selectedValue;
+- (int)peek:(Other *)other;
+- (int)own;
+@end
+@implementation View
+- (int)selectedValue {
+    return 1;
+}
+- (int)peek:(Other *)other {
+    return other.selectedValue;
+}
+- (int)own {
+    return self.selectedValue;
+}
+@end
+

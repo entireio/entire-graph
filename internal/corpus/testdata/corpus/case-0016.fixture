@@ -1,0 +1,16 @@
+fixture-archive v1
+file "schema.sql" 360
+-- customers of the shop
+CREATE TABLE customers (
+  id INT PRIMARY KEY,
+  name TEXT
+);
+CREATE TABLE orders (
+  id INT PRIMARY KEY,
+  customer_id INT REFERENCES customers(id),
+  total NUMERIC
+);
+CREATE INDEX idx_orders_customer ON orders(customer_id);
+CREATE VIEW order_totals AS
+  SELECT c.name, o.total FROM orders o JOIN customers c ON c.id = o.customer_id;
+

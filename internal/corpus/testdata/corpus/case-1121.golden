@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"SET NOCOUNT ON;\""
+file "s.sql" SQL
+symbol SQL:s.sql:table:dbo.Customers 2-2 "CREATE TABLE dbo.Customers (Id INT PRIMARY KEY)" qualified "dbo.Customers"
+symbol SQL:s.sql:table:dbo.Orders 3-3 "CREATE TABLE dbo.Orders (Id INT, CustomerId INT REFERENCES dbo.Customers(Id))" qualified "dbo.Orders"
+symbol SQL:s.sql:view:dbo.OpenOrders 4-4 "CREATE VIEW dbo.OpenOrders AS SELECT Id FROM dbo.Orders" qualified "dbo.OpenOrders"
+DEFINES file:s.sql -> SQL:s.sql:table:dbo.Customers exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:dbo.Orders exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:view:dbo.OpenOrders exact 1 file/symbol
+USES_TYPE SQL:s.sql:table:dbo.Orders -> SQL:s.sql:table:dbo.Customers exact 0.95 file/symbol
+USES_TYPE SQL:s.sql:view:dbo.OpenOrders -> SQL:s.sql:table:dbo.Orders exact 0.95 file/symbol
+records sha256 052f5955c4f4d4c9e652b408c41d91c878fb437001e0f8a3fcf2004cdf6a9b9a

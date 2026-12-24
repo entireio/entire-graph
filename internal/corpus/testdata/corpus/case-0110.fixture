@@ -1,0 +1,10 @@
+fixture-archive v1
+file "u.c" 89
+union U { int i; float f; };
+enum Color { RED, GREEN };
+int f(union U u) { return u.i; }
+
+file "u.cpp" 56
+union V { int i; float f; };
+int g(V v) { return v.i; }
+

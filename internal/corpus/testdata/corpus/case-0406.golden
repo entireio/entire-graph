@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "etl.sql" SQL
+symbol SQL:etl.sql:table:tgt 1-1 "CREATE TABLE tgt (id INTEGER, v INTEGER)"
+symbol SQL:etl.sql:table:stage 2-2 "CREATE TABLE stage (id INTEGER, v INTEGER)"
+symbol SQL:etl.sql:table:later 6-6 "CREATE TABLE later (id INTEGER)"
+DEFINES file:etl.sql -> SQL:etl.sql:table:later exact 1 file/symbol
+DEFINES file:etl.sql -> SQL:etl.sql:table:stage exact 1 file/symbol
+DEFINES file:etl.sql -> SQL:etl.sql:table:tgt exact 1 file/symbol
+records sha256 544c5a8c5589c32a376801249b1db2b705bd7bed30a500033132da659b110d62

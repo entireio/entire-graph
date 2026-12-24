@@ -1,0 +1,47 @@
+fixture-archive v1
+file "README.md" 63
+# fetchThing benchmark
+## handler
+Some text about `handler()`.
+
+file "a/handler.ts" 268
+export function handler(x: number) { return x; }
+export class Box { open() { return 1; } }
+export const arrow = () => 1;
+export default function main() { return handler(1); }
+export interface Shape { area(): number }
+export type Id = string;
+export enum Color { Red }
+
+file "a/useA.ts" 83
+import { handler } from './handler';
+export function useA() { return handler(1); }
+
+file "b/handler.ts" 53
+export function handler(x: number) { return x + 1; }
+
+file "b/useB.ts" 83
+import { handler } from './handler';
+export function useB() { return handler(2); }
+
+file "caller.ts" 107
+export function run(svc: any, other) {
+  svc.process(1);
+  other.uniqueMethodName();
+  app.fetchThing();
+}
+
+file "scripts/bench.sh" 115
+#!/bin/bash
+# Compare app.fetchThing() between refs
+# handler() is called here
+run_bench() {
+  echo hi
+}
+run_bench
+
+file "svc.ts" 183
+export class Service { process(n: number) { return n; } uniqueMethodName() { return 1; } }
+export function process(n: number) { return n; }
+export function fetchThing() { return 1; }
+

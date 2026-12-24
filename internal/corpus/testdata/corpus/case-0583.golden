@@ -1,0 +1,51 @@
+stats files=16 parsed=16 symbols=16 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "pkg/.venv/m.py" Python
+file "pkg/__pycache__/m.py" Python
+file "pkg/bin/m.py" Python
+file "pkg/build/m.py" Python
+file "pkg/coverage/m.py" Python
+file "pkg/dist/m.py" Python
+file "pkg/env/m.py" Python
+file "pkg/fixtures/m.py" Python
+file "pkg/generated/m.py" Python
+file "pkg/obj/m.py" Python
+file "pkg/out/m.py" Python
+file "pkg/snapshots/m.py" Python
+file "pkg/target/m.py" Python
+file "pkg/testdata/m.py" Python
+file "web/coverage/x.py" Python
+symbol Python:app.py:function:app 1-2 "def app()"
+symbol Python:pkg/.venv/m.py:function:f_venv 1-2 "def f_venv()"
+symbol Python:pkg/__pycache__/m.py:function:f_pycache 1-2 "def f_pycache()"
+symbol Python:pkg/bin/m.py:function:f_bin 1-2 "def f_bin()"
+symbol Python:pkg/build/m.py:function:f_build 1-2 "def f_build()"
+symbol Python:pkg/coverage/m.py:function:f_coverage 1-2 "def f_coverage()"
+symbol Python:pkg/dist/m.py:function:f_dist 1-2 "def f_dist()"
+symbol Python:pkg/env/m.py:function:f_env 1-2 "def f_env()"
+symbol Python:pkg/fixtures/m.py:function:f_fixtures 1-2 "def f_fixtures()"
+symbol Python:pkg/generated/m.py:function:f_generated 1-2 "def f_generated()"
+symbol Python:pkg/obj/m.py:function:f_obj 1-2 "def f_obj()"
+symbol Python:pkg/out/m.py:function:f_out 1-2 "def f_out()"
+symbol Python:pkg/snapshots/m.py:function:f_snapshots 1-2 "def f_snapshots()"
+symbol Python:pkg/target/m.py:function:f_target 1-2 "def f_target()"
+symbol Python:pkg/testdata/m.py:function:f_testdata 1-2 "def f_testdata()"
+symbol Python:web/coverage/x.py:function:covx 1-2 "def covx()"
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+DEFINES file:pkg/.venv/m.py -> Python:pkg/.venv/m.py:function:f_venv exact 1 file/symbol
+DEFINES file:pkg/__pycache__/m.py -> Python:pkg/__pycache__/m.py:function:f_pycache exact 1 file/symbol
+DEFINES file:pkg/bin/m.py -> Python:pkg/bin/m.py:function:f_bin exact 1 file/symbol
+DEFINES file:pkg/build/m.py -> Python:pkg/build/m.py:function:f_build exact 1 file/symbol
+DEFINES file:pkg/coverage/m.py -> Python:pkg/coverage/m.py:function:f_coverage exact 1 file/symbol
+DEFINES file:pkg/dist/m.py -> Python:pkg/dist/m.py:function:f_dist exact 1 file/symbol
+DEFINES file:pkg/env/m.py -> Python:pkg/env/m.py:function:f_env exact 1 file/symbol
+DEFINES file:pkg/fixtures/m.py -> Python:pkg/fixtures/m.py:function:f_fixtures exact 1 file/symbol
+DEFINES file:pkg/generated/m.py -> Python:pkg/generated/m.py:function:f_generated exact 1 file/symbol
+DEFINES file:pkg/obj/m.py -> Python:pkg/obj/m.py:function:f_obj exact 1 file/symbol
+DEFINES file:pkg/out/m.py -> Python:pkg/out/m.py:function:f_out exact 1 file/symbol
+DEFINES file:pkg/snapshots/m.py -> Python:pkg/snapshots/m.py:function:f_snapshots exact 1 file/symbol
+DEFINES file:pkg/target/m.py -> Python:pkg/target/m.py:function:f_target exact 1 file/symbol
+DEFINES file:pkg/testdata/m.py -> Python:pkg/testdata/m.py:function:f_testdata exact 1 file/symbol
+DEFINES file:web/coverage/x.py -> Python:web/coverage/x.py:function:covx exact 1 file/symbol
+records sha256 ec6b88bb3eb4321b724ce94a48b121209b61de956f835abf29d91713dba43d62

@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "gen.py" Python
+file "tmod.py" Python
+external external:import:tmod.Base import "tmod.Base"
+symbol Python:gen.py:function:first 3-4 "def first[T](items: list[T]) -> T"
+symbol Python:gen.py:class:Box 6-8 "class Box[K, V: Base]"
+symbol Python:gen.py:method:Box.get 7-8 "def get(self, k: K) -> V" qualified "Box.get" in Python:gen.py:class:Box
+symbol Python:gen.py:function:ctl 10-11 "def ctl(b: Base) -> Base"
+symbol Python:tmod.py:class:T 1-2 "class T"
+symbol Python:tmod.py:class:Base 4-5 "class Base"
+CONTAINS Python:gen.py:class:Box -> Python:gen.py:method:Box.get exact 1 file/symbol
+DEFINES file:gen.py -> Python:gen.py:class:Box exact 1 file/symbol
+DEFINES file:gen.py -> Python:gen.py:function:ctl exact 1 file/symbol
+DEFINES file:gen.py -> Python:gen.py:function:first exact 1 file/symbol
+DEFINES file:gen.py -> Python:gen.py:method:Box.get exact 1 file/symbol
+DEFINES file:tmod.py -> Python:tmod.py:class:Base exact 1 file/symbol
+DEFINES file:tmod.py -> Python:tmod.py:class:T exact 1 file/symbol
+IMPORTS file:gen.py -> external:import:tmod.Base name_only 0.8 external/external
+IMPORTS file:gen.py -> file:tmod.py import_resolved 0.88 module/file
+PARAM_TYPE Python:gen.py:function:ctl -> Python:tmod.py:class:Base import_resolved 0.85 module/symbol
+RETURNS_TYPE Python:gen.py:function:ctl -> Python:tmod.py:class:Base import_resolved 0.85 module/symbol
+USES_TYPE Python:gen.py:function:ctl -> Python:tmod.py:class:Base import_resolved 0.85 module/symbol
+records sha256 36f3dbc09e466bec291392959775208186375da59b0576763df45b29bb45cbe1
