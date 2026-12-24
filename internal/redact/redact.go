@@ -479,13 +479,18 @@ func bindingPrefix(text string, i int) string {
 		case strings.HasSuffix(trimmed, ","):
 			p, crossed = trimmed[:len(trimmed)-1], true
 			continue
-		case crossed && trimmed != "" && strings.IndexByte("\"'`", trimmed[len(trimmed)-1]) >= 0:
+		case trimmed != "" && strings.IndexByte("\"'`", trimmed[len(trimmed)-1]) >= 0:
 			quote := trimmed[len(trimmed)-1]
 			open := strings.LastIndexByte(trimmed[:len(trimmed)-1], quote)
 			if open < 0 {
 				return bindingWord(before)
 			}
 			p = trimmed[:open]
+			if !crossed {
+				// An adjacent literal, password="" "…": implicit concatenation
+				// continues the same value, so its binding is this one's.
+				before = p
+			}
 			continue
 		case !crossed && strings.HasSuffix(trimmed, "("):
 			// A grouping parenthesis, password=("…"): read past it when an

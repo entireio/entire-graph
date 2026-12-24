@@ -1007,7 +1007,8 @@ const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 // store this run could not write while the graph it built is complete;
 // CacheEntryRebuiltCode, an unreadable cache entry this run rebuilt; and
 // SnapshotNotCachedCode, a snapshot `index` did not store because a parse
-// timeout belongs to the run. Renderers keep such a warning out of every coverage and
+// timeout belongs to the run; and QuotedSourceRewrittenCode, a file whose
+// quoted lines this run showed rewritten. Renderers keep such a warning out of every coverage and
 // completeness count and print it after the answer instead: neighbors,
 // impact and query through writeRunWarningLines, def with its own lines,
 // and explain through its own text path. The prompt-context

@@ -157,10 +157,15 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 			t.Errorf("%s output lost the neutralised prompt body", name)
 		}
 	}
-	for _, name := range []string{"def", "neighbors", "impact"} {
+	// def and neighbors quote rewritten lines here; impact's answer shows
+	// only locators, so it names no rewritten file.
+	for _, name := range []string{"def", "neighbors"} {
 		if !strings.Contains(outputs[name], sem.QuotedSourceRewrittenCode) {
 			t.Errorf("%s does not disclose that its quoted source was rewritten", name)
 		}
+	}
+	if strings.Contains(outputs["impact"], sem.QuotedSourceRewrittenCode) {
+		t.Errorf("impact names a rewritten file although it quotes no source:\n%s", outputs["impact"])
 	}
 	if clean := run("def", "clean", "--format", "text"); strings.Contains(clean, sem.QuotedSourceRewrittenCode) {
 		t.Errorf("def of an unrewritten file discloses a rewrite:\n%s", clean)
@@ -285,5 +290,39 @@ func TestRedactSearchWindowsMasksAClusterLiteral(t *testing.T) {
 	}}
 	if got := redactSearchWindows(plain, read).LiteralCluster.Literal; got != "eu-west-1" {
 		t.Errorf("an ordinary literal was masked: %q", got)
+	}
+}
+
+// TestQuotedRewritesNameOnlyShownFiles: the rewrite warning names a file
+// only when one of its rewritten lines is in the displayed answer, in text
+// or in its JSON encoding; a file the reader rewrote but whose rewritten
+// lines are not shown (an inventory scan, a body cut by the budget) is not
+// named.
+func TestQuotedRewritesNameOnlyShownFiles(t *testing.T) {
+	value := "shown" + "PASS91"
+	rewrites := &quotedRewrites{}
+	shownLines := rewrites.rewrite("a.py", []string{"def f():", `    password = "` + value + `"`})
+	rewrites.rewrite("values.yaml", []string{"db:", "  password: " + value})
+	if rewrites.rewrite("clean.py", []string{"x = 1"})[0] != "x = 1" {
+		t.Fatal("a clean file was rewritten")
+	}
+	paths := func(warnings []sem.ProviderWarning) []string {
+		var out []string
+		for _, warning := range warnings {
+			if warning.Code == sem.QuotedSourceRewrittenCode {
+				out = append(out, warning.FilePath)
+			}
+		}
+		return out
+	}
+	text := "a.py:1-2 f\n  1→ def f():\n  2→ " + shownLines[1] + "\n"
+	if got := paths(rewrites.withWarning(nil, text, false)); !slices.Equal(got, []string{"a.py"}) {
+		t.Errorf("text answer names %v", got)
+	}
+	if got := paths(rewrites.withWarning(nil, shownJSON(map[string]string{"window": shownLines[1]}), true)); !slices.Equal(got, []string{"a.py"}) {
+		t.Errorf("json answer names %v", got)
+	}
+	if got := paths(rewrites.withWarning(nil, "nothing quoted", false)); len(got) != 0 {
+		t.Errorf("an answer quoting nothing names %v", got)
 	}
 }

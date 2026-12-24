@@ -261,6 +261,10 @@ func TestSharedSecretCases(t *testing.T) {
 		PlainNames  []string   `json:"plain_names"`
 		SecretTexts [][]string `json:"secret_texts"`
 		PlainTexts  [][]string `json:"plain_texts"`
+		Controls    []struct {
+			In   string `json:"in"`
+			Want string `json:"want"`
+		} `json:"controls"`
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
@@ -286,6 +290,14 @@ func TestSharedSecretCases(t *testing.T) {
 			t.Errorf("plain text case %d is taken for a credential", index)
 		}
 	}
+	if len(cases.Controls) == 0 {
+		t.Fatal("no control cases")
+	}
+	for _, testCase := range cases.Controls {
+		if got, _ := Controls(testCase.In); got != testCase.Want {
+			t.Errorf("Controls(%q) = %q, want %q", testCase.In, got, testCase.Want)
+		}
+	}
 }
 
 // TestSourceSecondReviewRound pins the review round on 75b1d6062: bindings
@@ -302,6 +314,8 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		{"# don't commit this: password = \"" + password + "\"", "# don't commit this: password = \"<redacted>\""},
 		{"// it's here " + dbURL(password), "// it's here <redacted>"},
 		{`def f(password=("` + password + `")):`, `def f(password=("<redacted>")):`},
+		{`def f(password="" "` + password + `"):`, `def f(password="" "<redacted>"):`},
+		{`TOKEN = ("` + token + `"` + "\n" + `         "` + password + `")`, `TOKEN = ("<redacted>"` + "\n" + `         "<redacted>")`},
 	} {
 		if got, changed := Source(testCase.in); !changed || got != testCase.want {
 			t.Errorf("Source(%q)\n got %q\nwant %q", testCase.in, got, testCase.want)
@@ -320,6 +334,10 @@ func TestSourceSecondReviewRound(t *testing.T) {
 			t.Errorf("Source(%q) = %q, changed=%v", kept, got, changed)
 		}
 	}
+	// A long a=a=… run ending in a URL password: masking shortens it.
+	if got, changed := Source("# " + strings.Repeat("a=", 1<<19) + dbURL(password)); !changed || strings.Contains(got, password) {
+		t.Fatal("the a= run lost its URL password redaction")
+	}
 	var heredocs strings.Builder
 	for i := range 100000 {
 		fmt.Fprintf(&heredocs, "x = <<A%d\n", i)
@@ -330,10 +348,9 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		strings.Repeat(`"a"=`, 1<<18),
 		`x = "` + strings.Repeat(`\"`, 1<<19),
 		`x = '` + strings.Repeat(`\'`, 1<<19),
-		"# " + strings.Repeat("a=", 1<<19) + dbURL(password),
 	} {
-		if got, _ := Source(text); len(got) > len(text) {
-			t.Fatal("a pathological input grew")
+		if got, _ := Source(text); len(got) != len(text) {
+			t.Fatal("a pathological input changed length")
 		}
 		if got, _ := Controls(text); len(got) != len(text) {
 			t.Fatal("a pathological input changed length")

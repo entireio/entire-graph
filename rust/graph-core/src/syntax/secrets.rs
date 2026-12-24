@@ -551,6 +551,12 @@ mod tests {
         for (case, text) in texts("plain_texts").iter().enumerate() {
             assert!(!secret_text(text.as_bytes()), "plain text case {case}");
         }
+        let controls = cases["controls"].as_array().unwrap();
+        assert!(!controls.is_empty());
+        for case in controls {
+            let (input, want) = (case["in"].as_str().unwrap(), case["want"].as_str().unwrap());
+            assert_eq!(neutralize_controls(input), want, "{input:?}");
+        }
     }
 
     #[test]

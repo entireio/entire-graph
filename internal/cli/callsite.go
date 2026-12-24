@@ -3,9 +3,11 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -980,30 +982,52 @@ func trimSourceLine(text string, dedent int) string {
 	return trimmed
 }
 
-// quotedRewrites records the files whose quoted lines a command's source
-// reader rewrote (redactSourceLines), so the answer can say its quotes are not
-// the files' own bytes. A nil recorder rewrites without recording.
+// quotedRewrites records, per file, the lines a command's source reader
+// rewrote (redactSourceLines), so the answer can say which of its quotes are
+// not the files' own bytes. A nil recorder rewrites without recording.
 type quotedRewrites struct {
-	paths []string
+	lines map[string][]string
 }
 
 func (rewrites *quotedRewrites) rewrite(path string, lines []string) []string {
 	out, changed := redactSourceLinesChanged(lines)
-	if changed && rewrites != nil && !slices.Contains(rewrites.paths, path) {
-		rewrites.paths = append(rewrites.paths, path)
+	if !changed || rewrites == nil {
+		return out
+	}
+	if rewrites.lines == nil {
+		rewrites.lines = map[string][]string{}
+	}
+	for index, line := range out {
+		if line != lines[index] {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				rewrites.lines[path] = append(rewrites.lines[path], trimmed)
+			}
+		}
 	}
 	return out
 }
 
-// withWarning appends one sem.QuotedSourceRewrittenCode warning per file the
-// reader rewrote, in path order, on a fresh slice (warnings may be the
-// snapshot's). Text output prints each as "- warning CODE: path".
-func (rewrites *quotedRewrites) withWarning(warnings []sem.ProviderWarning) []sem.ProviderWarning {
-	if rewrites == nil || len(rewrites.paths) == 0 {
+// withWarning appends one sem.QuotedSourceRewrittenCode warning per file,
+// in path order, whose rewritten lines appear in shown, the answer as it is
+// displayed. A file the reader rewrote but whose rewritten lines the answer
+// does not show (an inventory scan, a body cut by the budget) is not named.
+// The slice is fresh (warnings may be the snapshot's). Text output prints
+// each as "- warning CODE: path". jsonShown says shown is a JSON encoding
+// (no HTML escaping), so each line is looked for in that encoding.
+func (rewrites *quotedRewrites) withWarning(warnings []sem.ProviderWarning, shown string, jsonShown bool) []sem.ProviderWarning {
+	if rewrites == nil || len(rewrites.lines) == 0 {
 		return warnings
 	}
 	out := slices.Clone(warnings)
-	for _, path := range slices.Sorted(slices.Values(rewrites.paths)) {
+	for _, path := range slices.Sorted(maps.Keys(rewrites.lines)) {
+		if !slices.ContainsFunc(rewrites.lines[path], func(line string) bool {
+			if jsonShown {
+				line = jsonStringBody(line)
+			}
+			return strings.Contains(shown, line)
+		}) {
+			continue
+		}
 		out = append(out, sem.ProviderWarning{
 			Code:                 sem.QuotedSourceRewrittenCode,
 			Severity:             "warning",
@@ -1013,4 +1037,37 @@ func (rewrites *quotedRewrites) withWarning(warnings []sem.ProviderWarning) []se
 		})
 	}
 	return out
+}
+
+// jsonStringBody is text as it appears inside a JSON string written without
+// HTML escaping, the way the commands encode their answers.
+func jsonStringBody(text string) string {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(text); err != nil {
+		return text
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(buffer.String()), `"`), `"`)
+}
+
+// shownJSON is an answer's JSON encoding, the form withWarning searches.
+func shownJSON(answer any) string {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(answer); err != nil {
+		return ""
+	}
+	return buffer.String()
+}
+
+// dryRender renders an answer into memory, for deciding what it shows
+// before the real write.
+func dryRender(render func(io.Writer) error) string {
+	var buffer bytes.Buffer
+	if err := render(&buffer); err != nil {
+		return ""
+	}
+	return buffer.String()
 }

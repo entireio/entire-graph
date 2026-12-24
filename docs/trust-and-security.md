@@ -356,9 +356,9 @@ inside a long multi-line literal is masked as the literal is.
 
 Because of these rewrites, quoted source is not always the file's own bytes.
 `def`, `neighbors` and `impact` then add a `W_QUOTED_SOURCE_REWRITTEN` warning
-naming each file whose quoted lines were rewritten (`warnings` in JSON, a
-`- warning` line in text); read that file before using a quoted line as an
-edit anchor.
+naming each file whose rewritten lines the answer actually shows (`warnings`
+in JSON, a `- warning` line in text); read that file before using a quoted
+line as an edit anchor.
 
 The rules are heuristic. A credential assembled at run time, or bound to a name
 with no credential noun and with no recognizable shape, is shown as written.
