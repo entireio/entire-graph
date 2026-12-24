@@ -141,6 +141,8 @@ struct Pass<'p, 'a> {
     bindings: Option<imports::Bindings<'a>>,
     generics: Generics<'a>,
     by_id: HashMap<&'a str, &'a Symbol>,
+    // The file's callable ranges, sorted by start (see callable_spans).
+    callables: Vec<(usize, usize)>,
 }
 
 impl<'p, 'a> Pass<'p, 'a> {
@@ -152,7 +154,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         constants: &'p ByName<'a>,
     ) -> Self {
         let text = edge_source(f);
-        let masked = mask(&f.language, &text);
+        let masked = mask(&f.language, &f.path, &text);
         let mut lines = vec![0];
         lines.extend(
             text.bytes()
@@ -172,6 +174,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             bindings: None,
             generics: Generics::Unknown,
             by_id: f.symbols.iter().map(|s| (s.id.as_str(), s)).collect(),
+            callables: callable_spans(f),
         }
     }
 
@@ -785,12 +788,11 @@ impl<'p, 'a> Pass<'p, 'a> {
         } else {
             Vec::new()
         };
-        let nested = callable_spans(self.f);
         for (at, spelling) in names {
             let root = spelling.split('.').next().unwrap_or(&spelling);
             if scopes
                 .iter()
-                .any(|scope| shadowed(&self.masked, scope, root, &nested))
+                .any(|scope| shadowed(&self.masked, scope, root, &self.callables))
             {
                 continue;
             }
@@ -1005,7 +1007,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         let mut cursor = owners.cursor();
         let mut seen = HashSet::new();
         let mut hidden = HashMap::new();
-        let callables = callable_spans(self.f);
+        let callables = std::mem::take(&mut self.callables);
         for m in re!(r"\$?[A-Za-z_]\w*").find_iter(&masked) {
             let name = m.as_str();
             if name.starts_with('$')
@@ -1107,6 +1109,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             ));
         }
         self.masked = masked;
+        self.callables = callables;
     }
 
     fn children(&self, owner: &Symbol, name: &str) -> Option<&'a Symbol> {
@@ -1672,6 +1675,21 @@ fn template(text: &[u8], masked: &mut [u8], start: usize) -> usize {
                 let mut depth = 1usize;
                 while i < text.len() && depth > 0 {
                     match text[i] {
+                        // Comments in a substitution stay blank.
+                        b'/' if text.get(i + 1) == Some(&b'/') => {
+                            while i < text.len() && text[i] != b'\n' {
+                                i += 1;
+                            }
+                            continue;
+                        }
+                        b'/' if text.get(i + 1) == Some(&b'*') => {
+                            i += 2;
+                            while i + 1 < text.len() && &text[i..i + 2] != b"*/" {
+                                i += 1;
+                            }
+                            i += 2;
+                            continue;
+                        }
                         b'{' => depth += 1,
                         b'}' => depth -= 1,
                         b'\'' | b'"' => {
@@ -1764,7 +1782,7 @@ fn mask_regexps(masked: String) -> String {
 }
 
 // Source with comments and string bodies blanked, offsets preserved.
-fn mask(language: &str, text: &str) -> String {
+fn mask(language: &str, path: &str, text: &str) -> String {
     match language {
         "Python" => python::mask(text),
         "PHP" => {
@@ -1784,11 +1802,20 @@ fn mask(language: &str, text: &str) -> String {
         "JavaScript" | "TypeScript" | "Vue" => {
             let mut masked = resolver::masked(text).into_bytes();
             template_expressions(text.as_bytes(), &mut masked);
-            mask_regexps(String::from_utf8(masked).unwrap_or_default())
+            let mut masked =
+                mask_regexps(String::from_utf8(masked).unwrap_or_default()).into_bytes();
+            // JSX text children are prose, `<p>LIMIT</p>`; a `.ts` file has
+            // no JSX, and its `<T>` casts must stay code.
+            if matches!(extension(path), "jsx" | "tsx" | "js" | "mjs" | "cjs") {
+                jsx::mask_text(&mut masked);
+            }
+            String::from_utf8(masked).unwrap_or_default()
         }
         _ => resolver::masked(text),
     }
 }
+
+mod jsx;
 
 #[cfg(test)]
 mod tests;

@@ -745,3 +745,22 @@ fn a_nested_helper_binding_does_not_hide_a_decorator() {
     );
     assert_eq!(rows, want(&["C CALLS Log"]));
 }
+
+// JSX text and comments in template substitutions read nothing.
+#[test]
+fn jsx_text_and_substitution_comments_are_no_reads() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.tsx",
+                "import { LIMIT } from \"./c\";\nexport function render() { return <p>LIMIT and more</p>; }\nexport function nested() { return <div><b>LIMIT</b>{LIMIT > 0 && <i>LIMIT</i>}</div>; }\nexport function comment() { return `${/* LIMIT */ 0}${0 // LIMIT\n}`; }\nexport const ident = <T,>(x: T): T => x;\nexport function after() { return LIMIT; }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&["after READS_FIELD LIMIT", "nested READS_FIELD LIMIT"])
+    );
+}
