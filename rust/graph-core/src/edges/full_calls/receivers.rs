@@ -300,14 +300,14 @@ impl<'a> Calls<'a> {
         if matches!(
             self.source.language.as_str(),
             "Java" | "Swift" | "TypeScript"
-        ) && short.starts_with(char::is_uppercase)
+        ) && crate::unicode::capitalised(short)
             && before.ends_with('.')
         {
             let prefix = before
                 .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '.'))
                 .next()
                 .unwrap();
-            if prefix.starts_with(char::is_uppercase)
+            if crate::unicode::capitalised(prefix)
                 || self
                     .bindings
                     .contains_key(prefix.split('.').next().unwrap())
@@ -1459,7 +1459,7 @@ impl<'a> Calls<'a> {
                 let receiver = self.qualified_receiver(block, c.get(1).unwrap());
                 if receiver == "new"
                     || receiver.is_empty()
-                    || (!ctor && receiver.as_bytes()[0].is_ascii_uppercase())
+                    || (!ctor && crate::unicode::capitalised(receiver))
                 {
                     continue;
                 }

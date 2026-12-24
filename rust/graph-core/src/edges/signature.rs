@@ -106,7 +106,7 @@ pub(super) fn returns(from: &Symbol) -> Vec<String> {
 fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
         .or_else(|| name.strip_prefix("test"))
-        .filter(|rest| rest.starts_with(char::is_uppercase))
+        .filter(|rest| crate::unicode::capitalised(rest))
         .or_else(|| name.strip_prefix("test_"))
         .or_else(|| name.strip_suffix("Tests"))
         .or_else(|| name.strip_suffix("Test"))

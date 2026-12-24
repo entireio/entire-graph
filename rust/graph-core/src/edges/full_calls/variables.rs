@@ -18,7 +18,7 @@ impl Annotations {
             .trim_end_matches(['?', '!']);
         let t = strip_generics(t);
         let ty = last_segment(&t);
-        if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || name.is_empty() {
+        if !crate::unicode::capitalised(ty) || name.is_empty() {
             return;
         }
         let ty = if t.contains('.') { t.as_str() } else { ty };
@@ -238,7 +238,7 @@ impl Variables {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
                 let name=receiver_name(&from.language, &c[1]);
                 let factory=receiver_name(&from.language, &c[2]);
-                if factory=="new"||factory.as_bytes().first().is_some_and(u8::is_ascii_uppercase){continue}
+                if factory=="new"||crate::unicode::capitalised(factory){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
                     if matches!(from.language.as_str(), "C++" | "Java") {
                         if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c.get(1).unwrap().start()))) {

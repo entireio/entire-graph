@@ -215,13 +215,7 @@ impl<'a> Vue<'a> {
         let mut handlers = HashMap::new();
         let mut options = HashMap::new();
         for s in &file.symbols {
-            if s.kind == "function"
-                && !s.local
-                && s.name
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_uppercase)
-            {
+            if s.kind == "function" && !s.local && crate::unicode::capitalised(&*s.name) {
                 add(&mut script, &s.name, Some(s));
             }
             match s.vue.as_deref() {

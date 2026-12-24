@@ -15,6 +15,9 @@ const NAMES: &[(&str, &str, &str)] = &[
     ("⟦MD⟧", "cafe_mod", "cafe\u{301}_mod"),
     ("⟦U⟧", "Ecran", "Écran"),
     ("⟦H⟧", "Huamian", "画面"),
+    ("⟦MM⟧", "types_mod", "types_模块"),
+    // A caseless Go type is unexported, so its twin is lowercase.
+    ("⟦GW⟧", "shijie", "世界"),
     ("⟦E⟧", "Cafe", "Café"),
     ("⟦T⟧", "orders", "订单"),
     ("⟦G⟧", "zakazy", "заказы"),
@@ -887,4 +890,76 @@ fn module_sites_rebuild_like_a_cold_parse() {
         "{cold:?}"
     );
     assert_eq!(cold, calls(&crate::syntax::module_sites::rebuild(file)));
+}
+
+// Types named in a caseless script (CJK) carry no letter case. Rules that
+// tell types from values by case read such a name as a type, like its
+// capitalised twin. Go is the exception: its spec exports only names that
+// start with an uppercase letter, so there the twin is lowercase.
+#[test]
+fn caseless_type_names_match_ascii_twin() {
+    check(&[
+        (
+            "TypeScript field read through an imported type",
+            &[
+                (
+                    "ts/⟦MM⟧.ts",
+                    "export interface ⟦H⟧ { v: number }\nexport function ⟦C⟧(x: ⟦H⟧): number { return x.v }\n",
+                ),
+                (
+                    "ts/use.ts",
+                    "import { ⟦H⟧, ⟦C⟧ } from './⟦MM⟧'\nexport function g(y: ⟦H⟧): number { return ⟦C⟧(y) }\n",
+                ),
+            ],
+            &["Huamian.v"],
+        ),
+        (
+            "JavaScript method call on a constructed instance",
+            &[(
+                "a.js",
+                "class ⟦H⟧ {\n  run() { return 1 }\n}\nexport function use() {\n  const v = new ⟦H⟧()\n  return v.run()\n}\n",
+            )],
+            &["Huamian.run"],
+        ),
+        (
+            "Kotlin method call through a typed parameter",
+            &[(
+                "A.kt",
+                "class ⟦H⟧ {\n  fun run(): Int = 1\n}\nfun use(v: ⟦H⟧): Int = v.run()\n",
+            )],
+            &["Huamian.run"],
+        ),
+        (
+            "Swift method call through a typed parameter",
+            &[(
+                "A.swift",
+                "class ⟦H⟧ {\n  func run() -> Int { return 1 }\n}\nfunc use(v: ⟦H⟧) -> Int {\n  return v.run()\n}\n",
+            )],
+            &["Huamian.run"],
+        ),
+        (
+            "Python method call on a constructed instance",
+            &[(
+                "a.py",
+                "class ⟦H⟧:\n    def run(self):\n        return 1\n\n\ndef use():\n    v = ⟦H⟧()\n    return v.run()\n",
+            )],
+            &["Huamian.run"],
+        ),
+        (
+            "Rust method call through a typed parameter",
+            &[(
+                "src/lib.rs",
+                "pub struct ⟦H⟧;\nimpl ⟦H⟧ {\n    pub fn run(&self) -> i32 { 1 }\n}\npub fn use_it(v: &⟦H⟧) -> i32 {\n    v.run()\n}\n",
+            )],
+            &["Huamian.run"],
+        ),
+        (
+            "Go method call through an unexported caseless type",
+            &[(
+                "main.go",
+                "package main\n\ntype ⟦GW⟧ struct{}\n\nfunc (⟦GW⟧) Run() int { return 1 }\n\nfunc use(v ⟦GW⟧) int { return v.Run() }\n",
+            )],
+            &["shijie.Run"],
+        ),
+    ]);
 }

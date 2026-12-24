@@ -16,9 +16,31 @@ pub(crate) fn nfc(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// A letter from a script without case (CJK, Thai, Arabic and the like).
+pub(crate) fn caseless(c: char) -> bool {
+    !c.is_ascii() && c.is_alphabetic() && !c.is_uppercase() && !c.is_lowercase()
+}
+
+/// Whether a name starts the way a type name does in languages that tell
+/// types from values by case alone: with a capital, or with a letter of a
+/// script that has no case, which reads as either. Go is the exception and
+/// does not use this: its spec exports only names that start with an
+/// uppercase letter, so a caseless name there is unexported.
+pub(crate) fn capitalised(name: impl AsRef<[u8]>) -> bool {
+    let bytes = name.as_ref();
+    let end = bytes.len().min(4);
+    let first = (1..=end)
+        .find_map(|n| std::str::from_utf8(&bytes[..n]).ok())
+        .and_then(|s| s.chars().next());
+    first.is_some_and(|c| c.is_uppercase() || caseless(c))
+}
+
 /// Widens the letter ranges of every bracket class in a regex pattern.
-/// `A-Z` also admits upper- and titlecase letters, and `a-z` every other
-/// letter, so a lowercase-initial pattern accepts scripts without case. A
+/// `A-Z` also admits upper- and titlecase letters and letters of scripts
+/// without case, and `a-z` every letter that is not upper- or titlecase, so a
+/// caseless name (CJK, Thai and the like) reads as either, like the ASCII
+/// twin of whichever pattern asks: a type pattern takes it as a type name, a
+/// value pattern as a value name. A
 /// class that admits letters and ASCII digits, which continues a name, also
 /// admits combining marks and other decimal digits. A negated class is left
 /// as it is: it delimits or replaces text (slugs, separators, names built for
@@ -77,7 +99,7 @@ pub(crate) fn pattern(p: &str) -> Cow<'_, str> {
                 // Insert before the members, where no range can absorb them.
                 let mut extra = String::new();
                 if upper {
-                    extra.push_str(r"\p{Lu}\p{Lt}");
+                    extra.push_str(r"\p{Lu}\p{Lt}\p{Lo}");
                 }
                 if lower {
                     extra.push_str(r"\p{Ll}\p{Lm}\p{Lo}\p{Nl}");
@@ -134,8 +156,8 @@ mod tests {
             assert!(!start.is_match(name), "{name}");
         }
         let upper = regex::Regex::new(&pattern(r"^[A-Z]\w*$")).unwrap();
-        assert!(upper.is_match("Écran"));
-        assert!(!upper.is_match("écran") && !upper.is_match("合计"));
+        assert!(upper.is_match("Écran") && upper.is_match("合计"));
+        assert!(!upper.is_match("écran"));
         let lower = regex::Regex::new(&pattern(r"^[a-z_]\w*$")).unwrap();
         assert!(lower.is_match("écran") && lower.is_match("合计"));
         assert!(!lower.is_match("Écran"));
@@ -143,6 +165,23 @@ mod tests {
         assert_eq!(&bounded.captures("return 合计()").unwrap()[1], "合计");
         let assigned = regex::Regex::new(&pattern(r"(?m)(?-u:\b)\$?([A-Za-z_]\w*)\s*:?=")).unwrap();
         assert_eq!(&assigned.captures("  合计 = f()").unwrap()[1], "合计");
+    }
+
+    #[test]
+    fn caseless_letters_read_as_capitalised() {
+        for name in [
+            "Ecran",
+            "\u{c9}cran",
+            "\u{753b}\u{9762}",
+            "\u{e01}\u{e32}",
+            "\u{1c4}x",
+        ] {
+            assert!(capitalised(name), "{name}");
+        }
+        for name in ["ecran", "\u{e9}cran", "_x", "1x", "", "$x"] {
+            assert!(!capitalised(name), "{name}");
+        }
+        assert!(capitalised("\u{753b}".as_bytes()));
     }
 
     #[test]
@@ -170,8 +209,8 @@ mod tests {
         ] {
             assert_eq!(pattern(p), p, "{p}");
         }
-        assert_eq!(pattern(r"[]A-Z]"), r"[]\p{Lu}\p{Lt}A-Z]");
-        assert_eq!(pattern(r"[-A-Z]"), r"[-\p{Lu}\p{Lt}A-Z]");
+        assert_eq!(pattern(r"[]A-Z]"), r"[]\p{Lu}\p{Lt}\p{Lo}A-Z]");
+        assert_eq!(pattern(r"[-A-Z]"), r"[-\p{Lu}\p{Lt}\p{Lo}A-Z]");
         assert_eq!(
             pattern(r"[^A-Z-][a-z]"),
             r"[^A-Z-][\p{Ll}\p{Lm}\p{Lo}\p{Nl}a-z]"
@@ -180,8 +219,11 @@ mod tests {
             pattern(r"(?-u:\b)[a-z]"),
             r"\b[\p{Ll}\p{Lm}\p{Lo}\p{Nl}a-z]"
         );
-        assert_eq!(pattern(r"[[:digit:]A-Z]"), r"[\p{Lu}\p{Lt}[:digit:]A-Z]");
-        assert_eq!(pattern(r"\[[A-Z]"), r"\[[\p{Lu}\p{Lt}A-Z]");
+        assert_eq!(
+            pattern(r"[[:digit:]A-Z]"),
+            r"[\p{Lu}\p{Lt}\p{Lo}[:digit:]A-Z]"
+        );
+        assert_eq!(pattern(r"\[[A-Z]"), r"\[[\p{Lu}\p{Lt}\p{Lo}A-Z]");
     }
 
     // Every re! literal is compiled lazily, so a widened pattern that the
