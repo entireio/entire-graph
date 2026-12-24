@@ -33,9 +33,13 @@ type scipSiteSink struct {
 type scipSourceBounds struct {
 	bytes, lines int
 	column       int32
+	diskUTF8     bool
 }
 
 func (encoder *SCIPSnapshotEncoder) recordFileEnd(path string, bounds scipSourceBounds) {
+	if bounds.diskUTF8 {
+		encoder.utf8Files++
+	}
 	// The encoder has its own copy of the emitted file record. Only its
 	// range checks use decoded sizes, even for non-UTF-8 source files.
 	file := encoder.files[path]

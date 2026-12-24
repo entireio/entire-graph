@@ -334,6 +334,7 @@ type SCIPSnapshotEncoder struct {
 	summary   *SnapshotSummary
 	files     map[string]FileRecord
 	fileEnds  map[string]scippb.Position
+	utf8Files int
 	externals map[string]ExternalRecord
 	symbols   map[string]SymbolRecord
 	relations []RelationRecord
@@ -755,6 +756,12 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		}
 	}
 	index := &scippb.Index{Metadata: scipMetadata(header, explicitWorktree)}
+	// A configured snapshot checks disk bytes independently of the
+	// decoded UTF-8 positions. An oversized file can have a document
+	// without a complete read, and synthetic documents have no source.
+	if encoder.fileEnds != nil && encoder.utf8Files != len(documents) {
+		index.Metadata.TextDocumentEncoding = scippb.TextEncoding_UnspecifiedTextEncoding
+	}
 	for _, info := range infos {
 		if len(info.Relationships) > 0 {
 			info.Relationships = scippb.CanonicalizeRelationships(info.Relationships)

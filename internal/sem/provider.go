@@ -2007,10 +2007,10 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		lc := completenessLangs[result.language]
 		lc.Files++
 
+		if result.scipBounds != nil {
+			options.scip.fileEnd(result.path, *result.scipBounds)
+		}
 		if result.parsed {
-			if result.scipBounds != nil {
-				options.scip.fileEnd(result.path, *result.scipBounds)
-			}
 			parsedFileCount++
 			if core == nil {
 				if !result.reused {

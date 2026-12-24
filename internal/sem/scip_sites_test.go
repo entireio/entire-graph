@@ -39,6 +39,49 @@ func TestSCIPSiteCancellation(t *testing.T) {
 	}
 }
 
+func TestSCIPDiskEncoding(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, tc := range []struct {
+		name, extra string
+		want        scippb.TextEncoding
+		oversize    bool
+	}{
+		{"UTF-8", "// €\n", scippb.TextEncoding_UTF8, false},
+		{"UTF-8 BOM", "\ufeff// €\n", scippb.TextEncoding_UTF8, false},
+		{"mixed", "// \x80\n", scippb.TextEncoding_UnspecifiedTextEncoding, false},
+		{"damaged", "// €€\xff\n", scippb.TextEncoding_UnspecifiedTextEncoding, false},
+		{"oversize", "// " + strings.Repeat("a", 64), scippb.TextEncoding_UnspecifiedTextEncoding, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, repo, "a.rs", tc.extra)
+			writeFile(t, repo, "b.rs", "fn target() {}\n")
+			opts := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull, MaxParseBytes: 32}
+			var out bytes.Buffer
+			encoder := NewSCIPSnapshotEncoder(&out, "")
+			encoder.ConfigureSnapshot(&opts)
+			if err := StreamSnapshot(t.Context(), repo, "test", opts, encoder.Encode); err != nil {
+				t.Fatal(err)
+			}
+			index := decodeSCIPIndex(t, out.Bytes())
+			if got := index.GetMetadata().GetTextDocumentEncoding(); got != tc.want || len(index.Documents) != 2 {
+				t.Fatalf("disk encoding = %v for %d documents, want %v for both", got, len(index.Documents), tc.want)
+			}
+			if tc.oversize {
+				failures := encoder.summary.PartialFailures
+				if len(failures) != 1 || failures[0].Code != "E_FILE_TOO_LARGE" || failures[0].FilePath != "a.rs" {
+					t.Errorf("expected only a.rs to exceed the size limit, got %v", failures)
+				}
+			}
+			for _, doc := range index.Documents {
+				if doc.Text != "" || doc.PositionEncoding != scippb.PositionEncoding_UTF8CodeUnitOffsetFromLineStart {
+					t.Errorf("%s: embedded %d bytes, position encoding %v", doc.RelativePath, len(doc.Text), doc.PositionEncoding)
+				}
+			}
+		})
+	}
+}
+
 const siteFrame = `{"record_type":"scip_site","file_path":"a.go","from_id":"a","to_id":"b","type":"CALLS","sites":[[0,0,0,1]]}`
 
 func siteProvider(t *testing.T, frames string) (*rustProvider, *SCIPSnapshotEncoder) {

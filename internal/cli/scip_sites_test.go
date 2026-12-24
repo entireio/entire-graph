@@ -381,6 +381,9 @@ func TestSCIPDecodedSourcePositions(t *testing.T) {
 			if note.PartialFailureCount != 0 {
 				t.Fatalf("unexpected partial export: %+v", note)
 			}
+			if got := index.GetMetadata().GetTextDocumentEncoding(); got != scippb.TextEncoding_UnspecifiedTextEncoding {
+				t.Errorf("disk encoding = %v, want unspecified", got)
+			}
 			checkSCIPSites(t, index, path, "target", want)
 			eof := scippb.Position{Line: 2, Character: int32(len(source) - 1 - strings.LastIndexByte(source, '\n'))}
 			for _, occ := range index.Documents[0].Occurrences {

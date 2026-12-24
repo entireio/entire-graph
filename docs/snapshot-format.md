@@ -345,6 +345,26 @@ document cannot provide a local reference. An inaccessible local parent
 is omitted from `enclosing_symbol` and counts as a missing source for its
 `CONTAINS` relation.
 
+### Source encoding
+
+`Metadata.text_document_encoding` describes the files on disk for the
+entire index. The snapshot command reports `UTF8` when it verifies all
+documents as UTF-8, including UTF-8 with a byte-order mark. It leaves
+this field unspecified for mixed encodings, other encodings, or a
+document whose bytes could not be checked, such as an oversized file.
+The index does not embed source text.
+
+`Document.position_encoding` always counts UTF-8 bytes in the decoded
+source. A renderer reading raw Windows-1252, UTF-16 or UTF-32 bytes can
+therefore misplace ranges even when its strict check succeeds. To verify
+those ranges, prepare a UTF-8 mirror of the indexed revision using
+[`sem.DecodeSource`](../internal/sem/source_encoding.go). Keep relative
+paths and line endings unchanged. Point the renderer at the mirror.
+
+```sh
+scip snapshot --strict --from index.scip --project-root "$UTF8_MIRROR" --to "$SNAPSHOT_DIR"
+```
+
 ### Reference positions
 
 The default Rust engine collects identifier positions only for

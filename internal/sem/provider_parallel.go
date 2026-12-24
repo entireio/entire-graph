@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // providerFileResult is the ordered handoff between independent file workers
@@ -305,7 +306,12 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if spec.scipEOF {
 		// Rust measures UTF-8 positions in the decoded source. Native file
 		// records keep their on-disk byte and line counts.
-		result.scipBounds = &scipSourceBounds{bytes: len(view), lines: file.Lines}
+		result.scipBounds = &scipSourceBounds{
+			bytes: len(view), lines: file.Lines,
+			// Unchanged length alone does not prove UTF-8. decodeSourceText
+			// also passes through damaged text and undecodable input.
+			diskUTF8: !file.ByteOrderMarked && len(content) == len(view) && utf8.ValidString(content),
+		}
 		if file.ByteOrderMarked {
 			result.scipBounds.lines = sourceLineCount(view)
 		}
