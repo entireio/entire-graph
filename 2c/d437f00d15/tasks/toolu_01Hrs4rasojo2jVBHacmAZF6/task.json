@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Hrs4rasojo2jVBHacmAZF6",
+  "agent_id": "a8fc2957ba3d273f7",
+  "subagent_type": "web-fetch",
+  "task_description": "Claude Code worktree settings",
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 44220,
+    "cache_read_tokens": 30219,
+    "output_tokens": 4059,
+    "api_call_count": 3
+  },
+  "started_at": "2026-12-24T06:23:57.508401-08:00",
+  "completed_at": "2026-12-24T06:30:26.461983-08:00"
+}
