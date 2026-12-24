@@ -1,8 +1,6 @@
-# Production native test sharding (Windows and macOS)
+# Production native test sharding
 
-This directory keeps its original name, but the harness in it now serves two
-native targets with one code path: `windows/amd64` and `darwin/arm64`. Linux
-still runs `go test ./...` as a single job.
+The harness serves Linux, Windows and macOS through one code path.
 
 For each target the `test` workflow compiles the configured CGO test binaries
 once on a standard ephemeral runner, inventories every default-runnable root
@@ -17,22 +15,22 @@ script takes `--target` (default `windows/amd64`, so the Windows invocations
 are unchanged); the workflow pins it, and it must agree with the settings file,
 the host platform, `go env`, and every artifact.
 
-| | `windows/amd64` | `darwin/arm64` |
-| --- | --- | --- |
-| Settings | `settings.json` | `settings.darwin-arm64.json` |
-| Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` |
-| Shards | 16 | 12 |
-| Test binaries | `*.test.exe` | `*.test` |
-| Command budget | 30000 UTF-16 units | 262144 argv bytes |
-| Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` |
-| Workflow jobs, artifacts | `windows-test-*` | `macos-test-*` |
-| Aggregate required check | `test (windows-latest)` | `test (macos-latest)` |
+| | `windows/amd64` | `darwin/arm64` | `linux/amd64` |
+| --- | --- | --- | --- |
+| Settings | `settings.json` | `settings.darwin-arm64.json` | `settings.linux-amd64.json` |
+| Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` | `historical-weights.darwin-arm64.json` (seed) |
+| Shards | 16 | 12 | 12 |
+| Test binaries | `*.test.exe` | `*.test` | `*.test` |
+| Command budget | 30000 UTF-16 units | 262144 argv bytes | 131072 argv bytes |
+| Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` | `commandLineArgvBytes` |
+| Workflow jobs, artifacts | `windows-test-*` | `macos-test-*` | `linux-test-*` |
+| Aggregate required check | `test (windows-latest)` | `test (macos-latest)` | `test (ubuntu-latest)` |
 
 A settings file names its target with a `target` key; `settings.json` predates
 the key and its absence means `windows/amd64`. Inside a bundle the settings and
 weights are always stored as `settings.json` and `historical-weights.json`.
 The JSON schema identifiers keep their historical `entire-graph.windows-ci.*`
-prefix for both targets; the target is carried by `targetEnvironment`.
+prefix for all targets; the target is carried by `targetEnvironment`.
 
 ## What bounds the wall time
 
@@ -143,14 +141,14 @@ python3 -B tools/ci-bench/windows-production/mutation_check.py
 ```
 
 `tests/test_verifier_guarantees.py` and `tests/test_runner_guarantees.py` hold
-one test per guarantee, each on a tiny synthetic bundle and for both targets:
+one test per guarantee, each on a tiny synthetic bundle and for all targets:
 start from evidence that verifies, change one thing, and require the verifier
 or runner to name it.
 
 ## Workflow contract
 
 `tests/test_workflow_contract.py` parses `.github/workflows/test.yml` and
-compares every job on both targets' test path, key by key and step by step,
+compares every job on all targets' test path, key by key and step by step,
 with the jobs it builds from one table. An edit that could let a required
 check pass without the tests having passed (an aggregate that no longer runs
 `if: always()`, a `continue-on-error`, a disabling `if`, an `|| true`, a
@@ -252,17 +250,17 @@ budgets agree. Exit fields are schema-mandated: prepare's top-level result and
 every expected operation, each shard's cache clean and planned invocation, and
 the non-heavy clean/test sequence must all be present and zero.
 
-The workflow keeps native `go build ./...` coverage on both targets and adds a
-native `go vet ./...` for each (a job on Windows, a step of the non-heavy job
-on macOS), because the harness compiles and runs with `-vet=off` and the lint
-job vets only the files Go selects on Linux. The harness unit tests run
+Each target runs `go build ./...` and `go vet ./...`. The harness uses
+`-vet=off`, so the required aggregate includes vet through a separate job on
+Windows and a step in the non-heavy job on Linux and macOS. The harness unit tests run
 natively in each target's non-heavy job, which the aggregate check requires,
 rather than in compile-and-plan, which every shard waits for. It uses only
 standard ephemeral hosted runners.
 
 ## Historical weights
 
-Weights are per target and only balance shards; they never decide what runs.
+Linux initially uses the macOS timings to balance shards. Each target inventories
+its own compiled tests, so weights never determine which tests run.
 A weight is a root's top-level elapsed time on the real CI runner, and the
 planner balances estimated wall time rather than summed weights. A shard runs
 one test process per heavy package, and `go test` runs a binary's serial roots

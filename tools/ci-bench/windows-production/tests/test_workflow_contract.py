@@ -1,7 +1,7 @@
 """The `test` workflow's contract for the sharded targets, asserted on the parsed file.
 
 `contract_failures(text)` parses a workflow and compares every job on the test
-path of both sharded targets (compile-and-plan, shards, non-heavy packages,
+path of all sharded targets (compile-and-plan, shards, non-heavy packages,
 vet, and the aggregate that carries the required check name) with the job this
 module builds from one table: every key of every job and step, so an edit that
 could let a required check pass without the tests having passed (a dropped
@@ -74,6 +74,20 @@ TARGETS = {
         "cachePlatform": "Windows-x64",
         "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
+    },
+    "linux": {
+        "check": "test (ubuntu-latest)",
+        "label": "Linux",
+        "settings": "settings.linux-amd64.json",
+        "weights": "historical-weights.darwin-arm64.json",
+        "shardCount": 12,
+        "target": "linux/amd64",
+        "shell": "bash",
+        "runners": {"prepare": "ubuntu-24.04", "shards": "ubuntu-24.04", "other": "ubuntu-24.04"},
+        "bundleCompression": 1,
+        "cachePlatform": "Linux-x64-ubuntu24",
+        "components": ["prepare", "core", "shards", "other"],
+        "otherName": "non-heavy packages and vet",
     },
     "macos": {
         "check": "test (macos-latest)",
@@ -360,7 +374,7 @@ def other_job(prefix, target):
     if "vet" not in target["components"]:
         steps.append(
             {
-                "name": "Vet the darwin-selected files natively",
+                "name": f"Vet the {target['target'].split('/')[0]}-selected files natively",
                 # Vet runs, and can fail the job, whatever the tests before it did.
                 "if": "${{ !cancelled() }}",
                 "shell": "bash",
@@ -467,25 +481,6 @@ EXPECTED_TOP_LEVEL = {
     },
 }
 
-EXPECTED_LINUX_TEST_JOB = {
-    "needs": "linux-test-core",
-    "if": "always() && !cancelled()",
-    "strategy": {
-        "matrix": {
-            "os": ["ubuntu-latest"],
-            "include": [{"os": "ubuntu-latest", "runner": "ubuntu-24.04"}],
-        }
-    },
-    "name": "test (${{ matrix.os }})",
-    "runs-on": "${{ matrix.runner }}",
-    "steps": [
-        checkout(),
-        {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}},
-        *companion_steps("linux"),
-        {"run": "go test -timeout 30m ./..."},
-    ],
-}
-
 
 def expected_jobs():
     jobs = {}
@@ -589,10 +584,6 @@ def contract_failures(text):
         failures += differences(
             EXPECTED_MUTATION_CHECK_JOB, jobs["harness-mutation-check"], "jobs.harness-mutation-check"
         )
-    if "test" not in jobs:
-        failures.append("jobs.test: missing")
-    else:
-        failures += differences(EXPECTED_LINUX_TEST_JOB, jobs["test"], "jobs.test")
     # The required check names exist exactly once across the whole workflow.
     names = [job.get("name") for job in jobs.values() if isinstance(job, dict)]
     for target in TARGETS.values():
@@ -668,7 +659,7 @@ def replace_in_job(job, old, new, count=1):
 
 
 def all_targets(build):
-    """One mutation per sharded target, so both are proven symmetrically."""
+    """One mutation per sharded target, so all are proven symmetrically."""
     return [(f"{label} [{prefix}]", mutate) for prefix in TARGETS for label, mutate in build(prefix)]
 
 
@@ -795,8 +786,8 @@ def workflow_mutations():
             "  group: test-${{ github.ref }}\n",
         )),
         ("permissions widened", replace_once("permissions:\n  contents: read\n", "permissions:\n  contents: write\n")),
-        ("linux monolith gains -short", replace_once(
-            "      - run: go test -timeout 30m ./...\n", "      - run: go test -short -timeout 30m ./...\n"
+        ("linux vet step if: false", replace_in_job(
+            "linux-test-other", "        if: ${{ !cancelled() }}\n", "        if: false\n"
         )),
         ("a second verify job appears", replace_once(
             "\n  bm25-adapter:\n",
@@ -852,7 +843,7 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotEqual(bumped, self.text)
                 self.assertEqual(contract_failures(bumped), [], label)
 
-    def test_mutations_cover_both_targets_equally(self):
+    def test_mutations_cover_all_targets_equally(self):
         counts = {prefix: sum(1 for label, _ in MUTATIONS if label.endswith(f"[{prefix}]")) for prefix in TARGETS}
         self.assertEqual(len(set(counts.values())), 1, counts)
 
@@ -872,8 +863,6 @@ class WorkflowContractTests(unittest.TestCase):
                     needed = jobs[f"{prefix}-test-{component}"].get("needs", [])
                     for upstream in [needed] if isinstance(needed, str) else needed:
                         self.assertIn(upstream, job["needs"])
-        self.assertEqual(jobs["test"]["name"], "test (${{ matrix.os }})")
-        self.assertEqual(jobs["test"]["strategy"]["matrix"]["os"], ["ubuntu-latest"])
 
     def test_no_test_path_job_or_step_can_pass_without_running(self):
         jobs = workflow_yaml.load(self.text)["jobs"]
