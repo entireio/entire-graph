@@ -25,6 +25,11 @@ pub(super) struct Index<'a> {
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
     children: HashMap<&'a str, Vec<&'a str>>,
+    // Every resolved supertype, interfaces included, in declaration order.
+    supers: HashMap<&'a str, Vec<&'a str>>,
+    // Types whose methods dispatch to implementations: declared interfaces
+    // and Python protocols or abstract base classes.
+    interfaces: HashSet<&'a str>,
     returns: HashMap<&'a str, HashMap<&'a str, Vec<String>>>,
     swift_fields: ByName<'a>,
     swift_cases: HashMap<&'a str, HashMap<String, String>>,

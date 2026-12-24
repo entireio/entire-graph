@@ -58,6 +58,15 @@ requests also fail when their complete structural envelope cannot fit.
 
 The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
 The caller and callee lists in `impact` also include `ASYNC_CALLS`.
+`impact` on a method also lists the callers of every method it overrides or
+implements, following `OVERRIDES` up to eight levels, marked
+`[via Base.run, through base]`. Such a call may dispatch to another override,
+so the entry is at best partial evidence. `impact` on a class, interface or
+struct lists the callers of its methods, marked `[via Type.method, through member]`.
+JSON carries the same `via` and `detail` fields. An entry reached through a
+partial hop is never labelled confirmed. With `--depth N` above two or `all`, the
+walk also starts from those methods, and each path shows the step back to the
+focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth.
 For a Go function or method, `neighbors` (direction `in` or `both`) and
 `impact` warn that value references are excluded from caller lists
 (`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for
@@ -153,7 +162,7 @@ same profile, cache directory, and ignore/include policy. See the
 | `commit <ref>` | Entity-level change list for a commit vs its first parent, with heuristic dependent counts. |
 | `diff --base A --head B` | The same between two refs. `analyze` is an alias of `diff`. |
 | `checkpoint <id>` | Analyzes the commit behind an Entire-Checkpoint trailer. |
-| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range or `--checkpoint <id>` to select the change. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. |
+| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range or `--checkpoint <id>` to select the change. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. Files the graph could not fully read are listed once per report under `PARTIAL FAILURES` (JSON `partial_failures`, at most ten, with `partial_failures_omitted` counting the rest). An entity carries an "evidence may be incomplete" limitation only when such a file shares its language family or a relation links it to the entity's file; otherwise the failures are marked repository-wide (`partial_failure_scope`). |
 
 ## Export
 

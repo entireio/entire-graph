@@ -54,6 +54,10 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 35 invalidates cached snapshots that record a C++ header's
+	// `typedef Array(void) Array;` (a function-like macro in type position)
+	// as a parse failure. The Rust engine now parses it as C does.
+	//
 	// Revision 34 adds symbols for Pascal and Delphi files.
 	//
 	// Revision 33 invalidates cached Rust snapshots that list .cob files
@@ -174,7 +178,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "34"
+	IdentityRevision     = "35"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -400,7 +404,12 @@ type SnapshotHeader struct {
 	PartialFailures  []PartialFailure   `json:"partial_failures"`
 	Stats            ProviderStats      `json:"stats"`
 	Completeness     CompletenessReport `json:"completeness"`
-	BenchmarkProfile string             `json:"benchmark_profile,omitempty"`
+	// TotalsInSummary marks the lean header a stream starts with: its
+	// languages, language_tiers, warnings, partial_failures, stats and
+	// completeness are placeholders until the trailing summary record. A
+	// header merged with that summary leaves it unset.
+	TotalsInSummary  bool   `json:"totals_in_summary,omitempty"`
+	BenchmarkProfile string `json:"benchmark_profile,omitempty"`
 }
 
 // ProfileLimits documents the depth limits the selected profile applies.
@@ -1377,6 +1386,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		SkippedRelations: spec.skippedRelationFamilies(),
 		Warnings:         []ProviderWarning{},
 		PartialFailures:  []PartialFailure{},
+		TotalsInSummary:  true,
 	}
 }
 
@@ -1428,6 +1438,7 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 	snapshot.Header.PartialFailures = summary.PartialFailures
 	snapshot.Header.Stats = summary.Stats
 	snapshot.Header.Completeness = summary.Completeness
+	snapshot.Header.TotalsInSummary = false
 	if options.indexSpool.active() {
 		if err := options.indexSpool.finish(summary.Stats); err != nil {
 			return ProviderSnapshot{}, err
@@ -22314,10 +22325,11 @@ var manifestImportFiles = []string{
 
 // visitManifestInputs enumerates the inputs read outside the source inventory
 // for import resolution. Both the Rust bridge and worktree verification use
-// this list, including negative reads of inferred module manifests. Verification
+// this list, including negative reads of inferred module manifests and of the
+// tsconfig and jsconfig files above each JavaScript source. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
@@ -22336,13 +22348,14 @@ func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, da
 		}
 	}
 	seen := map[string]bool{}
-	for path, source := range tsConfigs(read) {
+	if err := visitTSConfigInputs(ctx, jsPaths, read, func(path, source string) error {
 		seen[path] = true
-		if !selected[path] {
-			if err := send(path, source); err != nil {
-				return err
-			}
+		if selected[path] {
+			return nil
 		}
+		return send(path, source)
+	}); err != nil {
+		return err
 	}
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
@@ -22951,8 +22964,9 @@ func jsManifestTarget(value any) string {
 
 // tsConfigs walks local configs in decreasing precedence. A stack visits
 // the child first, then the last parent and its ancestors before earlier
-// parents. Visiting a path once handles cycles and shared ancestors. The
-// Rust host uses this same walk to supply manifests outside the selection.
+// parents. Visiting a path once handles cycles and shared ancestors. Only
+// the Go engine's root aliases use it; visitTSConfigInputs supplies the
+// configs the Rust engine and worktree verification depend on.
 func tsConfigs(readContent contentReader) iter.Seq2[string, string] {
 	return func(yield func(string, string) bool) {
 		seen := map[string]bool{}

@@ -108,6 +108,25 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
     }
     out
 }
+/// A receiver of this type dispatches to an implementation chosen at run
+/// time, so calls through it may reach any implementing method.
+fn interface_type(symbol: &Symbol) -> bool {
+    match symbol.language.as_str() {
+        "Java" | "Kotlin" | "C#" | "TypeScript" => symbol.kind == "interface",
+        "Python" => re!(r"\(([^)]*)\)")
+            .captures(&symbol.signature)
+            .is_some_and(|c| {
+                c[1].split(',').any(|base| {
+                    let base = base.trim();
+                    re!(r"^(?:typing\.|typing_extensions\.|abc\.)?(?:Protocol|ABC)(?:\[.*)?$")
+                        .is_match(base)
+                        || re!(r"^metaclass\s*=\s*(?:abc\.)?ABCMeta$").is_match(base)
+                })
+            }),
+        _ => false,
+    }
+}
+
 /// Rust records trait implementations on impl blocks. Production resolves
 /// those after the declaration pass and uses them solely for inheritance
 /// relations and overrides, not for explicit receiver resolution.
@@ -415,6 +434,9 @@ impl<'a> Index<'a> {
                 {
                     index.python_multiple_bases.insert(&from.id);
                 }
+                if interface_type(from) {
+                    index.interfaces.insert(&from.id);
+                }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
                 edges.extend(
                     bases(from)
@@ -513,6 +535,7 @@ impl<'a> Index<'a> {
                             index.parent.entry(&from.id).or_insert(&to.id);
                         }
                         index.children.entry(&to.id).or_default().push(&from.id);
+                        index.supers.entry(&from.id).or_default().push(&to.id);
                     }
                     if !file.skip {
                         index.overrides.push((&from.id, &to.id));
@@ -531,35 +554,70 @@ impl<'a> Index<'a> {
     }
 
     pub(in crate::edges) fn finish(&self, emit: &mut dyn FnMut(Relation)) {
+        let mut emitted = HashSet::new();
         for &(child, parent) in &self.overrides {
-            let (Some(methods), Some(inherited)) =
-                (self.methods.get(child), self.methods.get(parent))
-            else {
+            let Some(methods) = self.methods.get(child) else {
                 continue;
             };
             let mut names: Vec<_> = methods.keys().copied().collect();
             names.sort_unstable();
             for name in names {
-                let Some(to) = inherited.get(name) else {
-                    continue;
-                };
                 let from = methods[name];
-                if from.id == to.id {
-                    continue;
+                for (to, direct) in self.overridden(parent, name) {
+                    if from.id == to.id || !emitted.insert((&from.id, &to.id)) {
+                        continue;
+                    }
+                    let (confidence, reason) = if direct {
+                        (
+                            0.85,
+                            "method shares a name with a method on a resolved supertype",
+                        )
+                    } else {
+                        (
+                            0.8,
+                            "method shares a name with a method on a resolved ancestor type",
+                        )
+                    };
+                    let mut r = resolved_call(from, to, confidence, reason, "module", "exact");
+                    r.kind = "OVERRIDES".into();
+                    evidence(&mut r, from, "method_declaration", name);
+                    emit(r)
                 }
-                let mut r = resolved_call(
-                    from,
-                    to,
-                    0.85,
-                    "method shares a name with a method on a resolved supertype",
-                    "module",
-                    "exact",
-                );
-                r.kind = "OVERRIDES".into();
-                evidence(&mut r, from, "method_declaration", name);
-                emit(r)
             }
         }
+    }
+
+    /// The nearest declaration of `name` on `parent` or, when `parent` does
+    /// not declare it, on each of its supertypes in declaration order. The
+    /// flag reports a declaration on `parent` itself.
+    fn overridden(&self, parent: &'a str, name: &str) -> Vec<(&'a Symbol, bool)> {
+        if let Some(to) = self.methods.get(parent).and_then(|m| m.get(name)) {
+            return vec![(*to, true)];
+        }
+        let mut found = Vec::new();
+        let mut seen = HashSet::from([parent]);
+        let mut queue: std::collections::VecDeque<_> = self
+            .supers
+            .get(parent)
+            .into_iter()
+            .flatten()
+            .map(|&s| (s, 1))
+            .collect();
+        while let Some((owner, depth)) = queue.pop_front() {
+            if depth > 32 || !seen.insert(owner) {
+                continue;
+            }
+            if let Some(to) = self.methods.get(owner).and_then(|m| m.get(name)) {
+                if !found.iter().any(|(s, _): &(&Symbol, bool)| s.id == to.id) {
+                    found.push((*to, false));
+                }
+                continue;
+            }
+            for &next in self.supers.get(owner).into_iter().flatten() {
+                queue.push_back((next, depth + 1));
+            }
+        }
+        found
     }
     pub(in crate::edges) fn inheritance(&self, calls: &Calls<'_>, emit: &mut dyn FnMut(Relation)) {
         for base in self
