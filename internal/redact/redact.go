@@ -228,6 +228,10 @@ func HashComments(path string) bool {
 // (#privateField, n // 2) are told apart by shape.
 type commentSyntax struct {
 	hash, slashes, guess bool
+	// templates says a backtick opens a template literal with ${ … }
+	// interpolations (JavaScript, TypeScript); elsewhere (Go raw strings,
+	// shell) a backtick string ends at the next backtick.
+	templates bool
 }
 
 func commentSyntaxFor(path string) commentSyntax {
@@ -246,12 +250,14 @@ func commentSyntaxFor(path string) commentSyntax {
 		// told apart by shape and does not count as a comment for the
 		// call-site scanner, as before.
 		return commentSyntax{hash: true, slashes: true, guess: true}
-	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "go", "java", "kt",
+	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte":
+		return commentSyntax{slashes: true, templates: true}
+	case "go", "java", "kt",
 		"kts", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
 		return commentSyntax{slashes: true}
 	}
-	return commentSyntax{hash: true, slashes: true, guess: true}
+	return commentSyntax{hash: true, slashes: true, guess: true, templates: true}
 }
 
 // source is Source reporting the rewritten spans. comments says which line
@@ -265,7 +271,7 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 	var spans [][2]int
 	changed := false
 	start, lineStart := 0, 0
-	state := &scanState{text: text, unclosed: map[string]bool{}}
+	state := &scanState{text: text, unclosed: map[string]bool{}, syntax: comments}
 	for i := 0; i < len(text); i++ {
 		if text[i] == '\n' {
 			lineStart = i + 1
@@ -517,7 +523,18 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 	case rest[0] == '`':
 		end := -1
 		if !unclosed["`"] {
-			end = closingTemplate(text, i+1)
+			// A template scan that failed once ran to the end of the text;
+			// later backticks use the plain closer, so this stays linear.
+			if state.syntax.templates && !unclosed["${"] {
+				if end = closingTemplate(text, i+1); end < 0 {
+					unclosed["${"] = true
+				}
+			}
+			// No template closer (an unbalanced interpolation, or no
+			// templates in this language): the next backtick closes it.
+			if end < 0 {
+				end = closingBacktick(text, i+1)
+			}
 		}
 		if end < 0 {
 			unclosed["`"] = true
@@ -528,7 +545,7 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 		if state.noCloser[rest[0]] > i {
 			return 0, 0, i + 1, false
 		}
-		end := closingQuote(text, i+1, rest[0], false)
+		end := closingQuote(text, i+1, rest[0])
 		if end < 0 {
 			// No later quote of this kind on the line can close either (an
 			// escaped one was consumed with its backslash by this scan), so
@@ -585,6 +602,8 @@ func heredocAt(text string, i int, state *scanState) (from, to, next int, ok boo
 // scanState is what one Source call learns about its text as it goes.
 type scanState struct {
 	text string
+	// syntax is the file's comment and literal syntax.
+	syntax commentSyntax
 	// unclosed remembers openers that found no closing delimiter: none can
 	// close a later one either, so the scan stays linear.
 	unclosed map[string]bool
@@ -1369,8 +1388,14 @@ func closingTemplate(text string, from int) int {
 		case '`':
 			stack = append(stack, frame{template: true})
 		case '"', '\'':
-			if end := closingQuote(text, i+1, c, false); end > i {
+			// A quote with no closer on its line: the rest of the line is
+			// skipped, so a line of unclosed quotes is read once.
+			if end := closingQuote(text, i+1, c); end > i {
 				i = end
+			} else if newline := strings.IndexByte(text[i:], '\n'); newline >= 0 {
+				i += newline
+			} else {
+				return -1
 			}
 		}
 	}
@@ -1396,16 +1421,29 @@ func closingTriple(text string, from int, delim string) int {
 // just before from, skipping backslash escapes, or -1 when the text ends
 // first. Unless multiline, a newline ends the search too, so an unbalanced
 // quote on one line is left alone.
-func closingQuote(text string, from int, quote byte, multiline bool) int {
+func closingQuote(text string, from int, quote byte) int {
 	for i := from; i < len(text); i++ {
 		switch text[i] {
 		case '\\':
 			i++
 		case '\n':
-			if !multiline {
-				return -1
-			}
+			return -1
 		case quote:
+			return i
+		}
+	}
+	return -1
+}
+
+// closingBacktick returns the index of the backtick that closes a backtick
+// string opened just before from, across lines, skipping backslash escapes,
+// or -1.
+func closingBacktick(text string, from int) int {
+	for i := from; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+		case '`':
 			return i
 		}
 	}

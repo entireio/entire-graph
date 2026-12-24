@@ -361,6 +361,8 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		`x = "` + strings.Repeat(`\"`, 1<<19),
 		`x = '` + strings.Repeat(`\'`, 1<<19),
 		strings.Repeat(`=/"/x `, 1<<17),
+		"x = `${" + strings.Repeat(`"\"`, 1<<18),
+		strings.Repeat("`${{`\n", 1<<17),
 		strings.Repeat("/*x*/", 1<<18) + "\"y\"",
 		strings.Repeat("x // ", 1<<18) + "'''" + "\n",
 	} {
