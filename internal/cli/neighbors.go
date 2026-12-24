@@ -134,14 +134,17 @@ type neighborResponse struct {
 	FuzzyMatchKind string `json:"fuzzy_match_kind,omitempty"`
 	// MatchBodies carries source for the first few matched definitions, so an ambiguous or fuzzy
 	// answer removes the follow-up read instead of prescribing one.
-	MatchBodies            []symbolMatchBody      `json:"match_bodies,omitempty"`
-	FocusMatchesTruncated  bool                   `json:"focus_matches_truncated"`
-	DisambiguationRequired bool                   `json:"disambiguation_required"`
-	Matches                []neighborFocus        `json:"matches"`
-	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
-	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
-	Stats                  sem.ProviderStats      `json:"stats"`
-	Completeness           sem.CompletenessReport `json:"completeness"`
+	MatchBodies            []symbolMatchBody     `json:"match_bodies,omitempty"`
+	FocusMatchesTruncated  bool                  `json:"focus_matches_truncated"`
+	DisambiguationRequired bool                  `json:"disambiguation_required"`
+	Matches                []neighborFocus       `json:"matches"`
+	Warnings               []sem.ProviderWarning `json:"warnings,omitempty"`
+	PartialFailures        []sem.PartialFailure  `json:"partial_failures"`
+	Stats                  sem.ProviderStats     `json:"stats"`
+	// SkippedMentions names skipped files that contain the asked-for name
+	// when no symbol matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath      `json:"skipped_mentions,omitempty"`
+	Completeness    sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	// The full lists stay untouched; this says which of them can matter here.
 	CompletenessScope completenessScope `json:"completeness_scope"`
@@ -202,6 +205,9 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// reader as fuzzy and ambiguous bodies. It runs after the graph query and is
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
+	if len(response.Matches) == 0 {
+		response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, flags.Symbol)
+	}
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
@@ -847,6 +853,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 	writeAgentNeighborCompleteness(out, response)
 	if len(response.Matches) == 0 {
 		writeNoFocusMatch(out, response.Query, response.File, response.Line)
+		writeSkippedMentions(out, response.Query, response.SkippedMentions)
 		return nil
 	}
 	if response.EvidenceState == sem.EvidenceRequiresVerification && response.EvidenceNote != "" {
@@ -958,6 +965,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 			fmt.Sprintf("No symbols matched %q; check the name with `search`.\n", response.Query),
 			fmt.Sprintf("No match: %s\n", response.Query),
 		)
+		var mentions strings.Builder
+		writeSkippedMentions(&mentions, response.Query, response.SkippedMentions)
+		appendVariant(mentions.String())
 	} else if response.DisambiguationRequired {
 		appendVariant(
 			fmt.Sprintf("Ambiguous %q: %d definitions; rerun with the selector shown.\n", response.Query, response.FocusMatchesTotal),

@@ -12,6 +12,8 @@ struct Request {
     workers: usize,
     scope_timeout_us: Option<u64>,
     scope_timeout_label: Option<String>,
+    #[serde(default)]
+    aliases: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +112,7 @@ pub(crate) fn run() -> io::Result<()> {
         stream_flows: true,
         scope_timeout: req.scope_timeout_us.zip(req.scope_timeout_label),
         full: req.profile == "full",
+        aliases: req.aliases,
         ..Default::default()
     };
     let mut cached = Vec::new();

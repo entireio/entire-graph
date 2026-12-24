@@ -66,7 +66,9 @@ struct lists the callers of its methods, marked `[via Type.method, through membe
 JSON carries the same `via` and `detail` fields. An entry reached through a
 partial hop is never labelled confirmed. With `--depth N` above two or `all`, the
 walk also starts from those methods, and each path shows the step back to the
-focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth.
+focus, as in `<-OVERRIDES- Sub.run`; the steps count toward the depth. From a
+base method the walk follows its callers and type consumers, not other methods
+that override it: a sibling override and its own callers do not depend on the focus.
 For a Go function or method, `neighbors` (direction `in` or `both`) and
 `impact` warn that value references are excluded from caller lists
 (`W_VALUE_REFERENCES_UNMODELLED` in JSON). Use `neighbors --relation X-ENTIRE:REFERENCES --direction in` with the full profile for method arguments and package initializer references. Check the suggested `grep` hits for
