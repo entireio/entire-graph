@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b6umj65jw</task-id>
+<tool-use-id>toolu_01EZF46fBq1MVvJaAu359VuW</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/b6umj65jw.output</output-file>
+<status>completed</status>
+<summary>Background command "sleep 60; until ! gh pr checks 509 2&gt;/dev/null | grep -qE "pending|queued"; do sleep 60; done; gh pr checks 509 2&gt;&amp;1 | awk -F'\t' '{print $2"\t"$1}' | sort | uniq -c | sort -rn | head -40" completed (exit code 0)</summary>
+</task-notification>
