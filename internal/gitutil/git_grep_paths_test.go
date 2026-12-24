@@ -226,3 +226,42 @@ func TestMinimalGrepPatterns(t *testing.T) {
 		}
 	}
 }
+
+// A byte-order mark is not UTF-8. It must reach Git byte for byte, including
+// on Windows, whose UTF-16 command line would turn it into U+FFFD, and
+// exact matching must accept it in a UTF-8 locale.
+func TestGrepFindsByteOrderMarksExactly(t *testing.T) {
+	t.Setenv("LC_ALL", "C.UTF-8")
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	for path, content := range map[string]string{
+		"le.py":    "\xff\xfec\x00\n\x00",
+		"be.py":    "\xfe\xff\x00c\x00\n",
+		"plain.py": "c = 'þÿ'\n", // the same letters, UTF-8 encoded
+		"other.py": "print(1)\n",
+	} {
+		if err := os.WriteFile(filepath.Join(repo, path), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "marks")
+	marks := []string{"\xff\xfe", "\xfe\xff"}
+	want := []string{"be.py", "le.py"}
+	tree, err := GrepTreePathsCaseSensitiveIncludingBinaryInFiles(t.Context(), repo, "HEAD", marks, []string{"le.py", "be.py", "plain.py", "other.py"})
+	if err != nil || !reflect.DeepEqual(tree, want) {
+		t.Fatalf("committed tree = %q, %v; want %q", tree, err, want)
+	}
+	worktree, err := GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(t.Context(), repo, marks, []string{"le.py", "be.py", "plain.py", "other.py"})
+	sort.Strings(worktree)
+	if err != nil || !reflect.DeepEqual(worktree, want) {
+		t.Fatalf("working tree = %q, %v; want %q", worktree, err, want)
+	}
+	// Scoped: a marked file outside the inventory is not listed.
+	scoped, err := GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(t.Context(), repo, marks, []string{"le.py", "other.py"})
+	if err != nil || !reflect.DeepEqual(scoped, []string{"le.py"}) {
+		t.Fatalf("scoped working tree = %q, %v", scoped, err)
+	}
+}
