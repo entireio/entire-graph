@@ -596,26 +596,6 @@ auto-generated notes on
   `array.h` headers no longer report `E_PARSE_ERROR`. The streamed snapshot
   header marks its empty totals with `totals_in_summary: true`.
 
-- `diff`, `commit`, `checkpoint` and `risk` now report only real changes.
-  Comments and the whitespace between tokens no longer produce a signature,
-  body or module change in any semantic language: a comment as the first line
-  of a function, a comment or blank line between functions, and `fn f(){` to
-  `fn f() {` all report nothing, while whitespace inside a string literal still
-  counts, and so do comments that tools read (a shebang, Go `//go:build`,
-  `// +build` and the cgo preamble, TypeScript `/// <reference>` and `@ts-`
-  pragmas). An edit inside a method reports the method only, not its class, so
-  `risk` no longer rates the class as a second entity. In languages parsed with
-  a bundled grammar, a changed attribute, decorator, annotation or doc comment
-  (a Rust `#[inline]` or `///` line on a method used to report nothing) is
-  reported as the new change type `decoration_changed`; the tokenizer-keyed
-  languages report an annotation edit as `body_changed` and ignore doc
-  comments. A file carrying a generated-code marker on a leading
-  comment line gets an info warning `W_GENERATED_FILE` in `diff` JSON (the
-  persisted payload keeps its frozen shape), `(Language, generated)` in text,
-  and `generated` on its `risk` entries. The Rust change worker computes the comparison keys
-  from the parse tree, or for languages without a bundled grammar from a
-  comment- and string-aware tokenizer; snapshots and symbol IDs are unchanged.
-
 ## [0.5.0] - 2026-10-23
 
 ### Removed

@@ -551,6 +551,14 @@ fn directives_and_markup_text_still_change_a_key() {
         ("Razor", "a.cshtml", "@functions {\n    int M() {\n        return 1;\n    }\n}\n<p>see https://one.example</p>\n", ("one.example", "two.example")),
         ("Liquid", "a.liquid", "{% capture one %}\n  {{ \"hello world\" }}\n{% endcapture %}\n", ("\"hello world\"", "\"hello  world\"")),
         ("Blade", "a.blade.php", "@section('one')\n  {{ \"hello world\" }}\n@endsection\n", ("\"hello world\"", "\"hello  world\"")),
+        ("Common Lisp", "a.lisp", "(defun f () (list #\\; 1))\n\n(defun g () 2)\n", ("; 1))", "; 2))")),
+        ("Groovy", "a.groovy", "class C {\n    String m() {\n        return $/https://one.example/$\n    }\n}\n", ("one.example", "two.example")),
+        ("Groovy", "a.groovy", "class C {\n    String m() {\n        return $/ a // one /$\n    }\n}\n", ("one", "two")),
+        ("Markdown", "a.md", "# T\n\n## One\n\nUse `<!-- old -->` here.\n", ("old", "new")),
+        ("Markdown", "a.md", "# T\n\n## One\n\nUse `x <!-- old -->` here.\n", ("old", "new")),
+        ("Markdown", "a.md", "# T\n\n## One\n\n```html\n<!-- old -->\n```\n", ("old", "new")),
+        ("Pascal", "a.pas", "unit A;\ninterface\nimplementation\n{$IFDEF ONE}\nfunction M: Integer;\nbegin\n  Result := 1;\nend;\n{$ENDIF}\nend.\n", ("ONE", "TWO")),
+        ("Apex", "Foo.cls", "public class Foo {\n    public Integer m() {\n        /* unclosed\n        return 1;\n    }\n}\n", ("return 1", "return 3")),
         ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <Button x:Name=\"One\" Content='a b' />\n</Window>\n", ("'a b'", "'a  b'")),
     ];
     for &(language, path, base, (from, to)) in changes {

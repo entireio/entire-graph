@@ -644,9 +644,71 @@ pub(crate) mod lexical {
         pub script_line: &'static [&'static str],
         pub script_block: &'static [(&'static str, &'static str)],
         pub regions: Option<fn(&[u8]) -> Vec<Range<usize>>>,
-        /// A line comment that opens with one of these is a directive and
-        /// stays a token (PowerShell `#Requires`).
+        /// A comment that opens with one of these is a directive and stays
+        /// a token (PowerShell `#Requires`, Pascal `{$IFDEF}`).
         pub directives: &'static [&'static str],
+        /// Literals with distinct open and close delimiters, kept byte for
+        /// byte like `strings` (Groovy `$/.../$`).
+        pub delimited: &'static [(&'static str, &'static str)],
+        /// Spans where nothing is a comment, such as Markdown code.
+        pub literal_regions: Option<fn(&[u8]) -> Vec<Range<usize>>>,
+    }
+
+    // Markdown code: fenced blocks (``` or ~~~ lines) and inline code spans
+    // (a backtick run closed by an equal run on the same line).
+    fn markdown_code(src: &[u8]) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let mut fence: Option<(usize, &[u8])> = None;
+        let mut at = 0;
+        while at < src.len() {
+            let end = src[at..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(src.len(), |p| at + p);
+            let line = &src[at..end];
+            let trimmed = line.trim_ascii_start();
+            let marker: &[u8] = if trimmed.starts_with(b"```") {
+                b"```"
+            } else if trimmed.starts_with(b"~~~") {
+                b"~~~"
+            } else {
+                b""
+            };
+            match fence {
+                Some((start, open)) if marker == open => {
+                    out.push(start..end);
+                    fence = None;
+                }
+                Some(_) => {}
+                None if !marker.is_empty() => fence = Some((at, marker)),
+                None => {
+                    let mut i = 0;
+                    while i < line.len() {
+                        if line[i] != b'`' {
+                            i += 1;
+                            continue;
+                        }
+                        let run = line[i..].iter().take_while(|&&b| b == b'`').count();
+                        let ticks = &line[i..i + run];
+                        let close = (i + run..line.len().saturating_sub(run - 1)).find(|&j| {
+                            &line[j..j + run] == ticks && line.get(j + run) != Some(&b'`')
+                        });
+                        match close {
+                            Some(j) => {
+                                out.push(at + i..at + j + run);
+                                i = j + run;
+                            }
+                            None => i += run,
+                        }
+                    }
+                }
+            }
+            at = end + 1;
+        }
+        if let Some((start, _)) = fence {
+            out.push(start..src.len());
+        }
+        out
     }
 
     // The bodies of `<script>` elements.
@@ -697,6 +759,7 @@ pub(crate) mod lexical {
                 line: C,
                 block: CB,
                 strings: &["\"\"\"", "'''", "\"", "'"],
+                delimited: &[("$/", "/$")],
                 ..Default::default()
             },
             "Verilog" | "SystemVerilog" => Syntax {
@@ -737,6 +800,7 @@ pub(crate) mod lexical {
                 line: C,
                 block: &[("(*", "*)"), ("{", "}")],
                 strings: &["'"],
+                directives: &["{$", "(*$"],
                 ..Default::default()
             },
             "Fortran" => Syntax {
@@ -767,6 +831,7 @@ pub(crate) mod lexical {
             },
             "Markdown" => Syntax {
                 block: HTML,
+                literal_regions: Some(markdown_code),
                 ..Default::default()
             },
             "MSBuild Project" | "XAML" => Syntax {
@@ -824,20 +889,36 @@ pub(crate) mod lexical {
     pub(crate) fn tokens(syntax: &Syntax, src: &[u8]) -> Vec<Range<usize>> {
         let regions = syntax.regions.map_or_else(Vec::new, |find| find(src));
         let in_script = |at: usize| regions.iter().any(|r| r.contains(&at));
+        let literals = syntax
+            .literal_regions
+            .map_or_else(Vec::new, |find| find(src));
+        // A marker is a comment only where the tokenizer is sure a token
+        // starts: at the start, after whitespace or after a bracket, and
+        // outside a literal region. Anywhere else (`#\;` in Lisp, `://` in
+        // a literal the table does not model) the bytes count as code, so an
+        // edit there is reported rather than hidden.
+        let sure = |at: usize| {
+            (at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1]))
+                && !literals.iter().any(|r| r.contains(&at))
+        };
         let line_marker = |at: usize| {
             let rest = &src[at..];
-            syntax
-                .line
-                .iter()
-                .chain(if in_script(at) {
-                    syntax.script_line
-                } else {
-                    &[]
-                })
-                .any(|m| rest.starts_with(m.as_bytes()))
+            sure(at)
+                && syntax
+                    .line
+                    .iter()
+                    .chain(if in_script(at) {
+                        syntax.script_line
+                    } else {
+                        &[]
+                    })
+                    .any(|m| rest.starts_with(m.as_bytes()))
         };
         let block_marker = |at: usize| {
             let rest = &src[at..];
+            if !sure(at) {
+                return None;
+            }
             syntax
                 .block
                 .iter()
@@ -848,6 +929,8 @@ pub(crate) mod lexical {
                 })
                 .find(|(o, _)| rest.starts_with(o.as_bytes()))
                 .copied()
+                // An unclosed comment is not one the tokenizer can be sure of.
+                .filter(|(o, c)| find(&rest[o.len()..], c.as_bytes()).is_some())
         };
         let mut out = Vec::new();
         let mut i = 0;
@@ -921,15 +1004,35 @@ pub(crate) mod lexical {
             }
             if let Some((open, close)) = block_marker(i) {
                 let body = &src[i + open.len()..];
-                let end = body
-                    .windows(close.len())
-                    .position(|w| w == close.as_bytes())
+                let end = find(body, close.as_bytes())
                     .map_or(src.len(), |p| i + open.len() + p + close.len());
+                if syntax
+                    .directives
+                    .iter()
+                    .any(|d| src[i..end].starts_with(d.as_bytes()))
+                {
+                    if let Some(at) = newline.take() {
+                        out.push(at..at + 1);
+                    }
+                    out.push(i..end);
+                }
                 i = end;
                 continue;
             }
             if let Some(at) = newline.take() {
                 out.push(at..at + 1);
+            }
+            if let Some((open, close)) = syntax
+                .delimited
+                .iter()
+                .find(|(o, _)| rest.starts_with(o.as_bytes()))
+            {
+                let body = i + open.len();
+                let end = find(&src[body..], close.as_bytes())
+                    .map_or(src.len(), |p| body + p + close.len());
+                out.push(i..end);
+                i = end;
+                continue;
             }
             if let Some(q) = syntax
                 .strings
