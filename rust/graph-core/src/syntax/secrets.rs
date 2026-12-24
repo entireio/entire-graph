@@ -318,26 +318,45 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
 // text has a credential's shape (secret_text) or holds a credential line
 // (secret_lines). Nested parameter defaults are left to the caller's walk.
 fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Range<usize>>) {
-    // `failed` marks the inside of a joint (a `+` chain, parentheses) that is
-    // not a pure literal run: its sub-joints are not tried again, so a chain
-    // like `x + "a" + … + "a"` costs one pass; its literals are still judged
-    // one by one.
-    let mut stack = vec![(node, named, 0, false)];
-    while let Some((n, named, depth, failed)) = stack.pop() {
+    let mut stack = vec![(node, named, 0)];
+    while let Some((n, named, depth)) = stack.pop() {
         if depth >= LIMIT || (depth > 0 && default_parts(n).is_some()) {
             continue;
         }
-        let joint = run_joint(n);
-        if let Some(joined) = (!(failed && joint)).then(|| string_run(n, src)).flatten() {
-            if (named && !joined.is_empty())
-                || secret_text(joined.as_bytes())
-                || secret_lines(&joined)
-            {
+        if let Some(joined) = string_run(n, src) {
+            if judged(named, &joined) {
                 spans.push(n.start()..n.end());
             }
             continue;
         }
-        let failed = failed || joint;
+        // A `+` chain that is not all literals: flatten it once, judge each
+        // maximal run of literal operands on its joined text ("u:" + "pw@h"
+        // + name), and walk the other operands on their own. Each chain node
+        // is visited once, so this stays linear.
+        if is_plus(n, src) {
+            let mut run: Vec<(usize, usize, String)> = Vec::new();
+            let flush = |run: &mut Vec<(usize, usize, String)>,
+                         spans: &mut Vec<std::ops::Range<usize>>| {
+                if !run.is_empty() {
+                    let joined: String = run.iter().map(|(_, _, t)| t.as_str()).collect();
+                    if judged(named, &joined) {
+                        spans.push(run[0].0..run[run.len() - 1].1);
+                    }
+                    run.clear();
+                }
+            };
+            for operand in plus_operands(n, src) {
+                match literal_operand(operand, src) {
+                    Some(text) => run.push((operand.start(), operand.end(), text)),
+                    None => {
+                        flush(&mut run, spans);
+                        stack.push((operand, named, depth + 1));
+                    }
+                }
+            }
+            flush(&mut run, spans);
+            continue;
+        }
         let children = n.children();
         let pair = match n.ty() {
             b"pair" => n.field(b"key").zip(n.field(b"value")),
@@ -362,18 +381,13 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
                 .unwrap_or_else(|| String::from_utf8_lossy(key.text(src)).into_owned());
             // Under a credential name every string run is replaced, at any
             // depth; the key itself is a name, not a value.
-            stack.push((value, named || secret_name(&name), depth + 1, false));
+            stack.push((value, named || secret_name(&name), depth + 1));
             if string_run(key, src).is_none() {
-                stack.push((key, false, depth + 1, false));
+                stack.push((key, false, depth + 1));
             }
             continue;
         }
-        stack.extend(
-            children
-                .into_iter()
-                .rev()
-                .map(|c| (c, named, depth + 1, failed)),
-        );
+        stack.extend(children.into_iter().rev().map(|c| (c, named, depth + 1)));
     }
     spans.sort_by_key(|r| r.start);
 }
@@ -420,15 +434,46 @@ fn string_run(node: Node, src: &[u8]) -> Option<String> {
     Some(joined)
 }
 
-// Whether node can be part of a literal run without being a literal itself.
-fn run_joint(node: Node) -> bool {
-    matches!(
-        node.ty(),
-        b"binary_expression"
-            | b"binary_operator"
-            | b"parenthesized_expression"
-            | b"concatenated_string"
-    )
+// Whether a string run is replaced: it is under a credential name, or its
+// joined text has a credential's shape or holds a credential line.
+fn judged(named: bool, joined: &str) -> bool {
+    (named && !joined.is_empty()) || secret_text(joined.as_bytes()) || secret_lines(joined)
+}
+
+fn is_plus(node: Node, src: &[u8]) -> bool {
+    matches!(node.ty(), b"binary_expression" | b"binary_operator")
+        && node
+            .field(b"operator")
+            .is_some_and(|o| trim(o.text(src)) == b"+")
+}
+
+// The operands of a `+` chain in source order, descending only into nested
+// `+` nodes, iteratively.
+fn plus_operands(node: Node, src: &[u8]) -> Vec<Node> {
+    let mut operands = Vec::new();
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if is_plus(n, src) {
+            if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
+                stack.push(right);
+                stack.push(left);
+                continue;
+            }
+        }
+        operands.push(n);
+    }
+    operands
+}
+
+// An operand of a `+` chain that is a literal or a pure literal run in
+// parentheses, with its joined text.
+fn literal_operand(node: Node, src: &[u8]) -> Option<String> {
+    match node.ty() {
+        b"string" | b"template_string" | b"concatenated_string" | b"parenthesized_expression" => {
+            string_run(node, src)
+        }
+        _ => None,
+    }
 }
 
 // A literal's text without its prefix letters (r, b, f, u, …) and quotes.
@@ -528,12 +573,25 @@ pub(super) fn redact_supplemented(root: Node, src: &[u8], entities: &mut [Entity
                 | b"generator_function_declaration"
                 | b"method_definition"
         ) {
+            // Only the first function-like node on a row: a recovered
+            // declaration starts its line, and one match per entity keeps a
+            // long line of functions linear.
             let row = unsafe { ts_node_start_point(n).row as usize } + 1;
-            by_row.entry(row).or_default().push(n);
+            let slot = by_row.entry(row).or_default();
+            match slot.first() {
+                Some(first) if first.start() <= n.start() => {}
+                _ => *slot = vec![n],
+            }
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
     }
-    for e in entities.iter_mut().filter(|e| e.signature.contains('=')) {
+    // A recovered signature is its raw first line; past MAX_RECOVERED_LINE
+    // bytes it is a minified-style line not worth matching.
+    const MAX_RECOVERED_LINE: usize = 64 * 1024;
+    for e in entities
+        .iter_mut()
+        .filter(|e| e.signature.contains('=') && e.signature.len() <= MAX_RECOVERED_LINE)
+    {
         let nodes = by_row
             .get(&e.start_line)
             .map(Vec::as_slice)
@@ -1013,6 +1071,12 @@ mod tests {
                 "function f(x = {}\"a\"{}) {{}}\n",
                 "(".repeat(2_000),
                 ")".repeat(2_000)
+            ),
+            // A recovered default export followed, on its own line, by many
+            // small functions: one match per entity, not one per function.
+            format!(
+                "export default function(a = 1) {{}} {}\n",
+                "const g = (b = 2) => b; ".repeat(20_000)
             ),
         ] {
             let parsed = crate::syntax::parse("deep.py", "Python", chain.as_bytes());

@@ -224,14 +224,17 @@ func Source(text string) (string, bool) {
 				out.WriteString(mask(text[from:to]))
 				start = to
 				changed = true
+				state.track(i, to)
 				i = to - 1
 				continue
 			}
+			state.track(i, end)
 			i = end - 1
 			continue
 		}
 		from, to, next, ok := literalAt(text, i, state)
 		if !ok {
+			state.track(i, max(next, i+1))
 			if next > i {
 				i = next - 1
 			}
@@ -246,7 +249,7 @@ func Source(text string) (string, bool) {
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
-		for _, piece := range maskRun(text, bindingPrefix(text, i, closes), pieces) {
+		for _, piece := range maskRun(text, bindingPrefix(text, i, closes), state.enclosingNamed(), pieces) {
 			out.WriteString(text[start:piece.from])
 			out.WriteString(piece.masked)
 			start = piece.to
@@ -449,6 +452,12 @@ type scanState struct {
 	// noCloser holds, per quote byte, the end of the line on which an
 	// opener of that kind found no closer: no later opener before it can.
 	noCloser [256]int
+	// openers are the brackets met outside literals, in order, and stack
+	// the indexes of those still open (overflow counts pushes past
+	// maxBracketDepth, so pops stay balanced). See enclosingNamed.
+	openers  []bracketOpener
+	stack    []int
+	overflow int
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
@@ -477,6 +486,86 @@ func (state *scanState) markerLine(name string, from int) (int, bool) {
 		return 0, false
 	}
 	return lines[at], true
+}
+
+// maxBracketDepth bounds the open brackets Source tracks.
+const maxBracketDepth = 256
+
+type bracketOpener struct {
+	pos, parent int
+	named       int8 // 0 unknown, 1 yes, -1 no
+}
+
+// track records the brackets in text[from:to], which Source passed outside
+// any literal.
+func (state *scanState) track(from, to int) {
+	for k := from; k < to && k < len(state.text); k++ {
+		switch state.text[k] {
+		case '(', '[', '{':
+			if len(state.stack) >= maxBracketDepth {
+				state.overflow++
+				continue
+			}
+			parent := -1
+			if len(state.stack) > 0 {
+				parent = state.stack[len(state.stack)-1]
+			}
+			state.openers = append(state.openers, bracketOpener{pos: k, parent: parent})
+			state.stack = append(state.stack, len(state.openers)-1)
+		case ')', ']', '}':
+			if state.overflow > 0 {
+				state.overflow--
+			} else if len(state.stack) > 0 {
+				state.stack = state.stack[:len(state.stack)-1]
+			}
+		}
+	}
+}
+
+// enclosingNamed reports whether the innermost open bracket, or one around
+// it, is the value of a credential-named binding (credentials={…},
+// api_keys = [ …, password = make( …), so every literal inside is a value
+// under that name. Each bracket is decided once, so this stays linear.
+func (state *scanState) enclosingNamed() bool {
+	if len(state.stack) == 0 {
+		return false
+	}
+	return state.openerNamed(state.stack[len(state.stack)-1])
+}
+
+func (state *scanState) openerNamed(index int) bool {
+	// Walk up to the first decided ancestor, then decide downward.
+	var path []int
+	for at := index; at >= 0 && state.openers[at].named == 0; at = state.openers[at].parent {
+		path = append(path, at)
+	}
+	for k := len(path) - 1; k >= 0; k-- {
+		o := &state.openers[path[k]]
+		named := openerBinding(state.text, o.pos) || (o.parent >= 0 && state.openers[o.parent].named > 0)
+		o.named = -1
+		if named {
+			o.named = 1
+		}
+	}
+	return state.openers[index].named > 0
+}
+
+// openerBinding reports whether the bracket at pos is the value of a
+// credential-named binding; a call's callee (dict, Object.assign, make) is
+// read past so the binding before it counts.
+func openerBinding(text string, pos int) bool {
+	prefix := strings.TrimRight(text[max(0, pos-maxBinding):pos], " \t\r\n")
+	if text[pos] == '(' {
+		callee := len(prefix)
+		for callee > 0 && (isAlnum(prefix[callee-1]) || strings.IndexByte("_$.", prefix[callee-1]) >= 0) {
+			callee--
+		}
+		prefix = strings.TrimRight(prefix[:callee], " \t\r\n")
+	}
+	if line := strings.LastIndexByte(prefix, '\n'); line >= 0 {
+		prefix = prefix[line+1:]
+	}
+	return secretKey(prefix + " ")
 }
 
 // maxBinding bounds how far before a literal Source looks for the name it is
@@ -616,15 +705,16 @@ type maskedPiece struct {
 }
 
 // maskRun applies the shared rule to a run of literal pieces bound by
-// before: under a credential-shaped binding, or when the joined text has a
-// credential's shape, every piece is masked; otherwise each piece is masked
+// before: under a credential-shaped binding, inside a bracket that is the
+// value of one (enclosed: credentials={"primary": …}), or when the joined
+// text has a credential's shape, every piece is masked; otherwise each piece is masked
 // line by line (maskLiteral).
-func maskRun(text, before string, pieces [][2]int) []maskedPiece {
+func maskRun(text, before string, enclosed bool, pieces [][2]int) []maskedPiece {
 	var joined strings.Builder
 	for _, piece := range pieces {
 		joined.WriteString(text[piece[0]:piece[1]])
 	}
-	whole := secretKey(before) || (len(pieces) > 1 && (SecretText(joined.String()) || dsnAt(strings.TrimSpace(joined.String()))))
+	whole := secretKey(before) || enclosed || (len(pieces) > 1 && (SecretText(joined.String()) || dsnAt(strings.TrimSpace(joined.String()))))
 	var out []maskedPiece
 	for _, piece := range pieces {
 		content := text[piece[0]:piece[1]]
