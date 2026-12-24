@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7744e9976b2a",
+  "strategy": "manual-commit",
+  "branch": "codex/3544-secret-redaction",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/corpus/case-1380.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/77/44e9976b2a/0/metadata.json",
+      "transcript": "/77/44e9976b2a/0/full.jsonl",
+      "compact_transcript": "/77/44e9976b2a/0/transcript.jsonl",
+      "content_hash": "/77/44e9976b2a/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 13555,
+    "cache_read_tokens": 641586,
+    "output_tokens": 3546,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 447,
+    "layers": {
+      "betterleaks": 283,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 108,
+      "credentialed_uri": 66,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a72a2d754b94ac360796becd954b1fb7cee96e78"
+  ]
+}
