@@ -445,13 +445,32 @@ impl Calls<'_> {
             return vec![];
         }
         if !self.php_included.is_empty() {
-            let mut included = candidates.clone().filter(|s| {
-                s.kind == "function"
-                    && self
-                        .php_included
-                        .iter()
-                        .any(|&i| self.modules.path(i) == s.file_path)
-            });
+            // Including a file does not import its namespace. A bare call
+            // in namespace N names N\f, else the global f.
+            let caller = self
+                .type_imports
+                .namespace(&self.source.path, from.map_or(0, |s| s.source_start_byte));
+            let namespace = |s: &Symbol| {
+                self.type_imports
+                    .namespace(&s.file_path, s.source_start_byte)
+            };
+            let included: Vec<_> = candidates
+                .clone()
+                .filter(|s| {
+                    s.kind == "function"
+                        && self
+                            .php_included
+                            .iter()
+                            .any(|&i| self.modules.path(i) == s.file_path)
+                })
+                .filter(|s| namespace(s).eq_ignore_ascii_case(caller) || namespace(s).is_empty())
+                .collect();
+            let local: Vec<_> = included
+                .iter()
+                .copied()
+                .filter(|s| !caller.is_empty() && namespace(s).eq_ignore_ascii_case(caller))
+                .collect();
+            let mut included = if local.is_empty() { included } else { local }.into_iter();
             if let (Some(to), None) = (included.next(), included.next()) {
                 return vec![build(
                     to,

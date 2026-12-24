@@ -963,3 +963,31 @@ fn crate_paths_resolve_without_a_manifest() {
         "src/jobs.rs:function:enqueue",
     );
 }
+
+#[test]
+fn a_php_include_does_not_import_its_namespace() {
+    let page =
+        "<?php\nrequire 'vendor.php';\nrequire 'mine.php';\nfunction page() { work(); own(); }";
+    let scoped = "<?php\nnamespace App;\nrequire 'app_fns.php';\nfunction handler() { helper(); }";
+    let files = [
+        ("page.php", page),
+        ("global.php", "<?php\nfunction work() {}"),
+        ("vendor.php", "<?php\nnamespace Vendor;\nfunction work() {}"),
+        ("mine.php", "<?php\nfunction own() {}"),
+        ("scoped.php", scoped),
+        ("app_fns.php", "<?php\nnamespace App;\nfunction helper() {}"),
+        ("other_fns.php", "<?php\nfunction helper() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(
+        edge(&rows, "CALLS", "function:page", "vendor.php:function:work")
+            .is_none_or(|r| r.resolution != "import_resolved")
+    );
+    resolved(&rows, "CALLS", "function:page", "mine.php:function:own");
+    resolved(
+        &rows,
+        "CALLS",
+        "function:handler",
+        "app_fns.php:function:helper",
+    );
+}
