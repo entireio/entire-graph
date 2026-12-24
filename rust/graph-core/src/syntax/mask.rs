@@ -211,22 +211,72 @@ fn literal_bodies(src: &[u8], names: Names) -> Vec<std::ops::Range<usize>> {
                 at = open.end() + p + close.len();
             }
         }
-        Names::Sql => {
-            // A dollar quote runs from `$tag$` to the next `$tag$`.
-            static DOLLAR: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"\$([^$\s]*)\$").unwrap());
-            let mut at = 0;
-            while let Some(open) = DOLLAR.find_at(src, at) {
-                let tag = open.as_bytes();
-                let Some(p) = src[open.end()..].windows(tag.len()).position(|w| w == tag) else {
-                    break;
-                };
-                let end = open.end() + p + tag.len();
-                bodies.push(open.start()..end);
-                at = end;
-            }
-        }
+        Names::Sql => bodies = sql_dollar_quotes(src),
         Names::Latin | Names::Columns => {}
+    }
+    bodies
+}
+
+// PostgreSQL dollar quotes, `$tag$ ... $tag$`, found by a small lexer that
+// steps over ordinary strings, quoted identifiers and comments, so `'$x$'`
+// opens nothing. A tag follows identifier rules (no leading digit, no
+// punctuation), so `$1,$2` is two parameters, and a `$` that continues a
+// name (`a$b`) opens nothing. An opener without a closing tag is skipped.
+fn sql_dollar_quotes(src: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let tag_byte = |b: u8, first: bool| {
+        b == b'_' || !b.is_ascii() || b.is_ascii_alphabetic() || !first && b.is_ascii_digit()
+    };
+    let skip_to = |from: usize, end: &[u8]| {
+        src[from..]
+            .windows(end.len())
+            .position(|w| w == end)
+            .map_or(src.len(), |p| from + p + end.len())
+    };
+    let mut bodies = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        match src[i] {
+            quote @ (b'\'' | b'"') => {
+                // A doubled quote stays inside the literal.
+                let mut j = i + 1;
+                while j < src.len() {
+                    if src[j] == quote {
+                        if src.get(j + 1) == Some(&quote) {
+                            j += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    j += 1;
+                }
+                i = j + 1;
+            }
+            b'-' if src.get(i + 1) == Some(&b'-') => i = skip_to(i, b"\n"),
+            b'/' if src.get(i + 1) == Some(&b'*') => i = skip_to(i + 2, b"*/"),
+            b'$' if !i
+                .checked_sub(1)
+                .is_some_and(|j| tag_byte(src[j], false) || src[j] == b'$') =>
+            {
+                let mut j = i + 1;
+                while j < src.len() && tag_byte(src[j], j == i + 1) {
+                    j += 1;
+                }
+                if src.get(j) != Some(&b'$') {
+                    i += 1;
+                    continue;
+                }
+                let tag = &src[i..=j];
+                match src[j + 1..].windows(tag.len()).position(|w| w == tag) {
+                    Some(p) => {
+                        let end = j + 1 + p + tag.len();
+                        bodies.push(i..end);
+                        i = end;
+                    }
+                    None => i += 1,
+                }
+            }
+            _ => i += 1,
+        }
     }
     bodies
 }
@@ -1774,6 +1824,27 @@ mod identifier_tests {
         assert_eq!(
             String::from_utf8(masked).unwrap(),
             "SELECT $\u{e9}$before $\u{436}$ after$\u{e9}$, \u{e9}\u{e9} FROM t;\n"
+        );
+        // A tag inside a string opens nothing; parameters are no tags.
+        let sql = "SELECT '$unused$', $\u{e9}$before $\u{436}$ \" after$\u{e9}$;\nINSERT INTO t VALUES ($1,$2);\nCREATE TABLE \u{436}\u{436} (id INT);\nINSERT INTO t VALUES ($1,$2);\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        let masked = String::from_utf8(masked).unwrap();
+        assert!(
+            masked.contains("$\u{e9}$before $\u{436}$ \" after$\u{e9}$"),
+            "{masked}"
+        );
+        assert!(
+            masked.contains("CREATE TABLE \u{e9}\u{e9} (id INT)"),
+            "{masked}"
+        );
+        // An unmatched opener does not stop later quotes being found.
+        let sql = "SELECT $a$ x; SELECT $b$\u{436}$b$, \u{436};\n";
+        let mut masked = sql.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Sql);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "SELECT $a$ x; SELECT $b$\u{436}$b$, \u{e9};\n"
         );
     }
 
