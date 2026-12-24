@@ -1,0 +1,9 @@
+Pull from main, then pick up the work for trail 3464
+
+---
+
+How many workers are the default?
+
+---
+
+Run the benchmarks with 16 and 32 workers too, so we can see how well it scales.

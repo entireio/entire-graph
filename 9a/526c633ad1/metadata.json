@@ -3,7 +3,7 @@
   "checkpoint_id": "9a526c633ad1",
   "strategy": "manual-commit",
   "branch": "rfd/reference-positions",
-  "checkpoints_count": 1,
+  "checkpoints_count": 4,
   "files_touched": [
     "bench/scip/README.md",
     "bench/scip/compare.py",
@@ -25,6 +25,8 @@
     "rust/graph-core/src/edges/full_calls/python_calls.rs",
     "rust/graph-core/src/edges/module_calls.rs",
     "rust/graph-core/src/edges/shell.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/provider.rs",
     "rust/graph-core/src/syntax/python_scopes.rs"
   ],
   "sessions": [
@@ -34,32 +36,38 @@
       "compact_transcript": "/9a/526c633ad1/0/transcript.jsonl",
       "content_hash": "/9a/526c633ad1/0/content_hash.txt",
       "prompt": "/9a/526c633ad1/0/prompt.txt"
+    },
+    {
+      "metadata": "/9a/526c633ad1/1/metadata.json",
+      "transcript": "/9a/526c633ad1/1/full.jsonl",
+      "compact_transcript": "/9a/526c633ad1/1/transcript.jsonl",
+      "content_hash": "/9a/526c633ad1/1/content_hash.txt",
+      "prompt": "/9a/526c633ad1/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 52772,
+    "input_tokens": 276310,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 30095785,
-    "output_tokens": 11861,
-    "api_call_count": 148,
+    "cache_read_tokens": 60242481,
+    "output_tokens": 55672,
+    "api_call_count": 360,
     "subagent_tokens": {
       "input_tokens": 819629,
       "cache_creation_tokens": 0,
       "cache_read_tokens": 74806779,
       "output_tokens": 135537,
       "api_call_count": 648
-    },
-    "subagent_tokens_complete": true
+    }
   },
   "redaction": {
-    "replacements": 335,
+    "replacements": 603,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 335,
+      "entropy": 603,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
