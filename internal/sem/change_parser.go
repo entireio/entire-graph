@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -22,8 +23,8 @@ import (
 // files (including later metadata windows) until the ordered reducer joins.
 type changeParser struct {
 	binary string
-	// headerMacros is handed to each worker as HeaderMacrosEnv: the
-	// function-like macros the repository's headers define, or "*".
+	// headerMacros is the file handed to each worker as HeaderMacrosFileEnv:
+	// the function-like macros the repository's headers define, one per line.
 	headerMacros string
 	parent, ctx  context.Context
 	cancel       context.CancelFunc
@@ -88,6 +89,10 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 // the worker wrote a complete response. A budget-expired scan already reports
 // partial coverage via its reducer, whereas caller cancellation is an error.
 func (p *changeParser) finish() error {
+	if p.headerMacros != "" {
+		_ = os.Remove(p.headerMacros)
+		p.headerMacros = ""
+	}
 	if p.cancel == nil {
 		return nil
 	}
@@ -121,43 +126,36 @@ type parsePipe struct {
 	sequence uint64
 }
 
-// HeaderMacrosEnv names the function-like macros the repository's headers
-// define, comma separated, for the change worker: a call to one of them may
-// stringify its arguments, so their spacing counts. "*" means any unknown
-// callee may be one.
-const HeaderMacrosEnv = "ENTIRE_GRAPH_HEADER_MACROS"
+// HeaderMacrosFileEnv names a file that lists, one per line, the
+// function-like macros the repository's headers define. The change worker
+// keeps argument spacing in a call to one, since it may stringify its
+// arguments. Without the file the worker relies on the file's own macros and
+// on macro-like spelling.
+const HeaderMacrosFileEnv = "ENTIRE_GRAPH_HEADER_MACROS_FILE"
 
-// maxHeaderMacrosBytes bounds the environment entry; a longer list is sent as
-// "*", which keeps every unknown callee's argument spacing.
-const maxHeaderMacrosBytes = 64 << 10
+// maxHeaderMacrosBytes bounds the listed names. A larger list, like a failed
+// lookup, is not sent, so the worker falls back to the spelling rule.
+const maxHeaderMacrosBytes = 8 << 20
 
-// headerMacrosValue is the HeaderMacrosEnv value for macro names gathered
-// from both compared trees; a failed lookup keeps every callee's spacing.
-func headerMacrosValue(lists [][]string, err error) string {
+// setHeaderMacros writes names for the workers this parser starts. A write
+// failure leaves the list unset, which selects the spelling rule.
+func (p *changeParser) setHeaderMacros(names []string) {
+	file, err := os.CreateTemp("", "entire-graph-header-macros-*")
 	if err != nil {
-		return "*"
+		return
 	}
-	seen := map[string]bool{}
-	var names []string
-	for _, list := range lists {
-		for _, name := range list {
-			if !seen[name] {
-				seen[name] = true
-				names = append(names, name)
-			}
-		}
+	_, writeErr := file.WriteString(strings.Join(names, "\n"))
+	if closeErr := file.Close(); writeErr != nil || closeErr != nil {
+		_ = os.Remove(file.Name())
+		return
 	}
-	value := strings.Join(names, ",")
-	if len(value) > maxHeaderMacrosBytes {
-		return "*"
-	}
-	return value
+	p.headerMacros = file.Name()
 }
 
 func startParsePipe(ctx context.Context, binary, headerMacros string) (*parsePipe, error) {
 	cmd := rustCommand(ctx, binary, true)
 	if headerMacros != "" {
-		cmd.Env = append(cmd.Env, HeaderMacrosEnv+"="+headerMacros)
+		cmd.Env = append(cmd.Env, HeaderMacrosFileEnv+"="+headerMacros)
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -309,4 +307,35 @@ func changesCFamily(files []gitutil.ChangedFile) bool {
 		}
 	}
 	return false
+}
+
+// repositoryHeaderMacros lists the function-like macros the headers of both
+// trees define, within deadline and maxHeaderMacrosBytes; ok is false when
+// either lookup fails.
+func repositoryHeaderMacros(ctx context.Context, deadline time.Time, repo string, trees ...string) ([]string, bool) {
+	if !deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	seen := map[string]bool{}
+	var names []string
+	size := 0
+	for _, tree := range trees {
+		list, err := gitutil.HeaderFunctionMacros(ctx, repo, tree, maxHeaderMacrosBytes)
+		if err != nil {
+			return nil, false
+		}
+		for _, name := range list {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+				size += len(name) + 1
+			}
+		}
+	}
+	if size > maxHeaderMacrosBytes {
+		return nil, false
+	}
+	return names, true
 }

@@ -3,8 +3,10 @@ package sem
 import (
 	"bytes"
 	"errors"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // analyzeEdit commits base and then edited as path, and returns the diff
@@ -207,14 +209,22 @@ func TestAnalyzeKeepsSpacingInRepositoryMacroCalls(t *testing.T) {
 	}
 }
 
-func TestHeaderMacrosValue(t *testing.T) {
-	if got := headerMacrosValue([][]string{{"a", "b"}, {"b", "c"}}, nil); got != "a,b,c" {
-		t.Fatalf("value = %q", got)
+func TestRepositoryHeaderMacrosWritesAndRemovesTheList(t *testing.T) {
+	p := &changeParser{}
+	p.setHeaderMacros([]string{"render", "wrap"})
+	data, err := os.ReadFile(p.headerMacros)
+	if err != nil || string(data) != "render\nwrap" {
+		t.Fatalf("list file = %q, %v", data, err)
 	}
-	if got := headerMacrosValue(nil, errors.New("grep failed")); got != "*" {
-		t.Fatalf("failed lookup = %q", got)
+	path := p.headerMacros
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
 	}
-	if got := headerMacrosValue([][]string{{strings.Repeat("m", maxHeaderMacrosBytes+1)}}, nil); got != "*" {
-		t.Fatalf("oversized list = %q", got)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("list file not removed: %v", err)
+	}
+	// A failed lookup selects the spelling rule: no list.
+	if _, ok := repositoryHeaderMacros(t.Context(), time.Time{}, t.TempDir(), "HEAD"); ok {
+		t.Fatal("lookup outside a repository succeeded")
 	}
 }

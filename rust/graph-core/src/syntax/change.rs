@@ -833,31 +833,23 @@ const C_LIBRARY_FUNCTIONS: &[&str] = &[
     "exp",
 ];
 
-// The function-like macros the repository's headers define, as the host
-// lists them in ENTIRE_GRAPH_HEADER_MACROS (comma separated, or `*` when any
-// unknown callee may be one). None when the host sent no list.
-enum HeaderMacros {
-    Names(std::collections::HashSet<Vec<u8>>),
-    Any,
-}
-
-fn header_macros() -> Option<&'static HeaderMacros> {
-    static MACROS: std::sync::OnceLock<Option<HeaderMacros>> = std::sync::OnceLock::new();
+// The function-like macros the repository's headers define, read from the
+// file the host names in ENTIRE_GRAPH_HEADER_MACROS_FILE (one per line).
+// None when the host sent no list.
+fn header_macros() -> Option<&'static std::collections::HashSet<Vec<u8>>> {
+    static MACROS: std::sync::OnceLock<Option<std::collections::HashSet<Vec<u8>>>> =
+        std::sync::OnceLock::new();
     MACROS
         .get_or_init(|| {
-            let value = std::env::var_os("ENTIRE_GRAPH_HEADER_MACROS")?;
-            let value = value.to_string_lossy();
-            Some(if value == "*" {
-                HeaderMacros::Any
-            } else {
-                HeaderMacros::Names(
-                    value
-                        .split(',')
-                        .filter(|n| !n.is_empty())
-                        .map(|n| n.as_bytes().to_vec())
-                        .collect(),
-                )
-            })
+            let path = std::env::var_os("ENTIRE_GRAPH_HEADER_MACROS_FILE")?;
+            let list = std::fs::read(path).ok()?;
+            Some(
+                list.split(|&b| b == b'\n')
+                    .map(<[u8]>::trim_ascii)
+                    .filter(|n| !n.is_empty())
+                    .map(<[u8]>::to_vec)
+                    .collect(),
+            )
         })
         .as_ref()
 }
@@ -1181,18 +1173,23 @@ impl Walk<'_> {
         let Some(callee) = call.field(b"function") else {
             return false;
         };
+        let text = trim(callee.text(self.src));
+        let known = |name: &[u8]| {
+            self.macros.iter().any(|m| m == name)
+                || header_macros().is_some_and(|m| m.contains(name))
+        };
         if callee.ty() != b"identifier" {
-            return false;
+            // The preprocessor expands a macro name after `::`, `.` or `->`
+            // too, so a known macro there still counts.
+            let word = text
+                .iter()
+                .rev()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            return word > 0 && known(&text[text.len() - word..]);
         }
-        let name = trim(callee.text(self.src));
-        let declared = self.functions.iter().any(|f| f == name);
-        self.macros.iter().any(|m| m == name)
-            || match header_macros() {
-                Some(HeaderMacros::Names(names)) => names.contains(name),
-                Some(HeaderMacros::Any) => !declared,
-                None => false,
-            }
-            || (!declared && macro_like(name))
+        let declared = self.functions.iter().any(|f| f == text);
+        known(text) || (!declared && macro_like(text))
     }
 
     // The arguments of a possible macro call: a macro may stringify them, and

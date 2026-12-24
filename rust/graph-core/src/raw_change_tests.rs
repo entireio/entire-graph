@@ -1414,6 +1414,30 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         postfix,
         &postfix.replacen("old", "new", 1)
     ));
+    // `a+++/` and a prefix `++/` may open a regex: no keys, or a regex.
+    for expression in [
+        "{a+++/}/.source + '<!--' + f('x') + '-->'}",
+        "{++/}/.lastIndex + '<!--' + f('x') + '-->'}",
+    ] {
+        let src = format!("<p>{expression}</p>\n");
+        assert!(
+            reported(
+                "Svelte",
+                "a.svelte",
+                &src,
+                &src.replacen("f('x')", "f('evil')", 1)
+            ),
+            "{expression}"
+        );
+    }
+    // A known macro after `::` is still expanded.
+    let qualified = "#define S(x) g(#x)\nnamespace ns { const char *g(const char *s) { return s; } }\nconst char *f(int a, int b) {\n    return ns::S(a + b);\n}\n";
+    assert!(reported(
+        "C++",
+        "a.cpp",
+        qualified,
+        &qualified.replacen("a + b", "a+b", 1)
+    ));
     // A `/` after `}` may divide an object literal.
     let object = "<p>{({} / 2 + '/' + '}' + '<!-- old -->')}</p>\n";
     assert!(reported(
