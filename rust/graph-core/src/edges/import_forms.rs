@@ -1131,3 +1131,35 @@ namespace Acme.App {
         "B.cs:class:Widget",
     );
 }
+
+#[test]
+fn a_csharp_namespace_member_hides_a_compilation_unit_alias() {
+    let user = "using W = Acme.Util.Widget;
+namespace Acme.App {
+  class User { void Run() { var w = new W(); } }
+}";
+    let member = "namespace Acme { class W {} }";
+    let rows = snapshot(
+        &[("A.cs", user), ("B.cs", CSHARP_UTIL), ("M.cs", member)],
+        true,
+    );
+    absent(&rows, "CONSTRUCTS", "method:User.Run", "B.cs:class:Widget");
+}
+
+#[test]
+fn a_rust_path_call_skips_function_local_items() {
+    let files = [
+        ("Cargo.toml", CARGO),
+        (
+            "src/main.rs",
+            "mod jobs;\nfn main() { crate::jobs::enqueue(); }",
+        ),
+        (
+            "src/jobs.rs",
+            "fn helper() {\n    fn enqueue() {}\n    enqueue();\n}",
+        ),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(edge(&rows, "CALLS", "function:main", "function:enqueue")
+        .is_none_or(|r| r.resolution != "import_resolved"));
+}

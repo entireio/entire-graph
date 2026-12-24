@@ -148,8 +148,10 @@ impl Calls<'_> {
                 continue;
             };
             let path = self.modules.path(file);
+            // A function-local item is not a module member.
             let mut targets = self.named(&c[2]).filter(|s| {
                 s.id != from.id
+                    && !s.local
                     && s.file_path == path
                     && match owner {
                         Some(ty) => {

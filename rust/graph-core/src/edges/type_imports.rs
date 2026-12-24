@@ -500,7 +500,15 @@ impl<'a> Index<'a> {
             .filter(|s| is_type(s) && s.source_start_byte <= at && at < s.source_end_byte)
             .filter_map(|s| self.names.get(s.id.as_str()))
             .any(|owner| self.csharp_types.contains(&format!("{owner}.{name}")));
-        if nested {
+        // So is a member of an enclosing namespace, searched before the
+        // compilation unit's aliases.
+        let mut level = self.namespace(&file.path, at);
+        let mut member = false;
+        while !level.is_empty() && !member {
+            member = self.csharp_types.contains(&format!("{level}.{name}"));
+            level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+        }
+        if nested || member {
             return None;
         }
         self.csharp_scopes(&file.path, at)
