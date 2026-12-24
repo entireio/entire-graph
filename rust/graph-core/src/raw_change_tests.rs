@@ -1184,6 +1184,27 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         1,
     );
     assert!(reported("Liquid", "a.liquid", liquid, &trimmed));
+    // Editing only a trim-marked Liquid comment's text changes nothing.
+    for comment in ["{%- comment -%}old{%- endcomment -%}", "{%- # old -%}"] {
+        let base = format!("{{% capture one %}}\nA {comment} B\n{{% endcapture %}}\n");
+        let replies = parse(
+            "Liquid",
+            "a.liquid",
+            &[base.clone(), base.replacen("old", "new", 1)],
+        );
+        assert_eq!(replies[0].module, replies[1].module, "{comment}");
+    }
+    // A cgo preamble is found with any whitespace before "C".
+    let go = "package p\n\n/* int value = 1; */\nimport\t\"C\"\n\nfunc F() {}\n";
+    assert!(reported("Go", "a.go", go, &go.replacen("= 1", "= 2", 1)));
+    // Preserved whitespace between XAML tags counts.
+    let xaml = "<Window x:Class=\"A.Main\">\n  <TextBlock xml:space=\"preserve\"><Run Text=\"a\"/> <Run Text=\"b\"/></TextBlock>\n</Window>\n";
+    assert!(reported(
+        "XAML",
+        "a.xaml",
+        xaml,
+        &xaml.replacen("/> <Run", "/><Run", 1)
+    ));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

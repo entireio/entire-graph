@@ -147,6 +147,8 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
     bounds.sort_unstable();
     bounds.dedup();
     let text_space = match flavor {
+        // `xml:space="preserve"` makes whitespace between tags significant.
+        markup::Flavor::Xml if src.windows(9).any(|w| w == b"xml:space") => Space::Verbatim,
         markup::Flavor::Xml => Space::BetweenTags,
         markup::Flavor::Vue | markup::Flavor::Svelte | markup::Flavor::Astro => Space::Separator,
         _ => Space::Verbatim,
@@ -672,7 +674,12 @@ fn cgo_preamble(end: usize, src: &[u8]) -> bool {
                 None => return false,
             }
         } else {
-            return rest.starts_with(b"import \"C\"") || rest.starts_with(b"import \"C\"\n");
+            // `import` and `"C"` with any whitespace between them.
+            let Some(after) = rest.strip_prefix(b"import") else {
+                return false;
+            };
+            let gap = after.iter().take_while(|b| b.is_ascii_whitespace()).count();
+            return gap > 0 && after[gap..].starts_with(b"\"C\"");
         }
     }
 }

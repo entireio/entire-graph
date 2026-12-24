@@ -502,14 +502,10 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                         .copied()
                         .collect();
                     // `{%-` and `-%}` trim the whitespace around a tag, so a
-                    // comment written with them still changes the output.
-                    let trims = |tag: &[u8]| tag.starts_with(b"{%-") || tag.ends_with(b"-%}");
+                    // comment written with them still changes the output: the
+                    // markers stay and the comment's text goes.
                     if word.first() == Some(&b'#') {
-                        if trims(&src[i..end]) {
-                            out.raw.push(i..end);
-                        } else {
-                            out.drops.push(i..end);
-                        }
+                        trimmed_comment(src, i..end, i..end, &mut out);
                         i = end;
                     } else if word == b"comment" || word == b"raw" {
                         let closing = if word == b"comment" {
@@ -526,11 +522,8 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                         }
                         let end_tag_start =
                             src[..close].iter().rposition(|&b| b == b'{').unwrap_or(i);
-                        if word == b"comment"
-                            && !trims(&src[i..end])
-                            && !trims(&src[end_tag_start..close])
-                        {
-                            out.drops.push(i..close);
+                        if word == b"comment" {
+                            trimmed_comment(src, i..end, end_tag_start..close, &mut out);
                         } else {
                             out.raw.push(i..close);
                         }
@@ -608,6 +601,33 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
     }
     out.drops = out.drops.into_iter().map(|r| own_line(src, r)).collect();
     Some(out)
+}
+
+// A Liquid comment from `open` (its opening tag) to `close` (its closing
+// tag, the same range for an inline `{% # %}`): a `{%-` or `-%}` trim marker
+// changes the whitespace around the tag, so each marker stays as content,
+// and everything else in the comment is dropped.
+fn trimmed_comment(src: &[u8], open: Range<usize>, close: Range<usize>, out: &mut Scan) {
+    let mut kept = Vec::new();
+    if src[open.start..].starts_with(b"{%-") {
+        kept.push(open.start..open.start + 3);
+    }
+    if src[..close.end].ends_with(b"-%}")
+        && close.end - 3 >= kept.last().map_or(0, |k: &Range<usize>| k.end)
+    {
+        kept.push(close.end - 3..close.end);
+    }
+    let mut at = open.start;
+    for k in kept {
+        if k.start > at {
+            out.drops.push(at..k.start);
+        }
+        out.raw.push(k.clone());
+        at = k.end;
+    }
+    if close.end > at {
+        out.drops.push(at..close.end);
+    }
 }
 
 // The end of the `{% <name> %}` tag (with optional `-` trim markers) after
