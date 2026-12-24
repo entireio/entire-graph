@@ -199,11 +199,11 @@ impl<'p, 'a> Pass<'p, 'a> {
     // two linear walks per file answer every use.
     fn hides(&mut self, at: usize) -> bool {
         if self.hidden.is_none() {
-            let imported: Vec<String> = self.bindings().keys().cloned().collect();
-            let mut names: HashSet<&str> = self.constants.keys().copied().collect();
-            names.extend(imported.iter().map(String::as_str));
-            let hidden = crate::syntax::local_bindings::hidden(self.f, &names).unwrap_or_default();
-            self.hidden = Some(hidden);
+            // Every name: decorators can be any function, and the walk
+            // records only what a local binding hides.
+            let budget = self.modules.scope_timeout_us();
+            let hidden = crate::syntax::local_bindings::hidden(self.f, &|_| true, budget);
+            self.hidden = Some(hidden.unwrap_or_default());
         }
         self.hidden.as_ref().is_some_and(|h| h.contains(&at))
     }
@@ -1552,7 +1552,7 @@ fn template_expressions(text: &[u8], masked: &mut [u8]) {
                 i += 2;
             }
             b'\'' | b'"' => i = skip_string(text, i),
-            b'`' => i = template(text, masked, i),
+            b'`' => i = template(text, masked, i, 0),
             _ => i += 1,
         }
     }
@@ -1571,7 +1571,7 @@ fn skip_string(text: &[u8], start: usize) -> usize {
 
 // Restores the substitutions of the template at `start` and returns the
 // index after it.
-fn template(text: &[u8], masked: &mut [u8], start: usize) -> usize {
+fn template(text: &[u8], masked: &mut [u8], start: usize, depth: usize) -> usize {
     let mut i = start + 1;
     while i < text.len() {
         match text[i] {
@@ -1579,8 +1579,8 @@ fn template(text: &[u8], masked: &mut [u8], start: usize) -> usize {
             b'`' => return i + 1,
             b'$' if text.get(i + 1) == Some(&b'{') => {
                 i += 2;
-                let mut depth = 1usize;
-                while i < text.len() && depth > 0 {
+                let mut braces = 1usize;
+                while i < text.len() && braces > 0 {
                     match text[i] {
                         // Comments in a substitution stay blank.
                         b'/' if text.get(i + 1) == Some(&b'/') => {
@@ -1597,19 +1597,25 @@ fn template(text: &[u8], masked: &mut [u8], start: usize) -> usize {
                             i += 2;
                             continue;
                         }
-                        b'{' => depth += 1,
-                        b'}' => depth -= 1,
+                        b'{' => braces += 1,
+                        b'}' => braces -= 1,
                         b'\'' | b'"' => {
                             i = skip_string(text, i);
                             continue;
                         }
                         b'`' => {
-                            i = template(text, masked, i);
+                            // Templates nest without bound in source; past
+                            // the cap the inner one's text reads as code.
+                            if depth >= 64 {
+                                i += 1;
+                                continue;
+                            }
+                            i = template(text, masked, i, depth + 1);
                             continue;
                         }
                         _ => {}
                     }
-                    if depth > 0 {
+                    if braces > 0 {
                         masked[i] = text[i];
                     }
                     i += 1;

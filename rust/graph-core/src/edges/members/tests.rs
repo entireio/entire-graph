@@ -999,19 +999,30 @@ fn call_arguments_read_and_nested_patterns_bind() {
     assert_eq!(rows, want(&["h READS_FIELD LIMIT", "k READS_FIELD LIMIT"]));
 }
 
-// The three reproductions the scope table answers: array arguments in arrow
-// bodies read the constant, and a nested destructuring pattern binds it.
+// A Go local is in force after its declaration; a Python parameter hides a
+// decorator of the same name; deeply nested templates are read safely.
 #[test]
-fn scope_table_reproductions() {
+fn go_declaration_order_python_decorator_parameter_and_deep_templates() {
     let rows = edges(
-        "TypeScript",
-        &[
-            ("src/c.ts", "export const LIMIT = 1;\n"),
-            (
-                "src/u.ts",
-                "import { LIMIT } from \"./c\";\nexport const a = (xs: number[]) => xs.concat([LIMIT]);\nexport const b = (x: any) => f([LIMIT], { a: 1 });\nexport function n(o: any) { const { a: { LIMIT } } = o; return LIMIT; }\n",
-            ),
-        ],
+        "Go",
+        &[(
+            "m/m.go",
+            "package m\n\nconst LIMIT = 10\n\nfunc f() int { n := LIMIT; LIMIT := 2; return n + LIMIT }\n",
+        )],
     );
-    assert_eq!(rows, want(&["a READS_FIELD LIMIT", "b READS_FIELD LIMIT"]));
+    assert_eq!(rows, want(&["f READS_FIELD LIMIT"]));
+    let rows = edges(
+        "Python",
+        &[(
+            "svc.py",
+            "def log(fn):\n    return fn\n\n\ndef wrap(log):\n    @log\n    def inner():\n        pass\n    return inner\n\n\n@log\ndef top():\n    pass\n",
+        )],
+    );
+    assert_eq!(rows, want(&["top CALLS log"]));
+    let mut deep = String::from("export const LIMIT = 1;\nexport function f() { return ");
+    deep.push_str(&"`${".repeat(1000));
+    deep.push_str("LIMIT");
+    deep.push_str(&"}`".repeat(1000));
+    deep.push_str("; }\n");
+    let _ = edges("TypeScript", &[("src/a.ts", &deep)]);
 }

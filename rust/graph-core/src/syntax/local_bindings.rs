@@ -1,86 +1,118 @@
 //! Identifier uses that a local binding hides, read from the parse tree. A
 //! constant read must name the module-level binding, so a parameter, a local
 //! declaration at any pattern depth, a function or class declaration, or a
-//! catch parameter of the same name in any scope around the use hides it.
+//! catch parameter of the same name in a scope around the use hides it.
 //!
 //! Two linear passes over the tree. The first records, for every scope, the
-//! names declared in it, so a declaration later in its block still hides an
-//! earlier use (hoisting and the temporal dead zone alike). The second walks
-//! the uses with the stack of scopes around them and checks each name once
-//! per enclosing scope. Only names the caller asks about are recorded.
+//! names declared in it and from which byte each is in force: the whole
+//! scope for a parameter, and for JavaScript, whose `let` and `const` hide
+//! even earlier uses in their block, and Python, whose assignments make a
+//! name local to the whole function; from the end of the declaration in Go,
+//! and from the declared name in Java and C#. The second walks the uses with
+//! the stack of the scopes around them that declare anything. Scopes nested
+//! deeper than the walk limit are not entered.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-/// The start offsets of identifiers named in `names` that a local binding
-/// hides, including the declaring identifiers themselves, and, in
-/// JavaScript and TypeScript, the names an import or an export list
+// How deep the walks follow nested scopes, as the other scope walks do.
+const DEPTH: usize = LIMIT as usize;
+
+/// The start offsets of identifiers whose name `wanted` accepts and that a
+/// local binding hides, including the declaring identifiers themselves,
+/// and, in JavaScript and TypeScript, the names an import or an export list
 /// declares rather than reads (`export default LIMIT` too). None when the
-/// language has no rules here or the file does not parse.
-pub(crate) fn hidden(file: &File, names: &HashSet<&str>) -> Option<HashSet<usize>> {
+/// language has no rules here or the file does not parse within
+/// `timeout_us`, the relation phase's scope budget.
+pub(crate) fn hidden(
+    file: &File,
+    wanted: &dyn Fn(&str) -> bool,
+    timeout_us: Option<u64>,
+) -> Option<HashSet<usize>> {
     let lang = Lang::of(file)?;
     let src = &file.content;
-    let tree = parse(file, lang)?;
+    let tree = parse(file, lang, timeout_us)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let wanted = |n: Node| {
-        std::str::from_utf8(n.text(src))
-            .ok()
-            .filter(|t| names.contains(t))
-    };
-    // Pass 1: the names each scope declares, keyed by the scope node.
-    let mut declared: HashMap<usize, HashSet<&str>> = HashMap::new();
-    let mut scopes: Vec<(Node, bool)> = Vec::new();
+    let name_of = |n: Node| std::str::from_utf8(n.text(src)).ok().filter(|t| wanted(t));
+    // Pass 1: the names each scope declares, and from which byte.
+    let mut declared: HashMap<usize, HashMap<&str, usize>> = HashMap::new();
+    // The declaring identifiers themselves, which never read anything.
+    let mut sites = HashSet::new();
+    let mut scopes: Vec<Node> = Vec::new();
+    let mut functions: Vec<usize> = Vec::new();
     let mut stack = vec![(root, false)];
     while let Some((n, exit)) = stack.pop() {
         #[cfg(test)]
         VISITS.with(|v| v.set(v.get() + 1));
         if exit {
+            if functions.last() == Some(&(scopes.len() - 1)) {
+                functions.pop();
+            }
             scopes.pop();
             continue;
         }
-        let ty = n.ty();
-        let scope = lang.scope(ty);
-        // A declaration's own name binds in the scope around it.
-        let mut bind = |target: Node, level: Level, scopes: &[(Node, bool)]| {
-            let into = match level {
-                Level::Block => scopes.last(),
-                Level::Function => scopes.iter().rev().find(|s| s.1),
-            };
-            if let Some(&(s, _)) = into {
-                let mut found = Vec::new();
-                lang.pattern(target, &mut found);
-                for name in found.into_iter().filter_map(wanted) {
-                    declared.entry(s.id as usize).or_default().insert(name);
+        let scope = lang.scope(n.ty());
+        let mut bind =
+            |target: Node, level: Level, from: usize, scopes: &[Node], functions: &[usize]| {
+                let into = match level {
+                    Level::Block => scopes.last(),
+                    Level::Function => functions.last().map(|&i| &scopes[i]),
+                };
+                if let Some(s) = into {
+                    let mut found = Vec::new();
+                    lang.pattern(target, &mut found);
+                    for (site, name) in found
+                        .into_iter()
+                        .filter_map(|f| Some((f.start(), name_of(f)?)))
+                    {
+                        sites.insert(site);
+                        let at = declared
+                            .entry(s.id as usize)
+                            .or_default()
+                            .entry(name)
+                            .or_insert(from);
+                        *at = (*at).min(from);
+                    }
                 }
-            }
-        };
-        lang.outer(n, &mut |t, l| bind(t, l, &scopes));
+            };
+        lang.outer(n, &mut |t, l, from| bind(t, l, from, &scopes, &functions));
         if n.id != root.id {
             if let Some(function) = scope {
-                scopes.push((n, function));
+                if scopes.len() >= DEPTH {
+                    continue;
+                }
+                scopes.push(n);
+                if function {
+                    functions.push(scopes.len() - 1);
+                }
                 stack.push((n, true));
-                lang.own(n, &mut |t, l| bind(t, l, &scopes));
+                lang.own(n, &mut |t, l, from| bind(t, l, from, &scopes, &functions));
             }
         }
         for c in n.children().into_iter().rev() {
             stack.push((c, false));
         }
     }
-    // Pass 2: each use against the scopes around it.
-    let mut out = HashSet::new();
-    let mut around: Vec<usize> = Vec::new();
-    let mut stack = vec![(root, false)];
+    // Pass 2: each use against the declaring scopes around it.
+    let mut out = sites;
+    let mut around: Vec<&HashMap<&str, usize>> = Vec::new();
+    let mut depth = 0usize;
+    let mut stack = vec![(root, 0u8)];
     while let Some((n, exit)) = stack.pop() {
         #[cfg(test)]
         VISITS.with(|v| v.set(v.get() + 1));
-        if exit {
-            around.pop();
+        // 1 closes a scope that declared nothing, 2 one that did.
+        if exit > 0 {
+            depth -= 1;
+            if exit == 2 {
+                around.pop();
+            }
             continue;
         }
         let ty = n.ty();
         if lang == Lang::Js && declares_module_names(n) {
             let mut inner = vec![n];
             while let Some(c) = inner.pop() {
-                if lang.reference(c.ty()) && wanted(c).is_some() {
+                if lang.reference(c.ty()) && name_of(c).is_some() {
                     out.insert(c.start());
                 }
                 inner.extend(c.children());
@@ -88,22 +120,31 @@ pub(crate) fn hidden(file: &File, names: &HashSet<&str>) -> Option<HashSet<usize
             continue;
         }
         if lang.reference(ty) {
-            if let Some(name) = wanted(n) {
+            if let Some(name) = name_of(n) {
+                let at = n.start();
                 if around
                     .iter()
-                    .any(|s| declared.get(s).is_some_and(|d| d.contains(name)))
+                    .any(|d| d.get(name).is_some_and(|&from| from <= at))
                 {
-                    out.insert(n.start());
+                    out.insert(at);
                 }
             }
             continue;
         }
         if n.id != root.id && lang.scope(ty).is_some() {
-            around.push(n.id as usize);
-            stack.push((n, true));
+            if depth >= DEPTH {
+                continue;
+            }
+            depth += 1;
+            if let Some(d) = declared.get(&(n.id as usize)) {
+                around.push(d);
+                stack.push((n, 2));
+            } else {
+                stack.push((n, 1));
+            }
         }
         for c in n.children().into_iter().rev() {
-            stack.push((c, false));
+            stack.push((c, 0));
         }
     }
     Some(out)
@@ -127,7 +168,7 @@ fn declares_module_names(n: Node) -> bool {
 enum Level {
     // The innermost scope, a block.
     Block,
-    // The innermost function scope, for a JavaScript `var`.
+    // The innermost function scope: a JavaScript `var`, a Python local.
     Function,
 }
 
@@ -137,15 +178,17 @@ enum Lang {
     Go,
     Java,
     CSharp,
+    Python,
 }
 
-fn parse(file: &File, lang: Lang) -> Option<Tree> {
+fn parse(file: &File, lang: Lang, timeout_us: Option<u64>) -> Option<Tree> {
     let src = &file.content;
     let masked;
     let (grammar, input): (*const c_void, &[u8]) = unsafe {
         match lang {
-            Lang::Js => return js_scopes::Scan::parse_tree(file, None),
+            Lang::Js => return js_scopes::Scan::parse_tree(file, timeout_us),
             Lang::Go => (tree_sitter_go(), src),
+            Lang::Python => (tree_sitter_python(), src),
             Lang::Java => {
                 masked = mask::java(src);
                 (tree_sitter_java(), &masked)
@@ -156,7 +199,12 @@ fn parse(file: &File, lang: Lang) -> Option<Tree> {
             }
         }
     };
-    Parser::new(grammar).parse(input)
+    let mut parser = Parser::new(grammar);
+    if let Some(micros) = timeout_us {
+        // Tree-sitter reads zero as unlimited, even for an expired budget.
+        unsafe { ts_parser_set_timeout_micros(parser.0, micros.max(1)) };
+    }
+    parser.parse(input)
 }
 
 impl Lang {
@@ -166,6 +214,7 @@ impl Lang {
             "Go" => Self::Go,
             "Java" => Self::Java,
             "C#" => Self::CSharp,
+            "Python" => Self::Python,
             _ => return None,
         })
     }
@@ -199,6 +248,7 @@ impl Lang {
                     | b"lambda_expression"
                     | b"anonymous_method_expression"
             ),
+            Self::Python => matches!(ty, b"function_definition" | b"lambda" | b"class_definition"),
         };
         if function {
             return Some(true);
@@ -244,6 +294,7 @@ impl Lang {
                     | b"using_statement"
                     | b"switch_section"
             ),
+            Self::Python => false,
         };
         block.then_some(false)
     }
@@ -262,8 +313,8 @@ impl Lang {
     }
 
     // Bindings a node makes in the scopes around it, seen before the node
-    // opens its own scope: a variable, function or class declaration.
-    fn outer(self, n: Node, bind: &mut dyn FnMut(Node, Level)) {
+    // opens its own scope, with the byte from which each is in force.
+    fn outer(self, n: Node, bind: &mut dyn FnMut(Node, Level, usize)) {
         let ty = n.ty();
         match self {
             Self::Js => match ty {
@@ -276,7 +327,7 @@ impl Lang {
                     for d in n.children() {
                         if d.ty() == b"variable_declarator" {
                             if let Some(name) = d.field(b"name") {
-                                bind(name, level);
+                                bind(name, level, 0);
                             }
                         }
                     }
@@ -286,27 +337,29 @@ impl Lang {
                 | b"class_declaration"
                 | b"abstract_class_declaration" => {
                     if let Some(name) = n.field(b"name") {
-                        bind(name, Level::Block);
+                        bind(name, Level::Block, 0);
                     }
                 }
                 _ => {}
             },
+            // A Go name is in force after its declaration: `n := LIMIT;
+            // LIMIT := 2` reads the package constant first.
             Self::Go => match ty {
                 b"short_var_declaration" => {
                     if let Some(left) = n.field(b"left") {
-                        bind(left, Level::Block);
+                        bind(left, Level::Block, n.end());
                     }
                 }
                 b"var_spec" | b"const_spec" => {
                     for c in n.children() {
                         if c.ty() == b"identifier" {
-                            bind(c, Level::Block);
+                            bind(c, Level::Block, n.end());
                         }
                     }
                 }
                 b"range_clause" => {
                     if let Some(left) = n.field(b"left") {
-                        bind(left, Level::Block);
+                        bind(left, Level::Block, n.end());
                     }
                 }
                 _ => {}
@@ -316,7 +369,7 @@ impl Lang {
                     for d in n.children() {
                         if d.ty() == b"variable_declarator" {
                             if let Some(name) = d.field(b"name") {
-                                bind(name, Level::Block);
+                                bind(name, Level::Block, name.start());
                             }
                         }
                     }
@@ -331,16 +384,42 @@ impl Lang {
                                     if let Some(name) = d.field(b"name").or_else(|| {
                                         d.children().into_iter().find(|c| c.ty() == b"identifier")
                                     }) {
-                                        bind(name, Level::Block);
+                                        bind(name, Level::Block, name.start());
                                     }
                                 }
                             }
                         }
                     }
                 }
-                b"declaration_expression" | b"local_function_statement" => {
+                b"declaration_expression" => {
                     if let Some(name) = n.field(b"name") {
-                        bind(name, Level::Block);
+                        bind(name, Level::Block, name.start());
+                    }
+                }
+                // A local function is callable anywhere in its block.
+                b"local_function_statement" => {
+                    if let Some(name) = n.field(b"name") {
+                        bind(name, Level::Block, 0);
+                    }
+                }
+                _ => {}
+            },
+            // An assignment anywhere in a Python function makes the name
+            // local to all of it, as do nested definitions and loop targets.
+            Self::Python => match ty {
+                b"assignment" | b"augmented_assignment" => {
+                    if let Some(left) = n.field(b"left") {
+                        bind(left, Level::Function, 0);
+                    }
+                }
+                b"for_statement" => {
+                    if let Some(left) = n.field(b"left") {
+                        bind(left, Level::Function, 0);
+                    }
+                }
+                b"function_definition" | b"class_definition" => {
+                    if let Some(name) = n.field(b"name") {
+                        bind(name, Level::Function, 0);
                     }
                 }
                 _ => {}
@@ -348,14 +427,15 @@ impl Lang {
         }
     }
 
-    // Bindings a scope node makes inside itself: parameters, a catch
-    // parameter, a loop variable, a function expression's own name.
-    fn own(self, n: Node, bind: &mut dyn FnMut(Node, Level)) {
+    // Bindings a scope node makes inside itself, in force for all of it:
+    // parameters, a catch parameter, a loop variable, a function
+    // expression's own name.
+    fn own(self, n: Node, bind: &mut dyn FnMut(Node, Level, usize)) {
         let ty = n.ty();
-        let params = |n: Node, bind: &mut dyn FnMut(Node, Level)| {
+        let params = |n: Node, bind: &mut dyn FnMut(Node, Level, usize)| {
             for key in [&b"parameters"[..], b"parameter"] {
                 if let Some(p) = n.field(key) {
-                    bind(p, Level::Block);
+                    bind(p, Level::Block, 0);
                 }
             }
         };
@@ -363,7 +443,7 @@ impl Lang {
             Self::Js => match ty {
                 b"function_expression" | b"function" | b"generator_function" => {
                     if let Some(name) = n.field(b"name") {
-                        bind(name, Level::Block);
+                        bind(name, Level::Block, 0);
                     }
                     params(n, bind);
                 }
@@ -373,12 +453,12 @@ impl Lang {
                 | b"method_definition" => params(n, bind),
                 b"catch_clause" => {
                     if let Some(p) = n.field(b"parameter") {
-                        bind(p, Level::Block);
+                        bind(p, Level::Block, 0);
                     }
                 }
                 b"for_in_statement" if n.field(b"kind").is_some() => {
                     if let Some(left) = n.field(b"left") {
-                        bind(left, Level::Block);
+                        bind(left, Level::Block, 0);
                     }
                 }
                 _ => {}
@@ -397,7 +477,7 @@ impl Lang {
                                 ) {
                                     for c in p.children() {
                                         if c.ty() == b"identifier" {
-                                            bind(c, Level::Block);
+                                            bind(c, Level::Block, 0);
                                         }
                                     }
                                 }
@@ -414,21 +494,21 @@ impl Lang {
                     for c in n.children() {
                         if c.ty() == b"catch_formal_parameter" {
                             if let Some(name) = c.field(b"name") {
-                                bind(name, Level::Block);
+                                bind(name, Level::Block, 0);
                             }
                         }
                     }
                 }
                 b"enhanced_for_statement" => {
                     if let Some(name) = n.field(b"name") {
-                        bind(name, Level::Block);
+                        bind(name, Level::Block, 0);
                     }
                 }
                 b"try_with_resources_statement" => {
                     if let Some(list) = n.field(b"resources") {
                         for r in list.children() {
                             if let Some(name) = r.field(b"name") {
-                                bind(name, Level::Block);
+                                bind(name, Level::Block, 0);
                             }
                         }
                     }
@@ -444,7 +524,7 @@ impl Lang {
                     params(n, bind);
                     for c in n.children() {
                         if matches!(c.ty(), b"parameter_list" | b"implicit_parameter") {
-                            bind(c, Level::Block);
+                            bind(c, Level::Block, 0);
                         }
                     }
                 }
@@ -452,18 +532,23 @@ impl Lang {
                     for c in n.children() {
                         if c.ty() == b"catch_declaration" {
                             if let Some(name) = c.field(b"name") {
-                                bind(name, Level::Block);
+                                bind(name, Level::Block, 0);
                             }
                         }
                     }
                 }
                 b"foreach_statement" => {
                     if let Some(left) = n.field(b"left") {
-                        bind(left, Level::Block);
+                        bind(left, Level::Block, 0);
                     }
                 }
                 _ => {}
             },
+            Self::Python => {
+                if matches!(ty, b"function_definition" | b"lambda") {
+                    params(n, bind);
+                }
+            }
         }
     }
 
@@ -482,6 +567,10 @@ impl Lang {
                     stack.extend(n.field(b"left"))
                 }
                 b"required_parameter" | b"optional_parameter" => stack.extend(n.field(b"pattern")),
+                b"default_parameter" | b"typed_default_parameter" => stack.extend(n.field(b"name")),
+                b"typed_parameter" | b"list_splat_pattern" | b"dictionary_splat_pattern" => {
+                    stack.extend(n.children().into_iter().find(|c| c.ty() == b"identifier"))
+                }
                 b"formal_parameter"
                 | b"parameter"
                 | b"spread_parameter"
@@ -500,9 +589,13 @@ impl Lang {
                 | b"rest_pattern"
                 | b"formal_parameters"
                 | b"parameter_list"
+                | b"parameters"
+                | b"lambda_parameters"
                 | b"inferred_parameters"
                 | b"expression_list"
-                | b"tuple_pattern" => stack.extend(n.children()),
+                | b"pattern_list"
+                | b"tuple_pattern"
+                | b"list_pattern" => stack.extend(n.children()),
                 _ => {}
             }
         }
@@ -520,8 +613,10 @@ mod tests {
             content: src.as_bytes().to_vec(),
             ..Default::default()
         };
-        let names = HashSet::from([name]);
-        let mut out: Vec<_> = hidden(&file, &names).unwrap().into_iter().collect();
+        let mut out: Vec<_> = hidden(&file, &|n| n == name, None)
+            .unwrap()
+            .into_iter()
+            .collect();
         out.sort();
         out
     }
@@ -609,9 +704,8 @@ function w() { return { LIMIT }; }\n";
             content: src.into_bytes(),
             ..Default::default()
         };
-        let names = HashSet::from(["X"]);
         VISITS.with(|v| v.set(0));
-        assert!(hidden(&file, &names).unwrap().is_empty());
+        assert!(hidden(&file, &|n| n == "X", None).unwrap().is_empty());
         let nodes = VISITS.with(|v| v.get());
         // Two passes, each visiting every node once.
         assert!(nodes <= 2 * 4 * 20000 + 64, "{nodes} visits");
