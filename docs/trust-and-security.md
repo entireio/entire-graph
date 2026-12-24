@@ -341,10 +341,13 @@ a name and stays readable only for calls whose first argument is a name by
 their API: `getenv`, `get_env`, `get_secret`, `read_secret` and `env` in any
 case (`os.Getenv`, `GetSecret`), `get`, `getOrDefault`, `getProperty` and
 `getString` as methods (`os.environ.get`, `config.get`, `secrets.get`), and
-`ENV.fetch`. Any other call under a credential name, a bare `fetch("…")`
+`ENV.fetch`. Any other method `fetch` (`settings.fetch("DB_PASSWORD", …)`)
+still names its fallback by its key, but the key is a value under a
+credential name. Any other call under a credential name, a bare `fetch("…")`
 included, has its literals replaced. Only the literals that are values are
 replaced, so `token=os.environ["TOKEN"]` or an empty `password=""` keep their
-text. A run is joined across blanks, `+` and comments of any length; a
+text. A run is joined across blanks, `+`, grouping parentheses that hold
+only literals (`"…" + ("…")`, `("…" + "…") + "…"`) and comments of any length; a
 comment that holds a credential is masked on its own, and a run of more than
 4,096 literals is replaced whole. A
 two-element `(user, password)` tuple or list bound to `auth`, `basic_auth` or

@@ -511,6 +511,9 @@ func TestSourceRunScanIsLinear(t *testing.T) {
 		"line comments": func(n int) string {
 			return strings.Repeat(`x = "a" // note`+"\n", n)
 		},
+		"unclosed groups": func(n int) string {
+			return "x = " + strings.Repeat(`"a" + (`, n) + "y"
+		},
 		"long run": func(n int) string {
 			return "x = " + strings.Repeat(`"a" + /* c */ `, n) + `"b"`
 		},

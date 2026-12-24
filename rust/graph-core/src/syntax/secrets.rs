@@ -358,9 +358,11 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
         // A read names its fallback: os.environ.get("DB_PASSWORD", "…"),
         // getenv(…), config.get(…), process.env.DB_PASSWORD || "…", ?? and
         // Python `or`. The key read is a name, never masked by name.
-        if let Some((key, rest)) = read_call(n, src) {
+        if let Some((key, rest, name_key)) = read_call(n, src) {
             let name = string_run(key, src).unwrap_or_default();
-            stack.push((key, false, depth + 1));
+            // A key that is a name by the reader's API stays readable; any
+            // other key is a value under a credential name.
+            stack.push((key, named && !name_key, depth + 1));
             for arg in rest {
                 stack.push((arg, named || secret_name(&name), depth + 1));
             }
@@ -487,29 +489,33 @@ fn auth_call(n: Node, src: &[u8]) -> Option<Vec<Node>> {
     )
 }
 
-// The reader list, shared with the Go quoted-source rule (redact.readerName):
-// a call whose first string argument is, by its API, the name of a key being
-// read. Case and underscores are ignored: getenv, Getenv, get_env,
-// get_secret, GetSecret, read_secret and env read a name wherever they are
-// called; get, getOrDefault, getProperty and getString only as a method
-// (os.environ.get, config.get, secrets.get); fetch only as ENV.fetch.
-fn reader_name(name: &[u8], receiver: Option<&[u8]>) -> bool {
+// The reader list, shared with the Go quoted-source rule (redact.readerKind):
+// Some(name_key) for a call that reads a key, whose first string argument is
+// the key and whose later arguments are its fallback. name_key says the key
+// is, by the reader's API, a name and stays readable under a
+// credential-named binding. Case and underscores are ignored: getenv,
+// Getenv, get_env, get_secret, GetSecret, read_secret and env read a name
+// wherever they are called; get, getOrDefault, getProperty and getString
+// only as a method (os.environ.get, config.get, secrets.get); fetch as
+// ENV.fetch. Any other method fetch (settings.fetch("DB_PASSWORD", "…"))
+// reads a key that names its fallback, but the key is no name by its API.
+fn reader_kind(name: &[u8], receiver: Option<&[u8]>) -> Option<bool> {
     let name: Vec<u8> = name
         .iter()
         .filter(|&&b| b != b'_')
         .map(u8::to_ascii_lowercase)
         .collect();
     match &name[..] {
-        b"getenv" | b"getsecret" | b"readsecret" | b"env" => true,
-        b"get" | b"getordefault" | b"getproperty" | b"getstring" => receiver.is_some(),
-        b"fetch" => receiver.is_some_and(|r| r == b"ENV"),
-        _ => false,
+        b"getenv" | b"getsecret" | b"readsecret" | b"env" => Some(true),
+        b"get" | b"getordefault" | b"getproperty" | b"getstring" => receiver.map(|_| true),
+        b"fetch" => receiver.map(|r| r == b"ENV"),
+        _ => None,
     }
 }
 
 // A call that reads a key: its key argument and the fallback arguments
 // (positional, or a `default=` keyword).
-fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>)> {
+fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>, bool)> {
     if !matches!(n.ty(), b"call" | b"call_expression") {
         return None;
     }
@@ -528,9 +534,7 @@ fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>)> {
             .map_or(0, |at| at + 1);
         &text[start..]
     });
-    if !reader_name(trim(callee.text(src)), receiver) {
-        return None;
-    }
+    let name_key = reader_kind(trim(callee.text(src)), receiver)?;
     let args: Vec<_> = n
         .field(b"arguments")?
         .children()
@@ -546,7 +550,7 @@ fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>)> {
             _ => a,
         })
         .collect();
-    Some((*key, rest))
+    Some((*key, rest, name_key))
 }
 
 // `left || right`, `left ?? right` or Python `left or right` whose left

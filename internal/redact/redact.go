@@ -375,7 +375,7 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		var comments [][2]int
 		overflow := false
 		if text[i] != '<' {
-			pieces, next, comments, overflow = literalRun(text, pieces, next, state)
+			pieces, next, comments, overflow = literalRun(text, i, pieces, next, state)
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
@@ -395,9 +395,10 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		// The key being read, and the key of an object entry
 		// ({"primary": …} under credentials=), is a name: it is masked by
 		// its shape only, as the Rust engine judges a pair's key.
-		readKey := isReadKey(text, i) || state.objectKey(text, i, after)
+		key, nameKey := readKey(text, i)
+		nameKey = nameKey || state.objectKey(text, i, after)
 		labelled := state.labelNamesAttribute(before)
-		if readKey {
+		if key || nameKey {
 			before = ""
 		}
 		if secretKey(before) {
@@ -405,7 +406,13 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 			// credential name: "a" if enabled else "b", c ? "a" : "b".
 			state.carry, state.carryDepth = true, len(state.stack)
 		}
-		enclosed := !readKey && (state.enclosingNamed() || state.carry || labelled)
+		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled)
+		if key && !nameKey {
+			// A key that is no name by its reader's API (settings.fetch)
+			// names its own fallback, but it is a value only under a
+			// credential name outside the call.
+			enclosed = state.namedOutside() || state.carry
+		}
 		// A run longer than maxRunPieces is masked whole (fail closed).
 		masked := maskRun(text, before, enclosed || overflow, pieces)
 		// A comment the run was joined across is masked on its own terms.
@@ -784,6 +791,25 @@ func (state *scanState) objectKey(text string, i int, after string) bool {
 	return strings.HasSuffix(before, "{") || strings.HasSuffix(before, ",")
 }
 
+// groupsAround counts the grouping parentheses that open right around the
+// literal at start, nothing else inside them before it: ((r"…" counts two.
+// A call's parenthesis (f("…") or a bracket of another kind ends the count.
+func (state *scanState) groupsAround(start int) int {
+	count, inner := 0, start
+	for at := len(state.stack) - 1; at >= 0 && count < maxRunGroups; at-- {
+		open := state.openers[state.stack[at]].pos
+		if state.text[open] != '(' || strings.TrimSpace(strings.TrimRight(state.text[open+1:inner], "rbfuRBFU")) != "" {
+			break
+		}
+		head := strings.TrimRight(state.text[max(0, open-maxBinding):open], " \t\r\n")
+		if head != "" && (isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0) {
+			break
+		}
+		count, inner = count+1, open
+	}
+	return count
+}
+
 func (state *scanState) endCarry(depth int) {
 	if depth <= state.carryDepth {
 		state.carry = false
@@ -822,10 +848,14 @@ func (state *scanState) openerNamed(index int) bool {
 // credential-named binding; a call's callee (dict, Object.assign, make) is
 // read past so the binding before it counts.
 func openerBinding(text string, pos int) bool {
-	prefix := strings.TrimRight(text[max(0, pos-maxBinding):pos], " \t\r\n")
-	// A reader call whose key is credential-shaped names its fallback
-	// arguments, composite ones included: cfg.get("DB_PASSWORD", ["…"]).
-	if text[pos] == '(' && readerCall(text[max(0, pos-maxBinding):pos+1]) {
+	return readerNames(text, pos) || bindingNames(text, pos)
+}
+
+// readerNames reports whether the bracket at pos opens a reader call whose
+// key is credential-shaped, which names its fallback arguments, composite
+// ones included: cfg.get("DB_PASSWORD", ["…"]).
+func readerNames(text string, pos int) bool {
+	if reads, _ := readerCall(text[max(0, pos-maxBinding) : pos+1]); text[pos] == '(' && reads {
 		args := text[pos+1 : min(len(text), pos+1+maxBinding)]
 		if first, _, ok := strings.Cut(args, ","); ok {
 			if name, ok := quotedContent(first); ok && SecretName(name) {
@@ -833,6 +863,13 @@ func openerBinding(text string, pos int) bool {
 			}
 		}
 	}
+	return false
+}
+
+// bindingNames reports whether the bracket at pos is itself the value of a
+// credential-named binding (password = make( …).
+func bindingNames(text string, pos int) bool {
+	prefix := strings.TrimRight(text[max(0, pos-maxBinding):pos], " \t\r\n")
 	if text[pos] == '(' {
 		callee := len(prefix)
 		for callee > 0 && (isAlnum(prefix[callee-1]) || strings.IndexByte("_$.", prefix[callee-1]) >= 0) {
@@ -846,19 +883,21 @@ func openerBinding(text string, pos int) bool {
 	return secretKey(prefix + " ")
 }
 
-// readerCall reports whether prefix ends with a call opener of a reader:
-// a call whose first string argument is, by its API, the name of a key being
-// read, and whose later arguments are its fallback. Any other call keeps no
-// argument readable by position (password=fetch("…") is masked).
-func readerCall(prefix string) bool {
+// readerCall reports whether prefix ends with a call opener of a reader,
+// a call that reads a key: its first string argument is the key and its
+// later arguments are the key's fallback, so a credential-shaped key names
+// them (reads). nameKey says the key is, by the reader's API, a name and
+// stays readable under a credential-named binding; for any other call,
+// password=fetch("…") included, the argument is a value there.
+func readerCall(prefix string) (reads, nameKey bool) {
 	head, ok := strings.CutSuffix(strings.TrimRight(prefix, " \t"), "(")
 	if !ok {
-		return false
+		return false, false
 	}
 	head = strings.TrimRight(head, " \t")
 	name := trailingIdentifier(head)
 	if name == "" {
-		return false
+		return false, false
 	}
 	before := strings.TrimRight(head[:len(head)-len(name)], " \t")
 	member := false
@@ -872,24 +911,26 @@ func readerCall(prefix string) bool {
 	if member {
 		receiver = trailingIdentifier(before)
 	}
-	return readerName(name, receiver, member)
+	return readerKind(name, receiver, member)
 }
 
-// readerName is the reader list, shared with the Rust engine
-// (secrets::reader_name). Case and underscores are ignored: getenv, Getenv,
+// readerKind is the reader list, shared with the Rust engine
+// (secrets::reader_kind). Case and underscores are ignored: getenv, Getenv,
 // get_env, get_secret, GetSecret, read_secret and env read a name wherever
 // they are called; get, getOrDefault, getProperty and getString only as a
-// method (os.environ.get, config.get, secrets.get); fetch only as ENV.fetch.
-func readerName(name, receiver string, member bool) bool {
+// method (os.environ.get, config.get, secrets.get); fetch as ENV.fetch. Any
+// other method fetch (settings.fetch("DB_PASSWORD", "…"), Ruby's Hash#fetch)
+// reads a key that names its fallback, but the key is no name by its API.
+func readerKind(name, receiver string, member bool) (reads, nameKey bool) {
 	switch strings.ReplaceAll(strings.ToLower(name), "_", "") {
 	case "getenv", "getsecret", "readsecret", "env":
-		return true
+		return true, true
 	case "get", "getordefault", "getproperty", "getstring":
-		return member
+		return member, member
 	case "fetch":
-		return member && receiver == "ENV"
+		return member, member && receiver == "ENV"
 	}
-	return false
+	return false, false
 }
 
 // authKeyword reports whether prefix ends with a binding of an auth keyword
@@ -991,16 +1032,28 @@ func authCallee(name string) bool {
 	return false
 }
 
-// isReadKey reports whether the literal at i is the key of a read: a
-// subscript index (env["NAME"]) or a reader call's first argument.
-func isReadKey(text string, i int) bool {
+// readKey reports whether the literal at i is the key of a read: a
+// subscript index (env["NAME"]) or a reader call's first argument. nameKey
+// says the key is a name by the reader's API (readerCall).
+func readKey(text string, i int) (key, nameKey bool) {
 	prefix := strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n")
 	// A subscript's '[' follows its object directly (env["NAME"]); after a
 	// blank it opens a list (… or ["…"]).
 	if head, ok := strings.CutSuffix(prefix, "["); ok {
-		return head != "" && (isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0)
+		key = head != "" && (isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0)
+		return key, key
 	}
 	return readerCall(strings.TrimRight(stripBlockComments(prefix), " \t\r\n"))
+}
+
+// namedOutside reports whether the innermost bracket is named by a binding
+// outside it (password = cache.fetch( …), not by its own reader key.
+func (state *scanState) namedOutside() bool {
+	if len(state.stack) == 0 {
+		return false
+	}
+	o := state.openers[state.stack[len(state.stack)-1]]
+	return bindingNames(state.text, o.pos) || (o.parent >= 0 && state.openerNamed(o.parent))
 }
 
 // matchOpen returns the index of the bracket that opens the group ending at
@@ -1059,7 +1112,10 @@ func readName(text string) (string, bool) {
 		return quotedContent(text[open+1 : len(text)-1])
 	case strings.HasSuffix(text, ")"):
 		open := matchOpen(text[:len(text)-1])
-		if open < 0 || !readerCall(text[:open+1]) {
+		if open < 0 {
+			return "", false
+		}
+		if reads, _ := readerCall(text[:open+1]); !reads {
 			return "", false
 		}
 		first, _, _ := strings.Cut(text[open+1:len(text)-1], ",")
@@ -1090,7 +1146,10 @@ func fallbackName(text string, i int) (string, bool) {
 		return "", false
 	}
 	open := matchOpen(args)
-	if open < 0 || !readerCall(args[:open+1]) {
+	if open < 0 {
+		return "", false
+	}
+	if reads, _ := readerCall(args[:open+1]); !reads {
 		return "", false
 	}
 	first, _, _ := strings.Cut(args[open+1:], ",")
@@ -1227,6 +1286,9 @@ func bindingWord(prefix string) string {
 // closed.
 const maxRunPieces = 4096
 
+// maxRunGroups bounds how deeply grouping parentheses nest inside one run.
+const maxRunGroups = 16
+
 // literalRun extends a run of string literals from the literal ending at
 // next: the following literal joins it when only whitespace, line breaks,
 // comments and at most one '+' separate them (a Python string prefix may lead
@@ -1239,11 +1301,31 @@ const maxRunPieces = 4096
 // here and once more by Source's own loop when no piece follows, and a gap
 // precedes at most one piece; an unclosed block comment is remembered
 // (state.unclosed) so it is searched for once.
-func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]int, int, [][2]int, bool) {
+func literalRun(text string, start int, pieces [][2]int, next int, state *scanState) ([][2]int, int, [][2]int, bool) {
 	var comments [][2]int
+	// A ')' that closes a grouping parenthesis holding nothing but the run
+	// so far, ("mysql://app:" + "…") + "@h", is crossed when '+' and a piece
+	// follow it; the bracket it closes is popped then. crossed counts the
+	// groups that open right around the first literal.
+	crossed := state.groupsAround(start)
+	// Grouping parentheses after a '+' ("u:" + ("pw@h")) join when the
+	// group closes holding literals only; otherwise the run ends before the
+	// outermost open group, as the Rust engine flattens a + chain. A joined
+	// group is balanced inside the run, so the bracket stack stays right.
+	// Text after an open group can be read again by the run of a literal
+	// inside it, once per level, so groups nest at most maxRunGroups deep
+	// and the scan stays linear.
+	depth, groupPieces, groupNext, groupComments := 0, 0, 0, 0
+	done := func() ([][2]int, int, [][2]int, bool) {
+		if depth > 0 {
+			pieces, next, comments = pieces[:groupPieces], groupNext, comments[:groupComments]
+		}
+		return pieces, next, comments, len(pieces) > maxRunPieces
+	}
 	for {
 		j, plus := next, false
 		var gap [][2]int // comments in this gap, kept only if a piece follows
+		var closes []int // outer groups this gap closes, crossed only if a piece follows
 	scan:
 		for j < len(text) {
 			switch {
@@ -1251,6 +1333,23 @@ func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]
 				j++
 			case text[j] == '+' && !plus && (j+1 >= len(text) || text[j+1] != '+' && text[j+1] != '='):
 				plus = true
+				j++
+			case text[j] == '(' && plus && depth < maxRunGroups:
+				if depth == 0 {
+					groupPieces, groupNext, groupComments = len(pieces), next, len(comments)
+				}
+				depth++
+				j++
+			case text[j] == ')' && depth > 0:
+				// The group closes after a piece: it is part of the run.
+				depth--
+				comments = append(comments, gap...)
+				gap = nil
+				j++
+				next = j
+			case text[j] == ')' && depth == 0 && crossed > 0 && !plus:
+				closes = append(closes, j)
+				crossed--
 				j++
 			case state.syntax.slashes && strings.HasPrefix(text[j:], "/*") && !state.unclosed["/*"]:
 				// A comment between the pieces, "u:" + /* note */ "pw@h".
@@ -1283,11 +1382,18 @@ func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]
 		// Adjacent literals with nothing between them join only in Python
 		// ("a""b"); elsewhere a doubled quote is an escape ('it''s').
 		if k >= len(text) || strings.IndexByte("\"'`", text[k]) < 0 || (j == next && k == j && !state.syntax.fstrings) {
-			return pieces, next, comments, len(pieces) > maxRunPieces
+			return done()
+		}
+		if len(closes) > 0 && !plus {
+			// A closed group is followed by '+' and a piece, or by nothing.
+			return done()
 		}
 		from, to, after, ok := literalAt(text, k, state)
 		if !ok {
-			return pieces, next, comments, len(pieces) > maxRunPieces
+			return done()
+		}
+		for _, close := range closes {
+			state.track(close, close+1)
 		}
 		pieces, next = append(pieces, [2]int{from, to}), after
 		comments = append(comments, gap...)
