@@ -212,12 +212,15 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
             // `switch v := x.(type)` binds v in every case of the switch.
             (Language::Go, b"type_switch_statement") => {
                 if let Some(alias) = n.field(b"alias") {
+                    // The alias is bound in the case clauses, after the
+                    // operand: `switch v := v().(type)` calls the outer v.
+                    let from = n.field(b"value").map_or(alias.end(), |value| value.end());
                     for id in alias
                         .children()
                         .into_iter()
                         .filter(|c| c.ty() == b"identifier")
                     {
-                        params.push((id.text(src), alias.end(), n.end()));
+                        params.push((id.text(src), from, n.end()));
                     }
                 }
                 false

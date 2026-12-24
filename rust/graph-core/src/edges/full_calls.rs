@@ -1422,6 +1422,14 @@ func Select(ch chan func() int) int {
 	}
 }
 
+func TypeSwitchOperand(i any) int {
+	switch loc := loc().(type) {
+	case int:
+		return loc
+	}
+	return 0
+}
+
 func UsesDot() int { return Dotted() + hiddenDot() }
 
 func Ctl() int { return Helper() }
@@ -1499,6 +1507,14 @@ func Ctl() int { return Helper() }
                 );
                 assert!(
                     calls("a/a.go:function:UsesDot", "d/d.go:function:Dotted"),
+                    "{rows:?}"
+                );
+                // A type-switch alias is not in scope in its own operand.
+                assert!(
+                    calls(
+                        "a/a.go:function:TypeSwitchOperand",
+                        "a/helper.go:function:loc"
+                    ),
                     "{rows:?}"
                 );
                 // An unexported name never enters scope through a dot import.
