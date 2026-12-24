@@ -66,7 +66,8 @@ const REDACTED: &str = "<redacted>";
 
 // A block body holds arguments, which can carry passwords or tokens in
 // URLs, so the signature is the block header. A top-level attribute is its
-// own declaration; its value is kept unless the name looks like a secret.
+// own declaration; its value is kept unless the name looks like a secret,
+// a key inside the value does, or the value holds a URL with a password.
 // Hashes are left as computed so change detection is unaffected.
 pub(super) fn adjust(row: &Row, src: &[u8], mut e: Entity) -> Entity {
     let n = row.node;
@@ -78,7 +79,7 @@ pub(super) fn adjust(row: &Row, src: &[u8], mut e: Entity) -> Entity {
                     .to_owned();
             }
         }
-        Kind::Setting if secret_name(&e.name) => {
+        Kind::Setting if secret_name(&e.name) || secret_value(n, src) => {
             e.signature = format!("{} = {REDACTED}", e.name);
         }
         _ => {}
@@ -86,32 +87,100 @@ pub(super) fn adjust(row: &Row, src: &[u8], mut e: Entity) -> Entity {
     e
 }
 
-/// Whether an HCL setting's name ends in a credential noun. Matching the
-/// end keeps settings such as `max_tokens` or `secret_rotation_days`, whose
-/// values are not credentials, readable.
+// Whether an attribute's value has a secret-named object key at any depth
+// or a URL whose user information carries a password.
+fn secret_value(attribute: Node, src: &[u8]) -> bool {
+    let Some(value) = attribute
+        .children()
+        .into_iter()
+        .rev()
+        .find(|c| c.ty() == b"expression")
+    else {
+        return false;
+    };
+    if url_password(value.text(src)) {
+        return true;
+    }
+    let mut stack = vec![(value, 0)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            // Unwalked nesting may hide a key; keep the value out.
+            return true;
+        }
+        let children = node.children();
+        if node.ty() == b"object_elem" {
+            if let Some(key) = children.first() {
+                let key = String::from_utf8_lossy(trim(key.text(src)));
+                if secret_name(key.trim_matches('"')) {
+                    return true;
+                }
+            }
+        }
+        stack.extend(children.into_iter().map(|c| (c, depth + 1)));
+    }
+    false
+}
+
+// `scheme://user:password@host` anywhere in the text. A user name alone
+// (`git@host`, `https://user@host`) is not a password.
+fn url_password(text: &[u8]) -> bool {
+    let mut rest = text;
+    while let Some(at) = rest.windows(3).position(|w| w == b"://") {
+        rest = &rest[at + 3..];
+        let authority = rest
+            .iter()
+            .position(|b| b"/?#\"' \t\r\n".contains(b))
+            .map_or(rest, |end| &rest[..end]);
+        if let Some(at) = authority.iter().rposition(|&b| b == b'@') {
+            if authority[..at].contains(&b':') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether an HCL setting's name ends in a credential noun, singular or
+/// plural. Matching the end keeps settings such as `max_tokens` or
+/// `secret_rotation_days`, whose values are not credentials, readable.
+/// Bare `tokens` counts only with a qualifier such as `auth_tokens`.
 fn secret_name(name: &str) -> bool {
     let folded: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    [
+    let singular = folded.strip_suffix('s').unwrap_or(&folded);
+    let nouns = [
         "password",
         "passwd",
         "passphrase",
         "secret",
         "secretkey",
-        "token",
         "apikey",
         "privatekey",
         "accesskey",
         "accesskeyid",
         "credential",
-        "credentials",
         "connectionstring",
-    ]
-    .iter()
-    .any(|word| folded.ends_with(word))
+    ];
+    if nouns
+        .iter()
+        .any(|word| folded.ends_with(word) || singular.ends_with(word))
+    {
+        return true;
+    }
+    if folded.ends_with("token") {
+        return true;
+    }
+    folded.strip_suffix("tokens").is_some_and(|head| {
+        [
+            "auth", "access", "api", "bearer", "refresh", "session", "oauth", "client", "secret",
+            "id", "personal", "deploy",
+        ]
+        .iter()
+        .any(|q| head.ends_with(q))
+    })
 }
 
 #[cfg(test)]
@@ -191,6 +260,55 @@ mod tests {
     }
 
     #[test]
+    fn settings_with_secret_keys_at_any_depth_are_redacted() {
+        let text = concat!(
+            "db = { password = \"NestedPass1\" }\n",
+            "providers = { github = { \"token\" = \"ghp_deepfake\" } }\n",
+            "clusters = [{ name = \"a\", auth = { client_secret = \"cs\" } }]\n",
+            "tags = { owner = \"team\", env = \"prod\" }\n",
+            "limits = { max_tokens = 4096 }\n",
+        );
+        assert_eq!(
+            signatures("prod.tfvars", text),
+            [
+                ("db", "db = <redacted>"),
+                ("providers", "providers = <redacted>"),
+                ("clusters", "clusters = <redacted>"),
+                ("tags", "tags = { owner = \"team\", env = \"prod\" }"),
+                ("limits", "limits = { max_tokens = 4096 }"),
+            ]
+            .map(|(n, s)| (n.to_owned(), s.to_owned()))
+        );
+    }
+
+    #[test]
+    fn settings_with_a_url_password_are_redacted() {
+        let text = concat!(
+            "database_url = \"postgres://app:UrlPass99@db.internal:5432/app\"\n",
+            "module_source = \"git::https://deploy:FAKETOKEN@example.com/x.git\"\n",
+            "mirrors = [\"https://example.com\", \"ftp://u:p@m.example\"]\n",
+            "endpoint = \"https://api.example.com/v1?user=a:b\"\n",
+            "repo = \"git::ssh://git@github.com/org/x.git\"\n",
+            "named = \"https://user@example.com/path\"\n",
+        );
+        assert_eq!(
+            signatures("prod.tfvars", text),
+            [
+                ("database_url", "database_url = <redacted>"),
+                ("module_source", "module_source = <redacted>"),
+                ("mirrors", "mirrors = <redacted>"),
+                (
+                    "endpoint",
+                    "endpoint = \"https://api.example.com/v1?user=a:b\"",
+                ),
+                ("repo", "repo = \"git::ssh://git@github.com/org/x.git\""),
+                ("named", "named = \"https://user@example.com/path\""),
+            ]
+            .map(|(n, s)| (n.to_owned(), s.to_owned()))
+        );
+    }
+
+    #[test]
     fn secret_names() {
         for name in [
             "password",
@@ -201,6 +319,17 @@ mod tests {
             "AccessKeyId",
             "github-token",
             "aws_secret_access_key",
+            "passwords",
+            "db_passwords",
+            "secrets",
+            "apikeys",
+            "api_keys",
+            "privatekeys",
+            "accesskeys",
+            "authtokens",
+            "auth_tokens",
+            "refresh-tokens",
+            "credentials",
         ] {
             assert!(secret_name(name), "{name}");
         }
@@ -211,7 +340,10 @@ mod tests {
             "key_name",
             "public_ip",
             "max_tokens",
+            "tokens",
+            "num_tokens",
             "tokenizer",
+            "addresses",
             "secret_rotation_days",
             "password_length",
         ] {
