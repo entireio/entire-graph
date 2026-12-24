@@ -14,8 +14,9 @@ import (
 const (
 	// mergeBaseComparisonCode says the base tree is the merge base, not the base tip.
 	mergeBaseComparisonCode = "W_MERGE_BASE_COMPARISON"
-	// mergedBranchFallbackCode says the merge-base range was empty because the head is already
-	// contained in the base, so the head's tip was compared with its first parent instead.
+	// mergedBranchFallbackCode says the merge-base range was empty because the head was merged
+	// into the base, so the head was compared with its merge base with the first parent of the
+	// merge that brought it in: every commit the head had of its own, none of the base's.
 	mergedBranchFallbackCode = "W_MERGED_BRANCH_FALLBACK"
 )
 

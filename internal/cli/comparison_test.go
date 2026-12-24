@@ -120,9 +120,10 @@ func TestDiffMergeBaseListsOnlyTheBranchChange(t *testing.T) {
 	}
 }
 
-// A branch already merged into trunk has an empty merge-base range. The comparison falls back
-// to the branch tip against its first parent and says so, instead of listing trunk's later
-// functions as removals.
+// A branch already merged into trunk has an empty merge-base range. The comparison then starts
+// where the branch stood apart from trunk before the merge that brought it in (here the
+// branch's single commit's parent), and says so, instead of listing trunk's later functions as
+// removals.
 func TestDiffMergedBranchComparesFromItsForkPoint(t *testing.T) {
 	t.Parallel()
 	repo := mergeBaseRepo(t)
@@ -136,7 +137,7 @@ func TestDiffMergedBranchComparesFromItsForkPoint(t *testing.T) {
 		t.Errorf("merged-branch changes = %q, want only M added and no removals", got)
 	}
 	if result.Base != rev(t, repo, "merged~1") {
-		t.Errorf("base = %s, want the first parent of merged", result.Base)
+		t.Errorf("base = %s, want merged's fork point from trunk (its parent, for this one-commit branch)", result.Base)
 	}
 	if _, ok := warningByCode(result, mergedBranchFallbackCode); !ok {
 		t.Errorf("merged-branch diff does not say it fell back: %#v", result.Warnings)
@@ -503,6 +504,18 @@ func mergedShapesRepo(t *testing.T) string {
 	checkout("shapes-trunk")
 	add("TrunkBeforeOctopus")
 	git(t, repo, "merge", "-q", "--no-edit", "octo-a", "octo-b")
+	// nested: inner is merged into integ, and integ into trunk, so trunk reaches inner only
+	// through two merges.
+	checkout("-b", "inner")
+	add("InnerOne")
+	add("InnerTwo")
+	checkout("shapes-trunk")
+	checkout("-b", "integ")
+	add("IntegOwn")
+	git(t, repo, "merge", "-q", "--no-ff", "--no-edit", "inner")
+	checkout("shapes-trunk")
+	add("TrunkBeforeInteg")
+	git(t, repo, "merge", "-q", "--no-ff", "--no-edit", "integ")
 	add("TrunkAfterAll")
 	return repo
 }
@@ -520,6 +533,8 @@ func TestDiffMergedBranchShapes(t *testing.T) {
 		{"squash", mergeBaseComparisonCode, []string{"added SquashOne squashone.go", "added SquashTwo squashtwo.go"}},
 		{"octo-a", mergedBranchFallbackCode, []string{"added OctoA octoa.go"}},
 		{"octo-b", mergedBranchFallbackCode, []string{"added OctoB octob.go"}},
+		{"inner", mergedBranchFallbackCode, []string{"added InnerOne innerone.go", "added InnerTwo innertwo.go"}},
+		{"integ", mergedBranchFallbackCode, []string{"added InnerOne innerone.go", "added InnerTwo innertwo.go", "added IntegOwn integown.go"}},
 		// A fast-forward leaves no record of where the branch began.
 		{"ff", mergeBaseComparisonCode, nil},
 	} {

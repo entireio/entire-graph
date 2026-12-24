@@ -254,19 +254,57 @@ func OnFirstParentChain(ctx context.Context, repo, tip, commit string) (bool, er
 }
 
 // BringingMerge returns the commit on tip's first-parent history that first contains commit:
-// for a commit that reached tip through a merge's other parent, the merge that brought it in.
-// It is "" when no first-parent commit descends from commit. The walk lists only the
-// first-parent commits between tip and that merge.
+// for a commit that reached tip through a merge's other parent, directly or through further
+// merges, the merge on tip's first-parent history that brought it in. It is "" when no
+// first-parent commit contains commit. commit must have a parent (see OnFirstParentChain).
+//
+// Containment is decided over the whole commit graph, not along first parents only: a branch
+// merged into another branch that was then merged into tip is reached through two merges. The
+// walk lists the first-parent commits between tip and commit's branch point; containment is
+// monotone along them, so a binary search asks `merge-base --is-ancestor` only log2 times.
 func BringingMerge(ctx context.Context, repo, tip, commit string) (string, error) {
-	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--ancestry-path", "--end-of-options", tip, "^"+commit)
+	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--end-of-options", tip, "^"+commit+"^@")
 	if err != nil {
 		return "", err
 	}
-	lines := strings.Fields(out)
-	if len(lines) == 0 {
+	chain := strings.Fields(out) // newest first
+	// Find the oldest chain entry that contains commit: entries [0, found] contain it.
+	found := -1
+	low, high := 0, len(chain)-1
+	for low <= high {
+		mid := (low + high) / 2
+		contains, err := IsAncestor(ctx, repo, commit, chain[mid])
+		if err != nil {
+			return "", err
+		}
+		if contains {
+			found, low = mid, mid+1
+		} else {
+			high = mid - 1
+		}
+	}
+	if found < 0 {
 		return "", nil
 	}
-	return lines[len(lines)-1], nil
+	return chain[found], nil
+}
+
+// IsAncestor reports whether ancestor is reachable from descendant (or is it).
+func IsAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error) {
+	args := []string{"merge-base", "--is-ancestor", "--end-of-options", ancestor, descendant}
+	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
+	if err != nil {
+		var exitError *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
+			return false, nil
+		}
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return false, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+	}
+	return true, nil
 }
 
 // IsShallow reports whether repo is a shallow clone, whose history stops at grafted
