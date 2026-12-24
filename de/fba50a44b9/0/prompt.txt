@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b4czzfy8r</task-id>
+<tool-use-id>toolu_0112uqDkK8DrhLGWfHyxth5e</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/b4czzfy8r.output</output-file>
+<status>completed</status>
+<summary>Background command "H=$(git rev-parse --short=8 HEAD); A='^(Code review|Security review|Trail Review \(Graph\))'; sleep 120; until [ $(entire trail finding 3452 2&gt;&amp;1 | grep -E "$A" | grep -c "succeeded  $H") -ge 3 ]; do sleep 60; done; entire trail finding 3452 2&gt;&amp;1 | grep -v mise | grep -E "Open findings|$A|  01M"" completed (exit code 0)</summary>
+</task-notification>
