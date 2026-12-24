@@ -882,8 +882,7 @@ impl<'a> Index<'a> {
                 // A Java nested constructor can omit its package (and even
                 // the import in an incomplete example). Require one complete
                 // owner suffix, never a unique leaf name.
-                if lang == "Java" && root.starts_with(char::is_uppercase) && scope.opened.is_empty()
-                {
+                if lang == "Java" && crate::unicode::capitalised(root) && scope.opened.is_empty() {
                     let mut nested = candidates.clone().filter(|s| in_ns(s).is_some());
                     if let (Some(to), None) = (nested.next(), nested.next()) {
                         return Bound(to);

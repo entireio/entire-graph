@@ -54,7 +54,7 @@ fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
             if re!(r"^[A-Za-z_][A-Za-z_0-9]*$").is_match(name) {
                 let interface = lang == "C#"
                     && name.starts_with('I')
-                    && name.as_bytes().get(1).is_some_and(u8::is_ascii_uppercase);
+                    && crate::unicode::capitalised(&name[1..]);
                 let spelling = item.trim().trim_end_matches('{').trim();
                 // Compare qualified names by component even when the source
                 // leaves whitespace around a dot, as in Java's Outer . Base.
@@ -165,7 +165,7 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
         let Some(tag)=re!(r"@return\s+([\\\w|]+)").captures(&c[1]) else{continue};
         for spelling in tag[1].split('|'){
             let ty = last_segment(spelling);
-            if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || matches!(ty.to_ascii_lowercase().as_str(),
+            if !crate::unicode::capitalised(ty) || matches!(ty.to_ascii_lowercase().as_str(),
                 "array"|"bool"|"boolean"|"callable"|"false"|"float"|"int"|"integer"|"iterable"|"mixed"|"never"|"null"|"object"|"resource"|"self"|"static"|"string"|"true"|"void"|"this"){continue}
             out.entry(c.get(2).unwrap().as_str()).or_insert_with(||spelling.into());
             break;

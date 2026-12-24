@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=16 relations=19 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=16 relations=33 partial_failures=0 completeness=ok
 languages Go=semantic Java=semantic JavaScript=semantic Python=semantic Rust=semantic
 file "U.java" Java
 file "u.go" Go
@@ -21,9 +21,23 @@ symbol Python:u.py:function:caller 9-11 "def caller()"
 symbol Rust:u.rs:function:café 1-1 "fn café() -> i32"
 symbol Rust:u.rs:function:计算 2-2 "fn 计算() -> i32"
 symbol Rust:u.rs:function:rs_caller 3-3 "fn rs_caller() -> i32"
+CALLS Go:u.go:function:goCaller -> Go:u.go:function:café exact 0.92 file/symbol
+CALLS Go:u.go:function:goCaller -> Go:u.go:function:计算 exact 0.92 file/symbol
+CALLS Java:U.java:method:U.javaCaller -> Java:U.java:method:U.café exact 0.92 file/symbol
+CALLS Java:U.java:method:U.javaCaller -> Java:U.java:method:U.计算 exact 0.92 file/symbol
+CALLS JavaScript:u.js:function:jsCaller -> JavaScript:u.js:function:café exact 0.92 file/symbol
+CALLS JavaScript:u.js:function:jsCaller -> JavaScript:u.js:function:计算 exact 0.92 file/symbol
+CALLS Python:u.py:function:caller -> Python:u.py:function:café exact 0.92 file/symbol
+CALLS Python:u.py:function:caller -> Python:u.py:function:计算 exact 0.92 file/symbol
+CALLS Rust:u.rs:function:rs_caller -> Rust:u.rs:function:café exact 0.92 file/symbol
+CALLS Rust:u.rs:function:rs_caller -> Rust:u.rs:function:计算 exact 0.92 file/symbol
 CONTAINS Java:U.java:class:U -> Java:U.java:method:U.café exact 1 file/symbol
 CONTAINS Java:U.java:class:U -> Java:U.java:method:U.javaCaller exact 1 file/symbol
 CONTAINS Java:U.java:class:U -> Java:U.java:method:U.计算 exact 1 file/symbol
+DATA_FLOWS Go:u.go:function:计算 -> Go:u.go:function:goCaller exact 0.75 file/symbol
+DATA_FLOWS Java:U.java:method:U.计算 -> Java:U.java:method:U.javaCaller exact 0.75 file/symbol
+DATA_FLOWS JavaScript:u.js:function:计算 -> JavaScript:u.js:function:jsCaller exact 0.75 file/symbol
+DATA_FLOWS Python:u.py:function:计算 -> Python:u.py:function:caller exact 0.75 file/symbol
 DEFINES file:U.java -> Java:U.java:class:U exact 1 file/symbol
 DEFINES file:U.java -> Java:U.java:method:U.café exact 1 file/symbol
 DEFINES file:U.java -> Java:U.java:method:U.javaCaller exact 1 file/symbol
@@ -40,4 +54,4 @@ DEFINES file:u.py -> Python:u.py:function:计算 exact 1 file/symbol
 DEFINES file:u.rs -> Rust:u.rs:function:café exact 1 file/symbol
 DEFINES file:u.rs -> Rust:u.rs:function:rs_caller exact 1 file/symbol
 DEFINES file:u.rs -> Rust:u.rs:function:计算 exact 1 file/symbol
-records sha256 edaf1bc9d36b425edbda9c146e7953cb4461e9d1245872cdb11469c2813d4e3b
+records sha256 73d0ce47fec73a7642bf4e30948539b2fc28790d7a5305ea52952ae62e6ecdeb
