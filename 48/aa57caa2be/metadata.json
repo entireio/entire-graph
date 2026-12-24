@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "48aa57caa2be",
+  "strategy": "manual-commit",
+  "branch": "codex/3543-source-encoding",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/sem/rust_encoding_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/48/aa57caa2be/0/metadata.json",
+      "transcript": "/48/aa57caa2be/0/full.jsonl",
+      "compact_transcript": "/48/aa57caa2be/0/transcript.jsonl",
+      "content_hash": "/48/aa57caa2be/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 20664,
+    "cache_read_tokens": 5190526,
+    "output_tokens": 14899,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5d220945c27fa4b33e0442937d6c55c12bebfc00"
+  ]
+}
