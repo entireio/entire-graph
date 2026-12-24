@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "b04b2c7f0469",
+  "strategy": "manual-commit",
+  "branch": "codex/incremental-store-3589",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "docs/store-contract.md",
+    "internal/cli/index.go",
+    "internal/sem/search_store.go",
+    "internal/sem/search_store_delta.go",
+    "internal/sem/search_store_delta_test.go",
+    "internal/sem/search_store_retention.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b0/4b2c7f0469/0/metadata.json",
+      "transcript": "/b0/4b2c7f0469/0/full.jsonl",
+      "compact_transcript": "/b0/4b2c7f0469/0/transcript.jsonl",
+      "content_hash": "/b0/4b2c7f0469/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 29592,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 8238619,
+    "output_tokens": 6859,
+    "api_call_count": 64,
+    "subagent_tokens": {
+      "input_tokens": 34891,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 11649388,
+      "output_tokens": 11087,
+      "api_call_count": 60
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 531,
+    "layers": {
+      "betterleaks": 102,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 24,
+      "entropy": 499,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
