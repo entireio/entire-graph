@@ -188,7 +188,7 @@ func providerToken(text string) bool {
 // every newline, so line numbers stay true. A credential-shaped token outside
 // any literal is masked as well.
 func Source(text string) (string, bool) {
-	out, changed, _ := source(text)
+	out, changed, _ := source(text, true)
 	return out, changed
 }
 
@@ -196,11 +196,14 @@ func Source(text string) (string, bool) {
 // order, so a caller holding only a slice of a line (a window cut to a byte
 // budget) can mask exactly the part of it that falls in a rewritten range.
 func SourceSpans(text string) [][2]int {
-	_, _, spans := source(text)
+	_, _, spans := source(text, true)
 	return spans
 }
 
-func source(text string) (string, bool, [][2]int) {
+// source is Source reporting the rewritten spans. comments says whether a
+// line comment is scanned on its own (see the loop); its own inner scan is
+// run without, so it stays linear.
+func source(text string, comments bool) (string, bool, [][2]int) {
 	if !strings.ContainsAny(text, "\"'`<@:=") && !providerToken(text) {
 		return text, false, nil
 	}
@@ -214,6 +217,29 @@ func source(text string) (string, bool, [][2]int) {
 			lineStart = i + 1
 			state.endCarry(len(state.stack))
 			continue
+		}
+		// A line comment (# or // after a blank or at a line start) is
+		// scanned on its own: a quote in it (# """) cannot open a literal
+		// that runs into the code after it, while a credential in it is
+		// still masked.
+		if comments {
+			if body := commentBody(text, i); body > i {
+				lineEnd := strings.IndexByte(text[body:], '\n')
+				if lineEnd < 0 {
+					lineEnd = len(text)
+				} else {
+					lineEnd += body
+				}
+				if masked, commentChanged, _ := source(text[body:lineEnd], false); commentChanged {
+					out.WriteString(text[start:body])
+					out.WriteString(masked)
+					spans = append(spans, [2]int{body, lineEnd})
+					start = lineEnd
+					changed = true
+				}
+				i = lineEnd - 1
+				continue
+			}
 		}
 		// A regular-expression literal holding a quote (pattern = /"/) is
 		// scanned on its own, so its quote does not pair with a later
@@ -912,6 +938,21 @@ func maskLiteral(before, content string) (string, bool) {
 		return content, false
 	}
 	return strings.Join(lines, "\n"), true
+}
+
+// commentBody returns the index just past a line-comment marker at i (# or
+// //, after a blank or at the start of a line), or i.
+func commentBody(text string, i int) int {
+	if i > 0 && text[i-1] != ' ' && text[i-1] != '\t' && text[i-1] != '\n' {
+		return i
+	}
+	switch {
+	case text[i] == '#':
+		return i + 1
+	case strings.HasPrefix(text[i:], "//"):
+		return i + 2
+	}
+	return i
 }
 
 // regexLiteralEnd returns the index of the closing '/' of a JavaScript-style
