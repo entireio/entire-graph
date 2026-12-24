@@ -294,10 +294,12 @@ fn external_kotlin_and_swift_bases_use_declaration_syntax() {
         [
             "Composite:EXTENDS:external:type:Runnable",
             "Composite:INHERITS:external:type:Runnable",
-            "Job:IMPLEMENTS:external:type:Runnable",
+            // Without parentheses or a declaration, a class's supertype may
+            // be a class or an interface: only the neutral relation is known.
+            "Job:INHERITS:external:type:Runnable",
             "Task:EXTENDS:external:type:Base",
-            "Task:IMPLEMENTS:external:type:Runnable",
             "Task:INHERITS:external:type:Base",
+            "Task:INHERITS:external:type:Runnable",
         ]
     );
     let swift = fixture("Swift", "Types.swift",
@@ -312,6 +314,103 @@ fn external_kotlin_and_swift_bases_use_declaration_syntax() {
             "Worker:IMPLEMENTS:external:type:Runnable",
             "Worker:INHERITS:external:type:NSObject",
         ]
+    );
+}
+
+fn kotlin_files(files: &[(&str, &str)]) -> Inventory {
+    let mut inv = Inventory {
+        key: "repo".into(),
+        full: true,
+        files: files
+            .iter()
+            .map(|(path, source)| File {
+                id: format!("repo:file:{path}"),
+                path: (*path).into(),
+                language: "Kotlin".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+#[test]
+fn kotlin_supertype_without_parentheses_takes_its_kind_from_the_declaration() {
+    let kinds = ["EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"];
+    let base = "package k\nopen class Base { open fun f() {} }\ninterface Marker { fun m() }\n";
+    let child = "package k\nclass Child : Base, Marker {\n    constructor() : super()\n    override fun f() {}\n    override fun m() {}\n}\n";
+    let want = [
+        "Child.f:OVERRIDES:Base.f",
+        "Child.m:OVERRIDES:Marker.m",
+        "Child:EXTENDS:Base",
+        "Child:IMPLEMENTS:Marker",
+        "Child:INHERITS:Base",
+    ];
+    let same_file = format!("{base}{}", child.trim_start_matches("package k\n"));
+    assert_eq!(
+        relations(&kotlin_files(&[("k/One.kt", &same_file)]), &kinds),
+        want,
+        "same file"
+    );
+    let cross_file = kotlin_files(&[("k/Base.kt", base), ("k/Child.kt", child)]);
+    assert_eq!(relations(&cross_file, &kinds), want, "cross file");
+    // The constructor-call spelling is the control and stays unchanged.
+    let paren = child.replace(
+        ": Base, Marker {\n    constructor() : super()\n",
+        ": Base(), Marker {\n",
+    );
+    for inv in [
+        kotlin_files(&[(
+            "k/One.kt",
+            &format!("{base}{}", paren.trim_start_matches("package k\n")),
+        )]),
+        kotlin_files(&[("k/Base.kt", base), ("k/Child.kt", &paren)]),
+    ] {
+        assert_eq!(relations(&inv, &kinds), want, "parenthesized control");
+    }
+    // An interface's supertype is extended whatever its declaration says.
+    let sub = kotlin_files(&[
+        ("k/Base.kt", base),
+        ("k/Sub.kt", "package k\ninterface Sub : Marker\n"),
+    ]);
+    assert_eq!(
+        relations(&sub, &["EXTENDS", "INHERITS", "IMPLEMENTS"]),
+        ["Sub:EXTENDS:Marker", "Sub:INHERITS:Marker"]
+    );
+}
+
+#[test]
+fn kotlin_unresolved_supertype_is_not_given_a_guessed_kind() {
+    let inv = kotlin_files(&[(
+        "k/Child.kt",
+        "package k\ninterface Marker\nclass Child : Missing, Marker {\n    constructor() : super()\n}\n",
+    )]);
+    assert_eq!(
+        relations(&inv, &["EXTENDS", "INHERITS", "IMPLEMENTS"]),
+        [
+            "Child:IMPLEMENTS:Marker",
+            "Child:INHERITS:external:type:Missing"
+        ]
+    );
+    let mut reasons = Vec::new();
+    edges::resolve(&inv, &mut |r| {
+        if r.to_id == "external:type:Missing" {
+            reasons.push((r.kind, r.resolution, r.target_kind, r.reason));
+        }
+    });
+    assert_eq!(
+        reasons,
+        [(
+            "INHERITS".to_owned(),
+            "name_only".to_owned(),
+            "external".to_owned(),
+            "INHERITS unresolved supertype: no declaration decides EXTENDS or IMPLEMENTS"
+                .to_owned(),
+        )]
     );
 }
 

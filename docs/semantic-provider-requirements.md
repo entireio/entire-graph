@@ -313,7 +313,10 @@ Relation vocabulary:
 - `CONSTRUCTS` — a call expression constructs a known local type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
-  `EXTENDS` or `IMPLEMENTS` facts where applicable.
+  `EXTENDS` or `IMPLEMENTS` facts where applicable. A Kotlin class supertype
+  written without a constructor call takes `EXTENDS` or `IMPLEMENTS` from its
+  resolved declaration; when none resolves, `INHERITS` alone names the
+  unresolved supertype and its reason says the kind is undetermined.
 - `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`,
   or a Go type satisfies a named interface.
 - `OVERRIDES` — a method that redefines a same-named method on a resolved
