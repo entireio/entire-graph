@@ -819,6 +819,25 @@ pub(crate) fn template_parameters(pattern: &str) -> Vec<String> {
         .collect()
 }
 
+/// Collect the names a binding pattern declares, including destructured
+/// object and array members and defaults, but not default values.
+fn pattern_names(pattern: Option<Node>, src: &[u8], out: &mut HashSet<String>) {
+    let mut stack: Vec<Node> = pattern.into_iter().collect();
+    while let Some(node) = stack.pop() {
+        match node.ty() {
+            b"identifier" | b"shorthand_property_identifier_pattern" => {
+                out.insert(text(src, node).to_owned());
+            }
+            b"pair_pattern" => stack.extend(node.field(b"value")),
+            b"assignment_pattern" | b"object_assignment_pattern" => {
+                stack.extend(node.field(b"left"))
+            }
+            b"object_pattern" | b"array_pattern" | b"rest_pattern" => stack.extend(node.children()),
+            _ => {}
+        }
+    }
+}
+
 fn text(src: &[u8], n: Node) -> &str {
     std::str::from_utf8(n.text(src)).unwrap_or("")
 }
@@ -1533,8 +1552,22 @@ impl Scan {
     /// Classify a JavaScript or TypeScript file from its syntax tree, with
     /// the same grammar and masking as the scope walk. None means the parse
     /// failed or timed out.
-    pub(crate) fn module_facts(file: &File, timeout_us: Option<u64>) -> Option<ModuleFacts> {
-        let tree = Self::parse_tree(file, timeout_us)?;
+    pub(crate) fn module_facts(
+        file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+    ) -> Option<ModuleFacts> {
+        let Some(tree) = Self::parse_tree(file, budget.map(|(micros, _)| *micros)) else {
+            let duration = budget.map_or("5s", |(_, label)| label.as_str());
+            let mut d = super::diagnostic(
+                &file.path,
+                "E_PARSE_TIMEOUT",
+                format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+            );
+            d.effect_on_semantic_completeness = "relation-phase scope parse failed; this file is treated as a module, so calls that do not import its names get no by-name edge to it".into();
+            failures.push(d);
+            return None;
+        };
         let root = unsafe { ts_tree_root_node(tree.0) };
         let src = &file.content;
         let mut facts = ModuleFacts {
@@ -1579,20 +1612,19 @@ impl Scan {
                 | b"generator_function_declaration"
                 | b"variable_declarator"
                 | b"class_declaration" => {
-                    if let Some(name) = node.field(b"name").filter(|n| n.ty() == b"identifier") {
-                        declared.insert(text(src, name).to_owned());
-                    }
+                    // A destructuring declarator binds every name it unpacks.
+                    pattern_names(node.field(b"name"), src, &mut declared);
                 }
-                b"formal_parameters" => {
+                b"formal_parameters" | b"catch_clause" => {
                     for param in node.children() {
-                        let id = if param.ty() == b"identifier" {
-                            Some(param)
-                        } else {
-                            param.field(b"pattern").filter(|n| n.ty() == b"identifier")
+                        let pattern = match param.ty() {
+                            b"required_parameter" | b"optional_parameter" => {
+                                param.field(b"pattern")
+                            }
+                            b"statement_block" => None,
+                            _ => Some(param),
                         };
-                        if let Some(id) = id {
-                            declared.insert(text(src, id).to_owned());
-                        }
+                        pattern_names(pattern, src, &mut declared);
                     }
                 }
                 b"call_expression" => {

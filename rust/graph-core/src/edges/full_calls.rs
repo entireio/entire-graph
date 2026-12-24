@@ -966,6 +966,10 @@ async function shadow(work){ work() }"#,
             ("types/pkg.d.ts", "declare module \"pkg\" {\n  export function pkgOnly(): void;\n}"),
             ("types/ns.ts", "namespace N {\n  export function nsOnly() { return 1; }\n}"),
             ("types/usepkg.ts", "export function usePkg() { pkgOnly(); return nsOnly(); }"),
+            ("web/load.js", "function load({ require }) { return require(\"x\"); }\nfunction loadSibling() { return 1; }"),
+            ("web/useload.js", "function useLoad() { return loadSibling(); }"),
+            ("types/nshelp.ts", "namespace N2 {\n  export function helperInit() { return 1; }\n}"),
+            ("types/nsinit.ts", "namespace N2 {\n  helperInit();\n}"),
             ("py/core.py", "def coreHelper():\n    return 1"),
             ("py/facade.py", "from core import coreHelper"),
             ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
@@ -1063,6 +1067,13 @@ async function shadow(work){ work() }"#,
                     "parser.ts:function:parse",
                     "scanner.ts:function:createScanner",
                 ),
+                // A destructured require parameter is not CommonJS either.
+                (
+                    "useload.js:function:useLoad",
+                    "load.js:function:loadSibling",
+                ),
+                // A file-owned call inside the same namespace sees its members.
+                ("file:types/nsinit.ts", "nshelp.ts:function:helperInit"),
                 // A file that declares its own require is not CommonJS.
                 ("usereq.js:function:useReq", "req.js:function:reqSibling"),
                 // A star import exposes what the module imports by name.

@@ -466,18 +466,26 @@ impl Calls<'_> {
         if path.is_empty() {
             return true;
         }
-        let Some(caller) = from else {
-            return false;
-        };
         let mut cache = self.js_scripts.borrow_mut();
         let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
             return false;
         };
-        let enclosing = own.namespace_at(caller.source_start_byte);
-        enclosing == path
-            || enclosing
-                .strip_prefix(path.as_str())
-                .is_some_and(|rest| rest.starts_with('.'))
+        let inside = |enclosing: &str| {
+            enclosing == path
+                || enclosing
+                    .strip_prefix(path.as_str())
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        match from {
+            Some(caller) => inside(own.namespace_at(caller.source_start_byte)),
+            // A file-owned call, such as a namespace initializer statement,
+            // has no position here. Accept it when this file opens the same
+            // namespace path.
+            None => own
+                .namespaces
+                .iter()
+                .any(|(enclosing, _)| inside(enclosing)),
+        }
     }
 
     fn module_facts<'c>(
@@ -489,9 +497,20 @@ impl Calls<'_> {
             .entry(path.to_owned())
             .or_insert_with(|| {
                 let file = self.modules.file(path)?;
-                matches!(file.language.as_str(), "JavaScript" | "TypeScript")
-                    .then(|| crate::syntax::js_scopes::Scan::module_facts(file, self.scope_timeout))
-                    .flatten()
+                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript") {
+                    return None;
+                }
+                let mut failures = Vec::new();
+                let facts = crate::syntax::js_scopes::Scan::module_facts(
+                    file,
+                    self.scope_timeout,
+                    &mut failures,
+                );
+                let mut reported = self.js_failures.borrow_mut();
+                for d in failures {
+                    reported.entry(path.to_owned()).or_insert(d);
+                }
+                facts
             })
             .as_ref()
     }

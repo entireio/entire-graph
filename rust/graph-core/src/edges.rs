@@ -408,6 +408,8 @@ pub fn resolve_masked(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Where each JavaScript or TypeScript file declares global names.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
+    // Files whose module facts could not be parsed, reported in path order.
+    let js_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -564,7 +566,8 @@ pub fn resolve_masked(
             bindings: &bindings,
             python_stars: Default::default(),
             js_scripts: &js_scripts,
-            scope_timeout: inv.scope_timeout.as_ref().map(|(micros, _)| *micros),
+            scope_timeout: inv.scope_timeout.as_ref(),
+            js_failures: &js_failures,
             source: f,
             py: (f.language == "Python"
                 && (inv.full
@@ -899,6 +902,7 @@ pub fn resolve_masked(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
+    failures.extend(js_failures.into_inner().into_values());
     failures
 }
 
@@ -918,7 +922,8 @@ struct Calls<'a> {
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
-    scope_timeout: Option<u64>,
+    scope_timeout: Option<&'a (u64, String)>,
+    js_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
 }
 
 impl Calls<'_> {
@@ -1447,6 +1452,47 @@ class Base { function hit(){} private Wrong $client; }",
         assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
         assert_eq!(failures[0].file_path, "api.js");
         assert_eq!(imports, 1);
+    }
+
+    #[test]
+    fn unparsed_script_reports_its_unbound_call_fallback() {
+        let body = format!("function bigHelper() {{}}\n{}", "var x = 1;\n".repeat(4000));
+        let mut target = file("big.js", "JavaScript", &body);
+        function(&mut target, "bigHelper", 1);
+        let mut caller = file("use.js", "JavaScript", "function useBig() { bigHelper(); }");
+        function(&mut caller, "useBig", 1);
+        let inv = Inventory {
+            files: vec![target, caller],
+            full: true,
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r.to_id)
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        // The file is treated as a module, and the dropped fallback is reported.
+        assert!(
+            !calls.iter().any(|to| to.ends_with("bigHelper")),
+            "{calls:?}"
+        );
+        let reported: Vec<_> = failures
+            .iter()
+            .filter(|d| {
+                d.file_path == "big.js"
+                    && d.effect_on_semantic_completeness
+                        .contains("treated as a module")
+            })
+            .collect();
+        assert_eq!(reported.len(), 1, "{failures:?}");
+        assert_eq!(reported[0].code, "E_PARSE_TIMEOUT");
     }
 
     #[test]
