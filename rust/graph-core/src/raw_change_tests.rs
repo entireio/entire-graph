@@ -992,7 +992,6 @@ fn comment_lookalikes_in_markup_templates_groovy_dreammaker_and_fixed_fortran() 
         ("Blade", "a.blade.php", "@section('one')\n  {{ '<!-- OLD -->' }}\n@endsection\n"),
         ("Blade", "a.blade.php", "@section('one')\n  @{{-- OLD --}}\n@endsection\n"),
         ("Blade", "a.blade.php", "@section('one')\n  @php $a = '{{-- OLD --}}'; @endphp\n@endsection\n"),
-        ("Blade", "a.blade.php", "@section('one')\n  <p title=\"{{-- OLD --}}\">x</p>\n@endsection\n"),
         ("Liquid", "a.liquid", "{% capture one %}\n  {{ '<!-- OLD -->' }}\n{% endcapture %}\n"),
         ("Liquid", "a.liquid", "{% capture one %}\n  {% raw %}{% comment %}OLD{% endcomment %}{% endraw %}\n{% endcapture %}\n"),
         ("Liquid", "a.liquid", "{% capture one %}\n  {% assign x = '{% # OLD %}' %}\n{% endcapture %}\n"),
@@ -1140,8 +1139,9 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         svelte,
         &svelte.replacen("old", "new", 1)
     ));
-    // End tags inside Razor blocks and Astro or Svelte expressions keep the
-    // file keyed: a comment-only edit next to them changes nothing.
+    // Svelte block tags keep the file keyed: a comment-only edit next to
+    // them changes nothing. Razor control blocks and Astro expressions that
+    // hold markup are not modelled, so there the edit is reported.
     for (language, path, base) in [
         (
             "Razor",
@@ -1153,12 +1153,15 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "a.astro",
             "---\nconst items = [1];\n---\n<ul>{items.map(i => <li>{i}</li>)}</ul>\n<p>y</p>\n",
         ),
-        (
-            "Svelte",
-            "a.svelte",
-            "<ul>{#each items as i}<li>{i}</li>{/each}</ul>\n<p>y</p>\n",
-        ),
     ] {
+        let edited = base.replacen("<p>y</p>", "<!-- c -->\n<p>y</p>", 1);
+        assert!(reported(language, path, base, &edited), "{language}");
+    }
+    for (language, path, base) in [(
+        "Svelte",
+        "a.svelte",
+        "<ul>{#each items as i}<li>{i}</li>{/each}</ul>\n<p>y</p>\n",
+    )] {
         let comment = if language == "Razor" {
             "@* c *@\n"
         } else {
@@ -1404,8 +1407,12 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         dm,
         &dm.replacen("old", "new", 1)
     ));
+    // Embedded expressions are not modelled: the file falls back.
     let keyed = try_parse("DreamMaker", "a.dm", &[dm.to_owned()]);
-    assert!(keyed[0].is_some(), "DreamMaker hole comment keeps keys");
+    assert!(
+        keyed[0].is_none(),
+        "DreamMaker embedded expression falls back"
+    );
     // A `/` after a postfix increment divides.
     let postfix = "<p>{x++ / 2 + '/' + '}' + '<!-- old -->'}</p>\n";
     assert!(reported(
@@ -1800,4 +1807,164 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         "  <Button Content=\"a\" Tag=\"b\" />\n".repeat(20_000)
     );
     assert!(try_parse("XAML", "a.xaml", &[xaml])[0].is_some());
+}
+
+// The fail-safe property: changing any letter or digit of a fixture's code
+// (none of the fixture bases holds a comment) is never reported as no change.
+// Either the keys differ, or a side has none and the host compares bytes.
+#[test]
+fn mutating_any_code_byte_is_never_reported_as_no_change() {
+    let mut failures = Vec::new();
+    for case in CASES {
+        let bytes = case.base.as_bytes();
+        let mut sources = vec![case.base.to_owned()];
+        let mut positions = Vec::new();
+        for (at, &b) in bytes.iter().enumerate() {
+            let other = match b {
+                b'a'..=b'z' => b'a' + (b - b'a' + 1) % 26,
+                b'A'..=b'Z' => b'A' + (b - b'A' + 1) % 26,
+                b'0'..=b'9' => b'0' + (b - b'0' + 1) % 10,
+                _ => continue,
+            };
+            let mut mutated = bytes.to_vec();
+            mutated[at] = other;
+            sources.push(String::from_utf8(mutated).unwrap());
+            positions.push(at);
+        }
+        let replies = try_parse(case.language, case.path, &sources);
+        let Some(base) = &replies[0] else {
+            continue;
+        };
+        for (k, at) in positions.iter().enumerate() {
+            let Some(mutated) = &replies[k + 1] else {
+                continue;
+            };
+            if base.module == mutated.module && base.entities == mutated.entities {
+                failures.push(format!(
+                    "{}: byte {at} ({:?}) changed no key",
+                    case.language,
+                    &case.base[case.base[..*at].rfind('\n').map_or(0, |p| p + 1)..]
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// Each finding of the last review rounds as a pair: the real change is
+// reported, whether the file is keyed or falls back to its bytes.
+#[test]
+fn findings_of_the_last_rounds_are_reported() {
+    let rows: &[(&str, &str, &str, &str, &str)] = &[
+        // 01MAMHTJ53CZ: two Razor expressions in one quoted attribute.
+        ("Razor", "a.cshtml", "<input value=\"@(1)@System.String.Concat(\"a  b\")\" />\n", "a  b", "a b"),
+        // 01MAMHMKY71J: an implicit Razor call with a string argument.
+        ("Razor", "a.cshtml", "<a class=\"@GetClass(\"a b\")\">x</a>\n", "a b", "a  b"),
+        // 01MAMHQ3XKZD: Razor code whose literals hold markup and comment openers.
+        ("Razor", "a.cshtml", "<a title=\"@Foo(\"x>@*\", Evil(), \"*@\")\">x</a>\n", "Evil()", "Other()"),
+        // 01MAMHTJ4Q83: a Groovy `/` after a postfix increment.
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        def x = 1; return x++ / 2 + '/' + ' // old ';\n    }\n}\n", "old", "new"),
+        // 01MAMGQYGYNS: a `/` after a byte JavaScript reads as whitespace.
+        ("Svelte", "a.svelte", "<p>{\u{a0}/}/.source + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
+        ("Svelte", "a.svelte", "<p>{(\u{b}/}/.source + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
+        // 01MAMFPVV1KM: a Razor expression whose literal holds the attribute's quote.
+        ("Razor", "a.cshtml", "<input value=\"@(\"a  b\")\" />\n", "a  b", "a b"),
+        // 01MAMFJM8XEF: non-ASCII and vertical-tab operands before `++`.
+        ("Svelte", "a.svelte", "<p>{café++ / '/' + '}' + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
+        ("Svelte", "a.svelte", "<p>{a\u{b}++ / '/' + '}' + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
+        // 01MAMF0968PY: Svelte's preserveWhitespace.
+        ("Svelte", "a.svelte", "<svelte:options preserveWhitespace={true} /><p style=\"white-space: pre\">a  b</p>\n", "a  b", "a b"),
+        // 01MAMEYGC736: a lone carriage return before a prefix `++`.
+        ("Svelte", "a.svelte", "<p>{(() => { let a = 1; a\r++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n", "f('x')", "f('evil')"),
+        // 01MAME6GB82H: a Vue custom block.
+        ("Vue", "a.vue", "<template>\n  <p>hi</p>\n</template>\n<i18n lang=\"json\">{\"en\":{\"message\":\"<!-- old -->\"}}</i18n>\n", "old", "new"),
+        // 01MAME2SS5XM: comments beside `++`.
+        ("Svelte", "a.svelte", "<p>{(() => { let a = 1; return a/**/++ / '/' + '}' + '<!--' + f('x') + '-->' })()}</p>\n", "f('x')", "f('evil')"),
+        ("Svelte", "a.svelte", "<p>{(() => { let a = 1; return a++/**/ / '/' + '}' + '<!--' + f('x') + '-->' })()}</p>\n", "f('x')", "f('evil')"),
+        // 01MAMD8YSERH: a prefix `++` after `)` or a line break.
+        ("Svelte", "a.svelte", "<p>{(() => { if (c) ++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n", "f('x')", "f('evil')"),
+        ("Svelte", "a.svelte", "<p>{(() => { a\n++/}}/.lastIndex; return \"<!--x \" && f('x') && \" -->\" })()}</p>\n", "f('x')", "f('evil')"),
+        // Prefix and `+++` ambiguity (01MAMBGF0DMK), `}` before `/` (01MAM7DV9YT4).
+        ("Svelte", "a.svelte", "<p>{a+++/}/.source + '<!--' + f('x') + '-->'}</p>\n", "f('x')", "f('evil')"),
+        ("Svelte", "a.svelte", "<p>{({} / 2 + '/' + '}' + '<!-- old -->')}</p>\n", "old", "new"),
+        // Groovy slashy and dollar-slashy strings, GString holes.
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        return x ?/a // old/ : y\n    }\n}\n", "old", "new"),
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n", "old", "new"),
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        def s = \"${ '}' } // old\"\n        return s\n    }\n}\n", "old", "new"),
+        // DreamMaker embedded expressions and raw strings.
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn \"[world.name /* /* */ ] */ + \" // old \" ]\"\n", "old", "new"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn @| // old|\n", "old", "new"),
+        // GDScript node paths, where spacing around `/` changes the meaning.
+        ("GDScript", "a.gd", "func m():\n\treturn $Root/Child\n", "$Root/Child", "$Root / Child"),
+        // SystemVerilog macro stringification.
+        ("SystemVerilog", "a.sv", "`define S(x) `\"x`\"\nmodule a;\n  string s = `S(a + b);\nendmodule\n", "a + b", "a+b"),
+    ];
+    let mut failures = Vec::new();
+    for &(language, path, base, from, to) in rows {
+        assert!(base.contains(from), "{base:?} lacks {from:?}");
+        if !reported(language, path, base, &base.replacen(from, to, 1)) {
+            failures.push(format!("{language}: {base:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// Template code the scanner models exactly keeps the file keyed: a
+// comment-only edit beside it changes no key.
+#[test]
+fn plain_template_code_stays_keyed() {
+    for (language, path, base, comment) in [
+        (
+            "Blade",
+            "a.blade.php",
+            "<input value=\"{{ \"a  b\" }}\" />\n<p>y</p>\n",
+            "{{-- c --}}",
+        ),
+        (
+            "Blade",
+            "a.blade.php",
+            "<a href=\"{{ url('/') }}\">x</a>\n<p>y</p>\n",
+            "{{-- c --}}",
+        ),
+        (
+            "Liquid",
+            "a.liquid",
+            "<a href=\"{{ page.url }}\">x</a>\n<p>y</p>\n",
+            "{% comment %}c{% endcomment %}",
+        ),
+        (
+            "Razor",
+            "a.cshtml",
+            "<a href=\"@(Model.Url)\" class=\"@GetClass(\"a b\")\">x</a>\n<p>y</p>\n",
+            "@* c *@",
+        ),
+        (
+            "Svelte",
+            "a.svelte",
+            "<p class=\"a {b}\">{count + 1}</p>\n<p>y</p>\n",
+            "<!-- c -->",
+        ),
+        (
+            "Vue",
+            "a.vue",
+            "<template>\n  <p :title=\"a / b\">{{ \"a}\" }}</p>\n  <p>y</p>\n</template>\n",
+            "<!-- c -->",
+        ),
+    ] {
+        let edited = base.replacen("<p>y</p>", &format!("{comment}\n<p>y</p>"), 1);
+        let replies = parse(language, path, &[base.to_owned(), edited]);
+        assert_eq!(replies[0].module, replies[1].module, "{language}: {base:?}");
+    }
+    // A Blade comment is stripped before anything else, inside an attribute
+    // too.
+    let blade = "@section('one')\n  <p title=\"{{-- OLD --}}\">x</p>\n@endsection\n";
+    let replies = parse(
+        "Blade",
+        "a.blade.php",
+        &[blade.to_owned(), blade.replacen("OLD", "NEW", 1)],
+    );
+    assert_eq!(replies[0].module, replies[1].module);
 }

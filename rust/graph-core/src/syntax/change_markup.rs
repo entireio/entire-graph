@@ -2,9 +2,13 @@
 //! that may be dropped, the regions whose text must be kept byte for byte
 //! (attribute values, code blocks, raw-text elements, CDATA), the script
 //! regions a grammar can key, and the tags whose inner whitespace only
-//! separates attributes. Anything it cannot read with certainty (an
-//! unterminated comment, tag, literal or code block) makes the whole scan
-//! fail, so the file keeps the plain text comparison.
+//! separates attributes. It reads exactly the constructs it models: markup,
+//! comments, CDATA, raw-text elements, script elements (handed to a grammar),
+//! Blade, Liquid and Vue interpolations (which end at their first closer), and
+//! Razor and Svelte or Astro code only when it is plain (simple literals,
+//! balanced brackets, no comment; in JavaScript no `/`). Anything else, and
+//! anything unterminated, makes the whole scan fail, so the file's
+//! definitions are compared by their bytes.
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -73,382 +77,396 @@ fn find_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|w| w.eq_ignore_ascii_case(needle))
 }
 
-// The end of a quoted literal opened at `at`, backslash escapes honoured.
-// Single quotes may be apostrophes in prose, so a single-quoted literal that
-// reaches a line end is not one: None tells the caller to treat `'` as text.
-fn quoted_end(src: &[u8], at: usize) -> Option<usize> {
+// The end of a simple literal opened by the quote at `at`: one line, no
+// backslash, no bracket and no `@`, so every reading of the code around it
+// (the template engine's, the language's) agrees where it ends. None for any
+// other literal, which is not modelled.
+fn simple_literal_end(src: &[u8], at: usize) -> Option<usize> {
     let quote = src[at];
     let mut j = at + 1;
     while j < src.len() {
         match src[j] {
-            b'\\' => j += 1,
-            b'\n' if quote != b'`' && quote != b'"' => return None,
             b if b == quote => return Some(j + 1),
-            _ => {}
+            b'\\' | b'\n' | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'@' | b'`' => return None,
+            _ => j += 1,
         }
-        j += 1;
     }
     None
 }
 
-// The end of a code region that opened with `open` at `at` and closes with
-// its matching `close`, skipping quoted literals (and `${...}` inside
-// template literals) and line and block comments. None when it never closes.
-fn balanced_end(src: &[u8], at: usize, open: u8, close: u8) -> Option<usize> {
-    balanced_end_at(src, at, open, close, 0, false)
-}
-
-// A JavaScript expression in braces (Svelte, Astro), where a `/` after an
-// operator opens a regex literal.
-fn js_expression_end(src: &[u8], at: usize) -> Option<usize> {
-    balanced_end_at(src, at, b'{', b'}', 0, true)
-}
-
-// Nesting beyond this many literal and interpolation levels is not read:
-// the file keeps the text comparison instead of exhausting the stack.
-const MAX_NESTING: usize = 64;
-
-fn balanced_end_at(
-    src: &[u8],
-    at: usize,
-    open: u8,
-    close: u8,
-    level: usize,
-    regex: bool,
-) -> Option<usize> {
-    balanced_from(src, at, 0, open, close, level, regex)
-}
-
-// The end of a balanced region, scanning from `at` with `depth` brackets
-// already open.
-fn balanced_from(
-    src: &[u8],
-    at: usize,
-    depth: usize,
-    open: u8,
-    close: u8,
-    level: usize,
-    regex: bool,
-) -> Option<usize> {
-    if level > MAX_NESTING {
-        return None;
-    }
-    let mut depth = depth;
+// The end of plain code that opened with the bracket at `at` and closes at
+// its matching bracket. Plain code holds only simple literals, balanced
+// brackets and no comment, backtick or backslash; with `script` (JavaScript)
+// also no `/` at all, since a regex and a division read differently, and no
+// nested braces. Code holding anything else is not modelled: None.
+fn plain_code_end(src: &[u8], at: usize, script: bool) -> Option<usize> {
+    let mut open: Vec<u8> = Vec::new();
     let mut j = at;
-    // The last byte that is not whitespace, to tell a regex from division.
-    let mut last = b'(';
-    // A comment came after `last`.
-    let mut commented = false;
     while j < src.len() {
         let b = src[j];
-        if !b.is_ascii_whitespace() && !src[j..].starts_with(b"//") && !src[j..].starts_with(b"/*")
-        {
-            // JavaScript reads a vertical tab and non-ASCII spaces (U+00A0,
-            // U+FEFF, U+2028) as whitespace, which this scan does not model:
-            // a `/` right after such a byte gets no keys.
-            if regex
-                && b == b'/'
-                && src[..j]
-                    .trim_ascii_end()
-                    .last()
-                    .is_some_and(|&c| c >= 0x80 || c == 0x0b)
-            {
-                return None;
-            }
-            // A comment between `++`/`--` (or its operand) and a `/` hides
-            // whether the operator is postfix: no keys.
-            if regex && b == b'/' && commented && matches!(last, b'+' | b'-') {
-                return None;
-            }
-            // After `}` a `/` divides an object literal or opens a regex
-            // after a block: which one is not modelled, so no keys.
-            if regex && b == b'/' && last == b'}' {
-                return None;
-            }
-            // After a postfix `++` or `--` (one that follows a name or `]` on
-            // the same line) a `/` divides: nothing increments a regex. After a prefix
-            // one it opens a regex; `a+++/` could be either, so no keys.
-            let mut postfix = false;
-            if regex && b == b'/' {
-                let before = src[..j].trim_ascii_end();
-                if before.ends_with(b"++") || before.ends_with(b"--") {
-                    let operand = &before[..before.len() - 2];
-                    if operand.ends_with(b"+") || operand.ends_with(b"-") {
-                        return None;
-                    }
-                    // After `)` (`if (c) ++x`) or a line break (a new
-                    // statement) the `++` may be a prefix one: no keys.
-                    let trimmed = operand.trim_ascii_end();
-                    // A non-ASCII name byte (`café`) or a vertical tab, which
-                    // JavaScript reads as whitespace, cannot be classified.
-                    if trimmed.last().is_some_and(|&c| c >= 0x80 || c == 0x0b) {
-                        return None;
-                    }
-                    if trimmed.ends_with(b")")
-                        || trimmed.ends_with(b"*/")
-                        || operand[trimmed.len()..]
-                            .iter()
-                            .any(|&c| c == b'\n' || c == b'\r')
-                    {
-                        return None;
-                    }
-                    postfix = trimmed.last().is_some_and(|&c| {
-                        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b']')
-                    }) && !after_keyword(src, before.len() - 2);
-                }
-            }
-            if regex && b == b'/' && !postfix && (regex_may_start(last) || after_keyword(src, j)) {
-                j = regex_end(src, j)?;
-                last = b'/';
-                continue;
-            }
-            last = b;
-            commented = false;
-        }
-        if src[j..].starts_with(b"//") {
-            j += src[j..].iter().position(|&c| c == b'\n')?;
-            commented = true;
-            continue;
-        }
-        if src[j..].starts_with(b"/*") {
-            j += find(&src[j + 2..], b"*/")? + 4;
-            commented = true;
-            continue;
-        }
-        // A Razor comment inside a code block may hold braces.
-        if !regex && src[j..].starts_with(b"@*") {
-            j += find(&src[j + 2..], b"*@")? + 4;
-            continue;
-        }
-        if b == b'"' || b == b'`' {
-            j = template_end_at(src, j, level + 1, regex)?;
-            continue;
-        }
-        if b == b'\'' {
-            // A char literal or a quoted string; an apostrophe in markup
-            // text inside a code block is just a byte.
-            if let Some(end) = quoted_end(src, j) {
-                j = end;
-                continue;
-            }
-        }
-        if b == open {
-            depth += 1;
-        } else if b == close {
-            depth = depth.checked_sub(1)?;
-            if depth == 0 {
-                return Some(j + 1);
-            }
-        }
-        j += 1;
-    }
-    None
-}
-
-// Whether the word before `at` (past whitespace) is a JavaScript keyword
-// after which `/` opens a regex (`typeof /x/`, `return /x/`).
-fn after_keyword(src: &[u8], at: usize) -> bool {
-    let end = src[..at]
-        .iter()
-        .rposition(|b| !b.is_ascii_whitespace())
-        .map_or(0, |p| p + 1);
-    let start = src[..end]
-        .iter()
-        .rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$'))
-        .map_or(0, |p| p + 1);
-    // A property named like a keyword (`item.new / 2`, `x?.in`) is a value.
-    let before = src[..start].trim_ascii_end();
-    if before.ends_with(b".") {
-        return false;
-    }
-    [
-        &b"typeof"[..],
-        b"return",
-        b"in",
-        b"of",
-        b"instanceof",
-        b"new",
-        b"delete",
-        b"void",
-        b"throw",
-        b"case",
-        b"do",
-        b"else",
-        b"yield",
-        b"await",
-    ]
-    .contains(&&src[start..end])
-}
-
-// After these bytes a JavaScript `/` opens a regex literal, not division.
-fn regex_may_start(last: u8) -> bool {
-    matches!(
-        last,
-        b'(' | b','
-            | b'='
-            | b':'
-            | b'['
-            | b'!'
-            | b'&'
-            | b'|'
-            | b'?'
-            | b'{'
-            | b';'
-            | b'+'
-            | b'-'
-            | b'*'
-            | b'%'
-            | b'>'
-            | b'~'
-            | b'^'
-    )
-}
-
-// The end of a regex literal opened at `at`, character classes and escapes
-// honoured, flags included. None when it reaches a line end.
-fn regex_end(src: &[u8], at: usize) -> Option<usize> {
-    let mut j = at + 1;
-    let mut class = false;
-    while j < src.len() {
-        match src[j] {
-            b'\\' => j += 1,
-            b'\n' => return None,
-            b'[' => class = true,
-            b']' => class = false,
-            b'/' if !class => {
-                j += 1;
-                while j < src.len() && src[j].is_ascii_alphabetic() {
-                    j += 1;
-                }
-                return Some(j);
-            }
-            _ => {}
-        }
-        j += 1;
-    }
-    None
-}
-
-// A double-quoted or template literal, including nested `${...}` and C#
-// `{...}` interpolation holes that hold their own literals.
-fn template_end(src: &[u8], at: usize) -> Option<usize> {
-    template_end_at(src, at, 0, false)
-}
-
-fn template_end_at(src: &[u8], at: usize, level: usize, regex: bool) -> Option<usize> {
-    if level > MAX_NESTING {
-        return None;
-    }
-    let quote = src[at];
-    // A C# raw string (`"""`) is not modelled.
-    if src[at..].starts_with(b"\"\"\"") {
-        return None;
-    }
-    // C# interpolated strings (`$"..."`, `$@"..."`, `@$"..."`) hold code in
-    // `{...}` holes, with `{{` for a literal brace.
-    let before = |k: usize| at.checked_sub(k).map(|p| src[p]);
-    let interpolated = quote == b'"'
-        && (before(1) == Some(b'$') || (before(1) == Some(b'@') && before(2) == Some(b'$')));
-    // A C# verbatim string (`@"..."`, `$@"..."`, `@$"..."`) takes a backslash
-    // literally and escapes a quote by doubling it.
-    let verbatim = quote == b'"'
-        && (before(1) == Some(b'@') || (before(1) == Some(b'$') && before(2) == Some(b'@')));
-    let mut j = at + 1;
-    while j < src.len() {
-        match src[j] {
-            b'"' if verbatim && src.get(j + 1) == Some(&b'"') => {
-                j += 2;
-                continue;
-            }
-            b'\\' if !verbatim => j += 1,
-            b'$' if quote == b'`' && src.get(j + 1) == Some(&b'{') => {
-                j = balanced_end_at(src, j + 1, b'{', b'}', level + 1, regex)?;
-                continue;
-            }
-            b'{' if interpolated => {
-                if src.get(j + 1) == Some(&b'{') {
-                    j += 2;
-                    continue;
-                }
-                j = balanced_end_at(src, j, b'{', b'}', level + 1, regex)?;
-                continue;
-            }
-            b if b == quote => return Some(j + 1),
-            _ => {}
-        }
-        j += 1;
-    }
-    None
-}
-
-// Whether a quoted attribute value leaves template code open: in Razor a
-// trailing `@`, or more opening than closing brackets after the first `@(`
-// or `@{`; in Blade or Liquid a `{{`, `{%` or `{!!` after the last matching
-// closer. One pass per rule, so a long value costs linear time.
-fn unclosed_template(flavor: Flavor, value: &[u8]) -> bool {
-    let find = |needle: &[u8]| value.windows(needle.len()).position(|w| w == needle);
-    let rfind = |needle: &[u8]| value.windows(needle.len()).rposition(|w| w == needle);
-    match flavor {
-        Flavor::Razor => {
-            if value.ends_with(b"@") {
-                return true;
-            }
-            [(&b"@("[..], b'(', b')'), (b"@{", b'{', b'}')]
-                .iter()
-                .any(|(opener, open, close)| {
-                    find(opener).is_some_and(|k| {
-                        let mut depth = 0isize;
-                        for &b in &value[k + 1..] {
-                            if b == *open {
-                                depth += 1;
-                            } else if b == *close && depth > 0 {
-                                depth -= 1;
-                            }
-                        }
-                        depth > 0
-                    })
-                })
-        }
-        Flavor::Blade | Flavor::Liquid => {
-            [(&b"{{"[..], &b"}}"[..]), (b"{%", b"%}"), (b"{!!", b"!!}")]
-                .iter()
-                .any(|(open, close)| {
-                    rfind(open).is_some_and(|k| rfind(close).is_none_or(|c| c < k + open.len()))
-                })
-        }
-        _ => false,
-    }
-}
-
-// The end of a tag that opened at `at` (`<name ...>`), honouring quoted
-// attribute values and, in Svelte and Astro, `{...}` attribute expressions.
-fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -> Option<usize> {
-    let mut j = at + 1;
-    while j < src.len() {
-        match src[j] {
+        match b {
             b'"' | b'\'' => {
-                let quote = src[j];
-                let end = src[j + 1..].iter().position(|&c| c == quote)? + j + 2;
-                // Template code still open at the quote (`value="@("a b")"`,
-                // `value="{{ "a b" }}"`) means the quote did not end the
-                // value: no keys. Closed code (`href="{{ url }}"`) is fine.
-                let value = &src[j + 1..end - 1];
-                if unclosed_template(flavor, value) {
+                j = simple_literal_end(src, j)?;
+                continue;
+            }
+            b'`' | b'\\' => return None,
+            b'/' if script => return None,
+            b'/' if matches!(src.get(j + 1), Some(b'/' | b'*')) => return None,
+            b'@' if j > at => return None,
+            b'{' if script && j > at => return None,
+            b'(' => open.push(b')'),
+            b'[' => open.push(b']'),
+            b'{' => open.push(b'}'),
+            b')' | b']' | b'}' => {
+                if open.pop()? != b {
                     return None;
                 }
-                raw.push(j..end);
-                j = end;
-                continue;
+                if open.is_empty() {
+                    return Some(j + 1);
+                }
             }
-            b'{' if matches!(flavor, Flavor::Svelte | Flavor::Astro) => {
-                let end = js_expression_end(src, j)?;
-                raw.push(j..end);
-                j = end;
-                continue;
-            }
-            b'>' => return Some(j + 1),
-            b'<' => return None,
             _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+// A Svelte or Astro `{...}` expression or block tag (`{#if x}`, `{/if}`,
+// `{@html x}`, `{:else}`), read only when its code is plain.
+fn expression_end(src: &[u8], at: usize) -> Option<usize> {
+    let rest = &src[at..];
+    // `{/if}` closes a block; any other `{/` opens a regex.
+    if rest.starts_with(b"{/") {
+        let word = rest[2..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphabetic())
+            .count();
+        let keyword =
+            [&b"if"[..], b"each", b"await", b"key", b"snippet"].contains(&&rest[2..2 + word]);
+        return (keyword && rest.get(2 + word) == Some(&b'}')).then_some(at + 3 + word);
+    }
+    if !matches!(rest.get(1), Some(b'#' | b':' | b'@')) {
+        return plain_code_end(src, at, true);
+    }
+    // The sigil is not code: read the rest as if the brace opened there.
+    let mut probe = src[..at + 2].to_vec();
+    probe[at + 1] = b' ';
+    probe.extend_from_slice(&src[at + 2..]);
+    plain_code_end(&probe, at, true)
+}
+
+// Razor keywords that open control flow or markup blocks, whose mix of C#
+// and markup is not modelled.
+const RAZOR_CONTROL: &[&str] = &[
+    "if", "else", "for", "foreach", "while", "do", "switch", "try", "catch", "finally", "using",
+    "lock", "section", "helper", "await", "case", "default",
+];
+
+// Razor directives that run to their line end.
+const RAZOR_DIRECTIVES: &[&str] = &[
+    "model",
+    "inherits",
+    "inject",
+    "page",
+    "layout",
+    "implements",
+    "namespace",
+    "addTagHelper",
+    "removeTagHelper",
+    "tagHelperPrefix",
+    "attribute",
+    "preservewhitespace",
+    "rendermode",
+    "typeparam",
+];
+
+// A Razor `@{ }`, `@code { }` or `@functions { }` block from its brace at
+// `at`: plain C# whose `@* *@` comments are dropped. A literal other than a
+// simple one, a C# comment, markup (`<`) or another Razor transition in it is
+// not modelled.
+fn razor_block_end(src: &[u8], at: usize, drops: &mut Vec<Range<usize>>) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut j = at;
+    while j < src.len() {
+        match src[j] {
+            b'@' if src[j..].starts_with(b"@*") => {
+                let end = find(&src[j + 2..], b"*@")? + j + 4;
+                drops.push(j..end);
+                j = end;
+                continue;
+            }
+            b'"' | b'\'' => {
+                j = simple_literal_end(src, j)?;
+                continue;
+            }
+            b'@' | b'<' | b'`' | b'\\' => return None,
+            b'/' if matches!(src.get(j + 1), Some(b'/' | b'*')) => return None,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(j + 1);
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+// The template construct that starts at `at`, if any: Ok(None) when none
+// does, Ok(Some(end)) after recording its regions, and None when it is not
+// modelled exactly, so the file gets no keys. Blade, Liquid and Vue
+// interpolations end at their first closer whatever they hold, as their
+// engines read them, and are kept byte for byte; Razor and Svelte or Astro
+// code is read by its language, so only plain code is modelled. `in_tag`
+// marks a position inside a tag, where Vue reads no interpolation.
+fn template(
+    flavor: Flavor,
+    src: &[u8],
+    at: usize,
+    in_tag: bool,
+    out: &mut Scan,
+) -> Option<Option<usize>> {
+    let rest = &src[at..];
+    let raw = |out: &mut Scan, end: usize| {
+        out.raw.push(at..end);
+        Some(Some(end))
+    };
+    let closed =
+        |open: usize, close: &[u8]| find(&rest[open..], close).map(|p| at + open + p + close.len());
+    match flavor {
+        Flavor::Razor if rest.starts_with(b"@") => {
+            // `user@example.com` is text.
+            if at > 0 && src[at - 1].is_ascii_alphanumeric() {
+                return Some(None);
+            }
+            if rest.starts_with(b"@@") {
+                return raw(out, at + 2);
+            }
+            if rest.starts_with(b"@*") {
+                let end = closed(2, b"*@")?;
+                out.drops.push(at..end);
+                return Some(Some(end));
+            }
+            if rest.starts_with(b"@{") {
+                let mut drops = Vec::new();
+                let end = razor_block_end(src, at + 1, &mut drops)?;
+                return block(out, at, end, drops);
+            }
+            if rest.starts_with(b"@(") {
+                let end = plain_code_end(src, at + 1, false)?;
+                return raw(out, end);
+            }
+            let word = rest[1..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count();
+            if word == 0 || !(rest[1].is_ascii_alphabetic() || rest[1] == b'_') {
+                return Some(None);
+            }
+            let name = std::str::from_utf8(&rest[1..1 + word]).ok()?;
+            if name == "functions" || name == "code" {
+                let brace = at
+                    + 1
+                    + word
+                    + rest[1 + word..]
+                        .iter()
+                        .take_while(|b| b.is_ascii_whitespace())
+                        .count();
+                if src.get(brace) != Some(&b'{') {
+                    return None;
+                }
+                let mut drops = Vec::new();
+                let end = razor_block_end(src, brace, &mut drops)?;
+                return block(out, at, end, drops);
+            }
+            if RAZOR_CONTROL.contains(&name) {
+                return None;
+            }
+            if RAZOR_DIRECTIVES.contains(&name) {
+                let end = rest
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(src.len(), |p| at + p);
+                let line = &src[at..end];
+                if line.iter().any(|b| matches!(b, b'{' | b'`' | b'\\'))
+                    || line.windows(2).any(|w| w == b"//" || w == b"/*")
+                {
+                    return None;
+                }
+                return raw(out, end);
+            }
+            // An implicit expression: names joined by `.`, with bracketed
+            // arguments and indexes, all plain.
+            let mut end = at + 1 + word;
+            loop {
+                match src.get(end) {
+                    Some(b'(' | b'[') => end = plain_code_end(src, end, false)?,
+                    Some(b'.')
+                        if src
+                            .get(end + 1)
+                            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_') =>
+                    {
+                        end += 1 + src[end + 1..]
+                            .iter()
+                            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                            .count();
+                    }
+                    _ => break,
+                }
+            }
+            raw(out, end)
+        }
+        Flavor::Blade => {
+            if rest.starts_with(b"@{{") {
+                return raw(out, closed(3, b"}}")?);
+            }
+            if rest.starts_with(b"{{--") {
+                let end = closed(4, b"--}}")?;
+                out.drops.push(at..end);
+                return Some(Some(end));
+            }
+            if rest.starts_with(b"{{") {
+                return raw(out, closed(2, b"}}")?);
+            }
+            if rest.starts_with(b"{!!") {
+                return raw(out, closed(3, b"!!}")?);
+            }
+            if rest.starts_with(b"@") && rest.get(1).is_some_and(u8::is_ascii_alphabetic) {
+                let word = rest[1..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                    .count();
+                let name = &rest[1..1 + word];
+                let after = at + 1 + word;
+                if name == b"verbatim" {
+                    return raw(out, closed(1 + word, b"@endverbatim")?);
+                }
+                let paren = after
+                    + src[after..]
+                        .iter()
+                        .take_while(|b| **b == b' ' || **b == b'\t')
+                        .count();
+                if src.get(paren) == Some(&b'(') {
+                    return raw(out, plain_code_end(src, paren, false)?);
+                }
+                if name == b"php" {
+                    return raw(out, closed(1 + word, b"@endphp")?);
+                }
+                return raw(out, after);
+            }
+            Some(None)
+        }
+        Flavor::Liquid => {
+            if rest.starts_with(b"{%") {
+                let end = closed(2, b"%}")?;
+                let inner = src[at + 2..end - 2]
+                    .strip_prefix(b"-")
+                    .unwrap_or(&src[at + 2..end - 2])
+                    .trim_ascii_start();
+                let word: Vec<u8> = inner
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'#')
+                    .copied()
+                    .collect();
+                // `{%-` and `-%}` trim the whitespace around a tag, so a
+                // comment written with them still changes the output: the
+                // markers stay and the comment's text goes.
+                if word.first() == Some(&b'#') {
+                    trimmed_comment(src, at..end, at..end, out);
+                    return Some(Some(end));
+                }
+                if word == b"comment" || word == b"raw" {
+                    let closing = if word == b"comment" {
+                        "endcomment"
+                    } else {
+                        "endraw"
+                    };
+                    let close = liquid_tag(src, end, closing)?;
+                    // A comment block holding another one: which end closes
+                    // it differs between Liquid versions.
+                    if word == b"comment" && liquid_tag(&src[..close], end, "comment").is_some() {
+                        return None;
+                    }
+                    let end_tag_start = src[..close].iter().rposition(|&b| b == b'{').unwrap_or(at);
+                    if word == b"comment" {
+                        trimmed_comment(src, at..end, end_tag_start..close, out);
+                    } else {
+                        out.raw.push(at..close);
+                    }
+                    return Some(Some(close));
+                }
+                return raw(out, end);
+            }
+            if rest.starts_with(b"{{") {
+                return raw(out, closed(2, b"}}")?);
+            }
+            Some(None)
+        }
+        Flavor::Vue if !in_tag && rest.starts_with(b"{{") => raw(out, closed(2, b"}}")?),
+        Flavor::Svelte | Flavor::Astro if rest.starts_with(b"{") => {
+            raw(out, expression_end(src, at)?)
+        }
+        _ => Some(None),
+    }
+}
+
+// A Razor code block `at..end` kept byte for byte, except its `@* *@`
+// comments.
+fn block(out: &mut Scan, at: usize, end: usize, drops: Vec<Range<usize>>) -> Option<Option<usize>> {
+    let mut kept = at;
+    for d in drops {
+        if d.start > kept {
+            out.raw.push(kept..d.start);
+        }
+        kept = d.end;
+        out.drops.push(d);
+    }
+    if end > kept {
+        out.raw.push(kept..end);
+    }
+    Some(Some(end))
+}
+
+// The end of a tag that opened at `at` (`<name ...>`). Template code is read
+// first, inside quoted values too, as the template engine does; quoted
+// values are kept byte for byte.
+fn tag_end(src: &[u8], at: usize, flavor: Flavor, out: &mut Scan) -> Option<usize> {
+    let mut j = at + 1;
+    // The open quote and where the value's current piece starts.
+    let mut quote: Option<(u8, usize)> = None;
+    while j < src.len() {
+        if flavor != Flavor::Xml {
+            let recorded = out.raw.len();
+            if let Some(end) = template(flavor, src, j, true, out)? {
+                if let Some((q, start)) = quote {
+                    // The value's text before the template code comes first.
+                    if start < j {
+                        out.raw.insert(recorded, start..j);
+                    }
+                    quote = Some((q, end));
+                }
+                j = end;
+                continue;
+            }
+        }
+        let b = src[j];
+        match quote {
+            Some((q, start)) => {
+                if b == q {
+                    out.raw.push(start..j + 1);
+                    quote = None;
+                }
+            }
+            None => match b {
+                b'"' | b'\'' => quote = Some((b, j)),
+                b'>' => return Some(j + 1),
+                b'<' => return None,
+                _ => {}
+            },
         }
         j += 1;
     }
@@ -477,7 +495,7 @@ fn attribute<'a>(tag: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
         }
         if b == b'{' {
             // A Svelte or Astro `{expression}` or `{...spread}` attribute.
-            k = js_expression_end(tag, k).unwrap_or(tag.len());
+            k = expression_end(tag, k).unwrap_or(tag.len());
             continue;
         }
         let name_end = end_of(k, &|c| {
@@ -506,7 +524,7 @@ fn attribute<'a>(tag: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
                 v.trim_ascii()
             }
             Some(b'{') => {
-                let end = js_expression_end(tag, k);
+                let end = expression_end(tag, k);
                 k = end.unwrap_or(tag.len());
                 UNREAD
             }
@@ -605,7 +623,7 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
             continue;
         }
         if rest.len() > 1 && rest[0] == b'<' && (rest[1].is_ascii_alphabetic() || rest[1] == b'/') {
-            let end = tag_end(src, i, flavor, &mut out.raw)?;
+            let end = tag_end(src, i, flavor, &mut out)?;
             out.tags.push(i..end);
             let closing = rest[1] == b'/';
             let self_closing = src[..end].ends_with(b"/>");
@@ -694,215 +712,9 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
             }
             continue;
         }
-        match flavor {
-            Flavor::Razor => {
-                if rest.starts_with(b"@@") {
-                    out.raw.push(i..i + 2);
-                    i += 2;
-                    continue;
-                }
-                if rest.starts_with(b"@*") {
-                    let end = find(&rest[2..], b"*@")? + i + 4;
-                    out.drops.push(i..end);
-                    i = end;
-                    continue;
-                }
-                if rest.starts_with(b"@{") || rest.starts_with(b"@(") {
-                    let (open, close) = if rest[1] == b'{' {
-                        (b'{', b'}')
-                    } else {
-                        (b'(', b')')
-                    };
-                    let end = balanced_end(src, i + 1, open, close)?;
-                    razor_block(src, i..end, &mut out);
-                    i = end;
-                    continue;
-                }
-                if rest.first() == Some(&b'@') && rest.get(1).is_some_and(u8::is_ascii_alphabetic) {
-                    // A Razor keyword runs to the end of its line, or through
-                    // the braced block it opens on that line.
-                    let line_end = rest
-                        .iter()
-                        .position(|&b| b == b'\n')
-                        .map_or(src.len(), |p| i + p);
-                    let mut j = i + 1;
-                    let mut block = None;
-                    while j < line_end {
-                        match src[j] {
-                            b'(' => j = balanced_end(src, j, b'(', b')')?,
-                            b'"' => j = template_end(src, j)?,
-                            b'{' => {
-                                block = Some(balanced_end(src, j, b'{', b'}')?);
-                                break;
-                            }
-                            _ => j += 1,
-                        }
-                    }
-                    // C# style puts the block's brace on the next line.
-                    if block.is_none() {
-                        let k = line_end
-                            + src[line_end..]
-                                .iter()
-                                .take_while(|b| b.is_ascii_whitespace())
-                                .count();
-                        if src.get(k) == Some(&b'{') {
-                            block = Some(balanced_end(src, k, b'{', b'}')?);
-                        }
-                    }
-                    let end = block.unwrap_or(line_end).max(j);
-                    razor_block(src, i..end, &mut out);
-                    i = end;
-                    continue;
-                }
-            }
-            Flavor::Blade => {
-                if rest.starts_with(b"@{{") {
-                    let end = find(&rest[3..], b"}}")? + i + 5;
-                    out.raw.push(i..end);
-                    i = end;
-                    continue;
-                }
-                if rest.starts_with(b"{{--") {
-                    let end = find(&rest[4..], b"--}}")? + i + 8;
-                    out.drops.push(i..end);
-                    i = end;
-                    continue;
-                }
-                if let Some((open, close)) = [
-                    (&b"{{"[..], &b"}}"[..]),
-                    (b"{!!", b"!!}"),
-                    (b"@php", b"@endphp"),
-                    (b"@verbatim", b"@endverbatim"),
-                ]
-                .into_iter()
-                .find(|(o, _)| rest.starts_with(o))
-                {
-                    let end = find(&rest[open.len()..], close)? + i + open.len() + close.len();
-                    out.raw.push(i..end);
-                    i = end;
-                    continue;
-                }
-                if rest.first() == Some(&b'@') && rest.get(1).is_some_and(u8::is_ascii_alphabetic) {
-                    let name = rest[1..]
-                        .iter()
-                        .take_while(|b| b.is_ascii_alphanumeric())
-                        .count();
-                    let mut end = i + 1 + name;
-                    if src.get(end) == Some(&b'(') {
-                        end = balanced_end(src, end, b'(', b')')?;
-                    }
-                    out.raw.push(i..end);
-                    i = end;
-                    continue;
-                }
-            }
-            Flavor::Liquid => {
-                if rest.starts_with(b"{%") {
-                    let end = find(&rest[2..], b"%}")? + i + 4;
-                    let inner = src[i + 2..end - 2]
-                        .strip_prefix(b"-")
-                        .unwrap_or(&src[i + 2..end - 2])
-                        .trim_ascii_start();
-                    let word: Vec<u8> = inner
-                        .iter()
-                        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'#')
-                        .copied()
-                        .collect();
-                    // `{%-` and `-%}` trim the whitespace around a tag, so a
-                    // comment written with them still changes the output: the
-                    // markers stay and the comment's text goes.
-                    if word.first() == Some(&b'#') {
-                        trimmed_comment(src, i..end, i..end, &mut out);
-                        i = end;
-                    } else if word == b"comment" || word == b"raw" {
-                        let closing = if word == b"comment" {
-                            "endcomment"
-                        } else {
-                            "endraw"
-                        };
-                        let close = liquid_tag(src, end, closing)?;
-                        // A comment block holding another one: which end
-                        // closes it differs between Liquid versions.
-                        if word == b"comment" && liquid_tag(&src[..close], end, "comment").is_some()
-                        {
-                            return None;
-                        }
-                        let end_tag_start =
-                            src[..close].iter().rposition(|&b| b == b'{').unwrap_or(i);
-                        if word == b"comment" {
-                            trimmed_comment(src, i..end, end_tag_start..close, &mut out);
-                        } else {
-                            out.raw.push(i..close);
-                        }
-                        i = close;
-                    } else {
-                        out.raw.push(i..end);
-                        i = end;
-                    }
-                    continue;
-                }
-                if rest.starts_with(b"{{") {
-                    let end = find(&rest[2..], b"}}")? + i + 4;
-                    out.raw.push(i..end);
-                    i = end;
-                    continue;
-                }
-            }
-            Flavor::Vue => {
-                if rest.starts_with(b"{{") {
-                    let end = find(&rest[2..], b"}}")? + i + 4;
-                    out.raw.push(i..end);
-                    i = end;
-                    continue;
-                }
-            }
-            Flavor::Svelte | Flavor::Astro => {
-                if rest[0] == b'{' {
-                    // Svelte block tags (`{#if}`, `{:else}`, `{/each}`,
-                    // `{@html}`) open with a sigil, not a JavaScript value.
-                    let block_tag = flavor == Flavor::Svelte
-                        && matches!(rest.get(1), Some(b'#' | b':' | b'/' | b'@'));
-                    // `{/` closes a block only before a block keyword; any
-                    // other `{/` (a regex?) is not read with certainty.
-                    if block_tag && rest[1] == b'/' {
-                        let word: Vec<u8> = rest[2..]
-                            .iter()
-                            .take_while(|b| b.is_ascii_alphabetic())
-                            .copied()
-                            .collect();
-                        if ![&b"if"[..], b"each", b"await", b"key", b"snippet"]
-                            .contains(&word.as_slice())
-                        {
-                            return None;
-                        }
-                    }
-                    let end = if block_tag {
-                        // Past the sigil and keyword (and `else if`), the
-                        // rest of a block tag is a JavaScript expression.
-                        let mut k = i + 2;
-                        for _ in 0..2 {
-                            k += src[k..]
-                                .iter()
-                                .take_while(|b| b.is_ascii_alphabetic())
-                                .count();
-                            k += src[k..]
-                                .iter()
-                                .take_while(|b| b.is_ascii_whitespace())
-                                .count();
-                            if !src[i + 2..k].starts_with(b"else") || !src[k..].starts_with(b"if") {
-                                break;
-                            }
-                        }
-                        balanced_from(src, k, 1, b'{', b'}', 0, true)?
-                    } else {
-                        js_expression_end(src, i)?
-                    };
-                    out.raw.push(i..end);
-                    i = end;
-                    continue;
-                }
-            }
-            Flavor::Xml => {}
+        if let Some(end) = template(flavor, src, i, false, &mut out)? {
+            i = end;
+            continue;
         }
         i += 1;
     }
@@ -954,38 +766,6 @@ fn liquid_tag(src: &[u8], from: usize, name: &str) -> Option<usize> {
         }
         at = end;
     }
-}
-
-// A Razor code region is kept byte for byte, except Razor comments in it
-// that lie outside its C# literals and comments.
-fn razor_block(src: &[u8], block: Range<usize>, out: &mut Scan) {
-    let mut j = block.start;
-    let mut kept = block.start;
-    while j < block.end {
-        let rest = &src[j..block.end];
-        if rest.starts_with(b"//") {
-            j += rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-        } else if rest.starts_with(b"/*") {
-            j += find(&rest[2..], b"*/").map_or(rest.len(), |p| p + 4);
-        } else if rest[0] == b'"' {
-            j = template_end(src, j).unwrap_or(block.end).min(block.end);
-        } else if rest[0] == b'\'' {
-            j = quoted_end(src, j).unwrap_or(j + 1).min(block.end);
-        } else if rest.starts_with(b"@*") {
-            match find(&rest[2..], b"*@") {
-                Some(p) => {
-                    out.raw.push(kept..j);
-                    out.drops.push(j..j + p + 4);
-                    j += p + 4;
-                    kept = j;
-                }
-                None => j = block.end,
-            }
-        } else {
-            j += 1;
-        }
-    }
-    out.raw.push(kept..block.end);
 }
 
 // A comment alone on its line takes the whole line, newline included, so

@@ -1754,9 +1754,9 @@ fn token_keys(
 /// A comment- and literal-aware tokenizer for the semantic languages the diff
 /// cannot hand to a Tree-sitter grammar. It keys only languages whose literal,
 /// escape and comment rules are listed here; any other language, and any
-/// input it cannot read with certainty (an unclosed literal or comment, a
-/// construct listed as ambiguous), gets no keys, so the diff compares that
-/// file as it always did.
+/// input it cannot read with certainty (an unclosed literal or comment, or a
+/// construct its `unmodelled` guard lists), gets no keys, so the diff
+/// compares that file's definitions by their bytes.
 pub(crate) mod lexical {
     use std::ops::Range;
 
@@ -1814,16 +1814,11 @@ pub(crate) mod lexical {
         /// Bytes that are part of a name, beyond letters, digits, `_` and `$`
         /// (`foo-bar` is one Lisp symbol and one COBOL name).
         pub word_extra: &'static [u8],
-        /// Source this table cannot read with certainty; such a file gets no
-        /// keys.
-        pub ambiguous: fn(&[u8]) -> bool,
-        /// An interpolation hole (open, close byte, nesting byte) inside the
-        /// listed literal forms, which may hold literals of its own (Groovy
-        /// `"${x ? "a" : "b"}"`, DreamMaker `"[f("x")]"`).
-        pub interpolation: Option<(&'static str, u8, u8)>,
-        pub interpolated: &'static [&'static str],
-        /// `/` may open a slashy string (Groovy); the previous token decides.
-        pub slashy: bool,
+        /// The fail-safe guard: whether the source holds a construct this
+        /// table does not model exactly (interpolation, regex or slashy
+        /// literals, raw strings, macro stringification, ...). Such a file
+        /// gets no keys, so each definition is compared by its bytes.
+        pub unmodelled: fn(&[u8]) -> bool,
         /// `nH` starts a Hollerith constant of n bytes (fixed-form Fortran).
         pub hollerith: bool,
         /// `\\` escapes the next byte inside a name (Common Lisp `foo\\ bar`
@@ -1839,36 +1834,66 @@ pub(crate) mod lexical {
         false
     }
 
-    // DreamMaker raw strings take any delimiter after `@` (`@"`, `@{`,
-    // `@|`, ...), so any `@` before a non-space byte may open one.
-    fn dream_maker_ambiguous(src: &[u8]) -> bool {
-        src.windows(2)
-            .any(|w| w[0] == b'@' && !w[1].is_ascii_whitespace())
+    fn contains(src: &[u8], needle: &[u8]) -> bool {
+        src.windows(needle.len()).any(|w| w == needle)
     }
 
-    // Groovy, like Java, decodes `\u` escapes before it reads comments and
-    // literals, so one may end a comment or a string.
-    fn unicode_escapes(src: &[u8]) -> bool {
-        src.windows(2).any(|w| w == b"\\u")
+    // DreamMaker: `[...]` expressions embedded in strings and raw strings
+    // (`@"`, `@{`, `@|`, any delimiter after `@`) are not modelled.
+    fn dream_maker_unmodelled(src: &[u8]) -> bool {
+        src.contains(&b'[')
+            || src
+                .windows(2)
+                .any(|w| w[0] == b'@' && !w[1].is_ascii_whitespace())
+    }
+
+    // Groovy: `\u` escapes (decoded before comments and literals are read),
+    // `$` (GString interpolation and dollar-slashy strings) and any `/` that
+    // is not part of a comment marker (slashy string or division, which only
+    // the parser tells apart) are not modelled.
+    fn groovy_unmodelled(src: &[u8]) -> bool {
+        contains(src, b"\\u")
+            || src.contains(&b'$')
+            || (0..src.len()).any(|i| {
+                src[i] == b'/'
+                    && src.get(i + 1).is_none_or(|n| !matches!(n, b'/' | b'*'))
+                    && (i == 0 || !matches!(src[i - 1], b'/' | b'*'))
+            })
+    }
+
+    // GDScript: `$Node/Path` and `%Unique` node paths and the `&"name"` and
+    // `^"path"` literals, where spacing changes the meaning, are not modelled.
+    fn gdscript_unmodelled(src: &[u8]) -> bool {
+        src.contains(&b'$')
+            || src.windows(2).any(|w| {
+                (w[0] == b'%' && (w[1].is_ascii_alphabetic() || w[1] == b'"'))
+                    || (matches!(w[0], b'&' | b'^') && matches!(w[1], b'"' | b'\''))
+            })
+    }
+
+    // SystemVerilog macro stringification (`` `" ``, `` `\`" ``) and token
+    // pasting (``` `` ```) make spacing in a macro body significant.
+    fn verilog_unmodelled(src: &[u8]) -> bool {
+        contains(src, b"`\"") || contains(src, b"``") || contains(src, b"`\\`\"")
     }
 
     // COBOL with `DECIMAL-POINT IS COMMA` writes `1,5` for one number, so a
     // comma there is not the separator this table reads it as.
-    fn cobol_ambiguous(src: &[u8]) -> bool {
+    fn cobol_unmodelled(src: &[u8]) -> bool {
         let upper = src.to_ascii_uppercase();
         upper.windows(13).any(|w| w == b"DECIMAL-POINT")
     }
 
     // Robot Framework: a backslash escapes spaces and `#`, which moves cell
     // and comment boundaries in ways this table does not model.
-    fn robot_ambiguous(src: &[u8]) -> bool {
+    fn robot_unmodelled(src: &[u8]) -> bool {
         src.contains(&b'\\')
     }
 
     // Visual Basic: interpolated strings hold code with their own quotes,
     // curly quotes are also quote and comment characters, and XML literals
     // hold text where an apostrophe is not a comment.
-    fn visual_basic_ambiguous(src: &[u8]) -> bool {
+    fn visual_basic_unmodelled(src: &[u8]) -> bool {
         let text = String::from_utf8_lossy(src);
         text.contains("$\"")
             || text.contains(['\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}'])
@@ -1896,10 +1921,7 @@ pub(crate) mod lexical {
             char_prefix: None,
             escaped_identifiers: false,
             word_extra: b"",
-            ambiguous: never,
-            interpolation: None,
-            interpolated: &[],
-            slashy: false,
+            unmodelled: never,
             hollerith: false,
             single_escape: false,
         };
@@ -1921,6 +1943,7 @@ pub(crate) mod lexical {
                 escaped_identifiers: true,
                 // A compiler directive (`define, `include) runs to its line end.
                 directives: VERILOG_DIRECTIVES,
+                unmodelled: verilog_unmodelled,
                 ..base
             },
             // "..." and |...| (both backslash), #\x characters; ; and nesting
@@ -1965,7 +1988,7 @@ pub(crate) mod lexical {
                 escape: Escape::Doubled,
                 lines: true,
                 word_extra: b"-",
-                ambiguous: cobol_ambiguous,
+                unmodelled: cobol_unmodelled,
                 ..base
             },
             // "..." with doubled quotes; ' comments (REM is left as code).
@@ -1974,7 +1997,7 @@ pub(crate) mod lexical {
                 strings: &[("\"", "\"", false)],
                 escape: Escape::Doubled,
                 lines: true,
-                ambiguous: visual_basic_ambiguous,
+                unmodelled: visual_basic_unmodelled,
                 ..base
             },
             // """...""", '''...''', "..." and '...', backslash escapes (raw
@@ -1990,45 +2013,39 @@ pub(crate) mod lexical {
                 ],
                 lines: true,
                 indent: true,
+                unmodelled: gdscript_unmodelled,
                 ..base
             },
-            // '...', "...", '''...''', """...""", slashy /.../ and dollar-slashy
-            // $/.../$ strings, backslash escapes, ${...} holes in the double,
-            // slashy and dollar-slashy forms; // and /* */ comments. Whether
-            // `/` opens a slashy string follows the previous token, as in
-            // Groovy's own lexer; where that is unclear the file gets no keys.
+            // '...', "...", '''...''' and """...""", backslash escapes; // and
+            // /* */ comments. GStrings with `$`, slashy and dollar-slashy
+            // strings and `\u` escapes are not modelled (see
+            // `groovy_unmodelled`).
             "Groovy" => Syntax {
                 line: C,
                 block: CB,
                 strings: &[
                     ("\"\"\"", "\"\"\"", true),
                     ("'''", "'''", true),
-                    ("$/", "/$", true),
                     ("\"", "\"", false),
                     ("'", "'", false),
                 ],
-                interpolation: Some(("${", b'}', b'{')),
-                interpolated: &["\"\"\"", "\"", "$/", "/"],
-                slashy: true,
                 // A newline ends a Groovy statement (`return\n x` returns null).
                 lines: true,
-                ambiguous: unicode_escapes,
+                unmodelled: groovy_unmodelled,
                 ..base
             },
-            // "..." with [...] embedded expressions, {"..."} text documents,
-            // '...' file references, backslash escapes; // and nesting /* */
-            // comments; indentation is structure. Raw strings (@"...") are
-            // not modelled, so a file with one gets no keys.
+            // "..." and {"..."} text documents and '...' file references,
+            // backslash escapes; // and nesting /* */ comments; indentation
+            // is structure. Embedded `[...]` expressions and raw strings are
+            // not modelled (see `dream_maker_unmodelled`).
             "DreamMaker" => Syntax {
                 line: C,
                 block: CB,
                 nested_blocks: true,
                 strings: &[("{\"", "\"}", true), ("\"", "\"", false), ("'", "'", false)],
-                interpolation: Some(("[", b']', b'[')),
-                interpolated: &["{\"", "\""],
                 lines: true,
                 indent: true,
-                ambiguous: dream_maker_ambiguous,
+                unmodelled: dream_maker_unmodelled,
                 ..base
             },
             // No literals; # starts a comment only at a cell start, and `\#`
@@ -2038,7 +2055,7 @@ pub(crate) mod lexical {
                 line_at_start: true,
                 lines: true,
                 cells: true,
-                ambiguous: robot_ambiguous,
+                unmodelled: robot_unmodelled,
                 ..base
             },
             _ => return None,
@@ -2079,106 +2096,18 @@ pub(crate) mod lexical {
         None
     }
 
-    // A literal's end, entering interpolation holes, which hold code with
-    // literals of their own and nested brackets.
-    fn literal_end_in(
+    // A literal's end, or None when it is never closed (or reaches a line
+    // end that a single-line literal may not cross).
+    fn literal_end(
         src: &[u8],
         body: usize,
         close: &str,
         multiline: bool,
         escape: Escape,
-        hole: Option<(&str, u8, u8)>,
-        strings: &[(&str, &str, bool)],
     ) -> Option<usize> {
-        literal_end_at(src, body, close, multiline, escape, hole, strings, 0)
-    }
-
-    // Nested literals beyond this depth are not read: the file keeps the text
-    // comparison instead of exhausting the stack.
-    const MAX_NESTING: usize = 64;
-
-    #[allow(clippy::too_many_arguments)]
-    fn literal_end_at(
-        src: &[u8],
-        body: usize,
-        close: &str,
-        multiline: bool,
-        escape: Escape,
-        hole: Option<(&str, u8, u8)>,
-        strings: &[(&str, &str, bool)],
-        level: usize,
-    ) -> Option<usize> {
-        if level > MAX_NESTING {
-            return None;
-        }
         let close = close.as_bytes();
-        // Groovy's dollar-slashy string escapes with `$` (`$/`, `$$`) and
-        // takes a backslash literally.
-        let dollar_slashy = close == b"/$";
-        let escape = if dollar_slashy {
-            Escape::Doubled
-        } else {
-            escape
-        };
         let mut j = body;
         while j < src.len() {
-            if dollar_slashy && (src[j..].starts_with(b"$$") || src[j..].starts_with(b"$/")) {
-                j += 2;
-                continue;
-            }
-            if let Some((open, end, nest)) = hole {
-                if src[j..].starts_with(open.as_bytes()) {
-                    let mut depth = 1;
-                    j += open.len();
-                    while depth > 0 {
-                        let b = *src.get(j)?;
-                        // In a Groovy `${...}` hole a `/` may open a slashy
-                        // string or a comment, which reads differently: the
-                        // file gets no keys.
-                        if open == "${" && b == b'/' {
-                            return None;
-                        }
-                        // A comment in the hole may hold the closing byte.
-                        if src[j..].starts_with(b"//") {
-                            j += src[j..].iter().position(|&c| c == b'\n')?;
-                            continue;
-                        }
-                        if src[j..].starts_with(b"/*") {
-                            let close = src[j + 2..].windows(2).position(|w| w == b"*/")?;
-                            // A block comment may nest (DreamMaker): one that
-                            // opens another is not modelled, so no keys.
-                            if src[j + 2..j + 2 + close].windows(2).any(|w| w == b"/*") {
-                                return None;
-                            }
-                            j += close + 4;
-                            continue;
-                        }
-                        if let Some((o, c, m)) = strings
-                            .iter()
-                            .find(|(o, _, _)| src[j..].starts_with(o.as_bytes()))
-                        {
-                            j = literal_end_at(
-                                src,
-                                j + o.len(),
-                                c,
-                                *m,
-                                escape,
-                                hole,
-                                strings,
-                                level + 1,
-                            )?;
-                            continue;
-                        }
-                        if b == nest {
-                            depth += 1;
-                        } else if b == end {
-                            depth -= 1;
-                        }
-                        j += 1;
-                    }
-                    continue;
-                }
-            }
             if src[j..].starts_with(close) {
                 if escape == Escape::Doubled && src[j + close.len()..].starts_with(close) {
                     j += 2 * close.len();
@@ -2204,7 +2133,7 @@ pub(crate) mod lexical {
     /// whitespace or after a bracket.
     pub(crate) fn tokens(syntax: &Syntax, src: &[u8]) -> Option<Vec<Range<usize>>> {
         let bracket = |b: u8| bracket(b) && !syntax.not_brackets.contains(&b);
-        if (syntax.ambiguous)(src) {
+        if (syntax.unmodelled)(src) {
             return None;
         }
         let sure = |at: usize| at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1]);
@@ -2412,18 +2341,7 @@ pub(crate) mod lexical {
                 continue;
             }
             if let Some((open, close, multiline)) = literal(i) {
-                let hole = syntax
-                    .interpolation
-                    .filter(|_| syntax.interpolated.contains(open));
-                let end = literal_end_in(
-                    src,
-                    i + open.len(),
-                    close,
-                    *multiline,
-                    syntax.escape,
-                    hole,
-                    syntax.strings,
-                )?;
+                let end = literal_end(src, i + open.len(), close, *multiline, syntax.escape)?;
                 out.push(i..end);
                 i = end;
                 continue;
@@ -2441,38 +2359,6 @@ pub(crate) mod lexical {
                 i = i.max(start + 1);
                 out.push(start..i);
                 continue;
-            }
-            if syntax.slashy && b == b'/' {
-                // Groovy reads `/` as division after a value and as a slashy
-                // string after an operator, an opening bracket or `return`.
-                let prev = out
-                    .iter()
-                    .rev()
-                    .find(|t| !t.is_empty())
-                    .map(|t| &src[t.clone()]);
-                let Some(prev) = prev else { return None };
-                let last = *prev.last()?;
-                let keyword =
-                    [&b"return"[..], b"case", b"in", b"assert", b"when", b"yield"].contains(&prev);
-                let value = !keyword
-                    && (name_byte(syntax, last) || matches!(last, b')' | b']' | b'"' | b'\''));
-                if !value {
-                    if last == b'}' {
-                        return None;
-                    }
-                    let end = literal_end_in(
-                        src,
-                        i + 1,
-                        "/",
-                        true,
-                        syntax.escape,
-                        syntax.interpolation,
-                        syntax.strings,
-                    )?;
-                    out.push(i..end);
-                    i = end;
-                    continue;
-                }
             }
             let start = i;
             if syntax.hollerith && b.is_ascii_digit() && (i == 0 || !name_byte(syntax, src[i - 1]))
@@ -2512,8 +2398,6 @@ pub(crate) mod lexical {
                     && (i == start || !unsure(i))
                     && !src[i].is_ascii_whitespace()
                     && literal(i).is_none()
-                    // Each Groovy `/` is weighed on its own: `?/a/` opens a slashy string.
-                    && !(syntax.slashy && src[i] == b'/' && i > start)
                     && syntax
                         .char_prefix
                         .is_none_or(|p| !src[i..].starts_with(p.as_bytes()))
