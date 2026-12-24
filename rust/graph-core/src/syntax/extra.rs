@@ -830,10 +830,27 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         }
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
     }
-    out.rows.retain(|r| r.flags & SCOPE_ONLY == 0);
+    drop_scope_only(&mut out);
     out
 }
 const SCOPE_ONLY: u32 = 1 << 31;
+
+// Drop rows that only scope their children, keeping each element span on
+// the row it belongs to as the indices shift.
+fn drop_scope_only(out: &mut Declarations) {
+    let mut kept = 0;
+    let mut elements = std::collections::HashMap::with_capacity(out.elements.len());
+    for (i, row) in out.rows.iter().enumerate() {
+        if row.flags & SCOPE_ONLY == 0 {
+            if let Some(&span) = out.elements.get(&i) {
+                elements.insert(kept, span);
+            }
+            kept += 1;
+        }
+    }
+    out.elements = elements;
+    out.rows.retain(|r| r.flags & SCOPE_ONLY == 0);
+}
 
 fn dart_body(n: Node) -> Option<Node> {
     let p = unsafe { ts_node_parent(n) };
@@ -1043,4 +1060,28 @@ pub(super) fn adjust(
         &String::from_utf8_lossy(&src[e.source_start_byte..e.source_end_byte]),
     );
     e
+}
+
+#[cfg(test)]
+mod element_span_tests {
+    use super::*;
+
+    #[test]
+    fn element_spans_follow_their_rows_past_scope_only_rows() {
+        let mut parser = Parser::new(unsafe { tree_sitter_php() });
+        let src = b"<?php\n";
+        let tree = parser.parse(src).unwrap();
+        let node = unsafe { ts_tree_root_node(tree.0) };
+        let mut out = Declarations::default();
+        out.emit(node, Kind::Class, None, b"Scope", SCOPE_ONLY);
+        let first = out.emit(node, Kind::Variable, None, b"A", ELEMENT);
+        out.emit(node, Kind::Class, None, b"Other", SCOPE_ONLY);
+        let second = out.emit(node, Kind::Variable, None, b"B", ELEMENT);
+        out.elements.insert(first, (1, 2, 3));
+        out.elements.insert(second, (4, 5, 6));
+        drop_scope_only(&mut out);
+        assert_eq!(out.rows.len(), 2);
+        assert_eq!(out.elements.get(&0), Some(&(1, 2, 3)));
+        assert_eq!(out.elements.get(&1), Some(&(4, 5, 6)));
+    }
 }
