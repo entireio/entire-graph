@@ -32,7 +32,10 @@ env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() =
 run = "go test -race -timeout 30m ./..."
 
 # The one race test CI runs (the equivalence-guard-race job): every lookup verb
-# concurrently in one process. `check` runs it so the local gate matches CI.
+# concurrently in one process. Mise runs inline tasks through cmd on Windows,
+# where single quotes stay literal and ^ and | are special outside double
+# quotes, so the -run patterns here and below are double-quoted: both sh and cmd
+# pass them through unchanged. `check` runs it so the local gate matches CI.
 # wait_for keeps it from competing with the plain suite for cores under `check`
 # without making a standalone run start the whole suite.
 [tasks."test:race:guard"]
@@ -40,7 +43,7 @@ description = "Run the sidecar/full-load equivalence guard with race detection, 
 depends = ["build:rust"]
 wait_for = ["test"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
-run = "go test -race -count=1 -timeout 25m -run '^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$' ./internal/cli"
+run = 'go test -race -count=1 -timeout 25m -run "^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$" ./internal/cli'
 
 # The lint job's cache-encoder fallback step: the buffering encoder that Go
 # builds without the default jsonv2 experiment.
@@ -49,7 +52,7 @@ description = "Run the cache encoder tests without the jsonv2 experiment, as CI'
 depends = ["build:rust"]
 wait_for = ["test"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null", GOEXPERIMENT = "nojsonv2" }
-run = "go test -count=1 -run 'Cache|EncodeCacheValue' ./internal/sem"
+run = 'go test -count=1 -run "Cache|EncodeCacheValue" ./internal/sem'
 
 [tasks."test:statusline"]
 description = "Test the Claude Code status line compatibility shim"
