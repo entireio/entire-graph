@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "83d835471ef2",
+  "strategy": "manual-commit",
+  "branch": "codex/3469-cache-location",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "internal/cli/stats.go",
+    "internal/sem/cache_maintenance.go",
+    "internal/sem/cache_maintenance_test.go",
+    "internal/sem/cache_prune.go",
+    "scripts/tui-census.sh"
+  ],
+  "sessions": [
+    {
+      "metadata": "/83/d835471ef2/0/metadata.json",
+      "transcript": "/83/d835471ef2/0/full.jsonl",
+      "compact_transcript": "/83/d835471ef2/0/transcript.jsonl",
+      "content_hash": "/83/d835471ef2/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 28638,
+    "cache_read_tokens": 5753433,
+    "output_tokens": 10533,
+    "api_call_count": 22
+  },
+  "redaction": {
+    "replacements": 27,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 25,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "8f50d54ae088e5d73a766a6eff5a3f7fe7ab539d"
+  ]
+}
