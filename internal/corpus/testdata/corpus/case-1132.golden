@@ -1,11 +1,12 @@
-stats files=1 parsed=1 symbols=3 relations=3 partial_failures=1 completeness=unsafe
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=0 completeness=ok
 languages SQL=semantic
-failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 14 near \"заказы (\"; error ERROR at line 1 column 14 near \"заказы\"; error ERROR at line 1 column 31 near \"INT PRIMARY KEY);\\nCREATE TABLE клиенты\"; error ERROR at line 2 column 14 near \"клиенты\"; error ERROR at line 3 column 14 near \"товары\""
 file "s.sql" SQL
-symbol SQL:s.sql:table:id 1-2 "CREATE TABLE заказы (id INT PRIMARY KEY); CREATE TABLE клиенты (id INT PRIMARY KEY)"
-symbol SQL:s.sql:table:_#sig:1598de4d86edafd7 3-3 "CREATE TABLE товары_склад (id INT PRIMARY KEY)"
-symbol SQL:s.sql:table:_#sig:97a6d56442f2d002 4-4 "CREATE TABLE счета_клиент (id INT PRIMARY KEY)"
-DEFINES file:s.sql -> SQL:s.sql:table:_#sig:1598de4d86edafd7 exact 1 file/symbol
-DEFINES file:s.sql -> SQL:s.sql:table:_#sig:97a6d56442f2d002 exact 1 file/symbol
-DEFINES file:s.sql -> SQL:s.sql:table:id exact 1 file/symbol
-records sha256 4f8ce6b9d844e47751a7af7350c535b019bbff16da9b9f37cd1f4ca2870d5f2f
+symbol SQL:s.sql:table:заказы 1-1 "CREATE TABLE заказы (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:клиенты 2-2 "CREATE TABLE клиенты (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:товары_склад 3-3 "CREATE TABLE товары_склад (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:счета_клиент 4-4 "CREATE TABLE счета_клиент (id INT PRIMARY KEY)"
+DEFINES file:s.sql -> SQL:s.sql:table:заказы exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:клиенты exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:счета_клиент exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:товары_склад exact 1 file/symbol
+records sha256 e0d9fc358ed1f12b4301d724f9b5700ef5339851f589ca59f169f45f451097ee
