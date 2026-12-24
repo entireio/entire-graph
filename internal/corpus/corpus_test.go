@@ -271,6 +271,10 @@ func (c cleaner) quote(v string) string {
 	for _, root := range c {
 		v = strings.ReplaceAll(v, root, "<repo>")
 	}
+	if filepath.Separator == '\\' {
+		// Goldens spell a path below the fixture root the Unix way.
+		v = strings.NewReplacer(`<repo>\\`, "<repo>/", `<repo>\`, "<repo>/").Replace(v)
+	}
 	return strconv.Quote(v)
 }
 
