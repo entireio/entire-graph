@@ -31,6 +31,7 @@ type indexFlags struct {
 }
 
 type indexResponse struct {
+	Store           sem.IndexStoreStats    `json:"store_publication"`
 	FilesNotReused  []sem.IndexMiss        `json:"files_not_reused"`
 	PhaseTimings    sem.IndexTimings       `json:"phase_timings_ms"`
 	FormatVersion   int                    `json:"format_version"`
@@ -102,10 +103,12 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	var reused int
 	var misses []sem.IndexMiss
 	var timings sem.IndexTimings
+	var store sem.IndexStoreStats
 	snapOptions := sem.ProviderSnapshotOptions{
 		IndexFilesReused: &reused,
 		IndexMisses:      &misses,
 		IndexTimings:     &timings,
+		IndexStore:       &store,
 		NoNetwork:        true,
 		Profile:          profile,
 		IgnoreFiles:      flags.IgnoreFiles,
@@ -167,6 +170,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		FilesReused:     reused,
 		FilesNotReused:  misses,
 		PhaseTimings:    timings,
+		Store:           store,
 		IndexCacheHit:   cacheHit,
 		IndexLatencyMS:  time.Since(started).Milliseconds(),
 		Counts:          header.Stats,
@@ -277,6 +281,9 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 	t := r.PhaseTimings
 	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
 	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
+	if s := r.Store; s.Mode != "" {
+		fmt.Fprintf(w, "  store %s · %d records written · %d kept · %d deleted\n", s.Mode, s.Written, s.Kept, s.Deleted)
+	}
 	shownMisses := min(len(r.FilesNotReused), indexTextPartialFailures)
 	for _, miss := range r.FilesNotReused[:shownMisses] {
 		fmt.Fprintf(w, "    %s (%s)\n", termsafe.Line(miss.Path), termsafe.Line(miss.Reason))

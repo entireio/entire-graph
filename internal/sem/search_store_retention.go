@@ -150,13 +150,14 @@ func searchStoreSidecarName(name string) bool {
 	return ok && validSHA256Hex(key)
 }
 
-// newSearchStoreRetention builds the policy for publishing store, or reports
-// false when retention is off. It resolves the publishing checkout's HEAD tree
-// here, before the publish takes the lock, so the lock never waits on git.
-func newSearchStoreRetention(ctx context.Context, store cacheEntry, cache *cachedSearchSnapshot) (searchStoreRetention, bool) {
+// Before paying for HEAD validation check whether a trim is possible.
+// If the entire group fits, hold the lock through the rename so a
+// concurrent publication cannot invalidate that decision. Otherwise
+// release it while running Git and re-list the group after publication.
+func lockStorePublication(ctx context.Context, directory *os.Root, path, temp string, store cacheEntry, cache *cachedSearchSnapshot) (searchStoreRetention, *completeBuildLock) {
 	keep := resolveSearchStoreKeep()
 	if keep <= 0 {
-		return searchStoreRetention{}, false
+		return searchStoreRetention{}, nil
 	}
 	retention := searchStoreRetention{
 		keep:         keep,
@@ -165,12 +166,30 @@ func newSearchStoreRetention(ctx context.Context, store cacheEntry, cache *cache
 		protectNames: map[string]bool{filepath.Base(store.relative): true},
 		remove:       removeSearchStoreSidecar,
 	}
-	if root := cache.Snapshot.Header.RepoRoot; root != "" {
-		if _, tree, err := resolveCommittedHEAD(ctx, root); err == nil {
-			retention.protectTree = tree
+	lock := acquireSearchStoreRetentionLock(ctx, directory)
+	root := cache.Snapshot.Header.RepoRoot
+	if lock == nil || root == "" {
+		return retention, lock
+	}
+	current, err := listSearchStoreGroup(ctx, directory, path, retention.group)
+	info, statErr := directory.Stat(temp)
+	if err == nil && statErr == nil {
+		count, bytes := 1, info.Size()
+		for _, candidate := range current {
+			if !retention.protectNames[candidate.name] {
+				count++
+				bytes += candidate.size
+			}
+		}
+		if count <= keep && bytes <= retention.maxBytes {
+			return searchStoreRetention{}, lock
 		}
 	}
-	return retention, true
+	lock.release()
+	if _, tree, err := resolveCommittedHEAD(ctx, root); err == nil {
+		retention.protectTree = tree
+	}
+	return retention, acquireSearchStoreRetentionLock(ctx, directory)
 }
 
 // acquireSearchStoreRetentionLock takes the directory-wide retention lock,

@@ -3,6 +3,7 @@ package sem
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +15,16 @@ import (
 // its own directory so it can never repair state needed by the next step.
 func TestIndexExtractionAcrossCommitsAndBranches(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
 	repo, dir := cacheTestRepo(t), t.TempDir()
-	write(t, repo, "caller.go", "package app\ntype T struct{}\nfunc Identity[T any](v T) T { return v }\nvar Hook = Target\nfunc Caller() { Target() }\n")
+	// Span several batches, including unchanged callers whose targets
+	// change when the symbol is renamed, deleted or reintroduced.
+	var callers strings.Builder
+	callers.WriteString("package app\ntype T struct{}\nfunc Identity[T any](v T) T { return v }\nvar Hook = Target\nfunc Caller() { Target() }\n")
+	for i := range 520 {
+		fmt.Fprintf(&callers, "func Caller%d() { Target() }\n", i)
+	}
+	write(t, repo, "caller.go", callers.String())
 	write(t, repo, "target.go", "package app\nfunc Target() {}\n")
 	write(t, repo, "lib.ts", "export default function greet() { return 1 }\n")
 	write(t, repo, "editor.vue", `<script setup lang="ts">
@@ -40,14 +49,22 @@ import greet from './lib'
 			write(t, repo, "app.go", "package app\nfunc Alpha() { Target() }\nfunc Beta() {}\n")
 		}, 3},
 	}
-	index := func(t *testing.T, cache, version string, force bool, want int) {
+	index := func(t *testing.T, cache, version string, force bool, want int) IndexStoreStats {
 		t.Helper()
 		var reused int
 		var misses []IndexMiss
-		opts := ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: force, IndexFilesReused: &reused, IndexMisses: &misses}
+		var stats IndexStoreStats
+		opts := ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: force, IndexFilesReused: &reused, IndexMisses: &misses, IndexStore: &stats}
 		header, hit, err := PreindexProviderSummary(t.Context(), repo, version, opts, cache)
 		if err != nil || hit || reused != want {
 			t.Fatalf("force=%v hit=%v reused=%d want=%d err=%v", force, hit, reused, want, err)
+		}
+		if force || want == 0 {
+			if stats.Mode != "full" || stats.Kept != 0 || stats.Written == 0 {
+				t.Fatalf("expected a full store, got %+v", stats)
+			}
+		} else if stats.Mode != "incremental" || stats.Kept == 0 {
+			t.Fatalf("expected incremental publication, got %+v", stats)
 		}
 		if len(misses)+reused != header.Stats.Files {
 			t.Fatalf("%d files, %d reused, misses %v", header.Stats.Files, reused, misses)
@@ -57,16 +74,25 @@ import greet from './lib'
 				t.Fatalf("unexpected miss %+v", m)
 			}
 		}
+		return stats
 	}
+	var previous string
 	for _, step := range steps {
 		if !t.Run(step.name, func(t *testing.T) {
 			if step.edit != nil {
 				step.edit()
 				ancestorTestCommit(t, repo, step.name)
 			}
-			index(t, dir, "test", false, step.reused)
+			if previous != "" {
+				check := holdPublishedStore(t, previous)
+				defer check()
+			}
+			published := index(t, dir, "test", false, step.reused)
 			fresh := t.TempDir()
-			index(t, fresh, "test", true, 0)
+			forced := index(t, fresh, "test", true, 0)
+			if published.Written+published.Kept != forced.Written {
+				t.Fatalf("incremental %+v, force %+v", published, forced)
+			}
 			entries, err := filepath.Glob(filepath.Join(fresh, "search", "*", strings.Repeat("?", 64)+".json.gz"))
 			if err != nil || len(entries) != 1 {
 				t.Fatalf("force entries %v: %v", entries, err)
@@ -85,6 +111,9 @@ import greet from './lib'
 			if !bytes.Equal(read(dir), read(fresh)) {
 				t.Fatal("persisted snapshot differs from --force")
 			}
+			store := strings.TrimSuffix(rel, ".json.gz") + ".sqlite"
+			previous = filepath.Join(dir, store)
+			comparePublishedStores(t, previous, filepath.Join(fresh, store))
 		}) {
 			return
 		}

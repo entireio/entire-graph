@@ -229,7 +229,18 @@ store publication or repair. Setup, inventory and finalization are outside
 these intervals. Run `python3 scripts/benchmark-commit-index.py` after
 `mise run build` to compare a one-line commit and a branch switch against
 forced builds in a disposable clone. The edit must take at most two thirds
-of the cold index time.
+of the cold index time. Its store publication must take less than one fifth
+of the corresponding forced publication.
+
+The index summary reports SQLite publication in `store_publication`. A
+`full` write builds every file, external, symbol and relation. An
+`incremental` write starts from a private copy of a compatible preceding
+store and updates changed records in snapshot order. `records_written`
+counts new or replacement rows, `records_kept` counts unchanged rows,
+and `records_deleted` includes the old rows of replacements. Counts
+exclude metadata and SQL indexes. A `cache_hit` leaves the store alone.
+`disabled`, `skipped` and `failed` report why no store was published.
+See the [store contract](store-contract.md) for the fallback rules.
 
 A `--head` answer from `query`, `def`, `explain`, `neighbors` or `impact`
 names each file it located or quoted that differs in the working tree, with

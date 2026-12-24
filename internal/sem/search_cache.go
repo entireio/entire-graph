@@ -103,6 +103,7 @@ type cachedCPPSymbol struct {
 }
 
 type cachedSearchSnapshot struct {
+	publication *storePublication
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
@@ -844,6 +845,14 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		*options.IndexTimings = IndexTimings{}
 	}
 	options.extraction = newIndexExtraction(ctx, cacheDir, absRepo, repositoryKey, providerVersion, options)
+	pub := newStorePublication(options)
+	if options.IndexStore != nil {
+		defer func() { *options.IndexStore = pub.stats }()
+	}
+	pub.stats.Mode = "skipped"
+	if !searchStoreEnabled() {
+		pub.stats.Mode = "disabled"
+	}
 	if options.IndexFilesReused != nil {
 		*options.IndexFilesReused = 0
 	}
@@ -901,7 +910,13 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
 		repairStart := time.Now()
-		repairErr := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey)
+		if searchStoreEnabled() {
+			pub.stats.Mode = "cache_hit"
+		}
+		repairErr := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey, pub)
+		if repairErr != nil {
+			pub.stats = IndexStoreStats{Mode: "failed"}
+		}
 		if t := options.IndexTimings; t != nil {
 			t.StorePublication = time.Since(repairStart).Seconds() * 1000
 		}
@@ -939,9 +954,13 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	serializeStart := time.Now()
 	cache := newCachedSearchSnapshot(providerVersion, commit, tree, options, snapshot, ctx)
+	cache.publication = pub
 	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest, options.IndexTimings)
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("persist preindex snapshot: %w", err)
+	}
+	if storeErr != nil {
+		pub.stats = IndexStoreStats{Mode: "failed"}
 	}
 	if storeErr != nil && ctx.Err() != nil {
 		return ProviderSnapshot{}, false, ctx.Err()
