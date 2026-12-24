@@ -17,12 +17,15 @@ import (
 )
 
 // sameSpelling reports whether a name or path the caller typed spells the one
-// the snapshot records, ignoring case and Unicode normal form: `café` typed
-// with a combining accent (NFD, as macOS input and file names often produce)
-// is the same name as `café` written precomposed (NFC) in source.
+// the snapshot records: equal under strings.EqualFold once both are in
+// Unicode Normalization Form D (canonical decomposition). `café` typed with a
+// combining accent is the same name as `café` written precomposed, and case
+// folding applies to the base letters, so `J` plus a combining caron matches
+// the precomposed lowercase `ǰ`, which has no precomposed capital. The focused
+// store keys names by the same rule (foldSymbolName in internal/sem).
 func sameSpelling(typed, recorded string) bool {
-	return strings.EqualFold(typed, recorded) ||
-		strings.EqualFold(norm.NFC.String(typed), norm.NFC.String(recorded))
+	return typed == recorded ||
+		strings.EqualFold(norm.NFD.String(typed), norm.NFD.String(recorded))
 }
 
 // Addressing one definition
@@ -168,9 +171,9 @@ func matchSnapshotFilePath(candidate string, filePaths []string) (string, bool) 
 		}
 	}
 	matched := ""
-	suffix := strings.ToLower(norm.NFC.String("/" + candidate))
+	suffix := strings.ToLower(norm.NFD.String("/" + candidate))
 	for _, path := range filePaths {
-		if !strings.HasSuffix(strings.ToLower(norm.NFC.String(path)), suffix) {
+		if !strings.HasSuffix(strings.ToLower(norm.NFD.String(path)), suffix) {
 			continue
 		}
 		if matched != "" && matched != path {

@@ -31,3 +31,18 @@ func TestFoldSymbolNameIgnoresUnicodeNormalForm(t *testing.T) {
 		t.Error("another accent folded to the same key")
 	}
 }
+
+// A capital whose accented form has no precomposed capital (J with caron)
+// still folds with its precomposed lowercase, as exact resolution matches
+// them; letters with case-folding singletons keep their orbit.
+func TestFoldSymbolNameMatchesCaseAcrossDecomposition(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"J\u030c_total", "\u01f0_total"},
+		{"\u212bngstr\u00f6m", "\u00e5ngstro\u0308m"},
+		{"\u212aelvin", "kelvin"},
+	} {
+		if foldSymbolName(pair[0]) != foldSymbolName(pair[1]) {
+			t.Errorf("%q and %q fold apart", pair[0], pair[1])
+		}
+	}
+}

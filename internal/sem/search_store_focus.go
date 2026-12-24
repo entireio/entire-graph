@@ -264,9 +264,9 @@ func positionalSymbolRefName(name string) bool {
 	return err == nil && line > 0
 }
 
-// foldSymbolName composes the name to Unicode Normalization Form C, then maps
-// every rune to the smallest rune of its unicode.SimpleFold orbit, so
-// foldSymbolName(a) == foldSymbolName(b) exactly when the NFC forms of a and b
+// foldSymbolName decomposes the name to Unicode Normalization Form D, then
+// maps every rune to the smallest rune of its unicode.SimpleFold orbit, so
+// foldSymbolName(a) == foldSymbolName(b) exactly when the NFD forms of a and b
 // are equal under strings.EqualFold: EqualFold compares rune by rune, and two
 // runes are equal under it exactly when they share an orbit. Exact resolution
 // compares names the same way (sameSpelling in internal/cli), so a name
@@ -277,7 +277,7 @@ func positionalSymbolRefName(name string) bool {
 func foldSymbolName(name string) string {
 	var folded strings.Builder
 	folded.Grow(len(name))
-	for _, r := range norm.NFC.String(name) {
+	for _, r := range norm.NFD.String(name) {
 		folded.WriteRune(foldSymbolRune(r))
 	}
 	return folded.String()
@@ -326,11 +326,11 @@ type focusedSymbolRow struct {
 
 // meets reports whether the symbol passes focus.File and focus.Kind, with the
 // comparisons exact resolution makes: the file case-insensitively and in
-// Unicode Normalization Form C, so a path typed decomposed selects the one
-// recorded composed.
+// Unicode Normalization Form D, so a path typed in either normal form selects
+// the one recorded in the other.
 func (row *focusedSymbolRow) meets(focus SnapshotFocus) bool {
-	return (focus.File == "" || strings.EqualFold(row.filePath, focus.File) ||
-		strings.EqualFold(norm.NFC.String(row.filePath), norm.NFC.String(focus.File))) &&
+	return (focus.File == "" ||
+		strings.EqualFold(norm.NFD.String(row.filePath), norm.NFD.String(focus.File))) &&
 		(focus.Kind == "" || strings.EqualFold(row.kind, focus.Kind))
 }
 

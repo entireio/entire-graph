@@ -382,6 +382,7 @@ func TestFocusLookupIgnoresUnicodeNormalForm(t *testing.T) {
 		{name: "positional ref in the other form", symbol: "na\u00efve/b.py:1", wantIDs: []string{"nfd"}},
 		{name: "positional basename in the other form", symbol: "cafe\u0301/a.py:1", wantIDs: []string{"nfc"}},
 		{name: "another accent is another name", symbol: "caf\u00e8_total"},
+		{name: "case folds across decomposition", symbol: "CAFE\u0301_TOTAL", wantIDs: []string{"nfc"}},
 	}
 	for _, tc := range cases {
 		ref := parseSymbolRef(tc.symbol, tc.file, 0, "", "", paths)
@@ -392,6 +393,9 @@ func TestFocusLookupIgnoresUnicodeNormalForm(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(tc.wantIDs, ",") {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.wantIDs)
 		}
+	}
+	if !sameSpelling("J\u030c_total", "\u01f0_total") {
+		t.Fatal("J with a combining caron must match the precomposed lowercase")
 	}
 	fuzzy, _, isFuzzy := resolveFocusSymbolsOrFuzzy(symbols, symbolRef{Name: "cafe\u0301total"}, 3)
 	if !isFuzzy || len(fuzzy) == 0 || fuzzy[0].ID != "nfc" {
