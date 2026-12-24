@@ -224,7 +224,9 @@ impl Registry {
             for c in re!(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])|[{}]")
                 .captures_iter(masked.as_deref().unwrap_or_default())
             {
-                let inline = blocks.iter().any(Option::is_some);
+                // Only a declaration outside every brace is file-level; one
+                // inside a function or an inline module is local to it.
+                let inline = !blocks.is_empty();
                 let at = c.get(0).unwrap();
                 match (c.get(1), &c[0]) {
                     (Some(name), _) if &c[2] == ";" => {
@@ -313,11 +315,17 @@ impl Registry {
         )
     }
 
-    // Whether `offset` in `path` lies inside an inline `mod` block.
-    pub fn in_inline_module(&self, path: &str, offset: usize) -> bool {
-        self.inline
+    // How many inline `mod` blocks enclose `offset` in `path`.
+    pub fn inline_depth(&self, path: &str, offset: usize) -> usize {
+        self.inline.get(path).map_or(0, |spans| {
+            spans.iter().filter(|span| span.contains(&offset)).count()
+        })
+    }
+
+    pub fn is_child(&self, path: &str, head: &str) -> bool {
+        self.children
             .get(path)
-            .is_some_and(|spans| spans.iter().any(|span| span.contains(&offset)))
+            .is_some_and(|children| children.contains(head))
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
@@ -353,6 +361,8 @@ impl Registry {
                 };
             }
             "crate" => join(package, rest),
+            "self" if rest.is_empty() => current.clone(),
+            "super" if rest.is_empty() => current.rsplit_once("::").map_or("", |p| p.0).to_owned(),
             "self" | "super" if spec.contains("::") => relative(&current, spec),
             _ if !absolute
                 && self

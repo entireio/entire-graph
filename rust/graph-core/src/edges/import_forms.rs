@@ -1279,3 +1279,54 @@ fn php_namespace_lookup_follows_transitive_includes() {
     resolved(&rows, "CALLS", "function:page", "app_fns.php:function:work");
     absent(&rows, "CALLS", "function:page", "global.php:function:work");
 }
+
+#[test]
+fn rust_paths_from_a_tests_module_and_function_local_mods() {
+    let lib = "pub fn parse() {}\nfn helper() {\n    #[path = \"jobs.rs\"]\n    mod jobs;\n}\nuse jobs::enqueue;\n#[cfg(test)]\nmod tests {\n    fn t() { super::parse(); jobs::enqueue(); }\n}";
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
+        ),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    // The function-local mod is not a file-level child.
+    assert_eq!(imports(&rows, "src/lib.rs"), ["file:jobs/src/lib.rs"]);
+    // super:: from `mod tests` is the file's module; an external crate
+    // resolves from any module.
+    resolved(&rows, "CALLS", "function:t", "src/lib.rs:function:parse");
+    resolved(
+        &rows,
+        "CALLS",
+        "function:t",
+        "jobs/src/lib.rs:function:enqueue",
+    );
+}
+
+#[test]
+fn csharp_local_declaration_forms() {
+    let user = "using static N.Logger;
+namespace App {
+  public class User {
+    void A() { System.Action<int> f = Log => Log(1); }
+    System.Func<int, int> B() { return Log => Log(1); }
+    void C() { Apply((x, Log) => Log(x)); }
+    void D() { if (Log == null) {} Log(1); }
+  }
+}";
+    let logger = "namespace N { public static class Logger { public static void Log(int x) {} } }";
+    let rows = snapshot(&[("A.cs", user), ("L.cs", logger)], true);
+    for from in ["method:User.A", "method:User.B", "method:User.C"] {
+        assert!(
+            edge(&rows, "CALLS", from, "L.cs:method:Logger.Log")
+                .is_none_or(|r| r.resolution != "import_resolved"),
+            "{from}"
+        );
+    }
+    // A comparison is not a declaration.
+    resolved(&rows, "CALLS", "method:User.D", "L.cs:method:Logger.Log");
+}

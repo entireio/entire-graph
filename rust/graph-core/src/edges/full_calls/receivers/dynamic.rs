@@ -135,13 +135,23 @@ impl Calls<'_> {
                 continue;
             }
             // In an inline module a relative path starts from that module,
-            // which has no file of its own: only `crate::` resolves there.
-            if head != "crate"
-                && self
-                    .modules
-                    .rust_in_inline_module(&from.file_path, from.source_start_byte)
-            {
-                continue;
+            // which has no file of its own. `crate::` and an external crate
+            // resolve as anywhere; `super::` from a module directly in the
+            // file names the file's module; anything else stays unresolved.
+            let depth = self
+                .modules
+                .rust_inline_depth(&from.file_path, from.source_start_byte);
+            let mut segments = segments;
+            if depth > 0 {
+                match head {
+                    "crate" => {}
+                    "super" if depth == 1 => segments[0] = "self",
+                    "self" | "super" => continue,
+                    _ if bound.is_some() || self.modules.rust_is_child(&from.file_path, head) => {
+                        continue
+                    }
+                    _ => {}
+                }
             }
             let mut spec = segments.join("::");
             if let Some(b) = bound {
@@ -173,9 +183,7 @@ impl Calls<'_> {
                         None => {
                             s.kind == "function"
                                 && s.container_id.is_empty()
-                                && !self
-                                    .modules
-                                    .rust_in_inline_module(path, s.source_start_byte)
+                                && self.modules.rust_inline_depth(path, s.source_start_byte) == 0
                         }
                     }
             });

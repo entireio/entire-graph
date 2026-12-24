@@ -31,7 +31,9 @@ pub(in crate::edges) fn csharp_local_declares(file: &File, from: &Symbol, name: 
             || rest
                 .strip_prefix(')')
                 .is_some_and(|r| r.trim_start().starts_with("=>"));
-        let open = before.trim_end().is_empty() || before.trim_end().ends_with(['(', ',']);
+        let open = before.is_empty()
+            || before.ends_with(char::is_whitespace)
+            || before.ends_with(['(', ',']);
         typed && declared || lambda && (open || typed)
     })
 }
