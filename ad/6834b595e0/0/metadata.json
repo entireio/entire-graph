@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ad6834b595e0",
+  "session_id": "6a5776ba-4f8b-4de9-a839-1cbaf9b3554e",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T15:41:00.49873Z",
+  "branch": "codex/3452-diff-real-changes",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/commands.md",
+    "internal/gitutil/header_macros.go",
+    "internal/sem/analyze.go",
+    "internal/sem/analyze_real_changes_test.go",
+    "internal/sem/change_parser.go",
+    "rust/graph-core/src/raw_change_tests.rs",
+    "rust/graph-core/src/syntax/change.rs",
+    "rust/graph-core/src/syntax/change_markup.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "cf7d74d92378",
+  "previous_checkpoint_id": "40dcc808e2c3",
+  "checkpoint_transcript_start": 5658,
+  "transcript_lines_at_start": 5658,
+  "compact_transcript_start": 760,
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 56846,
+    "cache_read_tokens": 8675518,
+    "output_tokens": 28611,
+    "api_call_count": 38
+  },
+  "session_token_usage": {
+    "input_tokens": 1344,
+    "cache_creation_tokens": 1653168,
+    "cache_read_tokens": 289671603,
+    "output_tokens": 592574,
+    "api_call_count": 671
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 58
+  }
+}
