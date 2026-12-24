@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "f7b14feb9670",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/cases/java-foreach-catch.golden",
+    "internal/corpus/testdata/corpus/case-0745.golden",
+    "internal/corpus/testdata/corpus/case-1445.golden",
+    "internal/corpus/testdata/corpus/case-1655.golden",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/edges/members/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f7/b14feb9670/0/metadata.json",
+      "transcript": "/f7/b14feb9670/0/full.jsonl",
+      "compact_transcript": "/f7/b14feb9670/0/transcript.jsonl",
+      "content_hash": "/f7/b14feb9670/0/content_hash.txt",
+      "prompt": "/f7/b14feb9670/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 37055,
+    "cache_read_tokens": 31153247,
+    "output_tokens": 13266,
+    "api_call_count": 39
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b03711df78e5b143eff3162767340fb3a4a722cb"
+  ]
+}
