@@ -1770,3 +1770,16 @@ fn a_nested_or_commented_require_function_keeps_the_loader() {
     let rows = snapshot(&[("main.js", main), ("lib.js", lib)], true);
     resolved(&rows, "CALLS", "function:run", "lib.js:function:foo");
 }
+
+// A `function require` declared in a function shadows the loader inside it.
+#[test]
+fn a_nested_require_function_shadows_the_loader_in_its_function() {
+    let main = "function inner() { function require(p) { return p; } const { foo } = require('./lib'); return foo(); }\nconst { foo: outerFoo } = require('./lib');\nfunction outer() { return outerFoo(); }";
+    let lib = "function foo() {}\nmodule.exports = { foo };";
+    let rows = snapshot(&[("main.js", main), ("lib.js", lib)], true);
+    assert!(
+        edge(&rows, "CALLS", "function:inner", "lib.js:function:foo")
+            .is_none_or(|r| r.resolution != "import_resolved")
+    );
+    resolved(&rows, "CALLS", "function:outer", "lib.js:function:foo");
+}

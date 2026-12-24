@@ -76,11 +76,11 @@ pub(crate) fn scopes(
     let csharp = file.language == "C#";
     while let Some((n, block)) = pending.pop() {
         let span = n.start()..n.end();
-        // The span a declaration made directly in `n` is visible in.
-        let mut inner = block.clone();
-        if csharp {
+        // The span a declaration made directly in `n` is visible in. Rust
+        // items carry their own spans; only C# uses the enclosing block.
+        let inner = if csharp {
             csharp_node(n, &block, &mut out, &text);
-            if matches!(
+            let opens_scope = matches!(
                 n.ty(),
                 b"block"
                     | b"for_statement"
@@ -101,13 +101,16 @@ pub(crate) fn scopes(
                     | b"interface_declaration"
                     | b"record_declaration"
                     | b"delegate_declaration"
-            ) {
-                inner = span;
+            );
+            if opens_scope {
+                span
+            } else {
+                block
             }
         } else {
             rust_node(n, &mut out, &text);
-            let _ = &mut inner;
-        }
+            block
+        };
         for c in n.children().into_iter().rev() {
             pending.push((c, inner.clone()));
         }

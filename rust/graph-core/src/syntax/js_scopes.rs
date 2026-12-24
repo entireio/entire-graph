@@ -994,12 +994,23 @@ impl<'a> LexicalScopes<'a> {
         request: ScopeRequest<'_>,
     ) -> Self {
         let collisions = request.collisions;
-        // A top-level function named `require` (hoisted) replaces the
-        // CommonJS loader for destructured bindings.
-        let own_require = root.children().into_iter().any(|c| {
-            c.ty() == b"function_declaration"
-                && c.field(b"name").is_some_and(|n| text(src, n) == "require")
-        });
+        // The scopes in which a declared `function require` (hoisted)
+        // replaces the CommonJS loader: the body or program that holds it.
+        let mut own_require: Vec<Span> = vec![];
+        if src.windows(7).any(|w| w == b"require") {
+            let mut walk = vec![root];
+            while let Some(n) = walk.pop() {
+                for c in n.children() {
+                    if c.ty() == b"function_declaration"
+                        && c.field(b"name")
+                            .is_some_and(|name| text(src, name) == "require")
+                    {
+                        own_require.push(Span::new(n));
+                    }
+                    walk.push(c);
+                }
+            }
+        }
         let scope = Span(-1, src.len());
         let mut stack = vec![(
             root,
@@ -1161,7 +1172,9 @@ impl<'a> LexicalScopes<'a> {
                                         .and_then(|v| v.field(b"function"))
                                         .is_some_and(|f| {
                                             f.ty() == b"identifier"
-                                                && !own_require
+                                                && !own_require.iter().any(|&span| {
+                                                    span.contains(f.start())
+                                                })
                                                 && text(src, f) == "require"
                                                 // A parameter or local named require
                                                 // is not the CommonJS loader.
