@@ -213,36 +213,57 @@ impl Calls<'_> {
                     spellings.extend(class.implements.iter().cloned());
                 }
             }
-            for spelling in spellings.iter().filter(|t| !t.is_empty()) {
-                // Java's order: a qualified name, a single-type import, the
-                // file's own package, then on-demand (`import base.*;`) imports.
-                let mut options = vec![];
-                if spelling.contains('.') {
-                    options.push(spelling.clone());
-                } else if let Some(spec) = self
+            // Java's order for a simple name: a single-type import, the file's
+            // own package, then on-demand (`import base.*;`) imports.
+            let simple_options = |name: &str| -> Vec<String> {
+                if let Some(spec) = self
                     .type_imports
                     .specs(&s.file_path)
-                    .find(|spec| spec.rsplit('.').next() == Some(spelling.as_str()))
+                    .find(|spec| spec.rsplit('.').next() == Some(name))
                 {
-                    options.push(spec.clone());
-                } else {
-                    options.push(qualified(package(&s.file_path), spelling));
-                    options.extend(
-                        self.type_imports
-                            .specs(&s.file_path)
-                            .filter_map(|spec| spec.strip_suffix(".*"))
-                            .map(|package| format!("{package}.{spelling}")),
-                    );
+                    return vec![spec.clone()];
                 }
+                let mut options = vec![qualified(package(&s.file_path), name)];
+                options.extend(
+                    self.type_imports
+                        .specs(&s.file_path)
+                        .filter_map(|spec| spec.strip_suffix(".*"))
+                        .map(|package| format!("{package}.{name}")),
+                );
+                options
+            };
+            for spelling in spellings.iter().filter(|t| !t.is_empty()) {
+                // A dotted name is either fully qualified or starts with a
+                // type in scope, as `Outer.Base` for a nested class.
+                let options = match spelling.split_once('.') {
+                    None => simple_options(spelling),
+                    Some((head, rest)) => std::iter::once(spelling.clone())
+                        .chain(
+                            simple_options(head)
+                                .into_iter()
+                                .map(|h| format!("{h}.{rest}")),
+                        )
+                        .collect(),
+                };
                 let found = options.into_iter().find_map(|name| {
                     let simple = name.rsplit('.').next().unwrap_or_default();
                     let next = self.global.get(simple).into_iter().flatten().find(|d| {
-                        class_decl(d) && qualified(package(&d.file_path), &d.qualified_name) == name
+                        let package = package(&d.file_path);
+                        // A nested class is also named through its file's
+                        // top-level class: p.Outer.Base for Base in Outer.java.
+                        let outer = stem(&d.file_path).rsplit('/').next().unwrap_or_default();
+                        class_decl(d)
+                            && (qualified(package.clone(), &d.qualified_name) == name
+                                || qualified(package, &format!("{outer}.{}", d.qualified_name))
+                                    == name)
                     })?;
-                    Some((name, *next))
+                    Some(*next)
                 });
-                if let Some((name, next)) = found {
-                    if supers.insert(name, next.kind == "interface").is_none() {
+                // Key each supertype as its members are keyed: by the package
+                // and the declaration's own qualified name.
+                if let Some(next) = found {
+                    let key = qualified(package(&next.file_path), &next.qualified_name);
+                    if supers.insert(key, next.kind == "interface").is_none() {
                         queue.push(next);
                     }
                 }

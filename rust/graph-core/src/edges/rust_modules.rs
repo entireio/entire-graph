@@ -115,107 +115,6 @@ fn manifest(content: &str) -> (String, String, Vec<String>, Vec<&'static str>) {
     (package, lib, targets, undiscovered)
 }
 
-// Rust source with comments and literals blanked, newlines kept, byte for
-// byte: nested block comments, strings spanning lines, raw strings with any
-// number of `#`, byte strings, and char literals, but not lifetimes.
-fn rust_masked(source: &str) -> Vec<u8> {
-    let mut m = source.as_bytes().to_vec();
-    let n = m.len();
-    let blank = |m: &mut [u8], from: usize, to: usize| {
-        for b in &mut m[from..to.min(n)] {
-            if !matches!(*b, b'\n' | b'\r') {
-                *b = b' ';
-            }
-        }
-    };
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let mut i = 0;
-    while i < n {
-        let b = m[i];
-        let prev_word = i > 0 && word(m[i - 1]);
-        if b == b'/' && m.get(i + 1) == Some(&b'/') {
-            let end = m[i..].iter().position(|&c| c == b'\n').map_or(n, |p| i + p);
-            blank(&mut m, i, end);
-            i = end;
-        } else if b == b'/' && m.get(i + 1) == Some(&b'*') {
-            let (mut depth, mut j) = (1usize, i + 2);
-            while j < n && depth > 0 {
-                if m[j] == b'/' && m.get(j + 1) == Some(&b'*') {
-                    depth += 1;
-                    j += 2;
-                } else if m[j] == b'*' && m.get(j + 1) == Some(&b'/') {
-                    depth -= 1;
-                    j += 2;
-                } else {
-                    j += 1;
-                }
-            }
-            blank(&mut m, i, j);
-            i = j;
-        } else if !prev_word && (b == b'r' || (b == b'b' && m.get(i + 1) == Some(&b'r'))) && {
-            let mut j = i + if b == b'b' { 2 } else { 1 };
-            while m.get(j) == Some(&b'#') {
-                j += 1;
-            }
-            m.get(j) == Some(&b'"')
-        } {
-            // r"..", r#".."#, br##".."##: no escapes, ends at `"` and the
-            // same number of `#`.
-            let mut j = i + if b == b'b' { 2 } else { 1 };
-            let hashes = m[j..].iter().take_while(|&&c| c == b'#').count();
-            j += hashes + 1;
-            let end = loop {
-                match m[j.min(n)..].iter().position(|&c| c == b'"') {
-                    None => break n,
-                    Some(p) => {
-                        let q = j + p + 1;
-                        if m[q.min(n)..]
-                            .iter()
-                            .take(hashes)
-                            .filter(|&&c| c == b'#')
-                            .count()
-                            == hashes
-                        {
-                            break q + hashes;
-                        }
-                        j = q;
-                    }
-                }
-            };
-            blank(&mut m, i, end);
-            i = end;
-        } else if b == b'"' {
-            let mut j = i + 1;
-            while j < n && m[j] != b'"' {
-                j += if m[j] == b'\\' { 2 } else { 1 };
-            }
-            blank(&mut m, i, j + 1);
-            i = j + 1;
-        } else if b == b'\'' {
-            // 'x', '\n', '\u{1F600}' are literals; 'a in `&'a T` is a lifetime.
-            let rest = &source[i + 1..];
-            let len = if rest.starts_with('\\') {
-                rest[1..].find('\'').map(|p| p + 2)
-            } else {
-                rest.chars()
-                    .next()
-                    .filter(|_| rest[rest.chars().next().unwrap().len_utf8()..].starts_with('\''))
-                    .map(|c| c.len_utf8())
-            };
-            match len {
-                Some(len) => {
-                    blank(&mut m, i, i + len + 2);
-                    i += len + 2;
-                }
-                None => i += 1,
-            }
-        } else {
-            i += 1;
-        }
-    }
-    m
-}
-
 // One `mod name;` declaration, with the file its `#[path = "..."]`
 // attribute names. A declaration inside braces (an inline module or a
 // function body) is nested: its path is relative to that inner module.
@@ -233,7 +132,7 @@ pub(super) fn rust_mod_decls(source: &str) -> Vec<ModDecl> {
     if !source.contains("mod") {
         return vec![];
     }
-    let masked = String::from_utf8_lossy(&rust_masked(source)).into_owned();
+    let masked = String::from_utf8_lossy(&rust_tests::mask(source.as_bytes())).into_owned();
     let m = masked.as_bytes();
     let raw = source.as_bytes();
     let n = m.len().min(raw.len());
@@ -913,7 +812,7 @@ mod mod_decl_tests {
 
     #[test]
     fn rust_literals_and_comments_never_open_a_block() {
-        let source = "const A: &str = r#\"{ \"quoted\" {\n{\"#;\nconst B: &str = \"multi {\nline\";\nconst C: char = '{';\nconst D: char = '\\'';\nfn f<'a>(x: &'a str) -> &'a str { x }\n/* outer /* inner { */ still { */\nconst E: &[u8] = br\"{\";\n#[path = \"actual.rs\"]\nmod util;\n";
+        let source = "const A: &str = r#\"{ \"quoted\" {\n{\"#;\nconst B: &str = \"multi {\nline\";\nconst C: char = '{';\nconst D: char = '\\'';\nfn nl() -> char {'\\n'}\nfn bs() -> char {'\\\\'}\nfn u() -> char {'\\u{7B}'}\nfn w(c: char) -> bool { if c == '\\n'{ true } else { false } }\nfn f<'a>(x: &'a str) -> &'a str { x }\n/* outer /* inner { */ still { */\nconst E: &[u8] = br\"{\";\n#[path = \"actual.rs\"]\nmod util;\n";
         assert_eq!(
             rust_mod_decls(source),
             [decl("util", Some("actual.rs"), false)]

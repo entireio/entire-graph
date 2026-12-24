@@ -1165,3 +1165,25 @@ fn java_sealed_class_supertypes_stop_at_permits() {
         ]
     );
 }
+
+#[test]
+fn java_relative_nested_superclass_resolves_through_its_outer_type() {
+    let rows = graph(&[
+        (
+            "src/p/Outer.java",
+            "package p;\n\npublic class Outer {\n    public static class Base {\n        public static int foo() {\n            return 1;\n        }\n    }\n}\n",
+        ),
+        (
+            "src/p/Child.java",
+            "package p;\n\npublic class Child extends Outer.Base {\n}\n",
+        ),
+        (
+            "src/app/App.java",
+            "package app;\n\nimport static p.Child.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/p/Outer.java:Base.foo"]
+    );
+}
