@@ -1,0 +1,9 @@
+Implement trail 3497
+
+---
+
+Use the az CLI to spin up a Windows VM and verify your results
+
+---
+
+Commit, push, and open a PR linked to trail 3497. Get CI green and address all review findings.
