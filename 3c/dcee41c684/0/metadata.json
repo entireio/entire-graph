@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "3cdcee41c684",
+  "session_id": "84a5f9c5-bc9a-4746-84d2-0521dc35bdec",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T08:23:05.915988Z",
+  "branch": "codex/3477-ignore-git-parity",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/ignore.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "70d916d91f19",
+  "previous_checkpoint_id": "80a50cd8ee5b",
+  "checkpoint_transcript_start": 1290,
+  "transcript_lines_at_start": 1290,
+  "compact_transcript_start": 185,
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 13020,
+    "cache_read_tokens": 4578688,
+    "output_tokens": 7744,
+    "api_call_count": 13
+  },
+  "session_token_usage": {
+    "input_tokens": 383,
+    "cache_creation_tokens": 346926,
+    "cache_read_tokens": 40681806,
+    "output_tokens": 127707,
+    "api_call_count": 192
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
