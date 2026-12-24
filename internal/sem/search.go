@@ -971,12 +971,15 @@ func RenderRepoIgnoreDisclosureFloor(report *RepoIgnoreReport) []byte {
 }
 
 type searchQuery struct {
-	raw         string
-	rawLower    string
-	constraints searchConstraints
-	terms       []string
-	termSet     map[string]bool
-	weights     map[string]float64
+	// generatedFiles holds paths whose opening comments carry a code
+	// generator's notice (FileRecord.Generated); classes by path cover the rest.
+	generatedFiles map[string]bool
+	raw            string
+	rawLower       string
+	constraints    searchConstraints
+	terms          []string
+	termSet        map[string]bool
+	weights        map[string]float64
 	// inferredAbbreviations require identifier boundaries even in substring scoring paths.
 	inferredAbbreviations map[string]bool
 	aliasTokens           map[string][]string
@@ -1604,6 +1607,12 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	fileLanguages := make(map[string]string, len(snapshot.Files))
 	for _, file := range snapshot.Files {
 		fileLanguages[file.Path] = file.Language
+		if file.Generated {
+			if q.generatedFiles == nil {
+				q.generatedFiles = make(map[string]bool)
+			}
+			q.generatedFiles[file.Path] = true
+		}
 	}
 
 	sparseDF := selection.sparseDF

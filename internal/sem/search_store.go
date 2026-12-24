@@ -167,6 +167,7 @@ type searchStoreMeta struct {
 	ParseMetadata   bool    `json:"parse_metadata,omitempty"`
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
+	HasGenerated    bool    `json:"has_generated_files,omitempty"`
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -214,6 +215,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		ParseMetadata:   cache.ParseMetadata,
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
+		HasGenerated:    len(cache.GeneratedFiles) > 0,
 		CacheVersion:    cache.CacheVersion,
 		ProviderVersion: cache.ProviderVersion,
 		Commit:          cache.Commit,
@@ -232,6 +234,9 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	if meta.HasJSOwners {
 		metaValues["js_object_owners"] = cache.SymbolJSObjectOwners
+	}
+	if meta.HasGenerated {
+		metaValues["generated_files"] = cache.GeneratedFiles
 	}
 	if meta.HasCPP {
 		// Read only for complete loads so a focused lookup need not decode
@@ -484,6 +489,9 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
+	if err := readSearchStoreGenerated(ctx, db, meta, &cache); err != nil {
+		return cachedSearchSnapshot{}, err
+	}
 
 	if err := scanSearchStoreRows(ctx, db, `SELECT `+searchStoreExternalColumns+` FROM externals ORDER BY rowid`, func(scan rowScanner) error {
 		external, err := scanSearchStoreExternal(scan)
@@ -591,6 +599,15 @@ func readSearchStoreMetaKey(ctx context.Context, db *sql.DB, key string, value a
 		return err
 	}
 	return json.Unmarshal([]byte(encoded), value)
+}
+
+// readSearchStoreGenerated restores FileRecord.Generated's source list; both
+// the full and the focused load read it.
+func readSearchStoreGenerated(ctx context.Context, db *sql.DB, meta searchStoreMeta, cache *cachedSearchSnapshot) error {
+	if !meta.HasGenerated {
+		return nil
+	}
+	return readSearchStoreMetaKey(ctx, db, "generated_files", &cache.GeneratedFiles)
 }
 
 type rowScanner func(dest ...any) error

@@ -553,6 +553,10 @@ type FileRecord struct {
 	Language   string `json:"language,omitempty"`
 	Bytes      int    `json:"bytes"`
 	Lines      int    `json:"-"`
+	// Generated marks a file whose opening comments carry a code generator's
+	// notice. Like Lines it stays off the public wire format; search caches
+	// and stores keep it for ranking.
+	Generated bool `json:"-"`
 }
 
 type ExternalRecord struct {

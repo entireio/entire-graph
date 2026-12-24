@@ -425,8 +425,7 @@ The Rust engine also reads `Jenkinsfile` (and `*.jenkinsfile`) as Groovy,
 Google Apps Script `.gs` as JavaScript, `.phtml` as PHP, extensionless files
 with an `Rscript` shebang as R, and inventories `.vhd` as VHDL, `.lhs` as
 Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake. The legacy
-Go engine keeps its own routing for these names, except the shared shebang
-table, which routes `Rscript` to R on both engines.
+Go engine keeps its own routing for these names and shebangs.
 
 The Rust engine reads the source of shared extensions before choosing the
 language. Markers count only outside the other language's comments and
@@ -439,7 +438,8 @@ stack comments select GLSL or Forth. A `.gs` file is GLSL with a `#version`
 line or GLSL declarations, Genie with an `[indent=N]` line or an `init` block,
 Gosu with a `uses` or `package` line, and JavaScript otherwise. A `.bb` file
 is a Babashka script, read as Clojure, when its shebang names `bb` or its first
-line opens a form; otherwise it is BitBake. A `.vhd` file holding a NUL byte in
+line opens a form (including a `#_` discard or `#?` reader conditional);
+otherwise it is BitBake. A `.vhd` file holding a NUL byte in
 its first 8,000 bytes is a Virtual Hard Disk image: it is listed under skipped
 paths, not as VHDL. MATLAB, GLSL, Forth, Genie and Gosu files selected this way
 are inventoried without parse failures. The legacy Go engine keeps the

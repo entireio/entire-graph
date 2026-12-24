@@ -121,7 +121,10 @@ type cachedSearchSnapshot struct {
 	// intentionally absent from the public wire format, but relation resolution
 	// consumes them. Preserve those internal fields so a complete preindex can
 	// derive an exact selective view without reparsing source files.
-	FileLines        map[string]int                   `json:"file_lines,omitempty"`
+	FileLines map[string]int `json:"file_lines,omitempty"`
+	// GeneratedFiles lists the IDs of files whose opening comments carry a
+	// code generator's notice (FileRecord.Generated).
+	GeneratedFiles   []string                         `json:"generated_files,omitempty"`
 	LocalSymbolIDs   []string                         `json:"local_symbol_ids,omitempty"`
 	SymbolByteRanges map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
 	// A nested declaration may be visible in only part of its container.
@@ -1028,6 +1031,9 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
 	cache.Snapshot = snapshot
 	for _, file := range snapshot.Files {
+		if file.Generated {
+			cache.GeneratedFiles = append(cache.GeneratedFiles, file.ID)
+		}
 		if file.Lines == 0 {
 			continue
 		}
@@ -1115,8 +1121,13 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 }
 
 func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
+	generated := make(map[string]bool, len(cache.GeneratedFiles))
+	for _, id := range cache.GeneratedFiles {
+		generated[id] = true
+	}
 	for index := range cache.Snapshot.Files {
 		cache.Snapshot.Files[index].Lines = cache.FileLines[cache.Snapshot.Files[index].ID]
+		cache.Snapshot.Files[index].Generated = generated[cache.Snapshot.Files[index].ID]
 	}
 	localIDs := make(map[string]bool, len(cache.LocalSymbolIDs))
 	for _, id := range cache.LocalSymbolIDs {

@@ -49,20 +49,54 @@ func TestListedNamesRouteToTheirLanguageOnTheRustEngine(t *testing.T) {
 	}
 }
 
-func TestRscriptShebangRoutesToR(t *testing.T) {
+func TestRscriptShebangRoutesToROnlyOnTheRustEngine(t *testing.T) {
 	for content, want := range map[string]string{
 		"#!/usr/bin/env Rscript\nprint(1)\n":         "R",
 		"#!/usr/local/bin/Rscript --vanilla\nx <- 1": "R",
 		"#!/usr/bin/env python3\nprint(1)\n":         "Python",
 		"#!/bin/sh\necho hi\n":                       "Bash",
 	} {
-		spec, ok := languageForShebang(content)
+		spec, ok := languageForShebangWithEngine(content, true)
 		if !ok || spec.language != want {
 			t.Errorf("%q: language=%q ok=%t, want %q", content, spec.language, ok, want)
 		}
 	}
-	if spec, ok := languageForShebang("#!/usr/bin/env Rscripts\n"); ok {
+	// The frozen Go engine's table is unchanged.
+	if spec, ok := languageForShebangWithEngine("#!/usr/bin/env Rscript\n", false); ok {
+		t.Errorf("the Go engine routes Rscript to %q", spec.language)
+	}
+	if _, ok := shebangInterpreterExtensions["rscript"]; ok {
+		t.Error("Rscript is in the shebang table the Go engine uses")
+	}
+	if spec, ok := languageForShebangWithEngine("#!/usr/bin/env Rscripts\n", true); ok {
 		t.Errorf("a different interpreter routed to %q", spec.language)
+	}
+}
+
+// Under the Go engine an extensionless Rscript file is left out, as main
+// leaves it: no file record, no diagnostic.
+func TestRscriptFileUnderTheGoEngineMatchesMain(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	repo := t.TempDir()
+	git(t, repo, "init")
+	write(t, repo, "bin/analyze", "#!/usr/bin/env Rscript\nsquare <- function(x) x * x\n")
+	write(t, repo, "tool.py", "def run():\n    return 1\n")
+	ancestorTestCommit(t, repo, "rscript")
+	snapshot, _, err := PreindexProviderSnapshot(t.Context(), repo, "dev", ProviderSnapshotOptions{Profile: ProfileFull}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, file := range snapshot.Files {
+		paths = append(paths, file.Path+"="+file.Language)
+	}
+	if !slices.Equal(paths, []string{"tool.py=Python"}) {
+		t.Fatalf("files = %v", paths)
+	}
+	for _, failure := range snapshot.Header.PartialFailures {
+		if failure.FilePath == "bin/analyze" {
+			t.Errorf("diagnostic for the Rscript file: %+v", failure)
+		}
 	}
 }
 

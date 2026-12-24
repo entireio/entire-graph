@@ -144,7 +144,10 @@ fn babashka(text: &str) -> bool {
         .flatten()
         .chain(lines)
         .find(|line| !line.is_empty() && !line.starts_with(';'))
-        .is_some_and(|line| line.starts_with('('))
+        .is_some_and(|line| {
+            // A discard (`#_`) or reader conditional (`#?`) also opens a form.
+            line.starts_with('(') || line.starts_with("#_") || line.starts_with("#?")
+        })
 }
 
 #[cfg(test)]
@@ -237,6 +240,9 @@ mod tests {
             ),
             ("#!/usr/bin/env bb\n(println 1)\n", Some("Clojure")),
             ("#!/usr/bin/env bb\n; only a comment\n", Some("Clojure")),
+            ("#_(comment \"scratch\")\n(ns tasks)\n", Some("Clojure")),
+            ("#?(:bb (require '[babashka.fs :as fs]))\n", Some("Clojure")),
+            ("# _ is not a discard\nSUMMARY = \"x\"\n", None),
             // A parenthesis inside a BitBake value or comment does not decide.
             ("DESCRIPTION = \"(core) tools\"\n(\n", None),
             ("", None),

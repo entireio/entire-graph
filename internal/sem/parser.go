@@ -423,7 +423,7 @@ func rawParserLanguage(path, content string) (languageSpec, bool) {
 func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
 	spec, ok := languageForPathWithEngine(path, rustEnabled)
 	if !ok {
-		spec, ok = languageForShebang(content)
+		spec, ok = languageForShebangWithEngine(content, rustEnabled())
 	}
 	if !ok {
 		return languageSpec{}, false

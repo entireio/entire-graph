@@ -170,7 +170,7 @@ func searchDocsSectionClass(class searchFileClass) bool {
 // the gate is "the prior demoted this class" rather than a second, independently drifting
 // list of intent words.
 func searchDocsSectionPath(q searchQuery, filePath string) bool {
-	class := classifySearchFile(filePath)
+	class := searchFileClassForQuery(q, filePath)
 	if !searchDocsSectionClass(class) {
 		return false
 	}
