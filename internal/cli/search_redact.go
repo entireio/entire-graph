@@ -135,13 +135,21 @@ func redactEach[T any](items []T, rewrite func(T) (T, bool)) ([]T, bool) {
 }
 
 // redactSourceLines applies the same rewrites to the lines def,
-// neighbors and impact quote as bodies and call-site windows. Each line is
-// rewritten in place; the slice is the reader's own.
+// neighbors and impact quote as bodies and call-site windows. The file is
+// rewritten whole, so a literal that spans lines is seen as one; masking
+// keeps every newline, so the line count is unchanged.
 func redactSourceLines(lines []string) []string {
+	rewritten, changed := redactQuotedSource(strings.Join(lines, "\n"))
+	if !changed {
+		return lines
+	}
+	if out := strings.Split(rewritten, "\n"); len(out) == len(lines) {
+		return out
+	}
+	// Not reached: masking keeps newlines. Fall back to one line at a time
+	// rather than quote the file unredacted.
 	for index, line := range lines {
-		if rewritten, changed := redactQuotedSource(line); changed {
-			lines[index] = rewritten
-		}
+		lines[index], _ = redactQuotedSource(line)
 	}
 	return lines
 }

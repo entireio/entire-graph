@@ -93,18 +93,22 @@ fn userinfo_password(info: &[u8]) -> bool {
     }
 }
 
-// `user:password@host` or `user:password@tcp(host)` as the whole start of a
-// quoted string, the form Go and MySQL drivers take without a scheme.
+// `user:password@host` or `user:password@tcp(host)` at the start of a quoted
+// string or of one of its lines, the form Go and MySQL drivers take without a
+// scheme.
 fn dsn(text: &[u8]) -> bool {
     text.iter().enumerate().any(|(i, &b)| {
-        (i == 0 || b"\"'`".contains(&b)) && {
-            let body = if b"\"'`".contains(&b) {
-                &text[i + 1..]
-            } else {
-                text
-            };
-            dsn_at(body)
-        }
+        let body = if b"\"'`\n".contains(&b) {
+            // After a quote, or at the start of a line of a multi-line
+            // string or heredoc, past its indentation.
+            let rest = &text[i + 1..];
+            &rest[rest.len() - rest.trim_ascii_start().len()..]
+        } else if i == 0 {
+            text
+        } else {
+            return false;
+        };
+        dsn_at(body)
     })
 }
 
@@ -371,6 +375,31 @@ mod tests {
             "{all}"
         );
         assert!(all.contains("name: string = \"x\""), "{all}");
+    }
+
+    #[test]
+    fn multi_line_defaults_are_redacted() {
+        let key = format!("{} RSA {}", "-----BEGIN", "PRIVATE KEY-----");
+        let text = format!(
+            "def f(password=\"\"\"{}\n{}\"\"\", pem='''{}\nQQQQ''', dsn=\"\"\"\n  {}:{}@tcp(h)/db\"\"\", note=\"\"\"a\nb\"\"\"):\n    pass\n",
+            pw(),
+            tok(),
+            key,
+            "app",
+            pw()
+        );
+        let got = signatures("m.py", "Python", &text);
+        assert_eq!(
+            got[0].1,
+            "def f(password=<redacted>, pem=<redacted>, dsn=<redacted>, note=\"\"\"a b\"\"\")"
+        );
+        let js = format!(
+            "function g(token = `\n{}\n`, url = `\n{}\n`) {{}}\n",
+            tok(),
+            url(&pw())
+        );
+        let got = signatures("m.js", "JavaScript", &js);
+        assert_eq!(got[0].1, "function g(token = <redacted>, url = <redacted>)");
     }
 
     #[test]

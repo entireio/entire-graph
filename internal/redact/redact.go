@@ -167,68 +167,216 @@ func providerToken(text string) bool {
 }
 
 // Source replaces credential values in quoted source text and reports
-// whether it changed anything. It works a line at a time on string literals
-// that open and close on one line.
+// whether it changed anything. It finds string literals, including those
+// that span lines: triple-quoted strings, backtick strings (JavaScript
+// templates, Go raw strings) and heredocs (<<EOT … EOT). A literal bound to a
+// credential-shaped name or computed key is masked line by line; otherwise
+// each of its lines that is credential-shaped is masked, and a PEM private
+// key block is masked from its BEGIN line to its END line. Masking keeps
+// every newline, so line numbers stay true. A credential-shaped token outside
+// any literal is masked as well.
 func Source(text string) (string, bool) {
-	if !strings.ContainsAny(text, "\"'`") {
+	if !strings.ContainsAny(text, "\"'`<@") && !providerToken(text) {
 		return text, false
 	}
 	var out strings.Builder
 	changed := false
-	for rest := text; len(rest) > 0; {
-		line, tail, found := strings.Cut(rest, "\n")
-		redacted, lineChanged := sourceLine(line)
-		changed = changed || lineChanged
-		out.WriteString(redacted)
-		if found {
-			out.WriteByte('\n')
+	start, lineStart := 0, 0
+	// unclosed remembers openers that found no closing delimiter: none can
+	// close a later one either, so the scan stays linear.
+	unclosed := map[string]bool{}
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' {
+			lineStart = i + 1
+			continue
 		}
-		rest = tail
+		// Outside a literal: a quoted window can open mid-string, and config
+		// text holds bare values, so a credential-shaped token is masked too.
+		if end := tokenEnd(text, i); end > i {
+			if token := text[i:end]; token != Marker && !onlyAsterisks(token) && (SecretText(token) || dsnAt(token)) {
+				// KEY=value keeps its key: only the value is masked.
+				for {
+					eq := strings.IndexByte(text[i:end], '=')
+					if eq < 0 || !(SecretText(text[i+eq+1:end]) || dsnAt(text[i+eq+1:end])) {
+						break
+					}
+					i += eq + 1
+				}
+				out.WriteString(text[start:i])
+				token = text[i:end]
+				out.WriteString(mask(token))
+				start = end
+				changed = true
+				i = end - 1
+				continue
+			}
+		}
+		from, to, next, ok := literalAt(text, i, unclosed)
+		if !ok {
+			if next > i {
+				i = next - 1
+			}
+			continue
+		}
+		content := text[from:to]
+		if masked, maskChanged := maskLiteral(text[lineStart:i], content); maskChanged {
+			out.WriteString(text[start:from])
+			out.WriteString(masked)
+			start = to
+			changed = true
+		}
+		if newline := strings.LastIndexByte(text[i:next], '\n'); newline >= 0 {
+			lineStart = i + newline + 1
+		}
+		i = next - 1
 	}
 	if !changed {
 		return text, false
 	}
+	out.WriteString(text[start:])
 	return out.String(), true
 }
 
-func sourceLine(line string) (string, bool) {
-	var out strings.Builder
+// tokenEnd returns the end of the bare token starting at i, or i when i
+// starts no token: a token begins after whitespace or a delimiter and runs
+// to the next whitespace, quote or closing delimiter.
+func tokenEnd(text string, i int) int {
+	if i > 0 && !isSpace(text[i-1]) && strings.IndexByte("=:,([{", text[i-1]) < 0 {
+		return i
+	}
+	end := i
+	for end < len(text) && !isSpace(text[end]) && strings.IndexByte("\"'`,;<>", text[end]) < 0 {
+		end++
+	}
+	return end
+}
+
+// literalAt reports the content span [from, to) of a string literal opening
+// at i and the index just past it. When no literal opens at i it reports
+// ok=false and, for an unterminated single-line quote, next at the line's
+// end so the rest of that line is not paired up (an apostrophe in prose).
+func literalAt(text string, i int, unclosed map[string]bool) (from, to, next int, ok bool) {
+	rest := text[i:]
+	switch {
+	case strings.HasPrefix(rest, `"""`), strings.HasPrefix(rest, "'''"):
+		end := -1
+		if !unclosed[rest[:3]] {
+			end = strings.Index(text[i+3:], rest[:3])
+		}
+		if end < 0 {
+			unclosed[rest[:3]] = true
+			return 0, 0, i + 3, false
+		}
+		return i + 3, i + 3 + end, i + 6 + end, true
+	case rest[0] == '`':
+		end := -1
+		if !unclosed["`"] {
+			end = closingQuote(text, i+1, '`', true)
+		}
+		if end < 0 {
+			unclosed["`"] = true
+			return 0, 0, i + 1, false
+		}
+		return i + 1, end, end + 1, true
+	case rest[0] == '"' || rest[0] == '\'':
+		end := closingQuote(text, i+1, rest[0], false)
+		if end < 0 {
+			lineEnd := strings.IndexByte(rest, '\n')
+			if lineEnd < 0 {
+				return 0, 0, len(text), false
+			}
+			return 0, 0, i + lineEnd, false
+		}
+		return i + 1, end, end + 1, true
+	case strings.HasPrefix(rest, "<<"):
+		return heredocAt(text, i, unclosed)
+	}
+	return 0, 0, i, false
+}
+
+// heredocAt matches <<EOT, <<-EOT, <<~EOT and a quoted marker, whose body
+// runs from the next line up to a line holding only the marker.
+func heredocAt(text string, i int, unclosed map[string]bool) (from, to, next int, ok bool) {
+	j := i + 2
+	if j < len(text) && (text[j] == '-' || text[j] == '~') {
+		j++
+	}
+	if j < len(text) && (text[j] == '"' || text[j] == '\'') {
+		j++
+	}
+	marker := j
+	for j < len(text) && (isAlnum(text[j]) || text[j] == '_') {
+		j++
+	}
+	if j == marker || isDigit(text[marker]) {
+		return 0, 0, i + 2, false
+	}
+	name := text[marker:j]
+	lineEnd := strings.IndexByte(text[j:], '\n')
+	if lineEnd < 0 || unclosed["<<"+name] {
+		return 0, 0, i + 2, false
+	}
+	body := j + lineEnd + 1
+	for line := body; line < len(text); {
+		end := strings.IndexByte(text[line:], '\n')
+		if end < 0 {
+			end = len(text) - line
+		}
+		if strings.TrimSpace(text[line:line+end]) == name {
+			return body, line, line + end, true
+		}
+		line += end + 1
+	}
+	unclosed["<<"+name] = true
+	return 0, 0, i + 2, false
+}
+
+// maskLiteral masks a literal's content as Source describes, given the text
+// before it on its opening line.
+func maskLiteral(before, content string) (string, bool) {
+	if content == "" {
+		return content, false
+	}
+	lines := strings.Split(content, "\n")
+	all := secretKey(before)
 	changed := false
-	start := 0
-	for i := 0; i < len(line); i++ {
-		quote := line[i]
-		if quote != '"' && quote != '\'' && quote != '`' {
+	inKey := false
+	for index, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed == Marker || onlyAsterisks(trimmed) {
 			continue
 		}
-		end := closingQuote(line, i+1, quote)
-		if end < 0 {
-			break
+		if strings.HasPrefix(trimmed, "-----BEGIN") && strings.Contains(trimmed, "PRIVATE KEY") {
+			inKey = true
 		}
-		content := line[i+1 : end]
-		if content != "" && content != Marker && !onlyAsterisks(content) &&
-			(SecretText(content) || secretKey(line[:i])) {
-			out.WriteString(line[start : i+1])
-			out.WriteString(mask(content))
-			start = end
+		if all || inKey || SecretText(line) || dsnAt(trimmed) {
+			lead := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+			lines[index] = lead + mask(line[len(lead):])
 			changed = true
 		}
-		i = end
+		if inKey && strings.HasPrefix(trimmed, "-----END") {
+			inKey = false
+		}
 	}
 	if !changed {
-		return line, false
+		return content, false
 	}
-	out.WriteString(line[start:])
-	return out.String(), true
+	return strings.Join(lines, "\n"), true
 }
 
 // closingQuote returns the index of the quote that closes a literal opened
-// just before from, skipping backslash escapes, or -1 when the line ends
-// first (a multi-line or unbalanced literal is left alone).
-func closingQuote(line string, from int, quote byte) int {
-	for i := from; i < len(line); i++ {
-		switch line[i] {
+// just before from, skipping backslash escapes, or -1 when the text ends
+// first. Unless multiline, a newline ends the search too, so an unbalanced
+// quote on one line is left alone.
+func closingQuote(text string, from int, quote byte, multiline bool) int {
+	for i := from; i < len(text); i++ {
+		switch text[i] {
 		case '\\':
 			i++
+		case '\n':
+			if !multiline {
+				return -1
+			}
 		case quote:
 			return i
 		}
@@ -384,6 +532,10 @@ func allDigits(text string) bool {
 
 func isAlnum(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+func isDigit(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 func isTokenByte(b byte) bool {

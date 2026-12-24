@@ -335,9 +335,14 @@ the graph would show them:
   so quoted text never grows and a byte budget still holds. A `query` result
   whose body was rewritten loses the `complete-symbol` signal.
 
-The rules are heuristic. A credential in a multi-line string, assembled at run
-time, or bound to a name with no credential noun and no recognizable shape is
-shown as written. Snapshot, symbols and edges streams name no checkout path:
+Multi-line literals count too: triple-quoted strings, backtick strings and
+heredocs (`<<EOT … EOT`) are masked line by line, keeping every line break, and
+a PEM private key block is masked from its BEGIN line to its END line. A
+credential-shaped token outside any literal (a bare `KEY=value`, or a quoted
+window that starts mid-string) has its value masked.
+
+The rules are heuristic. A credential assembled at run time, or bound to a name
+with no credential noun and with no recognizable shape, is shown as written. Snapshot, symbols and edges streams name no checkout path:
 their header's `repo_root` is `.` (see [snapshot-format.md](snapshot-format.md)).
 
 ### Prompt-steering characters in quoted source

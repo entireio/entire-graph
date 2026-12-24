@@ -54,6 +54,14 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 39: Python, JavaScript and TypeScript default arguments that
+	// hold a credential-shaped string show a redaction marker in their
+	// signature, and HCL settings with a URL password containing `/`, a
+	// scheme-less DSN or a computed object key are redacted too. IDs are
+	// unchanged (the ID digest uses the signature as written), but cached
+	// snapshots of the same tree must not keep serving the credential values
+	// the old signatures carried.
+	//
 	// Revision 37: HCL block signatures stop at the block header and
 	// secret-shaped top-level settings show a redaction marker. IDs are
 	// unchanged, but cached snapshots of the same tree must not keep serving
@@ -188,7 +196,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "37"
+	IdentityRevision     = "39"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

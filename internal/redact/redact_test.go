@@ -131,3 +131,76 @@ func TestSecretName(t *testing.T) {
 		}
 	}
 }
+
+// TestSourceRedactsMultiLineLiterals: literals that span lines are masked
+// line by line (every newline kept), whether bound to a credential-shaped
+// name or credential-shaped by content, and a PEM private key is masked from
+// its BEGIN line through its END line.
+func TestSourceRedactsMultiLineLiterals(t *testing.T) {
+	begin, end := "-----BEGIN"+" RSA PRIVATE KEY-----", "-----END"+" RSA PRIVATE KEY-----"
+	keyBody := strings.Repeat("Q", 40)
+	for _, testCase := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "python triple-quoted default under a secret name",
+			in:   "def f(password=\"\"\"" + password + "\n" + token + "\"\"\"):",
+			want: "def f(password=\"\"\"<redacted>\n<redacted>\"\"\"):",
+		},
+		{
+			name: "javascript template holding a url password",
+			in:   "const conf = `\n  primary: " + dbURL(password) + "\n  region: eu\n`;",
+			want: "const conf = `\n  <redacted>\n  region: eu\n`;",
+		},
+		{
+			name: "hcl heredoc holding a scheme-less dsn under a plain name",
+			in:   "conn = <<-EOT\n    app:" + password + "@tcp(db.example.invalid:3306)/app\n  EOT\nregion = \"eu\"",
+			want: "conn = <<-EOT\n    <redacted>\n  EOT\nregion = \"eu\"",
+		},
+		{
+			name: "heredoc under a secret name",
+			in:   "api_token = <<EOT\n" + token + "\nEOT",
+			want: "api_token = <<EOT\n<redacted>\nEOT",
+		},
+		{
+			name: "pem block in a go raw string",
+			in:   "var pem = `" + begin + "\n" + keyBody + "\n" + end + "`\nvar x = 1",
+			want: "var pem = `<redacted>\n<redacted>\n<redacted>`\nvar x = 1",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			got, changed := Source(testCase.in)
+			if !changed || got != testCase.want {
+				t.Fatalf("Source(%q)\n got %q (changed=%v)\nwant %q", testCase.in, got, changed, testCase.want)
+			}
+			if strings.Count(got, "\n") != strings.Count(testCase.in, "\n") || len(got) > len(testCase.in) {
+				t.Errorf("masking changed the line count or grew the text")
+			}
+			if _, changed := Source(got); changed {
+				t.Error("not idempotent")
+			}
+		})
+	}
+	for _, testCase := range []struct{ in, want string }{
+		{"  primary: " + dbURL(password) + "\n  region: eu\n`;", "  primary: <redacted>\n  region: eu\n`;"},
+		{"DATABASE_URL=" + dbURL(password), "DATABASE_URL=<redacted>"},
+		{"    app:" + password + "@tcp(db.example.invalid:3306)/app\n  EOT", "    <redacted>\n  EOT"},
+	} {
+		if got, changed := Source(testCase.in); !changed || got != testCase.want {
+			t.Errorf("window outside a literal: Source(%q) = %q, want %q", testCase.in, got, testCase.want)
+		}
+	}
+	for _, kept := range []string{
+		"see https://example.invalid/docs and user@example.invalid",
+		"def f():\n    \"\"\"Connect to the database.\n\n    The password is read from the environment.\n    \"\"\"\n",
+		"std::cout << value << \"\\n\";\nint y = x << 2;",
+		"cat <<EOF\nhello world\nEOF\n",
+		"const msg = `hello\n${name}\n`;",
+	} {
+		if got, changed := Source(kept); changed || got != kept {
+			t.Errorf("Source(%q) = %q, changed=%v", kept, got, changed)
+		}
+	}
+}

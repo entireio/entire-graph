@@ -304,6 +304,30 @@ mod tests {
     }
 
     #[test]
+    fn multi_line_values_are_redacted_by_name_and_by_shape() {
+        // Composed at run time: no credential-shaped literal in the source.
+        let dsn = format!(
+            "{}:{}@tcp({}:3306)/app",
+            "app", "dsnPASS77", "db.example.invalid"
+        );
+        let key = format!("{} RSA {}", "-----BEGIN", "PRIVATE KEY-----");
+        let text = format!(
+            "conn = <<-EOT\n    {dsn}\n  EOT\n\
+             tls = <<EOT\n{key}\nQQQQ\nEOT\n\
+             api_token = <<EOT\nplain\nEOT\n\
+             motd = <<EOT\nhello\nworld\nEOT\n"
+        );
+        let got = signatures("prod.tfvars", &text);
+        assert_eq!(got[0], ("conn".to_owned(), "conn = <redacted>".to_owned()));
+        assert_eq!(got[1], ("tls".to_owned(), "tls = <redacted>".to_owned()));
+        assert_eq!(
+            got[2],
+            ("api_token".to_owned(), "api_token = <redacted>".to_owned())
+        );
+        assert!(got[3].1.contains("hello"), "{:?}", got[3]);
+    }
+
+    #[test]
     fn secret_names() {
         for name in [
             "password",
