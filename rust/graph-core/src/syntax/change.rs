@@ -690,6 +690,30 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
         || PRAGMAS.iter().any(|p| p.as_bytes() == word)
 }
 
+// Names defined as function-like macros (`#define NAME(`) in a C-family
+// file.
+fn function_macros(src: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for line in src.split(|&b| b == b'\n') {
+        let line = line.trim_ascii_start();
+        let Some(rest) = line.strip_prefix(b"#") else {
+            continue;
+        };
+        let Some(rest) = rest.trim_ascii_start().strip_prefix(b"define") else {
+            continue;
+        };
+        let rest = rest.trim_ascii_start();
+        let len = rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        if len > 0 && rest.get(len) == Some(&b'(') {
+            out.push(rest[..len].to_vec());
+        }
+    }
+    out
+}
+
 // The source after leading whitespace and comments; None inside an
 // unclosed block comment.
 fn skip_go_comments(mut rest: &[u8]) -> Option<&[u8]> {
@@ -775,6 +799,8 @@ struct Walk<'a> {
     // Replaced by one placeholder each: nested declarations.
     nested: Vec<Range<usize>>,
     out: Vec<u8>,
+    // Names a C-family file defines as function-like macros.
+    macros: Vec<Vec<u8>>,
 }
 
 impl Walk<'_> {
@@ -848,7 +874,10 @@ impl Walk<'_> {
                 }
                 continue;
             }
-            if ty == b"argument_list" && matches!(self.language, "C" | "C++" | "Objective-C") {
+            if ty == b"argument_list"
+                && matches!(self.language, "C" | "C++" | "Objective-C")
+                && self.may_be_macro_call(n)
+            {
                 self.c_arguments(n, window);
                 continue;
             }
@@ -888,32 +917,70 @@ impl Walk<'_> {
         }
     }
 
-    // A C-family argument list: any macro may stringify its arguments (`#x`,
-    // `assert`), and stringification keeps whether tokens were separated, so
-    // whitespace or a comment between two tokens leaves a separator here.
+    // Whether a C-family argument list belongs to a call whose callee may be
+    // a function-like macro: one the file defines, an all-caps name, or a
+    // standard stringifying macro (`assert`).
+    fn may_be_macro_call(&self, list: Node) -> bool {
+        let Some(call) = list.parent() else {
+            return false;
+        };
+        let Some(callee) = call.field(b"function") else {
+            return false;
+        };
+        let name = trim(callee.text(self.src));
+        let caps = name.iter().any(u8::is_ascii_uppercase)
+            && name
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_');
+        caps || name == b"assert"
+            || name == b"static_assert"
+            || self.macros.iter().any(|m| m == name)
+    }
+
+    // The arguments of a possible macro call: a macro may stringify them, and
+    // stringification keeps whether tokens were separated (collapsing runs
+    // and trimming each argument's ends), so whitespace or a comment between
+    // two tokens of an argument leaves a separator. Comments a tool reads
+    // stay as tokens.
     fn c_arguments(&mut self, list: Node, window: &Range<usize>) {
-        let mut leaves = Vec::new();
+        let mut leaves: Vec<(Range<usize>, bool)> = Vec::new();
         let mut stack = vec![list];
         while let Some(n) = stack.pop() {
             let (start, end) = (n.start(), n.end());
-            if start == end || end <= window.start || start >= window.end || is_comment(n.ty()) {
+            if start == end || end <= window.start || start >= window.end {
+                continue;
+            }
+            if self.skip.iter().any(|r| r.start <= start && end <= r.end) {
+                continue;
+            }
+            let clipped = start.max(window.start)..end.min(window.end);
+            if is_comment(n.ty()) {
+                if directive(n.text(self.src), start, self.src, self.language) {
+                    leaves.push((clipped, true));
+                }
                 continue;
             }
             let children = n.all_children();
             if children.is_empty() || is_atomic(n.ty()) {
-                leaves.push(start.max(window.start)..end.min(window.end));
+                leaves.push((clipped, false));
             } else {
                 stack.extend(children.into_iter().rev());
             }
         }
-        let mut previous: Option<usize> = None;
-        for leaf in leaves {
-            if previous.is_some_and(|p| p < leaf.start) {
-                self.out.extend_from_slice(&[3, 0]);
+        let src = self.src;
+        let mut previous: Option<&[u8]> = None;
+        let mut previous_end = 0;
+        for (leaf, _) in &leaves {
+            let text = &src[leaf.clone()];
+            let edge = |t: &[u8]| t == b"(" || t == b")" || t == b",";
+            if let Some(prev) = previous {
+                if previous_end < leaf.start && !edge(prev) && !edge(text) {
+                    self.out.extend_from_slice(&[3, 0]);
+                }
             }
-            let src = self.src;
-            self.token(&src[leaf.clone()]);
-            previous = Some(leaf.end);
+            self.token(text);
+            previous = Some(text);
+            previous_end = leaf.end;
         }
     }
 
@@ -1078,6 +1145,11 @@ fn tree_keys(
         skip: Vec::new(),
         nested: Vec::new(),
         out: Vec::new(),
+        macros: if matches!(language, "C" | "C++" | "Objective-C") {
+            function_macros(src)
+        } else {
+            Vec::new()
+        },
     };
     let whole = 0..src.len();
     walk.node(root, &whole);
@@ -1725,6 +1797,20 @@ pub(crate) mod lexical {
             return None;
         }
         let sure = |at: usize| at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1]);
+        // A comment marker where the tokenizer cannot be sure a comment
+        // starts (`1/* a // b */ + 2`) may hide code either way: no keys.
+        let unsure = |at: usize| {
+            !syntax.line_at_start
+                && !sure(at)
+                && (syntax
+                    .line
+                    .iter()
+                    .any(|m| src[at..].starts_with(m.as_bytes()))
+                    || syntax
+                        .block
+                        .iter()
+                        .any(|(o, _)| src[at..].starts_with(o.as_bytes())))
+        };
         let line_marker = |at: usize| {
             if !sure(at) {
                 return None;
@@ -1870,6 +1956,9 @@ pub(crate) mod lexical {
                 i = end;
                 continue;
             }
+            if unsure(i) {
+                return None;
+            }
             flush(&mut out, &mut newline, &mut space);
             separate(&mut out, &mut space, i);
             if let Some(prefix) = syntax
@@ -1992,6 +2081,7 @@ pub(crate) mod lexical {
                 while i < src.len()
                     && !word(src[i])
                     && !bracket(src[i])
+                    && (i == start || !unsure(i))
                     && !src[i].is_ascii_whitespace()
                     && literal(i).is_none()
                     // Each Groovy `/` is weighed on its own: `?/a/` opens a slashy string.

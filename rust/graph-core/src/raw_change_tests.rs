@@ -1317,6 +1317,40 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         razor,
         &razor.replacen("Evil()", "Other()", 1)
     ));
+    // A Razor comment holding a brace does not end the code block.
+    let razor =
+        "@{ @* } *@ var a = \"@*\"; System.Console.WriteLine(1); var b = \"*@\"; }\n<p>x</p>\n";
+    assert!(reported(
+        "Razor",
+        "a.cshtml",
+        razor,
+        &razor.replacen("WriteLine(1)", "WriteLine(2)", 1)
+    ));
+    // A comment opener against a token is not read with certainty.
+    let apex = "public class Foo {\n    public Integer m() {\n        return 1/* note // */ + 2;\n    }\n}\n";
+    assert!(reported(
+        "Apex",
+        "Foo.cls",
+        apex,
+        &apex.replacen("+ 2", "+ 3", 1)
+    ));
+    // Spacing in an ordinary C call is not a change; in a possible macro it is.
+    let c = "#define S(x) #x\nint f(int a, int b) {\n    g(a+b, a);\n    return LOG( a ,b );\n}\n";
+    let replies = parse(
+        "C",
+        "a.c",
+        &[c.to_owned(), c.replacen("g(a+b, a)", "g(a + b,a)", 1)],
+    );
+    assert_eq!(replies[0].module, replies[1].module, "plain call spacing");
+    let replies = parse(
+        "C",
+        "a.c",
+        &[c.to_owned(), c.replacen("LOG( a ,b )", "LOG(a, b)", 1)],
+    );
+    assert_eq!(
+        replies[0].module, replies[1].module,
+        "spacing next to parens and commas"
+    );
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

@@ -156,6 +156,11 @@ fn balanced_from(
             j += find(&src[j + 2..], b"*/")? + 4;
             continue;
         }
+        // A Razor comment inside a code block may hold braces.
+        if !regex && src[j..].starts_with(b"@*") {
+            j += find(&src[j + 2..], b"*@")? + 4;
+            continue;
+        }
         if b == b'"' || b == b'`' {
             j = template_end_at(src, j, level + 1, regex)?;
             continue;
