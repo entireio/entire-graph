@@ -377,8 +377,14 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
                     .copied()
                     .filter(|c| !matches!(c.ty(), b"(" | b")" | b"[" | b"]" | b","))
                     .collect();
+                // Under a credential name, or when the first element has a
+                // credential's shape, it is a value, not a name: no pair.
                 match elements[..] {
-                    [key, value] if string_run(key, src).is_some() => Some((key, value)),
+                    [key, value]
+                        if !named && string_run(key, src).is_some_and(|k| !judged(false, &k)) =>
+                    {
+                        Some((key, value))
+                    }
                     _ => None,
                 }
             }
@@ -390,9 +396,8 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             // Under a credential name every string run is replaced, at any
             // depth; the key itself is a name, not a value.
             stack.push((value, named || secret_name(&name), depth + 1));
-            if string_run(key, src).is_none() {
-                stack.push((key, false, depth + 1));
-            }
+            // The key is a name: judged by its shape only.
+            stack.push((key, false, depth + 1));
             continue;
         }
         stack.extend(children.into_iter().rev().map(|c| (c, named, depth + 1)));
@@ -432,7 +437,7 @@ fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>)> {
         .field(b"arguments")?
         .children()
         .into_iter()
-        .filter(|c| !matches!(c.ty(), b"(" | b")" | b","))
+        .filter(|c| !matches!(c.ty(), b"(" | b")" | b"," | b"comment"))
         .collect();
     let (key, rest) = args.split_first()?;
     string_run(*key, src)?;
@@ -465,6 +470,8 @@ fn fallback(n: Node, src: &[u8]) -> Option<(Node, Node)> {
 // config.get("NAME").
 fn read_name(n: Node, src: &[u8]) -> Option<String> {
     match n.ty() {
+        // A bare name read: password || "…".
+        b"identifier" => Some(String::from_utf8_lossy(trim(n.text(src))).into_owned()),
         b"member_expression" => {
             Some(String::from_utf8_lossy(trim(n.field(b"property")?.text(src))).into_owned())
         }

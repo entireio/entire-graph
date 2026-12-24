@@ -666,6 +666,14 @@ func (state *scanState) track(from, to int) {
 			}
 		case ',', ';':
 			state.endCarry(len(state.stack))
+		case '|', '?':
+			// A fallback after a credential read, composite or not:
+			// process.env.DB_PASSWORD || ["…"], env["API_TOKEN"] ?? {…}.
+			if k > 0 && state.text[k-1] == state.text[k] {
+				if name, ok := readName(state.text[max(0, k-1-maxCarryName) : k-1]); ok && SecretName(name) {
+					state.carry, state.carryDepth = true, len(state.stack)
+				}
+			}
 		case '=', ':':
 			// password = …, token: … : the rest of this expression is the
 			// value of a credential name (a ternary, a fallback, a
@@ -746,6 +754,16 @@ func (state *scanState) openerNamed(index int) bool {
 // read past so the binding before it counts.
 func openerBinding(text string, pos int) bool {
 	prefix := strings.TrimRight(text[max(0, pos-maxBinding):pos], " \t\r\n")
+	// A reader call whose key is credential-shaped names its fallback
+	// arguments, composite ones included: cfg.get("DB_PASSWORD", ["…"]).
+	if text[pos] == '(' && readerCall(text[max(0, pos-maxBinding):pos+1]) {
+		args := text[pos+1 : min(len(text), pos+1+maxBinding)]
+		if first, _, ok := strings.Cut(args, ","); ok {
+			if name, ok := quotedContent(first); ok && SecretName(name) {
+				return true
+			}
+		}
+	}
 	if text[pos] == '(' {
 		callee := len(prefix)
 		for callee > 0 && (isAlnum(prefix[callee-1]) || strings.IndexByte("_$.", prefix[callee-1]) >= 0) {
@@ -787,7 +805,7 @@ func isReadKey(text string, i int) bool {
 		head = strings.TrimRight(head, " \t")
 		return head != "" && (isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0)
 	}
-	return readerCall(prefix)
+	return readerCall(strings.TrimRight(stripBlockComments(prefix), " \t\r\n"))
 }
 
 // matchOpen returns the index of the bracket that opens the group ending at
@@ -808,13 +826,29 @@ func matchOpen(text string) int {
 	return -1
 }
 
-// quotedContent returns the content of text when it is one quoted string.
+// quotedContent returns the content of text when it is one quoted string,
+// block comments around it aside (get(/* note */ "NAME", …)).
 func quotedContent(text string) (string, bool) {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(stripBlockComments(text))
 	if len(text) >= 2 && strings.IndexByte("\"'`", text[0]) >= 0 && text[len(text)-1] == text[0] {
 		return text[1 : len(text)-1], true
 	}
 	return "", false
+}
+
+// stripBlockComments removes /* … */ comments from a short argument text.
+func stripBlockComments(text string) string {
+	for {
+		open := strings.Index(text, "/*")
+		if open < 0 {
+			return text
+		}
+		end := strings.Index(text[open+2:], "*/")
+		if end < 0 {
+			return text
+		}
+		text = text[:open] + text[open+2+end+2:]
+	}
 }
 
 // readName returns the name the read ending at the end of text uses:
