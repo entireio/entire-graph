@@ -1,0 +1,36 @@
+fixture-archive v1
+file "src/Foo.php" 105
+<?php
+namespace App;
+class Foo { public static function make(): Foo { return new Foo(); } const X = 1; }
+
+file "src/Status.php" 53
+<?php
+namespace App;
+enum Status { case A; case B; }
+
+file "src/Use1.php" 129
+<?php
+namespace App\Svc;
+use App\Status;
+class Annot { private Status $s; public function f(Status $x): ?Status { return $x; } }
+
+file "src/Use2.php" 95
+<?php
+namespace App\Svc;
+use App\Foo;
+class Ctor { public function f() { return new Foo(); } }
+
+file "src/Use3.php" 111
+<?php
+namespace App\Svc;
+use App\Status;
+class Inst { public function f($x) { return $x instanceof Status; } }
+
+file "src/Use4.php" 201
+<?php
+namespace App\Svc;
+use App\Status;
+use App\Foo as Bar;
+class Stat { public function f() { return Status::A; } public function g() { return Bar::X; } public function h() { return Bar::make(); } }
+

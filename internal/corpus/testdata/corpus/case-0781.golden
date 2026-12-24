@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic YAML=semantic
+file "cli.py" Python
+file "docker-compose.yaml" YAML
+symbol Python:cli.py:function:run 4-6 "def run()"
+symbol Python:cli.py:function:other 8-9 "def other()"
+symbol YAML:docker-compose.yaml:section:services 1-5 "section services"
+symbol YAML:docker-compose.yaml:resource:compose.service.api 2-5 "docker compose service api"
+CONFIGURES YAML:docker-compose.yaml:resource:compose.service.api -> external:config:compose/image/x pattern 0.82
+CONFIGURES YAML:docker-compose.yaml:resource:compose.service.api -> external:config:compose/service/api pattern 0.9
+DEFINES file:cli.py -> Python:cli.py:function:other exact 1
+DEFINES file:cli.py -> Python:cli.py:function:run exact 1
+DEFINES file:docker-compose.yaml -> YAML:docker-compose.yaml:resource:compose.service.api exact 1
+DEFINES file:docker-compose.yaml -> YAML:docker-compose.yaml:section:services exact 1
+IMPORTS file:cli.py -> external:import:typer name_only 0.8

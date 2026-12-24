@@ -133,6 +133,18 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
 git diff -- internal/sem/testdata
 ```
 
+The fixture corpus in `internal/corpus/testdata` holds about 1,800 small
+fixtures, each exercising one behaviour, with a golden rendering of the
+committed-tree snapshot beside each and a `.gap` note where the recorded
+output is known to be wrong. `TestCorpus` runs it in `go test`. A parser or
+resolver change that moves a fixture's output fails it until the golden is
+regenerated and reviewed; see that directory's README.
+
+```sh
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/corpus \
+  -run 'TestCorpus/corpus/case-0239$' -update
+```
+
 ## Component support
 
 Rust indexes Svelte scripts and Astro front matter by default. The Go

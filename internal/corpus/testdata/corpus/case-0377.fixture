@@ -1,0 +1,31 @@
+fixture-archive v1
+file "plain.lua" 99
+local function add(a, b)
+	return a + b
+end
+
+local function run()
+	return add(1, 2)
+end
+
+return run
+
+file "typed.luau" 281
+type Point = { x: number, y: number }
+
+local function add(a: number, b: number): number
+	return a + b
+end
+
+local function first<T>(xs: { T }): T
+	return xs[1]
+end
+
+local function run(): number
+	local total = 0
+	total += add(1, 2)
+	return first({ total }) :: number
+end
+
+return run
+

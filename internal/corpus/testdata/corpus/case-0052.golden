@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ascii.py" Python
+symbol Python:ascii.py:class:ToolHandler 1-6 "class ToolHandler"
+symbol Python:ascii.py:method:ToolHandler.init 2-3 "def init(self)" in Python:ascii.py:class:ToolHandler
+symbol Python:ascii.py:method:ToolHandler.process 5-6 "def process(self)" in Python:ascii.py:class:ToolHandler
+symbol Python:ascii.py:function:strasse 9-10 "def strasse()"
+symbol Python:ascii.py:function:STRASSE2 13-14 "def STRASSE2()"
+CALLS Python:ascii.py:function:STRASSE2 -> Python:ascii.py:function:strasse exact 0.92
+CALLS Python:ascii.py:method:ToolHandler.process -> Python:ascii.py:method:ToolHandler.init type_inferred 0.9
+CONTAINS Python:ascii.py:class:ToolHandler -> Python:ascii.py:method:ToolHandler.init exact 1
+CONTAINS Python:ascii.py:class:ToolHandler -> Python:ascii.py:method:ToolHandler.process exact 1
+DATA_FLOWS Python:ascii.py:function:strasse -> Python:ascii.py:function:STRASSE2 exact 0.75
+DEFINES file:ascii.py -> Python:ascii.py:class:ToolHandler exact 1
+DEFINES file:ascii.py -> Python:ascii.py:function:STRASSE2 exact 1
+DEFINES file:ascii.py -> Python:ascii.py:function:strasse exact 1
+DEFINES file:ascii.py -> Python:ascii.py:method:ToolHandler.init exact 1
+DEFINES file:ascii.py -> Python:ascii.py:method:ToolHandler.process exact 1

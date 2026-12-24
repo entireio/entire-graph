@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Top.scala" Scala
+symbol Scala:Top.scala:class:Config 1-1 "class Config"
+symbol Scala:Top.scala:class:Other 2-2 "class Other"
+symbol Scala:Top.scala:class:Holder 5-7 "object Holder"
+DEFINES file:Top.scala -> Scala:Top.scala:class:Config exact 1
+DEFINES file:Top.scala -> Scala:Top.scala:class:Holder exact 1
+DEFINES file:Top.scala -> Scala:Top.scala:class:Other exact 1

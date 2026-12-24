@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "core_schema.py" Python
+file "use.py" Python
+symbol Python:core_schema.py:class:IntSchema 1-2 "class IntSchema"
+symbol Python:core_schema.py:function:int_schema 4-5 "def int_schema()"
+symbol Python:use.py:function:a 4-5 "def a()"
+symbol Python:use.py:function:b 7-8 "def b()"
+symbol Python:use.py:function:c 10-11 "def c()"
+CALLS Python:use.py:function:a -> Python:core_schema.py:function:int_schema import_resolved 0.84
+CALLS Python:use.py:function:b -> Python:core_schema.py:function:int_schema import_resolved 0.86
+CALLS Python:use.py:function:c -> Python:core_schema.py:class:IntSchema import_resolved 0.84
+DEFINES file:core_schema.py -> Python:core_schema.py:class:IntSchema exact 1
+DEFINES file:core_schema.py -> Python:core_schema.py:function:int_schema exact 1
+DEFINES file:use.py -> Python:use.py:function:a exact 1
+DEFINES file:use.py -> Python:use.py:function:b exact 1
+DEFINES file:use.py -> Python:use.py:function:c exact 1
+IMPORTS file:use.py -> file:core_schema.py import_resolved 0.88

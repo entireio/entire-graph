@@ -1,0 +1,18 @@
+stats files=4 parsed=4 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/app.ts" TypeScript
+file "src/lib/index.ts" TypeScript
+file "src/lib/math.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/app.ts:function:calc 3-3 "function calc(): number"
+symbol TypeScript:src/lib/math.ts:function:add 1-1 "function add(a: number, b: number): number"
+symbol TypeScript:src/lib/math.ts:function:sub 2-2 "function sub(a: number, b: number): number"
+CALLS TypeScript:src/app.ts:function:calc -> TypeScript:src/lib/math.ts:function:add import_resolved 0.86
+CALLS TypeScript:src/app.ts:function:calc -> TypeScript:src/lib/math.ts:function:sub import_resolved 0.86
+DATA_FLOWS TypeScript:src/lib/math.ts:function:add -> TypeScript:src/app.ts:function:calc import_resolved 0.75
+DEFINES file:src/app.ts -> TypeScript:src/app.ts:function:calc exact 1
+DEFINES file:src/lib/math.ts -> TypeScript:src/lib/math.ts:function:add exact 1
+DEFINES file:src/lib/math.ts -> TypeScript:src/lib/math.ts:function:sub exact 1
+IMPORTS file:src/app.ts -> file:src/lib/index.ts import_resolved 0.9
+IMPORTS file:src/app.ts -> file:src/lib/math.ts import_resolved 0.9
+IMPORTS file:src/lib/index.ts -> file:src/lib/math.ts import_resolved 0.95

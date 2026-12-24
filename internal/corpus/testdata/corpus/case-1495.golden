@@ -1,0 +1,66 @@
+stats files=4 parsed=4 symbols=18 relations=42 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic Python=semantic TypeScript=semantic
+file "A.java" Java
+file "a.kt" Kotlin
+file "a.py" Python
+file "a.ts" TypeScript
+symbol Java:A.java:class:JBase 1-1 "class JBase"
+symbol Java:A.java:method:JBase.init 1-1 "public int init()" in Java:A.java:class:JBase
+symbol Java:A.java:class:JChild 2-4 "class JChild extends JBase"
+symbol Java:A.java:method:JChild.init 3-3 "@Override public int init()" in Java:A.java:class:JChild
+symbol Kotlin:a.kt:class:KBase 1-1 "open class KBase"
+symbol Kotlin:a.kt:method:KBase.init 1-1 "open fun init(): Int" in Kotlin:a.kt:class:KBase
+symbol Kotlin:a.kt:class:KChild 2-4 "class KChild : KBase()"
+symbol Kotlin:a.kt:method:KChild.init 3-3 "override fun init(): Int" in Kotlin:a.kt:class:KChild
+symbol Python:a.py:class:PBase 1-5 "class PBase"
+symbol Python:a.py:method:PBase.__init__ 2-3 "def __init__(self)" in Python:a.py:class:PBase
+symbol Python:a.py:method:PBase.init 4-5 "def init(self)" in Python:a.py:class:PBase
+symbol Python:a.py:class:PChild 7-11 "class PChild(PBase)"
+symbol Python:a.py:method:PChild.__init__ 8-9 "def __init__(self)" in Python:a.py:class:PChild
+symbol Python:a.py:method:PChild.init 10-11 "def init(self)" in Python:a.py:class:PChild
+symbol TypeScript:a.ts:class:Base 1-1 "class Base"
+symbol TypeScript:a.ts:method:Base.init 1-1 "init(): number" in TypeScript:a.ts:class:Base
+symbol TypeScript:a.ts:class:Child 2-4 "class Child extends Base"
+symbol TypeScript:a.ts:method:Child.init 3-3 "init(): number" in TypeScript:a.ts:class:Child
+CALLS Kotlin:a.kt:method:KChild.init -> Kotlin:a.kt:method:KBase.init type_inferred 0.88
+CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.init exact 1
+CONTAINS Java:A.java:class:JChild -> Java:A.java:method:JChild.init exact 1
+CONTAINS Kotlin:a.kt:class:KBase -> Kotlin:a.kt:method:KBase.init exact 1
+CONTAINS Kotlin:a.kt:class:KChild -> Kotlin:a.kt:method:KChild.init exact 1
+CONTAINS Python:a.py:class:PBase -> Python:a.py:method:PBase.__init__ exact 1
+CONTAINS Python:a.py:class:PBase -> Python:a.py:method:PBase.init exact 1
+CONTAINS Python:a.py:class:PChild -> Python:a.py:method:PChild.__init__ exact 1
+CONTAINS Python:a.py:class:PChild -> Python:a.py:method:PChild.init exact 1
+CONTAINS TypeScript:a.ts:class:Base -> TypeScript:a.ts:method:Base.init exact 1
+CONTAINS TypeScript:a.ts:class:Child -> TypeScript:a.ts:method:Child.init exact 1
+DEFINES file:A.java -> Java:A.java:class:JBase exact 1
+DEFINES file:A.java -> Java:A.java:class:JChild exact 1
+DEFINES file:A.java -> Java:A.java:method:JBase.init exact 1
+DEFINES file:A.java -> Java:A.java:method:JChild.init exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:class:KBase exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:class:KChild exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:method:KBase.init exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:method:KChild.init exact 1
+DEFINES file:a.py -> Python:a.py:class:PBase exact 1
+DEFINES file:a.py -> Python:a.py:class:PChild exact 1
+DEFINES file:a.py -> Python:a.py:method:PBase.__init__ exact 1
+DEFINES file:a.py -> Python:a.py:method:PBase.init exact 1
+DEFINES file:a.py -> Python:a.py:method:PChild.__init__ exact 1
+DEFINES file:a.py -> Python:a.py:method:PChild.init exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:class:Base exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:class:Child exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:method:Base.init exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:method:Child.init exact 1
+EXTENDS Java:A.java:class:JChild -> Java:A.java:class:JBase exact 0.9
+EXTENDS Kotlin:a.kt:class:KChild -> Kotlin:a.kt:class:KBase exact 0.9
+EXTENDS Python:a.py:class:PChild -> Python:a.py:class:PBase exact 0.9
+EXTENDS TypeScript:a.ts:class:Child -> TypeScript:a.ts:class:Base exact 0.9
+INHERITS Java:A.java:class:JChild -> Java:A.java:class:JBase exact 0.9
+INHERITS Kotlin:a.kt:class:KChild -> Kotlin:a.kt:class:KBase exact 0.9
+INHERITS Python:a.py:class:PChild -> Python:a.py:class:PBase exact 0.9
+INHERITS TypeScript:a.ts:class:Child -> TypeScript:a.ts:class:Base exact 0.9
+OVERRIDES Java:A.java:method:JChild.init -> Java:A.java:method:JBase.init exact 0.85
+OVERRIDES Kotlin:a.kt:method:KChild.init -> Kotlin:a.kt:method:KBase.init exact 0.85
+OVERRIDES Python:a.py:method:PChild.__init__ -> Python:a.py:method:PBase.__init__ exact 0.85
+OVERRIDES Python:a.py:method:PChild.init -> Python:a.py:method:PBase.init exact 0.85
+OVERRIDES TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Base.init exact 0.85

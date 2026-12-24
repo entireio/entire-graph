@@ -1,0 +1,61 @@
+fixture-archive v1
+file "src/busy.py" 332
+class Ledger:
+    def total(self):
+        return 11
+
+    def other(self):
+        return 2
+
+
+@staticmethod
+def alpha():
+    return Ledger().total()
+
+
+# a comment about beta
+
+def beta():
+    # inner comment
+    return alpha()
+
+
+# leading comment only
+def gamma():
+    # inner only
+    return beta( )
+
+
+def brand_new():
+    return 5
+
+file "src/moved.py" 70
+def moved_fn():
+    return 1
+
+
+def moved_two():
+    return moved_fn()
+
+file "src/test_busy.py" 71
+from src.busy import alpha
+
+
+def test_alpha():
+    assert alpha() == 1
+
+file "src/use.py" 137
+from src.busy import alpha, beta
+
+
+def caller_one():
+    return alpha()
+
+
+def caller_two():
+    return beta()
+
+
+def feat():
+    return 1
+

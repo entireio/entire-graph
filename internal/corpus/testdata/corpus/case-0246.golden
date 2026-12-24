@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a/src/Main.kt" Kotlin
+file "b/UUID.kt" Kotlin
+file "b/ui/theme/Color.kt" Kotlin
+symbol Kotlin:a/src/Main.kt:function:paint 5-5 "fun paint(): Int"
+symbol Kotlin:a/src/Main.kt:function:id 6-6 "fun id(): String"
+symbol Kotlin:b/UUID.kt:class:UUID 2-2 "class UUID"
+symbol Kotlin:b/UUID.kt:class:UUID.Companion 2-2 "companion object" in Kotlin:b/UUID.kt:class:UUID
+symbol Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID 2-2 "fun randomUUID()" in Kotlin:b/UUID.kt:class:UUID.Companion
+symbol Kotlin:b/ui/theme/Color.kt:class:Color 4-4 "class Color"
+CALLS Kotlin:a/src/Main.kt:function:id -> external:symbol:java.util.UUID.randomUUID import_external 0.78
+CONSTRUCTS Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID -> Kotlin:b/UUID.kt:class:UUID exact 0.92
+CONTAINS Kotlin:b/UUID.kt:class:UUID.Companion -> Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID exact 1
+CONTAINS Kotlin:b/UUID.kt:class:UUID -> Kotlin:b/UUID.kt:class:UUID.Companion exact 1
+DEFINES file:a/src/Main.kt -> Kotlin:a/src/Main.kt:function:id exact 1
+DEFINES file:a/src/Main.kt -> Kotlin:a/src/Main.kt:function:paint exact 1
+DEFINES file:b/UUID.kt -> Kotlin:b/UUID.kt:class:UUID exact 1
+DEFINES file:b/UUID.kt -> Kotlin:b/UUID.kt:class:UUID.Companion exact 1
+DEFINES file:b/UUID.kt -> Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID exact 1
+DEFINES file:b/ui/theme/Color.kt -> Kotlin:b/ui/theme/Color.kt:class:Color exact 1
+IMPORTS file:a/src/Main.kt -> external:import:android.graphics.Color name_only 0.8
+IMPORTS file:a/src/Main.kt -> external:import:java.util.UUID name_only 0.8

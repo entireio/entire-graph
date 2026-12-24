@@ -1,0 +1,37 @@
+stats files=3 parsed=3 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+file "repos.ts" TypeScript
+symbol TypeScript:a.ts:class:A 2-2 "class A"
+symbol TypeScript:a.ts:method:A.go 2-2 "go()" in TypeScript:a.ts:class:A
+symbol TypeScript:a.ts:field:A.repo 2-2 "repo : RepoA" in TypeScript:a.ts:class:A
+symbol TypeScript:b.ts:class:B 2-2 "class B"
+symbol TypeScript:b.ts:method:B.go 2-2 "go()" in TypeScript:b.ts:class:B
+symbol TypeScript:b.ts:field:B.repo 2-2 "repo : RepoB" in TypeScript:b.ts:class:B
+symbol TypeScript:repos.ts:class:RepoA 1-1 "class RepoA"
+symbol TypeScript:repos.ts:method:RepoA.save 1-1 "save()" in TypeScript:repos.ts:class:RepoA
+symbol TypeScript:repos.ts:class:RepoB 2-2 "class RepoB"
+symbol TypeScript:repos.ts:method:RepoB.save 2-2 "save()" in TypeScript:repos.ts:class:RepoB
+CALLS TypeScript:a.ts:method:A.go -> TypeScript:repos.ts:method:RepoA.save type_inferred 0.8
+CALLS TypeScript:b.ts:method:B.go -> TypeScript:repos.ts:method:RepoB.save type_inferred 0.8
+CONTAINS TypeScript:a.ts:class:A -> TypeScript:a.ts:field:A.repo exact 1
+CONTAINS TypeScript:a.ts:class:A -> TypeScript:a.ts:method:A.go exact 1
+CONTAINS TypeScript:b.ts:class:B -> TypeScript:b.ts:field:B.repo exact 1
+CONTAINS TypeScript:b.ts:class:B -> TypeScript:b.ts:method:B.go exact 1
+CONTAINS TypeScript:repos.ts:class:RepoA -> TypeScript:repos.ts:method:RepoA.save exact 1
+CONTAINS TypeScript:repos.ts:class:RepoB -> TypeScript:repos.ts:method:RepoB.save exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:class:A exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:field:A.repo exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:method:A.go exact 1
+DEFINES file:b.ts -> TypeScript:b.ts:class:B exact 1
+DEFINES file:b.ts -> TypeScript:b.ts:field:B.repo exact 1
+DEFINES file:b.ts -> TypeScript:b.ts:method:B.go exact 1
+DEFINES file:repos.ts -> TypeScript:repos.ts:class:RepoA exact 1
+DEFINES file:repos.ts -> TypeScript:repos.ts:class:RepoB exact 1
+DEFINES file:repos.ts -> TypeScript:repos.ts:method:RepoA.save exact 1
+DEFINES file:repos.ts -> TypeScript:repos.ts:method:RepoB.save exact 1
+IMPORTS file:a.ts -> file:repos.ts import_resolved 0.95
+IMPORTS file:b.ts -> file:repos.ts import_resolved 0.95
+READS_FIELD TypeScript:a.ts:method:A.go -> TypeScript:a.ts:field:A.repo type_inferred 0.9
+READS_FIELD TypeScript:b.ts:method:B.go -> TypeScript:b.ts:field:B.repo type_inferred 0.9

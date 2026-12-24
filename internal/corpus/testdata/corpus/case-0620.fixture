@@ -1,0 +1,22 @@
+fixture-archive v1
+file ".graphignore" 38
+vendor/  # legacy code
+logs/ # x
+ctl/
+
+file "ctl/c.py" 24
+def ctl():
+    return 1
+
+file "keep.py" 25
+def keep():
+    return 1
+
+file "logs/l.py" 25
+def logf():
+    return 1
+
+file "vendor/v.py" 25
+def vend():
+    return 1
+

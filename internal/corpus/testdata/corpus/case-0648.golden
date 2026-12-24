@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=8 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:handler 3-4 "def handler(x)"
+symbol Python:a.py:function:other 5-6 "def other(x)"
+symbol Python:a.py:function:direct 7-8 "def direct()"
+symbol Python:a.py:function:via_submit 9-10 "def via_submit(pool)"
+symbol Python:a.py:function:via_thread 11-12 "def via_thread()"
+symbol Python:a.py:function:bind 14-16 "def bind()"
+symbol Python:a.py:function:make 17-18 "def make()"
+symbol Python:a.py:function:dispatch 19-21 "def dispatch(obj)"
+CALLS Python:a.py:function:direct -> Python:a.py:function:handler exact 0.92
+CALLS Python:a.py:function:via_thread -> external:symbol:threading.Thread import_external 0.78
+DATA_FLOWS Python:a.py:function:handler -> Python:a.py:function:direct exact 0.75
+DEFINES file:a.py -> Python:a.py:function:bind exact 1
+DEFINES file:a.py -> Python:a.py:function:direct exact 1
+DEFINES file:a.py -> Python:a.py:function:dispatch exact 1
+DEFINES file:a.py -> Python:a.py:function:handler exact 1
+DEFINES file:a.py -> Python:a.py:function:make exact 1
+DEFINES file:a.py -> Python:a.py:function:other exact 1
+DEFINES file:a.py -> Python:a.py:function:via_submit exact 1
+DEFINES file:a.py -> Python:a.py:function:via_thread exact 1
+IMPORTS file:a.py -> external:import:concurrent.futures name_only 0.8
+IMPORTS file:a.py -> external:import:threading name_only 0.8

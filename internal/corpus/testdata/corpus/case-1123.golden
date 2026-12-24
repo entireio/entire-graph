@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages HCL=semantic
+file "main.tf" HCL
+symbol HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3 1-1 "provider \"aws\""
+symbol HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3#2 2-5 "provider \"aws\""
+symbol HCL:main.tf:block:resource.aws_instance.w 6-9 "resource \"aws_instance\" \"w\""
+symbol HCL:main.tf:block:resource.aws_instance.e 10-12 "resource \"aws_instance\" \"e\""
+CONFIGURES HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3#2 -> external:config:provider.aws pattern 0.9
+CONFIGURES HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3 -> external:config:provider.aws pattern 0.9
+CONFIGURES HCL:main.tf:block:resource.aws_instance.e -> external:config:aws_instance.e pattern 0.9
+CONFIGURES HCL:main.tf:block:resource.aws_instance.w -> external:config:aws_instance.w pattern 0.9
+DEFINES file:main.tf -> HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3 exact 1
+DEFINES file:main.tf -> HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3#2 exact 1
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_instance.e exact 1
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_instance.w exact 1

@@ -1,0 +1,5 @@
+fixture-archive v1
+file "real/d.py" 25
+def deep():
+    return 1
+

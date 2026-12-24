@@ -1,0 +1,42 @@
+fixture-archive v1
+file "src/components/Btn.svelte" 162
+<div class="x">hello</div>
+
+<script lang="ts">
+  import { slugify } from "../lib/util";
+  export function label(s: string) {
+    return slugify(s);
+  }
+</script>
+
+file "src/components/Card.astro" 335
+---
+import { formatDate } from "../lib/util";
+interface Props { date: string }
+
+function renderDate(d: string) {
+  return formatDate(d);
+}
+const out = renderDate(Astro.props.date);
+---
+<Layout>
+  <p>{out}</p>
+  <script>
+    import { slugify } from "../lib/util";
+    function onClick() { return slugify("a b"); }
+  </script>
+</Layout>
+
+file "src/components/V.vue" 153
+<template><div/></template>
+<script setup lang="ts">
+import { slugify } from "../lib/util";
+function label(s: string) {
+  return slugify(s);
+}
+</script>
+
+file "src/lib/util.ts" 117
+export function formatDate(d: string): string { return d; }
+export function slugify(s: string): string { return s; }
+

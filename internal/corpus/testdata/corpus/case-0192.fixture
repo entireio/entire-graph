@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.py" 55
+def old():
+    return 2
+
+def added():
+    return old()
+
+file "b.py" 34
+def brand_new():
+    return old()
+

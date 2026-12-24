@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "factory.js" JavaScript
+symbol JavaScript:factory.js:function:helper 1-1 "function helper()"
+symbol JavaScript:factory.js:function:createApi 2-11 "function createApi()"
+symbol JavaScript:factory.js:method:api.load 4-6 "api.load = async function load() {"
+symbol JavaScript:factory.js:function:load 4-6 "async function load()" in JavaScript:factory.js:function:createApi
+symbol JavaScript:factory.js:method:api.save 7-9 "api.save = function () {"
+CALLS JavaScript:factory.js:function:createApi -> JavaScript:factory.js:function:helper exact 0.92
+CALLS JavaScript:factory.js:function:createApi -> JavaScript:factory.js:method:api.load exact 0.82
+CALLS JavaScript:factory.js:function:load -> JavaScript:factory.js:function:helper exact 0.92
+CALLS JavaScript:factory.js:method:api.load -> JavaScript:factory.js:function:helper exact 0.92
+CALLS JavaScript:factory.js:method:api.save -> JavaScript:factory.js:method:api.load exact 0.82
+CONTAINS JavaScript:factory.js:function:createApi -> JavaScript:factory.js:function:load exact 1
+DATA_FLOWS JavaScript:factory.js:function:helper -> JavaScript:factory.js:function:createApi exact 0.75
+DATA_FLOWS JavaScript:factory.js:function:helper -> JavaScript:factory.js:function:load exact 0.75
+DATA_FLOWS JavaScript:factory.js:function:helper -> JavaScript:factory.js:method:api.load exact 0.75
+DEFINES file:factory.js -> JavaScript:factory.js:function:createApi exact 1
+DEFINES file:factory.js -> JavaScript:factory.js:function:helper exact 1
+DEFINES file:factory.js -> JavaScript:factory.js:function:load exact 1
+DEFINES file:factory.js -> JavaScript:factory.js:method:api.load exact 1
+DEFINES file:factory.js -> JavaScript:factory.js:method:api.save exact 1
+SIMILAR_TO JavaScript:factory.js:function:load -> JavaScript:factory.js:method:api.load pattern 1

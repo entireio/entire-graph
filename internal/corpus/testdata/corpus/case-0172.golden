@@ -1,0 +1,31 @@
+stats files=6 parsed=6 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages Bash=semantic JSON=inventory-only JavaScript=semantic YAML=semantic
+file ".github/workflows/ci.yml" YAML
+file "docker-compose.yml" YAML
+file "package.json" JSON
+file "scripts/check.js" JavaScript
+file "scripts/deploy.sh" Bash
+file "settings.yaml" YAML
+symbol YAML:.github/workflows/ci.yml:workflow:ci 1-15 "workflow ci"
+symbol YAML:.github/workflows/ci.yml:section:on 2-2 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
+symbol YAML:.github/workflows/ci.yml:job:jobs.build 4-9 "job jobs.build"
+symbol YAML:.github/workflows/ci.yml:job:jobs.test 10-15 "job jobs.test"
+symbol YAML:docker-compose.yml:section:services 1-7 "section services"
+symbol YAML:docker-compose.yml:resource:compose.service.web 2-7 "docker compose service web"
+symbol YAML:settings.yaml:section:key 1-2 "section key"
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.test -> external:config:github-actions/test pattern 0.85
+CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/image/nginx pattern 0.82
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/service/web pattern 0.9
+CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.test exact 1
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.web exact 1
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:services exact 1
+DEFINES file:settings.yaml -> YAML:settings.yaml:section:key exact 1
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.test -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1

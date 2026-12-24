@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "api/api.ts" TypeScript
+symbol TypeScript:api/api.ts:function:apiFn 1-1 "function apiFn()"
+DEFINES file:api/api.ts -> TypeScript:api/api.ts:function:apiFn exact 1

@@ -1,0 +1,53 @@
+stats files=4 parsed=4 symbols=16 relations=31 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A1.cs" C#
+file "A2.cs" C#
+file "U.cs" C#
+file "Z.cs" C#
+symbol C#:A1.cs:class:Engine 2-2 "public partial class Engine"
+symbol C#:A1.cs:method:Engine.Start 2-2 "public void Start()" in C#:A1.cs:class:Engine
+symbol C#:A1.cs:class:Inner 3-3 "public partial class Inner"
+symbol C#:A1.cs:method:Inner.A 3-3 "public void A()" in C#:A1.cs:class:Inner
+symbol C#:A1.cs:class:Outer 3-3 "public partial class Outer"
+symbol C#:A2.cs:class:Engine 2-2 "public partial class Engine"
+symbol C#:A2.cs:method:Engine.Helper 2-2 "public void Helper()" in C#:A2.cs:class:Engine
+symbol C#:A2.cs:method:Engine.Helper2 2-2 "public void Helper2()" in C#:A2.cs:class:Engine
+symbol C#:A2.cs:class:Inner 3-3 "public partial class Inner"
+symbol C#:A2.cs:method:Inner.B 3-3 "public void B()" in C#:A2.cs:class:Inner
+symbol C#:A2.cs:class:Outer 3-3 "public partial class Outer"
+symbol C#:U.cs:class:U 1-1 "public class U"
+symbol C#:U.cs:method:U.Go 1-1 "public void Go(Engine e)" in C#:U.cs:class:U
+symbol C#:Z.cs:class:Unrelated 1-1 "public class Unrelated"
+symbol C#:Z.cs:method:Unrelated.B 1-1 "public void B()" in C#:Z.cs:class:Unrelated
+symbol C#:Z.cs:method:Unrelated.Helper 1-1 "public void Helper()" in C#:Z.cs:class:Unrelated
+CALLS C#:A1.cs:method:Engine.Start -> C#:A2.cs:method:Engine.Helper2 type_inferred 0.9
+CALLS C#:U.cs:method:U.Go -> C#:A1.cs:method:Engine.Start type_inferred 0.83
+CALLS C#:U.cs:method:U.Go -> C#:A2.cs:method:Engine.Helper type_inferred 0.83
+CONTAINS C#:A1.cs:class:Engine -> C#:A1.cs:method:Engine.Start exact 1
+CONTAINS C#:A1.cs:class:Engine -> C#:A2.cs:method:Engine.Helper exact 1
+CONTAINS C#:A1.cs:class:Engine -> C#:A2.cs:method:Engine.Helper2 exact 1
+CONTAINS C#:A1.cs:class:Inner -> C#:A1.cs:method:Inner.A exact 1
+CONTAINS C#:A1.cs:class:Inner -> C#:A2.cs:method:Inner.B exact 1
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Go exact 1
+CONTAINS C#:Z.cs:class:Unrelated -> C#:Z.cs:method:Unrelated.B exact 1
+CONTAINS C#:Z.cs:class:Unrelated -> C#:Z.cs:method:Unrelated.Helper exact 1
+DEFINES file:A1.cs -> C#:A1.cs:class:Engine exact 1
+DEFINES file:A1.cs -> C#:A1.cs:class:Inner exact 1
+DEFINES file:A1.cs -> C#:A1.cs:class:Outer exact 1
+DEFINES file:A1.cs -> C#:A1.cs:method:Engine.Start exact 1
+DEFINES file:A1.cs -> C#:A1.cs:method:Inner.A exact 1
+DEFINES file:A2.cs -> C#:A2.cs:class:Engine exact 1
+DEFINES file:A2.cs -> C#:A2.cs:class:Inner exact 1
+DEFINES file:A2.cs -> C#:A2.cs:class:Outer exact 1
+DEFINES file:A2.cs -> C#:A2.cs:method:Engine.Helper exact 1
+DEFINES file:A2.cs -> C#:A2.cs:method:Engine.Helper2 exact 1
+DEFINES file:A2.cs -> C#:A2.cs:method:Inner.B exact 1
+DEFINES file:U.cs -> C#:U.cs:class:U exact 1
+DEFINES file:U.cs -> C#:U.cs:method:U.Go exact 1
+DEFINES file:Z.cs -> C#:Z.cs:class:Unrelated exact 1
+DEFINES file:Z.cs -> C#:Z.cs:method:Unrelated.B exact 1
+DEFINES file:Z.cs -> C#:Z.cs:method:Unrelated.Helper exact 1
+PARAM_TYPE C#:U.cs:method:U.Go -> C#:A1.cs:class:Engine import_resolved 0.85
+SIMILAR_TO C#:A2.cs:method:Engine.Helper -> C#:A2.cs:method:Engine.Helper2 pattern 1
+SIMILAR_TO C#:Z.cs:method:Unrelated.B -> C#:Z.cs:method:Unrelated.Helper pattern 1
+USES_TYPE C#:U.cs:method:U.Go -> C#:A1.cs:class:Engine import_resolved 0.85

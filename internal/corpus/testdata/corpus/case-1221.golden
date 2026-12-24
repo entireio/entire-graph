@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "api.ts" TypeScript
+file "main.ts" TypeScript
+symbol TypeScript:api.ts:function:fetchIt 1-1 "function fetchIt(): number"
+symbol TypeScript:main.ts:function:run 2-2 "function run()"
+CALLS TypeScript:main.ts:function:run -> TypeScript:api.ts:function:fetchIt import_resolved 0.86
+DATA_FLOWS TypeScript:api.ts:function:fetchIt -> TypeScript:main.ts:function:run import_resolved 0.75
+DEFINES file:api.ts -> TypeScript:api.ts:function:fetchIt exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1
+IMPORTS file:main.ts -> file:api.ts import_resolved 0.95

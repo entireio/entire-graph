@@ -1,0 +1,30 @@
+fixture-archive v1
+file "src/gen.js" 122
+export function* jgen() {
+  yield jhelper();
+}
+function jhelper() { return 1; }
+export function juse() { return jgen(); }
+
+file "src/gen.ts" 197
+export function* gen() {
+  yield 1;
+}
+function* priv() {
+  yield helper();
+}
+function helper() { return 1; }
+export function useGen() {
+  return gen();
+}
+export async function* agen() { yield 1; }
+
+file "src/ns.ts" 155
+export namespace Foo {
+  export function inner() { return 1; }
+  export class Inside {}
+}
+export namespace Bar {
+  export function inner() { return 2; }
+}
+

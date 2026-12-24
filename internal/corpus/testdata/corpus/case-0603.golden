@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "service-account-keys/prod.py" Python
+symbol Python:app.py:function:app 1-2 "def app()"
+symbol Python:service-account-keys/prod.py:function:prod 1-2 "def prod()"
+DEFINES file:app.py -> Python:app.py:function:app exact 1
+DEFINES file:service-account-keys/prod.py -> Python:service-account-keys/prod.py:function:prod exact 1

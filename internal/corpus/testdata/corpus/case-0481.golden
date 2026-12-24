@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "real/d.py" Python
+symbol Python:real/d.py:function:deep 1-2 "def deep()"
+DEFINES file:real/d.py -> Python:real/d.py:function:deep exact 1

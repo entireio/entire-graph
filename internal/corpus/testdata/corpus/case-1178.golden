@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "t.ts" TypeScript
+symbol TypeScript:t.ts:interface:Store 1-1 "interface Store"
+symbol TypeScript:t.ts:field:Store.n 1-1 "n : number" in TypeScript:t.ts:interface:Store
+symbol TypeScript:t.ts:interface:Ports 2-2 "interface Ports"
+symbol TypeScript:t.ts:field:Ports.cb 2-2 "cb : () => number" in TypeScript:t.ts:interface:Ports
+symbol TypeScript:t.ts:field:Ports.count 2-2 "count : Store['n']" in TypeScript:t.ts:interface:Ports
+symbol TypeScript:t.ts:field:Ports.exec 2-2 "exec : Store['run']" in TypeScript:t.ts:interface:Ports
+symbol TypeScript:t.ts:function:go 3-3 "function go(p: Ports)"
+CONTAINS TypeScript:t.ts:interface:Ports -> TypeScript:t.ts:field:Ports.cb exact 1
+CONTAINS TypeScript:t.ts:interface:Ports -> TypeScript:t.ts:field:Ports.count exact 1
+CONTAINS TypeScript:t.ts:interface:Ports -> TypeScript:t.ts:field:Ports.exec exact 1
+CONTAINS TypeScript:t.ts:interface:Store -> TypeScript:t.ts:field:Store.n exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:field:Ports.cb exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:field:Ports.count exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:field:Ports.exec exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:field:Store.n exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:function:go exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:interface:Ports exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:interface:Store exact 1
+PARAM_TYPE TypeScript:t.ts:function:go -> TypeScript:t.ts:interface:Ports exact 0.85
+USES_TYPE TypeScript:t.ts:function:go -> TypeScript:t.ts:interface:Ports exact 0.85

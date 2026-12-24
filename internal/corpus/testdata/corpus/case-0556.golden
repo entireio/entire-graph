@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Greeter.h" Objective-C
+file "Greeter.m" Objective-C
+symbol Objective-C:Greeter.h:class:Greeter 2-5 "@interface Greeter : NSObject - (void)greet; - (void)run; @end"
+symbol Objective-C:Greeter.m:class:Greeter 2-8 "@implementation Greeter - (void)greet { } - (void)run { [self greet]; } @end"
+symbol Objective-C:Greeter.m:method:Greeter.greet 3-4 "- (void)greet" in Objective-C:Greeter.m:class:Greeter
+symbol Objective-C:Greeter.m:method:Greeter.run 5-7 "- (void)run" in Objective-C:Greeter.m:class:Greeter
+CALLS Objective-C:Greeter.m:method:Greeter.run -> Objective-C:Greeter.m:method:Greeter.greet type_inferred 0.9
+CONTAINS Objective-C:Greeter.m:class:Greeter -> Objective-C:Greeter.m:method:Greeter.greet exact 1
+CONTAINS Objective-C:Greeter.m:class:Greeter -> Objective-C:Greeter.m:method:Greeter.run exact 1
+DEFINES file:Greeter.h -> Objective-C:Greeter.h:class:Greeter exact 1
+DEFINES file:Greeter.m -> Objective-C:Greeter.m:class:Greeter exact 1
+DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.greet exact 1
+DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.run exact 1
+EXTENDS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8
+INHERITS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8

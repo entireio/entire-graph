@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Status.kt" Kotlin
+file "use.kt" Kotlin
+symbol Kotlin:Status.kt:enum:Status 2-5 "enum class Status { OK, FAIL; fun log() {} }"
+symbol Kotlin:Status.kt:field:Status.FAIL 3-3 "FAIL" in Kotlin:Status.kt:enum:Status
+symbol Kotlin:Status.kt:field:Status.OK 3-3 "OK" in Kotlin:Status.kt:enum:Status
+symbol Kotlin:Status.kt:method:Status.log 4-4 "fun log()" in Kotlin:Status.kt:enum:Status
+symbol Kotlin:use.kt:class:U 3-7 "class U"
+symbol Kotlin:use.kt:method:U.one 4-4 "fun one()" in Kotlin:use.kt:class:U
+symbol Kotlin:use.kt:method:U.two 5-5 "fun two()" in Kotlin:use.kt:class:U
+symbol Kotlin:use.kt:method:U.ctl 6-6 "fun ctl(s: Status)" in Kotlin:use.kt:class:U
+CALLS Kotlin:use.kt:method:U.ctl -> Kotlin:Status.kt:method:Status.log type_inferred 0.83
+CONTAINS Kotlin:Status.kt:enum:Status -> Kotlin:Status.kt:field:Status.FAIL exact 1
+CONTAINS Kotlin:Status.kt:enum:Status -> Kotlin:Status.kt:field:Status.OK exact 1
+CONTAINS Kotlin:Status.kt:enum:Status -> Kotlin:Status.kt:method:Status.log exact 1
+CONTAINS Kotlin:use.kt:class:U -> Kotlin:use.kt:method:U.ctl exact 1
+CONTAINS Kotlin:use.kt:class:U -> Kotlin:use.kt:method:U.one exact 1
+CONTAINS Kotlin:use.kt:class:U -> Kotlin:use.kt:method:U.two exact 1
+DEFINES file:Status.kt -> Kotlin:Status.kt:enum:Status exact 1
+DEFINES file:Status.kt -> Kotlin:Status.kt:field:Status.FAIL exact 1
+DEFINES file:Status.kt -> Kotlin:Status.kt:field:Status.OK exact 1
+DEFINES file:Status.kt -> Kotlin:Status.kt:method:Status.log exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:class:U exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:U.ctl exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:U.one exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:U.two exact 1
+IMPORTS file:use.kt -> file:Status.kt import_resolved 0.9
+PARAM_TYPE Kotlin:use.kt:method:U.ctl -> Kotlin:Status.kt:enum:Status import_resolved 0.85
+USES_TYPE Kotlin:use.kt:method:U.ctl -> Kotlin:Status.kt:enum:Status import_resolved 0.85

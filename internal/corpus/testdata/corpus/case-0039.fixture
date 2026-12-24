@@ -1,0 +1,12 @@
+fixture-archive v1
+file "p.clj" 195
+(ns app.p)
+(defprotocol Shape
+  (area [this])
+  (perimeter [this]))
+(defrecord Sq [s]
+  Shape
+  (area [this] (* s s))
+  (perimeter [this] (* 4 s)))
+(defn total [sh] (+ (area sh) (perimeter sh)))
+

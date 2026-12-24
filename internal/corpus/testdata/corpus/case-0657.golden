@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Pascal=semantic
+file "u.pas" Pascal
+symbol Pascal:u.pas:unit:u 1-10 "unit u;"
+symbol Pascal:u.pas:class:TA 3-5 "TA = class" in Pascal:u.pas:unit:u
+symbol Pascal:u.pas:method:TA.Go 7-9 "procedure TA.Go;" in Pascal:u.pas:class:TA
+CONTAINS Pascal:u.pas:class:TA -> Pascal:u.pas:method:TA.Go exact 1
+CONTAINS Pascal:u.pas:unit:u -> Pascal:u.pas:class:TA exact 1
+DEFINES file:u.pas -> Pascal:u.pas:class:TA exact 1
+DEFINES file:u.pas -> Pascal:u.pas:method:TA.Go exact 1
+DEFINES file:u.pas -> Pascal:u.pas:unit:u exact 1

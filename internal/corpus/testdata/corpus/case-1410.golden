@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages GDScript=semantic GLSL=inventory-only
+file "cell.glsl" GLSL
+file "probe.gd" GDScript
+symbol GLSL:cell.glsl:document:cell 1-6 "glsl document cell"
+symbol GDScript:probe.gd:class:PerspectiveProbe 1-12 "class PerspectiveProbe"
+symbol GDScript:probe.gd:signal:PerspectiveProbe.done 4-4 "signal done" in GDScript:probe.gd:class:PerspectiveProbe
+symbol GDScript:probe.gd:function:PerspectiveProbe.helper 8-9 "func helper(a):" in GDScript:probe.gd:class:PerspectiveProbe
+symbol GDScript:probe.gd:function:PerspectiveProbe.run 11-12 "func run():" in GDScript:probe.gd:class:PerspectiveProbe
+CALLS GDScript:probe.gd:function:PerspectiveProbe.run -> GDScript:probe.gd:function:PerspectiveProbe.helper exact 0.95
+CONTAINS GDScript:probe.gd:class:PerspectiveProbe -> GDScript:probe.gd:function:PerspectiveProbe.helper exact 1
+CONTAINS GDScript:probe.gd:class:PerspectiveProbe -> GDScript:probe.gd:function:PerspectiveProbe.run exact 1
+CONTAINS GDScript:probe.gd:class:PerspectiveProbe -> GDScript:probe.gd:signal:PerspectiveProbe.done exact 1
+DATA_FLOWS GDScript:probe.gd:function:PerspectiveProbe.helper -> GDScript:probe.gd:function:PerspectiveProbe.run exact 0.75
+DEFINES file:cell.glsl -> GLSL:cell.glsl:document:cell exact 1
+DEFINES file:probe.gd -> GDScript:probe.gd:class:PerspectiveProbe exact 1
+DEFINES file:probe.gd -> GDScript:probe.gd:function:PerspectiveProbe.helper exact 1
+DEFINES file:probe.gd -> GDScript:probe.gd:function:PerspectiveProbe.run exact 1
+DEFINES file:probe.gd -> GDScript:probe.gd:signal:PerspectiveProbe.done exact 1
+EXTENDS GDScript:probe.gd:class:PerspectiveProbe -> external:type:Node name_only 0.75
+INHERITS GDScript:probe.gd:class:PerspectiveProbe -> external:type:Node name_only 0.75

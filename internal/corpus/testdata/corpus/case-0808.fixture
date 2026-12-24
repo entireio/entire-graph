@@ -1,0 +1,13 @@
+fixture-archive v1
+file "g.lua" 104
+function _gsave() return 1 end
+function gsave() return _gsave() end
+function callg() return gsave() end
+
+file "h.lua" 203
+local function _dump() return 1 end
+local function dump() return _dump() end
+local function calldump() return dump() end
+local function other() return 2 end
+local function callother() return other() end
+

@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic PHP=semantic
+file "page.php" PHP
+file "plain.js" JavaScript
+symbol PHP:page.php:function:render_page 2-2 "function render_page()"
+symbol JavaScript:plain.js:function:loadPlain 1-1 "function loadPlain()"
+symbol JavaScript:plain.js:function:initPlain 2-2 "function initPlain()"
+CALLS JavaScript:plain.js:function:loadPlain -> JavaScript:plain.js:function:initPlain exact 0.92
+DATA_FLOWS JavaScript:plain.js:function:initPlain -> JavaScript:plain.js:function:loadPlain exact 0.75
+DEFINES file:page.php -> PHP:page.php:function:render_page exact 1
+DEFINES file:plain.js -> JavaScript:plain.js:function:initPlain exact 1
+DEFINES file:plain.js -> JavaScript:plain.js:function:loadPlain exact 1

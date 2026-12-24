@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Holder.cs" C#
+file "Other.cs" C#
+file "U.cs" C#
+symbol C#:Holder.cs:class:Engine 1-1 "public static class Engine"
+symbol C#:Holder.cs:class:Job 1-1 "public class Job"
+symbol C#:Holder.cs:method:Job.Run 1-1 "public void Run()" in C#:Holder.cs:class:Job
+symbol C#:Other.cs:class:Job 1-1 "public class Job"
+symbol C#:Other.cs:method:Job.Run 1-1 "public void Run()" in C#:Other.cs:class:Job
+symbol C#:U.cs:class:U 3-5 "public class U"
+symbol C#:U.cs:method:U.Go 4-4 "public void Go()" in C#:U.cs:class:U
+CONTAINS C#:Holder.cs:class:Job -> C#:Holder.cs:method:Job.Run exact 1
+CONTAINS C#:Other.cs:class:Job -> C#:Other.cs:method:Job.Run exact 1
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Go exact 1
+DEFINES file:Holder.cs -> C#:Holder.cs:class:Engine exact 1
+DEFINES file:Holder.cs -> C#:Holder.cs:class:Job exact 1
+DEFINES file:Holder.cs -> C#:Holder.cs:method:Job.Run exact 1
+DEFINES file:Other.cs -> C#:Other.cs:class:Job exact 1
+DEFINES file:Other.cs -> C#:Other.cs:method:Job.Run exact 1
+DEFINES file:U.cs -> C#:U.cs:class:U exact 1
+DEFINES file:U.cs -> C#:U.cs:method:U.Go exact 1

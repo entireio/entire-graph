@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "s.py" Python
+symbol Python:s.py:function:f 5-8 "def f(): # leading comment"
+DEFINES file:s.py -> Python:s.py:function:f exact 1

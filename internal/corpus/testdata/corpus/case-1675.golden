@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=9 relations=26 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "m.jl" Julia
+symbol Julia:m.jl:module:Shapes 1-28 "module Shapes"
+symbol Julia:m.jl:type:Shape 3-3 "abstract type Shape end" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:type:Tiny 4-4 "primitive type Tiny 8 end" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:struct:Circle 7-9 "struct Circle <: Shape" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:method:Shapes.area 11-11 "area(c::Circle)" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:method:Shapes.perimeter 13-15 "function perimeter(c::Circle) where {T}" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:function:Base.show 17-17 "Base.show(io::IO, c::Circle)"
+symbol Julia:m.jl:method:Shapes.twice 19-21 "macro twice(ex)" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:method:Shapes.total 23-26 "function total(cs)" in Julia:m.jl:module:Shapes
+CALLS Julia:m.jl:method:Shapes.total -> Julia:m.jl:method:Shapes.perimeter exact 0.92
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.area exact 1
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.perimeter exact 1
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.total exact 1
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.twice exact 1
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:struct:Circle exact 1
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:type:Shape exact 1
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:type:Tiny exact 1
+DATA_FLOWS Julia:m.jl:method:Shapes.total -> Julia:m.jl:method:Shapes.perimeter exact 0.7
+DEFINES file:m.jl -> Julia:m.jl:function:Base.show exact 1
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.area exact 1
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.perimeter exact 1
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.total exact 1
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.twice exact 1
+DEFINES file:m.jl -> Julia:m.jl:module:Shapes exact 1
+DEFINES file:m.jl -> Julia:m.jl:struct:Circle exact 1
+DEFINES file:m.jl -> Julia:m.jl:type:Shape exact 1
+DEFINES file:m.jl -> Julia:m.jl:type:Tiny exact 1
+EXTENDS Julia:m.jl:struct:Circle -> Julia:m.jl:type:Shape exact 0.9
+INHERITS Julia:m.jl:struct:Circle -> Julia:m.jl:type:Shape exact 0.9
+PARAM_TYPE Julia:m.jl:function:Base.show -> Julia:m.jl:struct:Circle exact 0.85
+PARAM_TYPE Julia:m.jl:method:Shapes.area -> Julia:m.jl:struct:Circle exact 0.85
+PARAM_TYPE Julia:m.jl:method:Shapes.perimeter -> Julia:m.jl:struct:Circle exact 0.85
+USES_TYPE Julia:m.jl:function:Base.show -> Julia:m.jl:struct:Circle exact 0.85
+USES_TYPE Julia:m.jl:method:Shapes.area -> Julia:m.jl:struct:Circle exact 0.85
+USES_TYPE Julia:m.jl:method:Shapes.perimeter -> Julia:m.jl:struct:Circle exact 0.85

@@ -1,0 +1,19 @@
+fixture-archive v1
+file "animal.js" 35
+export class Animal { speak() {} }
+
+file "dog.js" 191
+import { Animal } from "./animal.js";
+export class Dog extends Animal {}
+class Local {}
+class Sub extends Local {}
+function mixin(x) { return x; }
+export class Mixed extends mixin(Animal) {}
+
+file "ts/animal.ts" 36
+export class TAnimal { speak() {} }
+
+file "ts/dog.ts" 73
+import { TAnimal } from "./animal";
+export class TDog extends TAnimal {}
+

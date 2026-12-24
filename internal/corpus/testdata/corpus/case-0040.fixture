@@ -1,0 +1,5 @@
+fixture-archive v1
+file "keep.py" 30
+def keep():
+    return gone()
+

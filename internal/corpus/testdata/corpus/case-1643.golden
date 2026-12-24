@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+symbol Python:a.py:function:answer_omega 1-2 "def answer_omega()"
+symbol Python:b.py:function:zzzzz 1-2 "def zzzzz()"
+DEFINES file:a.py -> Python:a.py:function:answer_omega exact 1
+DEFINES file:b.py -> Python:b.py:function:zzzzz exact 1

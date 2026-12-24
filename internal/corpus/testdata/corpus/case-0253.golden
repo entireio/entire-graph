@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Rust=semantic TypeScript=semantic
+file "src-tauri/src/main.rs" Rust
+file "src/api.ts" TypeScript
+symbol Rust:src-tauri/src/main.rs:function:cmd_health_check 2-2 "pub async fn cmd_health_check() -> Result<String, String>"
+symbol Rust:src-tauri/src/main.rs:function:main 3-3 "fn main()"
+symbol TypeScript:src/api.ts:function:healthCheck 2-4 "async function healthCheck()"
+CALLS TypeScript:src/api.ts:function:healthCheck -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78
+DEFINES file:src-tauri/src/main.rs -> Rust:src-tauri/src/main.rs:function:cmd_health_check exact 1
+DEFINES file:src-tauri/src/main.rs -> Rust:src-tauri/src/main.rs:function:main exact 1
+DEFINES file:src/api.ts -> TypeScript:src/api.ts:function:healthCheck exact 1
+IMPORTS file:src/api.ts -> external:import:@tauri-apps/api/core name_only 0.8

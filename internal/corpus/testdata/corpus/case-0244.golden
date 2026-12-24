@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Anonymous.kt" Kotlin
+symbol Kotlin:Anonymous.kt:class:Factory 5-7 "class Factory"
+symbol Kotlin:Anonymous.kt:method:Factory.make 6-6 "fun make()" in Kotlin:Anonymous.kt:class:Factory
+CALLS Kotlin:Anonymous.kt:method:Factory.make -> external:symbol:library.ExternalBase.ExternalBase import_external 0.78
+CONTAINS Kotlin:Anonymous.kt:class:Factory -> Kotlin:Anonymous.kt:method:Factory.make exact 1
+DEFINES file:Anonymous.kt -> Kotlin:Anonymous.kt:class:Factory exact 1
+DEFINES file:Anonymous.kt -> Kotlin:Anonymous.kt:method:Factory.make exact 1
+IMPORTS file:Anonymous.kt -> external:import:library.ExternalBase name_only 0.8

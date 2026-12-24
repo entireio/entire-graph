@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=9 relations=10 partial_failures=0 completeness=ok
+languages Go=semantic JavaScript=semantic Python=semantic
+file "a.py" Python
+file "b.js" JavaScript
+file "c.go" Go
+symbol Python:a.py:function:野 1-2 "def 野()"
+symbol Python:a.py:function:field 4-5 "def field()"
+symbol Python:a.py:function:caller 7-8 "def caller()"
+symbol Python:a.py:function:計算する 10-11 "def 計算する()"
+symbol Python:a.py:function:caller2 13-14 "def caller2()"
+symbol JavaScript:b.js:function:野 1-1 "function 野()"
+symbol JavaScript:b.js:function:caller 2-2 "function caller()"
+symbol Go:c.go:function:野 3-3 "func 野() int"
+symbol Go:c.go:function:Caller 4-4 "func Caller() int"
+CALLS Python:a.py:function:caller -> Python:a.py:function:field exact 0.92
+DEFINES file:a.py -> Python:a.py:function:caller exact 1
+DEFINES file:a.py -> Python:a.py:function:caller2 exact 1
+DEFINES file:a.py -> Python:a.py:function:field exact 1
+DEFINES file:a.py -> Python:a.py:function:計算する exact 1
+DEFINES file:a.py -> Python:a.py:function:野 exact 1
+DEFINES file:b.js -> JavaScript:b.js:function:caller exact 1
+DEFINES file:b.js -> JavaScript:b.js:function:野 exact 1
+DEFINES file:c.go -> Go:c.go:function:Caller exact 1
+DEFINES file:c.go -> Go:c.go:function:野 exact 1

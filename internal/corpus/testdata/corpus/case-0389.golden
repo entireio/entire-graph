@@ -1,0 +1,52 @@
+stats files=6 parsed=6 symbols=10 relations=34 partial_failures=0 completeness=ok
+languages Python=semantic
+file "service-sonos/app/__init__.py" Python
+file "service-sonos/app/config.py" Python
+file "service-sonos/app/main.py" Python
+file "service/app/__init__.py" Python
+file "service/app/config.py" Python
+file "service/app/main.py" Python
+symbol Python:service-sonos/app/config.py:class:Settings 1-3 "class Settings"
+symbol Python:service-sonos/app/config.py:method:Settings.load 2-3 "def load(self)" in Python:service-sonos/app/config.py:class:Settings
+symbol Python:service-sonos/app/config.py:function:get_settings 6-7 "def get_settings()"
+symbol Python:service-sonos/app/main.py:function:create_app 4-7 "def create_app()"
+symbol Python:service-sonos/app/main.py:function:typed 10-11 "def typed(s: Settings)"
+symbol Python:service/app/config.py:class:Settings 1-3 "class Settings"
+symbol Python:service/app/config.py:method:Settings.load 2-3 "def load(self)" in Python:service/app/config.py:class:Settings
+symbol Python:service/app/config.py:function:get_settings 6-7 "def get_settings()"
+symbol Python:service/app/main.py:function:create_app 4-7 "def create_app()"
+symbol Python:service/app/main.py:function:typed 10-11 "def typed(s: Settings)"
+CALLS Python:service-sonos/app/main.py:function:create_app -> Python:service-sonos/app/config.py:function:get_settings name_only 0.62
+CALLS Python:service-sonos/app/main.py:function:create_app -> Python:service/app/config.py:function:get_settings name_only 0.62
+CALLS Python:service/app/main.py:function:create_app -> Python:service-sonos/app/config.py:function:get_settings name_only 0.62
+CALLS Python:service/app/main.py:function:create_app -> Python:service/app/config.py:function:get_settings name_only 0.62
+CONSTRUCTS Python:service-sonos/app/config.py:function:get_settings -> Python:service-sonos/app/config.py:class:Settings exact 0.92
+CONSTRUCTS Python:service-sonos/app/main.py:function:create_app -> Python:service-sonos/app/config.py:class:Settings import_resolved 0.86
+CONSTRUCTS Python:service/app/config.py:function:get_settings -> Python:service/app/config.py:class:Settings exact 0.92
+CONSTRUCTS Python:service/app/main.py:function:create_app -> Python:service/app/config.py:class:Settings import_resolved 0.86
+CONTAINS Python:service-sonos/app/config.py:class:Settings -> Python:service-sonos/app/config.py:method:Settings.load exact 1
+CONTAINS Python:service/app/config.py:class:Settings -> Python:service/app/config.py:method:Settings.load exact 1
+DATA_FLOWS Python:service-sonos/app/config.py:class:Settings -> Python:service-sonos/app/config.py:function:get_settings exact 0.75
+DATA_FLOWS Python:service-sonos/app/config.py:function:get_settings -> Python:service-sonos/app/main.py:function:create_app name_only 0.62
+DATA_FLOWS Python:service-sonos/app/config.py:function:get_settings -> Python:service/app/main.py:function:create_app name_only 0.62
+DATA_FLOWS Python:service/app/config.py:class:Settings -> Python:service/app/config.py:function:get_settings exact 0.75
+DATA_FLOWS Python:service/app/config.py:function:get_settings -> Python:service-sonos/app/main.py:function:create_app name_only 0.62
+DATA_FLOWS Python:service/app/config.py:function:get_settings -> Python:service/app/main.py:function:create_app name_only 0.62
+DEFINES file:service-sonos/app/config.py -> Python:service-sonos/app/config.py:class:Settings exact 1
+DEFINES file:service-sonos/app/config.py -> Python:service-sonos/app/config.py:function:get_settings exact 1
+DEFINES file:service-sonos/app/config.py -> Python:service-sonos/app/config.py:method:Settings.load exact 1
+DEFINES file:service-sonos/app/main.py -> Python:service-sonos/app/main.py:function:create_app exact 1
+DEFINES file:service-sonos/app/main.py -> Python:service-sonos/app/main.py:function:typed exact 1
+DEFINES file:service/app/config.py -> Python:service/app/config.py:class:Settings exact 1
+DEFINES file:service/app/config.py -> Python:service/app/config.py:function:get_settings exact 1
+DEFINES file:service/app/config.py -> Python:service/app/config.py:method:Settings.load exact 1
+DEFINES file:service/app/main.py -> Python:service/app/main.py:function:create_app exact 1
+DEFINES file:service/app/main.py -> Python:service/app/main.py:function:typed exact 1
+IMPORTS file:service-sonos/app/main.py -> external:import:app.config name_only 0.8
+IMPORTS file:service/app/main.py -> external:import:app.config name_only 0.8
+PARAM_TYPE Python:service-sonos/app/main.py:function:typed -> Python:service-sonos/app/config.py:class:Settings import_resolved 0.85
+PARAM_TYPE Python:service/app/main.py:function:typed -> Python:service/app/config.py:class:Settings import_resolved 0.85
+SIMILAR_TO Python:service-sonos/app/main.py:function:create_app -> Python:service/app/main.py:function:create_app pattern 1
+SIMILAR_TO Python:service-sonos/app/main.py:function:typed -> Python:service/app/main.py:function:typed pattern 1
+USES_TYPE Python:service-sonos/app/main.py:function:typed -> Python:service-sonos/app/config.py:class:Settings import_resolved 0.85
+USES_TYPE Python:service/app/main.py:function:typed -> Python:service/app/config.py:class:Settings import_resolved 0.85

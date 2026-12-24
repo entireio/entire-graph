@@ -1,0 +1,25 @@
+stats files=3 parsed=3 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "db.ts" TypeScript
+file "repo.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:db.ts:function:query 1-1 "function query(q: string)"
+symbol TypeScript:repo.ts:variable:userRepo 2-6 "userRepo = { findById(id: string) { return query(id); }, create: async (name: string) => { return query(name); }, remove: function (id: string) { return query(id); }, }"
+symbol TypeScript:repo.ts:method:findById 3-3 "findById(id: string)" in TypeScript:repo.ts:variable:userRepo
+symbol TypeScript:svc.ts:function:getUser 2-2 "function getUser(id: string)"
+symbol TypeScript:svc.ts:function:mk 3-3 "async function mk(n: string)"
+CALLS TypeScript:repo.ts:method:findById -> TypeScript:db.ts:function:query import_resolved 0.86
+CALLS TypeScript:repo.ts:variable:userRepo -> TypeScript:db.ts:function:query import_resolved 0.86
+CALLS TypeScript:svc.ts:function:getUser -> TypeScript:repo.ts:method:findById import_resolved 0.84
+CONTAINS TypeScript:repo.ts:variable:userRepo -> TypeScript:repo.ts:method:findById exact 1
+DATA_FLOWS TypeScript:db.ts:function:query -> TypeScript:repo.ts:method:findById import_resolved 0.75
+DATA_FLOWS TypeScript:db.ts:function:query -> TypeScript:repo.ts:variable:userRepo import_resolved 0.75
+DATA_FLOWS TypeScript:repo.ts:method:findById -> TypeScript:db.ts:function:query import_resolved 0.7
+DATA_FLOWS TypeScript:repo.ts:variable:userRepo -> TypeScript:db.ts:function:query import_resolved 0.7
+DEFINES file:db.ts -> TypeScript:db.ts:function:query exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:findById exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:variable:userRepo exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:function:getUser exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:function:mk exact 1
+IMPORTS file:repo.ts -> file:db.ts import_resolved 0.95
+IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95

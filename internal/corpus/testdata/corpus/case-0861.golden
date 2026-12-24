@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=8 relations=23 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Svc.java" Java
+file "User.java" Java
+symbol Java:Svc.java:class:Svc 2-6 "public class Svc"
+symbol Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 3-3 "public void build(String a)" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa 4-4 "public void build(String a, Integer b)" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.build#sig:375432f1177ad284 5-5 "public void build(String a, Integer b, Integer c)" in Java:Svc.java:class:Svc
+symbol Java:User.java:class:User 2-6 "public class User"
+symbol Java:User.java:method:User.two 3-3 "public void two(Svc svc)" in Java:User.java:class:User
+symbol Java:User.java:method:User.three 4-4 "public void three(Svc svc)" in Java:User.java:class:User
+symbol Java:User.java:method:User.one 5-5 "public void one(Svc svc)" in Java:User.java:class:User
+CALLS Java:User.java:method:User.one -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred 0.83
+CALLS Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred 0.83
+CALLS Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred 0.83
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.build#sig:375432f1177ad284 exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.one exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.three exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.two exact 1
+DEFINES file:Svc.java -> Java:Svc.java:class:Svc exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.build#sig:375432f1177ad284 exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 exact 1
+DEFINES file:User.java -> Java:User.java:class:User exact 1
+DEFINES file:User.java -> Java:User.java:method:User.one exact 1
+DEFINES file:User.java -> Java:User.java:method:User.three exact 1
+DEFINES file:User.java -> Java:User.java:method:User.two exact 1
+PARAM_TYPE Java:User.java:method:User.one -> Java:Svc.java:class:Svc import_resolved 0.85
+PARAM_TYPE Java:User.java:method:User.three -> Java:Svc.java:class:Svc import_resolved 0.85
+PARAM_TYPE Java:User.java:method:User.two -> Java:Svc.java:class:Svc import_resolved 0.85
+USES_TYPE Java:User.java:method:User.one -> Java:Svc.java:class:Svc import_resolved 0.85
+USES_TYPE Java:User.java:method:User.three -> Java:Svc.java:class:Svc import_resolved 0.85
+USES_TYPE Java:User.java:method:User.two -> Java:Svc.java:class:Svc import_resolved 0.85

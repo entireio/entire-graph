@@ -1,0 +1,42 @@
+stats files=1 parsed=1 symbols=11 relations=28 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "d.swift" Swift
+symbol Swift:d.swift:protocol:Repo 1-1 "protocol Repo"
+symbol Swift:d.swift:method:Repo.save 1-1 "func save()" in Swift:d.swift:protocol:Repo
+symbol Swift:d.swift:class:SqlRepo 2-2 "class SqlRepo: Repo"
+symbol Swift:d.swift:method:SqlRepo.save 2-2 "func save()" in Swift:d.swift:class:SqlRepo
+symbol Swift:d.swift:class:MemRepo 3-3 "class MemRepo: Repo"
+symbol Swift:d.swift:method:MemRepo.save 3-3 "func save()" in Swift:d.swift:class:MemRepo
+symbol Swift:d.swift:protocol:Solo 4-4 "protocol Solo"
+symbol Swift:d.swift:method:Solo.go 4-4 "func go()" in Swift:d.swift:protocol:Solo
+symbol Swift:d.swift:class:OnlyOne 5-5 "class OnlyOne: Solo"
+symbol Swift:d.swift:method:OnlyOne.go 5-5 "func go()" in Swift:d.swift:class:OnlyOne
+symbol Swift:d.swift:function:run 6-6 "func run(r: Repo, s: Solo)"
+CALLS Swift:d.swift:function:run -> Swift:d.swift:method:OnlyOne.go name_only 0.7
+CALLS Swift:d.swift:function:run -> Swift:d.swift:method:Repo.save type_inferred 0.83
+CONTAINS Swift:d.swift:class:MemRepo -> Swift:d.swift:method:MemRepo.save exact 1
+CONTAINS Swift:d.swift:class:OnlyOne -> Swift:d.swift:method:OnlyOne.go exact 1
+CONTAINS Swift:d.swift:class:SqlRepo -> Swift:d.swift:method:SqlRepo.save exact 1
+CONTAINS Swift:d.swift:protocol:Repo -> Swift:d.swift:method:Repo.save exact 1
+CONTAINS Swift:d.swift:protocol:Solo -> Swift:d.swift:method:Solo.go exact 1
+DEFINES file:d.swift -> Swift:d.swift:class:MemRepo exact 1
+DEFINES file:d.swift -> Swift:d.swift:class:OnlyOne exact 1
+DEFINES file:d.swift -> Swift:d.swift:class:SqlRepo exact 1
+DEFINES file:d.swift -> Swift:d.swift:function:run exact 1
+DEFINES file:d.swift -> Swift:d.swift:method:MemRepo.save exact 1
+DEFINES file:d.swift -> Swift:d.swift:method:OnlyOne.go exact 1
+DEFINES file:d.swift -> Swift:d.swift:method:Repo.save exact 1
+DEFINES file:d.swift -> Swift:d.swift:method:Solo.go exact 1
+DEFINES file:d.swift -> Swift:d.swift:method:SqlRepo.save exact 1
+DEFINES file:d.swift -> Swift:d.swift:protocol:Repo exact 1
+DEFINES file:d.swift -> Swift:d.swift:protocol:Solo exact 1
+IMPLEMENTS Swift:d.swift:class:MemRepo -> Swift:d.swift:protocol:Repo exact 0.9
+IMPLEMENTS Swift:d.swift:class:OnlyOne -> Swift:d.swift:protocol:Solo exact 0.9
+IMPLEMENTS Swift:d.swift:class:SqlRepo -> Swift:d.swift:protocol:Repo exact 0.9
+OVERRIDES Swift:d.swift:method:MemRepo.save -> Swift:d.swift:method:Repo.save exact 0.85
+OVERRIDES Swift:d.swift:method:OnlyOne.go -> Swift:d.swift:method:Solo.go exact 0.85
+OVERRIDES Swift:d.swift:method:SqlRepo.save -> Swift:d.swift:method:Repo.save exact 0.85
+PARAM_TYPE Swift:d.swift:function:run -> Swift:d.swift:protocol:Repo exact 0.85
+PARAM_TYPE Swift:d.swift:function:run -> Swift:d.swift:protocol:Solo exact 0.85
+USES_TYPE Swift:d.swift:function:run -> Swift:d.swift:protocol:Repo exact 0.85
+USES_TYPE Swift:d.swift:function:run -> Swift:d.swift:protocol:Solo exact 0.85

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "base.ts" 50
+export class Base { ping(): number { return 1 } }
+
+file "child.ts" 152
+import {Base} from './base';
+export class Child extends Base {
+  ping(): number { return super.ping() + 1 }
+  other(): number { return super.ping() }
+}
+
+file "ext.ts" 103
+import {Thing} from 'somelib';
+export class X extends Thing { ping(): number { return super.ping() } }
+

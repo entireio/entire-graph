@@ -1,0 +1,32 @@
+stats files=3 parsed=3 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "foo.ts" TypeScript
+file "j.js" JavaScript
+file "main.ts" TypeScript
+symbol TypeScript:foo.ts:class:Foo 1-1 "class Foo"
+symbol TypeScript:foo.ts:method:Foo.constructor 1-1 "constructor()" in TypeScript:foo.ts:class:Foo
+symbol TypeScript:foo.ts:method:Foo.run 1-1 "run()" in TypeScript:foo.ts:class:Foo
+symbol TypeScript:foo.ts:function:helper 2-2 "function helper()"
+symbol JavaScript:j.js:class:Bar 1-1 "class Bar"
+symbol JavaScript:j.js:method:Bar.constructor 1-1 "constructor()" in JavaScript:j.js:class:Bar
+symbol JavaScript:j.js:function:mk 2-2 "function mk()"
+symbol TypeScript:main.ts:function:build 3-3 "function build()"
+symbol TypeScript:main.ts:function:build2 4-4 "function build2()"
+CALLS TypeScript:main.ts:function:build2 -> TypeScript:foo.ts:class:Foo import_resolved 0.84
+CALLS TypeScript:main.ts:function:build -> TypeScript:foo.ts:function:helper import_resolved 0.86
+CONSTRUCTS JavaScript:j.js:function:mk -> JavaScript:j.js:class:Bar exact 0.92
+CONSTRUCTS TypeScript:main.ts:function:build -> TypeScript:foo.ts:class:Foo import_resolved 0.86
+CONTAINS JavaScript:j.js:class:Bar -> JavaScript:j.js:method:Bar.constructor exact 1
+CONTAINS TypeScript:foo.ts:class:Foo -> TypeScript:foo.ts:method:Foo.constructor exact 1
+CONTAINS TypeScript:foo.ts:class:Foo -> TypeScript:foo.ts:method:Foo.run exact 1
+DEFINES file:foo.ts -> TypeScript:foo.ts:class:Foo exact 1
+DEFINES file:foo.ts -> TypeScript:foo.ts:function:helper exact 1
+DEFINES file:foo.ts -> TypeScript:foo.ts:method:Foo.constructor exact 1
+DEFINES file:foo.ts -> TypeScript:foo.ts:method:Foo.run exact 1
+DEFINES file:j.js -> JavaScript:j.js:class:Bar exact 1
+DEFINES file:j.js -> JavaScript:j.js:function:mk exact 1
+DEFINES file:j.js -> JavaScript:j.js:method:Bar.constructor exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:build exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:build2 exact 1
+IMPORTS file:main.ts -> file:foo.ts import_resolved 0.95
+SIMILAR_TO TypeScript:foo.ts:method:Foo.constructor -> TypeScript:foo.ts:method:Foo.run pattern 1

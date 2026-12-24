@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Groovy=semantic
+file "ctl.groovy" Groovy
+symbol Groovy:ctl.groovy:function:buildApp 1-1 "def buildApp()"
+symbol Groovy:ctl.groovy:function:deploy 2-2 "def deploy()"
+CALLS Groovy:ctl.groovy:function:deploy -> Groovy:ctl.groovy:function:buildApp exact 0.92
+DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:buildApp exact 1
+DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:deploy exact 1

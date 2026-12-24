@@ -1,0 +1,69 @@
+stats files=1 parsed=1 symbols=20 relations=46 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "T.kt" Kotlin
+symbol Kotlin:T.kt:interface:Shape 3-5 "interface Shape"
+symbol Kotlin:T.kt:method:Shape.area 4-4 "fun area(): Double" in Kotlin:T.kt:interface:Shape
+symbol Kotlin:T.kt:class:Base 7-7 "open class Base(val name: String)"
+symbol Kotlin:T.kt:method:Base.constructor 7-7 "(val name: String)" in Kotlin:T.kt:class:Base
+symbol Kotlin:T.kt:field:Base.name 7-7 "name String" in Kotlin:T.kt:class:Base
+symbol Kotlin:T.kt:class:Plain 9-9 "open class Plain"
+symbol Kotlin:T.kt:class:A 11-15 "class A : Shape"
+symbol Kotlin:T.kt:method:A.area 12-14 "override fun area(): Double" in Kotlin:T.kt:class:A
+symbol Kotlin:T.kt:class:B 17-17 "class B : Base(\"b\")"
+symbol Kotlin:T.kt:class:C 19-23 "class C(val r: Double) : Base(\"c\"), Shape"
+symbol Kotlin:T.kt:method:C.constructor 19-19 "(val r: Double)" in Kotlin:T.kt:class:C
+symbol Kotlin:T.kt:field:C.r 19-19 "r Double" in Kotlin:T.kt:class:C
+symbol Kotlin:T.kt:method:C.area 20-22 "override fun area(): Double" in Kotlin:T.kt:class:C
+symbol Kotlin:T.kt:class:D 25-25 "class D : Plain()"
+symbol Kotlin:T.kt:class:Registry 27-34 "object Registry : Shape"
+symbol Kotlin:T.kt:method:Registry.area 28-30 "override fun area(): Double" in Kotlin:T.kt:class:Registry
+symbol Kotlin:T.kt:method:Registry.register 31-33 "fun register(): Int" in Kotlin:T.kt:class:Registry
+symbol Kotlin:T.kt:class:E 38-43 "class E"
+symbol Kotlin:T.kt:method:E.constructor 39-39 "constructor(x: Int)" in Kotlin:T.kt:class:E
+symbol Kotlin:T.kt:method:E.go 40-42 "fun go(): Int" in Kotlin:T.kt:class:E
+CALLS Kotlin:T.kt:method:E.go -> Kotlin:T.kt:method:Registry.register exact 0.82
+CONTAINS Kotlin:T.kt:class:A -> Kotlin:T.kt:method:A.area exact 1
+CONTAINS Kotlin:T.kt:class:Base -> Kotlin:T.kt:field:Base.name exact 1
+CONTAINS Kotlin:T.kt:class:Base -> Kotlin:T.kt:method:Base.constructor exact 1
+CONTAINS Kotlin:T.kt:class:C -> Kotlin:T.kt:field:C.r exact 1
+CONTAINS Kotlin:T.kt:class:C -> Kotlin:T.kt:method:C.area exact 1
+CONTAINS Kotlin:T.kt:class:C -> Kotlin:T.kt:method:C.constructor exact 1
+CONTAINS Kotlin:T.kt:class:E -> Kotlin:T.kt:method:E.constructor exact 1
+CONTAINS Kotlin:T.kt:class:E -> Kotlin:T.kt:method:E.go exact 1
+CONTAINS Kotlin:T.kt:class:Registry -> Kotlin:T.kt:method:Registry.area exact 1
+CONTAINS Kotlin:T.kt:class:Registry -> Kotlin:T.kt:method:Registry.register exact 1
+CONTAINS Kotlin:T.kt:interface:Shape -> Kotlin:T.kt:method:Shape.area exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:A exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:B exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:Base exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:C exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:D exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:E exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:Plain exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:class:Registry exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:field:Base.name exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:field:C.r exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:interface:Shape exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:A.area exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:Base.constructor exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:C.area exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:C.constructor exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:E.constructor exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:E.go exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:Registry.area exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:Registry.register exact 1
+DEFINES file:T.kt -> Kotlin:T.kt:method:Shape.area exact 1
+EXTENDS Kotlin:T.kt:class:B -> Kotlin:T.kt:class:Base exact 0.9
+EXTENDS Kotlin:T.kt:class:C -> Kotlin:T.kt:class:Base exact 0.9
+EXTENDS Kotlin:T.kt:class:D -> Kotlin:T.kt:class:Plain exact 0.9
+IMPLEMENTS Kotlin:T.kt:class:A -> Kotlin:T.kt:interface:Shape exact 0.9
+IMPLEMENTS Kotlin:T.kt:class:C -> Kotlin:T.kt:interface:Shape exact 0.9
+IMPLEMENTS Kotlin:T.kt:class:Registry -> Kotlin:T.kt:interface:Shape exact 0.9
+INHERITS Kotlin:T.kt:class:B -> Kotlin:T.kt:class:Base exact 0.9
+INHERITS Kotlin:T.kt:class:C -> Kotlin:T.kt:class:Base exact 0.9
+INHERITS Kotlin:T.kt:class:D -> Kotlin:T.kt:class:Plain exact 0.9
+OVERRIDES Kotlin:T.kt:method:A.area -> Kotlin:T.kt:method:Shape.area exact 0.85
+OVERRIDES Kotlin:T.kt:method:C.area -> Kotlin:T.kt:method:Shape.area exact 0.85
+OVERRIDES Kotlin:T.kt:method:C.constructor -> Kotlin:T.kt:method:Base.constructor exact 0.85
+OVERRIDES Kotlin:T.kt:method:Registry.area -> Kotlin:T.kt:method:Shape.area exact 0.85
+SIMILAR_TO Kotlin:T.kt:method:A.area -> Kotlin:T.kt:method:Registry.area pattern 1

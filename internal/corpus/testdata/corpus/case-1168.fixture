@@ -1,0 +1,9 @@
+fixture-archive v1
+file "port.ts" 149
+export type Port = { read(): number; write: (n: number) => void; opt?: () => void; size: number };
+export type RPort = Readonly<{ peek(): number }>;
+
+file "use.ts" 111
+import { Port, RPort } from './port';
+export function u(p: Port, r: RPort) { p.read(); p.write(1); r.peek(); }
+

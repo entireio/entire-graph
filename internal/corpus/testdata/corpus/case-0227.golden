@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:class:Relation 4-15 "public class Relation"
+symbol C#:a.cs:method:Relation.Contains 5-7 "public bool Contains(string s)" in C#:a.cs:class:Relation
+symbol C#:a.cs:method:Relation.Add 8-8 "public void Add(int x)" in C#:a.cs:class:Relation
+symbol C#:a.cs:method:Relation.ToString 9-11 "public override string ToString()" in C#:a.cs:class:Relation
+symbol C#:a.cs:method:Relation.Where 12-14 "public int Where(int x)" in C#:a.cs:class:Relation
+symbol C#:a.cs:class:User 16-26 "public class User"
+symbol C#:a.cs:method:User.F 17-22 "public void F(string s, List<int> xs, object o)" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.G 23-25 "public void G(dynamic d)" in C#:a.cs:class:User
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.Add exact 1
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.Contains exact 1
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.ToString exact 1
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.Where exact 1
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.F exact 1
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.G exact 1
+DEFINES file:a.cs -> C#:a.cs:class:Relation exact 1
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Relation.Add exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Relation.Contains exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Relation.ToString exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Relation.Where exact 1
+DEFINES file:a.cs -> C#:a.cs:method:User.F exact 1
+DEFINES file:a.cs -> C#:a.cs:method:User.G exact 1
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8
+IMPORTS file:a.cs -> external:import:System.Linq name_only 0.8

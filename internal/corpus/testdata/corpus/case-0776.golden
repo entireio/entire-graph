@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=11 relations=24 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "alpha/s.go" Go
+file "beta/s.go" Go
+file "go.mod" Go Module
+symbol Go:alpha/s.go:type:Repository 3-3 "Repository interface{ GetByID() int }"
+symbol Go:alpha/s.go:method:Repository.GetByID 3-3 "GetByID() int" in Go:alpha/s.go:type:Repository
+symbol Go:alpha/s.go:type:Service 5-5 "Service struct{ repo Repository }"
+symbol Go:alpha/s.go:field:Service.repo 5-5 "repo Repository" in Go:alpha/s.go:type:Service
+symbol Go:alpha/s.go:method:Service.Run 7-7 "func (s *Service) Run() int" in Go:alpha/s.go:type:Service
+symbol Go:beta/s.go:type:Repository 3-3 "Repository interface{ GetByID() int }"
+symbol Go:beta/s.go:method:Repository.GetByID 3-3 "GetByID() int" in Go:beta/s.go:type:Repository
+symbol Go:beta/s.go:type:Service 5-5 "Service struct{ repo Repository }"
+symbol Go:beta/s.go:field:Service.repo 5-5 "repo Repository" in Go:beta/s.go:type:Service
+symbol Go:beta/s.go:method:Service.Run 7-7 "func (s *Service) Run() int" in Go:beta/s.go:type:Service
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:method:Repository.GetByID type_inferred 0.77
+CALLS Go:beta/s.go:method:Service.Run -> Go:beta/s.go:method:Repository.GetByID type_inferred 0.77
+CONTAINS Go:alpha/s.go:type:Repository -> Go:alpha/s.go:method:Repository.GetByID exact 1
+CONTAINS Go:alpha/s.go:type:Service -> Go:alpha/s.go:field:Service.repo exact 1
+CONTAINS Go:alpha/s.go:type:Service -> Go:alpha/s.go:method:Service.Run exact 1
+CONTAINS Go:beta/s.go:type:Repository -> Go:beta/s.go:method:Repository.GetByID exact 1
+CONTAINS Go:beta/s.go:type:Service -> Go:beta/s.go:field:Service.repo exact 1
+CONTAINS Go:beta/s.go:type:Service -> Go:beta/s.go:method:Service.Run exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:field:Service.repo exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:method:Repository.GetByID exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:method:Service.Run exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:type:Repository exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:type:Service exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:field:Service.repo exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:method:Repository.GetByID exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:method:Service.Run exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:type:Repository exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:type:Service exact 1
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1
+READS_FIELD Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:field:Service.repo type_inferred 0.9
+READS_FIELD Go:beta/s.go:method:Service.Run -> Go:beta/s.go:field:Service.repo type_inferred 0.9
+SIMILAR_TO Go:alpha/s.go:method:Service.Run -> Go:beta/s.go:method:Service.Run pattern 1
+USES_TYPE Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:type:Service exact 0.85
+USES_TYPE Go:beta/s.go:method:Service.Run -> Go:beta/s.go:type:Service exact 0.85

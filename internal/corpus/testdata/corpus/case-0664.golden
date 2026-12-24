@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/consumer.py" Python
+file "pkg/deco.py" Python
+symbol Python:pkg/consumer.py:function:business_logic 3-5 "def business_logic()"
+symbol Python:pkg/consumer.py:function:two 6-8 "def two()"
+symbol Python:pkg/consumer.py:class:K 9-13 "class K"
+symbol Python:pkg/consumer.py:method:K.m 11-13 "def m(self)" in Python:pkg/consumer.py:class:K
+symbol Python:pkg/deco.py:function:my_decorator 2-6 "def my_decorator(fn)"
+symbol Python:pkg/deco.py:function:wrapper 3-5 "def wrapper(*a)" in Python:pkg/deco.py:function:my_decorator
+symbol Python:pkg/deco.py:function:param 7-10 "def param(n)"
+symbol Python:pkg/deco.py:function:d 8-9 "def d(fn)" in Python:pkg/deco.py:function:param
+CALLS Python:pkg/deco.py:function:my_decorator -> external:symbol:functools.wraps import_external 0.78
+CALLS file:pkg/consumer.py -> Python:pkg/deco.py:function:param import_resolved 0.8
+CONTAINS Python:pkg/consumer.py:class:K -> Python:pkg/consumer.py:method:K.m exact 1
+CONTAINS Python:pkg/deco.py:function:my_decorator -> Python:pkg/deco.py:function:wrapper exact 1
+CONTAINS Python:pkg/deco.py:function:param -> Python:pkg/deco.py:function:d exact 1
+DEFINES file:pkg/consumer.py -> Python:pkg/consumer.py:class:K exact 1
+DEFINES file:pkg/consumer.py -> Python:pkg/consumer.py:function:business_logic exact 1
+DEFINES file:pkg/consumer.py -> Python:pkg/consumer.py:function:two exact 1
+DEFINES file:pkg/consumer.py -> Python:pkg/consumer.py:method:K.m exact 1
+DEFINES file:pkg/deco.py -> Python:pkg/deco.py:function:d exact 1
+DEFINES file:pkg/deco.py -> Python:pkg/deco.py:function:my_decorator exact 1
+DEFINES file:pkg/deco.py -> Python:pkg/deco.py:function:param exact 1
+DEFINES file:pkg/deco.py -> Python:pkg/deco.py:function:wrapper exact 1
+IMPORTS file:pkg/consumer.py -> file:pkg/__init__.py import_resolved 0.88
+IMPORTS file:pkg/consumer.py -> file:pkg/deco.py import_resolved 0.88
+IMPORTS file:pkg/deco.py -> external:import:functools name_only 0.8

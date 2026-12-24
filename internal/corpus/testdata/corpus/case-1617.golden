@@ -1,0 +1,20 @@
+stats files=4 parsed=4 symbols=2 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+file "pkg/b.py" Python
+file "pkg/c.py" Python
+symbol Python:pkg/a.py:function:fa 3-4 "def fa()"
+symbol Python:pkg/b.py:function:fb 2-4 "def fb()"
+CALLS Python:pkg/a.py:function:fa -> Python:pkg/b.py:function:fb import_resolved 0.84
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:fa exact 1
+DEFINES file:pkg/b.py -> Python:pkg/b.py:function:fb exact 1
+IMPORTS file:pkg/a.py -> file:pkg/b.py import_resolved 0.95
+IMPORTS file:pkg/a.py -> file:pkg/c.py import_resolved 0.95
+IMPORTS file:pkg/b.py -> file:pkg/__init__.py import_resolved 0.88
+IMPORTS file:pkg/b.py -> file:pkg/a.py import_resolved 0.88
+IMPORTS file:pkg/b.py -> file:pkg/c.py import_resolved 0.88
+IMPORTS file:pkg/c.py -> external:import:typing name_only 0.8
+IMPORTS file:pkg/c.py -> external:import:typing.TYPE_CHECKING name_only 0.8
+IMPORTS file:pkg/c.py -> file:pkg/__init__.py import_resolved 0.88
+IMPORTS file:pkg/c.py -> file:pkg/a.py import_resolved 0.88

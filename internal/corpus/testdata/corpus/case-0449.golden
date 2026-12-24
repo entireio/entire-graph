@@ -1,0 +1,28 @@
+stats files=4 parsed=4 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "a.py" Python
+file "b.py" Python
+file "c.ts" TypeScript
+file "d.ts" TypeScript
+symbol Python:a.py:class:Foo 1-2 "class Foo"
+symbol Python:a.py:function:used 4-5 "def used()"
+symbol Python:b.py:function:call_it 4-5 "def call_it()"
+symbol TypeScript:c.ts:class:Widget 1-1 "class Widget"
+symbol TypeScript:c.ts:function:mk 2-2 "function mk(): number"
+symbol TypeScript:d.ts:variable:registry 2-2 "registry = [Widget]"
+symbol TypeScript:d.ts:function:z 3-3 "function z()"
+CALLS Python:b.py:function:call_it -> Python:a.py:function:used import_resolved 0.86
+CALLS TypeScript:d.ts:function:z -> TypeScript:c.ts:function:mk import_resolved 0.86
+DATA_FLOWS Python:a.py:function:used -> Python:b.py:function:call_it import_resolved 0.75
+DATA_FLOWS TypeScript:c.ts:function:mk -> TypeScript:d.ts:function:z import_resolved 0.75
+DEFINES file:a.py -> Python:a.py:class:Foo exact 1
+DEFINES file:a.py -> Python:a.py:function:used exact 1
+DEFINES file:b.py -> Python:b.py:function:call_it exact 1
+DEFINES file:c.ts -> TypeScript:c.ts:class:Widget exact 1
+DEFINES file:c.ts -> TypeScript:c.ts:function:mk exact 1
+DEFINES file:d.ts -> TypeScript:d.ts:function:z exact 1
+DEFINES file:d.ts -> TypeScript:d.ts:variable:registry exact 1
+IMPORTS file:b.py -> external:import:a.Foo name_only 0.8
+IMPORTS file:b.py -> external:import:a.used name_only 0.8
+IMPORTS file:b.py -> file:a.py import_resolved 0.88
+IMPORTS file:d.ts -> file:c.ts import_resolved 0.95

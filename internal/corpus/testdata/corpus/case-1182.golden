@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=9 relations=15 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "g.ts" TypeScript
+file "item.ts" TypeScript
+symbol TypeScript:g.ts:interface:Box 2-2 "interface Box<Item>"
+symbol TypeScript:g.ts:field:Box.list 2-2 "list : Array<Item>" in TypeScript:g.ts:interface:Box
+symbol TypeScript:g.ts:field:Box.real 2-2 "real : Real" in TypeScript:g.ts:interface:Box
+symbol TypeScript:g.ts:field:Box.value 2-2 "value : Item" in TypeScript:g.ts:interface:Box
+symbol TypeScript:g.ts:class:Holder 3-3 "class Holder<Item>"
+symbol TypeScript:g.ts:method:Holder.get 3-3 "get<Item>(x: Item): Item" in TypeScript:g.ts:class:Holder
+symbol TypeScript:g.ts:field:Holder.v 3-3 "v : Item" in TypeScript:g.ts:class:Holder
+symbol TypeScript:item.ts:class:Item 1-1 "class Item"
+symbol TypeScript:item.ts:class:Real 2-2 "class Real"
+CONTAINS TypeScript:g.ts:class:Holder -> TypeScript:g.ts:field:Holder.v exact 1
+CONTAINS TypeScript:g.ts:class:Holder -> TypeScript:g.ts:method:Holder.get exact 1
+CONTAINS TypeScript:g.ts:interface:Box -> TypeScript:g.ts:field:Box.list exact 1
+CONTAINS TypeScript:g.ts:interface:Box -> TypeScript:g.ts:field:Box.real exact 1
+CONTAINS TypeScript:g.ts:interface:Box -> TypeScript:g.ts:field:Box.value exact 1
+DEFINES file:g.ts -> TypeScript:g.ts:class:Holder exact 1
+DEFINES file:g.ts -> TypeScript:g.ts:field:Box.list exact 1
+DEFINES file:g.ts -> TypeScript:g.ts:field:Box.real exact 1
+DEFINES file:g.ts -> TypeScript:g.ts:field:Box.value exact 1
+DEFINES file:g.ts -> TypeScript:g.ts:field:Holder.v exact 1
+DEFINES file:g.ts -> TypeScript:g.ts:interface:Box exact 1
+DEFINES file:g.ts -> TypeScript:g.ts:method:Holder.get exact 1
+DEFINES file:item.ts -> TypeScript:item.ts:class:Item exact 1
+DEFINES file:item.ts -> TypeScript:item.ts:class:Real exact 1
+IMPORTS file:g.ts -> file:item.ts import_resolved 0.95

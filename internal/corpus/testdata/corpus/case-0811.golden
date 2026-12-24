@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "d.go" Go
+file "go.mod" Go Module
+symbol Go:d.go:type:ReadCloser 3-6 "ReadCloser interface { Read() int Close() int }"
+symbol Go:d.go:method:ReadCloser.Read 4-4 "Read() int" in Go:d.go:type:ReadCloser
+symbol Go:d.go:method:ReadCloser.Close 5-5 "Close() int" in Go:d.go:type:ReadCloser
+symbol Go:d.go:type:Full 8-8 "Full struct{}"
+symbol Go:d.go:method:Full.Read 10-10 "func (f *Full) Read() int" in Go:d.go:type:Full
+symbol Go:d.go:method:Full.Close 11-11 "func (f *Full) Close() int" in Go:d.go:type:Full
+symbol Go:d.go:function:Use 13-15 "func Use(rc ReadCloser) int"
+symbol Go Module:go.mod:module:ex.com/d 1-1 "module ex.com/d"
+CALLS Go:d.go:function:Use -> Go:d.go:method:Full.Close type_inferred 0.7
+CALLS Go:d.go:function:Use -> Go:d.go:method:Full.Read type_inferred 0.7
+CALLS Go:d.go:function:Use -> Go:d.go:method:ReadCloser.Close type_inferred 0.85
+CALLS Go:d.go:function:Use -> Go:d.go:method:ReadCloser.Read type_inferred 0.85
+CONTAINS Go:d.go:type:Full -> Go:d.go:method:Full.Close exact 1
+CONTAINS Go:d.go:type:Full -> Go:d.go:method:Full.Read exact 1
+CONTAINS Go:d.go:type:ReadCloser -> Go:d.go:method:ReadCloser.Close exact 1
+CONTAINS Go:d.go:type:ReadCloser -> Go:d.go:method:ReadCloser.Read exact 1
+DEFINES file:d.go -> Go:d.go:function:Use exact 1
+DEFINES file:d.go -> Go:d.go:method:Full.Close exact 1
+DEFINES file:d.go -> Go:d.go:method:Full.Read exact 1
+DEFINES file:d.go -> Go:d.go:method:ReadCloser.Close exact 1
+DEFINES file:d.go -> Go:d.go:method:ReadCloser.Read exact 1
+DEFINES file:d.go -> Go:d.go:type:Full exact 1
+DEFINES file:d.go -> Go:d.go:type:ReadCloser exact 1
+DEFINES file:go.mod -> Go Module:go.mod:module:ex.com/d exact 1
+IMPLEMENTS Go:d.go:type:Full -> Go:d.go:type:ReadCloser type_inferred 0.85
+PARAM_TYPE Go:d.go:function:Use -> Go:d.go:type:ReadCloser exact 0.85
+USES_TYPE Go:d.go:function:Use -> Go:d.go:type:ReadCloser exact 0.85
+USES_TYPE Go:d.go:method:Full.Close -> Go:d.go:type:Full exact 0.85
+USES_TYPE Go:d.go:method:Full.Read -> Go:d.go:type:Full exact 0.85

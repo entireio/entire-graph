@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "typed.pyi" Python
+file "use.py" Python
+symbol Python:typed.pyi:function:stubbed 1-1 "def stubbed(x: int) -> int"
+symbol Python:use.py:function:go 3-4 "def go()"
+CALLS Python:use.py:function:go -> Python:typed.pyi:function:stubbed import_resolved 0.86
+DATA_FLOWS Python:typed.pyi:function:stubbed -> Python:use.py:function:go import_resolved 0.75
+DEFINES file:typed.pyi -> Python:typed.pyi:function:stubbed exact 1
+DEFINES file:use.py -> Python:use.py:function:go exact 1
+IMPORTS file:use.py -> external:import:typed.stubbed name_only 0.8
+IMPORTS file:use.py -> file:typed.pyi import_resolved 0.88

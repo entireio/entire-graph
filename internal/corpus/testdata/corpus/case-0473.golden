@@ -1,0 +1,7 @@
+stats files=3 parsed=3 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "AGENTS.md" Markdown
+file "CLAUDE.md" Markdown
+file "a.py" Python
+symbol Python:a.py:function:f 1-1 "def f()"
+DEFINES file:a.py -> Python:a.py:function:f exact 1

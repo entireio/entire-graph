@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "a.dart" Dart
+symbol Dart:a.dart:function:pair 1-1 "(int, int) pair()"
+DEFINES file:a.dart -> Dart:a.dart:function:pair exact 1

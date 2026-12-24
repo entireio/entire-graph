@@ -1,0 +1,29 @@
+stats files=2 parsed=2 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Main.java" Java
+file "pkg/Status.java" Java
+symbol Java:Main.java:class:Main 2-7 "public class Main"
+symbol Java:Main.java:method:Main.viaLocal 3-3 "public void viaLocal()" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.viaParam 4-4 "public void viaParam(Status s)" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.imported 5-5 "public void imported()" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.valid 6-6 "public void valid()" in Java:Main.java:class:Main
+symbol Java:pkg/Status.java:enum:Status 2-5 "public enum Status"
+symbol Java:pkg/Status.java:method:Status.log 4-4 "public void log()" in Java:pkg/Status.java:enum:Status
+CALLS Java:Main.java:method:Main.imported -> Java:pkg/Status.java:method:Status.log type_inferred 0.81
+CALLS Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:method:Status.log type_inferred 0.85
+CALLS Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:method:Status.log type_inferred 0.83
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.imported exact 1
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.valid exact 1
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaLocal exact 1
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaParam exact 1
+CONTAINS Java:pkg/Status.java:enum:Status -> Java:pkg/Status.java:method:Status.log exact 1
+DEFINES file:Main.java -> Java:Main.java:class:Main exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Main.imported exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Main.valid exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Main.viaLocal exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Main.viaParam exact 1
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:enum:Status exact 1
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:method:Status.log exact 1
+IMPORTS file:Main.java -> file:pkg/Status.java import_resolved 0.9
+PARAM_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:enum:Status import_resolved 0.85
+USES_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:enum:Status import_resolved 0.85

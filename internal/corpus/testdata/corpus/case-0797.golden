@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "packages/a/src/index.py" Python
+file "packages/b/src/index.py" Python
+symbol Python:packages/a/src/index.py:function:run_a 1-2 "def run_a()"
+symbol Python:packages/a/src/index.py:function:helper 4-5 "def helper()"
+symbol Python:packages/b/src/index.py:function:run_b 1-2 "def run_b()"
+symbol Python:packages/b/src/index.py:function:helper 4-5 "def helper()"
+CALLS Python:packages/a/src/index.py:function:run_a -> Python:packages/a/src/index.py:function:helper exact 0.92
+CALLS Python:packages/b/src/index.py:function:run_b -> Python:packages/b/src/index.py:function:helper exact 0.92
+DATA_FLOWS Python:packages/a/src/index.py:function:helper -> Python:packages/a/src/index.py:function:run_a exact 0.75
+DATA_FLOWS Python:packages/b/src/index.py:function:helper -> Python:packages/b/src/index.py:function:run_b exact 0.75
+DEFINES file:packages/a/src/index.py -> Python:packages/a/src/index.py:function:helper exact 1
+DEFINES file:packages/a/src/index.py -> Python:packages/a/src/index.py:function:run_a exact 1
+DEFINES file:packages/b/src/index.py -> Python:packages/b/src/index.py:function:helper exact 1
+DEFINES file:packages/b/src/index.py -> Python:packages/b/src/index.py:function:run_b exact 1

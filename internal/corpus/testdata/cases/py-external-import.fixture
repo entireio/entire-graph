@@ -1,0 +1,11 @@
+fixture-archive v1
+file "models.py" 24
+class Session:
+    pass
+
+file "use.py" 81
+from sqlalchemy.orm import Session
+
+def run(s: Session) -> Session:
+    return s
+

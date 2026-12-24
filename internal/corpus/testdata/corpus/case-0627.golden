@@ -1,0 +1,40 @@
+stats files=5 parsed=5 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/core_components.ex" Elixir
+file "lib/helpers.ex" Elixir
+file "lib/other.ex" Elixir
+file "lib/user.ex" Elixir
+file "priv/migrations/20240101_create_users.exs" Elixir
+symbol Elixir:lib/core_components.ex:module:CoreComponents 1-5 "defmodule CoreComponents"
+symbol Elixir:lib/core_components.ex:method:CoreComponents.table 2-4 "def table(assigns)" in Elixir:lib/core_components.ex:module:CoreComponents
+symbol Elixir:lib/helpers.ex:module:Helpers 1-5 "defmodule Helpers"
+symbol Elixir:lib/helpers.ex:method:Helpers.fmt 2-4 "def fmt(x)" in Elixir:lib/helpers.ex:module:Helpers
+symbol Elixir:lib/other.ex:module:Other 1-5 "defmodule Other"
+symbol Elixir:lib/other.ex:method:Other.go 2-4 "def go(x)" in Elixir:lib/other.ex:module:Other
+symbol Elixir:lib/user.ex:module:User 1-7 "defmodule User"
+symbol Elixir:lib/user.ex:method:User.show 4-6 "def show(x)" in Elixir:lib/user.ex:module:User
+symbol Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers 1-7 "defmodule MyApp.Repo.Migrations.CreateUsers"
+symbol Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change 4-6 "def change()" in Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers
+CALLS Elixir:lib/other.ex:method:Other.go -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68
+CALLS Elixir:lib/other.ex:module:Other -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68
+CALLS Elixir:lib/user.ex:method:User.show -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68
+CALLS Elixir:lib/user.ex:module:User -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68
+CALLS Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change -> Elixir:lib/core_components.ex:method:CoreComponents.table name_only 0.68
+CALLS Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers -> Elixir:lib/core_components.ex:method:CoreComponents.table name_only 0.68
+CONTAINS Elixir:lib/core_components.ex:module:CoreComponents -> Elixir:lib/core_components.ex:method:CoreComponents.table exact 1
+CONTAINS Elixir:lib/helpers.ex:module:Helpers -> Elixir:lib/helpers.ex:method:Helpers.fmt exact 1
+CONTAINS Elixir:lib/other.ex:module:Other -> Elixir:lib/other.ex:method:Other.go exact 1
+CONTAINS Elixir:lib/user.ex:module:User -> Elixir:lib/user.ex:method:User.show exact 1
+CONTAINS Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers -> Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change exact 1
+DEFINES file:lib/core_components.ex -> Elixir:lib/core_components.ex:method:CoreComponents.table exact 1
+DEFINES file:lib/core_components.ex -> Elixir:lib/core_components.ex:module:CoreComponents exact 1
+DEFINES file:lib/helpers.ex -> Elixir:lib/helpers.ex:method:Helpers.fmt exact 1
+DEFINES file:lib/helpers.ex -> Elixir:lib/helpers.ex:module:Helpers exact 1
+DEFINES file:lib/other.ex -> Elixir:lib/other.ex:method:Other.go exact 1
+DEFINES file:lib/other.ex -> Elixir:lib/other.ex:module:Other exact 1
+DEFINES file:lib/user.ex -> Elixir:lib/user.ex:method:User.show exact 1
+DEFINES file:lib/user.ex -> Elixir:lib/user.ex:module:User exact 1
+DEFINES file:priv/migrations/20240101_create_users.exs -> Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change exact 1
+DEFINES file:priv/migrations/20240101_create_users.exs -> Elixir:priv/migrations/20240101_create_users.exs:module:MyApp.Repo.Migrations.CreateUsers exact 1
+IMPORTS file:lib/user.ex -> file:lib/helpers.ex import_resolved 0.9
+IMPORTS file:priv/migrations/20240101_create_users.exs -> external:import:Ecto.Migration name_only 0.8

@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "array/a.py" Python
+file "malformed/a.py" Python
+symbol Python:array/a.py:function:f 1-1 "def f()"
+symbol Python:malformed/a.py:function:f 1-1 "def f()"
+DEFINES file:array/a.py -> Python:array/a.py:function:f exact 1
+DEFINES file:malformed/a.py -> Python:malformed/a.py:function:f exact 1

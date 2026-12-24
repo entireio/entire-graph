@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=9 relations=23 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:class:Validator 2-5 "public class Validator"
+symbol C#:a.cs:method:Validator.Check 3-3 "public static void Check(string s)" in C#:a.cs:class:Validator
+symbol C#:a.cs:method:Validator.Run 4-4 "public void Run()" in C#:a.cs:class:Validator
+symbol C#:a.cs:class:Service 6-15 "public class Service"
+symbol C#:a.cs:field:Service._v 7-7 "_v Validator" in C#:a.cs:class:Service
+symbol C#:a.cs:method:Service.Service 8-13 "public Service(Validator v, string name)" in C#:a.cs:class:Service
+symbol C#:a.cs:method:Service.Init 14-14 "private void Init()" in C#:a.cs:class:Service
+symbol C#:a.cs:class:User 16-20 "public class User"
+symbol C#:a.cs:method:User.Make 17-19 "public void Make()" in C#:a.cs:class:User
+CALLS C#:a.cs:method:Service.Service -> C#:a.cs:method:Service.Init exact 0.92
+CALLS C#:a.cs:method:Service.Service -> C#:a.cs:method:Validator.Check type_inferred 0.82
+CALLS C#:a.cs:method:Service.Service -> C#:a.cs:method:Validator.Run type_inferred 0.83
+CONSTRUCTS C#:a.cs:method:User.Make -> C#:a.cs:class:Service import_resolved 0.86
+CONSTRUCTS C#:a.cs:method:User.Make -> C#:a.cs:class:Validator import_resolved 0.86
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service._v exact 1
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:method:Service.Init exact 1
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:method:Service.Service exact 1
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.Make exact 1
+CONTAINS C#:a.cs:class:Validator -> C#:a.cs:method:Validator.Check exact 1
+CONTAINS C#:a.cs:class:Validator -> C#:a.cs:method:Validator.Run exact 1
+DATA_FLOWS C#:a.cs:method:Service.Service -> C#:a.cs:method:Validator.Check exact 0.7
+DEFINES file:a.cs -> C#:a.cs:class:Service exact 1
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1
+DEFINES file:a.cs -> C#:a.cs:class:Validator exact 1
+DEFINES file:a.cs -> C#:a.cs:field:Service._v exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Service.Init exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Service.Service exact 1
+DEFINES file:a.cs -> C#:a.cs:method:User.Make exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Validator.Check exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Validator.Run exact 1
+PARAM_TYPE C#:a.cs:method:Service.Service -> C#:a.cs:class:Validator import_resolved 0.85
+USES_TYPE C#:a.cs:method:Service.Service -> C#:a.cs:class:Validator import_resolved 0.85

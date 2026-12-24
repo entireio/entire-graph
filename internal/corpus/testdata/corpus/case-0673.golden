@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages C#=semantic Python=semantic
+file "A.cs" C#
+file "a.py" Python
+symbol C#:A.cs:class:Widget 2-2 "public class Widget"
+symbol C#:A.cs:class:C 3-5 "public class C"
+symbol C#:A.cs:method:C.Copy 4-4 "void Copy(Widget a, Widget b)" in C#:A.cs:class:C
+symbol Python:a.py:class:Widget 2-3 "class Widget"
+symbol Python:a.py:function:two_params 4-5 "def two_params(a: Widget, b: Widget) -> Widget"
+symbol Python:a.py:function:twice 6-8 "def twice()"
+CALLS Python:a.py:function:twice -> Python:a.py:function:two_params exact 0.92
+CONTAINS C#:A.cs:class:C -> C#:A.cs:method:C.Copy exact 1
+DEFINES file:A.cs -> C#:A.cs:class:C exact 1
+DEFINES file:A.cs -> C#:A.cs:class:Widget exact 1
+DEFINES file:A.cs -> C#:A.cs:method:C.Copy exact 1
+DEFINES file:a.py -> Python:a.py:class:Widget exact 1
+DEFINES file:a.py -> Python:a.py:function:twice exact 1
+DEFINES file:a.py -> Python:a.py:function:two_params exact 1
+IMPORTS file:a.py -> external:import:pathlib name_only 0.8
+IMPORTS file:a.py -> external:import:pathlib.Path name_only 0.8
+PARAM_TYPE C#:A.cs:method:C.Copy -> C#:A.cs:class:Widget import_resolved 0.85
+PARAM_TYPE Python:a.py:function:two_params -> Python:a.py:class:Widget exact 0.85
+RETURNS_TYPE Python:a.py:function:two_params -> Python:a.py:class:Widget exact 0.85
+USES_TYPE C#:A.cs:method:C.Copy -> C#:A.cs:class:Widget import_resolved 0.85
+USES_TYPE Python:a.py:function:two_params -> Python:a.py:class:Widget exact 0.85

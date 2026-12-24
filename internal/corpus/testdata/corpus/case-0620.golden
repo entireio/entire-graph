@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "keep.py" Python
+file "logs/l.py" Python
+symbol Python:keep.py:function:keep 1-2 "def keep()"
+symbol Python:logs/l.py:function:logf 1-2 "def logf()"
+DEFINES file:keep.py -> Python:keep.py:function:keep exact 1
+DEFINES file:logs/l.py -> Python:logs/l.py:function:logf exact 1

@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+file "helpers.php" PHP
+symbol PHP:a.php:function:main 5-5 "function main(): string"
+symbol PHP:a.php:function:mainb 6-6 "function mainb(): string"
+symbol PHP:a.php:function:mainc 7-7 "function mainc(): string"
+symbol PHP:a.php:function:maind 8-8 "function maind(): string"
+symbol PHP:helpers.php:function:slug 3-3 "function slug(string $s): string"
+symbol PHP:helpers.php:function:title 4-4 "function title(string $s): string"
+CALLS PHP:a.php:function:mainb -> PHP:helpers.php:function:title name_only 0.68
+CALLS PHP:a.php:function:mainc -> PHP:helpers.php:function:slug import_resolved 0.86
+CALLS PHP:a.php:function:maind -> PHP:helpers.php:function:title import_resolved 0.86
+CALLS PHP:a.php:function:main -> PHP:helpers.php:function:slug import_resolved 0.86
+DATA_FLOWS PHP:helpers.php:function:slug -> PHP:a.php:function:main import_resolved 0.75
+DATA_FLOWS PHP:helpers.php:function:slug -> PHP:a.php:function:mainc import_resolved 0.75
+DATA_FLOWS PHP:helpers.php:function:title -> PHP:a.php:function:mainb name_only 0.68
+DATA_FLOWS PHP:helpers.php:function:title -> PHP:a.php:function:maind import_resolved 0.75
+DEFINES file:a.php -> PHP:a.php:function:main exact 1
+DEFINES file:a.php -> PHP:a.php:function:mainb exact 1
+DEFINES file:a.php -> PHP:a.php:function:mainc exact 1
+DEFINES file:a.php -> PHP:a.php:function:maind exact 1
+DEFINES file:helpers.php -> PHP:helpers.php:function:slug exact 1
+DEFINES file:helpers.php -> PHP:helpers.php:function:title exact 1
+IMPORTS file:a.php -> file:helpers.php import_resolved 0.87

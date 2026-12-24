@@ -1,0 +1,7 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "한글모듈.py" Python
+symbol Python:한글모듈.py:function:계산 1-2 "def 계산(x)"
+symbol Python:한글모듈.py:function:ascii_fn 4-5 "def ascii_fn()"
+DEFINES file:한글모듈.py -> Python:한글모듈.py:function:ascii_fn exact 1
+DEFINES file:한글모듈.py -> Python:한글모듈.py:function:계산 exact 1

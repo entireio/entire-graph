@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Package.swift" Swift
+file "Sources/CoreKit/Core.swift" Swift
+file "Sources/FeatureKit/Feature.swift" Swift
+symbol Swift:Sources/CoreKit/Core.swift:struct:CoreThing 1-4 "public struct CoreThing"
+symbol Swift:Sources/CoreKit/Core.swift:method:CoreThing.init 2-2 "public init()" in Swift:Sources/CoreKit/Core.swift:struct:CoreThing
+symbol Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping 3-3 "public func ping() -> Int" in Swift:Sources/CoreKit/Core.swift:struct:CoreThing
+symbol Swift:Sources/CoreKit/Core.swift:function:coreHelper 5-5 "public func coreHelper() -> Int"
+symbol Swift:Sources/FeatureKit/Feature.swift:function:feature 4-7 "public func feature() -> Int"
+CALLS Swift:Sources/FeatureKit/Feature.swift:function:feature -> Swift:Sources/CoreKit/Core.swift:function:coreHelper name_only 0.68
+CALLS Swift:Sources/FeatureKit/Feature.swift:function:feature -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping type_inferred 0.85
+CONSTRUCTS Swift:Sources/FeatureKit/Feature.swift:function:feature -> Swift:Sources/CoreKit/Core.swift:struct:CoreThing import_resolved 0.86
+CONTAINS Swift:Sources/CoreKit/Core.swift:struct:CoreThing -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.init exact 1
+CONTAINS Swift:Sources/CoreKit/Core.swift:struct:CoreThing -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping exact 1
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:function:coreHelper exact 1
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.init exact 1
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping exact 1
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:struct:CoreThing exact 1
+DEFINES file:Sources/FeatureKit/Feature.swift -> Swift:Sources/FeatureKit/Feature.swift:function:feature exact 1
+IMPORTS file:Package.swift -> external:import:PackageDescription name_only 0.8
+IMPORTS file:Sources/FeatureKit/Feature.swift -> external:import:CoreKit name_only 0.8
+IMPORTS file:Sources/FeatureKit/Feature.swift -> external:import:Foundation name_only 0.8

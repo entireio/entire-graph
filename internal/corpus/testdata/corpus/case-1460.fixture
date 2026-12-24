@@ -1,0 +1,55 @@
+fixture-archive v1
+file "go.mod" 32
+module example.com/app
+
+go 1.22
+
+file "mathx/mathx.go" 162
+package mathx
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func clean(s int) string { return "" }
+
+func Clamp(v int) int { return max(v, 0) }
+
+file "server/client.go" 84
+package server
+
+type client struct{}
+
+func newClient() *client { return &client{} }
+
+file "server/server.go" 58
+package server
+
+func Start() {
+	c := newClient()
+	_ = c
+}
+
+file "worker/worker.go" 283
+package worker
+
+type client struct{}
+
+func newClient() *client { return &client{} }
+
+func Run(items []int) int {
+	m := 0
+	for _, it := range items {
+		m = max(m, it) // builtin
+	}
+	_ = newClient()
+	return m
+}
+
+func sweepRow(s int, clean func(int) string) string {
+	return clean(s)
+}
+

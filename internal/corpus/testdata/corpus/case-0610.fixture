@@ -1,0 +1,46 @@
+fixture-archive v1
+file "app.py" 24
+def app():
+    return 1
+
+file "s_node" 48
+#!/usr/bin/env node
+function s_node(){return 1}
+
+file "s_node20" 52
+#!/usr/bin/env node20
+function s_node20(){return 1}
+
+file "s_perl" 41
+#!/usr/bin/perl
+sub s_perl { return 1; }
+
+file "s_php" 53
+#!/usr/bin/env php
+<?php
+function s_php(){return 1;}
+
+file "s_r" 43
+#!/usr/bin/env Rscript
+s_r <- function() 1
+
+file "s_ruby" 38
+#!/usr/bin/env ruby
+def s_ruby
+ 1
+end
+
+file "s_ruby32" 43
+#!/usr/bin/env ruby3.2
+def s_ruby32
+ 1
+end
+
+file "s_sh" 27
+#!/bin/sh
+s_sh() { echo; }
+
+file "s_zsh" 37
+#!/usr/bin/env zsh
+s_zsh() { echo; }
+

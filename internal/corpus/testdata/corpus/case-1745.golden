@@ -1,0 +1,7 @@
+stats files=3 parsed=3 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "package.json" JSON
+file "packages/api/package.json" JSON
+file "packages/api/src/invoice.ts" TypeScript
+symbol TypeScript:packages/api/src/invoice.ts:function:computeInvoiceTotal 1-1 "function computeInvoiceTotal(a: number)"
+DEFINES file:packages/api/src/invoice.ts -> TypeScript:packages/api/src/invoice.ts:function:computeInvoiceTotal exact 1

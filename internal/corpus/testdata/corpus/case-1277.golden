@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Config.kt" Kotlin
+file "Main.kt" Kotlin
+file "Same.kt" Kotlin
+symbol Kotlin:Config.kt:class:Config 3-7 "object Config"
+symbol Kotlin:Config.kt:method:Config.load 4-6 "fun load(): String" in Kotlin:Config.kt:class:Config
+symbol Kotlin:Config.kt:class:Tool 9-15 "class Tool"
+symbol Kotlin:Config.kt:class:Tool.Companion 10-14 "companion object" in Kotlin:Config.kt:class:Tool
+symbol Kotlin:Config.kt:method:Tool.Companion.make 11-13 "fun make(): Tool" in Kotlin:Config.kt:class:Tool.Companion
+symbol Kotlin:Main.kt:function:main 3-6 "fun main()"
+symbol Kotlin:Same.kt:class:Local 3-7 "object Local"
+symbol Kotlin:Same.kt:method:Local.ping 4-6 "fun ping(): Int" in Kotlin:Same.kt:class:Local
+symbol Kotlin:Same.kt:function:useLocal 9-11 "fun useLocal()"
+CALLS Kotlin:Main.kt:function:main -> Kotlin:Config.kt:method:Config.load name_only 0.66
+CALLS Kotlin:Same.kt:function:useLocal -> Kotlin:Same.kt:method:Local.ping exact 0.82
+CONSTRUCTS Kotlin:Config.kt:method:Tool.Companion.make -> Kotlin:Config.kt:class:Tool exact 0.92
+CONTAINS Kotlin:Config.kt:class:Config -> Kotlin:Config.kt:method:Config.load exact 1
+CONTAINS Kotlin:Config.kt:class:Tool.Companion -> Kotlin:Config.kt:method:Tool.Companion.make exact 1
+CONTAINS Kotlin:Config.kt:class:Tool -> Kotlin:Config.kt:class:Tool.Companion exact 1
+CONTAINS Kotlin:Same.kt:class:Local -> Kotlin:Same.kt:method:Local.ping exact 1
+DATA_FLOWS Kotlin:Config.kt:class:Tool -> Kotlin:Config.kt:method:Tool.Companion.make exact 0.75
+DEFINES file:Config.kt -> Kotlin:Config.kt:class:Config exact 1
+DEFINES file:Config.kt -> Kotlin:Config.kt:class:Tool exact 1
+DEFINES file:Config.kt -> Kotlin:Config.kt:class:Tool.Companion exact 1
+DEFINES file:Config.kt -> Kotlin:Config.kt:method:Config.load exact 1
+DEFINES file:Config.kt -> Kotlin:Config.kt:method:Tool.Companion.make exact 1
+DEFINES file:Main.kt -> Kotlin:Main.kt:function:main exact 1
+DEFINES file:Same.kt -> Kotlin:Same.kt:class:Local exact 1
+DEFINES file:Same.kt -> Kotlin:Same.kt:function:useLocal exact 1
+DEFINES file:Same.kt -> Kotlin:Same.kt:method:Local.ping exact 1
+RETURNS_TYPE Kotlin:Config.kt:method:Tool.Companion.make -> Kotlin:Config.kt:class:Tool exact 0.85
+USES_TYPE Kotlin:Config.kt:method:Tool.Companion.make -> Kotlin:Config.kt:class:Tool exact 0.85

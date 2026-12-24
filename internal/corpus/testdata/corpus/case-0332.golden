@@ -1,0 +1,32 @@
+stats files=6 parsed=6 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.cjs.js" JavaScript
+file "b.js" JavaScript
+file "c.js" JavaScript
+file "d.js" JavaScript
+file "e.js" JavaScript
+file "main.js" JavaScript
+symbol JavaScript:a.cjs.js:function:ra 1-1 "function ra()"
+symbol JavaScript:b.js:method:module.exports 1-1 "module.exports = function rb() { return 2; };"
+symbol JavaScript:b.js:function:rb 1-1 "function rb()"
+symbol JavaScript:c.js:method:rc 1-1 "rc()"
+symbol JavaScript:d.js:method:rd 1-1 "rd()"
+symbol JavaScript:e.js:method:re 1-1 "re()"
+symbol JavaScript:main.js:function:loadRules 5-5 "function loadRules()"
+symbol JavaScript:main.js:function:register 6-6 "function register(x)"
+CALLS JavaScript:b.js:method:module.exports -> JavaScript:b.js:function:rb exact 0.92
+CALLS file:main.js -> JavaScript:main.js:function:register exact 0.8
+DEFINES file:a.cjs.js -> JavaScript:a.cjs.js:function:ra exact 1
+DEFINES file:b.js -> JavaScript:b.js:function:rb exact 1
+DEFINES file:b.js -> JavaScript:b.js:method:module.exports exact 1
+DEFINES file:c.js -> JavaScript:c.js:method:rc exact 1
+DEFINES file:d.js -> JavaScript:d.js:method:rd exact 1
+DEFINES file:e.js -> JavaScript:e.js:method:re exact 1
+DEFINES file:main.js -> JavaScript:main.js:function:loadRules exact 1
+DEFINES file:main.js -> JavaScript:main.js:function:register exact 1
+IMPORTS file:main.js -> external:import:./a.cjs name_only 0.8
+IMPORTS file:main.js -> file:b.js import_resolved 0.95
+IMPORTS file:main.js -> file:c.js import_resolved 0.95
+IMPORTS file:main.js -> file:d.js import_resolved 0.95
+IMPORTS file:main.js -> file:e.js import_resolved 0.95
+SIMILAR_TO JavaScript:b.js:function:rb -> JavaScript:b.js:method:module.exports pattern 1

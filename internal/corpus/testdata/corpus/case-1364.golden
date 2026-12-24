@@ -1,0 +1,56 @@
+stats files=2 parsed=2 symbols=14 relations=38 partial_failures=0 completeness=ok
+languages Java=semantic TypeScript=semantic
+file "A.java" Java
+file "a.ts" TypeScript
+symbol Java:A.java:class:JBase 1-1 "class JBase"
+symbol Java:A.java:method:JBase.compute 1-1 "int compute()" in Java:A.java:class:JBase
+symbol Java:A.java:method:JBase.shared 1-1 "String shared()" in Java:A.java:class:JBase
+symbol Java:A.java:class:JMiddle 2-2 "class JMiddle extends JBase"
+symbol Java:A.java:method:JMiddle.compute 2-2 "int compute()" in Java:A.java:class:JMiddle
+symbol Java:A.java:class:JDerived 3-3 "class JDerived extends JMiddle"
+symbol Java:A.java:method:JDerived.shared 3-3 "String shared()" in Java:A.java:class:JDerived
+symbol TypeScript:a.ts:class:Base 1-1 "class Base"
+symbol TypeScript:a.ts:method:Base.compute 1-1 "compute(): number" in TypeScript:a.ts:class:Base
+symbol TypeScript:a.ts:method:Base.shared 1-1 "shared(): string" in TypeScript:a.ts:class:Base
+symbol TypeScript:a.ts:class:Middle 2-2 "class Middle extends Base"
+symbol TypeScript:a.ts:method:Middle.compute 2-2 "compute(): number" in TypeScript:a.ts:class:Middle
+symbol TypeScript:a.ts:class:Derived 3-3 "class Derived extends Middle"
+symbol TypeScript:a.ts:method:Derived.shared 3-3 "shared(): string" in TypeScript:a.ts:class:Derived
+CALLS Java:A.java:method:JBase.compute -> Java:A.java:method:JBase.shared name_only 0.62
+CALLS Java:A.java:method:JBase.shared -> Java:A.java:method:JBase.compute name_only 0.62
+CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.compute exact 1
+CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.shared exact 1
+CONTAINS Java:A.java:class:JDerived -> Java:A.java:method:JDerived.shared exact 1
+CONTAINS Java:A.java:class:JMiddle -> Java:A.java:method:JMiddle.compute exact 1
+CONTAINS TypeScript:a.ts:class:Base -> TypeScript:a.ts:method:Base.compute exact 1
+CONTAINS TypeScript:a.ts:class:Base -> TypeScript:a.ts:method:Base.shared exact 1
+CONTAINS TypeScript:a.ts:class:Derived -> TypeScript:a.ts:method:Derived.shared exact 1
+CONTAINS TypeScript:a.ts:class:Middle -> TypeScript:a.ts:method:Middle.compute exact 1
+DEFINES file:A.java -> Java:A.java:class:JBase exact 1
+DEFINES file:A.java -> Java:A.java:class:JDerived exact 1
+DEFINES file:A.java -> Java:A.java:class:JMiddle exact 1
+DEFINES file:A.java -> Java:A.java:method:JBase.compute exact 1
+DEFINES file:A.java -> Java:A.java:method:JBase.shared exact 1
+DEFINES file:A.java -> Java:A.java:method:JDerived.shared exact 1
+DEFINES file:A.java -> Java:A.java:method:JMiddle.compute exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:class:Base exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:class:Derived exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:class:Middle exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:method:Base.compute exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:method:Base.shared exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:method:Derived.shared exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:method:Middle.compute exact 1
+EXTENDS Java:A.java:class:JDerived -> Java:A.java:class:JMiddle exact 0.9
+EXTENDS Java:A.java:class:JMiddle -> Java:A.java:class:JBase exact 0.9
+EXTENDS TypeScript:a.ts:class:Derived -> TypeScript:a.ts:class:Middle exact 0.9
+EXTENDS TypeScript:a.ts:class:Middle -> TypeScript:a.ts:class:Base exact 0.9
+INHERITS Java:A.java:class:JDerived -> Java:A.java:class:JMiddle exact 0.9
+INHERITS Java:A.java:class:JMiddle -> Java:A.java:class:JBase exact 0.9
+INHERITS TypeScript:a.ts:class:Derived -> TypeScript:a.ts:class:Middle exact 0.9
+INHERITS TypeScript:a.ts:class:Middle -> TypeScript:a.ts:class:Base exact 0.9
+OVERRIDES Java:A.java:method:JDerived.shared -> Java:A.java:method:JBase.shared exact 0.8
+OVERRIDES Java:A.java:method:JMiddle.compute -> Java:A.java:method:JBase.compute exact 0.85
+OVERRIDES TypeScript:a.ts:method:Derived.shared -> TypeScript:a.ts:method:Base.shared exact 0.8
+OVERRIDES TypeScript:a.ts:method:Middle.compute -> TypeScript:a.ts:method:Base.compute exact 0.85
+SIMILAR_TO Java:A.java:method:JBase.compute -> Java:A.java:method:JBase.shared pattern 1
+SIMILAR_TO TypeScript:a.ts:method:Base.compute -> TypeScript:a.ts:method:Base.shared pattern 1

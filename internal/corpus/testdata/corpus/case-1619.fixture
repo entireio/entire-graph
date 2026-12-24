@@ -1,0 +1,95 @@
+fixture-archive v1
+file "Cargo.toml" 55
+[workspace]
+members = ["crates/foo-bar", "crates/app"]
+
+file "crates/app/Cargo.toml" 141
+[package]
+name = "app"
+version = "0.1.0"
+[dependencies]
+foo-bar = { path = "../foo-bar" }
+fb2 = { package = "foo-bar", path = "../foo-bar" }
+
+file "crates/app/src/lib.rs" 984
+pub mod worker;
+pub mod parser;
+mod other;
+use foo_bar::shared;
+use std::fmt;
+
+macro_rules! log_it {
+    () => {};
+}
+pub fn log_it() {}
+
+pub struct Frame;
+impl fmt::Display for Frame {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { Ok(()) }
+}
+impl fmt::Debug for Frame {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { Ok(()) }
+}
+pub struct Cache<T> { v: T }
+impl<T> Cache<T> {
+    pub fn get(&self) {}
+    pub fn make() -> Self { todo!() }
+    pub fn two(&self) { Self::make(); self.get(); }
+}
+pub fn scoped() {
+    crate::worker::run();
+}
+pub fn cross() {
+    shared();
+    fb2::shared();
+}
+pub fn mac() {
+    log_it!();
+    println!("x");
+}
+pub fn turbo() {
+    let v = worker::gen::<u32>();
+    let c: Cache<u32> = Cache::make();
+    c.get();
+}
+pub fn amb(fr: &Frame, f: &mut fmt::Formatter) {
+    let _ = fr.fmt(f);
+}
+pub fn inmacro() {
+    assert_eq!(worker::run(), ());
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn t() { scoped(); }
+}
+
+file "crates/app/src/other.rs" 16
+pub fn run() {}
+
+file "crates/app/src/parser.rs" 45
+pub mod lex;
+pub fn parse() { lex::scan(); }
+
+file "crates/app/src/parser/lex.rs" 41
+pub fn scan() { super::parse_helper(); }
+
+file "crates/app/src/worker.rs" 63
+pub fn run() {}
+pub fn gen<T: Default>() -> T { T::default() }
+
+file "crates/app/tests/int.rs" 49
+use app::worker::run;
+#[test]
+fn it() { run(); }
+
+file "crates/foo-bar/Cargo.toml" 45
+[package]
+name = "foo-bar"
+version = "0.1.0"
+
+file "crates/foo-bar/src/lib.rs" 49
+pub fn shared() -> u32 { 1 }
+pub fn println() {}
+

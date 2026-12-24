@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=1 relations=3 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "app.js" JavaScript
+file "real.js" JavaScript
+symbol JavaScript:app.js:function:go 3-3 "function go()"
+DEFINES file:app.js -> JavaScript:app.js:function:go exact 1
+IMPORTS file:app.js -> external:import:./missing_cjs name_only 0.8
+IMPORTS file:app.js -> file:real.js import_resolved 0.95

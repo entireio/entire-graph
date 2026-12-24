@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.cs" 285
+using System.Collections.Generic;
+namespace N {
+  public delegate int Handler(string input);
+  public class Widget { }
+  public class Holder {
+    private Dictionary<Widget, string> _registry;
+    private Widget _plain;
+    private Handler _h;
+    public void Use(Handler h) { }
+  }
+}
+

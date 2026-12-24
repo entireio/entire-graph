@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "real/r.py" Python
+symbol Python:real/r.py:function:real_fn 1-2 "def real_fn()"
+DEFINES file:real/r.py -> Python:real/r.py:function:real_fn exact 1

@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=8 relations=9 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "src/ns.js" JavaScript
+file "src/use.js" JavaScript
+symbol JavaScript:src/ns.js:method:MN.helper 4-4 "MN.helper = function (g) { return g; };"
+symbol JavaScript:src/ns.js:method:MN.sub.deep 5-5 "MN.sub.deep = function (x) { return x; };"
+symbol JavaScript:src/ns.js:function:Foo 6-6 "function Foo()"
+symbol JavaScript:src/ns.js:method:Foo.prototype.bar 7-7 "Foo.prototype.bar = function () { return this.baz(); };"
+symbol JavaScript:src/ns.js:method:Foo.prototype.baz 8-8 "Foo.prototype.baz = function () { return 1; };"
+symbol JavaScript:src/ns.js:function:control 11-11 "function control()"
+symbol JavaScript:src/use.js:function:caller 2-8 "function caller()"
+symbol JavaScript:src/use.js:function:unrelated 9-9 "function unrelated(x)"
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:function:Foo exact 1
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:function:control exact 1
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:Foo.prototype.bar exact 1
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:Foo.prototype.baz exact 1
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:MN.helper exact 1
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:MN.sub.deep exact 1
+DEFINES file:src/use.js -> JavaScript:src/use.js:function:caller exact 1
+DEFINES file:src/use.js -> JavaScript:src/use.js:function:unrelated exact 1
+IMPORTS file:src/use.js -> file:src/ns.js import_resolved 0.95

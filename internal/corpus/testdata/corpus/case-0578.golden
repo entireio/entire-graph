@@ -1,0 +1,53 @@
+stats files=4 parsed=4 symbols=12 relations=35 partial_failures=0 completeness=ok
+languages C#=semantic
+file "repo-feature/Core/IThing.cs" C#
+file "repo-feature/Infra/Thing.cs" C#
+file "repo/Core/IThing.cs" C#
+file "repo/Infra/Thing.cs" C#
+symbol C#:repo-feature/Core/IThing.cs:interface:IThing 2-2 "public interface IThing"
+symbol C#:repo-feature/Core/IThing.cs:method:IThing.Run 2-2 "void Run()" in C#:repo-feature/Core/IThing.cs:interface:IThing
+symbol C#:repo-feature/Infra/Thing.cs:class:Thing 3-3 "public class Thing : IThing"
+symbol C#:repo-feature/Infra/Thing.cs:method:Thing.Run 3-3 "public void Run()" in C#:repo-feature/Infra/Thing.cs:class:Thing
+symbol C#:repo-feature/Infra/Thing.cs:class:Use 4-4 "public class Use"
+symbol C#:repo-feature/Infra/Thing.cs:method:Use.Go 4-4 "public void Go(IThing t)" in C#:repo-feature/Infra/Thing.cs:class:Use
+symbol C#:repo/Core/IThing.cs:interface:IThing 2-2 "public interface IThing"
+symbol C#:repo/Core/IThing.cs:method:IThing.Run 2-2 "void Run()" in C#:repo/Core/IThing.cs:interface:IThing
+symbol C#:repo/Infra/Thing.cs:class:Thing 3-3 "public class Thing : IThing"
+symbol C#:repo/Infra/Thing.cs:method:Thing.Run 3-3 "public void Run()" in C#:repo/Infra/Thing.cs:class:Thing
+symbol C#:repo/Infra/Thing.cs:class:Use 4-4 "public class Use"
+symbol C#:repo/Infra/Thing.cs:method:Use.Go 4-4 "public void Go(IThing t)" in C#:repo/Infra/Thing.cs:class:Use
+CALLS C#:repo-feature/Infra/Thing.cs:method:Use.Go -> C#:repo-feature/Core/IThing.cs:method:IThing.Run type_inferred 0.83
+CALLS C#:repo-feature/Infra/Thing.cs:method:Use.Go -> C#:repo-feature/Infra/Thing.cs:method:Thing.Run type_inferred 0.7
+CALLS C#:repo/Infra/Thing.cs:method:Use.Go -> C#:repo/Core/IThing.cs:method:IThing.Run type_inferred 0.83
+CALLS C#:repo/Infra/Thing.cs:method:Use.Go -> C#:repo/Infra/Thing.cs:method:Thing.Run type_inferred 0.7
+CONTAINS C#:repo-feature/Core/IThing.cs:interface:IThing -> C#:repo-feature/Core/IThing.cs:method:IThing.Run exact 1
+CONTAINS C#:repo-feature/Infra/Thing.cs:class:Thing -> C#:repo-feature/Infra/Thing.cs:method:Thing.Run exact 1
+CONTAINS C#:repo-feature/Infra/Thing.cs:class:Use -> C#:repo-feature/Infra/Thing.cs:method:Use.Go exact 1
+CONTAINS C#:repo/Core/IThing.cs:interface:IThing -> C#:repo/Core/IThing.cs:method:IThing.Run exact 1
+CONTAINS C#:repo/Infra/Thing.cs:class:Thing -> C#:repo/Infra/Thing.cs:method:Thing.Run exact 1
+CONTAINS C#:repo/Infra/Thing.cs:class:Use -> C#:repo/Infra/Thing.cs:method:Use.Go exact 1
+DEFINES file:repo-feature/Core/IThing.cs -> C#:repo-feature/Core/IThing.cs:interface:IThing exact 1
+DEFINES file:repo-feature/Core/IThing.cs -> C#:repo-feature/Core/IThing.cs:method:IThing.Run exact 1
+DEFINES file:repo-feature/Infra/Thing.cs -> C#:repo-feature/Infra/Thing.cs:class:Thing exact 1
+DEFINES file:repo-feature/Infra/Thing.cs -> C#:repo-feature/Infra/Thing.cs:class:Use exact 1
+DEFINES file:repo-feature/Infra/Thing.cs -> C#:repo-feature/Infra/Thing.cs:method:Thing.Run exact 1
+DEFINES file:repo-feature/Infra/Thing.cs -> C#:repo-feature/Infra/Thing.cs:method:Use.Go exact 1
+DEFINES file:repo/Core/IThing.cs -> C#:repo/Core/IThing.cs:interface:IThing exact 1
+DEFINES file:repo/Core/IThing.cs -> C#:repo/Core/IThing.cs:method:IThing.Run exact 1
+DEFINES file:repo/Infra/Thing.cs -> C#:repo/Infra/Thing.cs:class:Thing exact 1
+DEFINES file:repo/Infra/Thing.cs -> C#:repo/Infra/Thing.cs:class:Use exact 1
+DEFINES file:repo/Infra/Thing.cs -> C#:repo/Infra/Thing.cs:method:Thing.Run exact 1
+DEFINES file:repo/Infra/Thing.cs -> C#:repo/Infra/Thing.cs:method:Use.Go exact 1
+IMPLEMENTS C#:repo-feature/Infra/Thing.cs:class:Thing -> C#:repo-feature/Core/IThing.cs:interface:IThing name_only 0.7
+IMPLEMENTS C#:repo/Infra/Thing.cs:class:Thing -> C#:repo/Core/IThing.cs:interface:IThing name_only 0.7
+IMPORTS file:repo-feature/Infra/Thing.cs -> external:import:Acme.Core name_only 0.8
+IMPORTS file:repo/Infra/Thing.cs -> external:import:Acme.Core name_only 0.8
+OVERRIDES C#:repo-feature/Infra/Thing.cs:method:Thing.Run -> C#:repo-feature/Core/IThing.cs:method:IThing.Run exact 0.85
+OVERRIDES C#:repo/Infra/Thing.cs:method:Thing.Run -> C#:repo/Core/IThing.cs:method:IThing.Run exact 0.85
+PARAM_TYPE C#:repo-feature/Infra/Thing.cs:method:Use.Go -> C#:repo-feature/Core/IThing.cs:interface:IThing import_resolved 0.85
+PARAM_TYPE C#:repo/Infra/Thing.cs:method:Use.Go -> C#:repo/Core/IThing.cs:interface:IThing import_resolved 0.85
+SIMILAR_TO C#:repo-feature/Core/IThing.cs:method:IThing.Run -> C#:repo/Core/IThing.cs:method:IThing.Run pattern 1
+SIMILAR_TO C#:repo-feature/Infra/Thing.cs:method:Thing.Run -> C#:repo/Infra/Thing.cs:method:Thing.Run pattern 1
+SIMILAR_TO C#:repo-feature/Infra/Thing.cs:method:Use.Go -> C#:repo/Infra/Thing.cs:method:Use.Go pattern 1
+USES_TYPE C#:repo-feature/Infra/Thing.cs:method:Use.Go -> C#:repo-feature/Core/IThing.cs:interface:IThing import_resolved 0.85
+USES_TYPE C#:repo/Infra/Thing.cs:method:Use.Go -> C#:repo/Core/IThing.cs:interface:IThing import_resolved 0.85

@@ -1,0 +1,18 @@
+stats files=4 parsed=4 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "lib/go.mod" Go Module
+file "lib/lib.go" Go
+file "main.go" Go
+symbol Go Module:go.mod:module:example.com/demo 1-1 "module example.com/demo"
+symbol Go Module:lib/go.mod:module:example.com/lib 1-1 "module example.com/lib"
+symbol Go:lib/lib.go:function:Do 3-3 "func Do()"
+symbol Go:main.go:function:main 8-8 "func main()"
+CALLS Go:main.go:function:main -> external:symbol:github.com/pkg/errors.New import_external 0.78
+CALLS Go:main.go:function:main -> Go:lib/lib.go:function:Do import_resolved 0.84
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1
+DEFINES file:lib/go.mod -> Go Module:lib/go.mod:module:example.com/lib exact 1
+DEFINES file:lib/lib.go -> Go:lib/lib.go:function:Do exact 1
+DEFINES file:main.go -> Go:main.go:function:main exact 1
+IMPORTS file:main.go -> external:import:github.com/pkg/errors name_only 0.8
+IMPORTS file:main.go -> file:lib/lib.go import_resolved 0.93

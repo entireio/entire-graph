@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/mypkg/__init__.py" Python
+file "src/mypkg/cli.py" Python
+file "src/mypkg/engine.py" Python
+symbol Python:src/mypkg/cli.py:function:main 3-4 "def main()"
+symbol Python:src/mypkg/engine.py:function:scan 1-2 "def scan(path)"
+symbol Python:src/mypkg/engine.py:function:main 4-5 "def main()"
+CALLS Python:src/mypkg/cli.py:function:main -> Python:src/mypkg/engine.py:function:scan import_resolved 0.86
+DATA_FLOWS Python:src/mypkg/engine.py:function:scan -> Python:src/mypkg/cli.py:function:main import_resolved 0.75
+DEFINES file:src/mypkg/cli.py -> Python:src/mypkg/cli.py:function:main exact 1
+DEFINES file:src/mypkg/engine.py -> Python:src/mypkg/engine.py:function:main exact 1
+DEFINES file:src/mypkg/engine.py -> Python:src/mypkg/engine.py:function:scan exact 1
+IMPORTS file:src/mypkg/cli.py -> file:src/mypkg/engine.py import_resolved 0.88

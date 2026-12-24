@@ -1,0 +1,24 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/helper.py" 27
+def target():
+    return 1
+
+file "pkg/mod.py" 223
+def target():
+    return 0
+
+def caller():
+    from .helper import target
+    target()
+
+def other_caller():
+    target()
+
+def outer():
+    from .helper import target
+    def inner():
+        return target()
+    return inner
+

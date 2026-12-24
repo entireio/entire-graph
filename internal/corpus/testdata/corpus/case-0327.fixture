@@ -1,0 +1,6 @@
+fixture-archive v1
+file "schema.ts" 190
+export const SeatInput = { parse(x: unknown) { return x; } };
+export const Thing = { parse(x: unknown) { return x; }, run() { return 1; } };
+export const Query = { users() { return []; } };
+

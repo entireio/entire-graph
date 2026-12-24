@@ -1,0 +1,32 @@
+stats files=2 parsed=2 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "client.py" Python
+symbol Python:a.py:function:bare_union 4-5 "def bare_union(c: Client | None)"
+symbol Python:a.py:function:opt 7-8 "def opt(c: Optional[Client])"
+symbol Python:a.py:function:annlocal 10-12 "def annlocal()"
+symbol Python:a.py:function:withb 14-16 "def withb()"
+symbol Python:a.py:function:ctl 18-19 "def ctl(c: Client)"
+symbol Python:client.py:class:Client 1-3 "class Client"
+symbol Python:client.py:method:Client.send 2-3 "def send(self)" in Python:client.py:class:Client
+CALLS Python:a.py:function:bare_union -> Python:client.py:method:Client.send type_inferred 0.83
+CALLS Python:a.py:function:ctl -> Python:client.py:method:Client.send type_inferred 0.83
+CONSTRUCTS Python:a.py:function:withb -> Python:client.py:class:Client import_resolved 0.86
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.send exact 1
+DEFINES file:a.py -> Python:a.py:function:annlocal exact 1
+DEFINES file:a.py -> Python:a.py:function:bare_union exact 1
+DEFINES file:a.py -> Python:a.py:function:ctl exact 1
+DEFINES file:a.py -> Python:a.py:function:opt exact 1
+DEFINES file:a.py -> Python:a.py:function:withb exact 1
+DEFINES file:client.py -> Python:client.py:class:Client exact 1
+DEFINES file:client.py -> Python:client.py:method:Client.send exact 1
+IMPORTS file:a.py -> external:import:client.Client name_only 0.8
+IMPORTS file:a.py -> external:import:typing name_only 0.8
+IMPORTS file:a.py -> external:import:typing.Optional name_only 0.8
+IMPORTS file:a.py -> file:client.py import_resolved 0.88
+PARAM_TYPE Python:a.py:function:bare_union -> Python:client.py:class:Client import_resolved 0.85
+PARAM_TYPE Python:a.py:function:ctl -> Python:client.py:class:Client import_resolved 0.85
+PARAM_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resolved 0.85
+USES_TYPE Python:a.py:function:bare_union -> Python:client.py:class:Client import_resolved 0.85
+USES_TYPE Python:a.py:function:ctl -> Python:client.py:class:Client import_resolved 0.85
+USES_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resolved 0.85

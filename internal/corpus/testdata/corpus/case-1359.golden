@@ -1,0 +1,22 @@
+stats files=6 parsed=6 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "after/app.py" Python
+file "after/pkg/__init__.py" Python
+file "after/pkg/core.py" Python
+file "before/app.py" Python
+file "before/pkg/__init__.py" Python
+file "before/pkg/core.py" Python
+symbol Python:after/app.py:function:start 3-4 "def start()"
+symbol Python:after/pkg/core.py:function:run 1-2 "def run()"
+symbol Python:before/app.py:function:start 3-4 "def start()"
+symbol Python:before/pkg/core.py:function:run 1-2 "def run()"
+CALLS Python:after/app.py:function:start -> external:symbol:pkg.run import_external 0.78
+CALLS Python:before/app.py:function:start -> external:symbol:pkg.run import_external 0.78
+DEFINES file:after/app.py -> Python:after/app.py:function:start exact 1
+DEFINES file:after/pkg/core.py -> Python:after/pkg/core.py:function:run exact 1
+DEFINES file:before/app.py -> Python:before/app.py:function:start exact 1
+DEFINES file:before/pkg/core.py -> Python:before/pkg/core.py:function:run exact 1
+IMPORTS file:after/app.py -> external:import:pkg.run name_only 0.8
+IMPORTS file:after/app.py -> file:after/pkg/__init__.py import_resolved 0.88
+IMPORTS file:before/app.py -> file:before/pkg/__init__.py import_resolved 0.88
+IMPORTS file:before/pkg/__init__.py -> external:import:pkg.core name_only 0.8

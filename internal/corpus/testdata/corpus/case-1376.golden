@@ -1,0 +1,31 @@
+stats files=3 parsed=3 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages Dart=semantic Git Ignore=inventory-only
+file ".gitignore" Git Ignore
+file "lib/bird.dart" Dart
+file "lib/game.dart" Dart
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore"
+symbol Dart:lib/bird.dart:class:Bird 2-6 "class Bird extends StatelessWidget"
+symbol Dart:lib/bird.dart:method:Bird.Bird 3-3 "const Bird({super.key})" in Dart:lib/bird.dart:class:Bird
+symbol Dart:lib/bird.dart:method:Bird.build 5-5 "Widget build(BuildContext context)" in Dart:lib/bird.dart:class:Bird
+symbol Dart:lib/game.dart:class:Game 3-9 "class Game extends StatelessWidget"
+symbol Dart:lib/game.dart:method:Game.Game 4-4 "const Game({super.key})" in Dart:lib/game.dart:class:Game
+symbol Dart:lib/game.dart:method:Game.build 6-8 "Widget build(BuildContext context)" in Dart:lib/game.dart:class:Game
+CONSTRUCTS Dart:lib/game.dart:method:Game.build -> Dart:lib/bird.dart:class:Bird import_resolved 0.9
+CONTAINS Dart:lib/bird.dart:class:Bird -> Dart:lib/bird.dart:method:Bird.Bird exact 1
+CONTAINS Dart:lib/bird.dart:class:Bird -> Dart:lib/bird.dart:method:Bird.build exact 1
+CONTAINS Dart:lib/game.dart:class:Game -> Dart:lib/game.dart:method:Game.Game exact 1
+CONTAINS Dart:lib/game.dart:class:Game -> Dart:lib/game.dart:method:Game.build exact 1
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1
+DEFINES file:lib/bird.dart -> Dart:lib/bird.dart:class:Bird exact 1
+DEFINES file:lib/bird.dart -> Dart:lib/bird.dart:method:Bird.Bird exact 1
+DEFINES file:lib/bird.dart -> Dart:lib/bird.dart:method:Bird.build exact 1
+DEFINES file:lib/game.dart -> Dart:lib/game.dart:class:Game exact 1
+DEFINES file:lib/game.dart -> Dart:lib/game.dart:method:Game.Game exact 1
+DEFINES file:lib/game.dart -> Dart:lib/game.dart:method:Game.build exact 1
+EXTENDS Dart:lib/bird.dart:class:Bird -> external:type:StatelessWidget name_only 0.8
+EXTENDS Dart:lib/game.dart:class:Game -> external:type:StatelessWidget name_only 0.8
+IMPORTS file:lib/bird.dart -> external:import:package:flutter/widgets.dart name_only 0.8
+IMPORTS file:lib/game.dart -> external:import:package:flutter/widgets.dart name_only 0.8
+IMPORTS file:lib/game.dart -> file:lib/bird.dart import_resolved 0.9
+INHERITS Dart:lib/bird.dart:class:Bird -> external:type:StatelessWidget name_only 0.8
+INHERITS Dart:lib/game.dart:class:Game -> external:type:StatelessWidget name_only 0.8

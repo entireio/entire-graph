@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "report.py" Python
+file "tests/test_report.py" Python
+symbol Python:report.py:class:SelectionReport 1-4 "class SelectionReport"
+symbol Python:report.py:method:SelectionReport.render 2-4 "def render(x)" in Python:report.py:class:SelectionReport
+symbol Python:tests/test_report.py:function:test_render 3-4 "def test_render()"
+CALLS Python:tests/test_report.py:function:test_render -> Python:report.py:method:SelectionReport.render name_only 0.66
+CONTAINS Python:report.py:class:SelectionReport -> Python:report.py:method:SelectionReport.render exact 1
+DEFINES file:report.py -> Python:report.py:class:SelectionReport exact 1
+DEFINES file:report.py -> Python:report.py:method:SelectionReport.render exact 1
+DEFINES file:tests/test_report.py -> Python:tests/test_report.py:function:test_render exact 1
+IMPORTS file:tests/test_report.py -> file:report.py import_resolved 0.88
+TESTS Python:tests/test_report.py:function:test_render -> Python:report.py:method:SelectionReport.render name_only 0.8

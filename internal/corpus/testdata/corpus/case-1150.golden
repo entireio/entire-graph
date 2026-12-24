@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "g.mjs" JavaScript
+file "u.mjs" JavaScript
+symbol JavaScript:g.mjs:class:Greeter 1-1 "class Greeter"
+symbol JavaScript:g.mjs:method:Greeter.greet 1-1 "greet()" in JavaScript:g.mjs:class:Greeter
+symbol JavaScript:u.mjs:function:run 2-2 "function run()"
+CALLS JavaScript:u.mjs:function:run -> JavaScript:g.mjs:method:Greeter.greet type_inferred 0.85
+CONSTRUCTS JavaScript:u.mjs:function:run -> JavaScript:g.mjs:class:Greeter import_resolved 0.86
+CONTAINS JavaScript:g.mjs:class:Greeter -> JavaScript:g.mjs:method:Greeter.greet exact 1
+DEFINES file:g.mjs -> JavaScript:g.mjs:class:Greeter exact 1
+DEFINES file:g.mjs -> JavaScript:g.mjs:method:Greeter.greet exact 1
+DEFINES file:u.mjs -> JavaScript:u.mjs:function:run exact 1
+IMPORTS file:u.mjs -> file:g.mjs import_resolved 0.95

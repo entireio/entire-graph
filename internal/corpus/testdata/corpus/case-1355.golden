@@ -1,0 +1,43 @@
+stats files=6 parsed=6 symbols=10 relations=25 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/core.rs" Rust
+file "src/core_tests.rs" Rust
+file "src/lib.rs" Rust
+file "src/tests.rs" Rust
+file "tests/it.rs" Rust
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/core.rs:function:compute 1-1 "pub fn compute(x: u32) -> u32"
+symbol Rust:src/core.rs:function:caller 2-2 "pub fn caller() -> u32"
+symbol Rust:src/core.rs:function:inline_test 7-7 "fn inline_test()"
+symbol Rust:src/core_tests.rs:function:from_core_tests 3-3 "fn from_core_tests()"
+symbol Rust:src/tests.rs:function:from_tests_rs 3-3 "fn from_tests_rs()"
+symbol Rust:tests/it.rs:function:integration 3-3 "fn integration()"
+CALLS Rust:src/core.rs:function:caller -> Rust:src/core.rs:function:compute exact 0.92
+CALLS Rust:src/core.rs:function:inline_test -> Rust:src/core.rs:function:compute exact 0.92
+CALLS Rust:src/core_tests.rs:function:from_core_tests -> Rust:src/core.rs:function:compute import_resolved 0.86
+CALLS Rust:src/tests.rs:function:from_tests_rs -> Rust:src/core.rs:function:compute import_resolved 0.86
+CALLS Rust:tests/it.rs:function:integration -> Rust:src/core.rs:function:compute import_resolved 0.86
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:caller exact 1
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:compute exact 1
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:inline_test exact 1
+DEFINES file:src/core_tests.rs -> Rust:src/core_tests.rs:function:from_core_tests exact 1
+DEFINES file:src/tests.rs -> Rust:src/tests.rs:function:from_tests_rs exact 1
+DEFINES file:tests/it.rs -> Rust:tests/it.rs:function:integration exact 1
+IMPORTS file:src/core.rs -> file:src/lib.rs import_resolved 0.88
+IMPORTS file:src/core_tests.rs -> file:src/core.rs import_resolved 0.88
+IMPORTS file:src/tests.rs -> file:src/core.rs import_resolved 0.88
+IMPORTS file:tests/it.rs -> file:src/core.rs import_resolved 0.88
+TESTS Rust:src/core.rs:function:inline_test -> Rust:src/core.rs:function:compute exact 0.92
+TESTS Rust:src/core.rs:function:inline_test -> file:src/core.rs exact 1

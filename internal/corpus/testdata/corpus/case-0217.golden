@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=3 relations=10 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:class:OrdersController 3-15 "[ApiController] [Route(\"api/Orders\")] public class OrdersController : ControllerBase"
+symbol C#:a.cs:method:OrdersController.Get 6-9 "[HttpGet(\"{id}\")] public IActionResult Get(int id)" in C#:a.cs:class:OrdersController
+symbol C#:a.cs:method:OrdersController.Add 10-14 "[HttpPost] [Route(\"Add\")] public IActionResult Add()" in C#:a.cs:class:OrdersController
+CONTAINS C#:a.cs:class:OrdersController -> C#:a.cs:method:OrdersController.Add exact 1
+CONTAINS C#:a.cs:class:OrdersController -> C#:a.cs:method:OrdersController.Get exact 1
+DEFINES file:a.cs -> C#:a.cs:class:OrdersController exact 1
+DEFINES file:a.cs -> C#:a.cs:method:OrdersController.Add exact 1
+DEFINES file:a.cs -> C#:a.cs:method:OrdersController.Get exact 1
+EXTENDS C#:a.cs:class:OrdersController -> external:type:ControllerBase name_only 0.7
+HANDLES_ROUTE C#:a.cs:method:OrdersController.Add -> external:route:/api/Orders/Add pattern 0.7
+HANDLES_ROUTE C#:a.cs:method:OrdersController.Get -> external:route:/api/Orders/{id} pattern 0.7
+IMPORTS file:a.cs -> external:import:Microsoft.AspNetCore.Mvc name_only 0.8
+INHERITS C#:a.cs:class:OrdersController -> external:type:ControllerBase name_only 0.7

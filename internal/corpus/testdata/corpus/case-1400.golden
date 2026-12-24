@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Pet.java" Java
+file "PetType.java" Java
+symbol Java:Pet.java:class:Pet 2-14 "@Entity @Table(name = \"pets\") public class Pet"
+symbol Java:Pet.java:field:Pet.type 5-7 "type PetType" in Java:Pet.java:class:Pet
+symbol Java:Pet.java:field:Pet.name 9-10 "name String" in Java:Pet.java:class:Pet
+symbol Java:Pet.java:method:Pet.initCreationForm 12-13 "@GetMapping(\"/pets/new\") public String initCreationForm()" in Java:Pet.java:class:Pet
+symbol Java:PetType.java:class:PetType 1-1 "public class PetType"
+symbol Java:PetType.java:field:PetType.name 1-1 "name String" in Java:PetType.java:class:PetType
+CONTAINS Java:Pet.java:class:Pet -> Java:Pet.java:field:Pet.name exact 1
+CONTAINS Java:Pet.java:class:Pet -> Java:Pet.java:field:Pet.type exact 1
+CONTAINS Java:Pet.java:class:Pet -> Java:Pet.java:method:Pet.initCreationForm exact 1
+CONTAINS Java:PetType.java:class:PetType -> Java:PetType.java:field:PetType.name exact 1
+DEFINES file:Pet.java -> Java:Pet.java:class:Pet exact 1
+DEFINES file:Pet.java -> Java:Pet.java:field:Pet.name exact 1
+DEFINES file:Pet.java -> Java:Pet.java:field:Pet.type exact 1
+DEFINES file:Pet.java -> Java:Pet.java:method:Pet.initCreationForm exact 1
+DEFINES file:PetType.java -> Java:PetType.java:class:PetType exact 1
+DEFINES file:PetType.java -> Java:PetType.java:field:PetType.name exact 1
+HANDLES_ROUTE Java:Pet.java:method:Pet.initCreationForm -> external:route:/pets/new pattern 0.7
+IMPORTS file:Pet.java -> external:import:jakarta.persistence.* name_only 0.8

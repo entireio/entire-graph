@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Rule.kt" Kotlin
+file "Typed.kt" Kotlin
+file "use.kt" Kotlin
+symbol Kotlin:Rule.kt:class:Typed 2-6 "class Typed"
+symbol Kotlin:Rule.kt:method:Typed.ready 3-5 "fun ready(): Boolean" in Kotlin:Rule.kt:class:Typed
+symbol Kotlin:Rule.kt:function:free 7-9 "fun free(): Boolean"
+symbol Kotlin:use.kt:class:Entry 3-13 "class Entry"
+symbol Kotlin:use.kt:method:Entry.typedNeg 4-6 "fun typedNeg(t: Typed): Boolean" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.typedPos 7-9 "fun typedPos(t: Typed): Boolean" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.bang 10-12 "fun bang(t: Typed?): Boolean" in Kotlin:use.kt:class:Entry
+CALLS Kotlin:use.kt:method:Entry.bang -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83
+CALLS Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83
+CALLS Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83
+CONTAINS Kotlin:Rule.kt:class:Typed -> Kotlin:Rule.kt:method:Typed.ready exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.bang exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.typedNeg exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.typedPos exact 1
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:class:Typed exact 1
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:function:free exact 1
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:method:Typed.ready exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:class:Entry exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.bang exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.typedNeg exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.typedPos exact 1
+IMPORTS file:use.kt -> file:Typed.kt import_resolved 0.9
+PARAM_TYPE Kotlin:use.kt:method:Entry.bang -> Kotlin:Rule.kt:class:Typed name_only 0.75
+PARAM_TYPE Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:class:Typed name_only 0.75
+PARAM_TYPE Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:class:Typed name_only 0.75
+USES_TYPE Kotlin:use.kt:method:Entry.bang -> Kotlin:Rule.kt:class:Typed name_only 0.75
+USES_TYPE Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:class:Typed name_only 0.75
+USES_TYPE Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:class:Typed name_only 0.75

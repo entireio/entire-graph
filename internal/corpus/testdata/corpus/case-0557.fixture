@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Ext.cs" 194
+namespace Lib {
+  public static class StringExtensions {
+    public static string Mask(this string v) { return v; }
+    public static void Shine(this Widget w) {}
+  }
+  public class Widget {}
+}
+
+file "Svc.cs" 290
+using Lib;
+namespace App {
+  public class Svc {
+    public string A(string value) { return value.Mask(); }
+    public string B(int v) { return v.ToString().Mask(); }
+    public void C(Widget w) { w.Shine(); }
+    public string D(string value) { return StringExtensions.Mask(value); }
+  }
+}
+

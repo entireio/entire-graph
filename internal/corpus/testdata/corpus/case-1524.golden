@@ -1,0 +1,41 @@
+stats files=2 parsed=2 symbols=9 relations=28 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Store.java" Java
+file "Svc.java" Java
+symbol Java:Store.java:class:Store 1-3 "public class Store"
+symbol Java:Store.java:method:Store.save 2-2 "public void save(String x)" in Java:Store.java:class:Store
+symbol Java:Svc.java:class:Svc 1-18 "public class Svc"
+symbol Java:Svc.java:field:Svc.store 2-2 "store Store" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.Svc 3-3 "public Svc(Store store)" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.put 4-6 "public void put(String x)" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.put2 7-9 "public void put2(String x)" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.each 10-14 "void each(Store[] ss)" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.param 15-17 "void param(Store p)" in Java:Svc.java:class:Svc
+CALLS Java:Svc.java:method:Svc.each -> Java:Store.java:method:Store.save type_inferred 0.85
+CALLS Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save type_inferred 0.83
+CALLS Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save type_inferred 0.81
+CALLS Java:Svc.java:method:Svc.put -> Java:Store.java:method:Store.save type_inferred 0.8
+CONTAINS Java:Store.java:class:Store -> Java:Store.java:method:Store.save exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:field:Svc.store exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.Svc exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.each exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.param exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.put exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.put2 exact 1
+DEFINES file:Store.java -> Java:Store.java:class:Store exact 1
+DEFINES file:Store.java -> Java:Store.java:method:Store.save exact 1
+DEFINES file:Svc.java -> Java:Svc.java:class:Svc exact 1
+DEFINES file:Svc.java -> Java:Svc.java:field:Svc.store exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.Svc exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.each exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.param exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.put exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.put2 exact 1
+PARAM_TYPE Java:Svc.java:method:Svc.Svc -> Java:Store.java:class:Store name_only 0.75
+PARAM_TYPE Java:Svc.java:method:Svc.each -> Java:Store.java:class:Store name_only 0.75
+PARAM_TYPE Java:Svc.java:method:Svc.param -> Java:Store.java:class:Store name_only 0.75
+READS_FIELD Java:Svc.java:method:Svc.put2 -> Java:Svc.java:field:Svc.store type_inferred 0.9
+USES_TYPE Java:Svc.java:method:Svc.Svc -> Java:Store.java:class:Store name_only 0.75
+USES_TYPE Java:Svc.java:method:Svc.each -> Java:Store.java:class:Store name_only 0.75
+USES_TYPE Java:Svc.java:method:Svc.param -> Java:Store.java:class:Store name_only 0.75
+WRITES_FIELD Java:Svc.java:method:Svc.Svc -> Java:Svc.java:field:Svc.store type_inferred 0.9

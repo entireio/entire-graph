@@ -1,0 +1,20 @@
+stats files=3 parsed=3 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "Foo.jl" Julia
+file "Sibling.jl" Julia
+file "main.jl" Julia
+symbol Julia:Foo.jl:module:Foo 1-4 "module Foo"
+symbol Julia:Foo.jl:method:Foo.foo 3-3 "foo()" in Julia:Foo.jl:module:Foo
+symbol Julia:Sibling.jl:module:Sibling 1-4 "module Sibling"
+symbol Julia:Sibling.jl:method:Sibling.sib 3-3 "sib()" in Julia:Sibling.jl:module:Sibling
+symbol Julia:main.jl:module:Main2 1-9 "module Main2"
+symbol Julia:main.jl:method:Main2.run 8-8 "run()" in Julia:main.jl:module:Main2
+CONTAINS Julia:Foo.jl:module:Foo -> Julia:Foo.jl:method:Foo.foo exact 1
+CONTAINS Julia:Sibling.jl:module:Sibling -> Julia:Sibling.jl:method:Sibling.sib exact 1
+CONTAINS Julia:main.jl:module:Main2 -> Julia:main.jl:method:Main2.run exact 1
+DEFINES file:Foo.jl -> Julia:Foo.jl:method:Foo.foo exact 1
+DEFINES file:Foo.jl -> Julia:Foo.jl:module:Foo exact 1
+DEFINES file:Sibling.jl -> Julia:Sibling.jl:method:Sibling.sib exact 1
+DEFINES file:Sibling.jl -> Julia:Sibling.jl:module:Sibling exact 1
+DEFINES file:main.jl -> Julia:main.jl:method:Main2.run exact 1
+DEFINES file:main.jl -> Julia:main.jl:module:Main2 exact 1

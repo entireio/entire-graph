@@ -1,0 +1,45 @@
+stats files=2 parsed=2 symbols=10 relations=31 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Rule.kt" Kotlin
+file "use.kt" Kotlin
+symbol Kotlin:Rule.kt:class:Rule 2-2 "object Rule"
+symbol Kotlin:Rule.kt:method:Rule.ready 2-2 "fun ready(): Boolean" in Kotlin:Rule.kt:class:Rule
+symbol Kotlin:Rule.kt:class:Typed 3-3 "class Typed"
+symbol Kotlin:Rule.kt:method:Typed.ready 3-3 "fun ready(): Boolean" in Kotlin:Rule.kt:class:Typed
+symbol Kotlin:use.kt:class:Entry 4-10 "class Entry"
+symbol Kotlin:use.kt:method:Entry.positive 5-5 "fun positive(): Boolean" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.negative 6-6 "fun negative(): Boolean" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.explicit 7-7 "fun explicit(): Boolean" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.typedNeg 8-8 "fun typedNeg(t: Typed): Boolean" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.typedPos 9-9 "fun typedPos(t: Typed): Boolean" in Kotlin:use.kt:class:Entry
+CALLS Kotlin:use.kt:method:Entry.explicit -> Kotlin:Rule.kt:method:Rule.ready name_only 0.66
+CALLS Kotlin:use.kt:method:Entry.explicit -> Kotlin:Rule.kt:method:Typed.ready import_resolved 0.84
+CALLS Kotlin:use.kt:method:Entry.negative -> Kotlin:Rule.kt:method:Rule.ready name_only 0.66
+CALLS Kotlin:use.kt:method:Entry.negative -> Kotlin:Rule.kt:method:Typed.ready import_resolved 0.84
+CALLS Kotlin:use.kt:method:Entry.positive -> Kotlin:Rule.kt:method:Rule.ready name_only 0.66
+CALLS Kotlin:use.kt:method:Entry.positive -> Kotlin:Rule.kt:method:Typed.ready import_resolved 0.84
+CALLS Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83
+CALLS Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83
+CONTAINS Kotlin:Rule.kt:class:Rule -> Kotlin:Rule.kt:method:Rule.ready exact 1
+CONTAINS Kotlin:Rule.kt:class:Typed -> Kotlin:Rule.kt:method:Typed.ready exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.explicit exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.negative exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.positive exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.typedNeg exact 1
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.typedPos exact 1
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:class:Rule exact 1
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:class:Typed exact 1
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:method:Rule.ready exact 1
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:method:Typed.ready exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:class:Entry exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.explicit exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.negative exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.positive exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.typedNeg exact 1
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.typedPos exact 1
+IMPORTS file:use.kt -> external:import:support.Typed name_only 0.8
+IMPORTS file:use.kt -> file:Rule.kt import_resolved 0.9
+PARAM_TYPE Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:class:Typed name_only 0.75
+PARAM_TYPE Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:class:Typed name_only 0.75
+USES_TYPE Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:class:Typed name_only 0.75
+USES_TYPE Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:class:Typed name_only 0.75

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "api.ts" 34
+export { value } from './bridge';
+
+file "api2.ts" 32
+export { value } from './base';
+
+file "base.ts" 38
+export function value() { return 1; }
+
+file "bridge.ts" 50
+import { value } from './base';
+export { value };
+
+file "use.ts" 72
+import { value } from './api';
+export function go() { return value(); }
+
+file "use2.ts" 74
+import { value } from './base';
+export function go2() { return value(); }
+
+file "use3.ts" 76
+import { value } from './bridge';
+export function go3() { return value(); }
+
+file "use4.ts" 74
+import { value } from './api2';
+export function go4() { return value(); }
+

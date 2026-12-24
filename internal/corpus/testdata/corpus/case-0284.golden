@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Main.java" Java
+symbol Java:Main.java:class:Main 1-8 "public class Main"
+symbol Java:Main.java:class:Base 2-5 "static class Base" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Base.Base 3-3 "Base()" in Java:Main.java:class:Base
+symbol Java:Main.java:method:Base.ping 4-4 "void ping()" in Java:Main.java:class:Base
+symbol Java:Main.java:method:Main.plain 6-6 "void plain()" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.plainCall 7-7 "void plainCall()" in Java:Main.java:class:Main
+CALLS Java:Main.java:method:Main.plainCall -> Java:Main.java:method:Base.Base name_only 0.62
+CALLS Java:Main.java:method:Main.plainCall -> Java:Main.java:method:Base.ping type_inferred 0.78
+CALLS Java:Main.java:method:Main.plain -> Java:Main.java:method:Base.Base name_only 0.62
+CONTAINS Java:Main.java:class:Base -> Java:Main.java:method:Base.Base exact 1
+CONTAINS Java:Main.java:class:Base -> Java:Main.java:method:Base.ping exact 1
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Base exact 1
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.plain exact 1
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.plainCall exact 1
+DEFINES file:Main.java -> Java:Main.java:class:Base exact 1
+DEFINES file:Main.java -> Java:Main.java:class:Main exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Base.Base exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Base.ping exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Main.plain exact 1
+DEFINES file:Main.java -> Java:Main.java:method:Main.plainCall exact 1

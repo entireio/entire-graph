@@ -1,0 +1,44 @@
+stats files=3 parsed=3 symbols=11 relations=28 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/AuditLog.java" Java
+file "src/PaymentGateway.java" Java
+file "src/Runner.java" Java
+symbol Java:src/AuditLog.java:class:AuditLog 2-5 "public class AuditLog"
+symbol Java:src/AuditLog.java:method:AuditLog.ping 3-3 "public static void ping()" in Java:src/AuditLog.java:class:AuditLog
+symbol Java:src/AuditLog.java:method:AuditLog.charge 4-4 "public void charge()" in Java:src/AuditLog.java:class:AuditLog
+symbol Java:src/PaymentGateway.java:class:PaymentGateway 2-5 "public class PaymentGateway"
+symbol Java:src/PaymentGateway.java:method:PaymentGateway.ping 3-3 "public static void ping()" in Java:src/PaymentGateway.java:class:PaymentGateway
+symbol Java:src/PaymentGateway.java:method:PaymentGateway.charge 4-4 "public void charge()" in Java:src/PaymentGateway.java:class:PaymentGateway
+symbol Java:src/Runner.java:class:Runner 2-15 "public class Runner"
+symbol Java:src/Runner.java:field:Runner.gw 3-3 "gw PaymentGateway" in Java:src/Runner.java:class:Runner
+symbol Java:src/Runner.java:method:Runner.run 4-7 "public void run(PaymentGateway p)" in Java:src/Runner.java:class:Runner
+symbol Java:src/Runner.java:method:Runner.run2 8-10 "public void run2(PaymentGateway p)" in Java:src/Runner.java:class:Runner
+symbol Java:src/Runner.java:method:Runner.run3 11-14 "public void run3()" in Java:src/Runner.java:class:Runner
+CALLS Java:src/Runner.java:method:Runner.run2 -> Java:src/PaymentGateway.java:method:PaymentGateway.charge type_inferred 0.83
+CALLS Java:src/Runner.java:method:Runner.run3 -> Java:src/PaymentGateway.java:method:PaymentGateway.charge type_inferred 0.85
+CALLS Java:src/Runner.java:method:Runner.run -> Java:src/PaymentGateway.java:method:PaymentGateway.charge type_inferred 0.8
+CALLS Java:src/Runner.java:method:Runner.run -> Java:src/PaymentGateway.java:method:PaymentGateway.ping type_inferred 0.82
+CONSTRUCTS Java:src/Runner.java:method:Runner.run3 -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.86
+CONTAINS Java:src/AuditLog.java:class:AuditLog -> Java:src/AuditLog.java:method:AuditLog.charge exact 1
+CONTAINS Java:src/AuditLog.java:class:AuditLog -> Java:src/AuditLog.java:method:AuditLog.ping exact 1
+CONTAINS Java:src/PaymentGateway.java:class:PaymentGateway -> Java:src/PaymentGateway.java:method:PaymentGateway.charge exact 1
+CONTAINS Java:src/PaymentGateway.java:class:PaymentGateway -> Java:src/PaymentGateway.java:method:PaymentGateway.ping exact 1
+CONTAINS Java:src/Runner.java:class:Runner -> Java:src/Runner.java:field:Runner.gw exact 1
+CONTAINS Java:src/Runner.java:class:Runner -> Java:src/Runner.java:method:Runner.run exact 1
+CONTAINS Java:src/Runner.java:class:Runner -> Java:src/Runner.java:method:Runner.run2 exact 1
+CONTAINS Java:src/Runner.java:class:Runner -> Java:src/Runner.java:method:Runner.run3 exact 1
+DEFINES file:src/AuditLog.java -> Java:src/AuditLog.java:class:AuditLog exact 1
+DEFINES file:src/AuditLog.java -> Java:src/AuditLog.java:method:AuditLog.charge exact 1
+DEFINES file:src/AuditLog.java -> Java:src/AuditLog.java:method:AuditLog.ping exact 1
+DEFINES file:src/PaymentGateway.java -> Java:src/PaymentGateway.java:class:PaymentGateway exact 1
+DEFINES file:src/PaymentGateway.java -> Java:src/PaymentGateway.java:method:PaymentGateway.charge exact 1
+DEFINES file:src/PaymentGateway.java -> Java:src/PaymentGateway.java:method:PaymentGateway.ping exact 1
+DEFINES file:src/Runner.java -> Java:src/Runner.java:class:Runner exact 1
+DEFINES file:src/Runner.java -> Java:src/Runner.java:field:Runner.gw exact 1
+DEFINES file:src/Runner.java -> Java:src/Runner.java:method:Runner.run exact 1
+DEFINES file:src/Runner.java -> Java:src/Runner.java:method:Runner.run2 exact 1
+DEFINES file:src/Runner.java -> Java:src/Runner.java:method:Runner.run3 exact 1
+PARAM_TYPE Java:src/Runner.java:method:Runner.run2 -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85
+PARAM_TYPE Java:src/Runner.java:method:Runner.run -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85
+USES_TYPE Java:src/Runner.java:method:Runner.run2 -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85
+USES_TYPE Java:src/Runner.java:method:Runner.run -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85

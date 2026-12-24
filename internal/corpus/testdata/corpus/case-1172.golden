@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "ctl.ts" TypeScript
+file "q.ts" TypeScript
+file "sql.ts" TypeScript
+symbol TypeScript:ctl.ts:function:plain 2-2 "function plain()"
+symbol TypeScript:q.ts:function:count 2-2 "function count(id: number)"
+symbol TypeScript:q.ts:function:cond 3-3 "function cond(a: boolean)"
+symbol TypeScript:q.ts:function:after 4-4 "function after()"
+symbol TypeScript:sql.ts:function:sql 1-1 "function sql<T>(s: TemplateStringsArray, ...v: unknown[]): T"
+DEFINES file:ctl.ts -> TypeScript:ctl.ts:function:plain exact 1
+DEFINES file:q.ts -> TypeScript:q.ts:function:after exact 1
+DEFINES file:q.ts -> TypeScript:q.ts:function:cond exact 1
+DEFINES file:q.ts -> TypeScript:q.ts:function:count exact 1
+DEFINES file:sql.ts -> TypeScript:sql.ts:function:sql exact 1
+IMPORTS file:ctl.ts -> file:sql.ts import_resolved 0.95
+IMPORTS file:q.ts -> file:sql.ts import_resolved 0.95

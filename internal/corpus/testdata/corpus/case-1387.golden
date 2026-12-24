@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=8 relations=13 partial_failures=2 completeness=unsafe
+languages PHP=semantic
+failure E_PARSE_ERROR "e.php"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 1 near \"enum Foo: string\\n{\\n    case A = 'a';\\n    case B = 'b';\\n\\n    private\"; error ERROR at line 13 column 5 near \"public static\"; error ERROR at line 17 column 1 near \"}\""
+failure E_PARSE_ERROR "scalar.php"  "tree-sitter syntax error nodes present: error ERROR at line 5 column 13 near \"const LABEL = 'x';\""
+file "cls.php" PHP
+file "e.php" PHP
+file "scalar.php" PHP
+symbol PHP:cls.php:class:Baz 2-5 "class Baz"
+symbol PHP:cls.php:variable:Baz.MAP 3-3 "MAP = ['a' => 'Alpha']" in PHP:cls.php:class:Baz
+symbol PHP:cls.php:method:Baz.g 4-4 "public function g(): string" in PHP:cls.php:class:Baz
+symbol PHP:e.php:variable:MAP 8-11 "MAP = [ 'a' => 'Alpha', 'b' => 'Beta', ]"
+symbol PHP:e.php:function:nameFor 13-16 "function nameFor(string $k): ?string"
+symbol PHP:scalar.php:enum:Bar 2-7 "enum Bar: string"
+symbol PHP:scalar.php:field:Bar.A 4-4 "A" in PHP:scalar.php:enum:Bar
+symbol PHP:scalar.php:method:Bar.f 5-6 "private const LABEL = 'x'; public function f(): string" in PHP:scalar.php:enum:Bar
+CALLS PHP:cls.php:method:Baz.g -> PHP:e.php:function:nameFor name_only 0.68
+CONTAINS PHP:cls.php:class:Baz -> PHP:cls.php:method:Baz.g exact 1
+CONTAINS PHP:cls.php:class:Baz -> PHP:cls.php:variable:Baz.MAP exact 1
+CONTAINS PHP:scalar.php:enum:Bar -> PHP:scalar.php:field:Bar.A exact 1
+CONTAINS PHP:scalar.php:enum:Bar -> PHP:scalar.php:method:Bar.f exact 1
+DEFINES file:cls.php -> PHP:cls.php:class:Baz exact 1
+DEFINES file:cls.php -> PHP:cls.php:method:Baz.g exact 1
+DEFINES file:cls.php -> PHP:cls.php:variable:Baz.MAP exact 1
+DEFINES file:e.php -> PHP:e.php:function:nameFor exact 1
+DEFINES file:e.php -> PHP:e.php:variable:MAP exact 1
+DEFINES file:scalar.php -> PHP:scalar.php:enum:Bar exact 1
+DEFINES file:scalar.php -> PHP:scalar.php:field:Bar.A exact 1
+DEFINES file:scalar.php -> PHP:scalar.php:method:Bar.f exact 1

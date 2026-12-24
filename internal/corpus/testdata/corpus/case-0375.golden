@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=1 relations=4 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "lib.sh" Bash
+file "main.sh" Bash
+symbol Bash:lib.sh:function:build 2-2 "build()"
+CALLS file:main.sh -> Bash:lib.sh:function:build import_resolved 0.9
+CALLS file:main.sh -> file:lib.sh import_resolved 0.9
+DEFINES file:lib.sh -> Bash:lib.sh:function:build exact 1
+IMPORTS file:main.sh -> file:lib.sh import_resolved 0.9

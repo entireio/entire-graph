@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "a.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore"
+symbol Python:a.py:function:handmade 1-2 "def handmade()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1
+DEFINES file:a.py -> Python:a.py:function:handmade exact 1

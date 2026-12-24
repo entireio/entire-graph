@@ -1,0 +1,23 @@
+stats files=5 parsed=5 symbols=4 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "analysis/__init__.py" Python
+file "analysis/pump_signature.py" Python
+file "analysis/rel.py" Python
+file "main1.py" Python
+file "main3.py" Python
+symbol Python:analysis/pump_signature.py:function:find_pumps 1-2 "def find_pumps()"
+symbol Python:analysis/rel.py:function:e 2-3 "def e()"
+symbol Python:main1.py:function:a 2-3 "def a()"
+symbol Python:main3.py:function:c 2-3 "def c()"
+CALLS Python:analysis/rel.py:function:e -> Python:analysis/pump_signature.py:function:find_pumps import_resolved 0.84
+CALLS Python:main1.py:function:a -> Python:analysis/pump_signature.py:function:find_pumps import_resolved 0.86
+CALLS Python:main3.py:function:c -> Python:analysis/pump_signature.py:function:find_pumps import_resolved 0.86
+DEFINES file:analysis/pump_signature.py -> Python:analysis/pump_signature.py:function:find_pumps exact 1
+DEFINES file:analysis/rel.py -> Python:analysis/rel.py:function:e exact 1
+DEFINES file:main1.py -> Python:main1.py:function:a exact 1
+DEFINES file:main3.py -> Python:main3.py:function:c exact 1
+IMPORTS file:analysis/rel.py -> file:analysis/pump_signature.py import_resolved 0.95
+IMPORTS file:main1.py -> file:analysis/__init__.py import_resolved 0.88
+IMPORTS file:main1.py -> file:analysis/pump_signature.py import_resolved 0.88
+IMPORTS file:main3.py -> file:analysis/__init__.py import_resolved 0.88
+IMPORTS file:main3.py -> file:analysis/pump_signature.py import_resolved 0.88

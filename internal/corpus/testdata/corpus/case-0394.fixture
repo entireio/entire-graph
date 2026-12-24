@@ -1,0 +1,16 @@
+fixture-archive v1
+file "app.py" 52
+from store import mk
+
+
+def build():
+    return mk()
+
+file "store.py" 61
+def open_db():
+    return 1
+
+
+def mk():
+    return open_db()
+

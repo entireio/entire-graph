@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages C=semantic
+file "main.c" C
+file "util.c" C
+file "util.h" C
+symbol C:main.c:function:run 2-2 "int run(void)"
+symbol C:util.c:function:add_one 2-2 "int add_one(int x)"
+CALLS C:main.c:function:run -> C:util.c:function:add_one name_only 0.68
+DATA_FLOWS C:util.c:function:add_one -> C:main.c:function:run name_only 0.68
+DEFINES file:main.c -> C:main.c:function:run exact 1
+DEFINES file:util.c -> C:util.c:function:add_one exact 1
+IMPORTS file:main.c -> file:util.h import_resolved 0.95
+IMPORTS file:util.c -> file:util.h import_resolved 0.95

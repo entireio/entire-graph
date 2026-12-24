@@ -1,0 +1,89 @@
+stats files=3 parsed=3 symbols=24 relations=60 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "src/app/Circle.kt" Kotlin
+file "src/app/Main.kt" Kotlin
+file "src/app/Types.kt" Kotlin
+symbol Kotlin:src/app/Circle.kt:class:Circle 3-23 "class Circle(val r: Double) : Base(\"circle\"), Shape"
+symbol Kotlin:src/app/Circle.kt:method:Circle.constructor#sig:a43ca167fee26e4d 3-3 "(val r: Double)" in Kotlin:src/app/Circle.kt:class:Circle
+symbol Kotlin:src/app/Circle.kt:field:Circle.r 3-3 "r Double" in Kotlin:src/app/Circle.kt:class:Circle
+symbol Kotlin:src/app/Circle.kt:method:Circle.constructor#sig:768b9279f0ac0633 4-4 "constructor() : this(1.0)" in Kotlin:src/app/Circle.kt:class:Circle
+symbol Kotlin:src/app/Circle.kt:class:Circle.Companion 6-10 "companion object" in Kotlin:src/app/Circle.kt:class:Circle
+symbol Kotlin:src/app/Circle.kt:method:Circle.Companion.unit 7-9 "fun unit(): Circle" in Kotlin:src/app/Circle.kt:class:Circle.Companion
+symbol Kotlin:src/app/Circle.kt:method:Circle.area 12-14 "override fun area(): Double" in Kotlin:src/app/Circle.kt:class:Circle
+symbol Kotlin:src/app/Circle.kt:method:Circle.describe 16-18 "override fun describe(): String" in Kotlin:src/app/Circle.kt:class:Circle
+symbol Kotlin:src/app/Circle.kt:method:Circle.secret 20-22 "private fun secret(): Int" in Kotlin:src/app/Circle.kt:class:Circle
+symbol Kotlin:src/app/Main.kt:function:main 5-10 "fun main()"
+symbol Kotlin:src/app/Types.kt:interface:Shape 3-5 "interface Shape"
+symbol Kotlin:src/app/Types.kt:method:Shape.area 4-4 "fun area(): Double" in Kotlin:src/app/Types.kt:interface:Shape
+symbol Kotlin:src/app/Types.kt:enum:Color 7-7 "enum class Color { RED, GREEN }"
+symbol Kotlin:src/app/Types.kt:field:Color.GREEN 7-7 "GREEN" in Kotlin:src/app/Types.kt:enum:Color
+symbol Kotlin:src/app/Types.kt:field:Color.RED 7-7 "RED" in Kotlin:src/app/Types.kt:enum:Color
+symbol Kotlin:src/app/Types.kt:class:Marker 9-9 "annotation class Marker"
+symbol Kotlin:src/app/Types.kt:class:Base 11-18 "open class Base(val name: String)"
+symbol Kotlin:src/app/Types.kt:method:Base.constructor 11-11 "(val name: String)" in Kotlin:src/app/Types.kt:class:Base
+symbol Kotlin:src/app/Types.kt:field:Base.name 11-11 "name String" in Kotlin:src/app/Types.kt:class:Base
+symbol Kotlin:src/app/Types.kt:method:Base.describe 12-14 "open fun describe(): String" in Kotlin:src/app/Types.kt:class:Base
+symbol Kotlin:src/app/Types.kt:method:Base.hidden 15-17 "internal fun hidden(): Int" in Kotlin:src/app/Types.kt:class:Base
+symbol Kotlin:src/app/Types.kt:class:Registry 20-23 "object Registry"
+symbol Kotlin:src/app/Types.kt:method:Registry.register 21-22 "fun register(s: Shape)" in Kotlin:src/app/Types.kt:class:Registry
+symbol Kotlin:src/app/Types.kt:function:topLevel 29-31 "fun topLevel(): Int"
+CALLS Kotlin:src/app/Circle.kt:method:Circle.describe -> Kotlin:src/app/Circle.kt:method:Circle.area type_inferred 0.9
+CALLS Kotlin:src/app/Circle.kt:method:Circle.describe -> Kotlin:src/app/Types.kt:function:topLevel name_only 0.68
+CALLS Kotlin:src/app/Circle.kt:method:Circle.describe -> Kotlin:src/app/Types.kt:method:Base.describe type_inferred 0.88
+CALLS Kotlin:src/app/Circle.kt:method:Circle.describe -> Kotlin:src/app/Types.kt:method:Base.hidden name_only 0.68
+CALLS Kotlin:src/app/Main.kt:function:main -> Kotlin:src/app/Circle.kt:method:Circle.area type_inferred 0.85
+CALLS Kotlin:src/app/Main.kt:function:main -> Kotlin:src/app/Types.kt:method:Registry.register name_only 0.66
+CONSTRUCTS Kotlin:src/app/Circle.kt:method:Circle.Companion.unit -> Kotlin:src/app/Circle.kt:class:Circle exact 0.92
+CONSTRUCTS Kotlin:src/app/Main.kt:function:main -> Kotlin:src/app/Circle.kt:class:Circle name_only 0.68
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle.Companion -> Kotlin:src/app/Circle.kt:method:Circle.Companion.unit exact 1
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:class:Circle.Companion exact 1
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:field:Circle.r exact 1
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:method:Circle.area exact 1
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:method:Circle.constructor#sig:768b9279f0ac0633 exact 1
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:method:Circle.constructor#sig:a43ca167fee26e4d exact 1
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:method:Circle.describe exact 1
+CONTAINS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:method:Circle.secret exact 1
+CONTAINS Kotlin:src/app/Types.kt:class:Base -> Kotlin:src/app/Types.kt:field:Base.name exact 1
+CONTAINS Kotlin:src/app/Types.kt:class:Base -> Kotlin:src/app/Types.kt:method:Base.constructor exact 1
+CONTAINS Kotlin:src/app/Types.kt:class:Base -> Kotlin:src/app/Types.kt:method:Base.describe exact 1
+CONTAINS Kotlin:src/app/Types.kt:class:Base -> Kotlin:src/app/Types.kt:method:Base.hidden exact 1
+CONTAINS Kotlin:src/app/Types.kt:class:Registry -> Kotlin:src/app/Types.kt:method:Registry.register exact 1
+CONTAINS Kotlin:src/app/Types.kt:enum:Color -> Kotlin:src/app/Types.kt:field:Color.GREEN exact 1
+CONTAINS Kotlin:src/app/Types.kt:enum:Color -> Kotlin:src/app/Types.kt:field:Color.RED exact 1
+CONTAINS Kotlin:src/app/Types.kt:interface:Shape -> Kotlin:src/app/Types.kt:method:Shape.area exact 1
+DATA_FLOWS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Circle.kt:method:Circle.Companion.unit exact 0.75
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:class:Circle exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:class:Circle.Companion exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:field:Circle.r exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:method:Circle.Companion.unit exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:method:Circle.area exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:method:Circle.constructor#sig:768b9279f0ac0633 exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:method:Circle.constructor#sig:a43ca167fee26e4d exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:method:Circle.describe exact 1
+DEFINES file:src/app/Circle.kt -> Kotlin:src/app/Circle.kt:method:Circle.secret exact 1
+DEFINES file:src/app/Main.kt -> Kotlin:src/app/Main.kt:function:main exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:class:Base exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:class:Marker exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:class:Registry exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:enum:Color exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:field:Base.name exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:field:Color.GREEN exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:field:Color.RED exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:function:topLevel exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:interface:Shape exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:method:Base.constructor exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:method:Base.describe exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:method:Base.hidden exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:method:Registry.register exact 1
+DEFINES file:src/app/Types.kt -> Kotlin:src/app/Types.kt:method:Shape.area exact 1
+EXTENDS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Types.kt:class:Base name_only 0.85
+IMPLEMENTS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Types.kt:interface:Shape name_only 0.85
+IMPORTS file:src/app/Main.kt -> external:import:app.Registry name_only 0.8
+INHERITS Kotlin:src/app/Circle.kt:class:Circle -> Kotlin:src/app/Types.kt:class:Base name_only 0.85
+OVERRIDES Kotlin:src/app/Circle.kt:method:Circle.area -> Kotlin:src/app/Types.kt:method:Shape.area exact 0.85
+OVERRIDES Kotlin:src/app/Circle.kt:method:Circle.constructor#sig:a43ca167fee26e4d -> Kotlin:src/app/Types.kt:method:Base.constructor exact 0.85
+OVERRIDES Kotlin:src/app/Circle.kt:method:Circle.describe -> Kotlin:src/app/Types.kt:method:Base.describe exact 0.85
+PARAM_TYPE Kotlin:src/app/Types.kt:method:Registry.register -> Kotlin:src/app/Types.kt:interface:Shape exact 0.85
+RETURNS_TYPE Kotlin:src/app/Circle.kt:method:Circle.Companion.unit -> Kotlin:src/app/Circle.kt:class:Circle exact 0.85
+USES_TYPE Kotlin:src/app/Circle.kt:method:Circle.Companion.unit -> Kotlin:src/app/Circle.kt:class:Circle exact 0.85
+USES_TYPE Kotlin:src/app/Types.kt:method:Registry.register -> Kotlin:src/app/Types.kt:interface:Shape exact 0.85

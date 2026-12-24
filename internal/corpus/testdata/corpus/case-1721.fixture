@@ -1,0 +1,36 @@
+fixture-archive v1
+file "inc.gdshaderinc" 36
+float helper(float x) { return x; }
+
+file "main.tscn" 153
+[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="res://player.gd" id="1"]
+[node name="Player" type="Node2D"]
+script = ExtResource("1")
+
+file "player.gd" 101
+extends Node
+class_name Player
+
+func heal(amount):
+    return amount + 1
+
+func _ready():
+    heal(3)
+
+file "project.godot" 83
+config_version=5
+[application]
+config/name="Demo"
+run/main_scene="res://main.tscn"
+
+file "theme.tres" 70
+[gd_resource type="Theme" format=3]
+[resource]
+default_font_size = 16
+
+file "water.gdshader" 106
+shader_type canvas_item;
+float wave(float x) { return sin(x); }
+void fragment() { COLOR.r = wave(UV.x); }
+

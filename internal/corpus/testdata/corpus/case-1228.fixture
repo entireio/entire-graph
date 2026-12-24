@@ -1,0 +1,42 @@
+fixture-archive v1
+file "App.sln" 321
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Web", "Web\Web.csproj", "{11111111-1111-1111-1111-111111111111}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Core", "Core\Core.csproj", "{22222222-2222-2222-2222-222222222222}"
+EndProject
+
+file "Core/Core.csproj" 120
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+</Project>
+
+file "Core/Thing.cs" 72
+namespace Core { public class Thing { public int Go() { return 1; } } }
+
+file "Web/Page.razor" 119
+@page "/counter"
+@using Core
+@inject Thing Svc
+<h1>Counter</h1>
+@code {
+    private int Count() { return Svc.Go(); }
+}
+
+file "Web/View.xaml" 169
+<Window x:Class="Web.MainWindow" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Button x:Name="OkButton" Click="OnOk" Content="{Binding Title}" />
+</Window>
+
+file "Web/View.xaml.cs" 96
+namespace Web { public partial class MainWindow { private void OnOk(object s, object e) { } } }
+
+file "Web/Web.csproj" 276
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <ProjectReference Include="..\Core\Core.csproj" />
+  </ItemGroup>
+</Project>
+

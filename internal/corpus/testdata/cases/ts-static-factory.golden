@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "svc.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:svc.ts:class:Svc 1-4 "class Svc"
+symbol TypeScript:svc.ts:method:Svc.create 2-2 "static create(): Svc" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.go 3-3 "go(): number" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:class:Other 5-5 "class Other"
+symbol TypeScript:svc.ts:method:Other.go 5-5 "go(): number" in TypeScript:svc.ts:class:Other
+symbol TypeScript:use.ts:function:run 2-5 "function run()"
+CALLS TypeScript:use.ts:function:run -> TypeScript:svc.ts:method:Svc.create type_inferred 0.82
+CONSTRUCTS TypeScript:svc.ts:method:Svc.create -> TypeScript:svc.ts:class:Svc exact 0.92
+CONTAINS TypeScript:svc.ts:class:Other -> TypeScript:svc.ts:method:Other.go exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.create exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.go exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Other exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Svc exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Other.go exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.create exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.go exact 1
+DEFINES file:use.ts -> TypeScript:use.ts:function:run exact 1
+IMPORTS file:use.ts -> file:svc.ts import_resolved 0.95
+RETURNS_TYPE TypeScript:svc.ts:method:Svc.create -> TypeScript:svc.ts:class:Svc exact 0.85
+USES_TYPE TypeScript:svc.ts:method:Svc.create -> TypeScript:svc.ts:class:Svc exact 0.85

@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Foo.swift" Swift
+file "FooExt.swift" Swift
+file "Use.swift" Swift
+symbol Swift:Foo.swift:class:Foo 1-4 "class Foo"
+symbol Swift:Foo.swift:method:Foo.make 2-2 "static func make() -> Foo" in Swift:Foo.swift:class:Foo
+symbol Swift:Foo.swift:method:Foo.run 3-3 "func run()" in Swift:Foo.swift:class:Foo
+symbol Swift:FooExt.swift:method:Foo.extra 2-2 "func extra()"
+symbol Swift:Use.swift:function:useIt 1-5 "func useIt()"
+CALLS Swift:Use.swift:function:useIt -> Swift:Foo.swift:method:Foo.make name_only 0.66
+CONSTRUCTS Swift:Foo.swift:method:Foo.make -> Swift:Foo.swift:class:Foo exact 0.92
+CONTAINS Swift:Foo.swift:class:Foo -> Swift:Foo.swift:method:Foo.make exact 1
+CONTAINS Swift:Foo.swift:class:Foo -> Swift:Foo.swift:method:Foo.run exact 1
+CONTAINS Swift:Foo.swift:class:Foo -> Swift:FooExt.swift:method:Foo.extra exact 1
+DATA_FLOWS Swift:Foo.swift:class:Foo -> Swift:Foo.swift:method:Foo.make exact 0.75
+DEFINES file:Foo.swift -> Swift:Foo.swift:class:Foo exact 1
+DEFINES file:Foo.swift -> Swift:Foo.swift:method:Foo.make exact 1
+DEFINES file:Foo.swift -> Swift:Foo.swift:method:Foo.run exact 1
+DEFINES file:FooExt.swift -> Swift:FooExt.swift:method:Foo.extra exact 1
+DEFINES file:Use.swift -> Swift:Use.swift:function:useIt exact 1
+USES_TYPE Swift:Foo.swift:method:Foo.make -> Swift:Foo.swift:class:Foo exact 0.85

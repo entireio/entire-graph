@@ -1,0 +1,4 @@
+stats files=2 parsed=2 symbols=0 relations=0 partial_failures=0 completeness=degraded
+languages JSON=inventory-only
+file "contracts/events.json" JSON
+file "package.json" JSON

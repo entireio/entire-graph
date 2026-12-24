@@ -1,0 +1,35 @@
+stats files=4 parsed=4 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "api/routes.go" Go
+file "api/server.go" Go
+file "go.mod" Go Module
+file "routing/r.go" Go
+symbol Go:api/routes.go:method:Server.Register 5-8 "func (s *Server) Register() routing.Handler"
+symbol Go:api/server.go:type:Server 3-3 "Server struct{ name string }"
+symbol Go:api/server.go:field:Server.name 3-3 "name string" in Go:api/server.go:type:Server
+symbol Go:api/server.go:method:Server.Health 5-5 "func (s *Server) Health(name string) string" in Go:api/server.go:type:Server
+symbol Go:api/server.go:function:handler 7-7 "func handler(n string) string"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:routing/r.go:type:Handler 3-3 "Handler func(string) string"
+symbol Go:routing/r.go:function:Wrap 5-5 "func Wrap(h Handler) Handler"
+CALLS Go:api/routes.go:method:Server.Register -> Go:routing/r.go:function:Wrap import_resolved 0.84
+CONTAINS Go:api/server.go:type:Server -> Go:api/routes.go:method:Server.Register exact 1
+CONTAINS Go:api/server.go:type:Server -> Go:api/server.go:field:Server.name exact 1
+CONTAINS Go:api/server.go:type:Server -> Go:api/server.go:method:Server.Health exact 1
+DEFINES file:api/routes.go -> Go:api/routes.go:method:Server.Register exact 1
+DEFINES file:api/server.go -> Go:api/server.go:field:Server.name exact 1
+DEFINES file:api/server.go -> Go:api/server.go:function:handler exact 1
+DEFINES file:api/server.go -> Go:api/server.go:method:Server.Health exact 1
+DEFINES file:api/server.go -> Go:api/server.go:type:Server exact 1
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1
+DEFINES file:routing/r.go -> Go:routing/r.go:function:Wrap exact 1
+DEFINES file:routing/r.go -> Go:routing/r.go:type:Handler exact 1
+IMPORTS file:api/routes.go -> file:routing/r.go import_resolved 0.93
+PARAM_TYPE Go:routing/r.go:function:Wrap -> Go:routing/r.go:type:Handler exact 0.85
+RETURNS_TYPE Go:api/routes.go:method:Server.Register -> Go:routing/r.go:type:Handler import_resolved 0.85
+RETURNS_TYPE Go:routing/r.go:function:Wrap -> Go:routing/r.go:type:Handler exact 0.85
+USES_TYPE Go:api/routes.go:method:Server.Register -> Go:api/server.go:type:Server name_only 0.75
+USES_TYPE Go:api/routes.go:method:Server.Register -> Go:routing/r.go:type:Handler import_resolved 0.85
+USES_TYPE Go:api/server.go:method:Server.Health -> Go:api/server.go:type:Server exact 0.85
+USES_TYPE Go:routing/r.go:function:Wrap -> Go:routing/r.go:type:Handler exact 0.85
+X-ENTIRE:REFERENCES Go:api/routes.go:method:Server.Register -> Go:api/server.go:method:Server.Health type_inferred 0.9

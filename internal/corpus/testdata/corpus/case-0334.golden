@@ -1,0 +1,21 @@
+stats files=3 parsed=3 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "foo.ts" TypeScript
+file "main.ts" TypeScript
+file "queue.ts" TypeScript
+symbol TypeScript:foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:main.ts:function:loadFoo 1-4 "async function loadFoo()"
+symbol TypeScript:main.ts:function:loadQueue 5-7 "function loadQueue()"
+symbol TypeScript:main.ts:function:loadNs 8-11 "async function loadNs()"
+symbol TypeScript:queue.ts:function:bar 1-1 "function bar()"
+CALLS TypeScript:main.ts:function:loadFoo -> TypeScript:foo.ts:function:foo import_resolved 0.86
+CALLS TypeScript:main.ts:function:loadNs -> TypeScript:queue.ts:function:bar import_resolved 0.84
+CALLS TypeScript:main.ts:function:loadQueue -> TypeScript:queue.ts:function:bar import_resolved 0.84
+DATA_FLOWS TypeScript:foo.ts:function:foo -> TypeScript:main.ts:function:loadFoo import_resolved 0.75
+DEFINES file:foo.ts -> TypeScript:foo.ts:function:foo exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:loadFoo exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:loadNs exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:loadQueue exact 1
+DEFINES file:queue.ts -> TypeScript:queue.ts:function:bar exact 1
+IMPORTS file:main.ts -> file:foo.ts import_resolved 0.95
+IMPORTS file:main.ts -> file:queue.ts import_resolved 0.95

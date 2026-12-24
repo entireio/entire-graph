@@ -1,0 +1,18 @@
+stats files=5 parsed=5 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages C=semantic Python=semantic
+file "app/local.c" C
+file "app/local.h" C
+file "app/main.c" C
+file "app/pkg/rel.py" Python
+file "lib/foo.h" C
+symbol C:app/local.c:function:loc 2-2 "int loc()"
+symbol C:app/main.c:function:main 3-3 "int main()"
+symbol Python:app/pkg/rel.py:function:f 2-3 "def f()"
+CALLS C:app/main.c:function:main -> C:app/local.c:function:loc name_only 0.68
+DEFINES file:app/local.c -> C:app/local.c:function:loc exact 1
+DEFINES file:app/main.c -> C:app/main.c:function:main exact 1
+DEFINES file:app/pkg/rel.py -> Python:app/pkg/rel.py:function:f exact 1
+IMPORTS file:app/local.c -> file:app/local.h import_resolved 0.95
+IMPORTS file:app/main.c -> file:app/local.h import_resolved 0.95
+IMPORTS file:app/main.c -> file:lib/foo.h import_resolved 0.95
+IMPORTS file:app/pkg/rel.py -> external:import:...outside name_only 0.8

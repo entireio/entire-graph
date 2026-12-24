@@ -1,0 +1,28 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "svc/svc.go" 205
+package svc
+
+type Greeter struct{}
+
+func (g *Greeter) Greet() {}
+
+func ViaVar() {
+	var g Greeter
+	g.Greet()
+}
+
+func ViaVarPtr() {
+	var g *Greeter
+	g.Greet()
+}
+
+func ViaLit() {
+	g := Greeter{}
+	g.Greet()
+}
+

@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main.py" Python
+symbol Python:main.py:function:helper 1-2 "def helper()"
+symbol Python:main.py:function:unused 4-5 "def unused()"
+CALLS file:main.py -> Python:main.py:function:helper exact 0.8
+DEFINES file:main.py -> Python:main.py:function:helper exact 1
+DEFINES file:main.py -> Python:main.py:function:unused exact 1

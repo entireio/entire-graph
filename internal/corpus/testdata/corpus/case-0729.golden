@@ -1,0 +1,10 @@
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "lib/foo.js" JavaScript
+file "main.js" JavaScript
+symbol JavaScript:lib/foo.js:function:foo 1-1 "function foo()"
+symbol JavaScript:main.js:function:m 3-3 "function m()"
+DEFINES file:lib/foo.js -> JavaScript:lib/foo.js:function:foo exact 1
+DEFINES file:main.js -> JavaScript:main.js:function:m exact 1
+IMPORTS file:main.js -> external:import:./lib/foo.js#frag name_only 0.8
+IMPORTS file:main.js -> external:import:./lib/foo.js?v=134 name_only 0.8

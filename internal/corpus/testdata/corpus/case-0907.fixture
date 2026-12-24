@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.kt" 118
+package p
+fun target() {}
+fun ctlTarget() {}
+fun outer() {
+    fun local() { target() }
+    local()
+    ctlTarget()
+}
+

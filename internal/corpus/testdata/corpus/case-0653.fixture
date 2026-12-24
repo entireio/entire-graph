@@ -1,0 +1,32 @@
+fixture-archive v1
+file "src/AuditLog.java" 94
+package a;
+public class AuditLog {
+  public static void ping() {}
+  public void charge() {}
+}
+
+file "src/PaymentGateway.java" 100
+package a;
+public class PaymentGateway {
+  public static void ping() {}
+  public void charge() {}
+}
+
+file "src/Runner.java" 297
+package a;
+public class Runner {
+  private PaymentGateway gw;
+  public void run(PaymentGateway p) {
+    PaymentGateway.ping();
+    gw.charge();
+  }
+  public void run2(PaymentGateway p) {
+    p.charge();
+  }
+  public void run3() {
+    PaymentGateway l = new PaymentGateway();
+    l.charge();
+  }
+}
+

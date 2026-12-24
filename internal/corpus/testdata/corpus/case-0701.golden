@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "backend/base.py" Python
+file "backend/user.py" Python
+symbol Python:backend/base.py:class:Base 1-2 "class Base"
+symbol Python:backend/user.py:class:User 2-3 "class User(Base)"
+DEFINES file:backend/base.py -> Python:backend/base.py:class:Base exact 1
+DEFINES file:backend/user.py -> Python:backend/user.py:class:User exact 1
+EXTENDS Python:backend/user.py:class:User -> Python:backend/base.py:class:Base name_only 0.85
+IMPORTS file:backend/user.py -> external:import:base.Base name_only 0.8
+IMPORTS file:backend/user.py -> file:backend/base.py import_resolved 0.88
+INHERITS Python:backend/user.py:class:User -> Python:backend/base.py:class:Base name_only 0.85

@@ -1,0 +1,38 @@
+fixture-archive v1
+file "schema.sql" 677
+--
+-- PostgreSQL database dump
+--
+SET statement_timeout = 0;
+SET client_encoding = 'UTF8';
+SELECT pg_catalog.set_config('search_path', '', false);
+
+CREATE TABLE public.users (
+    id integer NOT NULL,
+    name text
+);
+
+CREATE TABLE public.orders (
+    id integer NOT NULL,
+    user_id integer
+);
+
+CREATE FUNCTION public.touch() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.name := upper(NEW.name);
+  RETURN NEW;
+END;
+$$;
+
+COPY public.users (id, name) FROM stdin;
+1	alice
+2	bob
+\.
+
+ALTER TABLE ONLY public.orders
+    ADD CONSTRAINT orders_user_fk FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+CREATE VIEW public.v_orders AS SELECT o.id FROM public.orders o;
+

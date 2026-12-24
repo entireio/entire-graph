@@ -1,0 +1,18 @@
+fixture-archive v1
+file "lib/size.ex" 182
+defprotocol Sizeable do
+  def size(data)
+end
+
+defimpl Sizeable, for: List do
+  def size(data) do
+    length(data)
+  end
+end
+
+defmodule Ctl do
+  def size2(data) do
+    data
+  end
+end
+

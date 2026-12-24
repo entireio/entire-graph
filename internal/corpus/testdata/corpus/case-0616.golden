@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "f.dart" Dart
+symbol Dart:f.dart:function:helper 1-1 "void helper()"
+symbol Dart:f.dart:function:other 2-2 "void other()"
+symbol Dart:f.dart:class:Foo 3-8 "class Foo"
+symbol Dart:f.dart:method:Foo.bar 4-4 "void bar()" in Dart:f.dart:class:Foo
+symbol Dart:f.dart:method:Foo._bar 5-5 "void _bar()" in Dart:f.dart:class:Foo
+symbol Dart:f.dart:method:Foo.doIt 6-6 "void doIt()" in Dart:f.dart:class:Foo
+symbol Dart:f.dart:method:Foo.doit 7-7 "void doit()" in Dart:f.dart:class:Foo
+symbol Dart:f.dart:class:A 9-9 "class A"
+symbol Dart:f.dart:method:A.build 9-9 "void build()" in Dart:f.dart:class:A
+symbol Dart:f.dart:class:B 10-10 "class B"
+symbol Dart:f.dart:method:B.build 10-10 "void build()" in Dart:f.dart:class:B
+CALLS Dart:f.dart:method:A.build -> Dart:f.dart:function:helper exact 0.92
+CALLS Dart:f.dart:method:B.build -> Dart:f.dart:function:other exact 0.92
+CALLS Dart:f.dart:method:Foo._bar -> Dart:f.dart:function:other exact 0.92
+CALLS Dart:f.dart:method:Foo.bar -> Dart:f.dart:function:helper exact 0.92
+CALLS Dart:f.dart:method:Foo.doIt -> Dart:f.dart:function:helper exact 0.92
+CALLS Dart:f.dart:method:Foo.doit -> Dart:f.dart:function:other exact 0.92
+CONTAINS Dart:f.dart:class:A -> Dart:f.dart:method:A.build exact 1
+CONTAINS Dart:f.dart:class:B -> Dart:f.dart:method:B.build exact 1
+CONTAINS Dart:f.dart:class:Foo -> Dart:f.dart:method:Foo._bar exact 1
+CONTAINS Dart:f.dart:class:Foo -> Dart:f.dart:method:Foo.bar exact 1
+CONTAINS Dart:f.dart:class:Foo -> Dart:f.dart:method:Foo.doIt exact 1
+CONTAINS Dart:f.dart:class:Foo -> Dart:f.dart:method:Foo.doit exact 1
+DEFINES file:f.dart -> Dart:f.dart:class:A exact 1
+DEFINES file:f.dart -> Dart:f.dart:class:B exact 1
+DEFINES file:f.dart -> Dart:f.dart:class:Foo exact 1
+DEFINES file:f.dart -> Dart:f.dart:function:helper exact 1
+DEFINES file:f.dart -> Dart:f.dart:function:other exact 1
+DEFINES file:f.dart -> Dart:f.dart:method:A.build exact 1
+DEFINES file:f.dart -> Dart:f.dart:method:B.build exact 1
+DEFINES file:f.dart -> Dart:f.dart:method:Foo._bar exact 1
+DEFINES file:f.dart -> Dart:f.dart:method:Foo.bar exact 1
+DEFINES file:f.dart -> Dart:f.dart:method:Foo.doIt exact 1
+DEFINES file:f.dart -> Dart:f.dart:method:Foo.doit exact 1

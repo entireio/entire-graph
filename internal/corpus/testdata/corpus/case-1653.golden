@@ -1,0 +1,20 @@
+stats files=2 parsed=2 symbols=6 relations=10 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Svc.php" PHP
+file "Use.php" PHP
+symbol PHP:Svc.php:class:A 2-2 "class A"
+symbol PHP:Svc.php:method:A.run 2-2 "public function run(): void" in PHP:Svc.php:class:A
+symbol PHP:Svc.php:class:B 3-3 "class B"
+symbol PHP:Svc.php:method:B.run 3-3 "public function run(): void" in PHP:Svc.php:class:B
+symbol PHP:Use.php:class:Outer 2-5 "class Outer"
+symbol PHP:Use.php:method:Outer.plainProp 4-4 "public function plainProp(): void" in PHP:Use.php:class:Outer
+CALLS PHP:Use.php:method:Outer.plainProp -> PHP:Svc.php:method:A.run type_inferred 0.8
+CONTAINS PHP:Svc.php:class:A -> PHP:Svc.php:method:A.run exact 1
+CONTAINS PHP:Svc.php:class:B -> PHP:Svc.php:method:B.run exact 1
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.plainProp exact 1
+DEFINES file:Svc.php -> PHP:Svc.php:class:A exact 1
+DEFINES file:Svc.php -> PHP:Svc.php:class:B exact 1
+DEFINES file:Svc.php -> PHP:Svc.php:method:A.run exact 1
+DEFINES file:Svc.php -> PHP:Svc.php:method:B.run exact 1
+DEFINES file:Use.php -> PHP:Use.php:class:Outer exact 1
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.plainProp exact 1

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "svc/a.go" 79
+package svc
+
+type Server struct{}
+
+func Run(s *Server) { s.Close(); s.Save() }
+
+file "svc/b.go" 41
+package svc
+
+func (s *Server) Close() {}
+
+file "svc/c.go" 40
+package svc
+
+func (s *Server) Save() {}
+
+file "svc/x_test.go" 89
+package svc
+
+func (s *Server) extra() {}
+
+func (s *Server) T2() { s.extra(); s.Close() }
+

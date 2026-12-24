@@ -1,0 +1,15 @@
+stats files=5 parsed=5 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "café/main/.entire/agent-guide.md" Markdown
+file "café/main/AGENTS.md" Markdown
+file "café/main/CLAUDE.md" Markdown
+file "café/main/sub/deep/inner.py" Python
+file "café/main/top.py" Python
+symbol Python:café/main/sub/deep/inner.py:function:inner 2-3 "def inner()"
+symbol Python:café/main/top.py:function:top 1-2 "def top()"
+CALLS Python:café/main/sub/deep/inner.py:function:inner -> Python:café/main/top.py:function:top import_resolved 0.86
+DATA_FLOWS Python:café/main/top.py:function:top -> Python:café/main/sub/deep/inner.py:function:inner import_resolved 0.75
+DEFINES file:café/main/sub/deep/inner.py -> Python:café/main/sub/deep/inner.py:function:inner exact 1
+DEFINES file:café/main/top.py -> Python:café/main/top.py:function:top exact 1
+IMPORTS file:café/main/sub/deep/inner.py -> external:import:top name_only 0.8
+IMPORTS file:café/main/sub/deep/inner.py -> external:import:top.top name_only 0.8

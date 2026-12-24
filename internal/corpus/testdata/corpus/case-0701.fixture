@@ -1,0 +1,10 @@
+fixture-archive v1
+file "backend/base.py" 21
+class Base:
+    pass
+
+file "backend/user.py" 49
+from base import Base
+class User(Base):
+    pass
+

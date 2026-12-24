@@ -1,0 +1,24 @@
+fixture-archive v1
+file "base.py" 160
+from typing import Generic, TypeVar
+T = TypeVar("T")
+
+class Base(Generic[T]):
+    def m(self):
+        return 1
+
+class Plain:
+    def p(self):
+        return 2
+
+file "repo.py" 156
+from base import Base, Plain
+
+class Repo(Base[int]):
+    def go(self):
+        return self.m()
+
+class Ctl(Plain):
+    def go(self):
+        return self.p()
+

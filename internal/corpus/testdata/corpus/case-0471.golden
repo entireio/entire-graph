@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "nocommit/z.py" Python
+file "nogit/z.py" Python
+symbol Python:nocommit/z.py:function:zed 1-1 "def zed()"
+symbol Python:nogit/z.py:function:zed 1-1 "def zed()"
+DEFINES file:nocommit/z.py -> Python:nocommit/z.py:function:zed exact 1
+DEFINES file:nogit/z.py -> Python:nogit/z.py:function:zed exact 1

@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Java=semantic
+file "A.java" Java
+file "Mine.java" Java
+symbol Java:A.java:class:A 2-7 "public class A"
+symbol Java:A.java:method:A.toString 3-3 "@Override public String toString()" in Java:A.java:class:A
+symbol Java:A.java:method:A.old 4-4 "@Deprecated public void old()" in Java:A.java:class:A
+symbol Java:A.java:method:A.sw 5-5 "@SuppressWarnings(\"x\") public void sw()" in Java:A.java:class:A
+symbol Java:A.java:method:A.mine 6-6 "@Mine public void mine()" in Java:A.java:class:A
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.mine exact 1
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.old exact 1
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.sw exact 1
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.toString exact 1
+DEFINES file:A.java -> Java:A.java:class:A exact 1
+DEFINES file:A.java -> Java:A.java:method:A.mine exact 1
+DEFINES file:A.java -> Java:A.java:method:A.old exact 1
+DEFINES file:A.java -> Java:A.java:method:A.sw exact 1
+DEFINES file:A.java -> Java:A.java:method:A.toString exact 1

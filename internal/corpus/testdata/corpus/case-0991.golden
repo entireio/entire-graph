@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages R=semantic
+file "counter.R" R
+symbol R:counter.R:class:Counter 1-10 "Counter <- R6Class(\"Counter\", public = list( increment = function() self$report(), report = function() print(1) ), private = list( log = function() private$fmt(), fmt = function() 2 ) )"
+symbol R:counter.R:function:helper 11-11 "helper <- function() 1"
+symbol R:counter.R:function:ctl 12-12 "ctl <- function() helper()"
+CALLS R:counter.R:function:ctl -> R:counter.R:function:helper exact 0.92
+DEFINES file:counter.R -> R:counter.R:class:Counter exact 1
+DEFINES file:counter.R -> R:counter.R:function:ctl exact 1
+DEFINES file:counter.R -> R:counter.R:function:helper exact 1

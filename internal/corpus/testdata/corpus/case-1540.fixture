@@ -1,0 +1,42 @@
+fixture-archive v1
+file "api/go.mod" 32
+module example.com/api
+
+go 1.22
+
+file "api/internal/gateway/timeout.go" 258
+package gateway
+
+// GatewayTimeout is returned when the upstream gateway times out.
+type GatewayTimeout struct{ Seconds int }
+
+func (g GatewayTimeout) Error() string { return "gateway timeout" }
+
+func HandleTimeout(g GatewayTimeout) int { return g.Seconds }
+
+file "tools/pyproject.toml" 23
+[project]
+name="tools"
+
+file "tools/retry.py" 75
+def retry_gateway(n):
+    """retry after a gateway timeout"""
+    return n
+
+file "web/package.json" 15
+{"name":"web"}
+
+file "web/src/banner.ts" 172
+// gateway gateway gateway gateway timeout banner gateway gateway
+// gateway gateway gateway gateway gateway
+export function renderBanner(): string {
+  return "gateway";
+}
+
+file "web/src/view.ts" 83
+export class GatewayTimeoutView {
+  render(): string {
+    return "timeout";
+  }
+}
+

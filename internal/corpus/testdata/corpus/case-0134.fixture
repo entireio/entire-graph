@@ -1,0 +1,37 @@
+fixture-archive v1
+file "NOEXT" 2
+x
+
+file "a.py" 18
+def f(): return 1
+
+file "d1.zzq" 5
+blob
+
+file "d2.zzq" 5
+blob
+
+file "d3.zzq" 5
+blob
+
+file "d4.zzq" 5
+blob
+
+file "d5.zzq" 5
+blob
+
+file "m1.lean" 29
+theorem t1 : True := trivial
+
+file "m2.lean" 29
+theorem t2 : True := trivial
+
+file "m3.lean" 29
+theorem t3 : True := trivial
+
+file "m4.lean" 29
+theorem t4 : True := trivial
+
+file "m5.lean" 29
+theorem t5 : True := trivial
+

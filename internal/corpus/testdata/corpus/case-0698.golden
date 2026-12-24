@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "local_mod.py" Python
+symbol Python:a.py:function:fetch 4-5 "def fetch()"
+symbol Python:a.py:function:use 7-8 "def use()"
+symbol Python:local_mod.py:function:helper 1-2 "def helper()"
+CALLS Python:a.py:function:fetch -> external:symbol:requests.get import_external 0.78
+CALLS Python:a.py:function:use -> Python:local_mod.py:function:helper import_resolved 0.84
+DEFINES file:a.py -> Python:a.py:function:fetch exact 1
+DEFINES file:a.py -> Python:a.py:function:use exact 1
+DEFINES file:local_mod.py -> Python:local_mod.py:function:helper exact 1
+HTTP_CALLS Python:a.py:function:fetch -> external:route:x pattern 0.7
+IMPORTS file:a.py -> external:import:requests name_only 0.8
+IMPORTS file:a.py -> file:local_mod.py import_resolved 0.88

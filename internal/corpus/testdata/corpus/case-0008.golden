@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "lib.sh" Bash
+file "main.sh" Bash
+symbol Bash:lib.sh:function:greet 2-2 "greet()"
+symbol Bash:main.sh:function:setup 3-3 "function setup"
+symbol Bash:main.sh:function:main 4-4 "main()"
+CALLS Bash:main.sh:function:main -> Bash:main.sh:function:setup exact 0.92
+CALLS Bash:main.sh:function:setup -> Bash:lib.sh:function:greet import_resolved 0.9
+CALLS file:main.sh -> Bash:main.sh:function:main exact 0.92
+DEFINES file:lib.sh -> Bash:lib.sh:function:greet exact 1
+DEFINES file:main.sh -> Bash:main.sh:function:main exact 1
+DEFINES file:main.sh -> Bash:main.sh:function:setup exact 1
+IMPORTS file:main.sh -> file:lib.sh import_resolved 0.9

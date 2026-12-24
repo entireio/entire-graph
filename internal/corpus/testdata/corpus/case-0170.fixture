@@ -1,0 +1,18 @@
+fixture-archive v1
+file "app.py" 40
+def main():
+    return render_widget(3)
+
+file "calc.rb" 33
+def compute_total(x)
+  x * 2
+end
+
+file "other.js" 47
+function caller() { return compute_total(1); }
+
+file "widget.dart" 45
+int render_widget(int n) {
+  return n + 1;
+}
+

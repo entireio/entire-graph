@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+file "pkg/sibling.py" Python
+symbol Python:pkg/a.py:function:f 4-5 "def f()"
+symbol Python:pkg/sibling.py:function:helper 1-2 "def helper()"
+CALLS Python:pkg/a.py:function:f -> Python:pkg/sibling.py:function:helper import_resolved 0.86
+DATA_FLOWS Python:pkg/sibling.py:function:helper -> Python:pkg/a.py:function:f import_resolved 0.75
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:f exact 1
+DEFINES file:pkg/sibling.py -> Python:pkg/sibling.py:function:helper exact 1
+IMPORTS file:pkg/a.py -> external:import:...........................nothing name_only 0.8
+IMPORTS file:pkg/a.py -> file:pkg/sibling.py import_resolved 0.95

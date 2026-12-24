@@ -1,0 +1,12 @@
+fixture-archive v1
+file "t.sql" 203
+CREATE TABLE [dbo].[Customer] (
+    [Id] INT NOT NULL PRIMARY KEY
+);
+CREATE TABLE [dbo].[Order] (
+    [Id] INT NOT NULL PRIMARY KEY
+);
+CREATE TABLE [dbo].[Invoice] (
+    [Id] INT NOT NULL PRIMARY KEY
+);
+

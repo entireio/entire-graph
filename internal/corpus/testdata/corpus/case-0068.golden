@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:type:Handler 3-3 "public delegate int Handler(string input)"
+symbol C#:a.cs:class:Widget 4-4 "public class Widget"
+symbol C#:a.cs:class:Holder 5-10 "public class Holder"
+symbol C#:a.cs:field:Holder._registry 6-6 "_registry Dictionary<Widget, string>" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder._plain 7-7 "_plain Widget" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder._h 8-8 "_h Handler" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.Use 9-9 "public void Use(Handler h)" in C#:a.cs:class:Holder
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._h exact 1
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._plain exact 1
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._registry exact 1
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.Use exact 1
+DEFINES file:a.cs -> C#:a.cs:class:Holder exact 1
+DEFINES file:a.cs -> C#:a.cs:class:Widget exact 1
+DEFINES file:a.cs -> C#:a.cs:field:Holder._h exact 1
+DEFINES file:a.cs -> C#:a.cs:field:Holder._plain exact 1
+DEFINES file:a.cs -> C#:a.cs:field:Holder._registry exact 1
+DEFINES file:a.cs -> C#:a.cs:method:Holder.Use exact 1
+DEFINES file:a.cs -> C#:a.cs:type:Handler exact 1
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8
+PARAM_TYPE C#:a.cs:method:Holder.Use -> C#:a.cs:type:Handler import_resolved 0.85
+USES_TYPE C#:a.cs:method:Holder.Use -> C#:a.cs:type:Handler import_resolved 0.85

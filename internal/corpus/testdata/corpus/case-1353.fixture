@@ -1,0 +1,28 @@
+fixture-archive v1
+file "Cargo.toml" 56
+[package]
+name = "x"
+version = "0.1.0"
+edition = "2021"
+
+file "src/jobs.rs" 75
+pub fn enqueue(a: u32) -> u32 { a }
+pub fn verify_sig(a: u32) -> u32 { a }
+
+file "src/main.rs" 42
+mod jobs;
+fn main() { jobs::enqueue(1); }
+
+file "web/q.js" 70
+function go() { enqueue(1); verify_sig(2); }
+module.exports = { go };
+
+file "web/q.py" 43
+def go():
+    enqueue(1)
+    verify_sig(2)
+
+file "web/queue.ts" 101
+declare function enqueue(x: number): void;
+export function schedule() { enqueue(1); verify_sig(2); }
+

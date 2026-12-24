@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages C#=semantic
+file "app1/Program.cs" C#
+file "app2/Program.cs" C#
+symbol C#:app1/Program.cs:class:Program 2-5 "public class Program"
+symbol C#:app1/Program.cs:method:Program.Main 3-3 "public static void Main()" in C#:app1/Program.cs:class:Program
+symbol C#:app1/Program.cs:method:Program.Helper 4-4 "static void Helper()" in C#:app1/Program.cs:class:Program
+symbol C#:app2/Program.cs:class:Program 2-6 "public class Program"
+symbol C#:app2/Program.cs:method:Program.Main 3-3 "public static void Main()" in C#:app2/Program.cs:class:Program
+symbol C#:app2/Program.cs:method:Program.Helper 4-4 "static void Helper()" in C#:app2/Program.cs:class:Program
+symbol C#:app2/Program.cs:method:Program.Other 5-5 "static void Other()" in C#:app2/Program.cs:class:Program
+CALLS C#:app1/Program.cs:method:Program.Main -> C#:app1/Program.cs:method:Program.Helper exact 0.92
+CALLS C#:app2/Program.cs:method:Program.Main -> C#:app2/Program.cs:method:Program.Helper exact 0.92
+CALLS C#:app2/Program.cs:method:Program.Main -> C#:app2/Program.cs:method:Program.Other exact 0.92
+CONTAINS C#:app1/Program.cs:class:Program -> C#:app1/Program.cs:method:Program.Helper exact 1
+CONTAINS C#:app1/Program.cs:class:Program -> C#:app1/Program.cs:method:Program.Main exact 1
+CONTAINS C#:app2/Program.cs:class:Program -> C#:app2/Program.cs:method:Program.Helper exact 1
+CONTAINS C#:app2/Program.cs:class:Program -> C#:app2/Program.cs:method:Program.Main exact 1
+CONTAINS C#:app2/Program.cs:class:Program -> C#:app2/Program.cs:method:Program.Other exact 1
+DEFINES file:app1/Program.cs -> C#:app1/Program.cs:class:Program exact 1
+DEFINES file:app1/Program.cs -> C#:app1/Program.cs:method:Program.Helper exact 1
+DEFINES file:app1/Program.cs -> C#:app1/Program.cs:method:Program.Main exact 1
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:class:Program exact 1
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:method:Program.Helper exact 1
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:method:Program.Main exact 1
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:method:Program.Other exact 1
+SIMILAR_TO C#:app1/Program.cs:method:Program.Main -> C#:app2/Program.cs:method:Program.Main pattern 0.89

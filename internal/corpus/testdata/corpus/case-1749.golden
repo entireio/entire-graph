@@ -1,0 +1,45 @@
+stats files=2 parsed=2 symbols=11 relations=30 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "repo.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:repo.ts:interface:Repo 1-1 "interface Repo"
+symbol TypeScript:repo.ts:class:SqlRepo 2-4 "class SqlRepo implements Repo"
+symbol TypeScript:repo.ts:method:SqlRepo.find 3-3 "find(id: number): string" in TypeScript:repo.ts:class:SqlRepo
+symbol TypeScript:repo.ts:class:MemRepo 5-7 "class MemRepo implements Repo"
+symbol TypeScript:repo.ts:method:MemRepo.find 6-6 "find(id: number): string" in TypeScript:repo.ts:class:MemRepo
+symbol TypeScript:repo.ts:class:Shape 8-10 "abstract class Shape"
+symbol TypeScript:repo.ts:method:Shape.area 9-9 "abstract area(): number" in TypeScript:repo.ts:class:Shape
+symbol TypeScript:repo.ts:class:Sq 11-13 "class Sq extends Shape"
+symbol TypeScript:repo.ts:method:Sq.area 12-12 "area(): number" in TypeScript:repo.ts:class:Sq
+symbol TypeScript:svc.ts:function:get 2-2 "function get(r: Repo)"
+symbol TypeScript:svc.ts:function:size 3-3 "function size(s: Shape)"
+CALLS TypeScript:svc.ts:function:get -> TypeScript:repo.ts:method:MemRepo.find type_inferred 0.7
+CALLS TypeScript:svc.ts:function:get -> TypeScript:repo.ts:method:SqlRepo.find type_inferred 0.7
+CALLS TypeScript:svc.ts:function:size -> TypeScript:repo.ts:method:Shape.area type_inferred 0.83
+CALLS TypeScript:svc.ts:function:size -> TypeScript:repo.ts:method:Sq.area type_inferred 0.72
+CONTAINS TypeScript:repo.ts:class:MemRepo -> TypeScript:repo.ts:method:MemRepo.find exact 1
+CONTAINS TypeScript:repo.ts:class:Shape -> TypeScript:repo.ts:method:Shape.area exact 1
+CONTAINS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:method:SqlRepo.find exact 1
+CONTAINS TypeScript:repo.ts:class:Sq -> TypeScript:repo.ts:method:Sq.area exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:MemRepo exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Shape exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Sq exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:SqlRepo exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:interface:Repo exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:MemRepo.find exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Shape.area exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Sq.area exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:SqlRepo.find exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:function:get exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:function:size exact 1
+EXTENDS TypeScript:repo.ts:class:Sq -> TypeScript:repo.ts:class:Shape exact 0.9
+IMPLEMENTS TypeScript:repo.ts:class:MemRepo -> TypeScript:repo.ts:interface:Repo exact 0.9
+IMPLEMENTS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:interface:Repo exact 0.9
+IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95
+INHERITS TypeScript:repo.ts:class:Sq -> TypeScript:repo.ts:class:Shape exact 0.9
+OVERRIDES TypeScript:repo.ts:method:Sq.area -> TypeScript:repo.ts:method:Shape.area exact 0.85
+PARAM_TYPE TypeScript:svc.ts:function:get -> TypeScript:repo.ts:interface:Repo import_resolved 0.85
+PARAM_TYPE TypeScript:svc.ts:function:size -> TypeScript:repo.ts:class:Shape import_resolved 0.85
+SIMILAR_TO TypeScript:repo.ts:method:MemRepo.find -> TypeScript:repo.ts:method:SqlRepo.find pattern 1
+USES_TYPE TypeScript:svc.ts:function:get -> TypeScript:repo.ts:interface:Repo import_resolved 0.85
+USES_TYPE TypeScript:svc.ts:function:size -> TypeScript:repo.ts:class:Shape import_resolved 0.85

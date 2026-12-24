@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=7 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "client.py" Python
+symbol Python:a.py:function:rebound 3-5 "def rebound(c: Client)"
+symbol Python:a.py:function:rebound2 7-9 "def rebound2(c: Client)"
+symbol Python:a.py:function:lam 11-12 "def lam(c: Client)"
+symbol Python:client.py:class:Client 1-3 "class Client"
+symbol Python:client.py:method:Client.send 2-3 "def send(self)" in Python:client.py:class:Client
+symbol Python:client.py:class:Other 4-6 "class Other"
+symbol Python:client.py:method:Other.send 5-6 "def send(self)" in Python:client.py:class:Other
+CALLS Python:a.py:function:lam -> Python:client.py:method:Client.send type_inferred 0.83
+CALLS Python:a.py:function:rebound2 -> Python:client.py:method:Client.send type_inferred 0.83
+CALLS Python:a.py:function:rebound -> Python:client.py:method:Other.send type_inferred 0.85
+CONSTRUCTS Python:a.py:function:rebound -> Python:client.py:class:Other import_resolved 0.86
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.send exact 1
+CONTAINS Python:client.py:class:Other -> Python:client.py:method:Other.send exact 1
+DEFINES file:a.py -> Python:a.py:function:lam exact 1
+DEFINES file:a.py -> Python:a.py:function:rebound exact 1
+DEFINES file:a.py -> Python:a.py:function:rebound2 exact 1
+DEFINES file:client.py -> Python:client.py:class:Client exact 1
+DEFINES file:client.py -> Python:client.py:class:Other exact 1
+DEFINES file:client.py -> Python:client.py:method:Client.send exact 1
+DEFINES file:client.py -> Python:client.py:method:Other.send exact 1
+IMPORTS file:a.py -> external:import:client.Client name_only 0.8
+IMPORTS file:a.py -> external:import:client.Other name_only 0.8
+IMPORTS file:a.py -> file:client.py import_resolved 0.88
+PARAM_TYPE Python:a.py:function:lam -> Python:client.py:class:Client import_resolved 0.85
+PARAM_TYPE Python:a.py:function:rebound2 -> Python:client.py:class:Client import_resolved 0.85
+PARAM_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85
+USES_TYPE Python:a.py:function:lam -> Python:client.py:class:Client import_resolved 0.85
+USES_TYPE Python:a.py:function:rebound2 -> Python:client.py:class:Client import_resolved 0.85
+USES_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85

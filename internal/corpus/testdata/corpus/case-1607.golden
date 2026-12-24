@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "other.py" Python
+file "svc.py" Python
+file "use.py" Python
+symbol Python:other.py:function:variables_manquantes 1-2 "def variables_manquantes()"
+symbol Python:svc.py:class:SearchIndexService 1-4 "class SearchIndexService"
+symbol Python:svc.py:method:SearchIndexService.variables_manquantes 2-4 "def variables_manquantes(cls)" in Python:svc.py:class:SearchIndexService
+symbol Python:use.py:function:a 3-4 "def a()"
+CALLS Python:use.py:function:a -> Python:svc.py:method:SearchIndexService.variables_manquantes type_inferred 0.82
+CONTAINS Python:svc.py:class:SearchIndexService -> Python:svc.py:method:SearchIndexService.variables_manquantes exact 1
+DEFINES file:other.py -> Python:other.py:function:variables_manquantes exact 1
+DEFINES file:svc.py -> Python:svc.py:class:SearchIndexService exact 1
+DEFINES file:svc.py -> Python:svc.py:method:SearchIndexService.variables_manquantes exact 1
+DEFINES file:use.py -> Python:use.py:function:a exact 1
+IMPORTS file:use.py -> external:import:svc.SearchIndexService name_only 0.8
+IMPORTS file:use.py -> file:svc.py import_resolved 0.88

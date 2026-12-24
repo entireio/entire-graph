@@ -1,0 +1,8 @@
+fixture-archive v1
+file "a.cpp" 130
+class AHelper {
+public:
+    static int FindNearest(int w) { return w; }
+};
+void UseIt(int W) { int h = AHelper::FindNearest(W); }
+

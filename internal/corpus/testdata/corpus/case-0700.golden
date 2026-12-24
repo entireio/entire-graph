@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "backend/user.py" Python
+file "frontend/widget.ts" TypeScript
+symbol Python:backend/user.py:class:User 1-2 "class User(Base)"
+symbol TypeScript:frontend/widget.ts:class:Base 1-3 "class Base"
+symbol TypeScript:frontend/widget.ts:method:Base.run 2-2 "run()" in TypeScript:frontend/widget.ts:class:Base
+CONTAINS TypeScript:frontend/widget.ts:class:Base -> TypeScript:frontend/widget.ts:method:Base.run exact 1
+DEFINES file:backend/user.py -> Python:backend/user.py:class:User exact 1
+DEFINES file:frontend/widget.ts -> TypeScript:frontend/widget.ts:class:Base exact 1
+DEFINES file:frontend/widget.ts -> TypeScript:frontend/widget.ts:method:Base.run exact 1
+EXTENDS Python:backend/user.py:class:User -> external:type:Base name_only 0.8
+INHERITS Python:backend/user.py:class:User -> external:type:Base name_only 0.8

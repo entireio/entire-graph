@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "app/InputView.kt" Kotlin
+file "app/OtherView.kt" Kotlin
+file "app/Screen.kt" Kotlin
+symbol Kotlin:app/InputView.kt:class:InputView 3-7 "class InputView"
+symbol Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow 4-6 "fun updateKeyboardShow(show: Boolean)" in Kotlin:app/InputView.kt:class:InputView
+symbol Kotlin:app/OtherView.kt:class:OtherView 3-7 "class OtherView"
+symbol Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow 4-6 "fun updateKeyboardShow(show: Boolean)" in Kotlin:app/OtherView.kt:class:OtherView
+symbol Kotlin:app/Screen.kt:class:Screen 3-8 "class Screen"
+symbol Kotlin:app/Screen.kt:method:Screen.open 4-7 "fun open()" in Kotlin:app/Screen.kt:class:Screen
+CALLS Kotlin:app/Screen.kt:method:Screen.open -> Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow type_inferred 0.85
+CONSTRUCTS Kotlin:app/Screen.kt:method:Screen.open -> Kotlin:app/InputView.kt:class:InputView name_only 0.68
+CONTAINS Kotlin:app/InputView.kt:class:InputView -> Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow exact 1
+CONTAINS Kotlin:app/OtherView.kt:class:OtherView -> Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow exact 1
+CONTAINS Kotlin:app/Screen.kt:class:Screen -> Kotlin:app/Screen.kt:method:Screen.open exact 1
+DEFINES file:app/InputView.kt -> Kotlin:app/InputView.kt:class:InputView exact 1
+DEFINES file:app/InputView.kt -> Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow exact 1
+DEFINES file:app/OtherView.kt -> Kotlin:app/OtherView.kt:class:OtherView exact 1
+DEFINES file:app/OtherView.kt -> Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow exact 1
+DEFINES file:app/Screen.kt -> Kotlin:app/Screen.kt:class:Screen exact 1
+DEFINES file:app/Screen.kt -> Kotlin:app/Screen.kt:method:Screen.open exact 1
+SIMILAR_TO Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow -> Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow pattern 1

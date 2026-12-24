@@ -1,0 +1,11 @@
+fixture-archive v1
+file "src/lib.rs" 186
+pub struct Svc;
+impl Svc {
+    fn foo(&self) { self.helper(); }
+    fn _foo(&self) { self.other(); }
+    fn Foo(&self) { self.other(); }
+    fn helper(&self) {}
+    fn other(&self) {}
+}
+

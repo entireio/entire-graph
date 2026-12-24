@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/two.ex" Elixir
+symbol Elixir:lib/two.ex:module:ModuleA 1-9 "defmodule ModuleA"
+symbol Elixir:lib/two.ex:method:ModuleA.go 2-4 "def go(x)" in Elixir:lib/two.ex:module:ModuleA
+symbol Elixir:lib/two.ex:method:ModuleA.process 6-8 "def process(x)" in Elixir:lib/two.ex:module:ModuleA
+symbol Elixir:lib/two.ex:module:ModuleB 11-19 "defmodule ModuleB"
+symbol Elixir:lib/two.ex:method:ModuleB.process 12-14 "def process(x)" in Elixir:lib/two.ex:module:ModuleB
+symbol Elixir:lib/two.ex:method:ModuleB.run 16-18 "def run(x)" in Elixir:lib/two.ex:module:ModuleB
+CALLS Elixir:lib/two.ex:method:ModuleA.go -> Elixir:lib/two.ex:method:ModuleA.process name_only 0.62
+CALLS Elixir:lib/two.ex:method:ModuleB.run -> Elixir:lib/two.ex:method:ModuleB.process name_only 0.62
+CONTAINS Elixir:lib/two.ex:module:ModuleA -> Elixir:lib/two.ex:method:ModuleA.go exact 1
+CONTAINS Elixir:lib/two.ex:module:ModuleA -> Elixir:lib/two.ex:method:ModuleA.process exact 1
+CONTAINS Elixir:lib/two.ex:module:ModuleB -> Elixir:lib/two.ex:method:ModuleB.process exact 1
+CONTAINS Elixir:lib/two.ex:module:ModuleB -> Elixir:lib/two.ex:method:ModuleB.run exact 1
+DEFINES file:lib/two.ex -> Elixir:lib/two.ex:method:ModuleA.go exact 1
+DEFINES file:lib/two.ex -> Elixir:lib/two.ex:method:ModuleA.process exact 1
+DEFINES file:lib/two.ex -> Elixir:lib/two.ex:method:ModuleB.process exact 1
+DEFINES file:lib/two.ex -> Elixir:lib/two.ex:method:ModuleB.run exact 1
+DEFINES file:lib/two.ex -> Elixir:lib/two.ex:module:ModuleA exact 1
+DEFINES file:lib/two.ex -> Elixir:lib/two.ex:module:ModuleB exact 1

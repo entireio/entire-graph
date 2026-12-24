@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages C#=semantic Razor=semantic
+file "Index.cshtml" Razor
+file "MyService.cs" C#
+file "Page.razor" Razor
+symbol Razor:Index.cshtml:document:Index 1-4 "razor document Index"
+symbol Razor:Index.cshtml:method:Index.Square 2-2 "public int Square(int x)" in Razor:Index.cshtml:document:Index
+symbol C#:MyService.cs:class:MyService 1-1 "public class MyService"
+symbol C#:MyService.cs:method:MyService.Go 1-1 "public void Go()" in C#:MyService.cs:class:MyService
+symbol Razor:Page.razor:document:Page 1-6 "razor document Page"
+symbol Razor:Page.razor:method:Page.Square 4-4 "public int Square(int x)" in Razor:Page.razor:document:Page
+CONTAINS C#:MyService.cs:class:MyService -> C#:MyService.cs:method:MyService.Go exact 1
+CONTAINS Razor:Index.cshtml:document:Index -> Razor:Index.cshtml:method:Index.Square exact 1
+CONTAINS Razor:Page.razor:document:Page -> Razor:Page.razor:method:Page.Square exact 1
+DEFINES file:Index.cshtml -> Razor:Index.cshtml:document:Index exact 1
+DEFINES file:Index.cshtml -> Razor:Index.cshtml:method:Index.Square exact 1
+DEFINES file:MyService.cs -> C#:MyService.cs:class:MyService exact 1
+DEFINES file:MyService.cs -> C#:MyService.cs:method:MyService.Go exact 1
+DEFINES file:Page.razor -> Razor:Page.razor:document:Page exact 1
+DEFINES file:Page.razor -> Razor:Page.razor:method:Page.Square exact 1
+SIMILAR_TO Razor:Index.cshtml:method:Index.Square -> Razor:Page.razor:method:Page.Square pattern 1
+USES_TYPE Razor:Page.razor:document:Page -> C#:MyService.cs:class:MyService name_only 0.75

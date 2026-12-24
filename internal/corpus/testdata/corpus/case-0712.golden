@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "p.py" Python
+symbol Python:p.py:class:Temp 2-13 "class Temp"
+symbol Python:p.py:method:Temp.value#sig:af15a52d48787f22 3-5 "def value(self)" in Python:p.py:class:Temp
+symbol Python:p.py:method:Temp.value#sig:4841fbeabd062cea 6-8 "def value(self, v)" in Python:p.py:class:Temp
+symbol Python:p.py:method:Temp.value#sig:af15a52d48787f22#2 9-11 "def value(self)" in Python:p.py:class:Temp
+symbol Python:p.py:method:Temp.clone 12-13 "def clone(self) -> Self" in Python:p.py:class:Temp
+symbol Python:p.py:function:setter 14-15 "def setter()"
+symbol Python:p.py:function:Self2 16-17 "def Self2()"
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.clone exact 1
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.value#sig:4841fbeabd062cea exact 1
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.value#sig:af15a52d48787f22 exact 1
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.value#sig:af15a52d48787f22#2 exact 1
+DEFINES file:p.py -> Python:p.py:class:Temp exact 1
+DEFINES file:p.py -> Python:p.py:function:Self2 exact 1
+DEFINES file:p.py -> Python:p.py:function:setter exact 1
+DEFINES file:p.py -> Python:p.py:method:Temp.clone exact 1
+DEFINES file:p.py -> Python:p.py:method:Temp.value#sig:4841fbeabd062cea exact 1
+DEFINES file:p.py -> Python:p.py:method:Temp.value#sig:af15a52d48787f22 exact 1
+DEFINES file:p.py -> Python:p.py:method:Temp.value#sig:af15a52d48787f22#2 exact 1
+IMPORTS file:p.py -> external:import:typing name_only 0.8
+IMPORTS file:p.py -> external:import:typing.Self name_only 0.8

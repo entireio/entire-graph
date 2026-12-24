@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "conn.ts" TypeScript
+file "room.ts" TypeScript
+symbol TypeScript:conn.ts:class:Conn 2-6 "class Conn"
+symbol TypeScript:conn.ts:method:Conn.constructor 3-3 "constructor(private Host: GameRoom)" in TypeScript:conn.ts:class:Conn
+symbol TypeScript:conn.ts:method:Conn.disconnect 4-4 "disconnect()" in TypeScript:conn.ts:class:Conn
+symbol TypeScript:conn.ts:method:Conn.direct 5-5 "direct()" in TypeScript:conn.ts:class:Conn
+symbol TypeScript:room.ts:class:GameRoom 1-1 "class GameRoom"
+symbol TypeScript:room.ts:method:GameRoom.endGame 1-1 "endGame()" in TypeScript:room.ts:class:GameRoom
+symbol TypeScript:room.ts:class:Host 2-2 "class Host"
+symbol TypeScript:room.ts:method:Host.endGame 2-2 "static endGame()" in TypeScript:room.ts:class:Host
+CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame type_inferred 0.8
+CONTAINS TypeScript:conn.ts:class:Conn -> TypeScript:conn.ts:method:Conn.constructor exact 1
+CONTAINS TypeScript:conn.ts:class:Conn -> TypeScript:conn.ts:method:Conn.direct exact 1
+CONTAINS TypeScript:conn.ts:class:Conn -> TypeScript:conn.ts:method:Conn.disconnect exact 1
+CONTAINS TypeScript:room.ts:class:GameRoom -> TypeScript:room.ts:method:GameRoom.endGame exact 1
+CONTAINS TypeScript:room.ts:class:Host -> TypeScript:room.ts:method:Host.endGame exact 1
+DEFINES file:conn.ts -> TypeScript:conn.ts:class:Conn exact 1
+DEFINES file:conn.ts -> TypeScript:conn.ts:method:Conn.constructor exact 1
+DEFINES file:conn.ts -> TypeScript:conn.ts:method:Conn.direct exact 1
+DEFINES file:conn.ts -> TypeScript:conn.ts:method:Conn.disconnect exact 1
+DEFINES file:room.ts -> TypeScript:room.ts:class:GameRoom exact 1
+DEFINES file:room.ts -> TypeScript:room.ts:class:Host exact 1
+DEFINES file:room.ts -> TypeScript:room.ts:method:GameRoom.endGame exact 1
+DEFINES file:room.ts -> TypeScript:room.ts:method:Host.endGame exact 1
+IMPORTS file:conn.ts -> file:room.ts import_resolved 0.95
+PARAM_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:GameRoom import_resolved 0.85
+USES_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:GameRoom import_resolved 0.85
+USES_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:Host import_resolved 0.85

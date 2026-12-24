@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.cc" 93
+namespace { using seconds = int; class string {}; }
+int local() { seconds s = 1; return s; }
+
+file "b.cc" 131
+#include <chrono>
+#include <string>
+struct Timer { std::chrono::seconds d; std::string name; };
+std::chrono::seconds time_point();
+

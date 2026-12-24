@@ -1,0 +1,20 @@
+fixture-archive v1
+file "a/a.go" 72
+package a
+
+func Run() int { return run() }
+
+func run() int { return 1 }
+
+file "b/b.go" 74
+package b
+
+func run() int { return 2 }
+
+func Other() int { return run() }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+

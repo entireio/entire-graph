@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages C=semantic
+file "inc/config.h" C
+file "inc/string.h" C
+file "src/a.c" C
+symbol C:inc/config.h:macro:X 2-2 "#define X 1"
+symbol C:src/a.c:function:f 4-4 "int f(void)"
+DEFINES file:inc/config.h -> C:inc/config.h:macro:X exact 1
+DEFINES file:src/a.c -> C:src/a.c:function:f exact 1
+IMPORTS file:src/a.c -> external:import:config.h name_only 0.8
+IMPORTS file:src/a.c -> external:import:stdio.h name_only 0.8
+IMPORTS file:src/a.c -> external:import:string.h name_only 0.8

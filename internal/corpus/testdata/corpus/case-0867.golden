@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=12 relations=23 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Color.java" Java
+file "Helper.java" Java
+file "JavaVersion.java" Java
+symbol Java:Color.java:enum:Color 2-6 "public enum Color"
+symbol Java:Color.java:method:Color.Color 4-4 "Color(int x)" in Java:Color.java:enum:Color
+symbol Java:Color.java:method:Color.load 5-5 "static int load()" in Java:Color.java:enum:Color
+symbol Java:Helper.java:class:Helper 2-2 "public class Helper"
+symbol Java:Helper.java:method:Helper.Helper 2-2 "public Helper()" in Java:Helper.java:class:Helper
+symbol Java:JavaVersion.java:class:JavaVersion 2-11 "public final class JavaVersion"
+symbol Java:JavaVersion.java:field:JavaVersion.major 3-3 "major int" in Java:JavaVersion.java:class:JavaVersion
+symbol Java:JavaVersion.java:field:JavaVersion.h 4-4 "h Helper" in Java:JavaVersion.java:class:JavaVersion
+symbol Java:JavaVersion.java:method:JavaVersion.determine 7-7 "private static int determine()" in Java:JavaVersion.java:class:JavaVersion
+symbol Java:JavaVersion.java:method:JavaVersion.boot 8-8 "static void boot()" in Java:JavaVersion.java:class:JavaVersion
+symbol Java:JavaVersion.java:method:JavaVersion.inst 9-9 "void inst()" in Java:JavaVersion.java:class:JavaVersion
+symbol Java:JavaVersion.java:method:JavaVersion.ctl 10-10 "void ctl()" in Java:JavaVersion.java:class:JavaVersion
+CALLS Java:JavaVersion.java:field:JavaVersion.major -> Java:JavaVersion.java:method:JavaVersion.determine exact 0.92
+CALLS Java:JavaVersion.java:method:JavaVersion.ctl -> Java:JavaVersion.java:method:JavaVersion.boot exact 0.92
+CONTAINS Java:Color.java:enum:Color -> Java:Color.java:method:Color.Color exact 1
+CONTAINS Java:Color.java:enum:Color -> Java:Color.java:method:Color.load exact 1
+CONTAINS Java:Helper.java:class:Helper -> Java:Helper.java:method:Helper.Helper exact 1
+CONTAINS Java:JavaVersion.java:class:JavaVersion -> Java:JavaVersion.java:field:JavaVersion.h exact 1
+CONTAINS Java:JavaVersion.java:class:JavaVersion -> Java:JavaVersion.java:field:JavaVersion.major exact 1
+CONTAINS Java:JavaVersion.java:class:JavaVersion -> Java:JavaVersion.java:method:JavaVersion.boot exact 1
+CONTAINS Java:JavaVersion.java:class:JavaVersion -> Java:JavaVersion.java:method:JavaVersion.ctl exact 1
+CONTAINS Java:JavaVersion.java:class:JavaVersion -> Java:JavaVersion.java:method:JavaVersion.determine exact 1
+CONTAINS Java:JavaVersion.java:class:JavaVersion -> Java:JavaVersion.java:method:JavaVersion.inst exact 1
+DEFINES file:Color.java -> Java:Color.java:enum:Color exact 1
+DEFINES file:Color.java -> Java:Color.java:method:Color.Color exact 1
+DEFINES file:Color.java -> Java:Color.java:method:Color.load exact 1
+DEFINES file:Helper.java -> Java:Helper.java:class:Helper exact 1
+DEFINES file:Helper.java -> Java:Helper.java:method:Helper.Helper exact 1
+DEFINES file:JavaVersion.java -> Java:JavaVersion.java:class:JavaVersion exact 1
+DEFINES file:JavaVersion.java -> Java:JavaVersion.java:field:JavaVersion.h exact 1
+DEFINES file:JavaVersion.java -> Java:JavaVersion.java:field:JavaVersion.major exact 1
+DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.boot exact 1
+DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.ctl exact 1
+DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.determine exact 1
+DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.inst exact 1

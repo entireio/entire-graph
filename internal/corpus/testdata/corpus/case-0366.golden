@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "a.ex" Elixir
+file "b.ex" Elixir
+symbol Elixir:a.ex:module:Channels 1-5 "defmodule Channels"
+symbol Elixir:a.ex:method:Channels.create_channel 2-4 "def create_channel(attrs)" in Elixir:a.ex:module:Channels
+symbol Elixir:b.ex:module:Api 1-5 "defmodule Api"
+symbol Elixir:b.ex:method:Api.full 2-4 "def full(attrs)" in Elixir:b.ex:module:Api
+CALLS Elixir:b.ex:method:Api.full -> Elixir:a.ex:method:Channels.create_channel import_resolved 0.9
+CONTAINS Elixir:a.ex:module:Channels -> Elixir:a.ex:method:Channels.create_channel exact 1
+CONTAINS Elixir:b.ex:module:Api -> Elixir:b.ex:method:Api.full exact 1
+DEFINES file:a.ex -> Elixir:a.ex:method:Channels.create_channel exact 1
+DEFINES file:a.ex -> Elixir:a.ex:module:Channels exact 1
+DEFINES file:b.ex -> Elixir:b.ex:method:Api.full exact 1
+DEFINES file:b.ex -> Elixir:b.ex:module:Api exact 1

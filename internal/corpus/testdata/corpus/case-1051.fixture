@@ -1,0 +1,6 @@
+fixture-archive v1
+file "src/lib.rs" 143
+pub enum Shape { Circle(f64), Square { side: f64 }, Empty }
+pub fn mk() -> Shape { Shape::Circle(1.0) }
+pub fn mk2() -> Shape { Shape::Empty }
+

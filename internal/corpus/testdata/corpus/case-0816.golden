@@ -1,0 +1,20 @@
+stats files=4 parsed=4 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "lazy.ts" TypeScript
+file "stat.ts" TypeScript
+file "top.ts" TypeScript
+file "x.ts" TypeScript
+symbol TypeScript:lazy.ts:function:load 1-4 "async function load()"
+symbol TypeScript:stat.ts:function:ctl2 2-2 "function ctl2()"
+symbol TypeScript:top.ts:function:ctl 2-2 "function ctl()"
+symbol TypeScript:x.ts:function:heavy 1-1 "function heavy()"
+CALLS TypeScript:lazy.ts:function:load -> TypeScript:x.ts:function:heavy import_resolved 0.84
+CALLS TypeScript:stat.ts:function:ctl2 -> TypeScript:x.ts:function:heavy import_resolved 0.86
+DATA_FLOWS TypeScript:x.ts:function:heavy -> TypeScript:stat.ts:function:ctl2 import_resolved 0.75
+DEFINES file:lazy.ts -> TypeScript:lazy.ts:function:load exact 1
+DEFINES file:stat.ts -> TypeScript:stat.ts:function:ctl2 exact 1
+DEFINES file:top.ts -> TypeScript:top.ts:function:ctl exact 1
+DEFINES file:x.ts -> TypeScript:x.ts:function:heavy exact 1
+IMPORTS file:lazy.ts -> file:x.ts import_resolved 0.95
+IMPORTS file:stat.ts -> file:x.ts import_resolved 0.95
+IMPORTS file:top.ts -> file:x.ts import_resolved 0.95

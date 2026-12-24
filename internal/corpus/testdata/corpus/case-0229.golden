@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Controller.php" PHP
+file "Service.php" PHP
+symbol PHP:Controller.php:class:Controller 3-10 "class Controller"
+symbol PHP:Controller.php:method:Controller.__construct 4-4 "public function __construct(private Service $service)" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.post 5-5 "public function post(int $id): void" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.store 6-6 "public function store(int $id): void" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.raw 7-7 "public function raw($client): void" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.helper 8-8 "public function helper(): void" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.run 9-9 "public function run(): void" in PHP:Controller.php:class:Controller
+symbol PHP:Service.php:class:Service 3-6 "class Service"
+symbol PHP:Service.php:method:Service.post 4-4 "public function post(int $id): void" in PHP:Service.php:class:Service
+symbol PHP:Service.php:method:Service.save 5-5 "public function save(int $id): void" in PHP:Service.php:class:Service
+CALLS PHP:Controller.php:method:Controller.post -> PHP:Service.php:method:Service.post type_inferred 0.8
+CALLS PHP:Controller.php:method:Controller.run -> PHP:Controller.php:method:Controller.helper type_inferred 0.9
+CALLS PHP:Controller.php:method:Controller.store -> PHP:Service.php:method:Service.save type_inferred 0.8
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.__construct exact 1
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.helper exact 1
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.post exact 1
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.raw exact 1
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.run exact 1
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.store exact 1
+CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.post exact 1
+CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.save exact 1
+DEFINES file:Controller.php -> PHP:Controller.php:class:Controller exact 1
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.__construct exact 1
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.helper exact 1
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.post exact 1
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.raw exact 1
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.run exact 1
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.store exact 1
+DEFINES file:Service.php -> PHP:Service.php:class:Service exact 1
+DEFINES file:Service.php -> PHP:Service.php:method:Service.post exact 1
+DEFINES file:Service.php -> PHP:Service.php:method:Service.save exact 1
+PARAM_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85
+USES_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85

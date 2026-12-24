@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "big/src/a.py" Python
+file "nogit/a.py" Python
+symbol Python:big/src/a.py:function:f 1-2 "def f()"
+symbol Python:nogit/a.py:function:f 1-2 "def f()"
+DEFINES file:big/src/a.py -> Python:big/src/a.py:function:f exact 1
+DEFINES file:nogit/a.py -> Python:nogit/a.py:function:f exact 1

@@ -1,0 +1,12 @@
+fixture-archive v1
+file "Perms.php" 345
+<?php
+enum Role { case Viewer; case Admin; }
+class Status { const ACTIVE = 1; }
+class Perms {
+    private const MAP = ['posts.read' => Role::Viewer, 's' => Status::ACTIVE];
+    private Role $fallback = Role::Viewer;
+    public function __construct(private Role $default = Role::Viewer) {}
+    public function body() { return Status::ACTIVE; }
+}
+

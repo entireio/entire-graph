@@ -1,0 +1,30 @@
+stats files=1 parsed=1 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Foo.scala" Scala
+symbol Scala:Foo.scala:class:Foo 2-11 "class Foo"
+symbol Scala:Foo.scala:method:Foo.bar 4-4 "def bar(): Unit =" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo._bar 5-5 "def _bar(): Unit =" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.helper 6-6 "def helper(): Unit =" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.other 7-7 "def other(): Unit =" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.size 8-8 "def size: Int =" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.size_= 9-9 "def size_=(v: Int): Unit =" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.clamp 10-10 "def clamp(v: Int): Int =" in Scala:Foo.scala:class:Foo
+CALLS Scala:Foo.scala:method:Foo._bar -> Scala:Foo.scala:method:Foo.other exact 0.92
+CALLS Scala:Foo.scala:method:Foo.bar -> Scala:Foo.scala:method:Foo.helper exact 0.92
+CALLS Scala:Foo.scala:method:Foo.size_= -> Scala:Foo.scala:method:Foo.clamp exact 0.92
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo._bar exact 1
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.bar exact 1
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.clamp exact 1
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.helper exact 1
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.other exact 1
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.size exact 1
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.size_= exact 1
+DATA_FLOWS Scala:Foo.scala:method:Foo.size_= -> Scala:Foo.scala:method:Foo.clamp exact 0.7
+DEFINES file:Foo.scala -> Scala:Foo.scala:class:Foo exact 1
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo._bar exact 1
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.bar exact 1
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.clamp exact 1
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.helper exact 1
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.other exact 1
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.size exact 1
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.size_= exact 1

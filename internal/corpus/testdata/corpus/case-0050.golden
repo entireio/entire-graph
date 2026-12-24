@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "cjk.py" Python
+symbol Python:cjk.py:class:道具处理类 1-6 "class 道具处理类"
+symbol Python:cjk.py:method:道具处理类.初始化 2-3 "def 初始化(self)" in Python:cjk.py:class:道具处理类
+symbol Python:cjk.py:method:道具处理类.数据处理 5-6 "def 数据处理(self)" in Python:cjk.py:class:道具处理类
+symbol Python:cjk.py:function:straße 9-10 "def straße()"
+symbol Python:cjk.py:function:STRASSE 13-14 "def STRASSE()"
+CONTAINS Python:cjk.py:class:道具处理类 -> Python:cjk.py:method:道具处理类.初始化 exact 1
+CONTAINS Python:cjk.py:class:道具处理类 -> Python:cjk.py:method:道具处理类.数据处理 exact 1
+DEFINES file:cjk.py -> Python:cjk.py:class:道具处理类 exact 1
+DEFINES file:cjk.py -> Python:cjk.py:function:STRASSE exact 1
+DEFINES file:cjk.py -> Python:cjk.py:function:straße exact 1
+DEFINES file:cjk.py -> Python:cjk.py:method:道具处理类.初始化 exact 1
+DEFINES file:cjk.py -> Python:cjk.py:method:道具处理类.数据处理 exact 1

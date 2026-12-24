@@ -1,0 +1,22 @@
+fixture-archive v1
+file "cell.glsl" 144
+#version 450
+struct Cell { vec3 pos; };
+uniform float uTime;
+float helper(float a) { return a + 1.0; }
+void main() { float x = helper(uTime); }
+
+file "probe.gd" 169
+class_name PerspectiveProbe
+extends Node
+
+signal done
+const LIMIT = 3
+@export var speed: float = 1.0
+
+func helper(a):
+    return a + 1
+
+func run():
+    return helper(2)
+

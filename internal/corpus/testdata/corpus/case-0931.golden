@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "foo.lua" Lua
+symbol Lua:foo.lua:function:Foo.bar 1-2 "function Foo.bar()"
+symbol Lua:foo.lua:function:Foo._bar 2-3 "function Foo._bar()"
+symbol Lua:foo.lua:function:Foo.helper 3-4 "function Foo.helper() end"
+symbol Lua:foo.lua:function:Foo.other 4-5 "function Foo.other() end"
+CALLS Lua:foo.lua:function:Foo._bar -> Lua:foo.lua:function:Foo.other exact 0.92
+CALLS Lua:foo.lua:function:Foo.bar -> Lua:foo.lua:function:Foo.helper exact 0.92
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo._bar exact 1
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.bar exact 1
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.helper exact 1
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.other exact 1

@@ -1,0 +1,45 @@
+stats files=8 parsed=8 symbols=14 relations=21 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/Box.java" Java
+file "src/CheckoutService.java" Java
+file "src/Money.java" Java
+file "src/Order.java" Java
+file "src/Payload.java" Java
+file "src/Rec.java" Java
+file "src/T.java" Java
+file "src/TypeDeclarations.java" Java
+symbol Java:src/Box.java:class:Box 2-5 "public class Box<T extends Money>"
+symbol Java:src/Box.java:field:Box.value 3-3 "value T" in Java:src/Box.java:class:Box
+symbol Java:src/Box.java:method:Box.convert 4-4 "<Payload> Payload convert(Payload p)" in Java:src/Box.java:class:Box
+symbol Java:src/CheckoutService.java:class:CheckoutService 2-5 "@Audited(Money.class) public class CheckoutService"
+symbol Java:src/CheckoutService.java:method:CheckoutService.pay 4-4 "@Audited void pay()" in Java:src/CheckoutService.java:class:CheckoutService
+symbol Java:src/Money.java:class:Money 2-2 "public class Money"
+symbol Java:src/Order.java:class:Order 2-6 "public class Order"
+symbol Java:src/Order.java:field:Order.status 3-3 "status PaymentStatus" in Java:src/Order.java:class:Order
+symbol Java:src/Order.java:field:Order.total 4-4 "total Money" in Java:src/Order.java:class:Order
+symbol Java:src/Order.java:method:Order.done 5-5 "boolean done()" in Java:src/Order.java:class:Order
+symbol Java:src/Payload.java:class:Payload 2-2 "public class Payload"
+symbol Java:src/Rec.java:class:Rec 3-3 "public record Rec(Money gateway, List<Order> items)"
+symbol Java:src/T.java:class:T 2-2 "public class T"
+symbol Java:src/TypeDeclarations.java:enum:PaymentStatus 2-2 "public enum PaymentStatus"
+CONTAINS Java:src/Box.java:class:Box -> Java:src/Box.java:field:Box.value exact 1
+CONTAINS Java:src/Box.java:class:Box -> Java:src/Box.java:method:Box.convert exact 1
+CONTAINS Java:src/CheckoutService.java:class:CheckoutService -> Java:src/CheckoutService.java:method:CheckoutService.pay exact 1
+CONTAINS Java:src/Order.java:class:Order -> Java:src/Order.java:field:Order.status exact 1
+CONTAINS Java:src/Order.java:class:Order -> Java:src/Order.java:field:Order.total exact 1
+CONTAINS Java:src/Order.java:class:Order -> Java:src/Order.java:method:Order.done exact 1
+DEFINES file:src/Box.java -> Java:src/Box.java:class:Box exact 1
+DEFINES file:src/Box.java -> Java:src/Box.java:field:Box.value exact 1
+DEFINES file:src/Box.java -> Java:src/Box.java:method:Box.convert exact 1
+DEFINES file:src/CheckoutService.java -> Java:src/CheckoutService.java:class:CheckoutService exact 1
+DEFINES file:src/CheckoutService.java -> Java:src/CheckoutService.java:method:CheckoutService.pay exact 1
+DEFINES file:src/Money.java -> Java:src/Money.java:class:Money exact 1
+DEFINES file:src/Order.java -> Java:src/Order.java:class:Order exact 1
+DEFINES file:src/Order.java -> Java:src/Order.java:field:Order.status exact 1
+DEFINES file:src/Order.java -> Java:src/Order.java:field:Order.total exact 1
+DEFINES file:src/Order.java -> Java:src/Order.java:method:Order.done exact 1
+DEFINES file:src/Payload.java -> Java:src/Payload.java:class:Payload exact 1
+DEFINES file:src/Rec.java -> Java:src/Rec.java:class:Rec exact 1
+DEFINES file:src/T.java -> Java:src/T.java:class:T exact 1
+DEFINES file:src/TypeDeclarations.java -> Java:src/TypeDeclarations.java:enum:PaymentStatus exact 1
+IMPORTS file:src/Rec.java -> external:import:java.util.List name_only 0.8

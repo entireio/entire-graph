@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=8 relations=14 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "ns.js" JavaScript
+file "use.js" JavaScript
+symbol JavaScript:ns.js:variable:MN 1-1 "MN = {}"
+symbol JavaScript:ns.js:method:MN.helper 3-3 "MN.helper = function (g) { return g; };" in JavaScript:ns.js:variable:MN
+symbol JavaScript:ns.js:function:Foo 5-5 "function Foo()"
+symbol JavaScript:ns.js:method:Foo.prototype.bar 6-6 "Foo.prototype.bar = function () { return this.baz(); };"
+symbol JavaScript:ns.js:method:Foo.prototype.baz 7-7 "Foo.prototype.baz = function () { return 1; };"
+symbol JavaScript:ns.js:function:control 8-8 "function control()"
+symbol JavaScript:ns.js:function:plainArrow 9-9 "plainArrow = (a) =>"
+symbol JavaScript:use.js:function:caller 2-9 "function caller()"
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:Foo import_resolved 0.86
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:control import_resolved 0.86
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:plainArrow import_resolved 0.86
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:method:MN.helper name_only 0.66
+CONTAINS JavaScript:ns.js:variable:MN -> JavaScript:ns.js:method:MN.helper exact 1
+DEFINES file:ns.js -> JavaScript:ns.js:function:Foo exact 1
+DEFINES file:ns.js -> JavaScript:ns.js:function:control exact 1
+DEFINES file:ns.js -> JavaScript:ns.js:function:plainArrow exact 1
+DEFINES file:ns.js -> JavaScript:ns.js:method:Foo.prototype.bar exact 1
+DEFINES file:ns.js -> JavaScript:ns.js:method:Foo.prototype.baz exact 1
+DEFINES file:ns.js -> JavaScript:ns.js:method:MN.helper exact 1
+DEFINES file:ns.js -> JavaScript:ns.js:variable:MN exact 1
+DEFINES file:use.js -> JavaScript:use.js:function:caller exact 1
+IMPORTS file:use.js -> file:ns.js import_resolved 0.95

@@ -1,0 +1,26 @@
+stats files=6 parsed=6 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "lib/a.dart" Dart
+file "lib/src/b.dart" Dart
+file "lib/src/c.dart" Dart
+file "lib/src/io.dart" Dart
+file "lib/src/part.dart" Dart
+file "lib/src/stub.dart" Dart
+symbol Dart:lib/a.dart:function:main 6-6 "void main()"
+symbol Dart:lib/src/b.dart:function:helperB 1-1 "void helperB()"
+symbol Dart:lib/src/c.dart:function:cFn 1-1 "void cFn()"
+symbol Dart:lib/src/io.dart:function:ioFn 1-1 "void ioFn()"
+symbol Dart:lib/src/part.dart:function:partFn 2-2 "void partFn()"
+symbol Dart:lib/src/stub.dart:function:ioFn 1-1 "void ioFn()"
+CALLS Dart:lib/a.dart:function:main -> Dart:lib/src/b.dart:function:helperB import_resolved 0.9
+CALLS Dart:lib/a.dart:function:main -> Dart:lib/src/part.dart:function:partFn name_only 0.68
+CALLS Dart:lib/a.dart:function:main -> Dart:lib/src/stub.dart:function:ioFn import_resolved 0.9
+DEFINES file:lib/a.dart -> Dart:lib/a.dart:function:main exact 1
+DEFINES file:lib/src/b.dart -> Dart:lib/src/b.dart:function:helperB exact 1
+DEFINES file:lib/src/c.dart -> Dart:lib/src/c.dart:function:cFn exact 1
+DEFINES file:lib/src/io.dart -> Dart:lib/src/io.dart:function:ioFn exact 1
+DEFINES file:lib/src/part.dart -> Dart:lib/src/part.dart:function:partFn exact 1
+DEFINES file:lib/src/stub.dart -> Dart:lib/src/stub.dart:function:ioFn exact 1
+IMPORTS file:lib/a.dart -> external:import:package:http/http.dart name_only 0.8
+IMPORTS file:lib/a.dart -> file:lib/src/b.dart import_resolved 0.9
+IMPORTS file:lib/a.dart -> file:lib/src/stub.dart import_resolved 0.9

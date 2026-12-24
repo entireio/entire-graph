@@ -1,0 +1,19 @@
+fixture-archive v1
+file "A.cs" 199
+using System.Collections.Generic;
+public class U {
+    public static Bounds Bounds(int a) { return new Bounds(a); }
+    public void Mk() { var l = new List<int>(); var w = new WaitForSeconds(1); }
+}
+
+file "B.cs" 92
+public class Helpers {
+    public void List() {}
+    public void WaitForSeconds(int s) {}
+}
+
+file "C.cs" 174
+public class QuickSlotsBar { public class Slot {} }
+public class Inventory { public class Slot {} }
+public class V { public void Go() { var s = new QuickSlotsBar.Slot(); } }
+

@@ -1,0 +1,17 @@
+fixture-archive v1
+file ".venv/x/y.py" 23
+def dv():
+    return 1
+
+file "node_modules/lodash/index.js" 42
+function chunk(){}
+module.exports={chunk}
+
+file "src/a.py" 22
+def a():
+    return 1
+
+file "venv/lib/python3/site-packages/requests/api.py" 24
+def get():
+    return 1
+

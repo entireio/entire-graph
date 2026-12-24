@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "lib/__init__.py" Python
+file "lib/util.py" Python
+file "src.py/inner.py" Python
+symbol Python:lib/util.py:function:helper 1-2 "def helper()"
+symbol Python:src.py/inner.py:function:inner 3-4 "def inner()"
+CALLS Python:src.py/inner.py:function:inner -> Python:lib/util.py:function:helper import_resolved 0.86
+DATA_FLOWS Python:lib/util.py:function:helper -> Python:src.py/inner.py:function:inner import_resolved 0.75
+DEFINES file:lib/util.py -> Python:lib/util.py:function:helper exact 1
+DEFINES file:src.py/inner.py -> Python:src.py/inner.py:function:inner exact 1
+IMPORTS file:src.py/inner.py -> file:lib/util.py import_resolved 0.88

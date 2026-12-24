@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "local.ts" TypeScript
+file "only.ts" TypeScript
+file "t.ts" TypeScript
+symbol TypeScript:local.ts:class:Thing 1-1 "class Thing"
+symbol TypeScript:only.ts:function:open2 1-1 "function open2(q: import('./local').Thing)"
+symbol TypeScript:t.ts:function:open 1-1 "function open(p: import('@playwright/test').Page, q: import('./local').Thing)"
+symbol TypeScript:t.ts:type:Alias 2-2 "type Alias = import('./local').Thing"
+symbol TypeScript:t.ts:function:rt 3-3 "async function rt()"
+DEFINES file:local.ts -> TypeScript:local.ts:class:Thing exact 1
+DEFINES file:only.ts -> TypeScript:only.ts:function:open2 exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:function:open exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:function:rt exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:type:Alias exact 1
+IMPORTS file:only.ts -> file:local.ts import_resolved 0.95
+IMPORTS file:t.ts -> external:import:@playwright/test name_only 0.8
+IMPORTS file:t.ts -> file:local.ts import_resolved 0.95
+PARAM_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing name_only 0.75
+PARAM_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing name_only 0.75
+USES_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing name_only 0.75
+USES_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing name_only 0.75

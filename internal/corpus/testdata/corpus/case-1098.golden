@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:function:helper 1-1 "func helper()"
+symbol Swift:a.swift:struct:PlayerScrubber 2-10 "struct PlayerScrubber"
+symbol Swift:a.swift:field:PlayerScrubber.body 3-3 "body Int" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:field:PlayerScrubber.toggled 4-4 "toggled Int" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:field:PlayerScrubber.watched 5-7 "watched Int" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:method:PlayerScrubber.doTap 8-8 "func doTap()" in Swift:a.swift:struct:PlayerScrubber
+symbol Swift:a.swift:method:PlayerScrubber.viaMethod 9-9 "func viaMethod()" in Swift:a.swift:struct:PlayerScrubber
+CALLS Swift:a.swift:field:PlayerScrubber.body -> Swift:a.swift:method:PlayerScrubber.doTap exact 0.92
+CALLS Swift:a.swift:field:PlayerScrubber.watched -> Swift:a.swift:function:helper exact 0.92
+CALLS Swift:a.swift:method:PlayerScrubber.viaMethod -> Swift:a.swift:method:PlayerScrubber.doTap exact 0.92
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:field:PlayerScrubber.body exact 1
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:field:PlayerScrubber.toggled exact 1
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:field:PlayerScrubber.watched exact 1
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:method:PlayerScrubber.doTap exact 1
+CONTAINS Swift:a.swift:struct:PlayerScrubber -> Swift:a.swift:method:PlayerScrubber.viaMethod exact 1
+DEFINES file:a.swift -> Swift:a.swift:field:PlayerScrubber.body exact 1
+DEFINES file:a.swift -> Swift:a.swift:field:PlayerScrubber.toggled exact 1
+DEFINES file:a.swift -> Swift:a.swift:field:PlayerScrubber.watched exact 1
+DEFINES file:a.swift -> Swift:a.swift:function:helper exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:PlayerScrubber.doTap exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:PlayerScrubber.viaMethod exact 1
+DEFINES file:a.swift -> Swift:a.swift:struct:PlayerScrubber exact 1

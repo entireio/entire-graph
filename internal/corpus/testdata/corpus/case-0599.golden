@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "r.py" Python
+symbol Python:r.py:function:fact 1-2 "def fact(n)"
+symbol Python:r.py:function:other 3-4 "def other()"
+CALLS Python:r.py:function:other -> Python:r.py:function:fact exact 0.92
+DATA_FLOWS Python:r.py:function:fact -> Python:r.py:function:other exact 0.75
+DEFINES file:r.py -> Python:r.py:function:fact exact 1
+DEFINES file:r.py -> Python:r.py:function:other exact 1

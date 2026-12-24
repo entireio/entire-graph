@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "s.ts" TypeScript
+symbol TypeScript:s.ts:interface:Drawable 1-1 "interface Drawable"
+symbol TypeScript:s.ts:class:Shape 2-2 "abstract class Shape"
+symbol TypeScript:s.ts:method:Shape.area 2-2 "abstract area(): number" in TypeScript:s.ts:class:Shape
+symbol TypeScript:s.ts:method:Shape.describe 2-2 "describe()" in TypeScript:s.ts:class:Shape
+symbol TypeScript:s.ts:function:total 3-3 "function total(s: Shape)"
+CALLS TypeScript:s.ts:function:total -> TypeScript:s.ts:method:Shape.area type_inferred 0.83
+CALLS TypeScript:s.ts:method:Shape.describe -> TypeScript:s.ts:method:Shape.area type_inferred 0.9
+CONTAINS TypeScript:s.ts:class:Shape -> TypeScript:s.ts:method:Shape.area exact 1
+CONTAINS TypeScript:s.ts:class:Shape -> TypeScript:s.ts:method:Shape.describe exact 1
+DEFINES file:s.ts -> TypeScript:s.ts:class:Shape exact 1
+DEFINES file:s.ts -> TypeScript:s.ts:function:total exact 1
+DEFINES file:s.ts -> TypeScript:s.ts:interface:Drawable exact 1
+DEFINES file:s.ts -> TypeScript:s.ts:method:Shape.area exact 1
+DEFINES file:s.ts -> TypeScript:s.ts:method:Shape.describe exact 1
+PARAM_TYPE TypeScript:s.ts:function:total -> TypeScript:s.ts:class:Shape exact 0.85
+SIMILAR_TO TypeScript:s.ts:method:Shape.area -> TypeScript:s.ts:method:Shape.describe pattern 1
+USES_TYPE TypeScript:s.ts:function:total -> TypeScript:s.ts:class:Shape exact 0.85

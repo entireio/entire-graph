@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Java=semantic
+file "G.java" Java
+symbol Java:G.java:class:Box 1-4 "class Box<T>"
+symbol Java:G.java:field:Box.item 2-2 "item T" in Java:G.java:class:Box
+symbol Java:G.java:method:Box.get 3-3 "T get()" in Java:G.java:class:Box
+symbol Java:G.java:class:T 5-5 "class T"
+CONTAINS Java:G.java:class:Box -> Java:G.java:field:Box.item exact 1
+CONTAINS Java:G.java:class:Box -> Java:G.java:method:Box.get exact 1
+DEFINES file:G.java -> Java:G.java:class:Box exact 1
+DEFINES file:G.java -> Java:G.java:class:T exact 1
+DEFINES file:G.java -> Java:G.java:field:Box.item exact 1
+DEFINES file:G.java -> Java:G.java:method:Box.get exact 1

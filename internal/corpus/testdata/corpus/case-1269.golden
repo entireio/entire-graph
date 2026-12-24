@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "a.dart" Dart
+symbol Dart:a.dart:class:Widget1 6-8 "class Widget1"
+symbol Dart:a.dart:method:Widget1.build 7-7 "void build()" in Dart:a.dart:class:Widget1
+symbol Dart:a.dart:type:Cb 11-11 "typedef Cb = void Function()"
+CONTAINS Dart:a.dart:class:Widget1 -> Dart:a.dart:method:Widget1.build exact 1
+DEFINES file:a.dart -> Dart:a.dart:class:Widget1 exact 1
+DEFINES file:a.dart -> Dart:a.dart:method:Widget1.build exact 1
+DEFINES file:a.dart -> Dart:a.dart:type:Cb exact 1

@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "lib.sh" Bash
+file "main.sh" Bash
+symbol Bash:lib.sh:function:helper 1-1 "helper()"
+symbol Bash:main.sh:function:run 2-2 "run()"
+CALLS Bash:main.sh:function:run -> Bash:lib.sh:function:helper import_resolved 0.9
+CALLS file:main.sh -> Bash:main.sh:function:run exact 0.92
+DEFINES file:lib.sh -> Bash:lib.sh:function:helper exact 1
+DEFINES file:main.sh -> Bash:main.sh:function:run exact 1
+IMPORTS file:main.sh -> file:lib.sh import_resolved 0.9

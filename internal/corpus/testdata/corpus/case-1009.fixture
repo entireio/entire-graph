@@ -1,0 +1,26 @@
+fixture-archive v1
+file "app.py" 132
+from sqlalchemy import text
+from db.helpers import real as text2
+
+def q():
+    return text("select 1")
+
+def r():
+    return text2()
+
+file "ctl.py" 57
+from db.helpers import text
+
+def q2():
+    return text()
+
+file "db/__init__.py" 0
+
+file "db/helpers.py" 57
+def text():
+    return "local"
+
+def real():
+    return 1
+

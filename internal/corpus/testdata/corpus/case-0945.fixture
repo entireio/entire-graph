@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.php" 337
+<?php
+class DefaultPalette { public static $primary = 'red'; const DARK = 'x'; public static function make() { return 1; } }
+class ColorResolver {
+    public function primary() { return DefaultPalette::$primary; }
+    public function dark() { return DefaultPalette::DARK; }
+    public function ctl() { return DefaultPalette::make(); }
+}
+

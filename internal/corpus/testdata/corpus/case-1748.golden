@@ -1,0 +1,106 @@
+stats files=5 parsed=5 symbols=26 relations=73 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic Python=semantic TypeScript=semantic
+file "Pet.java" Java
+file "h.py" Python
+file "k.kt" Kotlin
+file "repo.ts" TypeScript
+file "svc.ts" TypeScript
+symbol Java:Pet.java:interface:Pet 1-6 "interface Pet"
+symbol Java:Pet.java:method:Pet.owner 2-2 "String owner()" in Java:Pet.java:interface:Pet
+symbol Java:Pet.java:method:Pet.tag 3-5 "default String tag()" in Java:Pet.java:interface:Pet
+symbol Java:Pet.java:class:Dog 7-11 "class Dog implements Pet"
+symbol Java:Pet.java:method:Dog.owner 8-10 "public String owner()" in Java:Pet.java:class:Dog
+symbol Java:Pet.java:class:Use 12-19 "class Use"
+symbol Java:Pet.java:method:Use.a 13-15 "String a(Pet p)" in Java:Pet.java:class:Use
+symbol Java:Pet.java:method:Use.b 16-18 "String b(Dog d)" in Java:Pet.java:class:Use
+symbol Python:h.py:class:Handler 2-5 "class Handler(ABC)"
+symbol Python:h.py:method:Handler.process 3-5 "def process(self, x)" in Python:h.py:class:Handler
+symbol Python:h.py:class:UpperHandler 6-8 "class UpperHandler(Handler)"
+symbol Python:h.py:method:UpperHandler.process 7-8 "def process(self, x)" in Python:h.py:class:UpperHandler
+symbol Python:h.py:function:drive 9-10 "def drive(h: Handler)"
+symbol Kotlin:k.kt:interface:Shape 1-3 "interface Shape"
+symbol Kotlin:k.kt:method:Shape.area 2-2 "fun area(): Int" in Kotlin:k.kt:interface:Shape
+symbol Kotlin:k.kt:class:KB 4-8 "open class KB"
+symbol Kotlin:k.kt:method:KB.go 5-7 "open fun go(): Int" in Kotlin:k.kt:class:KB
+symbol Kotlin:k.kt:class:Sq 9-13 "class Sq : Shape"
+symbol Kotlin:k.kt:method:Sq.area 10-12 "override fun area(): Int" in Kotlin:k.kt:class:Sq
+symbol Kotlin:k.kt:class:KC 14-18 "class KC : KB()"
+symbol Kotlin:k.kt:method:KC.go 15-17 "override fun go(): Int" in Kotlin:k.kt:class:KC
+symbol Kotlin:k.kt:function:total 19-21 "fun total(s: Shape): Int"
+symbol TypeScript:repo.ts:interface:Repo 1-1 "interface Repo"
+symbol TypeScript:repo.ts:class:SqlRepo 2-2 "class SqlRepo implements Repo"
+symbol TypeScript:repo.ts:method:SqlRepo.find 2-2 "find(id: number): string" in TypeScript:repo.ts:class:SqlRepo
+symbol TypeScript:svc.ts:function:get 2-2 "function get(r: Repo)"
+CALLS Java:Pet.java:method:Use.a -> Java:Pet.java:method:Dog.owner type_inferred 0.7
+CALLS Java:Pet.java:method:Use.a -> Java:Pet.java:method:Pet.owner type_inferred 0.83
+CALLS Java:Pet.java:method:Use.b -> Java:Pet.java:method:Pet.tag type_inferred 0.82
+CALLS Kotlin:k.kt:function:total -> Kotlin:k.kt:method:Shape.area type_inferred 0.83
+CALLS Kotlin:k.kt:function:total -> Kotlin:k.kt:method:Sq.area type_inferred 0.7
+CALLS Python:h.py:function:drive -> Python:h.py:method:Handler.process type_inferred 0.83
+CALLS Python:h.py:function:drive -> Python:h.py:method:UpperHandler.process type_inferred 0.7
+CALLS TypeScript:svc.ts:function:get -> TypeScript:repo.ts:method:SqlRepo.find type_inferred 0.72
+CONTAINS Java:Pet.java:class:Dog -> Java:Pet.java:method:Dog.owner exact 1
+CONTAINS Java:Pet.java:class:Use -> Java:Pet.java:method:Use.a exact 1
+CONTAINS Java:Pet.java:class:Use -> Java:Pet.java:method:Use.b exact 1
+CONTAINS Java:Pet.java:interface:Pet -> Java:Pet.java:method:Pet.owner exact 1
+CONTAINS Java:Pet.java:interface:Pet -> Java:Pet.java:method:Pet.tag exact 1
+CONTAINS Kotlin:k.kt:class:KB -> Kotlin:k.kt:method:KB.go exact 1
+CONTAINS Kotlin:k.kt:class:KC -> Kotlin:k.kt:method:KC.go exact 1
+CONTAINS Kotlin:k.kt:class:Sq -> Kotlin:k.kt:method:Sq.area exact 1
+CONTAINS Kotlin:k.kt:interface:Shape -> Kotlin:k.kt:method:Shape.area exact 1
+CONTAINS Python:h.py:class:Handler -> Python:h.py:method:Handler.process exact 1
+CONTAINS Python:h.py:class:UpperHandler -> Python:h.py:method:UpperHandler.process exact 1
+CONTAINS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:method:SqlRepo.find exact 1
+DEFINES file:Pet.java -> Java:Pet.java:class:Dog exact 1
+DEFINES file:Pet.java -> Java:Pet.java:class:Use exact 1
+DEFINES file:Pet.java -> Java:Pet.java:interface:Pet exact 1
+DEFINES file:Pet.java -> Java:Pet.java:method:Dog.owner exact 1
+DEFINES file:Pet.java -> Java:Pet.java:method:Pet.owner exact 1
+DEFINES file:Pet.java -> Java:Pet.java:method:Pet.tag exact 1
+DEFINES file:Pet.java -> Java:Pet.java:method:Use.a exact 1
+DEFINES file:Pet.java -> Java:Pet.java:method:Use.b exact 1
+DEFINES file:h.py -> Python:h.py:class:Handler exact 1
+DEFINES file:h.py -> Python:h.py:class:UpperHandler exact 1
+DEFINES file:h.py -> Python:h.py:function:drive exact 1
+DEFINES file:h.py -> Python:h.py:method:Handler.process exact 1
+DEFINES file:h.py -> Python:h.py:method:UpperHandler.process exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:class:KB exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:class:KC exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:class:Sq exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:function:total exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:interface:Shape exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:method:KB.go exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:method:KC.go exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:method:Shape.area exact 1
+DEFINES file:k.kt -> Kotlin:k.kt:method:Sq.area exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:SqlRepo exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:interface:Repo exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:SqlRepo.find exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:function:get exact 1
+EXTENDS Kotlin:k.kt:class:KC -> Kotlin:k.kt:class:KB exact 0.9
+EXTENDS Python:h.py:class:Handler -> external:type:ABC name_only 0.8
+EXTENDS Python:h.py:class:UpperHandler -> Python:h.py:class:Handler exact 0.9
+IMPLEMENTS Java:Pet.java:class:Dog -> Java:Pet.java:interface:Pet exact 0.9
+IMPLEMENTS Kotlin:k.kt:class:Sq -> Kotlin:k.kt:interface:Shape exact 0.9
+IMPLEMENTS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:interface:Repo exact 0.9
+IMPORTS file:h.py -> external:import:abc name_only 0.8
+IMPORTS file:h.py -> external:import:abc.ABC name_only 0.8
+IMPORTS file:h.py -> external:import:abc.abstractmethod name_only 0.8
+IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95
+INHERITS Kotlin:k.kt:class:KC -> Kotlin:k.kt:class:KB exact 0.9
+INHERITS Python:h.py:class:Handler -> external:type:ABC name_only 0.8
+INHERITS Python:h.py:class:UpperHandler -> Python:h.py:class:Handler exact 0.9
+OVERRIDES Java:Pet.java:method:Dog.owner -> Java:Pet.java:method:Pet.owner exact 0.85
+OVERRIDES Kotlin:k.kt:method:KC.go -> Kotlin:k.kt:method:KB.go exact 0.85
+OVERRIDES Kotlin:k.kt:method:Sq.area -> Kotlin:k.kt:method:Shape.area exact 0.85
+OVERRIDES Python:h.py:method:UpperHandler.process -> Python:h.py:method:Handler.process exact 0.85
+PARAM_TYPE Java:Pet.java:method:Use.a -> Java:Pet.java:interface:Pet exact 0.85
+PARAM_TYPE Java:Pet.java:method:Use.b -> Java:Pet.java:class:Dog exact 0.85
+PARAM_TYPE Kotlin:k.kt:function:total -> Kotlin:k.kt:interface:Shape exact 0.85
+PARAM_TYPE Python:h.py:function:drive -> Python:h.py:class:Handler exact 0.85
+PARAM_TYPE TypeScript:svc.ts:function:get -> TypeScript:repo.ts:interface:Repo import_resolved 0.85
+USES_TYPE Java:Pet.java:method:Use.a -> Java:Pet.java:interface:Pet exact 0.85
+USES_TYPE Java:Pet.java:method:Use.b -> Java:Pet.java:class:Dog exact 0.85
+USES_TYPE Kotlin:k.kt:function:total -> Kotlin:k.kt:interface:Shape exact 0.85
+USES_TYPE Python:h.py:function:drive -> Python:h.py:class:Handler exact 0.85
+USES_TYPE TypeScript:svc.ts:function:get -> TypeScript:repo.ts:interface:Repo import_resolved 0.85

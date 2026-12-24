@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.kt" 247
+package p
+class Repository
+typealias ClickHandler = (Int) -> Unit
+typealias Repo = Repository
+typealias Boxes = List<Repository>
+class View {
+    var onClick: ClickHandler? = null
+    fun handler(h: ClickHandler) {}
+    fun r(x: Repo): Repo = x
+}
+

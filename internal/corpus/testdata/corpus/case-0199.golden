@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "pkg/__init__.py" Python
+file "pkg/api.py" Python
+symbol Python:app.py:function:caller 3-6 "def caller()"
+symbol Python:pkg/api.py:function:leaf 1-2 "def leaf()"
+CALLS Python:app.py:function:caller -> Python:pkg/api.py:function:leaf import_resolved 0.86
+DATA_FLOWS Python:pkg/api.py:function:leaf -> Python:app.py:function:caller import_resolved 0.75
+DEFINES file:app.py -> Python:app.py:function:caller exact 1
+DEFINES file:pkg/api.py -> Python:pkg/api.py:function:leaf exact 1
+IMPORTS file:app.py -> file:pkg/api.py import_resolved 0.88

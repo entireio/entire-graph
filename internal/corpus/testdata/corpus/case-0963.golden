@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Bag.php" PHP
+file "user.php" PHP
+symbol PHP:Bag.php:class:Bag 2-4 "class Bag"
+symbol PHP:Bag.php:method:Bag.empty 3-3 "public function empty()" in PHP:Bag.php:class:Bag
+symbol PHP:user.php:function:user 2-4 "function user($x)"
+CONTAINS PHP:Bag.php:class:Bag -> PHP:Bag.php:method:Bag.empty exact 1
+DEFINES file:Bag.php -> PHP:Bag.php:class:Bag exact 1
+DEFINES file:Bag.php -> PHP:Bag.php:method:Bag.empty exact 1
+DEFINES file:user.php -> PHP:user.php:function:user exact 1

@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "lazy.js" JavaScript
+file "top.js" JavaScript
+file "x.js" JavaScript
+symbol JavaScript:lazy.js:function:f 1-4 "function f()"
+symbol JavaScript:top.js:function:ctl 2-4 "function ctl()"
+symbol JavaScript:x.js:function:go 1-1 "function go()"
+DEFINES file:lazy.js -> JavaScript:lazy.js:function:f exact 1
+DEFINES file:top.js -> JavaScript:top.js:function:ctl exact 1
+DEFINES file:x.js -> JavaScript:x.js:function:go exact 1
+IMPORTS file:lazy.js -> file:x.js import_resolved 0.95
+IMPORTS file:top.js -> file:x.js import_resolved 0.95

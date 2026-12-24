@@ -1,0 +1,22 @@
+stats files=4 parsed=4 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "consumer.js" JavaScript
+file "direct.js" JavaScript
+file "index.js" JavaScript
+file "source.js" JavaScript
+symbol JavaScript:consumer.js:function:create 2-2 "function create()"
+symbol JavaScript:direct.js:function:createDirect 2-2 "function createDirect()"
+symbol JavaScript:source.js:class:SourceCode 1-1 "class SourceCode"
+symbol JavaScript:source.js:method:SourceCode.constructor 1-1 "constructor()" in JavaScript:source.js:class:SourceCode
+symbol JavaScript:source.js:method:SourceCode.run 1-1 "run()" in JavaScript:source.js:class:SourceCode
+CONTAINS JavaScript:source.js:class:SourceCode -> JavaScript:source.js:method:SourceCode.constructor exact 1
+CONTAINS JavaScript:source.js:class:SourceCode -> JavaScript:source.js:method:SourceCode.run exact 1
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:create exact 1
+DEFINES file:direct.js -> JavaScript:direct.js:function:createDirect exact 1
+DEFINES file:source.js -> JavaScript:source.js:class:SourceCode exact 1
+DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.constructor exact 1
+DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.run exact 1
+IMPORTS file:consumer.js -> file:index.js import_resolved 0.95
+IMPORTS file:direct.js -> file:source.js import_resolved 0.95
+IMPORTS file:index.js -> file:source.js import_resolved 0.95
+SIMILAR_TO JavaScript:source.js:method:SourceCode.constructor -> JavaScript:source.js:method:SourceCode.run pattern 1

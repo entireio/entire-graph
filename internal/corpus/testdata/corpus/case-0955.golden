@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app/main.py" Python
+file "pkg/__init__.py" Python
+file "pkg/sub/__init__.py" Python
+symbol Python:app/main.py:function:run 6-10 "def run()"
+symbol Python:pkg/__init__.py:function:top 1-2 "def top()"
+symbol Python:pkg/sub/__init__.py:function:subf 1-2 "def subf()"
+CALLS Python:app/main.py:function:run -> Python:pkg/__init__.py:function:top import_resolved 0.86
+CALLS Python:app/main.py:function:run -> Python:pkg/sub/__init__.py:function:subf import_resolved 0.86
+DEFINES file:app/main.py -> Python:app/main.py:function:run exact 1
+DEFINES file:pkg/__init__.py -> Python:pkg/__init__.py:function:top exact 1
+DEFINES file:pkg/sub/__init__.py -> Python:pkg/sub/__init__.py:function:subf exact 1
+IMPORTS file:app/main.py -> file:pkg/__init__.py import_resolved 0.88
+IMPORTS file:app/main.py -> file:pkg/sub/__init__.py import_resolved 0.88

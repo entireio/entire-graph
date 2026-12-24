@@ -1,0 +1,46 @@
+stats files=6 parsed=6 symbols=11 relations=27 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Base.java" Java
+file "Child.java" Java
+file "Gen.java" Java
+file "Item.java" Java
+file "Outer.java" Java
+file "Q.java" Java
+symbol Java:Base.java:class:Base 1-1 "public class Base<T>"
+symbol Java:Base.java:method:Base.ok 1-1 "public void ok()" in Java:Base.java:class:Base
+symbol Java:Child.java:class:Child 1-4 "public class Child extends Base<Item> implements Comparable<Item>"
+symbol Java:Child.java:method:Child.compareTo 2-2 "public int compareTo(Item o)" in Java:Child.java:class:Child
+symbol Java:Child.java:method:Child.use 3-3 "void use(Child c)" in Java:Child.java:class:Child
+symbol Java:Gen.java:class:Gen 1-1 "public class Gen<T extends Item> extends Base<T>"
+symbol Java:Item.java:class:Item 1-1 "public class Item"
+symbol Java:Item.java:method:Item.poison 1-1 "public void poison()" in Java:Item.java:class:Item
+symbol Java:Outer.java:class:Inner 1-1 "public static class Inner"
+symbol Java:Outer.java:class:Outer 1-1 "public class Outer"
+symbol Java:Q.java:class:Q 1-1 "public class Q extends Outer.Inner"
+CALLS Java:Child.java:method:Child.use -> Java:Base.java:method:Base.ok type_inferred 0.82
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.ok exact 1
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.compareTo exact 1
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.use exact 1
+CONTAINS Java:Item.java:class:Item -> Java:Item.java:method:Item.poison exact 1
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1
+DEFINES file:Base.java -> Java:Base.java:method:Base.ok exact 1
+DEFINES file:Child.java -> Java:Child.java:class:Child exact 1
+DEFINES file:Child.java -> Java:Child.java:method:Child.compareTo exact 1
+DEFINES file:Child.java -> Java:Child.java:method:Child.use exact 1
+DEFINES file:Gen.java -> Java:Gen.java:class:Gen exact 1
+DEFINES file:Item.java -> Java:Item.java:class:Item exact 1
+DEFINES file:Item.java -> Java:Item.java:method:Item.poison exact 1
+DEFINES file:Outer.java -> Java:Outer.java:class:Inner exact 1
+DEFINES file:Outer.java -> Java:Outer.java:class:Outer exact 1
+DEFINES file:Q.java -> Java:Q.java:class:Q exact 1
+EXTENDS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85
+EXTENDS Java:Gen.java:class:Gen -> Java:Base.java:class:Base name_only 0.85
+EXTENDS Java:Q.java:class:Q -> Java:Outer.java:class:Inner name_only 0.85
+IMPLEMENTS Java:Child.java:class:Child -> external:type:Comparable name_only 0.8
+INHERITS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85
+INHERITS Java:Gen.java:class:Gen -> Java:Base.java:class:Base name_only 0.85
+INHERITS Java:Q.java:class:Q -> Java:Outer.java:class:Inner name_only 0.85
+PARAM_TYPE Java:Child.java:method:Child.compareTo -> Java:Item.java:class:Item name_only 0.75
+PARAM_TYPE Java:Child.java:method:Child.use -> Java:Child.java:class:Child exact 0.85
+USES_TYPE Java:Child.java:method:Child.compareTo -> Java:Item.java:class:Item name_only 0.75
+USES_TYPE Java:Child.java:method:Child.use -> Java:Child.java:class:Child exact 0.85

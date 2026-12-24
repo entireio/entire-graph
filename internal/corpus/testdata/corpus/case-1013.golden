@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "mod.py" Python
+symbol Python:mod.py:function:main 1-2 "def main()"
+symbol Python:mod.py:function:target 4-5 "def target()"
+symbol Python:mod.py:function:caller 7-9 "def caller()"
+symbol Python:mod.py:function:caller_alias 11-13 "def caller_alias()"
+symbol Python:mod.py:function:control 15-16 "def control()"
+CALLS Python:mod.py:function:caller -> Python:mod.py:function:main exact 0.92
+CALLS Python:mod.py:function:control -> Python:mod.py:function:main exact 0.92
+DEFINES file:mod.py -> Python:mod.py:function:caller exact 1
+DEFINES file:mod.py -> Python:mod.py:function:caller_alias exact 1
+DEFINES file:mod.py -> Python:mod.py:function:control exact 1
+DEFINES file:mod.py -> Python:mod.py:function:main exact 1
+DEFINES file:mod.py -> Python:mod.py:function:target exact 1
+IMPORTS file:mod.py -> external:import:absent_external_package name_only 0.8
+IMPORTS file:mod.py -> external:import:absent_external_package.main name_only 0.8
+IMPORTS file:mod.py -> external:import:absent_external_package.x name_only 0.8

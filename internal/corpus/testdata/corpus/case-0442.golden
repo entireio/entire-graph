@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "View.m" Objective-C
+symbol Objective-C:View.m:class:View#sig:719da3ccd0375757 2-6 "@interface View : NSObject - (int)value; - (int)both; - (int)onlySend; @end"
+symbol Objective-C:View.m:class:View#sig:eaecfa551af5672d 7-19 "@implementation View - (int)value { return 1; } - (int)both { int a = self.value; int b = [self value]; return a + b; } - (int)onlySend { return [self value]; } @end"
+symbol Objective-C:View.m:method:View.value 8-10 "- (int)value" in Objective-C:View.m:class:View#sig:eaecfa551af5672d
+symbol Objective-C:View.m:method:View.both 11-15 "- (int)both" in Objective-C:View.m:class:View#sig:eaecfa551af5672d
+symbol Objective-C:View.m:method:View.onlySend 16-18 "- (int)onlySend" in Objective-C:View.m:class:View#sig:eaecfa551af5672d
+CALLS Objective-C:View.m:method:View.both -> Objective-C:View.m:method:View.value type_inferred 0.9
+CALLS Objective-C:View.m:method:View.onlySend -> Objective-C:View.m:method:View.value type_inferred 0.9
+CONTAINS Objective-C:View.m:class:View#sig:eaecfa551af5672d -> Objective-C:View.m:method:View.both exact 1
+CONTAINS Objective-C:View.m:class:View#sig:eaecfa551af5672d -> Objective-C:View.m:method:View.onlySend exact 1
+CONTAINS Objective-C:View.m:class:View#sig:eaecfa551af5672d -> Objective-C:View.m:method:View.value exact 1
+DEFINES file:View.m -> Objective-C:View.m:class:View#sig:719da3ccd0375757 exact 1
+DEFINES file:View.m -> Objective-C:View.m:class:View#sig:eaecfa551af5672d exact 1
+DEFINES file:View.m -> Objective-C:View.m:method:View.both exact 1
+DEFINES file:View.m -> Objective-C:View.m:method:View.onlySend exact 1
+DEFINES file:View.m -> Objective-C:View.m:method:View.value exact 1
+EXTENDS Objective-C:View.m:class:View#sig:719da3ccd0375757 -> external:type:NSObject name_only 0.8
+INHERITS Objective-C:View.m:class:View#sig:719da3ccd0375757 -> external:type:NSObject name_only 0.8

@@ -1,0 +1,28 @@
+stats files=9 parsed=9 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic TypeScript=semantic
+file "package.json" JSON
+file "packages/app/package.json" JSON
+file "packages/app/src/main.ts" TypeScript
+file "packages/lib/dist/index.d.ts" TypeScript
+file "packages/lib/dist/index.js" JavaScript
+file "packages/lib/dist/testing/index.js" JavaScript
+file "packages/lib/package.json" JSON
+file "packages/lib/src/index.ts" TypeScript
+file "packages/lib/src/testing/index.ts" TypeScript
+symbol TypeScript:packages/app/src/main.ts:function:main 3-3 "function main()"
+symbol TypeScript:packages/lib/dist/index.d.ts:function:root 1-1 "function root(): number"
+symbol JavaScript:packages/lib/dist/index.js:function:root 1-1 "function root()"
+symbol JavaScript:packages/lib/dist/testing/index.js:function:mock 1-1 "function mock()"
+symbol TypeScript:packages/lib/src/index.ts:function:root 1-1 "function root()"
+symbol TypeScript:packages/lib/src/testing/index.ts:function:mock 1-1 "function mock()"
+CALLS TypeScript:packages/app/src/main.ts:function:main -> JavaScript:packages/lib/dist/index.js:function:root import_resolved 0.86
+CALLS TypeScript:packages/app/src/main.ts:function:main -> JavaScript:packages/lib/dist/testing/index.js:function:mock import_resolved 0.86
+DATA_FLOWS JavaScript:packages/lib/dist/index.js:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1
+DEFINES file:packages/lib/dist/index.d.ts -> TypeScript:packages/lib/dist/index.d.ts:function:root exact 1
+DEFINES file:packages/lib/dist/index.js -> JavaScript:packages/lib/dist/index.js:function:root exact 1
+DEFINES file:packages/lib/dist/testing/index.js -> JavaScript:packages/lib/dist/testing/index.js:function:mock exact 1
+DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:root exact 1
+DEFINES file:packages/lib/src/testing/index.ts -> TypeScript:packages/lib/src/testing/index.ts:function:mock exact 1
+IMPORTS file:packages/app/src/main.ts -> file:packages/lib/dist/index.js import_resolved 0.91
+IMPORTS file:packages/app/src/main.ts -> file:packages/lib/dist/testing/index.js import_resolved 0.91

@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+languages R=semantic
+file "ops.R" R
+symbol R:ops.R:function:`%||%` 1-1 "`%||%` <- function(a, b) if (is.null(a)) b else a"
+symbol R:ops.R:function:`%+%` 2-2 "`%+%` <- function(a, b) paste0(a, b)"
+symbol R:ops.R:function:plain 3-3 "plain <- function(x) x %||% 1"
+symbol R:ops.R:function:use2 4-4 "use2 <- function(x) plain(x)"
+CALLS R:ops.R:function:use2 -> R:ops.R:function:plain exact 0.92
+DEFINES file:ops.R -> R:ops.R:function:`%+%` exact 1
+DEFINES file:ops.R -> R:ops.R:function:`%||%` exact 1
+DEFINES file:ops.R -> R:ops.R:function:plain exact 1
+DEFINES file:ops.R -> R:ops.R:function:use2 exact 1

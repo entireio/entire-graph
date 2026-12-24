@@ -1,0 +1,43 @@
+stats files=3 parsed=3 symbols=10 relations=27 partial_failures=1 completeness=ok
+languages Python=semantic YAML=semantic
+failure E_PARSE_ERROR "templates/deploy.yaml"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"apiVersion: apps/v1\\nkind: Deployment\\nmetadata:\\n  name: {{ include \\\"chart.fullnam...\""
+file "a.py" Python
+file "plain/ok.yaml" YAML
+file "templates/deploy.yaml" YAML
+symbol Python:a.py:function:f 1-2 "def f()"
+symbol YAML:plain/ok.yaml:resource:ConfigMap.ok 1-5 "kubernetes resource ConfigMap.ok"
+symbol YAML:plain/ok.yaml:section:apiVersion 1-1 "section apiVersion" in YAML:plain/ok.yaml:resource:ConfigMap.ok
+symbol YAML:plain/ok.yaml:section:kind 2-2 "section kind" in YAML:plain/ok.yaml:resource:ConfigMap.ok
+symbol YAML:plain/ok.yaml:section:metadata 3-5 "section metadata" in YAML:plain/ok.yaml:resource:ConfigMap.ok
+symbol YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} 1-18 "kubernetes resource Deployment.{{ include \"chart.fullname\" . }}"
+symbol YAML:templates/deploy.yaml:section:apiVersion 1-1 "section apiVersion" in YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }}
+symbol YAML:templates/deploy.yaml:section:kind 2-2 "section kind" in YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }}
+symbol YAML:templates/deploy.yaml:section:metadata 3-4 "section metadata" in YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }}
+symbol YAML:templates/deploy.yaml:section:spec 5-18 "section spec" in YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }}
+CONFIGURES YAML:plain/ok.yaml:resource:ConfigMap.ok -> external:config:kubernetes/configmap.ok pattern 0.9
+CONFIGURES YAML:plain/ok.yaml:section:apiVersion -> external:config:kubernetes/apiVersion pattern 0.75
+CONFIGURES YAML:plain/ok.yaml:section:kind -> external:config:kubernetes/kind pattern 0.75
+CONFIGURES YAML:plain/ok.yaml:section:metadata -> external:config:kubernetes/metadata pattern 0.75
+CONFIGURES YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> external:config:kubernetes/deployment.{{ include "chart.fullname" . }} pattern 0.9
+CONFIGURES YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> external:config:kubernetes/image/{{ pattern 0.82
+CONFIGURES YAML:templates/deploy.yaml:section:apiVersion -> external:config:kubernetes/apiVersion pattern 0.75
+CONFIGURES YAML:templates/deploy.yaml:section:kind -> external:config:kubernetes/kind pattern 0.75
+CONFIGURES YAML:templates/deploy.yaml:section:metadata -> external:config:kubernetes/metadata pattern 0.75
+CONFIGURES YAML:templates/deploy.yaml:section:spec -> external:config:kubernetes/spec pattern 0.75
+CONTAINS YAML:plain/ok.yaml:resource:ConfigMap.ok -> YAML:plain/ok.yaml:section:apiVersion exact 1
+CONTAINS YAML:plain/ok.yaml:resource:ConfigMap.ok -> YAML:plain/ok.yaml:section:kind exact 1
+CONTAINS YAML:plain/ok.yaml:resource:ConfigMap.ok -> YAML:plain/ok.yaml:section:metadata exact 1
+CONTAINS YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:templates/deploy.yaml:section:apiVersion exact 1
+CONTAINS YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:templates/deploy.yaml:section:kind exact 1
+CONTAINS YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:templates/deploy.yaml:section:metadata exact 1
+CONTAINS YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} -> YAML:templates/deploy.yaml:section:spec exact 1
+DEFINES file:a.py -> Python:a.py:function:f exact 1
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:resource:ConfigMap.ok exact 1
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:section:apiVersion exact 1
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:section:kind exact 1
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:section:metadata exact 1
+DEFINES file:templates/deploy.yaml -> YAML:templates/deploy.yaml:resource:Deployment.{{ include "chart.fullname" . }} exact 1
+DEFINES file:templates/deploy.yaml -> YAML:templates/deploy.yaml:section:apiVersion exact 1
+DEFINES file:templates/deploy.yaml -> YAML:templates/deploy.yaml:section:kind exact 1
+DEFINES file:templates/deploy.yaml -> YAML:templates/deploy.yaml:section:metadata exact 1
+DEFINES file:templates/deploy.yaml -> YAML:templates/deploy.yaml:section:spec exact 1

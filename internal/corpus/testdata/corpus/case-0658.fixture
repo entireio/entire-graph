@@ -1,0 +1,13 @@
+fixture-archive v1
+file "build.js" 27
+function b() { return 1; }
+
+file "package.json" 116
+{"name":"x","dependencies":{"left-pad":"1.0.0"},"devDependencies":{"bats":"1"},"scripts":{"build":"node build.js"}}
+
+file "tsconfig.base.json" 36
+{"compilerOptions":{"strict":true}}
+
+file "tsconfig.json" 56
+{"extends":"./tsconfig.base.json","compilerOptions":{}}
+

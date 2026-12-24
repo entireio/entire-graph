@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:function:init 2-2 "fn init() void"
+symbol Zig:a.zig:function:deinit 3-3 "fn deinit() void"
+symbol Zig:a.zig:function:main 4-7 "pub fn main() void"
+CALLS Zig:a.zig:function:main -> Zig:a.zig:function:deinit exact 0.92
+DEFINES file:a.zig -> Zig:a.zig:function:deinit exact 1
+DEFINES file:a.zig -> Zig:a.zig:function:init exact 1
+DEFINES file:a.zig -> Zig:a.zig:function:main exact 1

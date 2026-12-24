@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:function:print 2-2 "fn print() void"
+symbol Zig:a.zig:function:run 3-3 "fn run() void"
+CALLS Zig:a.zig:function:run -> Zig:a.zig:function:print exact 0.92
+DEFINES file:a.zig -> Zig:a.zig:function:print exact 1
+DEFINES file:a.zig -> Zig:a.zig:function:run exact 1

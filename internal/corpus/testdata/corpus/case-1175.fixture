@@ -1,0 +1,13 @@
+fixture-archive v1
+file "f.ts" 266
+export function createApp(db: string) {
+  const load = () => { helper(); };
+  const save = function () { load(); };
+  return {
+    read() { save(); },
+    write: () => { load(); },
+  };
+}
+function helper() {}
+export const makeSvc = () => ({ ping() { helper(); } });
+

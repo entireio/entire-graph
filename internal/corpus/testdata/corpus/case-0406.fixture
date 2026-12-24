@@ -1,0 +1,9 @@
+fixture-archive v1
+file "etl.sql" 273
+CREATE TABLE tgt (id INTEGER, v INTEGER);
+CREATE TABLE stage (id INTEGER, v INTEGER);
+MERGE INTO tgt USING stage ON tgt.id = stage.id
+WHEN MATCHED THEN UPDATE SET v = stage.v
+WHEN NOT MATCHED THEN INSERT (id, v) VALUES (stage.id, stage.v);
+CREATE TABLE later (id INTEGER);
+

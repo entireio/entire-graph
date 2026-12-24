@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "animal.rb" Ruby
+file "dog.rb" Ruby
+symbol Ruby:animal.rb:class:Animal 1-5 "class Animal"
+symbol Ruby:animal.rb:method:Animal.speak 2-4 "def speak" in Ruby:animal.rb:class:Animal
+symbol Ruby:dog.rb:class:Dog 2-6 "class Dog < Animal"
+symbol Ruby:dog.rb:method:Dog.bark 3-5 "def bark" in Ruby:dog.rb:class:Dog
+CONTAINS Ruby:animal.rb:class:Animal -> Ruby:animal.rb:method:Animal.speak exact 1
+CONTAINS Ruby:dog.rb:class:Dog -> Ruby:dog.rb:method:Dog.bark exact 1
+DEFINES file:animal.rb -> Ruby:animal.rb:class:Animal exact 1
+DEFINES file:animal.rb -> Ruby:animal.rb:method:Animal.speak exact 1
+DEFINES file:dog.rb -> Ruby:dog.rb:class:Dog exact 1
+DEFINES file:dog.rb -> Ruby:dog.rb:method:Dog.bark exact 1
+IMPORTS file:dog.rb -> external:import:animal name_only 0.8

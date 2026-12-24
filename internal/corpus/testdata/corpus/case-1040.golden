@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Rec 1-17 "class Rec"
+symbol Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c 2-4 "def save" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 5-7 "def save=(v)" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go 8-10 "def go" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go2 11-13 "def go2" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go3 14-16 "def go3" in Ruby:a.rb:class:Rec
+CALLS Ruby:a.rb:method:Rec.go2 -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c type_inferred 0.85
+CALLS Ruby:a.rb:method:Rec.go2 -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 name_only 0.62
+CALLS Ruby:a.rb:method:Rec.go3 -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c type_inferred 0.9
+CALLS Ruby:a.rb:method:Rec.go -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c type_inferred 0.85
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go exact 1
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go2 exact 1
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go3 exact 1
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c exact 1
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 exact 1
+DEFINES file:a.rb -> Ruby:a.rb:class:Rec exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go2 exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go3 exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 exact 1

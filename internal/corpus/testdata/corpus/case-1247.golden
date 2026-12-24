@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "main.cjs" JavaScript
+file "util.cjs" JavaScript
+symbol JavaScript:main.cjs:function:boot 2-2 "function boot()"
+symbol JavaScript:util.cjs:function:helper 1-1 "function helper()"
+DEFINES file:main.cjs -> JavaScript:main.cjs:function:boot exact 1
+DEFINES file:util.cjs -> JavaScript:util.cjs:function:helper exact 1
+IMPORTS file:main.cjs -> file:util.cjs import_resolved 0.95

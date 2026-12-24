@@ -1,0 +1,8 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main/a.py" Python
+file "wt/a.py" Python
+symbol Python:main/a.py:function:which_checkout 1-2 "def which_checkout()"
+symbol Python:wt/a.py:function:which_checkout 1-2 "def which_checkout()"
+DEFINES file:main/a.py -> Python:main/a.py:function:which_checkout exact 1
+DEFINES file:wt/a.py -> Python:wt/a.py:function:which_checkout exact 1

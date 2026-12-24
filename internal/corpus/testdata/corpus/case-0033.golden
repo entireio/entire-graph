@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "c.clj" Clojure
+symbol Clojure:c.clj:function:local 2-2 "(defn local [x]"
+DEFINES file:c.clj -> Clojure:c.clj:function:local exact 1

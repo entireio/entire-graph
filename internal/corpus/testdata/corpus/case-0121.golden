@@ -1,0 +1,9 @@
+stats files=3 parsed=3 symbols=1 relations=1 partial_failures=2 completeness=unsafe
+languages F#=semantic Python=semantic
+failure E_PARSE_ERROR "shader.fs"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"#\"; error ERROR at line 5 column 33 near \";\\n}\"; missing } at line 6 column 2 near \"}\""
+failure E_PARSE_ERROR "words.fs"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"\\\\\"; error ERROR at line 1 column 1 near \"\\\\\"; error ERROR at line 3 column 1 near \":\"; error ERROR at line 3 column 32 near \"* ;\""
+file "ok.py" Python
+file "shader.fs" F#
+file "words.fs" F#
+symbol Python:ok.py:function:f 1-1 "def f()"
+DEFINES file:ok.py -> Python:ok.py:function:f exact 1

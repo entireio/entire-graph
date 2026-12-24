@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main.py" Python
+file "real.py" Python
+symbol Python:main.py:function:go 3-4 "def go()"
+symbol Python:real.py:function:work 1-2 "def work()"
+CALLS Python:main.py:function:go -> Python:real.py:function:work import_resolved 0.86
+DATA_FLOWS Python:real.py:function:work -> Python:main.py:function:go import_resolved 0.75
+DEFINES file:main.py -> Python:main.py:function:go exact 1
+DEFINES file:real.py -> Python:real.py:function:work exact 1
+IMPORTS file:main.py -> external:import:real.work name_only 0.8
+IMPORTS file:main.py -> file:real.py import_resolved 0.88

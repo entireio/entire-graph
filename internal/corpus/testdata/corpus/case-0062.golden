@@ -1,0 +1,7 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:café_total 1-2 "def café_total()"
+symbol Python:a.py:function:use 4-5 "def use()"
+DEFINES file:a.py -> Python:a.py:function:café_total exact 1
+DEFINES file:a.py -> Python:a.py:function:use exact 1

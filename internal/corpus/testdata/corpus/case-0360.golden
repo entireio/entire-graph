@@ -1,0 +1,25 @@
+stats files=4 parsed=4 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages Dart=semantic YAML=semantic
+file "lib/cell/cell_widget.dart" Dart
+file "lib/core/data/x.dart" Dart
+file "lib/features/y.dart" Dart
+file "pubspec.yaml" YAML
+symbol Dart:lib/cell/cell_widget.dart:class:CellWidget 1-3 "class CellWidget"
+symbol Dart:lib/cell/cell_widget.dart:method:CellWidget.value 2-2 "int value()" in Dart:lib/cell/cell_widget.dart:class:CellWidget
+symbol Dart:lib/core/data/x.dart:function:useAll 7-10 "int useAll()"
+symbol Dart:lib/features/y.dart:function:featureY 1-1 "int featureY()"
+symbol YAML:pubspec.yaml:section:environment 2-4 "section environment"
+CALLS Dart:lib/core/data/x.dart:function:useAll -> Dart:lib/cell/cell_widget.dart:method:CellWidget.value type_inferred 0.85
+CALLS Dart:lib/core/data/x.dart:function:useAll -> Dart:lib/features/y.dart:function:featureY import_resolved 0.9
+CONSTRUCTS Dart:lib/core/data/x.dart:function:useAll -> Dart:lib/cell/cell_widget.dart:class:CellWidget import_resolved 0.9
+CONTAINS Dart:lib/cell/cell_widget.dart:class:CellWidget -> Dart:lib/cell/cell_widget.dart:method:CellWidget.value exact 1
+DATA_FLOWS Dart:lib/features/y.dart:function:featureY -> Dart:lib/core/data/x.dart:function:useAll name_only 0.68
+DEFINES file:lib/cell/cell_widget.dart -> Dart:lib/cell/cell_widget.dart:class:CellWidget exact 1
+DEFINES file:lib/cell/cell_widget.dart -> Dart:lib/cell/cell_widget.dart:method:CellWidget.value exact 1
+DEFINES file:lib/core/data/x.dart -> Dart:lib/core/data/x.dart:function:useAll exact 1
+DEFINES file:lib/features/y.dart -> Dart:lib/features/y.dart:function:featureY exact 1
+DEFINES file:pubspec.yaml -> YAML:pubspec.yaml:section:environment exact 1
+IMPORTS file:lib/core/data/x.dart -> external:import:dart:async name_only 0.8
+IMPORTS file:lib/core/data/x.dart -> external:import:package:http/http.dart name_only 0.8
+IMPORTS file:lib/core/data/x.dart -> file:lib/cell/cell_widget.dart import_resolved 0.9
+IMPORTS file:lib/core/data/x.dart -> file:lib/features/y.dart import_resolved 0.9

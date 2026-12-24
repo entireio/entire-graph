@@ -1,0 +1,20 @@
+fixture-archive v1
+file "cache.ts" 130
+export class Cache {
+  static create(): Cache { return new Cache(); }
+}
+export function local(): Cache { return Cache.create(); }
+
+file "ext.ts" 92
+import { Cache } from "lru-external";
+export function extBuild() { return Cache.create(); }
+
+file "shadow.ts" 81
+export function shadowed(Cache: { create(): number }) { return Cache.create(); }
+
+file "use.ts" 193
+import { Cache } from "./cache";
+import { Cache as Store } from "./cache";
+export function build(): Cache { return Cache.create(); }
+export function aliased(): Cache { return Store.create(); }
+

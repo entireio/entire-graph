@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "o.py" Python
+symbol Python:o.py:function:outside_func 1-2 "def outside_func()"
+DEFINES file:o.py -> Python:o.py:function:outside_func exact 1

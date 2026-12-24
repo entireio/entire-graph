@@ -1,0 +1,73 @@
+stats files=15 parsed=15 symbols=17 relations=39 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic TypeScript=semantic
+file "py/app/__init__.py" Python
+file "py/app/main.py" Python
+file "py/lib/__init__.py" Python
+file "py/lib/arr.py" Python
+file "req/app/main2.js" JavaScript
+file "req/lib/arr.js" JavaScript
+file "req2/app/main2.js" JavaScript
+file "req2/app/main3.js" JavaScript
+file "req2/lib/arr.js" JavaScript
+file "req3/app/main2.js" JavaScript
+file "req3/app/main4.js" JavaScript
+file "req3/lib/arr.js" JavaScript
+file "ts/app/main.ts" TypeScript
+file "ts/app/main2.js" JavaScript
+file "ts/lib/arr.ts" TypeScript
+symbol Python:py/app/main.py:function:run 2-4 "def run()"
+symbol Python:py/lib/arr.py:function:validate 1-2 "def validate(x)"
+symbol Python:py/lib/arr.py:function:used 3-4 "def used(x)"
+symbol JavaScript:req/app/main2.js:function:runjs 3-6 "function runjs()"
+symbol JavaScript:req/lib/arr.js:function:used 1-1 "function used(x)"
+symbol JavaScript:req/lib/arr.js:function:other 2-2 "function other(x)"
+symbol JavaScript:req2/app/main2.js:function:runjs 2-4 "function runjs()"
+symbol JavaScript:req2/app/main3.js:function:runjs3 2-4 "function runjs3()"
+symbol JavaScript:req2/lib/arr.js:function:used 1-1 "function used(x)"
+symbol JavaScript:req2/lib/arr.js:function:other 2-2 "function other(x)"
+symbol JavaScript:req3/app/main2.js:function:runjs 2-4 "function runjs()"
+symbol JavaScript:req3/app/main4.js:function:runesm 2-4 "function runesm()"
+symbol JavaScript:req3/lib/arr.js:function:used 1-1 "function used(x)"
+symbol TypeScript:ts/app/main.ts:function:run 2-5 "function run()"
+symbol JavaScript:ts/app/main2.js:function:runjs 2-5 "function runjs()"
+symbol TypeScript:ts/lib/arr.ts:function:validate 1-1 "function validate(x: number)"
+symbol TypeScript:ts/lib/arr.ts:function:used 2-2 "function used(x: number)"
+CALLS JavaScript:req/app/main2.js:function:runjs -> JavaScript:req/lib/arr.js:function:other import_resolved 0.84
+CALLS JavaScript:req3/app/main4.js:function:runesm -> JavaScript:req3/lib/arr.js:function:used import_resolved 0.86
+CALLS JavaScript:ts/app/main2.js:function:runjs -> TypeScript:ts/lib/arr.ts:function:validate name_only 0.68
+CALLS Python:py/app/main.py:function:run -> Python:py/lib/arr.py:function:used import_resolved 0.86
+CALLS Python:py/app/main.py:function:run -> Python:py/lib/arr.py:function:validate name_only 0.68
+CALLS TypeScript:ts/app/main.ts:function:run -> TypeScript:ts/lib/arr.ts:function:used import_resolved 0.86
+CALLS TypeScript:ts/app/main.ts:function:run -> TypeScript:ts/lib/arr.ts:function:validate name_only 0.68
+DATA_FLOWS JavaScript:req3/lib/arr.js:function:used -> JavaScript:req3/app/main4.js:function:runesm import_resolved 0.75
+DATA_FLOWS Python:py/lib/arr.py:function:validate -> Python:py/app/main.py:function:run name_only 0.68
+DATA_FLOWS TypeScript:ts/lib/arr.ts:function:validate -> JavaScript:ts/app/main2.js:function:runjs name_only 0.68
+DATA_FLOWS TypeScript:ts/lib/arr.ts:function:validate -> TypeScript:ts/app/main.ts:function:run name_only 0.68
+DEFINES file:py/app/main.py -> Python:py/app/main.py:function:run exact 1
+DEFINES file:py/lib/arr.py -> Python:py/lib/arr.py:function:used exact 1
+DEFINES file:py/lib/arr.py -> Python:py/lib/arr.py:function:validate exact 1
+DEFINES file:req/app/main2.js -> JavaScript:req/app/main2.js:function:runjs exact 1
+DEFINES file:req/lib/arr.js -> JavaScript:req/lib/arr.js:function:other exact 1
+DEFINES file:req/lib/arr.js -> JavaScript:req/lib/arr.js:function:used exact 1
+DEFINES file:req2/app/main2.js -> JavaScript:req2/app/main2.js:function:runjs exact 1
+DEFINES file:req2/app/main3.js -> JavaScript:req2/app/main3.js:function:runjs3 exact 1
+DEFINES file:req2/lib/arr.js -> JavaScript:req2/lib/arr.js:function:other exact 1
+DEFINES file:req2/lib/arr.js -> JavaScript:req2/lib/arr.js:function:used exact 1
+DEFINES file:req3/app/main2.js -> JavaScript:req3/app/main2.js:function:runjs exact 1
+DEFINES file:req3/app/main4.js -> JavaScript:req3/app/main4.js:function:runesm exact 1
+DEFINES file:req3/lib/arr.js -> JavaScript:req3/lib/arr.js:function:used exact 1
+DEFINES file:ts/app/main.ts -> TypeScript:ts/app/main.ts:function:run exact 1
+DEFINES file:ts/app/main2.js -> JavaScript:ts/app/main2.js:function:runjs exact 1
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:used exact 1
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:validate exact 1
+IMPORTS file:py/app/main.py -> external:import:lib.arr name_only 0.8
+IMPORTS file:req/app/main2.js -> file:req/lib/arr.js import_resolved 0.95
+IMPORTS file:req2/app/main2.js -> file:req2/lib/arr.js import_resolved 0.95
+IMPORTS file:req2/app/main3.js -> file:req2/lib/arr.js import_resolved 0.95
+IMPORTS file:req3/app/main2.js -> file:req3/lib/arr.js import_resolved 0.95
+IMPORTS file:req3/app/main4.js -> file:req3/lib/arr.js import_resolved 0.95
+IMPORTS file:ts/app/main.ts -> file:ts/lib/arr.ts import_resolved 0.95
+IMPORTS file:ts/app/main2.js -> file:ts/lib/arr.ts import_resolved 0.95
+SIMILAR_TO JavaScript:req/lib/arr.js:function:other -> JavaScript:req2/lib/arr.js:function:other pattern 1
+SIMILAR_TO JavaScript:req/lib/arr.js:function:used -> JavaScript:req2/lib/arr.js:function:used pattern 1
+SIMILAR_TO JavaScript:req2/app/main2.js:function:runjs -> JavaScript:req3/app/main2.js:function:runjs pattern 1

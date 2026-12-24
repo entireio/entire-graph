@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/app.py" Python
+file "src/pay.py" Python
+file "tests/test_pay.py" Python
+symbol Python:src/app.py:function:checkout 3-4 "def checkout()"
+symbol Python:src/pay.py:function:charge 1-2 "def charge(amount)"
+symbol Python:tests/test_pay.py:function:test_charge 3-4 "def test_charge()"
+CALLS Python:src/app.py:function:checkout -> Python:src/pay.py:function:charge import_resolved 0.86
+CALLS Python:tests/test_pay.py:function:test_charge -> Python:src/pay.py:function:charge import_resolved 0.86
+DATA_FLOWS Python:src/pay.py:function:charge -> Python:src/app.py:function:checkout import_resolved 0.75
+DEFINES file:src/app.py -> Python:src/app.py:function:checkout exact 1
+DEFINES file:src/pay.py -> Python:src/pay.py:function:charge exact 1
+DEFINES file:tests/test_pay.py -> Python:tests/test_pay.py:function:test_charge exact 1
+IMPORTS file:src/app.py -> file:src/pay.py import_resolved 0.88
+IMPORTS file:tests/test_pay.py -> file:src/pay.py import_resolved 0.88
+TESTS Python:tests/test_pay.py:function:test_charge -> Python:src/pay.py:function:charge import_resolved 0.8

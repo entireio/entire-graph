@@ -1,0 +1,6 @@
+fixture-archive v1
+file "s.ts" 188
+export interface Drawable { draw(): void }
+export abstract class Shape { abstract area(): number; describe() { return this.area(); } }
+export function total(s: Shape) { return s.area(); }
+

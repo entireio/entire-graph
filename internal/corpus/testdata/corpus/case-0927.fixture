@@ -1,0 +1,28 @@
+fixture-archive v1
+file "g.md" 207
+# Guide
+
+~~~
+## tilde inner
+~~~
+
+````
+```
+## nested inner
+```
+## still inner
+````
+
+```
+``` not a close
+## fake close inner
+```
+
+```x``` is inline
+## After
+
+    ```
+    ## indented fence inner
+    ```
+## End
+

@@ -1,0 +1,24 @@
+stats files=5 parsed=5 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "js/app.js" JavaScript
+file "js/both.js" JavaScript
+file "js/ctl.js" JavaScript
+file "js/ctl2.js" JavaScript
+file "js/stat.js" JavaScript
+symbol JavaScript:js/app.js:function:start 1-1 "function start()"
+symbol JavaScript:js/both.js:function:load 1-1 "async function load()"
+symbol JavaScript:js/ctl.js:function:load2 1-1 "async function load2()"
+symbol JavaScript:js/ctl2.js:function:s2 2-2 "function s2()"
+symbol JavaScript:js/stat.js:function:s 2-2 "function s()"
+CALLS JavaScript:js/ctl.js:function:load2 -> JavaScript:js/app.js:function:start import_resolved 0.84
+CALLS JavaScript:js/ctl2.js:function:s2 -> JavaScript:js/app.js:function:start import_resolved 0.86
+DATA_FLOWS JavaScript:js/app.js:function:start -> JavaScript:js/ctl2.js:function:s2 import_resolved 0.75
+DEFINES file:js/app.js -> JavaScript:js/app.js:function:start exact 1
+DEFINES file:js/both.js -> JavaScript:js/both.js:function:load exact 1
+DEFINES file:js/ctl.js -> JavaScript:js/ctl.js:function:load2 exact 1
+DEFINES file:js/ctl2.js -> JavaScript:js/ctl2.js:function:s2 exact 1
+DEFINES file:js/stat.js -> JavaScript:js/stat.js:function:s exact 1
+IMPORTS file:js/both.js -> external:import:./app.js?v=1 name_only 0.8
+IMPORTS file:js/ctl.js -> file:js/app.js import_resolved 0.95
+IMPORTS file:js/ctl2.js -> file:js/app.js import_resolved 0.95
+IMPORTS file:js/stat.js -> external:import:./app.js?v=1 name_only 0.8

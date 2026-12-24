@@ -1,0 +1,43 @@
+stats files=2 parsed=2 symbols=13 relations=26 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+file "use.rb" Ruby
+symbol Ruby:a.rb:module:Alpha 1-5 "module Alpha"
+symbol Ruby:a.rb:class:Base#sig:78984207cb4146f2 2-4 "class Base" in Ruby:a.rb:module:Alpha
+symbol Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca 3-3 "def self.call(x) =" in Ruby:a.rb:class:Base#sig:78984207cb4146f2
+symbol Ruby:a.rb:module:Beta 6-10 "module Beta"
+symbol Ruby:a.rb:class:Base#sig:78984207cb4146f2#2 7-9 "class Base" in Ruby:a.rb:module:Beta
+symbol Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca#2 8-8 "def self.call(x) =" in Ruby:a.rb:class:Base#sig:78984207cb4146f2#2
+symbol Ruby:a.rb:class:Solo 11-13 "class Solo"
+symbol Ruby:a.rb:method:Solo.go 12-12 "def self.go; end" in Ruby:a.rb:class:Solo
+symbol Ruby:use.rb:class:Other 1-6 "class Other"
+symbol Ruby:use.rb:method:Other.a 2-2 "def a =" in Ruby:use.rb:class:Other
+symbol Ruby:use.rb:method:Other.b 3-3 "def b =" in Ruby:use.rb:class:Other
+symbol Ruby:use.rb:method:Other.c 4-4 "def c =" in Ruby:use.rb:class:Other
+symbol Ruby:use.rb:method:Other.d 5-5 "def d =" in Ruby:use.rb:class:Other
+CALLS Ruby:use.rb:method:Other.a -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca type_inferred 0.82
+CALLS Ruby:use.rb:method:Other.b -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca type_inferred 0.82
+CALLS Ruby:use.rb:method:Other.c -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca type_inferred 0.82
+CALLS Ruby:use.rb:method:Other.d -> Ruby:a.rb:method:Solo.go name_only 0.66
+CONTAINS Ruby:a.rb:class:Base#sig:78984207cb4146f2#2 -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca#2 exact 1
+CONTAINS Ruby:a.rb:class:Base#sig:78984207cb4146f2 -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca exact 1
+CONTAINS Ruby:a.rb:class:Solo -> Ruby:a.rb:method:Solo.go exact 1
+CONTAINS Ruby:a.rb:module:Alpha -> Ruby:a.rb:class:Base#sig:78984207cb4146f2 exact 1
+CONTAINS Ruby:a.rb:module:Beta -> Ruby:a.rb:class:Base#sig:78984207cb4146f2#2 exact 1
+CONTAINS Ruby:use.rb:class:Other -> Ruby:use.rb:method:Other.a exact 1
+CONTAINS Ruby:use.rb:class:Other -> Ruby:use.rb:method:Other.b exact 1
+CONTAINS Ruby:use.rb:class:Other -> Ruby:use.rb:method:Other.c exact 1
+CONTAINS Ruby:use.rb:class:Other -> Ruby:use.rb:method:Other.d exact 1
+DEFINES file:a.rb -> Ruby:a.rb:class:Base#sig:78984207cb4146f2 exact 1
+DEFINES file:a.rb -> Ruby:a.rb:class:Base#sig:78984207cb4146f2#2 exact 1
+DEFINES file:a.rb -> Ruby:a.rb:class:Solo exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca#2 exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Solo.go exact 1
+DEFINES file:a.rb -> Ruby:a.rb:module:Alpha exact 1
+DEFINES file:a.rb -> Ruby:a.rb:module:Beta exact 1
+DEFINES file:use.rb -> Ruby:use.rb:class:Other exact 1
+DEFINES file:use.rb -> Ruby:use.rb:method:Other.a exact 1
+DEFINES file:use.rb -> Ruby:use.rb:method:Other.b exact 1
+DEFINES file:use.rb -> Ruby:use.rb:method:Other.c exact 1
+DEFINES file:use.rb -> Ruby:use.rb:method:Other.d exact 1

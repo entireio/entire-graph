@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:struct:Shape 1-1 "struct Shape"
+symbol Swift:a.swift:protocol:Drawable 2-5 "protocol Drawable"
+symbol Swift:a.swift:method:Drawable.draw 3-3 "func draw()" in Swift:a.swift:protocol:Drawable
+symbol Swift:a.swift:method:Drawable.area 4-4 "func area() -> Shape" in Swift:a.swift:protocol:Drawable
+symbol Swift:a.swift:struct:Circle 6-9 "struct Circle: Drawable"
+symbol Swift:a.swift:method:Circle.draw 7-7 "func draw()" in Swift:a.swift:struct:Circle
+symbol Swift:a.swift:method:Circle.area 8-8 "func area() -> Shape" in Swift:a.swift:struct:Circle
+CONSTRUCTS Swift:a.swift:method:Circle.area -> Swift:a.swift:struct:Shape exact 0.92
+CONTAINS Swift:a.swift:protocol:Drawable -> Swift:a.swift:method:Drawable.area exact 1
+CONTAINS Swift:a.swift:protocol:Drawable -> Swift:a.swift:method:Drawable.draw exact 1
+CONTAINS Swift:a.swift:struct:Circle -> Swift:a.swift:method:Circle.area exact 1
+CONTAINS Swift:a.swift:struct:Circle -> Swift:a.swift:method:Circle.draw exact 1
+DATA_FLOWS Swift:a.swift:struct:Shape -> Swift:a.swift:method:Circle.area exact 0.75
+DEFINES file:a.swift -> Swift:a.swift:method:Circle.area exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:Circle.draw exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:Drawable.area exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:Drawable.draw exact 1
+DEFINES file:a.swift -> Swift:a.swift:protocol:Drawable exact 1
+DEFINES file:a.swift -> Swift:a.swift:struct:Circle exact 1
+DEFINES file:a.swift -> Swift:a.swift:struct:Shape exact 1
+IMPLEMENTS Swift:a.swift:struct:Circle -> Swift:a.swift:protocol:Drawable exact 0.9
+OVERRIDES Swift:a.swift:method:Circle.area -> Swift:a.swift:method:Drawable.area exact 0.85
+OVERRIDES Swift:a.swift:method:Circle.draw -> Swift:a.swift:method:Drawable.draw exact 0.85
+USES_TYPE Swift:a.swift:method:Circle.area -> Swift:a.swift:struct:Shape exact 0.85
+USES_TYPE Swift:a.swift:method:Drawable.area -> Swift:a.swift:struct:Shape exact 0.85

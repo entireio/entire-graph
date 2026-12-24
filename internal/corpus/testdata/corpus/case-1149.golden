@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "m.ts" TypeScript
+file "t.ts" TypeScript
+symbol TypeScript:m.ts:variable:x 1-1 "x = 1"
+symbol TypeScript:t.ts:function:cmp 1-4 "async function cmp(a: number, c: number)"
+DEFINES file:m.ts -> TypeScript:m.ts:variable:x exact 1
+DEFINES file:t.ts -> TypeScript:t.ts:function:cmp exact 1
+IMPORTS file:t.ts -> file:m.ts import_resolved 0.95

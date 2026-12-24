@@ -1,0 +1,18 @@
+fixture-archive v1
+file "math.c" 58
+#include "math.h"
+int add(int a, int b) { return a + b; }
+
+file "math.h" 23
+int add(int a, int b);
+
+file "srv/index.js" 38
+export function start() { return 2; }
+
+file "use.c" 53
+#include "math.h"
+int go(void) { return add(1, 2); }
+
+file "web/index.ts" 38
+export function start() { return 1; }
+

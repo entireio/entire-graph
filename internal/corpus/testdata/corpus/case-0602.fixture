@@ -1,0 +1,16 @@
+fixture-archive v1
+file ".graphignore" 13
+*.py
+!vendor
+
+file "b.py" 23
+def bb():
+    return 1
+
+file "js/k.js" 28
+function keepjs(){return 1}
+
+file "vendor/a.py" 23
+def va():
+    return 1
+

@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=1 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "cli.hpp"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 12 near \"ref class\"; error ERROR at line 4 column 9 near \"static void Init()\"; error ERROR at line 5 column 30 near \"^\"; error ERROR at line 5 column 48 near \"gcnew\""
+file "cli.hpp" C++
+file "nested.h" C++
+symbol C++:cli.hpp:function:Wrapper 2-6 "public ref class Wrapper"
+symbol C++:cli.hpp:function:Name 5-5 "static System::String^ Name()" in C++:cli.hpp:function:Wrapper
+symbol C++:nested.h:class:Inner 1-1 "class Inner"
+symbol C++:nested.h:method:Inner.Method 1-1 "static void Method()" in C++:nested.h:class:Inner
+symbol C++:nested.h:class:Outer 1-1 "class Outer"
+symbol C++:nested.h:method:Outer.om 1-1 "void om()" in C++:nested.h:class:Outer
+CALLS C++:nested.h:method:Inner.Method -> C++:nested.h:method:Outer.om exact 0.92
+CALLS C++:nested.h:method:Outer.om -> C++:nested.h:method:Inner.Method exact 0.92
+CONTAINS C++:cli.hpp:function:Wrapper -> C++:cli.hpp:function:Name exact 1
+CONTAINS C++:nested.h:class:Inner -> C++:nested.h:method:Inner.Method exact 1
+CONTAINS C++:nested.h:class:Outer -> C++:nested.h:method:Outer.om exact 1
+DEFINES file:cli.hpp -> C++:cli.hpp:function:Name exact 1
+DEFINES file:cli.hpp -> C++:cli.hpp:function:Wrapper exact 1
+DEFINES file:nested.h -> C++:nested.h:class:Inner exact 1
+DEFINES file:nested.h -> C++:nested.h:class:Outer exact 1
+DEFINES file:nested.h -> C++:nested.h:method:Inner.Method exact 1
+DEFINES file:nested.h -> C++:nested.h:method:Outer.om exact 1
+SIMILAR_TO C++:nested.h:method:Inner.Method -> C++:nested.h:method:Outer.om pattern 1

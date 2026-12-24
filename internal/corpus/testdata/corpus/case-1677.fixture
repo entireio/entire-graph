@@ -1,0 +1,16 @@
+fixture-archive v1
+file "bad.go" 24
+package main
+
+func a( {
+
+file "bad.py" 52
+def broken(:
+    return ((((
+class X(
+  def y(self:
+
+file "ok.py" 23
+def ok():
+    return 1
+

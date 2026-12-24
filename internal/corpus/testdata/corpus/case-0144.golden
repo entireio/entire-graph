@@ -1,0 +1,7 @@
+stats files=3 parsed=3 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages JSON=inventory-only Python=semantic
+file "a.py" Python
+file "data.json" JSON
+file "i18n.json" JSON
+symbol Python:a.py:function:f 1-1 "def f()"
+DEFINES file:a.py -> Python:a.py:function:f exact 1

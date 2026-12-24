@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.rb" 122
+class Base
+  def go
+  end
+end
+
+module Shape
+end
+
+class Kid < Base
+  include Shape
+  def run
+    Base.new
+    go
+  end
+end
+

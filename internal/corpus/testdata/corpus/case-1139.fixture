@@ -1,0 +1,35 @@
+fixture-archive v1
+file "other.py" 33
+def parse(s):
+    return s + "j"
+
+file "report.py" 131
+class SelectionReport:
+    def render(self):
+        return "x"
+
+    def total(self):
+        return 1
+
+def parse(s):
+    return s
+
+file "tests/test_other.py" 79
+from other import parse
+
+def test_other_parse():
+    assert parse("a") == "aj"
+
+file "tests/test_report.py" 226
+from report import SelectionReport, parse
+
+def test_render():
+    r = SelectionReport()
+    assert r.render() == "x"
+
+def test_total():
+    assert SelectionReport().total() == 1
+
+def test_parse():
+    assert parse("a") == "a"
+

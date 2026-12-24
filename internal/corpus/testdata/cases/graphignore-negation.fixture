@@ -1,0 +1,28 @@
+fixture-archive v1
+file ".graphignore" 49
+gen/
+!gen/keep.py
+build/**
+!build/x.py
+secret.py
+
+file "build/x.py" 19
+def bx(): return 1
+
+file "build/y.py" 19
+def by(): return 1
+
+file "gen/drop.py" 24
+def dropped(): return 1
+
+file "gen/keep.py" 21
+def kept(): return 1
+
+file "secret.py" 26
+def secret_fn(): return 1
+
+file "src/main.py" 64
+from secret import secret_fn
+def main():
+    return secret_fn()
+

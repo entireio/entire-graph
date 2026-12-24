@@ -1,0 +1,20 @@
+stats files=4 parsed=4 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "b.py" Python
+file "pkg/__init__.py" Python
+file "pkg/mod.py" Python
+file "pkg/sub/__init__.py" Python
+symbol Python:b.py:function:run 5-7 "def run()"
+symbol Python:b.py:function:control 9-10 "def control()"
+symbol Python:pkg/mod.py:function:f 1-2 "def f()"
+symbol Python:pkg/sub/__init__.py:function:g 1-2 "def g()"
+CALLS Python:b.py:function:control -> Python:pkg/mod.py:function:f import_resolved 0.86
+CALLS Python:b.py:function:run -> Python:pkg/mod.py:function:f import_resolved 0.86
+CALLS Python:b.py:function:run -> Python:pkg/sub/__init__.py:function:g import_resolved 0.86
+DEFINES file:b.py -> Python:b.py:function:control exact 1
+DEFINES file:b.py -> Python:b.py:function:run exact 1
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:f exact 1
+DEFINES file:pkg/sub/__init__.py -> Python:pkg/sub/__init__.py:function:g exact 1
+IMPORTS file:b.py -> file:pkg/__init__.py import_resolved 0.88
+IMPORTS file:b.py -> file:pkg/mod.py import_resolved 0.88
+IMPORTS file:b.py -> file:pkg/sub/__init__.py import_resolved 0.88

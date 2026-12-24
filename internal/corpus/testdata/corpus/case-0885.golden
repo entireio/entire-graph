@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:class:Repository 2-2 "class Repository"
+symbol Kotlin:a.kt:class:View 6-10 "class View"
+symbol Kotlin:a.kt:field:View.onClick 7-7 "onClick ClickHandler?" in Kotlin:a.kt:class:View
+symbol Kotlin:a.kt:method:View.handler 8-8 "fun handler(h: ClickHandler)" in Kotlin:a.kt:class:View
+symbol Kotlin:a.kt:method:View.r 9-9 "fun r(x: Repo): Repo" in Kotlin:a.kt:class:View
+CONTAINS Kotlin:a.kt:class:View -> Kotlin:a.kt:field:View.onClick exact 1
+CONTAINS Kotlin:a.kt:class:View -> Kotlin:a.kt:method:View.handler exact 1
+CONTAINS Kotlin:a.kt:class:View -> Kotlin:a.kt:method:View.r exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:class:Repository exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:class:View exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:field:View.onClick exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:method:View.handler exact 1
+DEFINES file:a.kt -> Kotlin:a.kt:method:View.r exact 1

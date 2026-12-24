@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "calc.ex" Elixir
+symbol Elixir:calc.ex:module:Calc 1-8 "defmodule Calc"
+symbol Elixir:calc.ex:method:Calc.add 2-2 "def add(a, b), do: a + b" in Elixir:calc.ex:module:Calc
+symbol Elixir:calc.ex:method:Calc.line_caller 3-3 "def line_caller(x), do: add(x, 1)" in Elixir:calc.ex:module:Calc
+symbol Elixir:calc.ex:method:Calc.priv_caller 4-4 "defp priv_caller(x), do: add(x, 3)" in Elixir:calc.ex:module:Calc
+symbol Elixir:calc.ex:method:Calc.block_caller 5-7 "def block_caller(x)" in Elixir:calc.ex:module:Calc
+CALLS Elixir:calc.ex:method:Calc.block_caller -> Elixir:calc.ex:method:Calc.add exact 0.92
+CALLS Elixir:calc.ex:method:Calc.line_caller -> Elixir:calc.ex:method:Calc.add exact 0.92
+CALLS Elixir:calc.ex:method:Calc.priv_caller -> Elixir:calc.ex:method:Calc.add exact 0.92
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.add exact 1
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.block_caller exact 1
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.line_caller exact 1
+CONTAINS Elixir:calc.ex:module:Calc -> Elixir:calc.ex:method:Calc.priv_caller exact 1
+DATA_FLOWS Elixir:calc.ex:method:Calc.block_caller -> Elixir:calc.ex:method:Calc.add exact 0.7
+DATA_FLOWS Elixir:calc.ex:method:Calc.line_caller -> Elixir:calc.ex:method:Calc.add exact 0.7
+DATA_FLOWS Elixir:calc.ex:method:Calc.priv_caller -> Elixir:calc.ex:method:Calc.add exact 0.7
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.add exact 1
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.block_caller exact 1
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.line_caller exact 1
+DEFINES file:calc.ex -> Elixir:calc.ex:method:Calc.priv_caller exact 1
+DEFINES file:calc.ex -> Elixir:calc.ex:module:Calc exact 1

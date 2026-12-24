@@ -1,0 +1,31 @@
+stats files=3 parsed=3 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "alpha/s.go" Go
+file "beta/s.go" Go
+file "go.mod" Go Module
+symbol Go:alpha/s.go:type:Service 3-3 "Service struct{}"
+symbol Go:alpha/s.go:method:Service.helper 5-5 "func (s *Service) helper() int" in Go:alpha/s.go:type:Service
+symbol Go:alpha/s.go:method:Service.Run 7-7 "func (s *Service) Run() int" in Go:alpha/s.go:type:Service
+symbol Go:beta/s.go:type:Service 3-3 "Service struct{}"
+symbol Go:beta/s.go:method:Service.helper 5-5 "func (s *Service) helper() int" in Go:beta/s.go:type:Service
+symbol Go:beta/s.go:method:Service.Run 7-7 "func (s *Service) Run() int" in Go:beta/s.go:type:Service
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:method:Service.helper type_inferred 0.85
+CALLS Go:beta/s.go:method:Service.Run -> Go:beta/s.go:method:Service.helper type_inferred 0.85
+CONTAINS Go:alpha/s.go:type:Service -> Go:alpha/s.go:method:Service.Run exact 1
+CONTAINS Go:alpha/s.go:type:Service -> Go:alpha/s.go:method:Service.helper exact 1
+CONTAINS Go:beta/s.go:type:Service -> Go:beta/s.go:method:Service.Run exact 1
+CONTAINS Go:beta/s.go:type:Service -> Go:beta/s.go:method:Service.helper exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:method:Service.Run exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:method:Service.helper exact 1
+DEFINES file:alpha/s.go -> Go:alpha/s.go:type:Service exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:method:Service.Run exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:method:Service.helper exact 1
+DEFINES file:beta/s.go -> Go:beta/s.go:type:Service exact 1
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1
+SIMILAR_TO Go:alpha/s.go:method:Service.Run -> Go:beta/s.go:method:Service.Run pattern 1
+SIMILAR_TO Go:alpha/s.go:method:Service.helper -> Go:beta/s.go:method:Service.helper pattern 1
+USES_TYPE Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:type:Service exact 0.85
+USES_TYPE Go:alpha/s.go:method:Service.helper -> Go:alpha/s.go:type:Service exact 0.85
+USES_TYPE Go:beta/s.go:method:Service.Run -> Go:beta/s.go:type:Service exact 0.85
+USES_TYPE Go:beta/s.go:method:Service.helper -> Go:beta/s.go:type:Service exact 0.85

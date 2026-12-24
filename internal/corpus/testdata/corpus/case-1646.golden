@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Go=semantic
+file "a.go" Go
+symbol Go:a.go:function:GoHelper 3-3 "func GoHelper() int"
+symbol Go:a.go:function:main 5-5 "func main()"
+CALLS Go:a.go:function:main -> Go:a.go:function:GoHelper exact 0.92
+DEFINES file:a.go -> Go:a.go:function:GoHelper exact 1
+DEFINES file:a.go -> Go:a.go:function:main exact 1

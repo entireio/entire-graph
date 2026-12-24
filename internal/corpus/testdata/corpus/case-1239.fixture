@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Main.JAVA" 29
+class Main { void run() {} }
+
+file "Mixed.Ts" 48
+export function mixedFn(): number { return 1; }
+
+file "SCRIPT.JS" 34
+function scriptFn() { return 1; }
+
+file "UPPER.PY" 29
+def upper_fn():
+    return 1
+
+file "ctl.py" 27
+def ctl_fn():
+    return 1
+

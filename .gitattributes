@@ -51,3 +51,8 @@
 # a CR, and Git leaves it alone as binary. `git add --renormalize .` therefore
 # rewrites nothing under these rules, which is the proof that they change
 # checkout only and never content.
+
+# The fixture corpus (internal/corpus) is byte-exact: each archive states the
+# length of every file it holds, and each golden is compared byte for byte.
+# A CRLF checkout would change both, so Git must never convert them.
+/internal/corpus/testdata/** -text

@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "sublib.py" Python
+symbol Python:sublib.py:function:sub_fn 1-2 "def sub_fn()"
+DEFINES file:sublib.py -> Python:sublib.py:function:sub_fn exact 1

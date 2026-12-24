@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.ts" 208
+export function 野() { return 1; }
+export function 𠮷野家() { return 2; }
+export function 東京タワー() { return 3; }
+export function plainName() { return 野() + 𠮷野家() + 東京タワー(); }
+

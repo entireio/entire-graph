@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "main.ts" TypeScript
+file "mod.ts" TypeScript
+file "tpl.ts" TypeScript
+symbol TypeScript:main.ts:function:f 1-7 "async function f()"
+symbol TypeScript:mod.ts:function:m 1-1 "function m()"
+symbol TypeScript:tpl.ts:function:t 1-1 "function t()"
+CALLS TypeScript:main.ts:function:f -> TypeScript:mod.ts:function:m import_resolved 0.84
+CALLS TypeScript:main.ts:function:f -> TypeScript:tpl.ts:function:t import_resolved 0.84
+DEFINES file:main.ts -> TypeScript:main.ts:function:f exact 1
+DEFINES file:mod.ts -> TypeScript:mod.ts:function:m exact 1
+DEFINES file:tpl.ts -> TypeScript:tpl.ts:function:t exact 1
+IMPORTS file:main.ts -> file:mod.ts import_resolved 0.95
+IMPORTS file:main.ts -> file:tpl.ts import_resolved 0.95

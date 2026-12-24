@@ -1,0 +1,12 @@
+fixture-archive v1
+file ".gitignore" 8
+corpus/
+
+file "corpus/src/a.py" 27
+def inside():
+    return 1
+
+file "other/o.py" 22
+def o():
+    return 1
+

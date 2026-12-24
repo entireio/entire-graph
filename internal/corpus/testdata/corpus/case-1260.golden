@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "b.sql" SQL
+symbol SQL:b.sql:table:dbo.Alpha 1-3 "CREATE TABLE [dbo].[Alpha] ( [Id] INT NOT NULL PRIMARY KEY )"
+symbol SQL:b.sql:table:dbo.Beta 5-9 "CREATE TABLE [dbo].[Beta] ( [Id] INT NOT NULL PRIMARY KEY, [AlphaId] INT NOT NULL, CONSTRAINT [FK_Beta_Alpha] FOREIGN KEY ([AlphaId]) REFERENCES [dbo].[Alpha] ([Id]) )"
+symbol SQL:b.sql:function:dbo.usp_GetAlpha 11-16 "CREATE PROCEDURE [dbo].[usp_GetAlpha]"
+DEFINES file:b.sql -> SQL:b.sql:function:dbo.usp_GetAlpha exact 1
+DEFINES file:b.sql -> SQL:b.sql:table:dbo.Alpha exact 1
+DEFINES file:b.sql -> SQL:b.sql:table:dbo.Beta exact 1

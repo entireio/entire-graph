@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+symbol TypeScript:a.ts:interface:A 2-2 "interface A"
+symbol TypeScript:a.ts:field:A.b 2-2 "b : B" in TypeScript:a.ts:interface:A
+symbol TypeScript:a.ts:function:fa 3-3 "function fa()"
+symbol TypeScript:b.ts:interface:B 3-3 "interface B"
+symbol TypeScript:b.ts:field:B.n 3-3 "n : number" in TypeScript:b.ts:interface:B
+symbol TypeScript:b.ts:function:fb 4-4 "function fb()"
+CALLS TypeScript:b.ts:function:fb -> TypeScript:a.ts:function:fa import_resolved 0.86
+CONTAINS TypeScript:a.ts:interface:A -> TypeScript:a.ts:field:A.b exact 1
+CONTAINS TypeScript:b.ts:interface:B -> TypeScript:b.ts:field:B.n exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:field:A.b exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:function:fa exact 1
+DEFINES file:a.ts -> TypeScript:a.ts:interface:A exact 1
+DEFINES file:b.ts -> TypeScript:b.ts:field:B.n exact 1
+DEFINES file:b.ts -> TypeScript:b.ts:function:fb exact 1
+DEFINES file:b.ts -> TypeScript:b.ts:interface:B exact 1
+IMPORTS file:a.ts -> file:b.ts import_resolved 0.95
+IMPORTS file:b.ts -> file:a.ts import_resolved 0.95

@@ -1,0 +1,9 @@
+stats files=4 parsed=4 symbols=1 relations=1 partial_failures=1 completeness=degraded
+languages Python=semantic
+failure E_PARSE_ERROR "binary.py"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"\\u0000���binary\\u0000\"; error ERROR at line 1 column 1 near \"\\u0000���\"; error ERROR at line 1 column 11 near \"\\u0000\""
+file "binary.py" Python
+file "empty.py" Python
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+symbol Python:pkg/a.py:function:f 1-2 "def f()"
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:f exact 1

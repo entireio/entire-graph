@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages C=semantic
+file "f.c" C
+symbol C:f.c:function:a 1-1 "void a(void)"
+symbol C:f.c:function:b 2-2 "void b(void)"
+symbol C:f.c:function:c 3-3 "void c(void)"
+symbol C:f.c:function:dead 4-4 "void dead(void)"
+symbol C:f.c:function:after 5-5 "void after(void)"
+symbol C:f.c:function:f 6-17 "void f(void)"
+CALLS C:f.c:function:f -> C:f.c:function:a exact 0.92
+CALLS C:f.c:function:f -> C:f.c:function:b exact 0.92
+CALLS C:f.c:function:f -> C:f.c:function:c exact 0.92
+DEFINES file:f.c -> C:f.c:function:a exact 1
+DEFINES file:f.c -> C:f.c:function:after exact 1
+DEFINES file:f.c -> C:f.c:function:b exact 1
+DEFINES file:f.c -> C:f.c:function:c exact 1
+DEFINES file:f.c -> C:f.c:function:dead exact 1
+DEFINES file:f.c -> C:f.c:function:f exact 1

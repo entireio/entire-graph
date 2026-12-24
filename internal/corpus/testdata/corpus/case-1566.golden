@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "m.lua" Lua
+symbol Lua:m.lua:function:helper 1-4 "local function helper(x)"
+symbol Lua:m.lua:function:M.caller 10-13 "function M.caller(x)"
+CALLS Lua:m.lua:function:M.caller -> Lua:m.lua:function:helper exact 0.92
+CALLS file:m.lua -> Lua:m.lua:function:helper exact 0.8
+DATA_FLOWS Lua:m.lua:function:M.caller -> Lua:m.lua:function:helper exact 0.7
+DEFINES file:m.lua -> Lua:m.lua:function:M.caller exact 1
+DEFINES file:m.lua -> Lua:m.lua:function:helper exact 1

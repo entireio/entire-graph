@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+file "B.cs" C#
+symbol C#:A.cs:class:User 5-13 "public class User"
+symbol C#:A.cs:method:User.Go 6-8 "public int Go()" in C#:A.cs:class:User
+symbol C#:A.cs:method:User.Mk 9-12 "public void Mk()" in C#:A.cs:class:User
+symbol C#:B.cs:class:MathX 2-6 "public static class MathX"
+symbol C#:B.cs:method:MathX.Twice 3-5 "public static int Twice(int x)" in C#:B.cs:class:MathX
+symbol C#:B.cs:class:Widget 7-10 "public class Widget"
+symbol C#:B.cs:method:Widget.Spin 8-9 "public void Spin()" in C#:B.cs:class:Widget
+CALLS C#:A.cs:method:User.Go -> C#:B.cs:method:MathX.Twice name_only 0.68
+CONTAINS C#:A.cs:class:User -> C#:A.cs:method:User.Go exact 1
+CONTAINS C#:A.cs:class:User -> C#:A.cs:method:User.Mk exact 1
+CONTAINS C#:B.cs:class:MathX -> C#:B.cs:method:MathX.Twice exact 1
+CONTAINS C#:B.cs:class:Widget -> C#:B.cs:method:Widget.Spin exact 1
+DATA_FLOWS C#:B.cs:method:MathX.Twice -> C#:A.cs:method:User.Go name_only 0.68
+DEFINES file:A.cs -> C#:A.cs:class:User exact 1
+DEFINES file:A.cs -> C#:A.cs:method:User.Go exact 1
+DEFINES file:A.cs -> C#:A.cs:method:User.Mk exact 1
+DEFINES file:B.cs -> C#:B.cs:class:MathX exact 1
+DEFINES file:B.cs -> C#:B.cs:class:Widget exact 1
+DEFINES file:B.cs -> C#:B.cs:method:MathX.Twice exact 1
+DEFINES file:B.cs -> C#:B.cs:method:Widget.Spin exact 1
+IMPORTS file:A.cs -> external:import:System name_only 0.8

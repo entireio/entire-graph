@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "child/c.py" Python
+file "parent/lib/c.py" Python
+file "parent/p.py" Python
+symbol Python:child/c.py:function:child_fn 1-2 "def child_fn()"
+symbol Python:parent/lib/c.py:function:child_fn 1-2 "def child_fn()"
+symbol Python:parent/p.py:function:parent_fn 2-3 "def parent_fn()"
+CALLS Python:parent/p.py:function:parent_fn -> Python:parent/lib/c.py:function:child_fn import_resolved 0.86
+DATA_FLOWS Python:parent/lib/c.py:function:child_fn -> Python:parent/p.py:function:parent_fn import_resolved 0.75
+DEFINES file:child/c.py -> Python:child/c.py:function:child_fn exact 1
+DEFINES file:parent/lib/c.py -> Python:parent/lib/c.py:function:child_fn exact 1
+DEFINES file:parent/p.py -> Python:parent/p.py:function:parent_fn exact 1
+IMPORTS file:parent/p.py -> file:parent/lib/c.py import_resolved 0.88

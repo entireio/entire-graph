@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Markdown=semantic
+file "paper_notes.md" Markdown
+symbol Markdown:paper_notes.md:section:Notes-on-arXiv:1706.03762 1-7 "markdown heading Notes on arXiv:1706.03762"
+symbol Markdown:paper_notes.md:section:Abstract 3-6 "markdown heading Abstract" in Markdown:paper_notes.md:section:Notes-on-arXiv:1706.03762
+symbol Markdown:paper_notes.md:section:Method 7-7 "markdown heading Method" in Markdown:paper_notes.md:section:Notes-on-arXiv:1706.03762
+CONTAINS Markdown:paper_notes.md:section:Notes-on-arXiv:1706.03762 -> Markdown:paper_notes.md:section:Abstract exact 1
+CONTAINS Markdown:paper_notes.md:section:Notes-on-arXiv:1706.03762 -> Markdown:paper_notes.md:section:Method exact 1
+DEFINES file:paper_notes.md -> Markdown:paper_notes.md:section:Abstract exact 1
+DEFINES file:paper_notes.md -> Markdown:paper_notes.md:section:Method exact 1
+DEFINES file:paper_notes.md -> Markdown:paper_notes.md:section:Notes-on-arXiv:1706.03762 exact 1

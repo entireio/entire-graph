@@ -1,0 +1,27 @@
+stats files=5 parsed=5 symbols=4 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/pkg/__init__.py" Python
+file "src/pkg/core.py" Python
+file "src/pkg/sub/__init__.py" Python
+file "src/pkg/sub/deep.py" Python
+file "src/pkg/utils.py" Python
+symbol Python:src/pkg/core.py:function:run 5-6 "def run()"
+symbol Python:src/pkg/sub/deep.py:function:dive 4-5 "def dive()"
+symbol Python:src/pkg/utils.py:function:helper 1-2 "def helper()"
+symbol Python:src/pkg/utils.py:function:exported 4-5 "def exported()"
+CALLS Python:src/pkg/core.py:function:run -> Python:src/pkg/sub/deep.py:function:dive import_resolved 0.84
+CALLS Python:src/pkg/core.py:function:run -> Python:src/pkg/utils.py:function:exported import_resolved 0.84
+CALLS Python:src/pkg/core.py:function:run -> Python:src/pkg/utils.py:function:helper import_resolved 0.86
+CALLS Python:src/pkg/sub/deep.py:function:dive -> Python:src/pkg/utils.py:function:exported import_resolved 0.86
+CALLS Python:src/pkg/sub/deep.py:function:dive -> Python:src/pkg/utils.py:function:helper import_resolved 0.86
+DATA_FLOWS Python:src/pkg/utils.py:function:helper -> Python:src/pkg/core.py:function:run import_resolved 0.75
+DATA_FLOWS Python:src/pkg/utils.py:function:helper -> Python:src/pkg/sub/deep.py:function:dive import_resolved 0.75
+DEFINES file:src/pkg/core.py -> Python:src/pkg/core.py:function:run exact 1
+DEFINES file:src/pkg/sub/deep.py -> Python:src/pkg/sub/deep.py:function:dive exact 1
+DEFINES file:src/pkg/utils.py -> Python:src/pkg/utils.py:function:exported exact 1
+DEFINES file:src/pkg/utils.py -> Python:src/pkg/utils.py:function:helper exact 1
+IMPORTS file:src/pkg/__init__.py -> file:src/pkg/utils.py import_resolved 0.95
+IMPORTS file:src/pkg/core.py -> file:src/pkg/sub/__init__.py import_resolved 0.95
+IMPORTS file:src/pkg/core.py -> file:src/pkg/sub/deep.py import_resolved 0.95
+IMPORTS file:src/pkg/core.py -> file:src/pkg/utils.py import_resolved 0.95
+IMPORTS file:src/pkg/sub/deep.py -> file:src/pkg/utils.py import_resolved 0.95

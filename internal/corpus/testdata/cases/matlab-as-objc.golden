@@ -1,0 +1,4 @@
+stats files=1 parsed=1 symbols=0 relations=0 partial_failures=1 completeness=degraded
+languages Objective-C=semantic
+failure E_PARSE_ERROR "a.m.matlab/foo.m"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 3 near \"y\"; error ERROR at line 4 column 10 near \"y\"; error ERROR at line 5 column 3 near \"y\"; missing ; at line 6 column 4 near \"end\""
+file "a.m.matlab/foo.m" Objective-C

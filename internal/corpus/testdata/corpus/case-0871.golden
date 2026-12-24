@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "src/App.jl" Julia
+file "src/Util.jl" Julia
+symbol Julia:src/App.jl:module:App 1-10 "module App"
+symbol Julia:src/App.jl:method:App.caller 4-6 "function caller()" in Julia:src/App.jl:module:App
+symbol Julia:src/App.jl:method:App.q 7-9 "function q()" in Julia:src/App.jl:module:App
+symbol Julia:src/Util.jl:module:Util 1-6 "module Util"
+symbol Julia:src/Util.jl:method:Util.target 3-5 "function target()" in Julia:src/Util.jl:module:Util
+CALLS Julia:src/App.jl:method:App.q -> Julia:src/Util.jl:method:Util.target name_only 0.66
+CALLS Julia:src/App.jl:module:App -> Julia:src/Util.jl:method:Util.target name_only 0.66
+CONTAINS Julia:src/App.jl:module:App -> Julia:src/App.jl:method:App.caller exact 1
+CONTAINS Julia:src/App.jl:module:App -> Julia:src/App.jl:method:App.q exact 1
+CONTAINS Julia:src/Util.jl:module:Util -> Julia:src/Util.jl:method:Util.target exact 1
+DEFINES file:src/App.jl -> Julia:src/App.jl:method:App.caller exact 1
+DEFINES file:src/App.jl -> Julia:src/App.jl:method:App.q exact 1
+DEFINES file:src/App.jl -> Julia:src/App.jl:module:App exact 1
+DEFINES file:src/Util.jl -> Julia:src/Util.jl:method:Util.target exact 1
+DEFINES file:src/Util.jl -> Julia:src/Util.jl:module:Util exact 1

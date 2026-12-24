@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "one.sh" Bash
+symbol Bash:one.sh:function:setup 2-2 "setup()"
+symbol Bash:one.sh:function:setup2 3-3 "function setup2"
+symbol Bash:one.sh:function:main 4-8 "main()"
+CALLS Bash:one.sh:function:main -> Bash:one.sh:function:setup exact 0.92
+CALLS Bash:one.sh:function:main -> Bash:one.sh:function:setup2 exact 0.92
+CALLS file:one.sh -> Bash:one.sh:function:main exact 0.92
+DEFINES file:one.sh -> Bash:one.sh:function:main exact 1
+DEFINES file:one.sh -> Bash:one.sh:function:setup exact 1
+DEFINES file:one.sh -> Bash:one.sh:function:setup2 exact 1

@@ -1,0 +1,23 @@
+fixture-archive v1
+file "api/pom.xml" 290
+<project>
+  <parent><groupId>org.acme</groupId><artifactId>acme-parent</artifactId><version>1.0</version></parent>
+  <artifactId>acme-api</artifactId>
+  <dependencies><dependency><groupId>${project.groupId}</groupId><artifactId>acme-core</artifactId></dependency></dependencies>
+</project>
+
+file "core/pom.xml" 163
+<project>
+  <parent><groupId>org.acme</groupId><artifactId>acme-parent</artifactId><version>1.0</version></parent>
+  <artifactId>acme-core</artifactId>
+</project>
+
+file "parent/pom.xml" 439
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <groupId>org.acme</groupId><artifactId>acme-parent</artifactId><version>1.0</version><packaging>pom</packaging>
+  <modules><module>../core</module><module>../api</module></modules>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.acme</groupId><artifactId>acme-core</artifactId><version>1.0</version></dependency>
+  </dependencies></dependencyManagement>
+</project>
+

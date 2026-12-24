@@ -1,0 +1,8 @@
+fixture-archive v1
+file "A.cs" 141
+public delegate int BinOp(int a, int b);
+public class Calc {
+    public BinOp Op;
+    public int Apply(BinOp f, int a) { return f(a, a); }
+}
+

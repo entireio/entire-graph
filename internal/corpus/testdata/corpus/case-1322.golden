@@ -1,0 +1,13 @@
+stats files=4 parsed=4 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic
+file "app.py" Python
+file "empty.js" JavaScript
+file "pkg/__init__.py" Python
+file "pkg/core.py" Python
+symbol Python:app.py:function:main 3-4 "def main()"
+symbol Python:pkg/core.py:function:run 1-2 "def run()"
+CALLS Python:app.py:function:main -> Python:pkg/core.py:function:run import_resolved 0.86
+DATA_FLOWS Python:pkg/core.py:function:run -> Python:app.py:function:main import_resolved 0.75
+DEFINES file:app.py -> Python:app.py:function:main exact 1
+DEFINES file:pkg/core.py -> Python:pkg/core.py:function:run exact 1
+IMPORTS file:app.py -> file:pkg/core.py import_resolved 0.88

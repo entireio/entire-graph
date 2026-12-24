@@ -1,0 +1,14 @@
+fixture-archive v1
+file "lib/a.dart" 55
+class Repo {
+}
+typedef Lookup = Repo;
+void after() {
+}
+
+file "lib/b.dart" 94
+typedef Callback = void Function(int);
+typedef int Compare(Object a, Object b);
+void ok() {
+}
+

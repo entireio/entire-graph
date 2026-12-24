@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=2 relations=7 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "app.ts" TypeScript
+file "package.json" JSON
+file "stat.ts" TypeScript
+symbol TypeScript:app.ts:function:db 1-4 "async function db()"
+symbol TypeScript:stat.ts:function:s 3-3 "function s()"
+CALLS TypeScript:stat.ts:function:s -> external:symbol:postgres.postgres import_external 0.78
+CALLS TypeScript:stat.ts:function:s -> external:symbol:undeclared-pkg.left import_external 0.78
+DEFINES file:app.ts -> TypeScript:app.ts:function:db exact 1
+DEFINES file:stat.ts -> TypeScript:stat.ts:function:s exact 1
+IMPORTS file:app.ts -> external:import:postgres name_only 0.8
+IMPORTS file:stat.ts -> external:import:postgres name_only 0.8
+IMPORTS file:stat.ts -> external:import:undeclared-pkg name_only 0.8

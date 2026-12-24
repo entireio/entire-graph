@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=9 relations=22 partial_failures=0 completeness=ok
+languages Java=semantic
+file "OrderDto.java" Java
+file "Svc.java" Java
+symbol Java:OrderDto.java:class:OrderDto 2-2 "public class OrderDto"
+symbol Java:Svc.java:class:Svc 4-12 "public class Svc"
+symbol Java:Svc.java:field:Svc.name 5-5 "name String" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:field:Svc.ids 6-6 "ids List<Integer>" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:field:Svc.orders 7-7 "orders java.util.List<OrderDto>" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.lookup 8-8 "public Map<String, Object> lookup(Long id)" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.flag 9-9 "public java.util.Optional<Boolean> flag()" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.first 10-10 "public OrderDto first()" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.all 11-11 "public List<OrderDto> all()" in Java:Svc.java:class:Svc
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:field:Svc.ids exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:field:Svc.name exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:field:Svc.orders exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.all exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.first exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.flag exact 1
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.lookup exact 1
+DEFINES file:OrderDto.java -> Java:OrderDto.java:class:OrderDto exact 1
+DEFINES file:Svc.java -> Java:Svc.java:class:Svc exact 1
+DEFINES file:Svc.java -> Java:Svc.java:field:Svc.ids exact 1
+DEFINES file:Svc.java -> Java:Svc.java:field:Svc.name exact 1
+DEFINES file:Svc.java -> Java:Svc.java:field:Svc.orders exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.all exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.first exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.flag exact 1
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.lookup exact 1
+IMPORTS file:Svc.java -> external:import:java.util.List name_only 0.8
+IMPORTS file:Svc.java -> external:import:java.util.Map name_only 0.8
+RETURNS_TYPE Java:Svc.java:method:Svc.all -> Java:OrderDto.java:class:OrderDto import_resolved 0.85
+RETURNS_TYPE Java:Svc.java:method:Svc.first -> Java:OrderDto.java:class:OrderDto import_resolved 0.85
+USES_TYPE Java:Svc.java:method:Svc.all -> Java:OrderDto.java:class:OrderDto import_resolved 0.85
+USES_TYPE Java:Svc.java:method:Svc.first -> Java:OrderDto.java:class:OrderDto import_resolved 0.85

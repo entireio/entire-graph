@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:function:helper 1-1 "func helper()"
+symbol Swift:a.swift:function:other 2-2 "func other()"
+symbol Swift:a.swift:class:Foo 3-7 "class Foo"
+symbol Swift:a.swift:method:Foo.bar 4-4 "func bar()" in Swift:a.swift:class:Foo
+symbol Swift:a.swift:method:Foo._bar 5-5 "func _bar()" in Swift:a.swift:class:Foo
+symbol Swift:a.swift:method:Foo.caller 6-6 "func caller()" in Swift:a.swift:class:Foo
+CALLS Swift:a.swift:method:Foo._bar -> Swift:a.swift:function:other exact 0.92
+CALLS Swift:a.swift:method:Foo.bar -> Swift:a.swift:function:helper exact 0.92
+CALLS Swift:a.swift:method:Foo.caller -> Swift:a.swift:method:Foo._bar exact 0.92
+CALLS Swift:a.swift:method:Foo.caller -> Swift:a.swift:method:Foo.bar exact 0.92
+CONTAINS Swift:a.swift:class:Foo -> Swift:a.swift:method:Foo._bar exact 1
+CONTAINS Swift:a.swift:class:Foo -> Swift:a.swift:method:Foo.bar exact 1
+CONTAINS Swift:a.swift:class:Foo -> Swift:a.swift:method:Foo.caller exact 1
+DEFINES file:a.swift -> Swift:a.swift:class:Foo exact 1
+DEFINES file:a.swift -> Swift:a.swift:function:helper exact 1
+DEFINES file:a.swift -> Swift:a.swift:function:other exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:Foo._bar exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:Foo.bar exact 1
+DEFINES file:a.swift -> Swift:a.swift:method:Foo.caller exact 1

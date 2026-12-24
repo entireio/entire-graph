@@ -1,0 +1,15 @@
+fixture-archive v1
+file "src/app/other.ts" 110
+import { formatMoney } from "../lib/format";
+export function renderOther(): string { return formatMoney(2); }
+
+file "src/app/page.ts" 104
+import { formatMoney } from "@/lib/format";
+export function render(): string { return formatMoney(1); }
+
+file "src/lib/format.ts" 72
+export function formatMoney(v: number): string { return v.toFixed(2); }
+
+file "tsconfig.json" 105
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"], "@/lib/*": ["./src/nolib/*"] } } }
+

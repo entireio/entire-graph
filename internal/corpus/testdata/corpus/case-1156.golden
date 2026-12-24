@@ -1,0 +1,68 @@
+stats files=2 parsed=2 symbols=19 relations=45 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "repo.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:repo.ts:class:Repo 1-1 "class Repo"
+symbol TypeScript:repo.ts:method:Repo.findById 1-1 "findById(id: string)" in TypeScript:repo.ts:class:Repo
+symbol TypeScript:repo.ts:class:Logger 2-2 "class Logger"
+symbol TypeScript:repo.ts:method:Logger.log 2-2 "log(m: string)" in TypeScript:repo.ts:class:Logger
+symbol TypeScript:repo.ts:class:Node2 3-3 "class Node2"
+symbol TypeScript:repo.ts:method:Node2.insert 3-3 "insert()" in TypeScript:repo.ts:class:Node2
+symbol TypeScript:svc.ts:class:Svc 2-15 "class Svc"
+symbol TypeScript:svc.ts:field:Svc.repo 3-3 "repo : Repo" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:field:Svc.opt 4-4 "opt : Repo" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:field:Svc.maybe 5-5 "maybe : Repo | undefined" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:field:Svc.logger 6-6 "logger" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:field:Svc.#root 7-7 "#root : Node2" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.constructor 8-8 "constructor(private readonly pp: Repo)" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.a 9-9 "a()" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.b 10-10 "b()" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.c 11-11 "c()" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.d 12-12 "d()" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.e 13-13 "e()" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.ctl 14-14 "ctl()" in TypeScript:svc.ts:class:Svc
+CALLS TypeScript:svc.ts:method:Svc.a -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8
+CALLS TypeScript:svc.ts:method:Svc.ctl -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8
+CALLS TypeScript:svc.ts:method:Svc.d -> TypeScript:repo.ts:method:Logger.log type_inferred 0.8
+CONSTRUCTS TypeScript:svc.ts:field:Svc.logger -> TypeScript:repo.ts:class:Logger import_resolved 0.86
+CONTAINS TypeScript:repo.ts:class:Logger -> TypeScript:repo.ts:method:Logger.log exact 1
+CONTAINS TypeScript:repo.ts:class:Node2 -> TypeScript:repo.ts:method:Node2.insert exact 1
+CONTAINS TypeScript:repo.ts:class:Repo -> TypeScript:repo.ts:method:Repo.findById exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.#root exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.logger exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.maybe exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.opt exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.repo exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.a exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.b exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.c exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.constructor exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.ctl exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.d exact 1
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.e exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Logger exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Node2 exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Repo exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Logger.log exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Node2.insert exact 1
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Repo.findById exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Svc exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.#root exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.logger exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.maybe exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.opt exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.repo exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.a exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.b exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.c exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.constructor exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.ctl exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.d exact 1
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.e exact 1
+IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95
+PARAM_TYPE TypeScript:svc.ts:method:Svc.constructor -> TypeScript:repo.ts:class:Repo import_resolved 0.85
+READS_FIELD TypeScript:svc.ts:method:Svc.a -> TypeScript:svc.ts:field:Svc.repo type_inferred 0.9
+READS_FIELD TypeScript:svc.ts:method:Svc.b -> TypeScript:svc.ts:field:Svc.opt type_inferred 0.9
+READS_FIELD TypeScript:svc.ts:method:Svc.c -> TypeScript:svc.ts:field:Svc.maybe type_inferred 0.9
+READS_FIELD TypeScript:svc.ts:method:Svc.d -> TypeScript:svc.ts:field:Svc.logger type_inferred 0.9
+USES_TYPE TypeScript:svc.ts:method:Svc.constructor -> TypeScript:repo.ts:class:Repo import_resolved 0.85

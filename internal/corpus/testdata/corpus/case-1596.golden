@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages GDScript=semantic
+file "scripts/player.gd" GDScript
+file "scripts/util.gd" GDScript
+symbol GDScript:scripts/player.gd:class:player 1-11 "class player"
+symbol GDScript:scripts/player.gd:signal:player.died 3-3 "signal died" in GDScript:scripts/player.gd:class:player
+symbol GDScript:scripts/player.gd:function:player._ready 5-9 "func _ready():" in GDScript:scripts/player.gd:class:player
+symbol GDScript:scripts/player.gd:function:player.move 10-11 "func move():" in GDScript:scripts/player.gd:class:player
+symbol GDScript:scripts/util.gd:class:util 1-2 "class util"
+symbol GDScript:scripts/util.gd:function:util.helper 1-2 "static func helper():" in GDScript:scripts/util.gd:class:util
+CALLS GDScript:scripts/player.gd:function:player._ready -> GDScript:scripts/player.gd:function:player.move exact 0.95
+CALLS GDScript:scripts/player.gd:function:player._ready -> GDScript:scripts/util.gd:function:util.helper import_resolved 0.9
+CONTAINS GDScript:scripts/player.gd:class:player -> GDScript:scripts/player.gd:function:player._ready exact 1
+CONTAINS GDScript:scripts/player.gd:class:player -> GDScript:scripts/player.gd:function:player.move exact 1
+CONTAINS GDScript:scripts/player.gd:class:player -> GDScript:scripts/player.gd:signal:player.died exact 1
+CONTAINS GDScript:scripts/util.gd:class:util -> GDScript:scripts/util.gd:function:util.helper exact 1
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:class:player exact 1
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:function:player._ready exact 1
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:function:player.move exact 1
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:signal:player.died exact 1
+DEFINES file:scripts/util.gd -> GDScript:scripts/util.gd:class:util exact 1
+DEFINES file:scripts/util.gd -> GDScript:scripts/util.gd:function:util.helper exact 1
+EXTENDS GDScript:scripts/player.gd:class:player -> external:type:Node name_only 0.75
+IMPORTS file:scripts/player.gd -> file:scripts/util.gd import_resolved 1
+INHERITS GDScript:scripts/player.gd:class:player -> external:type:Node name_only 0.75

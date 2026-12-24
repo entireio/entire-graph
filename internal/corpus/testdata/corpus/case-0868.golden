@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Status.java" Java
+file "User.java" Java
+symbol Java:Status.java:enum:Status 2-6 "public enum Status"
+symbol Java:Status.java:method:Status.log 4-4 "public void log()" in Java:Status.java:enum:Status
+symbol Java:Status.java:method:Status.next 5-5 "public Status next()" in Java:Status.java:enum:Status
+symbol Java:User.java:class:User 2-6 "public class User"
+symbol Java:User.java:method:User.a 3-3 "void a()" in Java:User.java:class:User
+symbol Java:User.java:method:User.b 4-4 "void b()" in Java:User.java:class:User
+symbol Java:User.java:method:User.ctl 5-5 "void ctl(Status s)" in Java:User.java:class:User
+CALLS Java:User.java:method:User.a -> Java:Status.java:method:Status.log type_inferred 0.81
+CALLS Java:User.java:method:User.b -> Java:Status.java:method:Status.next type_inferred 0.81
+CALLS Java:User.java:method:User.ctl -> Java:Status.java:method:Status.log type_inferred 0.83
+CONTAINS Java:Status.java:enum:Status -> Java:Status.java:method:Status.log exact 1
+CONTAINS Java:Status.java:enum:Status -> Java:Status.java:method:Status.next exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.a exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.b exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.ctl exact 1
+DEFINES file:Status.java -> Java:Status.java:enum:Status exact 1
+DEFINES file:Status.java -> Java:Status.java:method:Status.log exact 1
+DEFINES file:Status.java -> Java:Status.java:method:Status.next exact 1
+DEFINES file:User.java -> Java:User.java:class:User exact 1
+DEFINES file:User.java -> Java:User.java:method:User.a exact 1
+DEFINES file:User.java -> Java:User.java:method:User.b exact 1
+DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1
+PARAM_TYPE Java:User.java:method:User.ctl -> Java:Status.java:enum:Status import_resolved 0.85
+RETURNS_TYPE Java:Status.java:method:Status.next -> Java:Status.java:enum:Status import_resolved 0.85
+USES_TYPE Java:Status.java:method:Status.next -> Java:Status.java:enum:Status import_resolved 0.85
+USES_TYPE Java:User.java:method:User.ctl -> Java:Status.java:enum:Status import_resolved 0.85

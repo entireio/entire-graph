@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "rec.py" Python
+symbol Python:rec.py:function:fact 1-2 "def fact(n)"
+DEFINES file:rec.py -> Python:rec.py:function:fact exact 1

@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "main.ts" TypeScript
+file "util.ts" TypeScript
+symbol TypeScript:main.ts:function:ping 2-2 "function ping()"
+symbol TypeScript:main.ts:function:calc 3-3 "function calc()"
+symbol TypeScript:util.ts:function:add 2-2 "function add(a: number, b: number)"
+CALLS TypeScript:main.ts:function:calc -> TypeScript:main.ts:function:ping exact 0.92
+CALLS TypeScript:main.ts:function:calc -> TypeScript:util.ts:function:add import_resolved 0.84
+DEFINES file:main.ts -> TypeScript:main.ts:function:calc exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:ping exact 1
+DEFINES file:util.ts -> TypeScript:util.ts:function:add exact 1
+IMPORTS file:main.ts -> file:util.ts import_resolved 0.95

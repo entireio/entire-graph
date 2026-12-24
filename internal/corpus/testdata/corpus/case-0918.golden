@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages OCaml=semantic
+file "counter.ml" OCaml
+symbol OCaml:counter.ml:function:log 1-1 "let log s = print_endline s"
+symbol OCaml:counter.ml:function:top 3-4 "let top () = log \"x\""
+symbol OCaml:counter.ml:class:counter 6-9 "class counter = object method render = log \"hi\" end"
+symbol OCaml:counter.ml:method:counter.render 7-8 "method render =" in OCaml:counter.ml:class:counter
+CALLS OCaml:counter.ml:function:top -> OCaml:counter.ml:function:log exact 0.92
+CALLS OCaml:counter.ml:method:counter.render -> OCaml:counter.ml:function:log exact 0.92
+CONTAINS OCaml:counter.ml:class:counter -> OCaml:counter.ml:method:counter.render exact 1
+DEFINES file:counter.ml -> OCaml:counter.ml:class:counter exact 1
+DEFINES file:counter.ml -> OCaml:counter.ml:function:log exact 1
+DEFINES file:counter.ml -> OCaml:counter.ml:function:top exact 1
+DEFINES file:counter.ml -> OCaml:counter.ml:method:counter.render exact 1

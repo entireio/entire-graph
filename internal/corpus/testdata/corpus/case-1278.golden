@@ -1,0 +1,13 @@
+stats files=4 parsed=4 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+file "package.json" JSON
+file "tsconfig.json" JSON
+symbol TypeScript:a.ts:function:a 2-2 "function a()"
+symbol TypeScript:b.ts:function:b 3-3 "function b()"
+DEFINES file:a.ts -> TypeScript:a.ts:function:a exact 1
+DEFINES file:b.ts -> TypeScript:b.ts:function:b exact 1
+IMPORTS file:a.ts -> external:import:next name_only 0.8
+IMPORTS file:b.ts -> external:import:@scope/pkg/sub name_only 0.8
+IMPORTS file:b.ts -> external:import:next/image name_only 0.8

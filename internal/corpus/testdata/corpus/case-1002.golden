@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=8 relations=23 partial_failures=0 completeness=ok
+languages Python=semantic
+file "use.py" Python
+file "worker.py" Python
+symbol Python:use.py:function:a 3-4 "def a(w: Worker)"
+symbol Python:use.py:function:b 6-7 "def b()"
+symbol Python:use.py:function:c 9-11 "def c()"
+symbol Python:use.py:class:Sub 13-15 "class Sub(Worker)"
+symbol Python:use.py:method:Sub.go 14-15 "def go(self)" in Python:use.py:class:Sub
+symbol Python:worker.py:class:Worker 1-6 "class Worker"
+symbol Python:worker.py:method:Worker.run 2-3 "def run(self)" in Python:worker.py:class:Worker
+symbol Python:worker.py:method:Worker._run 5-6 "def _run(self)" in Python:worker.py:class:Worker
+CALLS Python:use.py:function:a -> Python:worker.py:method:Worker.run type_inferred 0.83
+CALLS Python:use.py:function:b -> Python:worker.py:method:Worker.run type_inferred 0.82
+CALLS Python:use.py:function:c -> Python:worker.py:method:Worker._run type_inferred 0.85
+CALLS Python:use.py:method:Sub.go -> Python:worker.py:method:Worker.run type_inferred 0.82
+CALLS Python:worker.py:method:Worker.run -> Python:worker.py:method:Worker._run type_inferred 0.9
+CONSTRUCTS Python:use.py:function:c -> Python:worker.py:class:Worker import_resolved 0.86
+CONTAINS Python:use.py:class:Sub -> Python:use.py:method:Sub.go exact 1
+CONTAINS Python:worker.py:class:Worker -> Python:worker.py:method:Worker._run exact 1
+CONTAINS Python:worker.py:class:Worker -> Python:worker.py:method:Worker.run exact 1
+DEFINES file:use.py -> Python:use.py:class:Sub exact 1
+DEFINES file:use.py -> Python:use.py:function:a exact 1
+DEFINES file:use.py -> Python:use.py:function:b exact 1
+DEFINES file:use.py -> Python:use.py:function:c exact 1
+DEFINES file:use.py -> Python:use.py:method:Sub.go exact 1
+DEFINES file:worker.py -> Python:worker.py:class:Worker exact 1
+DEFINES file:worker.py -> Python:worker.py:method:Worker._run exact 1
+DEFINES file:worker.py -> Python:worker.py:method:Worker.run exact 1
+EXTENDS Python:use.py:class:Sub -> Python:worker.py:class:Worker name_only 0.85
+IMPORTS file:use.py -> external:import:worker.Worker name_only 0.8
+IMPORTS file:use.py -> file:worker.py import_resolved 0.88
+INHERITS Python:use.py:class:Sub -> Python:worker.py:class:Worker name_only 0.85
+PARAM_TYPE Python:use.py:function:a -> Python:worker.py:class:Worker import_resolved 0.85
+USES_TYPE Python:use.py:function:a -> Python:worker.py:class:Worker import_resolved 0.85

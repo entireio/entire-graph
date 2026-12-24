@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Service.java" Java
+file "User.java" Java
+symbol Java:Service.java:class:Service 2-6 "public class Service"
+symbol Java:Service.java:field:Service.INSTANCE 3-3 "INSTANCE Service" in Java:Service.java:class:Service
+symbol Java:Service.java:method:Service.get 4-4 "public void get()" in Java:Service.java:class:Service
+symbol Java:Service.java:method:Service.other 5-5 "public Service other()" in Java:Service.java:class:Service
+symbol Java:User.java:class:User 2-6 "public class User"
+symbol Java:User.java:method:User.a 3-3 "public void a()" in Java:User.java:class:User
+symbol Java:User.java:method:User.b 4-4 "public void b()" in Java:User.java:class:User
+symbol Java:User.java:method:User.ctl 5-5 "public void ctl(Service s)" in Java:User.java:class:User
+CALLS Java:User.java:method:User.a -> Java:Service.java:method:Service.get type_inferred 0.81
+CALLS Java:User.java:method:User.b -> Java:Service.java:method:Service.other type_inferred 0.81
+CALLS Java:User.java:method:User.ctl -> Java:Service.java:method:Service.get type_inferred 0.83
+CONSTRUCTS Java:Service.java:field:Service.INSTANCE -> Java:Service.java:class:Service import_resolved 0.86
+CONTAINS Java:Service.java:class:Service -> Java:Service.java:field:Service.INSTANCE exact 1
+CONTAINS Java:Service.java:class:Service -> Java:Service.java:method:Service.get exact 1
+CONTAINS Java:Service.java:class:Service -> Java:Service.java:method:Service.other exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.a exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.b exact 1
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.ctl exact 1
+DEFINES file:Service.java -> Java:Service.java:class:Service exact 1
+DEFINES file:Service.java -> Java:Service.java:field:Service.INSTANCE exact 1
+DEFINES file:Service.java -> Java:Service.java:method:Service.get exact 1
+DEFINES file:Service.java -> Java:Service.java:method:Service.other exact 1
+DEFINES file:User.java -> Java:User.java:class:User exact 1
+DEFINES file:User.java -> Java:User.java:method:User.a exact 1
+DEFINES file:User.java -> Java:User.java:method:User.b exact 1
+DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1
+PARAM_TYPE Java:User.java:method:User.ctl -> Java:Service.java:class:Service import_resolved 0.85
+RETURNS_TYPE Java:Service.java:method:Service.other -> Java:Service.java:class:Service import_resolved 0.85
+USES_TYPE Java:Service.java:method:Service.other -> Java:Service.java:class:Service import_resolved 0.85
+USES_TYPE Java:User.java:method:User.ctl -> Java:Service.java:class:Service import_resolved 0.85

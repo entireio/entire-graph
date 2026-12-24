@@ -1,0 +1,25 @@
+stats files=4 parsed=4 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Locking.h" Objective-C
+file "LockingImpl.h" Objective-C
+file "LockingImpl.m" Objective-C
+file "Worker.m" Objective-C
+symbol Objective-C:Locking.h:interface:Locking 1-3 "@protocol Locking <NSObject> - (void)lock; @end"
+symbol Objective-C:LockingImpl.h:class:Locking 1-3 "@interface Locking : NSObject + (void)lock; @end"
+symbol Objective-C:LockingImpl.m:class:Locking 2-4 "@implementation Locking + (void)lock {} @end"
+symbol Objective-C:LockingImpl.m:method:Locking.lock 3-3 "+ (void)lock" in Objective-C:LockingImpl.m:class:Locking
+symbol Objective-C:Worker.m:class:Worker 2-4 "@implementation Worker - (void)run { [Locking lock]; } @end"
+symbol Objective-C:Worker.m:method:Worker.run 3-3 "- (void)run" in Objective-C:Worker.m:class:Worker
+CALLS Objective-C:Worker.m:method:Worker.run -> Objective-C:LockingImpl.m:method:Locking.lock name_only 0.66
+CONTAINS Objective-C:LockingImpl.m:class:Locking -> Objective-C:LockingImpl.m:method:Locking.lock exact 1
+CONTAINS Objective-C:Worker.m:class:Worker -> Objective-C:Worker.m:method:Worker.run exact 1
+DEFINES file:Locking.h -> Objective-C:Locking.h:interface:Locking exact 1
+DEFINES file:LockingImpl.h -> Objective-C:LockingImpl.h:class:Locking exact 1
+DEFINES file:LockingImpl.m -> Objective-C:LockingImpl.m:class:Locking exact 1
+DEFINES file:LockingImpl.m -> Objective-C:LockingImpl.m:method:Locking.lock exact 1
+DEFINES file:Worker.m -> Objective-C:Worker.m:class:Worker exact 1
+DEFINES file:Worker.m -> Objective-C:Worker.m:method:Worker.run exact 1
+EXTENDS Objective-C:Locking.h:interface:Locking -> external:type:NSObject name_only 0.8
+EXTENDS Objective-C:LockingImpl.h:class:Locking -> external:type:NSObject name_only 0.8
+INHERITS Objective-C:Locking.h:interface:Locking -> external:type:NSObject name_only 0.8
+INHERITS Objective-C:LockingImpl.h:class:Locking -> external:type:NSObject name_only 0.8

@@ -1,0 +1,34 @@
+fixture-archive v1
+file "build/script.py" 29
+def fn_build():
+    return 1
+
+file "coverage/script.py" 32
+def fn_coverage():
+    return 1
+
+file "dist/script.py" 28
+def fn_dist():
+    return 1
+
+file "out/script.py" 27
+def fn_out():
+    return 1
+
+file "src/script.py" 27
+def fn_src():
+    return 1
+
+file "src/use.py" 67
+from build.script import fn_build
+def use():
+    return fn_build()
+
+file "target/script.py" 30
+def fn_target():
+    return 1
+
+file "vendor/script.py" 30
+def fn_vendor():
+    return 1
+

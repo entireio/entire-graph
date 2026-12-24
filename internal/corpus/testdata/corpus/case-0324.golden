@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.mts" TypeScript
+file "b.mts" TypeScript
+symbol TypeScript:a.mts:function:run 2-2 "function run(): number"
+symbol TypeScript:b.mts:function:helper 1-1 "function helper(): number"
+CALLS TypeScript:a.mts:function:run -> TypeScript:b.mts:function:helper import_resolved 0.86
+DATA_FLOWS TypeScript:b.mts:function:helper -> TypeScript:a.mts:function:run import_resolved 0.75
+DEFINES file:a.mts -> TypeScript:a.mts:function:run exact 1
+DEFINES file:b.mts -> TypeScript:b.mts:function:helper exact 1
+IMPORTS file:a.mts -> file:b.mts import_resolved 0.95

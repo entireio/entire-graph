@@ -1,0 +1,56 @@
+stats files=2 parsed=2 symbols=15 relations=37 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Sources/Demo/Engine.swift" Swift
+file "Sources/Demo/main.swift" Swift
+symbol Swift:Sources/Demo/Engine.swift:class:Engine 1-13 "final class Engine"
+symbol Swift:Sources/Demo/Engine.swift:field:Engine.shared 2-2 "shared" in Swift:Sources/Demo/Engine.swift:class:Engine
+symbol Swift:Sources/Demo/Engine.swift:method:Engine.target 4-4 "func target()" in Swift:Sources/Demo/Engine.swift:class:Engine
+symbol Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget 5-5 "static func staticTarget()" in Swift:Sources/Demo/Engine.swift:class:Engine
+symbol Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix 7-9 "func b_selfPrefix()" in Swift:Sources/Demo/Engine.swift:class:Engine
+symbol Swift:Sources/Demo/Engine.swift:method:Engine.b2_selfLower 10-12 "func b2_selfLower()" in Swift:Sources/Demo/Engine.swift:class:Engine
+symbol Swift:Sources/Demo/Engine.swift:class:Caller 15-31 "final class Caller"
+symbol Swift:Sources/Demo/Engine.swift:field:Caller.engine 16-16 "engine" in Swift:Sources/Demo/Engine.swift:class:Caller
+symbol Swift:Sources/Demo/Engine.swift:field:Caller.typed 17-17 "typed Engine" in Swift:Sources/Demo/Engine.swift:class:Caller
+symbol Swift:Sources/Demo/Engine.swift:method:Caller.init 19-19 "init(typed: Engine)" in Swift:Sources/Demo/Engine.swift:class:Caller
+symbol Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty 21-23 "func e_storedProperty()" in Swift:Sources/Demo/Engine.swift:class:Caller
+symbol Swift:Sources/Demo/Engine.swift:method:Caller.e2_typedProperty 24-26 "func e2_typedProperty()" in Swift:Sources/Demo/Engine.swift:class:Caller
+symbol Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable 27-30 "func f_localVariable()" in Swift:Sources/Demo/Engine.swift:class:Caller
+symbol Swift:Sources/Demo/Engine.swift:field:Caller.f_localVariable.e 28-28 "e" in Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable
+symbol Swift:Sources/Demo/main.swift:function:topFn 3-5 "func topFn()"
+CALLS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.85
+CALLS Swift:Sources/Demo/Engine.swift:method:Engine.b2_selfLower -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.9
+CALLS Swift:Sources/Demo/main.swift:function:topFn -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.82
+CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Caller.engine -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86
+CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Caller.f_localVariable.e -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86
+CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Engine.shared -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86
+CONSTRUCTS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:field:Caller.engine exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:field:Caller.typed exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:method:Caller.e2_typedProperty exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:method:Caller.init exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Engine -> Swift:Sources/Demo/Engine.swift:field:Engine.shared exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Engine -> Swift:Sources/Demo/Engine.swift:method:Engine.b2_selfLower exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Engine -> Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Engine -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:class:Engine -> Swift:Sources/Demo/Engine.swift:method:Engine.target exact 1
+CONTAINS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:field:Caller.f_localVariable.e exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:class:Caller exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:class:Engine exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:field:Caller.engine exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:field:Caller.f_localVariable.e exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:field:Caller.typed exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:field:Engine.shared exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Caller.e2_typedProperty exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Caller.init exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.b2_selfLower exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget exact 1
+DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.target exact 1
+DEFINES file:Sources/Demo/main.swift -> Swift:Sources/Demo/main.swift:function:topFn exact 1
+PARAM_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85
+USES_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85
+WRITES_FIELD Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:field:Caller.typed type_inferred 0.9

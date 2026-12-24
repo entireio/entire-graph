@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=7 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+file "use.py" Python
+symbol Python:m.py:function:f 1-2 "def f()"
+symbol Python:use.py:function:top 5-6 "def top()"
+symbol Python:use.py:function:top_plain 8-9 "def top_plain()"
+symbol Python:use.py:class:K 11-17 "class K"
+symbol Python:use.py:method:K.meth 12-13 "def meth(self)" in Python:use.py:class:K
+symbol Python:use.py:method:K.st 15-17 "def st()" in Python:use.py:class:K
+symbol Python:use.py:function:deco 19-21 "def deco()"
+CALLS Python:use.py:function:deco -> Python:m.py:function:f import_resolved 0.86
+CALLS Python:use.py:function:top_plain -> Python:m.py:function:f import_resolved 0.86
+CALLS Python:use.py:function:top -> Python:m.py:function:f import_resolved 0.86
+CALLS Python:use.py:method:K.meth -> Python:m.py:function:f import_resolved 0.86
+CALLS Python:use.py:method:K.st -> Python:m.py:function:f import_resolved 0.86
+CONTAINS Python:use.py:class:K -> Python:use.py:method:K.meth exact 1
+CONTAINS Python:use.py:class:K -> Python:use.py:method:K.st exact 1
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:function:deco import_resolved 0.75
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:function:top import_resolved 0.75
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:function:top_plain import_resolved 0.75
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:method:K.meth import_resolved 0.75
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:method:K.st import_resolved 0.75
+DEFINES file:m.py -> Python:m.py:function:f exact 1
+DEFINES file:use.py -> Python:use.py:class:K exact 1
+DEFINES file:use.py -> Python:use.py:function:deco exact 1
+DEFINES file:use.py -> Python:use.py:function:top exact 1
+DEFINES file:use.py -> Python:use.py:function:top_plain exact 1
+DEFINES file:use.py -> Python:use.py:method:K.meth exact 1
+DEFINES file:use.py -> Python:use.py:method:K.st exact 1
+IMPORTS file:use.py -> external:import:functools name_only 0.8
+IMPORTS file:use.py -> external:import:m.f name_only 0.8
+IMPORTS file:use.py -> file:m.py import_resolved 0.88

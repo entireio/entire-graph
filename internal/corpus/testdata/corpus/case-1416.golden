@@ -1,0 +1,19 @@
+stats files=3 parsed=3 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "apps/svc.py" Python
+file "apps/user.py" Python
+file "lib/other.py" Python
+symbol Python:apps/svc.py:class:Alpha 1-4 "class Alpha"
+symbol Python:apps/svc.py:method:Alpha.stat 2-4 "def stat(y)" in Python:apps/svc.py:class:Alpha
+symbol Python:apps/user.py:function:caller 4-5 "def caller()"
+symbol Python:lib/other.py:class:Beta 1-4 "class Beta"
+symbol Python:lib/other.py:method:Beta.stat 2-4 "def stat(y)" in Python:lib/other.py:class:Beta
+CALLS Python:apps/user.py:function:caller -> Python:apps/svc.py:method:Alpha.stat type_inferred 0.82
+CONTAINS Python:apps/svc.py:class:Alpha -> Python:apps/svc.py:method:Alpha.stat exact 1
+CONTAINS Python:lib/other.py:class:Beta -> Python:lib/other.py:method:Beta.stat exact 1
+DEFINES file:apps/svc.py -> Python:apps/svc.py:class:Alpha exact 1
+DEFINES file:apps/svc.py -> Python:apps/svc.py:method:Alpha.stat exact 1
+DEFINES file:apps/user.py -> Python:apps/user.py:function:caller exact 1
+DEFINES file:lib/other.py -> Python:lib/other.py:class:Beta exact 1
+DEFINES file:lib/other.py -> Python:lib/other.py:method:Beta.stat exact 1
+IMPORTS file:apps/user.py -> file:apps/svc.py import_resolved 0.88

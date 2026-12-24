@@ -1,0 +1,5 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ws/a/g.py" Python
+symbol Python:ws/a/g.py:function:g 1-1 "def g()"
+DEFINES file:ws/a/g.py -> Python:ws/a/g.py:function:g exact 1

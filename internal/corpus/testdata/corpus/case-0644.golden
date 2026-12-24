@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "fallback/common/foo.ts" TypeScript
+file "preferred/foo.ts" TypeScript
+file "src/d.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:fallback/common/foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:preferred/foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:src/d.ts:function:d 2-2 "function d()"
+CALLS TypeScript:src/d.ts:function:d -> TypeScript:preferred/foo.ts:function:foo import_resolved 0.86
+DATA_FLOWS TypeScript:preferred/foo.ts:function:foo -> TypeScript:src/d.ts:function:d import_resolved 0.75
+DEFINES file:fallback/common/foo.ts -> TypeScript:fallback/common/foo.ts:function:foo exact 1
+DEFINES file:preferred/foo.ts -> TypeScript:preferred/foo.ts:function:foo exact 1
+DEFINES file:src/d.ts -> TypeScript:src/d.ts:function:d exact 1
+IMPORTS file:src/d.ts -> file:preferred/foo.ts import_resolved 0.9

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "A.cs" 526
+using System.Collections.Generic;
+public class Look { public void Animate() {} }
+public class Agent { public Look look; public void Refresh() {} }
+public class Other { public void Refresh() {} public void Animate() {} }
+public class U {
+    private List<Agent> _spawned;
+    private Dictionary<string, Agent> agents;
+    public void A() { foreach (var e in _spawned) e.Refresh(); }
+    public void B() { foreach (Agent a in _spawned) a.Refresh(); }
+    public void C() { foreach (var a in agents.Values) a.look.Animate(); }
+}
+

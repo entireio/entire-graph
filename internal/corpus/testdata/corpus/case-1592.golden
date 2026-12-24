@@ -1,0 +1,29 @@
+stats files=2 parsed=2 symbols=9 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic Ruby=semantic
+file "a.rb" Ruby
+file "b.py" Python
+symbol Ruby:a.rb:class:Base 1-5 "class Base"
+symbol Ruby:a.rb:method:Base.render 2-4 "def render" in Ruby:a.rb:class:Base
+symbol Ruby:a.rb:class:Plain 7-11 "class Plain < Base"
+symbol Ruby:a.rb:method:Plain.go 8-10 "def go" in Ruby:a.rb:class:Plain
+symbol Ruby:a.rb:class:Other 13-13 "class Other < Base; end"
+symbol Python:b.py:class:Base 1-3 "class Base"
+symbol Python:b.py:method:Base.render 2-3 "def render(self)" in Python:b.py:class:Base
+symbol Python:b.py:class:Plain 5-7 "class Plain(Base)"
+symbol Python:b.py:method:Plain.go 6-7 "def go(self)" in Python:b.py:class:Plain
+CALLS Python:b.py:method:Plain.go -> Python:b.py:method:Base.render type_inferred 0.82
+CONTAINS Python:b.py:class:Base -> Python:b.py:method:Base.render exact 1
+CONTAINS Python:b.py:class:Plain -> Python:b.py:method:Plain.go exact 1
+CONTAINS Ruby:a.rb:class:Base -> Ruby:a.rb:method:Base.render exact 1
+CONTAINS Ruby:a.rb:class:Plain -> Ruby:a.rb:method:Plain.go exact 1
+DEFINES file:a.rb -> Ruby:a.rb:class:Base exact 1
+DEFINES file:a.rb -> Ruby:a.rb:class:Other exact 1
+DEFINES file:a.rb -> Ruby:a.rb:class:Plain exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Base.render exact 1
+DEFINES file:a.rb -> Ruby:a.rb:method:Plain.go exact 1
+DEFINES file:b.py -> Python:b.py:class:Base exact 1
+DEFINES file:b.py -> Python:b.py:class:Plain exact 1
+DEFINES file:b.py -> Python:b.py:method:Base.render exact 1
+DEFINES file:b.py -> Python:b.py:method:Plain.go exact 1
+EXTENDS Python:b.py:class:Plain -> Python:b.py:class:Base exact 0.9
+INHERITS Python:b.py:class:Plain -> Python:b.py:class:Base exact 0.9

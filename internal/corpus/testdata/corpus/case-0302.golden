@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "fake.ts" TypeScript
+file "main.ts" TypeScript
+file "real.ts" TypeScript
+symbol TypeScript:fake.ts:function:fake 1-1 "function fake()"
+symbol TypeScript:main.ts:function:run 5-8 "async function run()"
+symbol TypeScript:real.ts:function:real 1-1 "function real()"
+CALLS TypeScript:main.ts:function:run -> TypeScript:real.ts:function:real import_resolved 0.84
+DEFINES file:fake.ts -> TypeScript:fake.ts:function:fake exact 1
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1
+DEFINES file:real.ts -> TypeScript:real.ts:function:real exact 1
+IMPORTS file:main.ts -> file:real.ts import_resolved 0.95

@@ -1,0 +1,14 @@
+stats files=5 parsed=5 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/mypkg/__init__.py" Python
+file "src/mypkg/api/__init__.py" Python
+file "src/mypkg/api/routes/__init__.py" Python
+file "src/mypkg/api/routes/health.py" Python
+file "src/mypkg/graphs/__init__.py" Python
+symbol Python:src/mypkg/api/routes/health.py:function:health 3-4 "def health()"
+symbol Python:src/mypkg/graphs/__init__.py:function:build_graph 1-2 "def build_graph()"
+CALLS Python:src/mypkg/api/routes/health.py:function:health -> Python:src/mypkg/graphs/__init__.py:function:build_graph import_resolved 0.86
+DATA_FLOWS Python:src/mypkg/graphs/__init__.py:function:build_graph -> Python:src/mypkg/api/routes/health.py:function:health import_resolved 0.75
+DEFINES file:src/mypkg/api/routes/health.py -> Python:src/mypkg/api/routes/health.py:function:health exact 1
+DEFINES file:src/mypkg/graphs/__init__.py -> Python:src/mypkg/graphs/__init__.py:function:build_graph exact 1
+IMPORTS file:src/mypkg/api/routes/health.py -> file:src/mypkg/graphs/__init__.py import_resolved 0.95

@@ -1,0 +1,7 @@
+fixture-archive v1
+file "d.clj" 73
+(ns app.d)
+(defn local [x] (* 2 x))
+;; (local 9)
+(defn s [] "(local 3)")
+

@@ -1,0 +1,21 @@
+stats files=5 parsed=5 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "bar.js" JavaScript
+file "bar.ts" TypeScript
+file "foo.mjs" JavaScript
+file "foo.ts" TypeScript
+file "use.ts" TypeScript
+symbol JavaScript:bar.js:function:M 1-1 "function M()"
+symbol JavaScript:foo.mjs:function:N 1-1 "function N()"
+symbol TypeScript:foo.ts:function:tsOnly 2-2 "function tsOnly()"
+symbol TypeScript:use.ts:function:go 3-3 "function go()"
+CALLS TypeScript:use.ts:function:go -> JavaScript:bar.js:function:M import_resolved 0.86
+CALLS TypeScript:use.ts:function:go -> JavaScript:foo.mjs:function:N import_resolved 0.86
+DEFINES file:bar.js -> JavaScript:bar.js:function:M exact 1
+DEFINES file:foo.mjs -> JavaScript:foo.mjs:function:N exact 1
+DEFINES file:foo.ts -> TypeScript:foo.ts:function:tsOnly exact 1
+DEFINES file:use.ts -> TypeScript:use.ts:function:go exact 1
+IMPORTS file:bar.ts -> file:bar.js import_resolved 0.95
+IMPORTS file:foo.ts -> file:foo.mjs import_resolved 0.95
+IMPORTS file:use.ts -> file:bar.ts import_resolved 0.95
+IMPORTS file:use.ts -> file:foo.ts import_resolved 0.95
