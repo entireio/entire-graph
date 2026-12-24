@@ -386,6 +386,10 @@ Health is shared by indexes, snapshot summaries and query summaries in
 `intentional_skipped_files`, `status`, and a per-language breakdown. Existing
 `stats.completeness_level` (index/health: `counts.completeness_level`) agrees with
 that status. Existing fields and full diagnostic arrays remain available.
+Below `ok`, `health` gives the reason (`Reason:` in text, `health_reason` in
+JSON), such as "only 1 of 3 recorded files were parsed", and `index --strict`
+adds it to its error. It is derived from the stored counts when the report is
+rendered, so a cached index has one too.
 
 The percentage is `100 × unique flagged source files / eligible source files`.
 The inclusive degradation threshold is 5%; status comparisons use integer counts
@@ -449,11 +453,17 @@ negation such as `!vendor/` in `--ignore-file`, `.graphignore` or a committed
 a dependency tree back. In an include file `!` excludes, so `!vendor/` there
 keeps the directory out.
 
-When `def`, `neighbors` or a one-word `query` finds nothing, it names up to five
-files skipped at committed HEAD (built-in directory rule or unrecognised
-extension) that contain the name as a whole word, since it may be defined there.
-`def` and `neighbors` JSON carry the same list as `skipped_mentions`; `query`
-gives the hint in text and agent output only.
+When `def`, `neighbors`, `impact` or a one-word `query` finds nothing, it names
+up to five files at committed HEAD that contain the name as a whole word but
+whose definitions the lookup could not see, since it may be defined there:
+files skipped by the built-in directory rule or for an unrecognised extension,
+files too large (`size`) or minified, files whose parse failed
+(`partial_failure`, with the diagnostic code), and files the repository's own
+ignore rules excluded (`repo_ignored`, with the rule). Rules passed with
+`--ignore-file` are not the repository's, and their files are never named.
+When more files match, the text says how many and `skipped_mentions_total`
+counts them. `def`, `neighbors` and `impact` JSON carry the list as
+`skipped_mentions`; `query` gives the hint in text and agent output only.
 
 `cache_freshness` is `matching_index`, `built`, or `rebuilt`; `index_cache_hit`,
 `commit`, `tree`, `profile` and `index_latency_ms` provide the underlying evidence.

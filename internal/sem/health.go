@@ -1,6 +1,9 @@
 package sem
 
-import "path/filepath"
+import (
+	"fmt"
+	"path/filepath"
+)
 
 // DegradationThresholdPercent is inclusive. Compare integer counts for status;
 // floating point is used only for reporting the percentage.
@@ -130,4 +133,36 @@ func flaggedPercentage(flagged, total int) float64 {
 		return 0 // no eligible source: 0%, subject to the graph safeguards
 	}
 	return 100 * float64(flagged) / float64(total)
+}
+
+// GraphHealthReason says why health is below "ok", from the counts the level
+// was computed from (calculateGraphHealth, completenessLevel), so a degraded or
+// unsafe status never stands without one. It is derived when a report is
+// rendered rather than stored, so a cached snapshot gets one too. It is empty
+// for "ok".
+func GraphHealthReason(health GraphHealth, stats ProviderStats) string {
+	if health.Status == "" || health.Status == "ok" {
+		return ""
+	}
+	sources, flagged, skipped := health.SourceFiles, health.FlaggedFiles, health.IntentionalSkippedFiles
+	parsedSources := sources - skipped
+	unsafe := health.Status == "unsafe"
+	switch {
+	case unsafe && stats.Files > 0 && stats.ParsedFiles*2 < stats.Files:
+		return fmt.Sprintf("only %d of %d recorded files were parsed", stats.ParsedFiles, stats.Files)
+	case unsafe && sources > 0 && parsedSources*2 < sources:
+		return fmt.Sprintf("only %d of %d source files were parsed; %d were skipped intentionally (too large, minified or generated)", max(parsedSources, 0), sources, skipped)
+	case unsafe && flagged*4 > sources:
+		return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, more than a quarter", flagged, sources, health.FlaggedPercentage)
+	case !unsafe && stats.ParsedFiles > 0 && stats.Symbols == 0:
+		return fmt.Sprintf("%d file(s) were parsed but no symbols were extracted", stats.ParsedFiles)
+	case !unsafe && sources > 0 && parsedSources*4 < sources*3:
+		return fmt.Sprintf("%d of %d source files were skipped intentionally (too large, minified or generated), more than a quarter", skipped, sources)
+	case !unsafe && stats.Files > 0 && stats.ParsedFiles*4 < stats.Files*3:
+		return fmt.Sprintf("only %d of %d recorded files were parsed", stats.ParsedFiles, stats.Files)
+	case !unsafe && flagged > 0 && flagged*100 >= sources*DegradationThresholdPercent:
+		return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, at or above the %d%% threshold", flagged, sources, health.FlaggedPercentage, DegradationThresholdPercent)
+	}
+	return fmt.Sprintf("%d of %d source files have parser diagnostics, %d were skipped intentionally, and %d of %d recorded files were parsed into %d symbols",
+		flagged, sources, skipped, stats.ParsedFiles, stats.Files, stats.Symbols)
 }

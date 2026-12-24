@@ -167,59 +167,106 @@ func CommittedSkipReport(ctx context.Context, repo, commit string, opts Provider
 // maxSkippedMentions bounds how many skipped files a lookup miss names.
 const maxSkippedMentions = 5
 
-// SkippedNameMentions names the skipped files of the committed HEAD tree that
-// contain name as a whole word, for a lookup that found no definition: the
-// name may be defined in a file the graph left out. Submodules, nested
-// repositories and symlinks have no content of their own in the tree and are
-// not searched. At most maxSkippedMentions paths are returned.
-func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshotOptions, name string) ([]SkippedPath, error) {
+// Reasons a lookup miss names a file the skip report does not list: the graph
+// read it but lost facts to a partial failure, or the repository's own ignore
+// rules kept it out of the corpus.
+const (
+	MentionPartialFailure = "partial_failure"
+	MentionRepoIgnored    = "repo_ignored"
+)
+
+// SkippedNameMentions names the files of the committed HEAD tree that contain
+// name as a whole word but whose definitions a lookup could not see, for a
+// lookup that found none: files the graph skipped (as the skip report lists
+// them), files whose parse failed (failures, the answering snapshot's file
+// partial failures: too large, minified, a parse error or timeout), and files
+// the repository's own ignore rules excluded. Rules the caller passed with
+// --ignore-file are not the repository's and their files are never named.
+// Submodules, nested repositories and symlinks have no content of their own
+// in the tree and are not searched. At most maxSkippedMentions paths are
+// returned; total counts every file that matched.
+func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, name string) ([]SkippedPath, int, error) {
 	word := mentionWord(name)
 	if word == "" {
-		return nil, nil
+		return nil, 0, nil
 	}
 	// The cheap listing: no nested-repository walk and no shebang sniffing of
 	// every unrecognised file; only the files that contain the word are
 	// sniffed below.
-	skipped, sc, err := committedSkips(ctx, repo, opts, nil, false)
+	skipped, sc, err := committedSkips(ctx, repo, opts, failures, false)
 	if sc.close != nil {
 		defer sc.close()
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	// Search every skipped file, not the capped list a report presents.
 	byPath := make(map[string]SkippedPath)
 	var files []string
+	add := func(s SkippedPath) {
+		if _, seen := byPath[s.Path]; seen || s.Path == "" {
+			return
+		}
+		byPath[s.Path] = s
+		files = append(files, s.Path)
+	}
 	for _, s := range newSkipReport(skipped, 0).Paths {
 		switch s.Reason {
-		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension:
-			byPath[s.Path] = s
-			files = append(files, s.Path)
+		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension, SkipSize, SkipMinified:
+			add(s)
+		}
+	}
+	for _, failure := range failures {
+		if DiagnosticEffectScope(failure.Code, failure.FilePath) == EffectScopeFile && PartialFailureAffectsCode(failure) {
+			add(SkippedPath{Path: failure.FilePath, Reason: MentionPartialFailure, Detail: failure.Code})
+		}
+	}
+	if committed, err := gitutil.ListRegularFiles(ctx, sc.absRepo, sc.commit); err == nil {
+		admitted := make(map[string]struct{}, len(sc.paths))
+		for _, path := range sc.paths {
+			admitted[path] = struct{}{}
+		}
+		for _, path := range committed {
+			if _, ok := admitted[path]; ok {
+				continue
+			}
+			if exclusion, ok := sc.ignores.repoExclusion(path, false); ok {
+				add(SkippedPath{Path: path, Reason: MentionRepoIgnored,
+					Detail: "excluded by " + exclusion.Source + " rule " + exclusion.Rule})
+			}
 		}
 	}
 	if len(files) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	candidates, err := gitutil.GrepTreePathsInFiles(ctx, sc.absRepo, sc.commit, []string{word}, files)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_$])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9_$])`)
 	var mentions []SkippedPath
+	total := 0
 	for _, path := range candidates {
+		mention := byPath[path]
 		content, ok := sc.read(path)
-		if !ok || !pattern.MatchString(content) {
+		switch {
+		case ok && !pattern.MatchString(content):
+			continue
+		case !ok && mention.Reason != SkipSize && mention.Reason != SkipMinified && mention.Reason != MentionPartialFailure:
+			// A file the provider would not read either; only the oversized and
+			// failed files are expected to refuse a read, and Git found the word
+			// in them.
 			continue
 		}
-		if byPath[path].Reason == SkipUnrecognizedExtension && shebangRouted(sc, path) {
+		if mention.Reason == SkipUnrecognizedExtension && shebangRouted(sc, path) {
 			continue
 		}
-		mentions = append(mentions, byPath[path])
-		if len(mentions) == maxSkippedMentions {
-			break
+		total++
+		if len(mentions) < maxSkippedMentions {
+			mentions = append(mentions, mention)
 		}
 	}
-	return mentions, nil
+	return mentions, total, nil
 }
 
 // mentionWord is the identifier a lookup names: the last identifier in a

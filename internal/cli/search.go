@@ -443,7 +443,8 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		// A one-word query that found nothing may name a symbol in a file the
 		// graph skips. Like the warnings, this sits outside the answer.
 		if query := strings.TrimSpace(flags.Query); len(response.Results) == 0 && query != "" && !strings.ContainsAny(query, " \t\n") {
-			writeSkippedMentions(opts.Stdout, query, skippedMentions(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, query))
+			mentions, total := skippedMentions(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, response.PartialFailures, query)
+			writeSkippedMentions(opts.Stdout, query, mentions, total)
 		}
 	}
 	if session != nil {
