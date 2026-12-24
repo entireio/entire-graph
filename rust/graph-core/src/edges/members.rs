@@ -971,15 +971,23 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
             }
             "C#" => {
-                for c in re!(r"\btypeof\s*\(\s*([A-Za-z_][\w.]*)").captures_iter(&masked) {
+                // The operand with its type arguments, `typeof(List<Widget>)`.
+                for c in re!(r"\btypeof\s*\(\s*([A-Za-z_][\w.]*(?:\s*<[\w\s.,<>\[\]?]*>)?)")
+                    .captures_iter(&masked)
+                {
                     let m = c.get(1).unwrap();
+                    let (head, args) = m.as_str().split_once('<').unwrap_or((m.as_str(), ""));
                     sites.push((
                         m.start(),
-                        m.as_str().into(),
+                        head.trim().into(),
                         "USES_TYPE",
                         "typeof operand",
                         false,
                     ));
+                    for name in type_names(args) {
+                        let offset = name.as_ptr() as usize - masked.as_ptr() as usize;
+                        sites.push((offset, name.into(), "USES_TYPE", "typeof operand", false));
+                    }
                 }
                 csharp_type_arguments(&masked, &mut sites);
             }
@@ -1331,6 +1339,8 @@ fn shadowed(
     };
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
     let mut blocks = Vec::new();
+    // The declaration's own header ends at its first brace.
+    let open = body.find('{').unwrap_or(0);
     for (i, _) in body.match_indices(name) {
         let b = body.as_bytes();
         if i > 0 && word(b[i - 1]) || b.get(i + name.len()).copied().is_some_and(word) {
@@ -1363,11 +1373,11 @@ fn shadowed(
         let typed = !token.is_empty()
             && !keyword(token)
             && (declarator || after.starts_with(':') && !after.starts_with("::"))
-            || closes_type(before) && declarator;
+            || declarator && closes_type(before);
         // A parameter in the declaration's own header binds the whole
         // callable; a binding position, not a default value: `(n = LIMIT)`
         // reads the constant.
-        let parameter = i < body.find('{').unwrap_or(0)
+        let parameter = i < open
             && body[..i].contains('(')
             && (before.ends_with('(')
                 || before.ends_with(',')
@@ -1900,8 +1910,10 @@ fn mask_regexps(masked: String) -> String {
             .iter()
             .rposition(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')))
             .map_or(0, |p| p + 1);
-        // `</a>` closes a JSX tag and `/>` ends one: neither opens a literal.
-        if bytes.get(i + 1) == Some(&b'>') || k > 0 && bytes[k - 1] == b'<' {
+        // `</a>` closes a JSX tag and `/>` ends one, and after a postfix
+        // `n++` a slash divides: none of them opens a literal.
+        let postfix = k > 1 && matches!(&bytes[k - 2..k], b"++" | b"--");
+        if bytes.get(i + 1) == Some(&b'>') || k > 0 && bytes[k - 1] == b'<' || postfix {
             i += 1;
             continue;
         }

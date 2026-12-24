@@ -917,3 +917,29 @@ fn many_block_locals_stay_linear() {
     let rows = edges("TypeScript", &[("src/a.ts", &body)]);
     assert_eq!(rows, want(&["f READS_FIELD X"]));
 }
+
+// A division after a postfix increment is no regular expression.
+#[test]
+fn a_division_after_a_postfix_increment_reads_the_constant() {
+    let rows = edges(
+        "TypeScript",
+        &[(
+            "src/a.ts",
+            "export const LIMIT = 2;\nexport function f(n: number) { return n++ / LIMIT / 2; }\n",
+        )],
+    );
+    assert_eq!(rows, want(&["f READS_FIELD LIMIT"]));
+}
+
+// typeof names its operand's type arguments too.
+#[test]
+fn typeof_names_its_type_arguments() {
+    let rows = edges(
+        "C#",
+        &[(
+            "A.cs",
+            "namespace S {\n  public class Widget {}\n  public class List<T> {}\n  public class C { public object M() { return typeof(List<Widget>); } }\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["C.M USES_TYPE List", "C.M USES_TYPE Widget"]));
+}
