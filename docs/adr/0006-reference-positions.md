@@ -4,10 +4,10 @@ Proposed for discussion · Opened 2026-08-27 · Revised 2026-12-23
 
 ## Recommendation
 
-**Choose Option D. Preserve identifier ranges during resolution, starting with
-Go and the shared Rust scanner. Enable collection only for full SCIP exports
-in the first release.** Decide separately whether agent commands should use
-these ranges, after measuring the cost and the improvement in navigation.
+**Choose Option D. Plan 4–7 weeks for direct calls across all shared
+scanner paths, starting with Go and Rust.** Collect positions only for
+full SCIP exports. Decide separately whether agent commands should use
+these ranges after measuring the cost and the improvement in navigation.
 
 A graph edge answers “which symbols call this function?” A SCIP occurrence
 also answers “which identifier is under the cursor?” Today a call in a
@@ -87,7 +87,32 @@ edges used `name_only` resolution and 3,686 used `type_inferred`.
 
 ## Option D rollout
 
-### Phase 1 — Go and shared direct calls, SCIP only
+### Phase 1 — Direct calls across shared scanner paths, SCIP only
+
+Budget **4–7 weeks total** for one engineer familiar with the host and
+Rust engine, including fixtures and benchmarks. The first milestone proves
+the complete path from a token to a decoded SCIP occurrence. Each subsequent
+row adds coverage to the same release. The estimates are incremental.
+
+| Milestone | Languages | Work included | Estimate |
+|---|---|---|---:|
+| First working export | Go, Rust | Shared token ranges, Go resolution, private transport, SCIP encoding and performance baseline | 2–3 weeks |
+| Common direct calls | Java, C#, Kotlin, Scala, Groovy, Swift, Zig, Lua, R, Perl, Ruby, Elixir, Objective-C | Verify unqualified calls such as `f()` against each language's masking and declaration rules | 2–3 days |
+| Scripts and components | JavaScript, TypeScript, Vue, Svelte, Astro | Map script offsets back to the file, preserve repeated calls and distinguish script and render sites | 2–4 days |
+| Dedicated resolvers | C, C++, Python, F# | Carry shared matches through each resolver, including reconstructed blocks and scope checks | 3–5 days |
+| Additional call forms | Dart, SQL, Bash, Zsh, Clojure, ClojureScript | Preserve ranges where module or syntax passes handle ordinary calls, including shell commands and Lisp forms | 3–5 days |
+| Namespace resolution | PHP | Keep shared token offsets through function import and namespace selection | 1–2 days |
+
+The [full-profile dispatcher](../../rust/graph-core/src/edges.rs) routes
+30 language modes through `scan_names` or `scan_names_with_sites`.
+PHP is the 31st mode in scope. Its `scan_php_names` uses the same lower-level
+`bare_calls` tokenizer. Reaching the scanner alone does not guarantee a
+position. [Module resolution](../../rust/graph-core/src/edges/module_calls.rs)
+can consume a call before the shared scan, and [additional call forms](../../rust/graph-core/src/edges/call_forms.rs)
+can introduce a name after it. Capture the token in the pass that recognizes
+the call. Limit this phase to direct calls the engine already resolves.
+
+#### Implementation
 
 1. Pass an explicit, default-off request for sites from the
    [SCIP command path](../../internal/cli/root.go) through the
@@ -97,8 +122,9 @@ edges used `name_only` resolution and 3,686 used `type_inferred`.
    must never opt in. SCIP already bypasses the public record caches.
    Require the companion to acknowledge support. Surface missing support
    explicitly rather than silently treating old spans as measured sites.
-2. Preserve every direct callee token in the Go path and shared scanner
-   when requested. Include ordinary Rust calls in the first fixtures.
+2. Preserve every supported direct callee token when requested.
+   Start with Go and ordinary Rust calls, then extend the fixtures and
+   resolution paths in the order above.
    Map block-relative bytes to the original file using the block origin
    and a shared line index. Keep zero-based UTF-8 byte columns and an
    exclusive end. Skip a site if a transformation lost its source mapping.
@@ -120,8 +146,16 @@ edges used `name_only` resolution and 3,686 used `type_inferred`.
    guessing how many references were missed. Keep the existing single JSON
    omission note on stderr. Publish coverage by language and relation family.
 
-**Exit criteria.** Decode the protobuf and compare ranges against expected
-tokens for `f(); f()`, calls on different lines, nested scopes, aliases,
+#### Exit criteria
+
+For every language in the table, decode a fixture with two calls to the
+same target and assert both identifier ranges and one native edge. Include
+a negative case per language where a matching spelling is not a call.
+Report missing and misplaced sites separately for each language. A passing
+Go fixture cannot stand in for a language that uses the same scanner.
+
+Across the suite, compare ranges against expected tokens for `f(); f()`,
+calls on different lines, nested scopes, aliases,
 comments, strings, UTF-8 prefixes, CRLF, top-level calls and mixed script
 and render evidence. Cover a ninth and a much larger repeated call.
 [The existing evidence helper](../../rust/graph-core/src/edges.rs) caps
@@ -130,19 +164,20 @@ overflow accounting. Never silently inherit that limit or claim exhaustive
 coverage after truncation. Test head and worktree inputs and the performance
 gates below before shipping.
 
-### Phase 2 — Broaden measured coverage
+### Phase 2 — Receivers, indirect calls and specialist scanners
 
 Start with Go receivers and imports. Go supplies 36,853 of the 43,970
 positioned call entries here, including 13,487 imported external calls.
-Then cover JS/TS bindings and callbacks, Python scopes, constructors and
-async calls. Treat interface dispatch, shadowing and aliases as separate
+Then cover JS/TS callbacks, Python attribute calls, constructors and
+async calls. Treat interface dispatch and qualified imports as separate
 fixtures. A precise token does not raise confidence in an inferred target.
 
 Measure correct, misplaced and missing sites per family against labeled
 examples. Preserve already located render and template sites when merging
-with script calls. Schedule specialist language scanners, imports, fields,
-type uses and hierarchy references separately. Recheck priorities on
-consumer repositories before expanding beyond this sample.
+with script calls. Scope the separate Julia, Erlang, Haskell and OCaml
+scanners independently, along with fields, type uses and hierarchy
+references. Estimate this work from the gaps measured at the end of
+phase 1 and the priorities of consumer repositories.
 
 ### Phase 3 — Decide whether agents benefit
 
@@ -223,11 +258,9 @@ faster interactive query.
   can discard the stderr warning and trust the wrong location.
 - **C — reuse CLI token recovery.** Reject for interchange. The first
   plausible spelling can be a different binding, and rescanning adds work.
-- **D — measure at resolution time.** For one engineer familiar with the
-  host and Rust engine, allow roughly two to three weeks for phase 1 and
-  four to six weeks cumulatively for the common phase 2 paths, including
-  tests and benchmarks. Wider coverage could take two to three months or
-  more. Estimate phase 3 separately after profiling.
+- **D — measure at resolution time.** The phase 1 estimate includes all
+  six milestones above. Broader resolution and optional agent integration
+  require separate estimates.
 
 ## Reproducing the baseline
 
