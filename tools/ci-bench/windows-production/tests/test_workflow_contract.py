@@ -473,7 +473,7 @@ EXPECTED_LINUX_TEST_JOB = {
     "strategy": {
         "matrix": {
             "os": ["ubuntu-latest"],
-            "include": [{"os": "ubuntu-latest", "runner": "depot-ubuntu-24.04-8"}],
+            "include": [{"os": "ubuntu-latest", "runner": "ubuntu-24.04"}],
         }
     },
     "name": "test (${{ matrix.os }})",
@@ -800,7 +800,7 @@ def workflow_mutations():
         )),
         ("a second verify job appears", replace_once(
             "\n  bm25-adapter:\n",
-            "\n  macos-test-verify:\n    runs-on: depot-ubuntu-24.04-4\n    steps:\n      - run: exit 0\n\n  bm25-adapter:\n",
+            "\n  macos-test-verify:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: exit 0\n\n  bm25-adapter:\n",
         )),
         ("harness mutation check may fail", replace_once(
             "      - run: python -B tools/ci-bench/windows-production/mutation_check.py\n",
