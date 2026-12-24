@@ -244,7 +244,9 @@ func Source(text string) (string, bool) {
 		if text[i] != '<' {
 			pieces, next = literalRun(text, pieces, next, state)
 		}
-		for _, piece := range maskRun(text, bindingPrefix(text, i), pieces) {
+		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
+		closes := after != "" && (after[0] == ')' || after[0] == ']')
+		for _, piece := range maskRun(text, bindingPrefix(text, i, closes), pieces) {
 			out.WriteString(text[start:piece.from])
 			out.WriteString(piece.masked)
 			start = piece.to
@@ -485,12 +487,13 @@ const maxBinding = 512
 // it, reading back over whitespace and line breaks (password =\n "…"), list
 // separators and earlier elements (passwords = ["a", "b"]), and a Python
 // string prefix (password=r"…"), within maxBinding bytes.
-func bindingPrefix(text string, i int) string {
+func bindingPrefix(text string, i int, closes bool) string {
 	p := text[max(0, i-maxBinding):i]
 	before := p
 	// Earlier elements are crossed only on the way to a list opener: in an
 	// object or argument list the literal before a comma belongs to another
 	// key, so the binding is the literal's own prefix.
+	elements := 0 // earlier literals crossed on the way back
 	for crossed := false; ; {
 		trimmed := strings.TrimRight(p, " \t\r\n")
 		switch {
@@ -515,7 +518,10 @@ func bindingPrefix(text string, i int) string {
 			}
 			// A two-element pair whose first element names the second,
 			// ("secret", "…") or ["token", "…"]: the name binds the value.
-			if crossed {
+			// Exactly two: the key opens the tuple and the value closes it
+			// (closes), so ("password", "api_key", "token") stays readable.
+			elements++
+			if crossed && closes && elements == 1 {
 				// A call's argument list is no pair: f("password", "value").
 				opener := strings.TrimRight(trimmed[:open], " \t\r\n")
 				call := len(opener) >= 2 && (isAlnum(opener[len(opener)-2]) || strings.IndexByte("_$)]", opener[len(opener)-2]) >= 0)

@@ -3,6 +3,7 @@
 //! has a credential's shape: a URL or DSN with a password, or a token in a
 //! provider's format. IDs, hashes and fingerprints keep the source as written.
 use super::*;
+use std::collections::HashMap;
 
 /// Shown in place of a value that looks like a credential.
 pub(super) const REDACTED: &str = "<redacted>";
@@ -317,12 +318,17 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
 // text has a credential's shape (secret_text) or holds a credential line
 // (secret_lines). Nested parameter defaults are left to the caller's walk.
 fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Range<usize>>) {
-    let mut stack = vec![(node, named, 0)];
-    while let Some((n, named, depth)) = stack.pop() {
+    // `failed` marks the inside of a joint (a `+` chain, parentheses) that is
+    // not a pure literal run: its sub-joints are not tried again, so a chain
+    // like `x + "a" + … + "a"` costs one pass; its literals are still judged
+    // one by one.
+    let mut stack = vec![(node, named, 0, false)];
+    while let Some((n, named, depth, failed)) = stack.pop() {
         if depth >= LIMIT || (depth > 0 && default_parts(n).is_some()) {
             continue;
         }
-        if let Some(joined) = string_run(n, src) {
+        let joint = run_joint(n);
+        if let Some(joined) = (!(failed && joint)).then(|| string_run(n, src)).flatten() {
             if (named && !joined.is_empty())
                 || secret_text(joined.as_bytes())
                 || secret_lines(&joined)
@@ -331,6 +337,7 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             }
             continue;
         }
+        let failed = failed || joint;
         let children = n.children();
         let pair = match n.ty() {
             b"pair" => n.field(b"key").zip(n.field(b"value")),
@@ -355,52 +362,73 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
                 .unwrap_or_else(|| String::from_utf8_lossy(key.text(src)).into_owned());
             // Under a credential name every string run is replaced, at any
             // depth; the key itself is a name, not a value.
-            stack.push((value, named || secret_name(&name), depth + 1));
+            stack.push((value, named || secret_name(&name), depth + 1, false));
             if string_run(key, src).is_none() {
-                stack.push((key, false, depth + 1));
+                stack.push((key, false, depth + 1, false));
             }
             continue;
         }
-        stack.extend(children.into_iter().rev().map(|c| (c, named, depth + 1)));
+        stack.extend(
+            children
+                .into_iter()
+                .rev()
+                .map(|c| (c, named, depth + 1, failed)),
+        );
     }
     spans.sort_by_key(|r| r.start);
 }
 
 // The joined content of a string literal or a run of them: adjacent
 // literals (Python implicit concatenation), `+`-joined literals, either in
-// parentheses. None when any part is not a literal.
+// parentheses. None when any part is not a literal, or past MAX_RUN_NODES.
+// Iterative, leftmost part first, so a deep `+` chain neither recurses nor
+// costs more than one pass.
 fn string_run(node: Node, src: &[u8]) -> Option<String> {
-    match node.ty() {
-        b"string" | b"template_string" => Some(literal_content(node.text(src))),
-        b"concatenated_string" => {
-            let mut joined = String::new();
-            for part in node.children() {
-                joined.push_str(&string_run(part, src)?);
-            }
-            Some(joined)
+    const MAX_RUN_NODES: usize = 4096;
+    let mut joined = String::new();
+    let mut stack = vec![node];
+    let mut visited = 0;
+    while let Some(n) = stack.pop() {
+        visited += 1;
+        if visited > MAX_RUN_NODES {
+            return None;
         }
-        b"parenthesized_expression" => {
-            let inner: Vec<_> = node
-                .children()
-                .into_iter()
-                .filter(|c| !matches!(c.ty(), b"(" | b")"))
-                .collect();
-            match inner[..] {
-                [only] => string_run(only, src),
-                _ => None,
+        match n.ty() {
+            b"string" | b"template_string" => joined.push_str(&literal_content(n.text(src))),
+            b"concatenated_string" => stack.extend(n.children().into_iter().rev()),
+            b"parenthesized_expression" => {
+                let inner: Vec<_> = n
+                    .children()
+                    .into_iter()
+                    .filter(|c| !matches!(c.ty(), b"(" | b")"))
+                    .collect();
+                match inner[..] {
+                    [only] => stack.push(only),
+                    _ => return None,
+                }
             }
-        }
-        b"binary_expression" | b"binary_operator" => {
-            let operator = node.field(b"operator")?;
-            if trim(operator.text(src)) != b"+" {
-                return None;
+            b"binary_expression" | b"binary_operator" => {
+                if trim(n.field(b"operator")?.text(src)) != b"+" {
+                    return None;
+                }
+                stack.push(n.field(b"right")?);
+                stack.push(n.field(b"left")?);
             }
-            let mut joined = string_run(node.field(b"left")?, src)?;
-            joined.push_str(&string_run(node.field(b"right")?, src)?);
-            Some(joined)
+            _ => return None,
         }
-        _ => None,
     }
+    Some(joined)
+}
+
+// Whether node can be part of a literal run without being a literal itself.
+fn run_joint(node: Node) -> bool {
+    matches!(
+        node.ty(),
+        b"binary_expression"
+            | b"binary_operator"
+            | b"parenthesized_expression"
+            | b"concatenated_string"
+    )
 }
 
 // A literal's text without its prefix letters (r, b, f, u, …) and quotes.
@@ -451,10 +479,13 @@ pub(super) fn secret_line_value(line: &str) -> Option<std::ops::Range<usize>> {
         _ => return None,
     };
     let value = spaced[separator..].trim_matches([' ', '\t', '\r']);
-    let value = value
-        .strip_prefix(['"', '\''])
-        .and_then(|v| v.strip_suffix(['"', '\'']))
-        .unwrap_or(value);
+    // Quotes come off only as a matching pair, as in internal/redact.
+    let value = match value.as_bytes() {
+        [q @ (b'"' | b'\''), .., last] if value.len() >= 2 && last == q => {
+            &value[1..value.len() - 1]
+        }
+        _ => value,
+    };
     if !bare_credential(value) {
         return None;
     }
@@ -472,6 +503,60 @@ fn bare_credential(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._~+/=-!#%^&*@".contains(&b))
         && value.bytes().any(|b| b.is_ascii_alphabetic())
         && value.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// Applies redact_defaults to declarations the regex recovery synthesized
+/// (recovery::supplement), which have no row node: each is matched to the
+/// function-like nodes that start on its first line.
+pub(super) fn redact_supplemented(root: Node, src: &[u8], entities: &mut [Entity]) {
+    if !entities.iter().any(|e| e.signature.contains('=')) {
+        return;
+    }
+    let mut by_row: HashMap<usize, Vec<Node>> = HashMap::new();
+    let mut stack = vec![(root, 0)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        if matches!(
+            n.ty(),
+            b"function_declaration"
+                | b"function_expression"
+                | b"function"
+                | b"arrow_function"
+                | b"generator_function"
+                | b"generator_function_declaration"
+                | b"method_definition"
+        ) {
+            let row = unsafe { ts_node_start_point(n).row as usize } + 1;
+            by_row.entry(row).or_default().push(n);
+        }
+        stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
+    }
+    for e in entities.iter_mut().filter(|e| e.signature.contains('=')) {
+        let nodes = by_row
+            .get(&e.start_line)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for &n in nodes {
+            redact_defaults(n, src, e);
+        }
+        // A recovered signature is the raw first line; when its spacing hid
+        // a default from the normalized search, retry on the normalized line.
+        let normalized = normalize(&e.signature);
+        if e.id_signature.is_none() && normalized != e.signature {
+            let mut probe = Entity {
+                signature: normalized,
+                ..Default::default()
+            };
+            for &n in nodes {
+                redact_defaults(n, src, &mut probe);
+            }
+            if probe.id_signature.is_some() {
+                e.id_signature = Some(std::mem::replace(&mut e.signature, probe.signature).into());
+            }
+        }
+    }
 }
 
 // Whether a parameter default sits anywhere under node.
@@ -900,6 +985,40 @@ mod tests {
         }
         for line in cases["plain_lines"].as_array().unwrap() {
             assert!(!secret_lines(line.as_str().unwrap()), "{line}");
+        }
+    }
+
+    #[test]
+    fn recovered_anonymous_default_export_is_redacted() {
+        let text = format!(
+            "export default function(password = \"{}\", mode = \"fast\") {{}}\n",
+            pw()
+        );
+        let got = signatures("widget.js", "JavaScript", &text);
+        let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
+        let all = all.join("\n");
+        assert!(!all.contains(&pw()), "{all}");
+        assert!(all.contains("password = <redacted>"), "{all}");
+        assert!(all.contains("mode = \"fast\""), "{all}");
+    }
+
+    #[test]
+    fn deep_literal_chains_neither_recurse_nor_go_quadratic() {
+        // 50k-term chains: a recursive or per-level rescan would overflow the
+        // stack or not finish in the test's time.
+        for chain in [
+            format!("def f(x={}\"a\"):\n    pass\n", "\"a\"+".repeat(50_000)),
+            format!("def f(x=y+{}\"a\"):\n    pass\n", "\"a\"+".repeat(50_000)),
+            format!(
+                "function f(x = {}\"a\"{}) {{}}\n",
+                "(".repeat(2_000),
+                ")".repeat(2_000)
+            ),
+        ] {
+            let parsed = crate::syntax::parse("deep.py", "Python", chain.as_bytes());
+            let _ = parsed.entities.len();
+            let parsed = crate::syntax::parse("deep.js", "JavaScript", chain.as_bytes());
+            let _ = parsed.entities.len();
         }
     }
 

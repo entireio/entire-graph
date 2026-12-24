@@ -839,7 +839,11 @@ fn parse_masked(
             }
         }
         if js {
+            let declared = parsed.entities.len();
             recovery::supplement(path, src, &mut parsed.entities);
+            if parsed.entities.len() > declared {
+                secrets::redact_supplemented(root, src, &mut parsed.entities[declared..]);
+            }
             if inline
                 || src.windows(6).any(|s| s == b"export")
                     && (src.windows(7).any(|s| s == b"default")
