@@ -216,64 +216,146 @@ fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
     }
 }
 
-// Whether a comment's text (with or without its leader) reads as an
-// instruction to a tool rather than prose. Such a comment stays in every key.
-// After the leader, and past the `*` that opens each line of a block comment,
-// it opens with a symbol (`@ts-check`, `@type`, `+build`, `$IFDEF`,
-// `<reference`, `#__PURE__`); or its first word carries a colon that is not
-// a URL's (`go:build`, `type:`, `typed:`, `pyright:`, `luacheck:`) unless the
-// word is a prose label such as `TODO:` or `Note:`; or it carries `$ @ + =`
-// (`!DIR$`); or it is a lowercase synthesis pragma (`synopsys`). Prose that
-// does match is reported, which is the safe direction.
+// Comment openers, longest first, for finding what follows the leader.
+const COMMENT_LEADERS: &[&str] = &[
+    "<!--", "///", "//!", "/**", "/*!", "/*+", "--+", "//", "/*", "*>", "--", "(*", "{-", "#|",
+    "#=", "#", ";", "%", "'", "!", "{",
+];
+
+// Colon-less words that tell a tool what to do, matched case-insensitively
+// against the first word up to any punctuation (`NOLINT(...)`, `noqa`).
+const TOOL_WORDS: &[&str] = &[
+    "noqa",
+    "nolint",
+    "nolintnextline",
+    "nolintbegin",
+    "nolintend",
+    "nosec",
+    "nocover",
+    "eslint",
+    "eslint-disable",
+    "eslint-disable-line",
+    "eslint-disable-next-line",
+    "eslint-enable",
+    "eslint-env",
+    "jshint",
+    "jscs",
+    "jslint",
+    "tslint",
+    "prettier-ignore",
+    "istanbul",
+    "c8",
+    "rustfmt",
+    "clang-format",
+    "noinspection",
+    "shellcheck",
+    "sourcemappingurl",
+    "rubocop",
+    "pylint",
+    "mypy",
+    "pyright",
+    "flake8",
+    "yapf",
+    "isort",
+    "pytype",
+    "ruff",
+    "swiftlint",
+    "ktlint",
+    "detekt",
+    "phpcs",
+    "codecov",
+    "lcov_excl_line",
+    "lcov_excl_start",
+    "lcov_excl_stop",
+    "gcovr",
+    "nocheck",
+];
+
+// Lowercase synthesis and tool pragmas that read as a single word.
+const PRAGMAS: &[&str] = &[
+    "synopsys",
+    "synthesis",
+    "pragma",
+    "cadence",
+    "ambit",
+    "xilinx",
+    "altera",
+    "verilator",
+    "translate_off",
+    "translate_on",
+    "lint_off",
+    "lint_on",
+];
+
+// Lowercase `word:` openers that are prose, not tool keys.
+const PROSE_LABELS: &[&str] = &[
+    "todo",
+    "note",
+    "nb",
+    "fixme",
+    "xxx",
+    "hack",
+    "bug",
+    "warning",
+    "warn",
+    "important",
+    "caution",
+    "tip",
+    "info",
+    "example",
+    "examples",
+    "see",
+    "usage",
+    "returns",
+    "return",
+    "args",
+    "arguments",
+    "params",
+    "parameters",
+    "raises",
+    "throws",
+    "eg",
+    "ie",
+    "why",
+    "safety",
+    "summary",
+    "rationale",
+    "reason",
+    "context",
+    "background",
+    "invariant",
+];
+
+// Whether a comment (with or without its leader) reads as an instruction to a
+// tool rather than prose. Such a comment stays in every key. It is one when:
+// a symbol follows its leader directly (`/*!80000`, `/*+ hint`, `--+`,
+// `//+build`); after the leader and the `*` that opens each block-comment
+// line it opens with a symbol (`@ts-check`, `+build`, `$IFDEF`,
+// `<reference`, `#__PURE__`); its first word joins two parts with a colon
+// (`go:build`, `coverage:ignore`, `rustfmt::skip`) or carries `$ @ + =`; its
+// first word is a lowercase key ending in a colon that is not a prose label
+// (`type:`, `typed:`, `pyright:`, but not `SAFETY:` or `Why:`); or its first
+// word is a known tool word or a lowercase synthesis pragma. Prose that does
+// match is reported, which is the safe direction.
 pub(crate) fn tool_comment(text: &[u8]) -> bool {
-    const PRAGMAS: &[&str] = &[
-        "synopsys",
-        "synthesis",
-        "pragma",
-        "cadence",
-        "ambit",
-        "xilinx",
-        "altera",
-        "verilator",
-        "translate_off",
-        "translate_on",
-        "lint_off",
-        "lint_on",
-    ];
-    const PROSE_LABELS: &[&str] = &[
-        "todo",
-        "note",
-        "nb",
-        "fixme",
-        "xxx",
-        "hack",
-        "bug",
-        "warning",
-        "warn",
-        "important",
-        "caution",
-        "tip",
-        "info",
-        "example",
-        "examples",
-        "see",
-        "usage",
-        "returns",
-        "return",
-        "args",
-        "arguments",
-        "params",
-        "parameters",
-        "raises",
-        "throws",
-        "eg",
-        "ie",
-    ];
+    let text = text.trim_ascii_start();
+    if let Some(leader) = COMMENT_LEADERS
+        .iter()
+        .find(|l| text.starts_with(l.as_bytes()))
+    {
+        if text[leader.len()..]
+            .first()
+            .is_some_and(|b| matches!(b, b'!' | b'+' | b'@' | b'$'))
+            || matches!(*leader, "/*!" | "/*+" | "--+")
+        {
+            return true;
+        }
+    }
     let mut body = text;
     loop {
         let trimmed = body.trim_ascii_start();
         let stripped: &[u8] = match trimmed.split_first() {
-            Some((&b, rest)) if b"/*#;%-!'{([=|".contains(&b) => rest,
+            Some((&b, rest)) if b"/*#;%-!'{([=|>".contains(&b) => rest,
             _ => trimmed,
         };
         if stripped.len() == body.len() {
@@ -291,17 +373,25 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
         .iter()
         .position(|b| b.is_ascii_whitespace())
         .map_or(body, |end| &body[..end]);
-    let colon = word.contains(&b':') && !word.windows(3).any(|w| w == b"://");
-    let label = word
-        .split(|&b| b == b':')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    (colon
-        && !PROSE_LABELS
-            .iter()
-            .any(|p| p.as_bytes() == label.as_slice()))
+    let joined_colon = word
+        .windows(2)
+        .any(|w| w[0] == b':' && (w[1].is_ascii_alphanumeric() || w[1] == b':'))
+        && !word.windows(3).any(|w| w == b"://");
+    let key = word.strip_suffix(b":").filter(|k| {
+        !k.is_empty()
+            && k.iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+            && !PROSE_LABELS.iter().any(|p| p.as_bytes() == *k)
+    });
+    let stem: Vec<u8> = word
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    joined_colon
+        || key.is_some()
         || word.iter().any(|b| matches!(b, b'$' | b'@' | b'+' | b'='))
+        || TOOL_WORDS.iter().any(|t| t.as_bytes() == stem.as_slice())
         || PRAGMAS.iter().any(|p| p.as_bytes() == word)
 }
 
@@ -747,7 +837,12 @@ fn lexical_keys(
     let join = |selected: &mut dyn Iterator<Item = &[u8]>| {
         let mut out = Vec::new();
         for t in selected {
-            out.extend_from_slice(t);
+            if t.is_empty() {
+                // A separator token: whitespace between two tokens.
+                out.push(3);
+            } else {
+                out.extend_from_slice(t);
+            }
             out.push(0);
         }
         hash(&String::from_utf8_lossy(&out))
@@ -857,6 +952,12 @@ pub(crate) mod lexical {
 
     fn never(_: &[u8]) -> bool {
         false
+    }
+
+    // Robot Framework: a backslash escapes spaces and `#`, which moves cell
+    // and comment boundaries in ways this table does not model.
+    fn robot_ambiguous(src: &[u8]) -> bool {
+        src.contains(&b'\\')
     }
 
     // Visual Basic: interpolated strings hold code with their own quotes,
@@ -982,6 +1083,7 @@ pub(crate) mod lexical {
                 line_at_start: true,
                 lines: true,
                 cells: true,
+                ambiguous: robot_ambiguous,
                 ..base
             },
             _ => return None,
@@ -1094,16 +1196,45 @@ pub(crate) mod lexical {
                 .iter()
                 .find(|(o, _, _)| src[at..].starts_with(o.as_bytes()))
         };
-        let mut out = Vec::new();
+        let mut out: Vec<Range<usize>> = Vec::new();
         let mut i = 0;
         let mut line_start = true;
         let mut cell_start = true;
         // A run of newlines (blank lines included) is one token.
         let mut newline: Option<usize> = None;
-        let flush = |out: &mut Vec<Range<usize>>, newline: &mut Option<usize>| {
+        // Whitespace (or a dropped comment) since the last token.
+        let mut space = false;
+        let flush = |out: &mut Vec<Range<usize>>, newline: &mut Option<usize>, space: &mut bool| {
             if let Some(at) = newline.take() {
                 out.push(at..at + 1);
+                *space = false;
             }
+        };
+        // Whitespace between two tokens is kept as one empty separator token,
+        // whatever its length or kind, so splitting or merging tokens (`*x*`
+        // and `* x*`, `-1` and `- 1`) changes the key. It is dropped only
+        // between a bracket and a name, literal or bracket (`f(){` and
+        // `f() {`), where it cannot change how the source reads.
+        let separate = |out: &mut Vec<Range<usize>>, space: &mut bool, at: usize| {
+            if !std::mem::take(space) {
+                return;
+            }
+            let Some(prev) = out.last().filter(|t| !t.is_empty()) else {
+                return;
+            };
+            if src[prev.clone()] == *b"\n" {
+                return;
+            }
+            let operator =
+                |b: u8| !word(b) && !bracket(b) && !matches!(b, b'"' | b'\'' | b'|' | b'#' | b'\\');
+            let last = src[prev.end - 1];
+            let next = src[at];
+            let prev_bracket = prev.len() == 1 && bracket(last);
+            let next_bracket = bracket(next);
+            if (prev_bracket && !operator(next)) || (next_bracket && !operator(last)) {
+                return;
+            }
+            out.push(at..at);
         };
         while i < src.len() {
             let rest = &src[i..];
@@ -1111,6 +1242,9 @@ pub(crate) mod lexical {
             if b == b'\n' {
                 if syntax.lines && !out.is_empty() && newline.is_none() {
                     newline = Some(i);
+                }
+                if !syntax.lines {
+                    space = true;
                 }
                 line_start = true;
                 cell_start = true;
@@ -1133,8 +1267,11 @@ pub(crate) mod lexical {
                     cell_start = true;
                 }
                 if carries && ((line_start && syntax.indent) || cell) {
-                    flush(&mut out, &mut newline);
+                    flush(&mut out, &mut newline, &mut space);
                     out.push(i..i + if cell { run.min(2) } else { run });
+                    space = false;
+                } else if !line_start || !syntax.lines {
+                    space = true;
                 }
                 i += run;
                 continue;
@@ -1151,31 +1288,36 @@ pub(crate) mod lexical {
             let at_start = line_start || cell_start;
             line_start = false;
             cell_start = false;
-            if let Some(marker) = line_marker(i).filter(|_| !syntax.line_at_start || at_start) {
+            if line_marker(i).is_some() && (!syntax.line_at_start || at_start) {
                 let start = i;
                 while i < src.len() && src[i] != b'\n' {
                     i += 1;
                 }
                 // A shebang or a directive is read by a tool, so it stays.
                 let comment = &src[start..i];
-                if (start == 0 && comment.starts_with(b"#!"))
-                    || super::tool_comment(&comment[marker.len()..])
-                {
-                    flush(&mut out, &mut newline);
+                if (start == 0 && comment.starts_with(b"#!")) || super::tool_comment(comment) {
+                    flush(&mut out, &mut newline, &mut space);
+                    separate(&mut out, &mut space, start);
                     out.push(start..i);
+                } else {
+                    space = true;
                 }
                 continue;
             }
             if let Some((open, close)) = block_marker(i) {
                 let end = block_end(src, i + open.len(), open, close, syntax.nested_blocks)?;
-                if super::tool_comment(&src[i + open.len()..end - close.len()]) {
-                    flush(&mut out, &mut newline);
+                if super::tool_comment(&src[i..end]) {
+                    flush(&mut out, &mut newline, &mut space);
+                    separate(&mut out, &mut space, i);
                     out.push(i..end);
+                } else {
+                    space = true;
                 }
                 i = end;
                 continue;
             }
-            flush(&mut out, &mut newline);
+            flush(&mut out, &mut newline, &mut space);
+            separate(&mut out, &mut space, i);
             if let Some(prefix) = syntax
                 .char_prefix
                 .filter(|p| rest.starts_with(p.as_bytes()))

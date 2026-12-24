@@ -224,7 +224,7 @@ const CASES: &[Case] = &[
     Case { language: "COBOL", path: "a.cob",
         base: "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           DISPLAY \"ONE\".\n       OTHER-PARA.\n           DISPLAY \"TWO\".\n",
         comment: &[("           DISPLAY \"ONE\".", "      * note\n           DISPLAY \"ONE\"."), ("       OTHER-PARA.", "           *> between\n       OTHER-PARA.")],
-        whitespace: &[("DISPLAY \"ONE\".", "DISPLAY  \"ONE\" ."), ("       OTHER-PARA.", "\n       OTHER-PARA.")],
+        whitespace: &[("DISPLAY \"ONE\".", "DISPLAY    \"ONE\"."), ("       OTHER-PARA.", "\n       OTHER-PARA.")],
         edit: ("\"ONE\"", "\"THREE\""), edited: "DEMO.MAIN-PARA" },
     Case { language: "CUE", path: "a.cue",
         base: "package p\n\na: {\n\tx: 1\n}\n\nb: {\n\ty: 2\n}\n",
@@ -274,12 +274,12 @@ const CASES: &[Case] = &[
     Case { language: "Fortran", path: "a.f90",
         base: "module demo\ncontains\n  function m() result(r)\n    integer :: r\n    r = 1\n  end function m\n  function f() result(r)\n    integer :: r\n    r = 2\n  end function f\nend module demo\n",
         comment: &[("    r = 1", "    ! note\n    r = 1"), ("  function f", "  ! between\n\n  function f")],
-        whitespace: &[("r = 1", "r=1"), ("integer :: r\n    r = 2", "integer  ::  r\n    r = 2")],
+        whitespace: &[("r = 1", "r  =  1  "), ("integer :: r\n    r = 2", "integer  ::  r\n    r = 2")],
         edit: ("r = 1", "r = 3"), edited: "demo.m" },
     Case { language: "GDScript", path: "a.gd",
         base: "extends Node\n\nfunc m():\n\treturn 1\n\nfunc f():\n\treturn 2\n",
         comment: &[("\treturn 1", "\t# note\n\treturn 1"), ("\nfunc f", "\n# between\n\nfunc f")],
-        whitespace: &[("return 1", "return  1"), ("func f():", "func f() :"), ("\nfunc f", "\n\nfunc f")],
+        whitespace: &[("return 1", "return  1"), ("func f():", "func f( ):"), ("\nfunc f", "\n\nfunc f")],
         edit: ("return 1", "return 3"), edited: "a.m" },
     Case { language: "Go", path: "a.go",
         base: "package p\n\ntype T struct{}\n\nfunc (t T) M() int {\n\treturn 1\n}\n\nfunc F() int {\n\treturn 2\n}\n",
@@ -444,7 +444,7 @@ const CASES: &[Case] = &[
     Case { language: "Verilog", path: "a.v",
         base: "module a(input x);\n  wire y;\n  assign y = 1;\nendmodule\n\nmodule b(input z);\n  wire w;\nendmodule\n",
         comment: &[("  assign y = 1;", "  // note\n  assign y = 1;"), ("\nmodule b", "\n/* between */\n\nmodule b")],
-        whitespace: &[("assign y = 1;", "assign  y=1 ;"), ("module b(input z);", "module b ( input z ) ;")],
+        whitespace: &[("assign y = 1;", "assign  y  =  1 ;"), ("module b(input z);", "module b ( input z ) ;")],
         edit: ("y = 1", "y = 3"), edited: "a" },
     Case { language: "Visual Basic .NET", path: "a.vb",
         base: "Class C\n    Function M() As Integer\n        Return 1\n    End Function\n    Function F() As Integer\n        Return 2\n    End Function\nEnd Class\n",
@@ -727,7 +727,7 @@ fn literal_that_looks_like_a_comment_is_content_in_every_verified_language() {
         ("COBOL", "a.cob", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           DISPLAY \"A *> OLD\".\n"),
         ("Visual Basic .NET", "a.vb", "Class C\n    Function M() As String\n        Return \"a ' OLD\"\n    End Function\nEnd Class\n"),
         ("GDScript", "a.gd", "func f():\n\treturn \"a # OLD\"\n"),
-        ("Robot Framework", "a.robot", "*** Keywords ***\nDo One\n    Log    \\# OLD\n"),
+        ("Robot Framework", "a.robot", "*** Keywords ***\nDo One\n    Log    a # OLD\n"),
     ];
     let mut failures = Vec::new();
     for &(language, path, base) in rows {
@@ -755,6 +755,7 @@ fn uncertain_sources_get_no_keys() {
         ("Visual Basic .NET", "a.vb", "Class C\n    Function M() As String\n        Return $\"{x}' b\"\n    End Function\nEnd Class\n"),
         ("Visual Basic .NET", "a.vb", "Class C\n    Function M() As Object\n        Return <a>it's</a>\n    End Function\nEnd Class\n"),
         ("Common Lisp", "a.lisp", "(defun f () #| never closed\n  1)\n"),
+        ("Robot Framework", "a.robot", "*** Keywords ***\nDo One\n    Log    a\\    # b\n"),
         ("Go", "a.go", "package p\n\nfunc F() int {\n\treturn (1\n}\n"),
     ];
     for &(language, path, source) in cases {
@@ -812,6 +813,81 @@ fn tool_comments_cells_and_inner_docs() {
             replies[0].module, replies[1].module,
             "{language}: {from:?} -> {to:?}"
         );
+        assert_eq!(
+            changed(&replies[0], &replies[1]),
+            Vec::<&str>::new(),
+            "{language}"
+        );
+    }
+}
+
+// SQL executable comments and optimizer hints, symbols that start with
+// punctuation, every colon-less tool word (each in a Python comment that is
+// added), and prose labels that are only comments.
+#[test]
+fn hints_symbols_tool_words_and_prose_labels() {
+    #[rustfmt::skip]
+    let real: &[(&str, &str, &str, (&str, &str))] = &[
+        ("SQL", "a.sql", "CREATE VIEW v AS SELECT 1 /*!80000 + 1 */ AS y;\n", ("+ 1", "+ 2")),
+        ("SQL", "a.sql", "CREATE VIEW v AS SELECT /*+ INDEX(t i) */ x FROM t;\n", ("INDEX(t i)", "FULL(t)")),
+        ("SQL", "a.sql", "CREATE VIEW v AS SELECT --+ INDEX(t i)\n x FROM t;\n", ("INDEX(t i)", "FULL(t)")),
+        ("Common Lisp", "a.lisp", "(defun f () (list *global* 1))\n", ("*global*", "* global*")),
+        ("Common Lisp", "a.lisp", "(defun f () (g -1))\n", ("-1", "- 1")),
+        ("Common Lisp", "a.lisp", "(defun f (&optional x) x)\n", ("&optional x", "& optional x")),
+        ("COBOL", "a.cob", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           COMPUTE X = A-1.\n", ("A-1", "A - 1")),
+        ("Pascal", "a.pas", "unit A;\ninterface\nimplementation\nfunction M: Integer;\nbegin\n  Result := 2-1;\nend;\nend.\n", ("2-1", "2 -1")),
+    ];
+    for &(language, path, base, (from, to)) in real {
+        assert!(
+            reported(language, path, base, &base.replacen(from, to, 1)),
+            "{language}: {from:?} -> {to:?} changed no key"
+        );
+    }
+    let tool_words = [
+        "noqa",
+        "nolint",
+        "nosec",
+        "type: ignore",
+        "eslint-disable-next-line no-console",
+        "prettier-ignore",
+        "istanbul ignore next",
+        "pragma: no cover",
+        "fmt: off",
+        "rustfmt::skip",
+        "clang-format off",
+        "NOLINT(bugprone)",
+        "noinspection PyUnresolved",
+        "shellcheck disable=SC2086",
+        "coverage:ignore",
+        "sourceMappingURL=a.map",
+        "pylint: disable=x",
+        "mypy: ignore-errors",
+        "ruff: noqa",
+        "yapf: disable",
+        "c8 ignore next",
+    ];
+    let base = "def f():\n    return 1\n";
+    for word in tool_words {
+        let edited = format!("def f():\n    return 1  # {word}\n");
+        assert!(
+            reported("Python", "a.py", base, &edited),
+            "# {word} changed no key"
+        );
+    }
+    #[rustfmt::skip]
+    let prose: &[(&str, &str, &str)] = &[
+        ("Rust", "a.rs", "fn f() -> i32 {\n    // SAFETY: old\n    1\n}\n"),
+        ("Go", "a.go", "package p\n\nfunc F() int {\n\t// Why: old\n\treturn 1\n}\n"),
+        ("Python", "a.py", "def f():\n    # Note: old\n    return 1\n"),
+        ("Python", "a.py", "def f():\n    # Summary: old\n    return 1\n"),
+    ];
+    for &(language, path, base) in prose {
+        let replies = parse(
+            language,
+            path,
+            &[base.to_owned(), base.replacen("old", "new", 1)],
+        );
+        assert_eq!(replies[0].module, replies[1].module, "{language}: {base:?}");
         assert_eq!(
             changed(&replies[0], &replies[1]),
             Vec::<&str>::new(),
