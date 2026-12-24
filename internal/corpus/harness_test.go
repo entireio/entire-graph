@@ -165,6 +165,15 @@ func TestGapNotesStillHold(t *testing.T) {
 func TestPlainPathMatchesGitPath(t *testing.T) {
 	skipCorpusReplay(t)
 	requireEngine(t)
+	// A plain build under a temporary directory inside a Git repository
+	// would be read as part of that repository; the corpus replay then uses
+	// the Git path only, and there is no plain path to compare.
+	if tempInsideRepository() {
+		if os.Getenv("CI") == "true" {
+			t.Fatalf("the temporary directory %s lies inside a Git repository, so the plain path cannot be compared in CI", os.TempDir())
+		}
+		t.Skipf("the temporary directory %s lies inside a Git repository; set TMPDIR outside it to compare the paths", os.TempDir())
+	}
 	compared := 0
 	for _, name := range listFixtures(t) {
 		sum := sha256.Sum256([]byte(name))
