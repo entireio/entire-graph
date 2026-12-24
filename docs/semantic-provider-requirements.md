@@ -118,8 +118,17 @@ at the Git subprocess boundary and is not part of the effective ignore policy.
 A `.graphignore` applies to its own directory and descendants. Patterns can
 use `*`, `**`, `?`, character classes such as `[a-z]` or `[!0-9]`, and backslash
 escapes such as `\!` and `\*`. A leading slash anchors a pattern at the file's
-directory. A deeper matching `.graphignore` can reopen a path with `!`. Built-in
-credential exclusions and caller policy still take precedence.
+directory. A deeper matching `.graphignore` can reopen a path with `!`. As in
+Git, no `!` rule re-includes a path below a directory that a rule excluded:
+with `gen/` then `!gen/keep.py`, `gen/keep.py` stays out, while `gen/*` then
+`!gen/keep.py` keeps it. An `--include-file` is the exception and can reopen
+paths inside an excluded directory. Built-in credential exclusions and caller
+policy still take precedence.
+
+A tracked file stays in the working-tree view when `.gitignore` or
+`.git/info/exclude` matches it, because Git does not hide tracked files and the
+committed listing keeps them. `.graphignore` and caller policy apply to tracked
+files in both views.
 
 The root `.graphignore` remains a checkout override in both views. Nested
 policies come from the selected revision for committed listings and from disk

@@ -37,6 +37,12 @@ type AnalyzeOptions struct {
 	// warnings. The budget does not limit how long the caller can spend writing
 	// that result to a stalled output stream.
 	MaxDuration time.Duration
+	// IgnoreFiles and IncludeFiles are the caller's --ignore-file and
+	// --include-file policy files, applied after .graphignore exactly as the
+	// snapshot family applies them, so a diff reports changes only for files
+	// the matching snapshot indexes. Relative paths resolve against the repo.
+	IgnoreFiles  []string
+	IncludeFiles []string
 }
 
 // AnalyzeProgressEvent reports coarse progress for a semantic diff.
@@ -142,7 +148,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	// graph never indexes still produced entity changes here. A consumer that
 	// builds its index from `snapshot` and updates it from `diff` received
 	// symbols for files that its index has no record of and never will.
-	basePolicy, headPolicy, err := newDiffIndexPolicies(ctx, objectRepo, pinnedBase, pinnedHead, rootRelativeNames, changed, overBudget)
+	basePolicy, headPolicy, err := newDiffIndexPolicies(ctx, objectRepo, pinnedBase, pinnedHead, rootRelativeNames, changed, overBudget,
+		repoRelativePolicyFiles(repo, options.IgnoreFiles), repoRelativePolicyFiles(repo, options.IncludeFiles))
 	if err != nil {
 		return Result{}, err
 	}
@@ -1217,6 +1224,12 @@ func reconcileMoves(deltas []*fileDelta) []ProviderWarning {
 }
 
 func AnalyzeCheckpoint(ctx context.Context, repo, checkpointID string) (Result, error) {
+	return AnalyzeCheckpointWithOptions(ctx, repo, checkpointID, AnalyzeOptions{})
+}
+
+// AnalyzeCheckpointWithOptions is AnalyzeCheckpoint with the caller's analysis
+// options, such as its ignore and include policy files.
+func AnalyzeCheckpointWithOptions(ctx context.Context, repo, checkpointID string, options AnalyzeOptions) (Result, error) {
 	if err := EnsureGitMetadataSafeForSubprocess(repo); err != nil {
 		return Result{}, err
 	}
@@ -1228,7 +1241,7 @@ func AnalyzeCheckpoint(ctx context.Context, repo, checkpointID string) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	result, err := AnalyzeGitRange(ctx, repo, base, head, nil)
+	result, err := AnalyzeGitRangeWithOptions(ctx, repo, base, head, nil, options)
 	if err != nil {
 		return Result{}, err
 	}
@@ -1374,6 +1387,20 @@ const (
 	// rather than guessing.
 	ambiguityMargin = 0.05
 )
+
+// repoRelativePolicyFiles anchors relative policy file paths at the caller's
+// --repo. The policy loader resolves relative paths against the directory it
+// is given, which for the diff is Git's command root rather than --repo.
+func repoRelativePolicyFiles(repo string, files []string) []string {
+	resolved := make([]string, 0, len(files))
+	for _, file := range files {
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(repo, file)
+		}
+		resolved = append(resolved, file)
+	}
+	return resolved
+}
 
 // diffIndexPolicy answers, for ONE compared tree, the question the committed-tree
 // snapshot asks of its own listing (openSource in provider.go): would the graph
@@ -1676,6 +1703,7 @@ func newDiffIndexPolicies(
 	rootRelative bool,
 	changed []gitutil.ChangedFile,
 	overBudget func() bool,
+	ignoreFiles, includeFiles []string,
 ) (diffIndexPolicy, diffIndexPolicy, error) {
 	// Nothing has been parsed yet, so a range that is already over budget will
 	// return an empty result with its budget warnings whatever the policy says.
@@ -1684,7 +1712,7 @@ func newDiffIndexPolicies(
 	if !rootRelative || overBudget() {
 		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
-	ignores, err := loadExplicitIgnoreMatcher(repo, nil, nil)
+	ignores, err := loadExplicitIgnoreMatcher(repo, ignoreFiles, includeFiles)
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
