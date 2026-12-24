@@ -994,9 +994,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
             } else if let Some(q) = before.strip_suffix('.') {
                 let q = q.trim_end();
-                let owner = &q[q
-                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                    .map_or(0, |i| i + 1)..];
+                let owner = trailing_word(q);
                 // `a.b.NAME` and `this.NAME` are not supported owners.
                 let path = q[..q.len() - owner.len()].trim_end();
                 if owner.is_empty() || path.ends_with('.') {
@@ -1004,6 +1002,13 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
                 match lang.as_str() {
                     "Java" | "C#" => self.member_constant(from, owner, name, m.start()),
+                    // A parameter or local named like the import hides it.
+                    _ if *hidden
+                        .entry((from.id.as_str(), owner))
+                        .or_insert_with(|| shadowed(&masked, from, owner)) =>
+                    {
+                        continue;
+                    }
                     _ => self.imported_constant(owner, name),
                 }
             } else {
@@ -1132,7 +1137,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         let go = self.f.language == "Go";
         let candidates = self.constants.get(name)?.clone();
         let binding = self.bindings().get(alias)?;
-        if !go && (!binding.module || binding.external_package()) {
+        if !go && (!(binding.module || binding.js_namespace) || binding.external_package()) {
             return None;
         }
         unique(candidates.into_iter().filter(|c| {
@@ -1198,14 +1203,16 @@ fn shadowed(masked: &str, from: &Symbol, name: &str) -> bool {
         // A typed local, `int LIMIT = 2;` or `for (int LIMIT : xs)`: a type
         // token before the name, and a declarator after it. A keyword before
         // the name, as in `return LIMIT;`, is a read.
-        let token = &before[before
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$')))
-            .map_or(0, |i| i + 1)..];
-        let typed = (before.ends_with(['>', ']', '?']) || !token.is_empty() && !keyword(token))
-            && (after.starts_with('=') && !after.starts_with("==")
+        let token = trailing_word(before);
+        let declarator =
+            after.starts_with('=') && !after.starts_with("==") && !after.starts_with("=>")
                 || after.starts_with(';')
-                || after.starts_with(',') && !before.ends_with(',')
-                || after.starts_with(':') && !after.starts_with("::"));
+                || after.starts_with(',') && !before.ends_with(',');
+        // `for (int LIMIT : xs)` names a plain type before the colon.
+        let typed = !token.is_empty()
+            && !keyword(token)
+            && (declarator || after.starts_with(':') && !after.starts_with("::"))
+            || closes_type(before) && declarator;
         // A parameter in the declaration's own header or a Go short
         // variable declaration.
         declared
@@ -1215,6 +1222,49 @@ fn shadowed(masked: &str, from: &Symbol, name: &str) -> bool {
                 && body[..i].contains('(')
                 && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'))
     })
+}
+
+// The trailing run of identifier bytes of `text`. Identifier bytes are ASCII,
+// so the run always starts on a character boundary.
+fn trailing_word(text: &str) -> &str {
+    let run = text
+        .bytes()
+        .rev()
+        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+        .count();
+    &text[text.len() - run..]
+}
+
+// Whether `before` ends with a type spelled with punctuation: generic
+// arguments `List<T>`, an array `int[]` or a nullable `int?`. A comparison
+// `n > LIMIT`, an arrow `=> LIMIT` or a ternary or coalescing `?` is no type.
+fn closes_type(before: &str) -> bool {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = before.as_bytes();
+    if let Some(head) = before.strip_suffix("[]") {
+        return head.as_bytes().last().copied().is_some_and(word) || closes_type(head);
+    }
+    if let Some(head) = before.strip_suffix('?') {
+        return head.as_bytes().last().copied().is_some_and(word);
+    }
+    if !before.ends_with('>') {
+        return false;
+    }
+    let mut depth = 0usize;
+    for (i, &b) in bytes.iter().enumerate().rev() {
+        match b {
+            b'>' => depth += 1,
+            b'<' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i > 0 && word(bytes[i - 1]);
+                }
+            }
+            b if word(b) || b" \t.,?[]".contains(&b) => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 // Words that can stand before a value without declaring it.

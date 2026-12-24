@@ -511,3 +511,68 @@ fn a_qualified_go_field_type_resolves_through_its_import() {
         ])
     );
 }
+
+// Comparisons, ternaries, coalescing and arrows before a name are reads.
+#[test]
+fn operators_before_a_constant_are_reads() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT } from \"./c\";\nexport function gt(n: number) { return n > LIMIT; }\nexport function tern(ok: boolean) { return ok ? LIMIT : 0; }\nexport function coalesce(x?: number) { return x ?? LIMIT; }\nexport function arrow() { const f = () => LIMIT; return f(); }\nexport function generic() { const m: Map<string, number> = new Map(); return m.size + LIMIT; }\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            // The arrow function is its own local declaration.
+            "coalesce READS_FIELD LIMIT",
+            "f READS_FIELD LIMIT",
+            "generic READS_FIELD LIMIT",
+            "gt READS_FIELD LIMIT",
+            "tern READS_FIELD LIMIT",
+        ])
+    );
+    // A generic, array or nullable type before the name declares a local.
+    let rows = edges(
+        "C#",
+        &[(
+            "A.cs",
+            "namespace S {\n  public class Box {\n    public const int Limit = 3;\n    int A() { List<int> Limit = null; return 0; }\n    int B() { int[] Limit = null; return 0; }\n    int C() { int? Limit = null; return Limit ?? 0; }\n    int D(bool ok) { return ok ? Limit : 0; }\n  }\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Box.D READS_FIELD Box.Limit"]));
+}
+
+// Non-ASCII text before a qualified read or a local never splits a character.
+#[test]
+fn non_ascii_text_before_a_constant_is_read_safely() {
+    let rows = edges(
+        "Java",
+        &[(
+            "p/Box.java",
+            "package p;\npublic class Box {\n  static final int LIMIT = 3;\n  int a() { int x = Größe.LIMIT; return x; }\n  int b() { Façade LIMIT = null; return 0; }\n  int c() { return Box.LIMIT; }\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Box.c READS_FIELD Box.LIMIT"]));
+}
+
+// A JavaScript namespace import reads the constant; a parameter of the same
+// name as the namespace hides it.
+#[test]
+fn namespace_reads_respect_javascript_imports_and_shadowing() {
+    let rows = edges(
+        "JavaScript",
+        &[
+            ("src/constants.js", "export const LIMIT = 1;\n"),
+            (
+                "src/u.js",
+                "import * as ns from \"./constants.js\";\nexport function read() { return ns.LIMIT; }\nexport function hidden(ns) { return ns.LIMIT; }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["read READS_FIELD LIMIT"]));
+}
