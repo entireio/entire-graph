@@ -575,10 +575,11 @@ impl Calls<'_> {
                     vec![]
                 }
             } else if global.is_empty() {
-                if rooted {
-                    vec![]
-                } else {
+                // Only a bare `f()` names N\f; `\Other\f()` names neither.
+                if bare && !rooted {
                     local
+                } else {
+                    vec![]
                 }
             } else {
                 match (bare, rooted) {

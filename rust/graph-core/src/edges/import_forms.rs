@@ -1575,3 +1575,20 @@ fn a_rust_module_declared_in_a_nested_block_shadows_only_there() {
         "src/jobs.rs:function:enqueue",
     );
 }
+
+#[test]
+fn a_qualified_php_call_is_not_bound_to_an_included_namesake() {
+    let page = "<?php\nnamespace App;\nrequire 'app.php';\nrequire 'other.php';\nfunction page() { \\Other\\work(); }";
+    let rows = snapshot(
+        &[
+            ("page.php", page),
+            ("app.php", "<?php\nnamespace App;\nfunction work() {}"),
+            ("other.php", "<?php\nnamespace Other;\nfunction work() {}"),
+        ],
+        true,
+    );
+    assert!(
+        edge(&rows, "CALLS", "function:page", "app.php:function:work")
+            .is_none_or(|r| r.reason != "PHP function call resolved through included file")
+    );
+}
