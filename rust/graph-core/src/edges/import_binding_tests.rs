@@ -249,6 +249,146 @@ fn rust_flat_test_module_file_is_loaded_by_its_sibling() {
 }
 
 #[test]
+fn rust_flat_test_roots_reach_only_the_modules_they_declare() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+        ("src/lib.rs", ""),
+        ("tests/other.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ("tests/helpers/x.rs", "pub fn g() -> i32 {\n    2\n}\n"),
+        // No `mod other;`: tests/other.rs is another crate.
+        (
+            "tests/integ.rs",
+            "use crate::other::f;\n#[test]\nfn t() {\n    f();\n}\n",
+        ),
+        (
+            "tests/a.rs",
+            "#[path = \"helpers/x.rs\"]\nmod util;\nuse crate::util::g;\n#[test]\nfn a() {\n    g();\n}\n",
+        ),
+        // A path alias in tests/a.rs is not a module of tests/b.rs.
+        (
+            "tests/b.rs",
+            "mod util {\n    pub fn g() -> i32 {\n        3\n    }\n}\nuse crate::util::g;\n#[test]\nfn b() {\n    g();\n}\n",
+        ),
+    ]);
+    assert!(
+        !calls(&rows, "tests/integ.rs:t")
+            .iter()
+            .any(|r| r.contains("-> tests/")),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        calls(&rows, "tests/a.rs:a"),
+        ["CALLS tests/a.rs:a -> tests/helpers/x.rs:g"]
+    );
+    assert_eq!(
+        calls(&rows, "tests/b.rs:b"),
+        ["CALLS tests/b.rs:b -> tests/b.rs:g"]
+    );
+}
+
+#[test]
+fn rust_nested_package_under_a_target_directory_keeps_its_own_root() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"app\"\n"),
+        (
+            "src/lib.rs",
+            "use foo::util::x;\nuse fixture::common::y;\npub fn run() {\n    x();\n    y();\n}\n",
+        ),
+        ("examples/foo/Cargo.toml", "[package]\nname = \"foo\"\n"),
+        ("examples/foo/src/lib.rs", "pub mod util;\npub mod app;\n"),
+        (
+            "examples/foo/src/util.rs",
+            "pub fn x() -> i32 {\n    1\n}\n",
+        ),
+        (
+            "examples/foo/src/app.rs",
+            "use crate::util::x;\npub fn a() -> i32 {\n    x()\n}\n",
+        ),
+        (
+            "examples/foo/tests/common/mod.rs",
+            "pub fn z() -> i32 {\n    4\n}\n",
+        ),
+        (
+            "examples/foo/tests/it.rs",
+            "mod common;\nuse crate::common::z;\n#[test]\nfn it() {\n    z();\n}\n",
+        ),
+        (
+            "tests/fixture/Cargo.toml",
+            "[package]\nname = \"fixture\"\n",
+        ),
+        ("tests/fixture/src/lib.rs", "pub mod common;\n"),
+        (
+            "tests/fixture/src/common.rs",
+            "pub fn y() -> i32 {\n    2\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/lib.rs:run"),
+        [
+            "CALLS src/lib.rs:run -> examples/foo/src/util.rs:x",
+            "CALLS src/lib.rs:run -> tests/fixture/src/common.rs:y",
+        ]
+    );
+    assert_eq!(
+        calls(&rows, "examples/foo/src/app.rs:a"),
+        ["CALLS examples/foo/src/app.rs:a -> examples/foo/src/util.rs:x"]
+    );
+    assert_eq!(
+        calls(&rows, "examples/foo/tests/it.rs:it"),
+        ["CALLS examples/foo/tests/it.rs:it -> examples/foo/tests/common/mod.rs:z"]
+    );
+}
+
+#[test]
+fn java_static_import_binds_only_its_declaring_class() {
+    let rows = graph(&[
+        (
+            "src/pkg/Utils.java",
+            "package pkg;\n\npublic class Utils {\n    public static int foo() {\n        return 1;\n    }\n}\n",
+        ),
+        (
+            "src/pkg/Decoy.java",
+            "package pkg;\n\npublic class Decoy {\n    public static int foo() {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "src/local/Tools.java",
+            "package local;\n\npublic class Tools {\n    public static int run() {\n        return 3;\n    }\n}\n",
+        ),
+        (
+            "src/app/App.java",
+            "package app;\n\nimport static pkg.Utils.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
+        ),
+        // A commented-out static import binds nothing.
+        (
+            "src/app/Commented.java",
+            "package app;\n\n/*\nimport static external.Tools.run;\n*/\nimport static local.Tools.*;\n\npublic class Commented {\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+        // The imported workspace class may inherit the member.
+        (
+            "src/inh/Base.java",
+            "package inh;\n\npublic class Base {\n    public static int inherited() {\n        return 4;\n    }\n}\n",
+        ),
+        ("src/inh/Child.java", "package inh;\n\npublic class Child extends Base {\n}\n"),
+        (
+            "src/app/Inherits.java",
+            "package app;\n\nimport static inh.Child.inherited;\n\npublic class Inherits {\n    public int go() {\n        return inherited();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/Inherits.java:Inherits.go"),
+        ["CALLS src/app/Inherits.java:Inherits.go -> src/inh/Base.java:Base.inherited"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/pkg/Utils.java:Utils.foo"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Commented.java:Commented.go"),
+        ["CALLS src/app/Commented.java:Commented.go -> src/local/Tools.java:Tools.run"]
+    );
+}
+
+#[test]
 fn java_external_imports_never_bind_workspace_symbols() {
     let rows = graph(&[
         (

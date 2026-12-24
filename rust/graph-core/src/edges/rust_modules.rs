@@ -13,15 +13,20 @@ pub(super) struct Registry {
     // `crate::` in tests/integ.rs names tests/integ.rs, so its modules
     // (tests/common/mod.rs) live under a target key, never the library.
     targets: Vec<Target>,
+    // Package directories: a nested package owns its files, even under
+    // an enclosing package's tests/, examples/ or benches/.
+    packages: Vec<String>,
 }
 
 const TARGET_DIRS: [&str; 3] = ["tests", "examples", "benches"];
 
 struct Target {
+    dir: String,
     prefix: String,
     krate: String,
-    // tests/*.rs: every top-level file is a crate root. tests/name/main.rs:
-    // only main.rs is, and its siblings are its modules.
+    // tests/*.rs: every top-level file is a crate root, keyed `krate/stem`,
+    // and the files below the directory are modules any root may declare.
+    // tests/name/main.rs: only main.rs is, and its siblings are its modules.
     flat: bool,
 }
 
@@ -150,11 +155,13 @@ impl Registry {
             // The `#` keeps a target key from ever matching a crate name.
             for kind in TARGET_DIRS {
                 this.targets.push(Target {
+                    dir: dir.to_owned(),
                     prefix: format!("{}/", clean(dir, kind)),
                     krate: format!("{package}#{kind}"),
                     flat: true,
                 });
             }
+            this.packages.push(dir.to_owned());
             packages.insert(dir.to_owned(), package.clone());
             this.crates.insert(package.clone());
             this.roots.push((format!("{root}/"), package));
@@ -173,6 +180,7 @@ impl Registry {
                 continue;
             };
             this.targets.push(Target {
+                dir: dir.to_owned(),
                 prefix: format!("{parent}/{name}/"),
                 krate: format!("{package}#{kind}/{name}"),
                 flat: false,
@@ -188,20 +196,30 @@ impl Registry {
                 continue;
             }
             let (current, package) = this.context(&file.path);
-            let package = package.to_owned();
-            // Every tests/*.rs is a root of its own: none of them is the
-            // target key, or `crate::inline::f` in one would reach another.
-            // Each is also the module a sibling root loads by `mod name;`.
+            if !current.is_empty() {
+                this.modules.entry(current.clone()).or_insert(i);
+            }
+            let source = String::from_utf8_lossy(&file.content);
             let flat_root = this
                 .target(&file.path)
                 .filter(|(stem, target)| target.flat && !stem.contains('/'))
                 .map(|(stem, target)| join(&target.krate, stem));
-            if let Some(key) = flat_root {
-                this.modules.entry(key).or_insert(i);
-            } else if !current.is_empty() {
-                this.modules.entry(current.clone()).or_insert(i);
+            if let Some(shared) = flat_root {
+                // A flat root is also the module a sibling loads with
+                // `mod name;`. Only the modules a root declares are its own:
+                // tests/integ.rs reaches tests/common/mod.rs by `mod common;`.
+                let krate = shared.rsplit_once("::").map_or("", |p| p.0).to_owned();
+                this.modules.entry(shared).or_insert(i);
+                let masked = resolver::masked(&source);
+                for c in re!(
+                    r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
+                )
+                .captures_iter(&masked)
+                {
+                    this.aliases
+                        .insert(join(&current, &c[1]), join(&krate, &c[1]));
+                }
             }
-            let source = String::from_utf8_lossy(&file.content);
             for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
                 let (target,_) = this.context(&clean(directory(&file.path),&c[1]));
                 if !target.is_empty() { this.aliases.insert(join(&current,&c[2]),target); }
@@ -232,25 +250,32 @@ impl Registry {
 
     // The target crate a file belongs to, with its path stem in that target.
     fn target<'a>(&self, path: &'a str) -> Option<(&'a str, &Target)> {
-        self.targets.iter().find_map(|t| {
+        let (stem, target) = self.targets.iter().find_map(|t| {
             let stem = path.strip_prefix(&t.prefix)?.strip_suffix(".rs")?;
             Some((stem, t))
-        })
+        })?;
+        let inside = |dir: &str| {
+            dir.is_empty() || path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
+        };
+        let nested = self
+            .packages
+            .iter()
+            .any(|dir| dir.len() > target.dir.len() && inside(dir));
+        (!nested).then_some((stem, target))
     }
 
-    fn context(&self, path: &str) -> (String, &str) {
+    fn context(&self, path: &str) -> (String, String) {
         if let Some((stem, target)) = self.target(path) {
-            let root = if target.flat {
-                !stem.contains('/')
-            } else {
-                stem == "main"
-            };
-            let module = if root {
+            if target.flat && !stem.contains('/') {
+                let krate = format!("{}/{stem}", target.krate);
+                return (krate.clone(), krate);
+            }
+            let module = if stem == "main" && !target.flat {
                 String::new()
             } else {
                 stem.strip_suffix("/mod").unwrap_or(stem).replace('/', "::")
             };
-            return (join(&target.krate, &module), &target.krate);
+            return (join(&target.krate, &module), target.krate.clone());
         }
         let Some((rel, package)) = self
             .roots
@@ -258,10 +283,10 @@ impl Registry {
             .find_map(|(prefix, package)| path.strip_prefix(prefix).map(|p| (p, package.as_str())))
             .or_else(|| path.strip_prefix("src/").map(|p| (p, "")))
         else {
-            return (String::new(), &self.default_crate);
+            return (String::new(), self.default_crate.clone());
         };
         let Some(stem) = rel.strip_suffix(".rs") else {
-            return (String::new(), package);
+            return (String::new(), package.to_owned());
         };
         let module = match stem {
             "lib" | "main" => String::new(),
@@ -270,9 +295,9 @@ impl Registry {
         (
             join(package, &module),
             if package.is_empty() {
-                &self.default_crate
+                self.default_crate.clone()
             } else {
-                package
+                package.to_owned()
             },
         )
     }
@@ -284,7 +309,7 @@ impl Registry {
         let spec = normalize(spec);
         let (current, package) = self.context(path);
         let mut key = match spec.split_once("::").unwrap_or((spec, "")) {
-            ("crate", rest) => join(package, rest),
+            ("crate", rest) => join(&package, rest),
             ("self" | "super", _) if spec.contains("::") => relative(&current, spec),
             (head, _) if self.crates.contains(head) => spec.to_owned(),
             _ => return None,

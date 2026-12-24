@@ -320,6 +320,7 @@ impl Calls<'_> {
             }
             if js(lang) && !bound.missing_alias {
                 let mut exported = candidates
+                    .clone()
                     .filter(|s| resolver::exported(s.signature.trim().as_bytes(), name.as_bytes()));
                 if let (Some(s), None) = (exported.next(), exported.next()) {
                     return vec![build(
@@ -352,8 +353,11 @@ impl Calls<'_> {
                 )];
             }
             // An explicit binding suppresses the workspace fallback, even
-            // when only the external module is present.
-            return vec![];
+            // when only the external module is present. A Java static import
+            // of a workspace class may name a member that class inherits.
+            if lang != "Java" || bound.resolved.is_empty() {
+                return vec![];
+            }
         }
         if matches!(lang, "Go" | "Dart") {
             let mut siblings = candidates.clone().filter(|s| {

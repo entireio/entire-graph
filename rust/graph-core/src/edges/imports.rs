@@ -76,7 +76,10 @@ impl Binding<'_> {
         }
         // A resolved module must not match unrelated declarations that
         // happen to share its basename or package directory.
+        // A Java static import names its declaring class, never a package:
+        // a same-named member of another class in that package is a decoy.
         if self.missing_alias
+            || extension(path) == "java"
             || (!self.resolved.is_empty()
                 && (js_importer(path) || matches!(extension(path), "py" | "pyi" | "php" | "rs")))
         {
@@ -829,9 +832,11 @@ pub(super) fn declarations<'a>(
                 // A static import names the class that declares the member.
                 // The binding resolves through that class, so an external
                 // import never falls back to a same-named workspace method.
+                // Commented-out imports must not bind a name.
+                let masked = resolver::masked(content);
                 let imported =
                     re!(r"(?m)^\s*import\s+static\s+([A-Za-z_][\w.]*)\.([A-Za-z_]\w*)\s*;");
-                for c in imported.captures_iter(content) {
+                for c in imported.captures_iter(&masked) {
                     bind(&c[2], &c[1]);
                 }
             }
