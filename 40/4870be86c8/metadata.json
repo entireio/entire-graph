@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "404870be86c8",
+  "strategy": "manual-commit",
+  "branch": "codex/3539-check-gate",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/check_gate_test.go",
+    "mise.toml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/40/4870be86c8/0/metadata.json",
+      "transcript": "/40/4870be86c8/0/full.jsonl",
+      "compact_transcript": "/40/4870be86c8/0/transcript.jsonl",
+      "content_hash": "/40/4870be86c8/0/content_hash.txt",
+      "prompt": "/40/4870be86c8/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 77,
+    "cache_creation_tokens": 59131,
+    "cache_read_tokens": 4626508,
+    "output_tokens": 30181,
+    "api_call_count": 39
+  },
+  "redaction": {
+    "replacements": 8,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 6,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "2eeb9e2f6b891618051c9e1dfb653a197dfdc59a"
+  ]
+}
