@@ -246,3 +246,22 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
     let shadows = super::kotlin::shadows(&from, block, &Default::default(), |_| true);
     assert!(shadows.is_empty());
 }
+
+#[test]
+fn a_local_aliasing_the_object_keeps_the_object() {
+    let source = "package ui\nobject Fallback { fun icon() = 1 }\nclass Other { fun icon() = 3 }\nclass Panel {\n    fun alias() { val Fallback = Fallback; Fallback.icon() }\n    fun qualified() {\n        val Fallback = ui.Fallback\n        Fallback.icon()\n    }\n    fun unknown(make: () -> Other) { val Fallback = make(); Fallback.icon() }\n}\n";
+    let all = relations(&[("A.kt", source)]);
+    let calls = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && !r.ends_with("-> make"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(calls("Panel.alias"), ["CALLS Panel.alias -> Fallback.icon"]);
+    assert_eq!(
+        calls("Panel.qualified"),
+        ["CALLS Panel.qualified -> Fallback.icon"]
+    );
+    // A value of unknown type is still not the object.
+    assert_eq!(calls("Panel.unknown"), Vec::<&str>::new());
+}

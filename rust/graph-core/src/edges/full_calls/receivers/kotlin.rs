@@ -170,6 +170,12 @@ pub(super) fn shadows(
                         .map(|t| t[1].to_owned())
                 })
                 .or_else(|| {
+                    // An alias of an object, as in `val Fallback = Fallback`.
+                    re!(r"^\s*=\s*(?:[a-z_]\w*\.)*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$")
+                        .captures(&block[whole.end()..start])
+                        .map(|t| t[1].to_owned())
+                })
+                .or_else(|| {
                     methods
                         .get(name)
                         .filter(|(_, s)| matches!(s, Source::Local | Source::Factory))
