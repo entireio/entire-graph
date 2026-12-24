@@ -344,7 +344,12 @@ fn type_parameter<'a>(
         |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
     match state {
         Generics::Candidates(names) if candidate(names) => {
-            let scopes = generics::scopes(&f.path, &f.language, &f.content);
+            let scan = || generics::scopes(&f.path, &f.language, &f.content);
+            let scopes = if let Some(facts) = &f.facts {
+                facts.scopes.get_or_init(scan).clone()
+            } else {
+                scan()
+            };
             *state = Generics::Parsed(names.take(), scopes);
         }
         Generics::Parsed(names, _) if candidate(names) => {}

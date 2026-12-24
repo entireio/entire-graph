@@ -15,6 +15,7 @@ extern "C" {
 /// does, so an enclosing parameter of that name is not in scope inside it.
 /// `assigned` marks a scope of Python TypeVar assignments, in a module, class
 /// body or function body, which a known nearer binding of the name overrides.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Scope {
     start: usize,
     end: usize,

@@ -31,22 +31,22 @@ impl<'a> Index<'a> {
             .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
             .map(|s| (s.source_start_byte, &s.id))
             .collect();
-        crate::syntax::go_values::scan(src, |site| {
-            let (from, to) = if let Some(receiver) = site.receiver {
+        let resolve = |site: &crate::syntax::go_values::Site| {
+            let (from, to) = if let Some(receiver) = &site.receiver {
                 let Some(&id) = owners.get(&receiver.offset) else {
                     return;
                 };
                 let Some(mut owner) = self
-                    .value_target(&f.path, &f.path, receiver.typ)
+                    .value_target(&f.path, &f.path, &receiver.typ)
                     .filter(|s| is_type(s))
                 else {
                     return;
                 };
-                if let Some(field) = receiver.field {
+                if let Some(field) = &receiver.field {
                     let Some(member) = self
                         .fields
                         .get(owner.id.as_str())
-                        .and_then(|m| m.get(field))
+                        .and_then(|m| m.get(field.as_str()))
                     else {
                         return;
                     };
@@ -62,7 +62,7 @@ impl<'a> Index<'a> {
                     owner = target;
                 }
                 let Some(to) = unique(
-                    self.named(receiver.method)
+                    self.named(&receiver.method)
                         .iter()
                         .copied()
                         .filter(|s| s.kind == "method" && s.container_id == owner.id),
@@ -71,7 +71,7 @@ impl<'a> Index<'a> {
                 };
                 (id, to)
             } else {
-                let Some(to) = self.value_target(&f.path, &f.path, site.text) else {
+                let Some(to) = self.value_target(&f.path, &f.path, &site.text) else {
                     return;
                 };
                 (&f.id, to)
@@ -112,11 +112,20 @@ impl<'a> Index<'a> {
                 .into(),
                 target_kind: "symbol".into(),
                 evidence: vec![Evidence::new(
-                    evidence, &f.path, site.start, site.end, site.text,
+                    evidence, &f.path, site.start, site.end, &site.text,
                 )],
                 provenance: "EXTRACTED".into(),
                 ..Default::default()
             })
-        });
+        };
+        if let Some(facts) = &f.facts {
+            let sites = facts
+                .values
+                .get_or_init(|| crate::syntax::go_values::collect(src));
+            sites.iter().for_each(resolve);
+        } else {
+            let mut resolve = resolve;
+            crate::syntax::go_values::scan(src, |site| resolve(&site));
+        }
     }
 }

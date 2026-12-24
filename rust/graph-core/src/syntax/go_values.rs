@@ -3,21 +3,29 @@
 use super::*;
 use std::collections::HashMap;
 
-pub(crate) struct Site<'a> {
-    pub(crate) text: &'a str,
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Site {
+    pub(crate) text: String,
     pub(crate) start: usize,
     pub(crate) end: usize,
-    pub(crate) receiver: Option<Receiver<'a>>,
+    pub(crate) receiver: Option<Receiver>,
 }
 
-pub(crate) struct Receiver<'a> {
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Receiver {
     pub(crate) offset: usize,
-    pub(crate) typ: &'a str,
-    pub(crate) field: Option<&'a str>,
-    pub(crate) method: &'a str,
+    pub(crate) typ: String,
+    pub(crate) field: Option<String>,
+    pub(crate) method: String,
 }
 
-pub(crate) fn scan<'a>(src: &'a str, mut emit: impl FnMut(Site<'a>)) {
+pub(crate) fn collect(src: &str) -> Vec<Site> {
+    let mut sites = Vec::new();
+    scan(src, |site| sites.push(site));
+    sites
+}
+
+pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site)) {
     static VAR: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?:^|[;\n]|\*/)\s*var\b").unwrap());
     static ARG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -44,7 +52,7 @@ pub(crate) fn scan<'a>(src: &'a str, mut emit: impl FnMut(Site<'a>)) {
     let text = |n: Node| &src[n.start()..n.end()];
     let mut add = |n: Node, receiver| {
         emit(Site {
-            text: text(n),
+            text: text(n).into(),
             start: unsafe { ts_node_start_point(n).row } as usize + 1,
             end: unsafe { ts_node_end_point(n).row } as usize + 1,
             receiver,
@@ -207,9 +215,9 @@ pub(crate) fn scan<'a>(src: &'a str, mut emit: impl FnMut(Site<'a>)) {
                     arg,
                     Some(Receiver {
                         offset: decl.start(),
-                        typ,
-                        field,
-                        method: text(method),
+                        typ: typ.into(),
+                        field: field.map(String::from),
+                        method: text(method).into(),
                     }),
                 );
             }

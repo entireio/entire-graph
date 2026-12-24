@@ -81,8 +81,38 @@ pub struct Parsed {
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
 }
+// Only file-local syntax belongs here. These scans are demand-driven:
+// a new declaration elsewhere may require a previously unused scan.
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LocalFacts {
+    #[serde(with = "lazy_facts")]
+    pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
+    #[serde(with = "lazy_facts")]
+    pub scopes: std::sync::OnceLock<Vec<crate::syntax::generics::Scope>>,
+}
+mod lazy_facts {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::OnceLock;
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        cell: &OnceLock<T>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        cell.get().serialize(s)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<OnceLock<T>, D::Error> {
+        Ok(Option::<T>::deserialize(d)?
+            .map(OnceLock::from)
+            .unwrap_or_default())
+    }
+}
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub(crate) facts: Option<Box<LocalFacts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     #[serde(skip)]

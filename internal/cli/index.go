@@ -31,6 +31,7 @@ type indexFlags struct {
 }
 
 type indexResponse struct {
+	PhaseTimings    sem.IndexTimings       `json:"phase_timings_ms"`
 	FormatVersion   int                    `json:"format_version"`
 	Provider        string                 `json:"provider"`
 	ProviderVersion string                 `json:"provider_version"`
@@ -38,6 +39,7 @@ type indexResponse struct {
 	Commit          string                 `json:"commit"`
 	Tree            string                 `json:"tree"`
 	Profile         string                 `json:"profile"`
+	FilesReused     int                    `json:"files_reused"`
 	IndexCacheHit   bool                   `json:"index_cache_hit"`
 	IndexLatencyMS  int64                  `json:"index_latency_ms"`
 	Counts          sem.ProviderStats      `json:"counts"`
@@ -96,12 +98,16 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if cacheDir == "" {
 		return errors.New("index requires --cache-dir or ENTIRE_PLUGIN_DATA_DIR: this platform has no resolvable per-user cache directory")
 	}
+	var reused int
+	var timings sem.IndexTimings
 	snapOptions := sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Profile:      profile,
-		IgnoreFiles:  flags.IgnoreFiles,
-		IncludeFiles: flags.IncludeFiles,
-		ForceRebuild: flags.Force,
+		IndexFilesReused: &reused,
+		IndexTimings:     &timings,
+		NoNetwork:        true,
+		Profile:          profile,
+		IgnoreFiles:      flags.IgnoreFiles,
+		IncludeFiles:     flags.IncludeFiles,
+		ForceRebuild:     flags.Force,
 	}
 	// Draw a live progress bar on stderr when it's a terminal. It only fires on a
 	// cache miss (the build emits the events); a cache hit returns instantly with
@@ -155,6 +161,8 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		Commit:          header.Commit,
 		Tree:            header.Tree,
 		Profile:         header.Profile,
+		FilesReused:     reused,
+		PhaseTimings:    timings,
 		IndexCacheHit:   cacheHit,
 		IndexLatencyMS:  time.Since(started).Milliseconds(),
 		Counts:          header.Stats,
@@ -262,6 +270,9 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 		fmt.Fprintf(w, "  built in %s\n", time.Duration(r.IndexLatencyMS)*time.Millisecond)
 	}
 
+	t := r.PhaseTimings
+	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
+	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
 	c := r.Counts
 	fmt.Fprintf(w, "  %s of %s files parsed · %s symbols · %s relations\n",
 		humanInt(int64(c.ParsedFiles)), humanInt(int64(c.Files)),

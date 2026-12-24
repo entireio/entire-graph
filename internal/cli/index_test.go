@@ -59,6 +59,9 @@ func ValidateToken(token string) bool { return token != "" }
 	}
 
 	second := run()
+	if first.FilesReused != 0 || second.FilesReused != 1 {
+		t.Fatalf("cold/warm files reused = %d/%d", first.FilesReused, second.FilesReused)
+	}
 	if !second.IndexCacheHit {
 		t.Fatal("second index did not hit cache")
 	}

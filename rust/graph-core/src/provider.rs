@@ -6,6 +6,8 @@ use std::io::{self, BufRead, Write};
 
 #[derive(Deserialize)]
 struct Request {
+    #[serde(default)]
+    capture_facts: bool,
     version: u32,
     key: String,
     profile: String,
@@ -26,6 +28,7 @@ struct Source {
     // Only supplied for verified, unchanged inputs. Read the private
     // metadata one symbol at a time after the source bytes.
     cached: Option<usize>,
+    facts: Option<Box<LocalFacts>>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +166,8 @@ pub(crate) fn run() -> io::Result<()> {
                 crate::inventory::classify_content(&src.path, &src.language, &content).to_owned()
             };
             inv.files.push(File {
+                facts: (req.capture_facts && inv.full && !src.skip)
+                    .then(|| src.facts.unwrap_or_default()),
                 symbols,
                 id: src.id,
                 path: src.path,
@@ -257,6 +262,7 @@ pub(crate) fn run() -> io::Result<()> {
     }
     inv.files.retain(|f| !f.language.is_empty());
     out.flush()?;
+    let mut captured = std::collections::BTreeMap::new();
     let mut status = Ok(());
     let mut emit = |mut r: Relation| {
         if status.is_ok() {
@@ -276,11 +282,28 @@ pub(crate) fn run() -> io::Result<()> {
     } else {
         crate::resolve_base_relations(&mut inv, &mut emit);
         if inv.full {
+            if req.capture_facts {
+                for f in &mut inv.files {
+                    if let Some(facts) = f.facts.take() {
+                        if !f.cached
+                            && (facts.values.get().is_some() || facts.scopes.get().is_some())
+                        {
+                            captured.insert(f.path.clone(), facts);
+                        }
+                    }
+                }
+            }
             // The provider only needs diagnostics after similarity.
             crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut emit);
         }
     }
     status?;
+    for (path, facts) in captured {
+        row(
+            &mut out,
+            serde_json::json!({"record_type":"facts","path":path,"facts":facts}),
+        )?;
+    }
     row(
         &mut out,
         serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings}),

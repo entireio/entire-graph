@@ -207,6 +207,20 @@ for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
+On a new tree, the native indexer can reuse declarations from the previous
+index across commits and branches. A local pack under `extraction/v1`
+matches each path, language and SHA-256 of the source bytes within the same
+repository, engine and index settings. It also retains type parameter scopes and Go
+value references before target lookup. Graph resolves relations against the current sources
+and refreshes commit history. Files with diagnostics, registration aliases
+or unsupported private metadata may need a fresh parse. Spooling builds
+skip this optimization. The pack has a 64 MiB payload budget.
+
+The text summary and JSON `files_reused` count files whose declarations
+were reused. A complete snapshot hit reports all parsed files and sets
+`index_cache_hit`. Partial reuse leaves that flag false. `--force` bypasses
+both reads and refreshes the caches after a successful build.
+
 A `--head` answer from `query`, `def`, `explain`, `neighbors` or `impact`
 names each file it located or quoted that differs in the working tree, with
 the run warning `W_HEAD_WORKTREE_DIFFERS` (one per file, in `warnings`, and
