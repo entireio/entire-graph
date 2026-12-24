@@ -348,11 +348,7 @@ impl<'a> Index<'a> {
     ) -> &'s str {
         if file.language == "C#" {
             let (root, rest) = name.split_once('.').unwrap_or((name, ""));
-            return match self.csharp_alias(
-                &file.path,
-                from.map_or(0, |s| s.source_start_byte),
-                root,
-            ) {
+            return match self.csharp_alias(file, from.map_or(0, |s| s.source_start_byte), root) {
                 Some(target) if rest.is_empty() => target.rsplit('.').next().unwrap(),
                 _ => name,
             };
@@ -493,8 +489,13 @@ impl<'a> Index<'a> {
     }
 
     // The type or namespace a C# using alias names at this offset.
-    pub(super) fn csharp_alias(&self, path: &str, at: usize, name: &str) -> Option<&str> {
-        self.csharp_scopes(path, at)
+    // A type of the same name declared in this file (for example a nested
+    // class) is found before the alias.
+    pub(super) fn csharp_alias(&self, file: &File, at: usize, name: &str) -> Option<&str> {
+        if file.symbols.iter().any(|s| is_type(s) && s.name == name) {
+            return None;
+        }
+        self.csharp_scopes(&file.path, at)
             .find_map(|s| s.csharp_aliases.get(name))
             .map(|(target, _)| target.as_str())
     }
@@ -760,7 +761,7 @@ impl<'a> Index<'a> {
                 if let Some(full) = spelling.strip_prefix("global::") {
                     return self.scoped_target(file, candidates.filter(|s| path(s) == Some(full)));
                 }
-                if let Some(target) = self.csharp_alias(&file.path, at, root) {
+                if let Some(target) = self.csharp_alias(file, at, root) {
                     let full = format!("{target}{}", &spelling[root.len()..]);
                     return self.scoped_target(
                         file,

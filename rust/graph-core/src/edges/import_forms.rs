@@ -1064,3 +1064,16 @@ namespace Acme.App {
     absent(&rows, "CONSTRUCTS", "method:User.Run", "class:Widget");
     resolved(&rows, "CONSTRUCTS", "method:User.Make", "B.cs:class:Widget");
 }
+
+#[test]
+fn a_csharp_nested_type_hides_an_alias() {
+    let user = "using W = Acme.Util.Widget;
+namespace Acme.App {
+  public class User {
+    class W {}
+    public void Run() { var w = new W(); }
+  }
+}";
+    let rows = snapshot(&[("A.cs", user), ("B.cs", CSHARP_UTIL)], true);
+    absent(&rows, "CONSTRUCTS", "method:User.Run", "B.cs:class:Widget");
+}
