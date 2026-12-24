@@ -17,7 +17,7 @@ cargo build --manifest-path rust/graph-core/Cargo.toml --release --locked
 cargo test --manifest-path rust/graph-core/Cargo.toml --release --locked
 ```
 
-`tests/grammar_pin.rs` indexes every file in `tests/data/grammar-pin`, one
+`tests/grammar_pin.rs` indexes every file in `tests/testdata/grammar-pin`, one
 corpus of valid constructs per grammar-backed language. Each file must index
 without a partial failure and keep every declaration named by a
 `pin: <kind> <qualified name>` comment, because a grammar can also drop a

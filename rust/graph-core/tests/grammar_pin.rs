@@ -1,5 +1,5 @@
 // Pin the vendored grammars to a corpus of valid constructs. Every file in
-// tests/data/grammar-pin must index without a partial failure and keep each
+// tests/testdata/grammar-pin must index without a partial failure and keep each
 // declaration named by a "pin: <kind> <qualified name>" comment. A grammar
 // can also lose a declaration without an error node, so the pins matter as
 // much as the failures: a grammar update that drops either fails here.
@@ -56,7 +56,7 @@ fn language(path: &Path) -> &'static str {
 
 #[test]
 fn grammar_pin_corpus_parses_cleanly() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/grammar-pin");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/testdata/grammar-pin");
     let mut files: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
         .map(|e| e.unwrap().path())
