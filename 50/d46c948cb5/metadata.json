@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "50d46c948cb5",
+  "strategy": "manual-commit",
+  "branch": "codex/3544-secret-redaction",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/trust-and-security.md",
+    "internal/redact/redact.go",
+    "internal/redact/testdata/secret-cases.json",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/secrets.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/50/d46c948cb5/0/metadata.json",
+      "transcript": "/50/d46c948cb5/0/full.jsonl",
+      "compact_transcript": "/50/d46c948cb5/0/transcript.jsonl",
+      "content_hash": "/50/d46c948cb5/0/content_hash.txt",
+      "prompt": "/50/d46c948cb5/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 34301,
+    "cache_read_tokens": 13938490,
+    "output_tokens": 24420,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 394,
+    "layers": {
+      "betterleaks": 252,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 107,
+      "credentialed_uri": 43,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1f3164e9bb5e7d1cc18a379dffcccd9487d9d231"
+  ]
+}
