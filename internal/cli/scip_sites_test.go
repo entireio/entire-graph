@@ -341,3 +341,61 @@ func TestSCIPPositionProfiles(t *testing.T) {
 		}
 	})
 }
+
+func TestSCIPWholeLineRangesStopAtSnapshotEOF(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	git(t, repo, "config", "core.autocrlf", "false")
+	const prefix = "package p\r\nfunc target() {}\r\n"
+	const last = "func use() { target(); _ = \"🐈\" }"
+	write(t, repo, "bytes.go", prefix+last)
+	write(t, repo, "body.go", "package p\nfunc other() {\n _ = 1\n}")
+	write(t, repo, ".gitignore", "foo\nbar\n")
+	write(t, repo, "empty.html", "")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "unterminated final line")
+	write(t, repo, "bytes.go", prefix+last+"\r\n")
+
+	for _, tc := range []struct{ engine, profile string }{
+		{"rust", "full"}, {"rust", "fast"}, {"rust", "syntax-only"}, {"go", "full"},
+	} {
+		t.Run(tc.engine+"/"+tc.profile, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
+			index, _ := exportSCIPSites(t, repo, "--profile", tc.profile)
+			eof := scippb.Position{Line: 2, Character: int32(len(last))}
+			check := func(path string, line int32, def, enclosing bool, end scippb.Position) {
+				t.Helper()
+				for _, doc := range index.Documents {
+					if doc.RelativePath != path {
+						continue
+					}
+					for _, occ := range doc.Occurrences {
+						r, ok := occ.SourceRange()
+						if !ok || r.Start.Line != line || scippb.SymbolRole_Definition.Matches(occ) != def {
+							continue
+						}
+						if enclosing {
+							r, ok = occ.EnclosingSourceRange()
+						}
+						if !ok || r.Start != (scippb.Position{Line: line}) || r.End != end {
+							t.Errorf("%s: got %v (present=%v), want %d:0 to %v", path, r, ok, line, end)
+						}
+						return
+					}
+				}
+				t.Errorf("missing occurrence in %s on line %d", path, line)
+			}
+			check("bytes.go", 2, true, false, eof)
+			check("body.go", 1, true, true, scippb.Position{Line: 3, Character: 1})
+			check(".gitignore", 0, true, true, scippb.Position{Line: 2})
+			check("empty.html", 0, true, false, scippb.Position{})
+			if tc.engine == "go" {
+				check("bytes.go", 2, false, false, eof)
+			}
+			index, _ = exportSCIPSites(t, repo, "--profile", tc.profile, "--worktree")
+			check("bytes.go", 2, true, false, scippb.Position{Line: 3})
+		})
+	}
+}

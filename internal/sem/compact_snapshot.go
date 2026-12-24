@@ -11,6 +11,7 @@ import (
 	stdhash "hash"
 	"io"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -332,6 +333,7 @@ type SCIPSnapshotEncoder struct {
 	header    *SnapshotHeader
 	summary   *SnapshotSummary
 	files     map[string]FileRecord
+	fileEnds  map[string]scippb.Position
 	externals map[string]ExternalRecord
 	symbols   map[string]SymbolRecord
 	relations []RelationRecord
@@ -585,7 +587,9 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		}
 		info.SignatureDocumentation = scipSignatureDocumentation(record.Language, record.Signature)
 		if record.ContainerID != "" {
-			info.EnclosingSymbol = symbols[record.ContainerID]
+			if parent := encoder.symbols[record.ContainerID]; !parent.Local || parent.FilePath == record.FilePath {
+				info.EnclosingSymbol = symbols[record.ContainerID]
+			}
 		}
 		if record.QualifiedName != "" && record.QualifiedName != record.Name {
 			info.Documentation = append(info.Documentation, record.QualifiedName)
@@ -599,9 +603,9 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 			// multi-line function matched both the definition and whatever
 			// reference sat on that line. The full span is what enclosing_range
 			// is for.
-			occurrence := scipOccurrenceFromLines(record.StartLine, record.StartLine, scipID, int32(scippb.SymbolRole_Definition))
+			occurrence := encoder.occurrenceFromLines(record.FilePath, record.StartLine, record.StartLine, scipID, int32(scippb.SymbolRole_Definition))
 			if record.EndLine > record.StartLine {
-				occurrence.SetEnclosingSourceRange(scipRangeFromLines(record.StartLine, record.EndLine))
+				occurrence.SetEnclosingSourceRange(encoder.rangeFromLines(record.FilePath, record.StartLine, record.EndLine))
 			}
 			doc.Occurrences = append(doc.Occurrences, occurrence)
 			encoder.note.EmittedDefinitions++
@@ -648,7 +652,7 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 				continue
 			}
 			if relationType == "CONTAINS" {
-				if _, ok := encoder.symbols[relation.FromID]; !ok {
+				if parent, ok := encoder.symbols[relation.FromID]; !ok || (parent.Local && parent.FilePath != child.FilePath) {
 					encoder.note.MissingSourceRelations++
 					continue
 				}
@@ -681,17 +685,16 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 			}
 		}
 		target := symbols[relation.ToID]
-		targetKind := ""
-		if record, ok := encoder.symbols[relation.ToID]; ok {
-			targetKind = record.Kind
-		}
-		if target == "" {
+		record, internal := encoder.symbols[relation.ToID]
+		targetKind := record.Kind
+		if !internal {
 			target = externals[relation.ToID]
-			if record, ok := encoder.externals[relation.ToID]; ok {
-				targetKind = record.Kind
-			}
+			targetKind = encoder.externals[relation.ToID].Kind
 		}
-		if target == "" {
+		// A heuristic edge can point into a closure in another file. Its
+		// "local N" would resolve to nothing or, worse, an unrelated symbol
+		// with the same counter in the source document.
+		if target == "" || (record.Local && !encoder.sourceInDocument(relation.FromID, record.FilePath)) {
 			encoder.note.MissingTargetRelations++
 			if measured != nil {
 				measured.project(encoder, relation, "", sites, documents)
@@ -731,11 +734,11 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		}
 		emitted := false
 		for _, evidence := range relation.Evidence {
-			if evidence.FilePath == "" || evidence.StartLine <= 0 {
+			if evidence.FilePath == "" || evidence.StartLine <= 0 || (record.Local && evidence.FilePath != record.FilePath) {
 				continue
 			}
 			doc := documentFor(evidence.FilePath, "")
-			doc.Occurrences = append(doc.Occurrences, scipOccurrenceFromLines(evidence.StartLine, evidence.EndLine, target, scipRoles(relationType)))
+			doc.Occurrences = append(doc.Occurrences, encoder.occurrenceFromLines(evidence.FilePath, evidence.StartLine, evidence.EndLine, target, scipRoles(relationType)))
 			encoder.note.EmittedReferences++
 			emitted = true
 		}
@@ -760,11 +763,28 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 	for _, docPath := range scipSortedKeys(documents) {
 		doc := documents[docPath]
 		sortSCIPDocument(doc)
+		if measured == nil {
+			// Legacy evidence can give several edges the same whole-line
+			// occurrence. They all had evidence, but SCIP emits it only once.
+			before := len(doc.Occurrences)
+			doc.Occurrences = slices.CompactFunc(doc.Occurrences, func(a, b *scippb.Occurrence) bool {
+				return !scippb.SymbolRole_Definition.Matches(a) && a.SymbolRoles == b.SymbolRoles && a.Compare(b) == 0
+			})
+			encoder.note.EmittedReferences -= before - len(doc.Occurrences)
+		}
 		index.Documents = append(index.Documents, doc)
 	}
 	sort.Slice(externalInfos, func(i, j int) bool { return externalInfos[i].Symbol < externalInfos[j].Symbol })
 	index.ExternalSymbols = externalInfos
 	return proto.MarshalOptions{Deterministic: true}.Marshal(index)
+}
+
+func (encoder *SCIPSnapshotEncoder) sourceInDocument(id, path string) bool {
+	if id == "" || path == "" {
+		return false
+	}
+	// Both file and symbol IDs can be sources of native relations.
+	return encoder.files[path].ID == id || encoder.symbols[id].FilePath == path
 }
 
 func scipSummaryHasWarning(summary *SnapshotSummary, code string) bool {
@@ -822,13 +842,13 @@ func scipSignatureDocumentation(language, signature string) *scippb.Signature {
 	return &scippb.Signature{Language: scipLanguage(language), Text: signature}
 }
 
-func scipOccurrenceFromLines(startLine, endLine int, symbol string, roles int32) *scippb.Occurrence {
+func (encoder *SCIPSnapshotEncoder) occurrenceFromLines(path string, startLine, endLine int, symbol string, roles int32) *scippb.Occurrence {
 	occurrence := &scippb.Occurrence{Symbol: symbol, SymbolRoles: roles}
-	occurrence.SetSourceRange(scipRangeFromLines(startLine, endLine))
+	occurrence.SetSourceRange(encoder.rangeFromLines(path, startLine, endLine))
 	return occurrence
 }
 
-func scipRangeFromLines(startLine, endLine int) scippb.Range {
+func (encoder *SCIPSnapshotEncoder) rangeFromLines(path string, startLine, endLine int) scippb.Range {
 	if startLine < 1 {
 		startLine = 1
 	}
@@ -836,9 +856,16 @@ func scipRangeFromLines(startLine, endLine int) scippb.Range {
 		endLine = startLine
 	}
 	start := scippb.Position{Line: int32(startLine - 1)}
-	// Entire Graph records line spans but not columns. Cover each complete
-	// inclusive source line so SCIP position lookups can hit the occurrence.
+	// A whole-line range normally ends at the start of the following line.
+	// Empty files and unterminated lines have no such position. Some file
+	// scopes also count the empty line after a trailing LF.
 	end := scippb.Position{Line: int32(endLine)}
+	if eof, ok := encoder.fileEnds[path]; ok && end.Line > eof.Line {
+		end = eof
+		if start.Line > eof.Line {
+			start = eof
+		}
+	}
 	return scippb.Range{Start: start, End: end}
 }
 

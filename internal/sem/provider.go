@@ -851,6 +851,7 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
+	scipEOF         bool   // retain the last line's width only for SCIP exports
 	callResolution  string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
@@ -1808,6 +1809,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// left unassigned.
 	startPhase()
 	spec := resolveProfile(options.Profile)
+	spec.scipEOF = options.scip != nil
 	if options.flowBufferBudget != nil {
 		spec.flowBufferBudget = *options.flowBufferBudget
 	}
@@ -1924,6 +1926,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		lc.Files++
 
 		if result.parsed {
+			if options.scip != nil {
+				options.scip.fileEnd(result.path, result.file.Lines, result.scipFinalColumn)
+			}
 			parsedFileCount++
 			if core == nil {
 				if !result.reused {

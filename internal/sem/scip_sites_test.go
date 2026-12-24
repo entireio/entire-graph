@@ -335,3 +335,103 @@ func TestSCIPRepeatedRelationCannotMaskAnOrphan(t *testing.T) {
 		}
 	}
 }
+
+// Local numbering restarts in each document. A cross-file target must not
+// silently bind to a different closure just because both are "local 0".
+func TestSCIPLocalTargetsStayInTheirDocument(t *testing.T) {
+	for _, mode := range []string{"legacy", "measured"} {
+		t.Run(mode, func(t *testing.T) {
+			var out bytes.Buffer
+			encoder := NewSCIPSnapshotEncoder(&out, "")
+			measured := mode == "measured"
+			if measured {
+				encoder.beginSCIPSites()
+			}
+			emit := func(record any) {
+				t.Helper()
+				if err := encoder.Encode(record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			emit(SnapshotHeader{RepoKey: "local/demo"})
+			for _, name := range []string{"a", "b"} {
+				emit(FileRecord{ID: "file-" + name, Path: name, Language: "Python", Lines: 5, Bytes: 100})
+				emit(SymbolRecord{ID: name, Name: "nested", FilePath: name, Kind: "function", StartLine: 1, Local: true})
+			}
+			emit(SymbolRecord{ID: "caller", Name: "caller", FilePath: "a", Language: "Python", ContainerID: "b", StartLine: 2})
+			emit(RelationRecord{Type: "CONTAINS", FromID: "b", ToID: "caller"})
+			for i, edge := range []scipEdge{
+				{"caller", "b", "CALLS"}, {"caller", "b", "OVERRIDES"},
+				{"caller", "a", "CALLS"}, {"file-a", "a", "CALLS"},
+			} {
+				line := int32(i + 1)
+				if measured {
+					if err := encoder.addSCIPSites(edge, "a", scipWireSites{{line, 0, line, 1}}, 0, 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				emit(RelationRecord{Type: edge.kind, FromID: edge.from, ToID: edge.to,
+					Evidence: []Evidence{{FilePath: "a", StartLine: int(line) + 1}}})
+			}
+			if !measured {
+				// Neither an unknown source nor out-of-document evidence can
+				// manufacture a reference in a different document.
+				emit(RelationRecord{Type: "CALLS", ToID: "a", Evidence: []Evidence{{FilePath: "b", StartLine: 2}}})
+				emit(RelationRecord{Type: "CALLS", FromID: "caller", ToID: "a", Evidence: []Evidence{{FilePath: "b", StartLine: 2}}})
+			}
+			emit(SnapshotSummary{})
+			note := encoder.OmissionNote()
+			if measured {
+				requireSCIPRelationAccounting(t, note, 1, 2, 0, map[string]int{})
+				if note.ReferenceSites.OmittedSites != 2 || note.ReferenceSites.ByLanguage["Python"]["CALLS"].MissingTarget != 1 {
+					t.Fatalf("unexpected omitted site counts: %+v", note.ReferenceSites)
+				}
+			} else {
+				requireSCIPRelationAccounting(t, note, 1, 3, 1, map[string]int{})
+			}
+			if note.EmittedReferences != 2 || note.EmittedImplementations != 0 {
+				t.Fatalf("unexpected reference or implementation count: %+v", note)
+			}
+			index := decodeSCIPIndex(t, out.Bytes())
+			for _, doc := range index.Documents {
+				for _, info := range doc.Symbols {
+					if info.EnclosingSymbol != "" || len(info.Relationships) != 0 {
+						t.Fatalf("cross-document local metadata: %v", info)
+					}
+				}
+				for _, occ := range doc.Occurrences {
+					if scippb.SymbolRole_Definition.Matches(occ) {
+						continue
+					}
+					r, ok := occ.SourceRange()
+					if !ok || doc.RelativePath != "a" || occ.Symbol != "local 0" || r.Start.Line < 3 {
+						t.Fatalf("unexpected reference in %s: %v", doc.RelativePath, occ)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestSCIPLegacyCoincidentEvidence(t *testing.T) {
+	records := []any{
+		SnapshotHeader{RepoKey: "local/demo"},
+		FileRecord{ID: "file", Path: "main.go", Language: "Go"},
+		SymbolRecord{ID: "f", Name: "fire", FilePath: "main.go", StartLine: 1},
+		SymbolRecord{ID: "g", Name: "other", FilePath: "main.go", StartLine: 1},
+	}
+	// Duplicate and asynchronous evidence should collapse, but the same
+	// line can still refer to a different symbol or use a different role.
+	for _, edge := range []scipEdge{
+		{"file", "f", "CALLS"}, {"file", "g", "CALLS"}, {"file", "f", "ASYNC_CALLS"},
+		{"file", "f", "READS_FIELD"}, {"file", "f", "WRITES_FIELD"},
+	} {
+		records = append(records, RelationRecord{Type: edge.kind, FromID: edge.from, ToID: edge.to,
+			Evidence: []Evidence{{FilePath: "main.go", StartLine: 1}, {FilePath: "main.go", StartLine: 1}}})
+	}
+	index, note := encodeSCIP(t, append(records, SnapshotSummary{})...)
+	requireSCIPRelationAccounting(t, note, 0, 0, 0, map[string]int{})
+	if note.EmittedDefinitions != 2 || note.EmittedReferences != 4 || len(index.Documents[0].Occurrences) != 6 {
+		t.Fatalf("unexpected occurrence counts: %+v", note)
+	}
+}

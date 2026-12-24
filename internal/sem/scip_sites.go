@@ -13,19 +13,30 @@ import (
 )
 
 // ConfigureSnapshot connects the complete SCIP export to the snapshot's
-// validated manifest reader and, in the full Rust profile only, site stream.
+// validated source reads and, in the full Rust profile only, site stream.
 // The public record stream and its caches never carry this private data.
 func (encoder *SCIPSnapshotEncoder) ConfigureSnapshot(options *ProviderSnapshotOptions) {
 	options.ProjectVersion = encoder.SetProjectVersion
-	options.scip = &scipSiteSink{begin: encoder.beginSCIPSites, add: encoder.addSCIPSites}
+	encoder.fileEnds = make(map[string]scippb.Position)
+	options.scip = &scipSiteSink{fileEnd: encoder.recordFileEnd, begin: encoder.beginSCIPSites, add: encoder.addSCIPSites}
 }
 
 // scipSiteSink is the private provider boundary. The receiver owns the
-// document index and decides how to buffer frames. No hooks run until
-// the full-profile companion has acknowledged support.
+// document index. All profiles supply file boundaries. Only an acknowledged
+// full-profile companion can begin a measured stream and add site frames.
 type scipSiteSink struct {
-	begin func()
-	add   func(scipEdge, string, scipWireSites, uint32, uint32) error
+	fileEnd func(path string, lines int, column int32)
+	begin   func()
+	add     func(scipEdge, string, scipWireSites, uint32, uint32) error
+}
+
+func (encoder *SCIPSnapshotEncoder) recordFileEnd(path string, lines int, column int32) {
+	// sourceLineCount counts a nonempty final fragment as a whole line.
+	// A trailing LF instead puts EOF at column zero of the next line.
+	if column > 0 {
+		lines--
+	}
+	encoder.fileEnds[path] = scippb.Position{Line: int32(lines), Character: column}
 }
 
 func (encoder *SCIPSnapshotEncoder) beginSCIPSites() {

@@ -330,7 +330,20 @@ SCIP uses for “Find Implementations”. The note counts these links in
 A definition occurrence marks the declaration's first line, including the
 first annotation, decorator or `template<...>` line when present. Its
 `enclosing_range` covers the full declaration and body. This keeps a
-definition from overlapping every reference inside its body.
+definition from overlapping every reference inside its body. Whole-line
+ranges stop at the end of the indexed source. An unterminated final line
+ends at its UTF-8 byte length, and an empty document has only the position
+`0:0`.
+
+SCIP names such as `local 0` are scoped to a single document. A native
+relation can heuristically resolve to a nested callable defined in another
+file. Both note versions count that inaccessible target in
+`missing_target_relations` and omit its references and implementation link.
+The v2 note also includes rejected measured occurrences in
+`reference_sites.omitted_sites`. Legacy evidence outside the target's
+document cannot provide a local reference. An inaccessible local parent
+is omitted from `enclosing_symbol` and counts as a missing source for its
+`CONTAINS` relation.
 
 ### Reference positions
 
@@ -340,7 +353,8 @@ The companion must acknowledge position support or the export fails.
 Ordinary snapshots, agent commands, cache keys and native relation evidence
 are unchanged. The `fast` and `syntax-only` profiles do not request positions.
 Explicit rollback with `ENTIRE_GRAPH_ENGINE=go` retains the previous SCIP
-projection of native evidence as whole lines.
+projection of native evidence as whole lines. Coincident whole-line
+references with the same symbol and roles count once in `emitted_references`.
 
 Full Rust exports emit a reference for each measured identifier the graph
 resolves. Lines and UTF-8 byte columns are zero-based and the end

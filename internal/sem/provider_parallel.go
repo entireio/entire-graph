@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -12,6 +13,7 @@ import (
 // provider without changing the scheduling contract.
 type providerFileResult struct {
 	reused                bool
+	scipFinalColumn       int32
 	source                string // only held until transferred to the Rust worker
 	index                 int
 	path                  string
@@ -288,6 +290,11 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	}
 	if forRust {
 		result.source = content
+	}
+	if spec.scipEOF && len(content) > 0 && content[len(content)-1] != '\n' {
+		// Use the exact bytes read for this snapshot before the worker drops
+		// them. A later filesystem read could see a different revision.
+		result.scipFinalColumn = int32(len(content) - 1 - strings.LastIndexByte(content, '\n'))
 	}
 	if looksMinified(content) {
 		// The host checks shared script extensions. The companion checks .inc.

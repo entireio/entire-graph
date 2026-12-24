@@ -29,7 +29,7 @@ not request or cache these positions. The [local benchmark](../../bench/scip/REA
 compares agent workflows separately from SCIP export. The broader
 [performance gates](#performance-gates) still apply.
 
-On this repository at `99c926c124d4`, the Phase 1 export emitted
+On this repository at `99c926c124d4`, the Phase 1 build `67838a3c5` emitted
 **36,033 reference occurrences**. Each reference fit within one source line.
 With references removed, the Phase 1 and baseline indexes matched across
 all 1,718 documents, including 26,636 definitions and 213 implementation
@@ -301,7 +301,7 @@ note counted 560 omitted sites, 5,173 duplicate sites and zero truncated
 sites. A relation can represent several calls, so counting relations
 without positions cannot tell us how many individual tokens were missed.
 
-After the Julia overload fix, the Rust companion (`cc1c015b05cf`)
+After the Julia overload fix, build `ea06d91bb` (Rust `cc1c015b05cf`)
 produced byte-identical SCIP and v2 omission output on this pinned
 repository. On the Julia fixture, two incorrect references became two
 omitted sites and the native call edge stayed the same.
@@ -331,13 +331,33 @@ Both builds fell back to 384 files for worktree queries. This limited
 sample cannot exclude a smaller regression on large repositories.
 
 The [follow-up timings](../../bench/scip/integrated.md#verification-after-review)
-compare `ecac896b3` with `87b41c928` and predate the Julia overload fix.
+compare `ecac896b3` with `87b41c928` and predate the Julia and exporter fixes.
 All 108 additional agent response pairs matched after timing
 fields were stripped. All six cold index pairs matched on cache and store
 bytes. This check covered the repeated-call fixture and Prometheus.
 The initial incoming-call p95 flag cleared on 20 pairs. Prometheus
 impact rose 35.5% in two pairs and 0.9% in 20 more. High machine load
 and wide noise thresholds limit the conclusions.
+
+#### Validation with the upstream SCIP CLI
+
+The [index checks and reproduction steps](../../bench/scip/validation.md)
+compare `ea06d91bb` with the corrected exporter. Source and symbol checks
+found 35 occurrence ends and 1,795 enclosing ranges past EOF, plus 47
+Django references to local symbols in other documents. The exporter
+now bounds those ranges and omits the inaccessible references. The
+earlier byte comparisons apply only to the builds named above.
+
+| Corrected exports | Upstream `scip snapshot --strict` | Upstream `scip lint` | Locally patched lint |
+|---|---:|---:|---:|
+| Full Rust, including Django, TiDB, Prometheus and Redis | 17/17 | 10/17 | 17/17 |
+| Separate Go rollback checks | 5/5 | 4/5 | 5/5 |
+
+The unmodified linter reported 8,073 diagnostics across seven Rust-backed
+indexes and eight on one Go index. Each referred to a cross-document
+relationship whose target existed. The local control collected definitions
+from every document before checking relationships and scoped local IDs to
+their document. Strict rendering alone cannot verify symbol resolution.
 
 ### Phase 3 — Decide whether agents benefit
 
