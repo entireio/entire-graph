@@ -495,9 +495,9 @@ fn auth_call(n: Node, src: &[u8]) -> Option<Vec<Node>> {
 // is, by the reader's API, a name and stays readable under a
 // credential-named binding. Case and underscores are ignored: getenv,
 // Getenv, get_env, get_secret, GetSecret, read_secret and env read a name
-// wherever they are called; get, getOrDefault, getProperty and getString
-// only as a method (os.environ.get, config.get, secrets.get); fetch as
-// ENV.fetch. Any other method fetch (settings.fetch("DB_PASSWORD", "…"))
+// wherever they are called; get, getOrDefault, getProperty and the typed
+// getters (get_str, getString, get_int, getBool, …; TYPED_GETTERS) only as a
+// method (os.environ.get, config.get, cfg.get_str); fetch as ENV.fetch. Any other method fetch (settings.fetch("DB_PASSWORD", "…"))
 // reads a key that names its fallback, but the key is no name by its API.
 fn reader_kind(name: &[u8], receiver: Option<&[u8]>) -> Option<bool> {
     let name: Vec<u8> = name
@@ -507,11 +507,42 @@ fn reader_kind(name: &[u8], receiver: Option<&[u8]>) -> Option<bool> {
         .collect();
     match &name[..] {
         b"getenv" | b"getsecret" | b"readsecret" | b"env" => Some(true),
-        b"get" | b"getordefault" | b"getproperty" | b"getstring" => receiver.map(|_| true),
+        b"get" | b"getordefault" | b"getproperty" => receiver.map(|_| true),
         b"fetch" => receiver.map(|r| r == b"ENV"),
-        _ => None,
+        _ => match name.strip_prefix(b"get") {
+            Some(typed) if TYPED_GETTERS.contains(&typed) => receiver.map(|_| true),
+            _ => None,
+        },
     }
 }
+
+// The types a typed getter names after get (get_str, getString, get_int,
+// getBool); the Go quoted-source rule uses the same list (redact.typedGetters).
+const TYPED_GETTERS: [&[u8]; 23] = [
+    b"str",
+    b"string",
+    b"int",
+    b"integer",
+    b"long",
+    b"float",
+    b"double",
+    b"bool",
+    b"boolean",
+    b"number",
+    b"bytes",
+    b"list",
+    b"array",
+    b"dict",
+    b"map",
+    b"path",
+    b"duration",
+    b"uint",
+    b"int64",
+    b"int32",
+    b"float64",
+    b"char",
+    b"short",
+];
 
 // A call that reads a key: its key argument and the fallback arguments
 // (positional, or a `default=` keyword).

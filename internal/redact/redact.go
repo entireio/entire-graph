@@ -266,6 +266,15 @@ func commentSyntaxFor(path string) commentSyntax {
 // comments are scanned on their own (see the loop); a comment's own inner
 // scan is run with none, so it stays linear.
 func source(text string, comments commentSyntax) (string, bool, [][2]int) {
+	var steps int
+	return scan(text, comments, &steps)
+}
+
+// scan is source counting its steps in *steps: an iteration of the main
+// loop, a byte of a run's gap, a byte a run's comment search reads and a
+// literal a run reads, comment scans included. TestSourceRunScanIsLinear
+// bounds the count, so the bound holds without timing anything.
+func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]int) {
 	if !strings.ContainsAny(text, "\"'`<@:=") && !providerToken(text) {
 		return text, false, nil
 	}
@@ -273,8 +282,9 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 	var spans [][2]int
 	changed := false
 	start, lineStart := 0, 0
-	state := &scanState{text: text, unclosed: map[string]bool{}, syntax: comments}
+	state := &scanState{text: text, unclosed: map[string]bool{}, syntax: comments, steps: steps}
 	for i := 0; i < len(text); i++ {
+		*steps++
 		if text[i] == '\n' {
 			lineStart = i + 1
 			state.endCarry(len(state.stack))
@@ -292,7 +302,7 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 				} else {
 					lineEnd += body
 				}
-				if masked, commentChanged, _ := source(text[body:lineEnd], commentSyntax{}); commentChanged {
+				if masked, commentChanged, _ := scan(text[body:lineEnd], commentSyntax{}, steps); commentChanged {
 					out.WriteString(text[start:body])
 					out.WriteString(masked)
 					spans = append(spans, [2]int{body, lineEnd})
@@ -311,7 +321,7 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 				state.unclosed["/*"] = true
 			} else {
 				body, close := i+2, i+2+end
-				if masked, commentChanged, _ := source(text[body:close], commentSyntax{}); commentChanged {
+				if masked, commentChanged, _ := scan(text[body:close], commentSyntax{}, steps); commentChanged {
 					out.WriteString(text[start:body])
 					out.WriteString(masked)
 					spans = append(spans, [2]int{body, close})
@@ -417,7 +427,7 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		masked := maskRun(text, before, enclosed || overflow, pieces)
 		// A comment the run was joined across is masked on its own terms.
 		for _, c := range comments {
-			if body, commentChanged, _ := source(text[c[0]:c[1]], commentSyntax{}); commentChanged {
+			if body, commentChanged, _ := scan(text[c[0]:c[1]], commentSyntax{}, steps); commentChanged {
 				masked = append(masked, maskedPiece{from: c[0], to: c[1], masked: body})
 			}
 		}
@@ -636,6 +646,8 @@ func heredocAt(text string, i int, state *scanState) (from, to, next int, ok boo
 // scanState is what one Source call learns about its text as it goes.
 type scanState struct {
 	text string
+	// steps counts the scan's work (see scan).
+	steps *int
 	// syntax is the file's comment and literal syntax.
 	syntax commentSyntax
 	// unclosed remembers openers that found no closing delimiter: none can
@@ -917,20 +929,34 @@ func readerCall(prefix string) (reads, nameKey bool) {
 // readerKind is the reader list, shared with the Rust engine
 // (secrets::reader_kind). Case and underscores are ignored: getenv, Getenv,
 // get_env, get_secret, GetSecret, read_secret and env read a name wherever
-// they are called; get, getOrDefault, getProperty and getString only as a
-// method (os.environ.get, config.get, secrets.get); fetch as ENV.fetch. Any
+// they are called; get, getOrDefault, getProperty and the typed getters
+// (get_str, getString, get_int, getBool, …) only as a method
+// (os.environ.get, config.get, cfg.get_str); fetch as ENV.fetch. Any
 // other method fetch (settings.fetch("DB_PASSWORD", "…"), Ruby's Hash#fetch)
 // reads a key that names its fallback, but the key is no name by its API.
 func readerKind(name, receiver string, member bool) (reads, nameKey bool) {
 	switch strings.ReplaceAll(strings.ToLower(name), "_", "") {
 	case "getenv", "getsecret", "readsecret", "env":
 		return true, true
-	case "get", "getordefault", "getproperty", "getstring":
+	case "get", "getordefault", "getproperty":
 		return member, member
 	case "fetch":
 		return member, member && receiver == "ENV"
 	}
+	if typed, ok := strings.CutPrefix(strings.ReplaceAll(strings.ToLower(name), "_", ""), "get"); ok && typedGetters[typed] {
+		return member, member
+	}
 	return false, false
+}
+
+// typedGetters are the types a typed getter names after get (get_str,
+// getString, get_int, getBool); the Rust engine uses the same list
+// (secrets::TYPED_GETTERS).
+var typedGetters = map[string]bool{
+	"str": true, "string": true, "int": true, "integer": true, "long": true, "float": true,
+	"double": true, "bool": true, "boolean": true, "number": true, "bytes": true, "list": true,
+	"array": true, "dict": true, "map": true, "path": true, "duration": true, "uint": true,
+	"int64": true, "int32": true, "float64": true, "char": true, "short": true,
 }
 
 // authKeyword reports whether prefix ends with a binding of an auth keyword
@@ -1335,8 +1361,9 @@ func literalRun(text string, start int, pieces [][2]int, next int, state *scanSt
 		j, plus := next, false
 		var gap [][2]int // comments in this gap, kept only if a piece follows
 		var closes []int // outer groups this gap closes, crossed only if a piece follows
-	scan:
+	gapScan:
 		for j < len(text) {
+			*state.steps++
 			switch {
 			case text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n':
 				j++
@@ -1363,9 +1390,10 @@ func literalRun(text string, start int, pieces [][2]int, next int, state *scanSt
 			case state.syntax.slashes && strings.HasPrefix(text[j:], "/*") && !state.unclosed["/*"]:
 				// A comment between the pieces, "u:" + /* note */ "pw@h".
 				end := strings.Index(text[j+2:], "*/")
+				*state.steps += searched(end, len(text)-j-2)
 				if end < 0 {
 					state.unclosed["/*"] = true
-					break scan
+					break gapScan
 				}
 				gap = append(gap, [2]int{j + 2, j + 2 + end})
 				j += 2 + end + 2
@@ -1375,13 +1403,14 @@ func literalRun(text string, start int, pieces [][2]int, next int, state *scanSt
 					body = j + 2
 				}
 				end := strings.IndexByte(text[j:], '\n')
+				*state.steps += searched(end, len(text)-j)
 				if end < 0 {
-					break scan // the comment runs to the end: no piece follows
+					break gapScan // the comment runs to the end: no piece follows
 				}
 				gap = append(gap, [2]int{body, j + end})
 				j += end
 			default:
-				break scan
+				break gapScan
 			}
 		}
 		k := j
@@ -1398,6 +1427,7 @@ func literalRun(text string, start int, pieces [][2]int, next int, state *scanSt
 			return done()
 		}
 		from, to, after, ok := literalAt(text, k, state)
+		*state.steps += max(after, k+1) - k
 		if !ok {
 			return done()
 		}
@@ -1405,6 +1435,14 @@ func literalRun(text string, start int, pieces [][2]int, next int, state *scanSt
 		pieces, next = append(pieces, [2]int{from, to}), after
 		comments = append(comments, gap...)
 	}
+}
+
+// searched is how many bytes a search read: up to its match, or all n.
+func searched(at, n int) int {
+	if at < 0 {
+		return n
+	}
+	return at + 1
 }
 
 type maskedPiece struct {

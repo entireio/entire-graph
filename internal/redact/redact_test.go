@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf16"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -497,9 +496,11 @@ func TestLiteralRunAcrossAnyGap(t *testing.T) {
 
 // Source stays linear on inputs shaped against each part of the run scan:
 // many literals each followed by a long blank gap and no next piece, by an
-// unclosed block comment, by a line comment, and one run longer than
-// maxRunPieces. A quadratic step makes the 16-times-larger input take about
-// 256 times as long; the test allows 64, far above linear noise.
+// unclosed block comment, by a line comment, nested groups that never
+// close, and one run longer than maxRunPieces. The scan counts its steps
+// (scan), so the bound is checked on the count, not on a clock: 16 times the
+// input may take at most 20 times the steps, where a quadratic step takes
+// about 256 times, and never more than 64 steps a byte.
 func TestSourceRunScanIsLinear(t *testing.T) {
 	shapes := map[string]func(n int) string{
 		"blank gaps": func(n int) string {
@@ -518,23 +519,16 @@ func TestSourceRunScanIsLinear(t *testing.T) {
 			return "x = " + strings.Repeat(`"a" + /* c */ `, n) + `"b"`
 		},
 	}
-	elapsed := func(text string) time.Duration {
-		start := time.Now()
-		SourceIn("a.js", text)
-		return time.Since(start)
+	steps := func(text string) int {
+		var n int
+		scan(text, commentSyntaxFor("a.js"), &n)
+		return n
 	}
 	for name, shape := range shapes {
-		small, large := shape(4_000), shape(64_000)
-		base := elapsed(small)
-		for range 2 { // the fastest of three runs, against scheduler noise
-			base = min(base, elapsed(small))
-		}
-		big := elapsed(large)
-		for range 2 {
-			big = min(big, elapsed(large))
-		}
-		if base > 0 && big > 64*base && big > 50*time.Millisecond {
-			t.Errorf("%s: %v for 16x the input of %v: not linear", name, big, base)
+		small, large := shape(2_000), shape(32_000)
+		base, big := steps(small), steps(large)
+		if base == 0 || big > 20*base || big > 64*len(large) {
+			t.Errorf("%s: %d steps for %d bytes, %d for %d: not linear", name, big, len(large), base, len(small))
 		}
 	}
 }

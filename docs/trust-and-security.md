@@ -340,7 +340,8 @@ HCL `variable` or `output` block for its `default` or `value`. The key read is
 a name and stays readable only for calls whose first argument is a name by
 their API: `getenv`, `get_env`, `get_secret`, `read_secret` and `env` in any
 case (`os.Getenv`, `GetSecret`), `get`, `getOrDefault`, `getProperty` and
-`getString` as methods (`os.environ.get`, `config.get`, `secrets.get`), and
+the typed getters (`get_str`, `getString`, `get_int`, `getBool`, …) as methods
+(`os.environ.get`, `config.get`, `cfg.get_str`), and
 `ENV.fetch`. Any other method `fetch` (`settings.fetch("DB_PASSWORD", …)`)
 still names its fallback by its key, but the key is a value under a
 credential name. Any other call under a credential name, a bare `fetch("…")`
