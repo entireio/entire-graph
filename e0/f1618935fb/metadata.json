@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "e0f1618935fb",
+  "strategy": "manual-commit",
+  "branch": "codex/3580-powershell-scope-prefix",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/e0/f1618935fb/0/metadata.json",
+      "transcript": "/e0/f1618935fb/0/full.jsonl",
+      "compact_transcript": "/e0/f1618935fb/0/transcript.jsonl",
+      "content_hash": "/e0/f1618935fb/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 2000,
+    "cache_read_tokens": 356918,
+    "output_tokens": 954,
+    "api_call_count": 2
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b07a3ce379528baea44b34b53bbd50edac7ac405"
+  ]
+}
