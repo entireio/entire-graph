@@ -220,30 +220,13 @@ fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
 // instruction to a tool rather than prose. Such a comment stays in every key.
 // After the leader, and past the `*` that opens each line of a block comment,
 // it opens with a symbol (`@ts-check`, `@type`, `+build`, `$IFDEF`,
-// `<reference`, `#__PURE__`); or its first word joins two parts with a colon
-// (`go:build`, `nolint:errcheck`) or carries `$ @ + =` (`!DIR$`); or its first
-// word is a known tool key or pragma (`type:`, `coding:`, `synopsys`). Prose
-// such as `TODO: x` or a URL is not a directive. Prose that does match is
-// reported, which is the safe direction.
+// `<reference`, `#__PURE__`); or its first word carries a colon that is not
+// a URL's (`go:build`, `type:`, `typed:`, `pyright:`, `luacheck:`) unless the
+// word is a prose label such as `TODO:` or `Note:`; or it carries `$ @ + =`
+// (`!DIR$`); or it is a lowercase synthesis pragma (`synopsys`). Prose that
+// does match is reported, which is the safe direction.
 pub(crate) fn tool_comment(text: &[u8]) -> bool {
-    const TOOL_WORDS: &[&str] = &[
-        "type",
-        "coding",
-        "encoding",
-        "frozen_string_literal",
-        "vim",
-        "pylint",
-        "noqa",
-        "mypy",
-        "fmt",
-        "isort",
-        "rubocop",
-        "swiftlint",
-        "webpackchunkname",
-        "webpackprefetch",
-        "webpackpreload",
-        "webpackmode",
-        "webpackignore",
+    const PRAGMAS: &[&str] = &[
         "synopsys",
         "synthesis",
         "pragma",
@@ -256,8 +239,35 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
         "translate_on",
         "lint_off",
         "lint_on",
-        "coverage",
-        "sourcemappingurl",
+    ];
+    const PROSE_LABELS: &[&str] = &[
+        "todo",
+        "note",
+        "nb",
+        "fixme",
+        "xxx",
+        "hack",
+        "bug",
+        "warning",
+        "warn",
+        "important",
+        "caution",
+        "tip",
+        "info",
+        "example",
+        "examples",
+        "see",
+        "usage",
+        "returns",
+        "return",
+        "args",
+        "arguments",
+        "params",
+        "parameters",
+        "raises",
+        "throws",
+        "eg",
+        "ie",
     ];
     let mut body = text;
     loop {
@@ -281,13 +291,18 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
         .iter()
         .position(|b| b.is_ascii_whitespace())
         .map_or(body, |end| &body[..end]);
-    let joined_colon = word
-        .windows(2)
-        .any(|w| w[0] == b':' && w[1].is_ascii_alphanumeric());
-    let name = word.strip_suffix(b":").unwrap_or(word).to_ascii_lowercase();
-    joined_colon
+    let colon = word.contains(&b':') && !word.windows(3).any(|w| w == b"://");
+    let label = word
+        .split(|&b| b == b':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    (colon
+        && !PROSE_LABELS
+            .iter()
+            .any(|p| p.as_bytes() == label.as_slice()))
         || word.iter().any(|b| matches!(b, b'$' | b'@' | b'+' | b'='))
-        || TOOL_WORDS.iter().any(|t| t.as_bytes() == name.as_slice())
+        || PRAGMAS.iter().any(|p| p.as_bytes() == word)
 }
 
 // Whether only whitespace and comments separate `end` from `import "C"`.
@@ -828,6 +843,9 @@ pub(crate) mod lexical {
         pub char_prefix: Option<&'static str>,
         /// `\` starts an escaped identifier that runs to whitespace (Verilog).
         pub escaped_identifiers: bool,
+        /// Bytes that are part of a name, beyond letters, digits, `_` and `$`
+        /// (`foo-bar` is one Lisp symbol and one COBOL name).
+        pub word_extra: &'static [u8],
         /// Source this table cannot read with certainty; such a file gets no
         /// keys.
         pub ambiguous: fn(&[u8]) -> bool,
@@ -870,6 +888,7 @@ pub(crate) mod lexical {
             column7: false,
             char_prefix: None,
             escaped_identifiers: false,
+            word_extra: b"",
             ambiguous: never,
         };
         Some(match language {
@@ -898,6 +917,7 @@ pub(crate) mod lexical {
                 nested_blocks: true,
                 strings: &[("\"", "\"", true), ("|", "|", true)],
                 char_prefix: Some("#\\"),
+                word_extra: b"-*+/<>=!?%&:.~^",
                 ..base
             },
             // '...' with doubled quotes and no backslash escape; //, { } and
@@ -928,6 +948,7 @@ pub(crate) mod lexical {
                 escape: Escape::Doubled,
                 lines: true,
                 column7: true,
+                word_extra: b"-",
                 ..base
             },
             // "..." with doubled quotes; ' comments (REM is left as code).
@@ -969,6 +990,10 @@ pub(crate) mod lexical {
 
     fn word(b: u8) -> bool {
         b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+    }
+
+    fn name_byte(syntax: &Syntax, b: u8) -> bool {
+        word(b) || syntax.word_extra.contains(&b)
     }
 
     fn bracket(b: u8) -> bool {
@@ -1195,7 +1220,9 @@ pub(crate) mod lexical {
             }
             let start = i;
             if word(b) {
-                while i < src.len() && word(src[i]) {
+                // A name runs over its language's name bytes, so Lisp's
+                // `foo-bar` is one token and `foo - bar` three.
+                while i < src.len() && name_byte(syntax, src[i]) {
                     i += 1;
                 }
             } else if bracket(b) {

@@ -766,9 +766,10 @@ fn uncertain_sources_get_no_keys() {
     }
 }
 
-// Review cases from the head before: inner doc comments, Robot cell text,
-// Verilog synthesis pragmas and fixed-form Fortran are content; prose comments
-// such as a multi-line doc block, `TODO:` or a URL are not directives.
+// Inner doc comments, Robot cell text, Verilog synthesis pragmas, tool keys
+// such as `typed:` and fixed-form Fortran are content; prose comments such as
+// a multi-line doc block, `TODO:`, a URL or a first word like `Type` are not
+// directives.
 #[test]
 fn tool_comments_cells_and_inner_docs() {
     #[rustfmt::skip]
@@ -778,6 +779,12 @@ fn tool_comments_cells_and_inner_docs() {
         ("Verilog", "a.v", "module a;\n  // synopsys translate_off\n  wire w;\n  // synopsys translate_on\nendmodule\n", ("translate_off", "translate_on")),
         ("SystemVerilog", "a.sv", "module a;\n  /* synopsys full_case */\n  wire w;\nendmodule\n", ("full_case", "parallel_case")),
         ("Fortran", "a.f", "      PROGRAM P\n      X = 1 +\n     !    2\n      END\n", ("2", "3")),
+        ("Common Lisp", "a.lisp", "(defun f () '(foo-bar))\n", ("foo-bar", "foo - bar")),
+        ("COBOL", "a.cob", "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           COMPUTE X = A-B.\n", ("A-B", "A - B")),
+        ("Ruby", "a.rb", "# typed: true\ndef f\n  1\nend\n", ("true", "strict")),
+        ("Ruby", "a.rb", "# shareable_constant_value: none\ndef f\n  1\nend\n", ("none", "literal")),
+        ("Python", "a.py", "def f():\n    return g()  # pyright: ignore\n", ("pyright", "ruff")),
+        ("Lua", "a.lua", "function f()\n  -- luacheck: ignore\n  return 1\nend\n", ("ignore", "push")),
     ];
     for &(language, path, base, (from, to)) in real {
         assert!(
@@ -792,6 +799,8 @@ fn tool_comments_cells_and_inner_docs() {
         ("Java", "a.java", "class C {\n    int m() {\n        /**\n         * Old words.\n         */\n        return 1;\n    }\n}\n", ("Old", "New")),
         ("Go", "a.go", "package p\n\nfunc F() int {\n\t// TODO: old\n\treturn 1\n}\n", ("old", "new")),
         ("Python", "a.py", "def f():\n    # see https://one.example/old\n    return 1\n", ("old", "new")),
+        ("Go", "a.go", "package p\n\nfunc F() int {\n\t// Type alias for the old node\n\treturn 1\n}\n", ("old", "new")),
+        ("Python", "a.py", "def f():\n    # Coverage of old cases\n    return 1\n", ("old", "new")),
     ];
     for &(language, path, base, (from, to)) in prose {
         let replies = parse(
