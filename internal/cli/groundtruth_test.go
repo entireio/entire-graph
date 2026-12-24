@@ -290,28 +290,16 @@ func impactDifferences(ctx context.Context, repo, dataDir string, l groundtruth.
 }
 
 // TestGroundTruthCallShapes scores the engine's CALLS edges on a fixed list of
-// call shapes. Each shape lists the edges that must exist and the edges a
-// by-name guess would add, which must not.
+// call shapes. Each shape lists every edge its callers must have; any other
+// edge from them, such as one a by-name guess adds to a same-named decoy or
+// to another fixture's definition, fails.
 func TestGroundTruthCallShapes(t *testing.T) {
 	repo, _ := groundTruthRepo(t)
 	graph := loadGroundTruthGraph(t, repo, t.TempDir())
-	got := map[groundtruth.Edge]bool{}
-	for _, e := range graph.calls {
-		got[e] = true
-	}
 	for _, s := range groundtruth.CallShapes() {
 		t.Run(s.ID(), func(t *testing.T) {
 			differences := graph.unknownSymbols(append(slices.Clone(s.Must), s.MustNot...))
-			for _, e := range s.Must {
-				if !got[e] {
-					differences = append(differences, "missing call "+e.String())
-				}
-			}
-			for _, e := range s.MustNot {
-				if got[e] {
-					differences = append(differences, "forbidden call "+e.String())
-				}
-			}
+			differences = append(differences, s.Differences(graph.calls)...)
 			requireGroundTruth(t, s.ID(), differences)
 		})
 	}

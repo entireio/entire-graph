@@ -2,6 +2,7 @@ package groundtruth
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -13,9 +14,39 @@ type CallShape struct {
 	Language Language
 	// Files maps repository paths to source.
 	Files map[string]string
-	// Must lists CALLS edges the engine must report; MustNot lists CALLS
-	// edges it must not report. Endpoints are Symbol(file, qualifiedName).
+	// Must lists every CALLS edge the engine must report from the shape's
+	// callers; any other CALLS edge from them is wrong. MustNot names the
+	// decoy edges a by-name guess would add, so the decoys are known to be
+	// parsed. Endpoints are Symbol(file, qualifiedName).
 	Must, MustNot []Edge
+}
+
+// Differences scores the engine's CALLS edges for the shape. Every edge from
+// a caller the shape scores must be in Must: an edge to a decoy, or to any
+// other same-named definition in the repository, is reported as forbidden.
+func (s CallShape) Differences(calls []Edge) []string {
+	callers := map[string]bool{}
+	for _, e := range append(slices.Clone(s.Must), s.MustNot...) {
+		callers[e.From] = true
+	}
+	got := map[Edge]bool{}
+	var out []string
+	for _, e := range calls {
+		if !callers[e.From] || got[e] {
+			continue
+		}
+		got[e] = true
+		if !slices.Contains(s.Must, e) {
+			out = append(out, "forbidden call "+e.String())
+		}
+	}
+	for _, e := range s.Must {
+		if !got[e] {
+			out = append(out, "missing call "+e.String())
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ID names the shape in recorded gaps.

@@ -247,3 +247,41 @@ func TestDiffEdges(t *testing.T) {
 		t.Fatalf("identical edges: diff = %q", diff)
 	}
 }
+
+func findShape(t *testing.T, id string) CallShape {
+	t.Helper()
+	for _, s := range CallShapes() {
+		if s.ID() == id {
+			return s
+		}
+	}
+	t.Fatalf("no shape %s", id)
+	return CallShape{}
+}
+
+// TestCallShapeDifferencesRejectEveryOtherTarget covers a by-name guess that
+// picks a same-named definition other than the shape's own decoy: it must
+// fail as surely as an edge to the decoy does.
+func TestCallShapeDifferencesRejectEveryOtherTarget(t *testing.T) {
+	bare := findShape(t, "calls/python/unresolved-bare")
+	caller := bare.MustNot[0].From
+	elsewhere := Edge{From: caller, To: RunSymbol("app/l3/m1.py")}
+	unrelated := Edge{From: "app/l0/m1.py#run", To: RunSymbol("app/l3/m1.py")}
+	if diff := bare.Differences([]Edge{unrelated}); len(diff) != 0 {
+		t.Fatalf("edges from callers the shape does not score: diff = %q", diff)
+	}
+	if diff := bare.Differences([]Edge{elsewhere, unrelated}); !slices.Equal(diff, []string{"forbidden call " + elsewhere.String()}) {
+		t.Fatalf("by-name guess to another module: diff = %q", diff)
+	}
+	if diff := bare.Differences(bare.MustNot); !slices.Equal(diff, []string{"forbidden call " + bare.MustNot[0].String()}) {
+		t.Fatalf("by-name guess to the decoy: diff = %q", diff)
+	}
+
+	named := findShape(t, "calls/typescript/named-import")
+	if diff := named.Differences(append(slices.Clone(named.Must), named.Must...)); len(diff) != 0 {
+		t.Fatalf("exactly the required edges: diff = %q", diff)
+	}
+	if diff := named.Differences(nil); !slices.Equal(diff, []string{"missing call " + named.Must[0].String()}) {
+		t.Fatalf("no edges: diff = %q", diff)
+	}
+}
