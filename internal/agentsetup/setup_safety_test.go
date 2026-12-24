@@ -223,6 +223,35 @@ func TestInstallReportsGuideEdits(t *testing.T) {
 	}
 }
 
+// TestInstallKeepsACRLFCheckout catches git's core.autocrlf checkout of a committed guide and
+// legacy redirect being rewritten, and reported as hand edits, on every run.
+func TestInstallKeepsACRLFCheckout(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	mkdirAllForTest(t, filepath.Join(repo, ".entire"))
+	writeFileForTest(t, filepath.Join(repo, ".entire", "graph-agent.md"), legacyRedirect)
+	if _, err := InstallReported(repo, graphRender); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{Path, ".entire/graph-agent.md", "AGENTS.md"} {
+		path := filepath.Join(repo, name)
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFileForTest(t, path, strings.ReplaceAll(string(content), "\n", "\r\n"))
+	}
+	before := statAllForTest(t, repo, []string{Path, ".entire/graph-agent.md", "AGENTS.md"})
+	report, err := InstallReported(repo, graphRender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Changed) != 0 || report.GuideEditsOverwritten {
+		t.Fatalf("a CRLF checkout: %+v, want nothing", report)
+	}
+	requireSameInodes(t, repo, before)
+}
+
 // TestResolveRootNeverTakesTheHomeFolder catches setup run in a plain subfolder of a home folder
 // under git writing into the home folder: neither the walk nor the host root may answer with the
 // home folder, while an explicit root may, and a project under it is still found.

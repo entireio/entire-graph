@@ -205,7 +205,10 @@ func install(root string, render func() (string, error), out io.Writer) (install
 		// The guide is regenerated in full, so text someone added to it is lost on every run. Say
 		// so (installResult.guideEdited) rather than overwrite it without a word, and leave a guide
 		// that already holds these exact bytes alone.
+		// Line endings are compared loosely: git with core.autocrlf checks a committed guide out
+		// with CRLF, which is the same guide.
 		existing, readErr := readContainedFile(repoRoot, guideName, maxManagedLandingBytes)
+		existing = bytes.ReplaceAll(existing, []byte("\r\n"), []byte("\n"))
 		guideCurrent = readErr == nil && bytes.Equal(existing, []byte(guide))
 		result.guideEdited = !guideCurrent && (readErr != nil || !isGeneratedGuide(existing))
 	}

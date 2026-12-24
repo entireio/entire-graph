@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
 )
@@ -177,6 +178,30 @@ func TestSetupIgnoresSettingsLocalWhenNothingDoes(t *testing.T) {
 			t.Errorf("exclude changed although .gitignore covers the file:\n%s", out)
 		}
 	})
+	t.Run("a .gitignore that re-includes it is reported", func(t *testing.T) {
+		t.Parallel()
+		repo := realGitRepoForTest(t, t.TempDir())
+		if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("!/.claude/settings.local.json\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for run := 0; run < 2; run++ {
+			out := runSetupForTest(t, tempHome(t), repo)
+			if !strings.Contains(out, "! git ignore") || !strings.Contains(out, "re-includes it") || strings.Contains(out, "(nothing ignored it)") {
+				t.Fatalf("run %d: a negated file must be a warning, not done:\n%s", run+1, out)
+			}
+		}
+	})
+	t.Run("negative: opting out of the hook and the status line leaves git alone", func(t *testing.T) {
+		t.Parallel()
+		repo := realGitRepoForTest(t, t.TempDir())
+		writeLocalSettings(t, repo, `{"permissions":{}}`)
+		before, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+		out := runSetupForTest(t, tempHome(t), repo, "--no-claude-hook", "--no-statusline")
+		after, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+		if !bytes.Equal(before, after) || strings.Contains(out, "git ignore") {
+			t.Errorf("exclude changed although both settings steps were skipped:\n%s", out)
+		}
+	})
 	t.Run("negative: no settings file is written", func(t *testing.T) {
 		t.Parallel()
 		repo := realGitRepoForTest(t, t.TempDir())
@@ -335,7 +360,7 @@ func TestProbeClaudeHookOnPath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
+			dir := gitRepoForTest(t, false)
 			entire := filepath.Join(dir, "entire")
 			if err := os.WriteFile(entire, []byte("#!/bin/sh\ncat >/dev/null\n"+tc.script+"\n"), 0o755); err != nil {
 				t.Fatal(err)
@@ -346,8 +371,53 @@ func TestProbeClaudeHookOnPath(t *testing.T) {
 			}
 		})
 	}
-	got := probeClaudeHookOnPath(context.Background(), t.TempDir(), func(string) (string, error) { return "", exec.ErrNotFound })
+	got := probeClaudeHookOnPath(context.Background(), gitRepoForTest(t, false), func(string) (string, error) { return "", exec.ErrNotFound })
 	if !strings.Contains(got, "no `entire` on PATH") {
 		t.Fatalf("missing entire: %q", got)
+	}
+}
+
+// TestProbeClaudeHookOnPathSkipsARootOutsideGit catches a false warning: the hook prints nothing
+// outside a git work tree by design, so an empty answer there is not a broken plugin.
+func TestProbeClaudeHookOnPathSkipsARootOutsideGit(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "plain")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if insideGitWorkTree(root) {
+		t.Skip("the temporary directory is inside a git work tree")
+	}
+	got := probeClaudeHookOnPath(context.Background(), root, func(string) (string, error) {
+		t.Error("the probe looked for entire although the hook would print nothing here")
+		return "", exec.ErrNotFound
+	})
+	if got != "" {
+		t.Fatalf("probe outside git = %q, want nothing", got)
+	}
+}
+
+// TestProbeClaudeHookOnPathIsBoundedWhenAGrandchildHoldsThePipes catches setup hanging on the hook
+// check: a plugin process that outlives the CLI keeps stdout open, and the check must still return
+// shortly after its deadline.
+func TestProbeClaudeHookOnPathIsBoundedWhenAGrandchildHoldsThePipes(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake entire is a POSIX shell script")
+	}
+	dir := gitRepoForTest(t, false)
+	entire := filepath.Join(dir, "entire")
+	if err := os.WriteFile(entire, []byte("#!/bin/sh\n(sleep 30) &\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	got := probeClaudeHookOnPath(ctx, dir, func(string) (string, error) { return entire, nil })
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("the check took %v; a held pipe must not outlast WaitDelay", elapsed)
+	}
+	if !strings.Contains(got, "printed no directive") {
+		t.Fatalf("probe = %q, want the no-directive warning", got)
 	}
 }

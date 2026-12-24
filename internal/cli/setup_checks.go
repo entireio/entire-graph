@@ -44,12 +44,27 @@ func ignoreClaudeLocalSettings(ctx context.Context, settingsRoot string) (string
 	if strings.ContainsAny(rel, "\n\r") {
 		return "", false, errors.New("the repository path holds a line break, which an exclude pattern cannot")
 	}
-	return appendInfoExclude(ctx, settingsRoot, "# Claude Code per-user settings (entire graph setup)", "/"+escapeExcludePattern(rel))
+	exclude, added, err := appendInfoExclude(ctx, settingsRoot, "# Claude Code per-user settings (entire graph setup)", "/"+escapeExcludePattern(rel))
+	if err != nil {
+		return exclude, added, err
+	}
+	// info/exclude has the lowest precedence of the repository's rules, so a .gitignore that
+	// re-includes the file (`!/.claude/settings.local.json`) still wins. Ask again rather than
+	// report an exclusion that did not take.
+	if ignored, err := gitutil.PathIgnored(ctx, settingsRoot, agentsetup.ClaudeLocalSettings); err != nil {
+		return exclude, added, err
+	} else if !ignored {
+		return exclude, added, errors.New("a repository rule re-includes it, so the " + exclude + " entry does not take")
+	}
+	return exclude, added, nil
 }
 
 // claudeHookProbeTimeout bounds the check of the registered hook command. The hook itself is
 // bounded at 10 s in settings; it answers in milliseconds.
 const claudeHookProbeTimeout = 10 * time.Second
+
+// claudeHookProbeWaitDelay bounds the wait for the hook's pipes after it exits or is killed.
+const claudeHookProbeWaitDelay = time.Second
 
 // maxClaudeHookProbeOutput bounds what the check reads from the hook's stdout and stderr.
 const maxClaudeHookProbeOutput = 64 << 10
@@ -76,6 +91,11 @@ func (o Options) claudeHookProblem(ctx context.Context, root string) string {
 // probeClaudeHookOnPath runs `entire graph hook claude-subagent-start` from PATH with a
 // SubagentStart event for root and compares its answer with this build's directive.
 func probeClaudeHookOnPath(ctx context.Context, root string, lookPath func(string) (string, error)) string {
+	// Outside a git work tree the hook prints nothing by design (writeClaudeSubagentStart), so an
+	// empty answer there says nothing about the binary.
+	if !insideGitWorkTree(root) {
+		return ""
+	}
 	entire, err := lookPath("entire")
 	if err != nil {
 		return "no `entire` on PATH, so the hook prints nothing for subagents; put the Entire CLI on PATH"
@@ -92,6 +112,10 @@ func probeClaudeHookOnPath(ctx context.Context, root string, lookPath func(strin
 	cmd.Stdin = bytes.NewReader(event)
 	cmd.Stdout = &limitedBuffer{buffer: &stdout, limit: maxClaudeHookProbeOutput}
 	cmd.Stderr = &limitedBuffer{buffer: &stderr, limit: maxClaudeHookProbeOutput}
+	// The writers are not files, so Run waits for the copies from the child's pipes, which a
+	// grandchild (the plugin process the CLI starts) can hold open after the CLI exits or is
+	// killed. WaitDelay closes them that long after either, so the check stays bounded.
+	cmd.WaitDelay = claudeHookProbeWaitDelay
 	runErr := cmd.Run()
 	var answer struct {
 		HookSpecificOutput struct {

@@ -82,8 +82,9 @@ func writeLegacy(root *os.Root, names []string) error {
 		if ea == nil && eb == nil && os.SameFile(a, b) {
 			continue
 		}
-		// A redirect already in place is not rewritten: a second setup keeps its inode.
-		if current, err := readContainedFile(root, name, int64(len(legacyRedirect))); err == nil && string(current) == legacyRedirect {
+		// A redirect already in place (CRLF included) is not rewritten: a second setup keeps its
+		// inode.
+		if current, err := readContainedFile(root, name, int64(len(legacyRedirect))+1); err == nil && strings.ReplaceAll(string(current), "\r\n", "\n") == legacyRedirect {
 			continue
 		}
 		if err := writeContainedFile(root, name, []byte(legacyRedirect), 0644); err != nil {

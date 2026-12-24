@@ -139,10 +139,15 @@ func graphAgentCommand(ctx context.Context, opts Options, args []string, install
 		} else if err := installStatusLine(ui, settingsRoot, statusLine.foreign, statusLine.scopeErr, statusLine.force); err != nil {
 			return err
 		}
-		// setup created or extended settings.local.json; keep it out of git unless something
-		// already does. Failing to is reported, never fatal: the hook and the status line work.
+		// The hook step or the status line step wrote or confirmed settings.local.json; keep it
+		// out of git unless something already does. A run that opted out of both leaves git
+		// alone. Failing is reported, never fatal: the hook and the status line work.
+		if *noClaudeHook && !statusLine.install {
+			ui.End()
+			return nil
+		}
 		if exclude, added, err := ignoreClaudeLocalSettings(ctx, settingsRoot); err != nil {
-			ui.Row(setupMarkWarn, "git ignore", "could not check whether git ignores "+agentsetup.ClaudeLocalSettings+" ("+err.Error()+"); keep it untracked")
+			ui.Row(setupMarkWarn, "git ignore", "could not keep "+agentsetup.ClaudeLocalSettings+" out of git ("+err.Error()+"); keep it untracked")
 		} else if added {
 			ui.Row(setupMarkDone, "git ignore", "added /"+agentsetup.ClaudeLocalSettings+" to "+exclude+" (nothing ignored it)")
 		}
