@@ -821,18 +821,39 @@ fn layout_columns_survive_non_ascii_names() {
 // such as a Ruby heredoc terminator.
 #[test]
 fn masking_never_ends_a_heredoc() {
-    let code = "text = <<xx\n\u{e9}\n\"\nxx\n\ndef run; 1; end\nclass \u{c9}cran; end\n";
-    let mut inv = crate::inventory::fixture_files(&[("doc.rb".into(), code.into())]);
-    crate::populate(&mut inv);
-    let file = &inv.files[0];
-    assert!(
-        file.failures.is_empty() && inv.failures.is_empty(),
-        "{:?} {:?}",
-        file.failures,
-        inv.failures
-    );
-    for name in ["run", "\u{c9}cran"] {
-        assert!(file.symbols.iter().any(|s| s.name == name), "no {name}");
+    for (path, code, names) in [
+        (
+            "doc.rb",
+            "text = <<xx\n\u{e9}\n\"\nxx\n\ndef run; 1; end\nclass \u{c9}cran; end\n",
+            &["run", "\u{c9}cran"][..],
+        ),
+        (
+            "caps.rb",
+            "a = <<Xx\n\u{c9}\n\"\nXx\nb = <<~XX\n  \u{c9}\n  \"\n  XX\n\ndef run; 1; end\nclass \u{c9}cran; end\n",
+            &["run", "\u{c9}cran"][..],
+        ),
+        (
+            "quoted.ml",
+            "let s = {xx|a|\u{e9}}\"b|xx}\nlet caf\u{e9}_total () = 1\nlet run () = caf\u{e9}_total ()\n",
+            &["caf\u{e9}_total", "run"][..],
+        ),
+    ] {
+        let mut inv = crate::inventory::fixture_files(&[(path.into(), code.into())]);
+        crate::populate(&mut inv);
+        let file = &inv.files[0];
+        assert!(
+            file.failures.is_empty() && inv.failures.is_empty(),
+            "{path}: {:?} {:?}",
+            file.failures,
+            inv.failures
+        );
+        for name in names {
+            assert!(
+                file.symbols.iter().any(|s| s.name == *name),
+                "{path}: no {name} in {:?}",
+                file.symbols.iter().map(|s| &s.name).collect::<Vec<_>>()
+            );
+        }
     }
 }
 

@@ -60,10 +60,15 @@ pub(super) fn names_for(lang: super::Language) -> Option<Names> {
 // byte offset; extraction reads the original. A character literal (`'é'`,
 // Ruby and Elixir `?é`) holds exactly one character, so it is left alone.
 pub(super) fn identifiers(src: &mut [u8], names: Names) {
+    let protected = literal_bodies(src, names);
     let mut i = 0;
     while i < src.len() {
         if src[i].is_ascii() {
             i += 1;
+            continue;
+        }
+        if let Some(r) = protected.iter().find(|r| r.contains(&i)) {
+            i = r.end;
             continue;
         }
         let len = match src[i] {
@@ -132,6 +137,68 @@ pub(super) fn identifiers(src: &mut [u8], names: Names) {
         }
         i += len;
     }
+}
+
+// Literal bodies that end at a word: Ruby heredocs end at a line holding
+// their terminator, and OCaml quoted strings `{id|...|id}` at `|id}`. A stand-in
+// of ASCII letters inside such a body could spell that word, so bodies are
+// never masked. Other masked grammars keep a non-ASCII letter in every
+// stand-in, which no such terminator can contain.
+fn literal_bodies(src: &[u8], names: Names) -> Vec<std::ops::Range<usize>> {
+    static HEREDOC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"<<([~-]?)(?:"([A-Za-z_]\w*)"|'([A-Za-z_]\w*)'|`([A-Za-z_]\w*)`|([A-Za-z_]\w*))"#,
+        )
+        .unwrap()
+    });
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([a-z_]*)\|").unwrap());
+    let mut bodies = Vec::new();
+    match names {
+        Names::Constants => {
+            // Openers on one line take their bodies in order from the next.
+            let mut pending: Vec<(bool, &[u8])> = Vec::new();
+            let mut start = 0;
+            let mut body = None;
+            for line in src.split_inclusive(|&b| b == b'\n') {
+                let end = start + line.len();
+                let text = line.strip_suffix(b"\n").unwrap_or(line);
+                let text = text.strip_suffix(b"\r").unwrap_or(text);
+                if let Some(&(indented, word)) = pending.first() {
+                    let body_start = *body.get_or_insert(start);
+                    let candidate = if indented { text.trim_ascii() } else { text };
+                    if candidate == word {
+                        bodies.push(body_start..start);
+                        pending.remove(0);
+                        body = None;
+                    }
+                } else {
+                    for cap in HEREDOC.captures_iter(text) {
+                        let word = (2..=5).find_map(|g| cap.get(g)).unwrap().as_bytes();
+                        pending.push((!cap[1].is_empty(), word));
+                    }
+                }
+                start = end;
+            }
+            if let Some(body_start) = body {
+                bodies.push(body_start..src.len());
+            }
+        }
+        Names::Ascii => {
+            let mut at = 0;
+            while let Some(cap) = QUOTED.captures_at(src, at) {
+                let open = cap.get(0).unwrap();
+                let close = [b"|", cap.get(1).unwrap().as_bytes(), b"}"].concat();
+                let end = src[open.end()..]
+                    .windows(close.len())
+                    .position(|w| w == close.as_slice())
+                    .map_or(src.len(), |p| open.end() + p);
+                bodies.push(open.end()..end);
+                at = end.max(open.end());
+            }
+        }
+        Names::Latin | Names::Columns => {}
+    }
+    bodies
 }
 
 pub(super) fn dart(input: &[u8]) -> Vec<u8> {
@@ -1637,6 +1704,28 @@ fn fsharp_scan(input: &[u8], calls: bool, remaining: u8) -> Vec<u8> {
 
 #[cfg(test)]
 mod identifier_tests {
+    // A Ruby heredoc body and an OCaml quoted string end at a word, so their
+    // bodies keep their bytes; code outside them is still masked.
+    #[test]
+    fn literal_bodies_are_never_masked() {
+        let ruby = "a = <<Xx\n\u{c9}\nXx\nb = <<~XX\n  \u{c9}\n  XX\nclass \u{c9}cran; end\n";
+        let mut masked = ruby.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Constants);
+        let masked = String::from_utf8(masked).unwrap();
+        assert!(
+            masked.starts_with("a = <<Xx\n\u{c9}\nXx\nb = <<~XX\n  \u{c9}\n  XX\n"),
+            "{masked}"
+        );
+        assert!(masked.ends_with("class Xxcran; end\n"), "{masked}");
+        let ocaml = "let s = {xx|\u{e9}|xx}\nlet caf\u{e9} = 1\n";
+        let mut masked = ocaml.as_bytes().to_vec();
+        super::identifiers(&mut masked, super::Names::Ascii);
+        assert_eq!(
+            String::from_utf8(masked).unwrap(),
+            "let s = {xx|\u{e9}|xx}\nlet cafxx = 1\n"
+        );
+    }
+
     // Layout-sensitive grammars read columns in characters: with `columns`,
     // every line keeps its byte length and its character count.
     #[test]
