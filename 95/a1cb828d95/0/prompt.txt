@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b2j7odpgt</task-id>
+<tool-use-id>toolu_01WTB9HvP8sDXB62Eu7cstAx</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/741cc927-37d8-4986-9ed2-c2ec56ee981f/tasks/b2j7odpgt.output</output-file>
+<status>completed</status>
+<summary>Background command "Build branch binaries" completed (exit code 0)</summary>
+</task-notification>

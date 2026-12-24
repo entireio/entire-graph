@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "95a1cb828d95",
+  "strategy": "manual-commit",
+  "branch": "codex/3474-ground-truth-fixtures",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/rust-engine.md",
+    "internal/cli/groundtruth_test.go",
+    "internal/groundtruth/callshapes.go",
+    "internal/groundtruth/gaps.go",
+    "internal/groundtruth/gaps.txt",
+    "internal/groundtruth/groundtruth_test.go",
+    "internal/groundtruth/layered.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/95/a1cb828d95/0/metadata.json",
+      "transcript": "/95/a1cb828d95/0/full.jsonl",
+      "compact_transcript": "/95/a1cb828d95/0/transcript.jsonl",
+      "content_hash": "/95/a1cb828d95/0/content_hash.txt",
+      "prompt": "/95/a1cb828d95/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 147,
+    "cache_creation_tokens": 165058,
+    "cache_read_tokens": 8295784,
+    "output_tokens": 64323,
+    "api_call_count": 74
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "d94c5f0dd63d0606e4b3800384ff66108dad9a38"
+  ]
+}
