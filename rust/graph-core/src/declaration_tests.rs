@@ -578,6 +578,33 @@ fn kotlin_package_qualified_supertypes_take_their_declared_kind() {
 }
 
 #[test]
+fn kotlin_expect_and_actual_declarations_resolve_as_one_type() {
+    let common = (
+        "src/commonMain/kotlin/a/Base.kt",
+        "package a\nexpect open class Base()\nexpect interface Marker\n",
+    );
+    let jvm = (
+        "src/jvmMain/kotlin/a/Base.kt",
+        "package a\nactual open class Base actual constructor()\nactual interface Marker\n",
+    );
+    let child = (
+        "src/commonMain/kotlin/c/C.kt",
+        "package c\nimport a.Base\nimport a.Marker\nclass C : Base(), Marker\nclass D : Base, Marker {\n    constructor() : super()\n}\n",
+    );
+    let want = [
+        "EXTENDS src/commonMain/kotlin/a/Base.kt:Base",
+        "EXTENDS src/commonMain/kotlin/a/Base.kt:Base",
+        "IMPLEMENTS src/commonMain/kotlin/a/Base.kt:Marker",
+        "IMPLEMENTS src/commonMain/kotlin/a/Base.kt:Marker",
+        "INHERITS src/commonMain/kotlin/a/Base.kt:Base",
+        "INHERITS src/commonMain/kotlin/a/Base.kt:Base",
+    ];
+    for files in [[common, jvm, child], [child, jvm, common]] {
+        assert_eq!(kotlin_bases(&files, 1), want, "{files:?}");
+    }
+}
+
+#[test]
 fn kotlin_aliased_supertype_takes_the_kind_of_its_declaration() {
     let decls = (
         "a/Decl.kt",

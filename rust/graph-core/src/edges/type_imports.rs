@@ -342,7 +342,7 @@ impl<'a> Index<'a> {
     /// declaration enclosing `from`, then an explicit import, aliases
     /// included, then the file's package, then star imports. `None`
     /// leaves the name unconstrained; `Some(None)` names a type imported from
-    /// outside the repository, or one that several declarations match.
+    /// outside the repository, or a class and an interface that share it.
     ///
     /// Kotlin stays out of choose(): that resolver also binds Java, C# and
     /// Swift calls, and Kotlin call binding is resolved elsewhere. These
@@ -413,7 +413,8 @@ impl<'a> Index<'a> {
         None
     }
 
-    /// The one candidate with one of `names` as its qualified name.
+    /// The candidate with one of `names` as its qualified name; `Some(None)`
+    /// when a class and an interface both have it.
     fn kotlin_only<'s>(
         &self,
         file: &File,
@@ -432,10 +433,21 @@ impl<'a> Index<'a> {
         // A declaration in the class's own file is the visible one, even
         // when another language declares the name in the same (default)
         // package.
-        let mut local = std::iter::once(first)
-            .chain(found)
-            .filter(|s| s.file_path == file.path);
-        Some(local.next().filter(|_| local.next().is_none()))
+        let all: Vec<_> = std::iter::once(first).chain(found).collect();
+        let mut local = all.iter().filter(|s| s.file_path == file.path);
+        if let (Some(&one), None) = (local.next(), local.next()) {
+            return Some(Some(one));
+        }
+        // Multiplatform expect and actual declarations, or one class per
+        // source set, share a qualified name and a sort: any of them gives
+        // the same relation. A class and an interface stay ambiguous.
+        let interface = |s: &Symbol| matches!(s.kind.as_str(), "protocol" | "interface" | "trait");
+        let agreed = all.iter().all(|s| interface(s) == interface(all[0]));
+        Some(agreed.then(|| {
+            all.into_iter()
+                .min_by(|a, b| a.file_path.cmp(&b.file_path))
+                .unwrap()
+        }))
     }
 
     // PHP type names, namespace segments and type aliases ignore ASCII
