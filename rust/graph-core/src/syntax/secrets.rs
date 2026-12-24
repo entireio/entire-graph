@@ -617,19 +617,17 @@ pub(super) fn redact_supplemented(root: Node, src: &[u8], entities: &mut [Entity
         let Some(&node) = nodes.get(nodes.partition_point(|n| n.start() < declaration)) else {
             continue;
         };
-        redact_defaults(node, src, e);
-        // When the raw line's spacing hid a default from the normalized
-        // search, retry on the normalized line.
-        let normalized = normalize(&e.signature);
-        if e.id_signature.is_none() && normalized != e.signature {
-            let mut probe = Entity {
-                signature: normalized,
-                ..Default::default()
-            };
-            redact_defaults(node, src, &mut probe);
-            if probe.id_signature.is_some() {
-                e.id_signature = Some(std::mem::replace(&mut e.signature, probe.signature).into());
-            }
+        // The raw line keeps its spacing, which the normalized default text
+        // may not match, so the defaults are redacted on the normalized line;
+        // it replaces the raw one only when something was redacted, and the
+        // raw line stays the ID's signature.
+        let mut probe = Entity {
+            signature: normalize(&e.signature),
+            ..Default::default()
+        };
+        redact_defaults(node, src, &mut probe);
+        if probe.id_signature.is_some() {
+            e.id_signature = Some(std::mem::replace(&mut e.signature, probe.signature).into());
         }
     }
 }
@@ -1027,9 +1025,10 @@ mod tests {
         assert!(!bindings.is_empty());
         for case in bindings {
             let name = case["name"].as_str().unwrap();
-            // YAML records come from the yaml module and carry no defaults;
-            // its cases exercise the quoted-source half only.
-            if case["lang"] == "YAML" {
+            // YAML records come from the yaml module and carry no defaults,
+            // and a case with no language is a file the engine does not
+            // parse: those exercise the quoted-source half only.
+            if case["lang"] == "YAML" || case["lang"] == "" {
                 continue;
             }
             let source = case["source"].as_str().unwrap().replace("{S}", &secret);
@@ -1104,6 +1103,19 @@ mod tests {
         let got = signatures("long.js", "JavaScript", &long);
         let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
         assert!(!all.join("\n").contains(&pw()));
+    }
+
+    #[test]
+    fn recovered_signature_with_irregular_spacing_redacts_every_default() {
+        let text = format!(
+            "export default function(password = \"{}\", token  =  \"{}\") {{}}\n",
+            pw(),
+            tok()
+        );
+        let got = signatures("spaced.js", "JavaScript", &text);
+        let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
+        let all = all.join("\n");
+        assert!(!all.contains(&pw()) && !all.contains(&tok()), "{all}");
     }
 
     #[test]

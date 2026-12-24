@@ -361,6 +361,7 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		`x = "` + strings.Repeat(`\"`, 1<<19),
 		`x = '` + strings.Repeat(`\'`, 1<<19),
 		strings.Repeat(`=/"/x `, 1<<17),
+		strings.Repeat("x // ", 1<<18) + "'''" + "\n",
 	} {
 		if got, _ := Source(text); len(got) != len(text) {
 			t.Fatal("a pathological input changed length")
@@ -386,6 +387,7 @@ func TestSharedBindingCases(t *testing.T) {
 		SecretParts []string `json:"secret_parts"`
 		Bindings    []struct {
 			Name   string   `json:"name"`
+			File   string   `json:"file"`
 			Source string   `json:"source"`
 			Keep   []string `json:"keep"`
 		} `json:"bindings"`
@@ -400,7 +402,7 @@ func TestSharedBindingCases(t *testing.T) {
 		t.Fatal("empty binding or line table")
 	}
 	for _, testCase := range cases.Bindings {
-		got, _ := Source(strings.ReplaceAll(testCase.Source, "{S}", secret))
+		got, _ := SourceIn(testCase.File, strings.ReplaceAll(testCase.Source, "{S}", secret))
 		if strings.Contains(got, secret) {
 			t.Errorf("%s: the secret survives in quoted source", testCase.Name)
 		}

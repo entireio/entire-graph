@@ -991,7 +991,7 @@ type quotedRewrites struct {
 }
 
 func (rewrites *quotedRewrites) rewrite(path string, lines []string) []string {
-	out, changed := redactSourceLinesChanged(lines)
+	out, changed := redactSourceLinesChanged(path, lines)
 	if !changed || rewrites == nil {
 		return out
 	}

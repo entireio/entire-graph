@@ -188,7 +188,14 @@ func providerToken(text string) bool {
 // every newline, so line numbers stay true. A credential-shaped token outside
 // any literal is masked as well.
 func Source(text string) (string, bool) {
-	out, changed, _ := source(text, true)
+	return SourceIn("", text)
+}
+
+// SourceIn is Source for text from the file at path, whose extension says
+// how its line comments are written (# or // or both); an empty or unknown
+// path allows both and tells them apart by shape.
+func SourceIn(path, text string) (string, bool) {
+	out, changed, _ := source(text, commentSyntaxFor(path))
 	return out, changed
 }
 
@@ -196,14 +203,43 @@ func Source(text string) (string, bool) {
 // order, so a caller holding only a slice of a line (a window cut to a byte
 // budget) can mask exactly the part of it that falls in a rewritten range.
 func SourceSpans(text string) [][2]int {
-	_, _, spans := source(text, true)
+	return SourceSpansIn("", text)
+}
+
+// SourceSpansIn is SourceSpans for text from the file at path.
+func SourceSpansIn(path, text string) [][2]int {
+	_, _, spans := source(text, commentSyntaxFor(path))
 	return spans
 }
 
-// source is Source reporting the rewritten spans. comments says whether a
-// line comment is scanned on its own (see the loop); its own inner scan is
-// run without, so it stays linear.
-func source(text string, comments bool) (string, bool, [][2]int) {
+// commentSyntax says which line-comment markers a file uses. guess is set
+// when the language is unknown or uses both, so markers that are also code
+// (#privateField, n // 2) are told apart by shape.
+type commentSyntax struct {
+	hash, slashes, guess bool
+}
+
+func commentSyntaxFor(path string) commentSyntax {
+	ext := ""
+	if dot := strings.LastIndexByte(path, '.'); dot >= 0 && !strings.ContainsRune(path[dot:], '/') {
+		ext = strings.ToLower(path[dot+1:])
+	}
+	switch ext {
+	case "py", "pyi", "rb", "sh", "bash", "zsh", "fish", "yaml", "yml", "toml", "r", "pl", "pm",
+		"ps1", "psm1", "cfg", "conf", "env", "properties", "nim", "cr", "ex", "exs", "jl", "tcl", "mk":
+		return commentSyntax{hash: true}
+	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "go", "java", "kt",
+		"kts", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
+		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
+		return commentSyntax{slashes: true}
+	}
+	return commentSyntax{hash: true, slashes: true, guess: true}
+}
+
+// source is Source reporting the rewritten spans. comments says which line
+// comments are scanned on their own (see the loop); a comment's own inner
+// scan is run with none, so it stays linear.
+func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 	if !strings.ContainsAny(text, "\"'`<@:=") && !providerToken(text) {
 		return text, false, nil
 	}
@@ -222,15 +258,15 @@ func source(text string, comments bool) (string, bool, [][2]int) {
 		// scanned on its own: a quote in it (# """) cannot open a literal
 		// that runs into the code after it, while a credential in it is
 		// still masked.
-		if comments {
-			if body := commentBody(text, i); body > i {
+		if comments.hash || comments.slashes {
+			if body := state.commentBody(comments, i); body > i {
 				lineEnd := strings.IndexByte(text[body:], '\n')
 				if lineEnd < 0 {
 					lineEnd = len(text)
 				} else {
 					lineEnd += body
 				}
-				if masked, commentChanged, _ := source(text[body:lineEnd], false); commentChanged {
+				if masked, commentChanged, _ := source(text[body:lineEnd], commentSyntax{}); commentChanged {
 					out.WriteString(text[start:body])
 					out.WriteString(masked)
 					spans = append(spans, [2]int{body, lineEnd})
@@ -505,6 +541,10 @@ type scanState struct {
 	// openers are the brackets met outside literals, in order, and stack
 	// the indexes of those still open (overflow counts pushes past
 	// maxBracketDepth, so pops stay balanced). See enclosingNamed.
+	// parityStart, parityEnd (the cached line's range) and parityOdd cache
+	// lineOpensTriple.
+	parityStart, parityEnd int
+	parityOdd              bool
 	// carry holds while the expression after a literal bound to a
 	// credential name continues, at bracket depth carryDepth; a ',' ';' or
 	// line break at that depth, or closing its bracket, ends it.
@@ -940,35 +980,54 @@ func maskLiteral(before, content string) (string, bool) {
 	return strings.Join(lines, "\n"), true
 }
 
-// commentBody returns the index just past a line-comment marker at i (# or
-// //, after a blank or at the start of a line), or i. A '#' that starts an
-// identifier is a JavaScript private field (#privateKey = `…`), and a '//'
-// after an operand whose line opens a multi-line literal is Python floor
-// division (n // 2 and """…): neither is a comment.
-func commentBody(text string, i int) int {
+// commentBody returns the index just past a line-comment marker at i (#
+// or //, after a blank or at the start of a line) in a file with the given
+// syntax, or i. When the syntax is guessed, a '#' that starts an identifier
+// is a JavaScript private field (#privateKey = `…`), and a '//' after an
+// operand on a line with an odd number of triple quotes is Python floor
+// division (n // 2 and a triple-quoted string): neither is a comment. The
+// line's parity is counted once per line, so the scan stays linear.
+func (state *scanState) commentBody(syntax commentSyntax, i int) int {
+	text := state.text
 	if i > 0 && text[i-1] != ' ' && text[i-1] != '\t' && text[i-1] != '\n' {
 		return i
 	}
 	switch {
-	case text[i] == '#':
-		if i+1 < len(text) && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$') {
+	case syntax.hash && text[i] == '#':
+		if syntax.guess && i+1 < len(text) && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$') {
 			return i
 		}
 		return i + 1
-	case strings.HasPrefix(text[i:], "//"):
+	case syntax.slashes && strings.HasPrefix(text[i:], "//"):
+		if !syntax.guess {
+			return i + 2
+		}
 		before := strings.TrimRight(text[max(0, i-maxBinding):i], " \t")
 		operand := before != "" && (isAlnum(before[len(before)-1]) || strings.IndexByte("_)]", before[len(before)-1]) >= 0)
-		line := text[i+2:]
-		if end := strings.IndexByte(line, '\n'); end >= 0 {
-			line = line[:end]
-		}
-		opens := strings.Count(line, `"""`)%2 == 1 || strings.Count(line, "'''")%2 == 1 || strings.Count(line, "`")%2 == 1
-		if operand && opens {
+		if operand && state.lineOpensTriple(i) {
 			return i
 		}
 		return i + 2
 	}
 	return i
+}
+
+// lineOpensTriple reports whether the line holding i has an odd number of
+// double or single triple quotes, counted once per line.
+func (state *scanState) lineOpensTriple(i int) bool {
+	if i < state.parityStart || i >= state.parityEnd || state.parityEnd == 0 {
+		start := strings.LastIndexByte(state.text[:i], '\n') + 1
+		end := strings.IndexByte(state.text[i:], '\n')
+		if end < 0 {
+			end = len(state.text)
+		} else {
+			end += i
+		}
+		line := state.text[start:end]
+		state.parityStart, state.parityEnd = start, end+1
+		state.parityOdd = strings.Count(line, `"""`)%2 == 1 || strings.Count(line, "'''")%2 == 1
+	}
+	return state.parityOdd
 }
 
 // regexLiteralEnd returns the index of the closing '/' of a JavaScript-style

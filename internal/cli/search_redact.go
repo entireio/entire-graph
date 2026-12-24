@@ -29,24 +29,24 @@ func redactSearchResponse(response sem.SearchResponse) sem.SearchResponse {
 		response.Results = results
 	}
 	if types, changed := redactEach(response.SignatureTypes, func(entry sem.SearchSignatureType) (sem.SearchSignatureType, bool) {
-		fields, fieldsChanged := redactTexts(entry.Fields)
-		methods, methodsChanged := redactTexts(entry.Methods)
+		fields, fieldsChanged := redactTexts(entry.FilePath, entry.Fields)
+		methods, methodsChanged := redactTexts(entry.FilePath, entry.Methods)
 		entry.Fields, entry.Methods = fields, methods
 		return entry, fieldsChanged || methodsChanged
 	}); changed {
 		response.SignatureTypes = types
 	}
 	if card, changed := redactEach(response.TypeCard, func(entry sem.TypeCardEntry) (sem.TypeCardEntry, bool) {
-		decl, changed := redactQuotedSource(entry.Decl)
+		decl, changed := redactQuotedSource(entry.FilePath, entry.Decl)
 		entry.Decl = decl
 		return entry, changed
 	}); changed {
 		response.TypeCard = card
 	}
 	if containerMap := response.ContainerMap; containerMap != nil {
-		fields, fieldsChanged := redactTexts(containerMap.Fields)
+		fields, fieldsChanged := redactTexts(containerMap.FilePath, containerMap.Fields)
 		members, membersChanged := redactEach(containerMap.Members, func(member sem.SearchContainerMember) (sem.SearchContainerMember, bool) {
-			params, changed := redactQuotedSource(member.Params)
+			params, changed := redactQuotedSource(containerMap.FilePath, member.Params)
 			member.Params = params
 			return member, changed
 		})
@@ -59,7 +59,7 @@ func redactSearchResponse(response sem.SearchResponse) sem.SearchResponse {
 	if cluster := response.LiteralCluster; cluster != nil {
 		literal, literalChanged := redactLiteral(cluster.Literal)
 		hits, hitsChanged := redactEach(cluster.Hits, func(hit sem.SearchLiteralHit) (sem.SearchLiteralHit, bool) {
-			body, changed := redactQuotedSource(hit.Body)
+			body, changed := redactQuotedSource(hit.FilePath, hit.Body)
 			hit.Body = body
 			return hit, changed
 		})
@@ -73,10 +73,10 @@ func redactSearchResponse(response sem.SearchResponse) sem.SearchResponse {
 }
 
 func redactSearchResult(result sem.SearchResult) (sem.SearchResult, bool) {
-	snippet, snippetChanged := redactQuotedSource(result.Snippet)
-	signature, signatureChanged := redactQuotedSource(result.Signature)
+	snippet, snippetChanged := redactQuotedSource(result.FilePath, result.Snippet)
+	signature, signatureChanged := redactQuotedSource(result.FilePath, result.Signature)
 	passages, passagesChanged := redactEach(result.Passages, func(passage sem.SearchPassage) (sem.SearchPassage, bool) {
-		quoted, changed := redactQuotedSource(passage.Snippet)
+		quoted, changed := redactQuotedSource(result.FilePath, passage.Snippet)
 		passage.Snippet = quoted
 		return passage, changed
 	})
@@ -93,8 +93,8 @@ func redactSearchResult(result sem.SearchResult) (sem.SearchResult, bool) {
 }
 
 // redactQuotedSource applies both rewrites to one repository text.
-func redactQuotedSource(text string) (string, bool) {
-	text, secrets := redact.Source(text)
+func redactQuotedSource(path, text string) (string, bool) {
+	text, secrets := redact.SourceIn(path, text)
 	text, controls := redact.Controls(text)
 	return text, secrets || controls
 }
@@ -111,8 +111,8 @@ func redactLiteral(literal string) (string, bool) {
 	return redact.Controls(literal)
 }
 
-func redactTexts(texts []string) ([]string, bool) {
-	return redactEach(texts, redactQuotedSource)
+func redactTexts(path string, texts []string) ([]string, bool) {
+	return redactEach(texts, func(text string) (string, bool) { return redactQuotedSource(path, text) })
 }
 
 // redactEach maps rewrite over items and returns a copy only when an item
@@ -139,15 +139,15 @@ func redactEach[T any](items []T, rewrite func(T) (T, bool)) ([]T, bool) {
 // neighbors and impact quote as bodies and call-site windows. The file is
 // rewritten whole, so a literal that spans lines is seen as one; masking
 // keeps every newline, so the line count is unchanged.
-func redactSourceLines(lines []string) []string {
-	out, _ := redactSourceLinesChanged(lines)
+func redactSourceLines(path string, lines []string) []string {
+	out, _ := redactSourceLinesChanged(path, lines)
 	return out
 }
 
 // redactSourceLinesChanged is redactSourceLines reporting whether any line
 // changed.
-func redactSourceLinesChanged(lines []string) ([]string, bool) {
-	rewritten, changed := redactQuotedSource(strings.Join(lines, "\n"))
+func redactSourceLinesChanged(path string, lines []string) ([]string, bool) {
+	rewritten, changed := redactQuotedSource(path, strings.Join(lines, "\n"))
 	if !changed {
 		return lines, false
 	}
@@ -159,7 +159,7 @@ func redactSourceLinesChanged(lines []string) ([]string, bool) {
 	// file as read. The caller's slice is not written.
 	out := make([]string, len(lines))
 	for index, line := range lines {
-		out[index], _ = redactQuotedSource(line)
+		out[index], _ = redactQuotedSource(path, line)
 	}
 	return out, true
 }
@@ -190,8 +190,8 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			f = &file{}
 			if raw, ok := read(path); ok && path != "" {
 				f.raw = raw
-				f.redacted = redactSourceLines(raw)
-				f.spans = lineSpans(raw, redact.SourceSpans(strings.Join(raw, "\n")))
+				f.redacted = redactSourceLines(path, raw)
+				f.spans = lineSpans(raw, redact.SourceSpansIn(path, strings.Join(raw, "\n")))
 			}
 			files[path] = f
 		}
