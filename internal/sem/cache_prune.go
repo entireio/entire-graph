@@ -72,15 +72,17 @@ func noteCacheVersionRead(cacheDir, family, version string) {
 }
 
 // noteCacheVersionUse is called once a command has committed to the cache for a
-// family: it records the use and then reclaims older, idle version directories.
-// Both halves are best-effort and throttled per process.
+// family: it records the use, then reclaims older, idle version directories and
+// sweeps staging files killed runs left (sweepStaleCacheStaging). All of it is
+// best-effort and throttled per process.
 func noteCacheVersionUse(cacheDir, family, version string) {
 	if cacheDir == "" {
 		return
 	}
 	noteCacheVersionRead(cacheDir, family, version)
-	if cacheVersionMaintenanceDue("prune\x00"+cacheDir, time.Now()) {
+	if now := time.Now(); cacheVersionMaintenanceDue("prune\x00"+cacheDir, now) {
 		PruneStaleCacheVersions(cacheDir)
+		sweepStaleCacheStaging(cacheDir, now)
 	}
 }
 

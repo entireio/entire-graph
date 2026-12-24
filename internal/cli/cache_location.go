@@ -32,23 +32,8 @@ import (
 // the entry never fails the command: the cache still works, it is only
 // visible to Git.
 func resolveRepoCacheDir(ctx context.Context, repo, flagValue, pluginDataDir string) string {
-	dir := resolveCacheDir(flagValue, pluginDataDir)
-	if dir == "" || repo == "" {
-		return dir
-	}
-	abs, err := filepath.Abs(repo)
-	if err != nil {
-		return dir
-	}
-	root, inCheckout := checkoutTopLevel(abs)
-	if !inCheckout {
-		root = abs
-	}
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(root, dir)
-	}
-	dir = filepath.Clean(dir)
-	if !inCheckout {
+	dir, root, inCheckout := placeRepoCacheDir(repo, resolveCacheDir(flagValue, pluginDataDir))
+	if dir == "" || !inCheckout {
 		return dir
 	}
 	if rel, ok := cacheDirInsideRepo(root, dir); ok && !strings.ContainsAny(rel, "\n\r") &&
@@ -56,6 +41,28 @@ func resolveRepoCacheDir(ctx context.Context, repo, flagValue, pluginDataDir str
 		_ = excludeCacheDirFromRepo(ctx, root, rel)
 	}
 	return dir
+}
+
+// placeRepoCacheDir is the location half of resolveRepoCacheDir, with no
+// side effect: a relative dir is joined to the checkout top level of repo (or
+// to repo itself outside a checkout). It also returns that top level and
+// whether repo is in a checkout. `doctor` and `cache prune` use it directly.
+func placeRepoCacheDir(repo, dir string) (placed, root string, inCheckout bool) {
+	if dir == "" || repo == "" {
+		return dir, "", false
+	}
+	abs, err := filepath.Abs(repo)
+	if err != nil {
+		return dir, "", false
+	}
+	root, inCheckout = checkoutTopLevel(abs)
+	if !inCheckout {
+		root = abs
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(root, dir)
+	}
+	return filepath.Clean(dir), root, inCheckout
 }
 
 // checkoutTopLevel is the nearest ancestor of dir (dir included) holding a

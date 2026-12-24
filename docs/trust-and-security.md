@@ -234,7 +234,11 @@ these rules existed misses instead of re-emitting the paths it named.
   bytes into `.git` whenever the cache root is a checkout. To relocate the
   cache, name the backing directory as the root or make the root itself a
   symlink. Reads remain confined by `os.Root`; query writes fall back cold on a
-  refusal, while `index` reports it. This boundary covers repository-controlled
+  refusal, while `index` reports it. Deletions (the stale staging sweep on the
+  write path and `entire graph cache prune`) go through the same confined
+  opens, never follow a link, remove only files whose names Entire Graph
+  generates in its own families, and skip or refuse a cache inside a checkout
+  whose Git metadata the provider refuses. This boundary covers repository-controlled
   entries and substitutions observable while a component is opened, not a
   concurrently running process with permission to rename an already-opened
   directory. `os.Root` intentionally keeps using that directory object after a

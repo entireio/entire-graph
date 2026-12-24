@@ -272,6 +272,35 @@ require a full snapshot in memory during repair.
 - `query --format text` and `explain`: no cache state is reported.
 - `def`: JSON field only.
 
+### Size, staging files and pruning
+
+`entire graph doctor` reports the cache root it would use (`--cache-dir`
+selects another, resolved like the repository commands' cache), whether it
+exists, its total bytes and files, the staging files in it, and bytes per
+family (`cache` in `--json`). It only reads, follows no link, and stops after
+one million files with `truncated` set.
+
+A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
+place, so a killed run can leave one behind. The next command that writes the
+cache removes staging files older than 24 hours from the `search`, `records`
+and `stats` families (at most once per hour per process). A live writer keeps
+touching its staging file, so it is never that old.
+
+`entire graph cache prune` removes key-addressed artifacts no write has touched
+for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
+older than the smaller of that age and 24 hours, derived directories left
+empty, and older idle version directories under the automatic rules above.
+Reads do not refresh an entry's age, so an entry still in use can be removed;
+the next command that needs it rebuilds it. A version directory with a lock
+another process holds is skipped. `--dry-run` reports without removing;
+`--format json` prints the counts.
+
+Both the sweep and `prune` stay beneath the cache root, open every directory
+with the redirect checks above, never follow a link, and touch only the
+families and file names Entire Graph generates, so a cache root that also
+holds other files loses none of them. A cache inside a checkout whose Git
+metadata the provider refuses is not swept, and `prune` refuses it.
+
 ## Updating and troubleshooting
 
 `entire plugin upgrade graph` installs the current indexed release;
