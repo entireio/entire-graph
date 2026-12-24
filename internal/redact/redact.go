@@ -270,9 +270,12 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 	return scan(text, comments, &steps)
 }
 
-// scan is source counting its steps in *steps: an iteration of the main
-// loop, a byte of a run's gap, a byte a run's comment search reads and a
-// literal a run reads, comment scans included. TestSourceRunScanIsLinear
+// scan is source counting its steps in *steps: every byte a part of the scan
+// reads. Searches and loops count the bytes they cover; a helper that reads
+// back from a literal within maxBinding bytes (bindingPrefix, fallbackName,
+// readKey, authPassword, objectKey, a bracket's openerBinding) counts that
+// window, a token or literal its length; comment and regular-expression
+// bodies are scanned, and counted, by scan itself. TestSourceRunScanIsLinear
 // bounds the count, so the bound holds without timing anything.
 func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]int) {
 	if !strings.ContainsAny(text, "\"'`<@:=") && !providerToken(text) {
@@ -297,6 +300,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		if comments.hash || comments.slashes {
 			if body := state.commentBody(comments, i); body > i {
 				lineEnd := strings.IndexByte(text[body:], '\n')
+				*steps += searched(lineEnd, len(text)-body)
 				if lineEnd < 0 {
 					lineEnd = len(text)
 				} else {
@@ -317,7 +321,9 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		// scanned on its own, like a line comment: its quotes cannot open a
 		// literal that runs into the code after it.
 		if comments.slashes && strings.HasPrefix(text[i:], "/*") && !state.unclosed["/*"] {
-			if end := strings.Index(text[i+2:], "*/"); end < 0 {
+			end := strings.Index(text[i+2:], "*/")
+			*steps += searched(end, len(text)-i-2)
+			if end < 0 {
 				state.unclosed["/*"] = true
 			} else {
 				body, close := i+2, i+2+end
@@ -340,8 +346,10 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		// scanned on its own, so its quote does not pair with a later
 		// string's, while a credential inside it (/password="…"/) is still
 		// masked. A '/' misread as a regex costs only that isolation.
-		if closing, end := regexLiteralEnd(text, i); end > i {
-			if masked, bodyChanged := Source(text[i+1 : closing]); bodyChanged {
+		closing, end := regexLiteralEnd(text, i)
+		*steps += min(i, 64) + min(len(text)-i, 256) // regexLiteralEnd's window
+		if end > i {
+			if masked, bodyChanged, _ := scan(text[i+1:closing], commentSyntaxFor(""), steps); bodyChanged {
 				out.WriteString(text[start : i+1])
 				out.WriteString(masked)
 				spans = append(spans, [2]int{i + 1, closing})
@@ -356,7 +364,8 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		// value under a credential-shaped name, is masked too. A token is
 		// classified once and the scan resumes after it, so this stays linear.
 		if end := tokenEnd(text, i); end > i {
-			if from, to, ok := bareSecret(text, lineStart, i, end); ok {
+			*steps += end - i
+			if from, to, ok := bareSecret(text, lineStart, i, end, steps); ok {
 				out.WriteString(text[start:from])
 				out.WriteString(mask(text[from:to]))
 				spans = append(spans, [2]int{from, to})
@@ -371,6 +380,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 			continue
 		}
 		from, to, next, ok := literalAt(text, i, state)
+		*steps += max(next, i+1) - i
 		if !ok {
 			state.track(i, max(next, i+1))
 			if next > i {
@@ -389,6 +399,9 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
+		// bindingPrefix, fallbackName, authPassword, readKey and objectKey
+		// each read back within maxBinding bytes of the literal.
+		*steps += 5 * min(i, maxBinding)
 		before := bindingPrefix(text, i, closes)
 		// A read names its fallback: os.environ.get("DB_PASSWORD", "…"),
 		// process.env.DB_PASSWORD || "…", ?? and or. The key being read is
@@ -424,6 +437,9 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 			enclosed = state.namedOutside() || state.carry
 		}
 		// A run longer than maxRunPieces is masked whole (fail closed).
+		for _, piece := range pieces {
+			*steps += 4 * (piece[1] - piece[0]) // maskRun joins, judges and masks each piece
+		}
 		masked := maskRun(text, before, enclosed || overflow, pieces)
 		// A comment the run was joined across is masked on its own terms.
 		for _, c := range comments {
@@ -475,7 +491,7 @@ const maxBareToken = 4096
 // provider token, a DSN at the token's start or after one of its
 // delimiters), the value of NAME=value under a credential-shaped name, or
 // the next bare token after a credential-shaped name: key.
-func bareSecret(text string, lineStart, i, end int) (int, int, bool) {
+func bareSecret(text string, lineStart, i, end int, steps *int) (int, int, bool) {
 	token := text[i:end]
 	if token == Marker || onlyAsterisks(token) {
 		return 0, 0, false
@@ -498,6 +514,7 @@ func bareSecret(text string, lineStart, i, end int) (int, int, bool) {
 	}
 	if name, ok := strings.CutSuffix(token, ":"); ok && SecretName(name) {
 		// key: value, the key leading its line (YAML, properties).
+		*steps += i - lineStart
 		if strings.TrimLeft(text[lineStart:i], " \t-") != "" {
 			return 0, 0, false
 		}
@@ -509,7 +526,8 @@ func bareSecret(text string, lineStart, i, end int) (int, int, bool) {
 		for to < len(text) && !isSpace(text[to]) && to-from <= maxBareToken {
 			to++
 		}
-		if to > from && bareCredential(text[from:to]) && restOfLineBlank(text, to) {
+		*steps += to - end
+		if to > from && bareCredential(text[from:to]) && restOfLineBlank(text, to, steps) {
 			return from, to, true
 		}
 	}
@@ -536,8 +554,9 @@ func bareCredential(value string) bool {
 	return letter && digit
 }
 
-func restOfLineBlank(text string, from int) bool {
+func restOfLineBlank(text string, from int, steps *int) bool {
 	line, _, _ := strings.Cut(text[from:], "\n")
+	*steps += len(line) + 1
 	return strings.TrimSpace(line) == ""
 }
 
@@ -712,6 +731,7 @@ type bracketOpener struct {
 // track records the brackets in text[from:to], which Source passed outside
 // any literal.
 func (state *scanState) track(from, to int) {
+	*state.steps += max(0, to-from)
 	for k := from; k < to && k < len(state.text); k++ {
 		switch state.text[k] {
 		case '(', '[', '{':
@@ -810,9 +830,10 @@ func (state *scanState) groupsAround(start int) int {
 	count, inner := 0, start
 	for at := len(state.stack) - 1; at >= 0 && count < maxRunGroups; at-- {
 		open := state.openers[state.stack[at]].pos
-		if state.text[open] != '(' || strings.TrimSpace(strings.TrimRight(state.text[open+1:inner], "rbfuRBFU")) != "" {
+		if state.text[open] != '(' || !state.blankBetween(open+1, inner) {
 			break
 		}
+		*state.steps += min(open, maxBinding) // the callee check's window
 		head := strings.TrimRight(state.text[max(0, open-maxBinding):open], " \t\r\n")
 		if head != "" && (isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0) {
 			break
@@ -820,6 +841,22 @@ func (state *scanState) groupsAround(start int) int {
 		count, inner = count+1, open
 	}
 	return count
+}
+
+// blankBetween reports whether text[from:to] holds only blanks, a string
+// prefix (r, b, f, u, two at most) allowed right before to. It stops at the
+// first other byte, and counts the bytes it reads.
+func (state *scanState) blankBetween(from, to int) bool {
+	for prefix := 0; to > from && prefix < 2 && strings.IndexByte("rbfuRBFU", state.text[to-1]) >= 0; prefix++ {
+		to--
+	}
+	for k := from; k < to; k++ {
+		*state.steps++
+		if !isSpace(state.text[k]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (state *scanState) endCarry(depth int) {
@@ -847,6 +884,7 @@ func (state *scanState) openerNamed(index int) bool {
 	}
 	for k := len(path) - 1; k >= 0; k-- {
 		o := &state.openers[path[k]]
+		*state.steps += 2 * min(o.pos, maxBinding) // openerBinding's window
 		named := openerBinding(state.text, o.pos) || (o.parent >= 0 && state.openers[o.parent].named > 0)
 		o.named = -1
 		if named {
@@ -1606,6 +1644,7 @@ func (state *scanState) commentBody(syntax commentSyntax, i int) int {
 		if !syntax.guess {
 			return i + 2
 		}
+		*state.steps += min(i, maxBinding)
 		before := strings.TrimRight(text[max(0, i-maxBinding):i], " \t")
 		operand := before != "" && (isAlnum(before[len(before)-1]) || strings.IndexByte("_)]", before[len(before)-1]) >= 0)
 		if operand && state.lineOpensTriple(i) {
@@ -1628,6 +1667,7 @@ func (state *scanState) lineOpensTriple(i int) bool {
 			end += i
 		}
 		line := state.text[start:end]
+		*state.steps += 3 * (end - start + 1)
 		state.parityStart, state.parityEnd = start, end+1
 		state.parityOdd = strings.Count(line, `"""`)%2 == 1 || strings.Count(line, "'''")%2 == 1
 	}

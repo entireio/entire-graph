@@ -93,6 +93,11 @@ type Entity struct {
 	changeSignature  string
 	changeBody       string
 	changeDecoration string
+	// writtenSignature is the change worker's digest of the signature as
+	// written when Signature redacts values (secrets in defaults), empty
+	// otherwise: signatureKey compares it, so an edited redacted value is a
+	// signature change even without change keys.
+	writtenSignature string
 	changeKeyed      bool
 }
 

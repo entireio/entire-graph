@@ -131,7 +131,7 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
         None => {
             if let Some(flavor) = markup::Flavor::of(language) {
                 let tokens = markup_tokens(flavor, src)?;
-                return token_keys(&tokens, entities, &ranges, |e| hash(&e.signature));
+                return token_keys(&tokens, entities, &ranges, |e| hash(written(e)));
             }
             let lower = path.to_ascii_lowercase();
             let fixed_form = language == "Fortran"
@@ -140,7 +140,7 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
                     .any(|ext| lower.ends_with(ext));
             if fixed_form {
                 let tokens = owned(src, &lexical::fixed_form(src)?);
-                return token_keys(&tokens, entities, &ranges, |e| hash(&e.signature));
+                return token_keys(&tokens, entities, &ranges, |e| hash(written(e)));
             }
             lexical::syntax(language)
                 .and_then(|syntax| lexical_keys(&syntax, src, entities, &ranges))
@@ -500,6 +500,14 @@ fn span(e: &Entity, src: &[u8], starts: &mut Vec<usize>) -> Range<usize> {
         .copied()
         .unwrap_or(src.len());
     start.min(src.len())..end.min(src.len()).max(start.min(src.len()))
+}
+
+// The signature as written: a displayed signature can show redacted values
+// (secrets::redact_defaults), and a change to one, password="a" to
+// password="b", is still a signature change. Only the keys' hashes leave
+// this module, so the values are never shown.
+fn written(entity: &Entity) -> &str {
+    entity.id_signature.as_deref().unwrap_or(&entity.signature)
 }
 
 // Where the parser's signature ends in the source, matching it from the
@@ -1612,10 +1620,10 @@ fn tree_keys(
                 } else {
                     // Some parsers keep comments in the signature (CUE, R),
                     // others leave them out (a Go field): try both.
-                    signature_end(src, range, &entity.signature, &[])
+                    signature_end(src, range, written(entity), &[])
                         .or_else(|| {
                             let comments = comments_in(outer, src, language);
-                            signature_end(src, range, &entity.signature, &comments)
+                            signature_end(src, range, written(entity), &comments)
                         })
                         .map(|end| range.start..end)
                 },
@@ -1661,7 +1669,7 @@ fn tree_keys(
             }
             // No declaration node, or a signature that spells no source:
             // keep the parser's own signature.
-            None => hash(&entity.signature),
+            None => hash(written(entity)),
         };
         walk.node(root, range);
         let body = walk.take();
@@ -1710,14 +1718,14 @@ fn lexical_keys(
 ) -> Option<Change> {
     let tokens = owned(src, &lexical::tokens(syntax, src)?);
     token_keys(&tokens, entities, ranges, |entity| {
-        match lexical::tokens(syntax, entity.signature.as_bytes()) {
+        match lexical::tokens(syntax, written(entity).as_bytes()) {
             Some(tokens) => join_tokens(
                 &mut tokens
                     .iter()
-                    .map(|t| &entity.signature.as_bytes()[t.clone()]),
+                    .map(|t| &written(entity).as_bytes()[t.clone()]),
             ),
             // A signature cut through a literal: compare it as written.
-            None => hash(&entity.signature),
+            None => hash(written(entity)),
         }
     })
 }

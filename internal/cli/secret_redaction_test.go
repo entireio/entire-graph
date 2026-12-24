@@ -456,8 +456,10 @@ func TestDiffKeepsSecretsOut(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(outputs["change keys"], "connect") {
-		t.Errorf("change keys: the edited definition is not reported:\n%s", outputs["change keys"])
+	// The keys compare the signature as written: an edited credential default
+	// is a signature change although both sides show <redacted>.
+	if !strings.Contains(outputs["change keys"], "connect") || !strings.Contains(outputs["change keys"], `"signature_changed"`) {
+		t.Errorf("change keys: the edited default is not reported as a signature change:\n%s", outputs["change keys"])
 	}
 	if !strings.Contains(outputs["merge base"], "login") || !strings.Contains(outputs["merge base"], "W_MERGE_BASE_COMPARISON") {
 		t.Errorf("merge base: the branch's definition or the range note is missing:\n%s", outputs["merge base"])

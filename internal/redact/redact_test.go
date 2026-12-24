@@ -497,10 +497,12 @@ func TestLiteralRunAcrossAnyGap(t *testing.T) {
 // Source stays linear on inputs shaped against each part of the run scan:
 // many literals each followed by a long blank gap and no next piece, by an
 // unclosed block comment, by a line comment, nested groups that never
-// close, and one run longer than maxRunPieces. The scan counts its steps
-// (scan), so the bound is checked on the count, not on a clock: 16 times the
-// input may take at most 20 times the steps, where a quadratic step takes
-// about 256 times, and never more than 64 steps a byte.
+// close, and one run longer than maxRunPieces. The scan counts every byte
+// its parts read (scan), the windows its lookbacks read included, so the
+// bound is checked on the count, not on a clock: 16 times the input may take
+// at most 20 times the steps, where a quadratic step takes about 256 times,
+// and never more than 1024 steps a byte (each literal is charged its
+// lookback windows of up to maxBinding bytes).
 func TestSourceRunScanIsLinear(t *testing.T) {
 	shapes := map[string]func(n int) string{
 		"blank gaps": func(n int) string {
@@ -527,7 +529,7 @@ func TestSourceRunScanIsLinear(t *testing.T) {
 	for name, shape := range shapes {
 		small, large := shape(2_000), shape(32_000)
 		base, big := steps(small), steps(large)
-		if base == 0 || big > 20*base || big > 64*len(large) {
+		if base == 0 || big > 20*base || big > 1024*len(large) {
 			t.Errorf("%s: %d steps for %d bytes, %d for %d: not linear", name, big, len(large), base, len(small))
 		}
 	}
