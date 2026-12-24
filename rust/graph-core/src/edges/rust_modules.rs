@@ -25,6 +25,8 @@ pub(super) struct Registry {
     // Every file-level `mod name;`, including names that are ambiguous for
     // the line-based use scan and so left out of `children`.
     top_modules: HashMap<String, HashSet<String>>,
+    // Child names that a `use` inside an inline module also spells.
+    ambiguous_uses: HashMap<String, HashSet<String>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
 }
@@ -337,6 +339,25 @@ impl Registry {
                     }
                 }
             }
+            // A `use name::...` inside an inline module names that module's
+            // scope, where the file's children are not visible. The use scan
+            // has no position, so such a name resolves nowhere in this file.
+            for c in
+                re!(r"(?m)^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?use[ \t]+([A-Za-z_][A-Za-z0-9_]*)")
+                    .captures_iter(masked.as_deref().unwrap_or_default())
+            {
+                let at = c.get(0).unwrap().start();
+                if top.contains(&c[1])
+                    && spans
+                        .iter()
+                        .any(|span: &std::ops::Range<usize>| span.contains(&at))
+                {
+                    this.ambiguous_uses
+                        .entry(file.path.clone())
+                        .or_default()
+                        .insert(c[1].to_owned());
+                }
+            }
             if !spans.is_empty() {
                 this.inline.insert(file.path.clone(), spans);
             }
@@ -485,6 +506,15 @@ impl Registry {
             "self" if rest.is_empty() => current.clone(),
             "super" if rest.is_empty() => current.rsplit_once("::").map_or("", |p| p.0).to_owned(),
             "self" | "super" if spec.contains("::") => relative(&current, spec),
+            _ if !exact
+                && !absolute
+                && self
+                    .ambiguous_uses
+                    .get(path)
+                    .is_some_and(|names| names.contains(head)) =>
+            {
+                return None
+            }
             _ if !absolute
                 && self
                     .children

@@ -1525,3 +1525,27 @@ fn a_function_local_inline_module_shadows_a_file_level_child() {
         "src/jobs.rs:function:enqueue",
     );
 }
+
+#[test]
+fn a_use_inside_an_inline_module_does_not_name_a_file_level_child() {
+    let lib = "mod jobs;\nmod inner {\n    use jobs::enqueue;\n    fn run() { enqueue(); }\n}";
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
+        ),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(!imports(&rows, "src/lib.rs").contains(&"file:src/jobs.rs".to_owned()));
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:run",
+        "src/jobs.rs:function:enqueue"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+}
