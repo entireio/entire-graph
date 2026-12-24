@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "07981bd9387a",
+  "strategy": "manual-commit",
+  "branch": "codex/3466-skip-report",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "internal/cli/skipped_paths_test.go",
+    "internal/gitutil/git.go",
+    "internal/sem/search_worktree.go",
+    "internal/sem/skipped_paths.go",
+    "internal/sem/skipped_paths_test.go",
+    "rust/graph-core/src/edges/modules.rs",
+    "rust/graph-core/src/shared/structure.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/07/981bd9387a/0/metadata.json",
+      "transcript": "/07/981bd9387a/0/full.jsonl",
+      "compact_transcript": "/07/981bd9387a/0/transcript.jsonl",
+      "content_hash": "/07/981bd9387a/0/content_hash.txt",
+      "prompt": "/07/981bd9387a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 460961,
+    "cache_read_tokens": 14805891,
+    "output_tokens": 20203,
+    "api_call_count": 35
+  },
+  "redaction": {
+    "replacements": 10,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 8,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "19e01d8e875a65c82845b3a5d7989617c766e047"
+  ]
+}
