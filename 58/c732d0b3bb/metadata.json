@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "58c732d0b3bb",
+  "strategy": "manual-commit",
+  "branch": "rfd/reference-positions",
+  "checkpoints_count": 13,
+  "files_touched": [
+    "docs/snapshot-format.md",
+    "internal/cli/scip_sites_test.go",
+    "internal/sem/compact_snapshot.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/scip_sites.go",
+    "internal/sem/scip_sites_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/58/c732d0b3bb/0/metadata.json",
+      "transcript": "/58/c732d0b3bb/0/full.jsonl",
+      "compact_transcript": "/58/c732d0b3bb/0/transcript.jsonl",
+      "content_hash": "/58/c732d0b3bb/0/content_hash.txt",
+      "prompt": "/58/c732d0b3bb/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12961,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4008157,
+    "output_tokens": 2382,
+    "api_call_count": 32,
+    "subagent_tokens": {
+      "input_tokens": 583663,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 20161029,
+      "output_tokens": 37547,
+      "api_call_count": 214
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1109,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1109,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "7239297e1069bec3df7ca4b3c4795f704a68ba5a"
+  ]
+}
