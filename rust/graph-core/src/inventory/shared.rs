@@ -33,10 +33,13 @@ fn matlab(text: &str) -> bool {
     matlab.is_match(text) && !c_family.is_match(text)
 }
 
-// `#version` occurs only in GLSL. Otherwise any F# declaration keeps the
-// default, and GLSL or Forth needs a marker of its own.
+// GLSL allows only comments before `#version`, so a version line inside an
+// F# string or comment does not count. Otherwise any F# declaration keeps
+// the default, and GLSL or Forth needs a marker of its own.
 fn fs_alternative(text: &str) -> Option<&'static str> {
-    if re!(r"(?m)^[ \t]*#[ \t]*version\b").is_match(text) {
+    if re!(r"\A(?:\s|//[^\n]*|/\*(?s:.*?)\*/)*#[ \t]*version\b")
+        .is_match(text.trim_start_matches('\u{feff}'))
+    {
         return Some("GLSL");
     }
     let fsharp = re!(
@@ -124,6 +127,18 @@ mod tests {
             ("(* comment *)\nlet x = 1\n", None),
             ("let main () =\n    printfn \"void main()\"\n", None),
             ("let f (x: int)\n    : int = x\n", None),
+            // A version line after F# source, or in an F# comment, is not GLSL's.
+            (
+                "module Shaders\nlet frag = \"\"\"\n#version 330\nvoid main() {}\n\"\"\"\n",
+                None,
+            ),
+            ("(*\n#version 330\n*)\nlet x = 1\n", None),
+            // GLSL comments may precede the version line.
+            (
+                "// License\n/* MIT\n * text */\n\n#version 450\nvoid main() {}\n",
+                Some("GLSL"),
+            ),
+            ("\u{feff}#version 300 es\nvoid main() {}\n", Some("GLSL")),
             ("// just a comment\n", None),
             ("", None),
         ] {
