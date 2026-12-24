@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bqjng0bb1</task-id>
+<tool-use-id>toolu_01RfcyVwgkUH187pWZU1UeLr</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/114244fd-b2a6-47f4-be6e-937a018604e5/tasks/bqjng0bb1.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI checks (excluding Entire Gates) up to 30 min" completed (exit code 0)</summary>
+</task-notification>
