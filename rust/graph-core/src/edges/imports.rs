@@ -889,7 +889,7 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
     // the mask, at the same offsets: an include keyword there is text.
     let masked = php_code(content);
     // The operand is the whole path: a following `.` would concatenate.
-    re!(r#"(?im)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")[ \t]*\)?[ \t]*(?:;|\?>|\bor\b|\band\b|\bxor\b|\|\||&&|\r?$)"#)
+    re!(r#"(?im)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")[ \t]*\)?[ \t]*(?:[;,\])]|\?>|\bor\b|\band\b|\bxor\b|\|\||&&|\r?$)"#)
         .captures_iter(content)
         .filter_map(|c| {
             // Only a statement position: not a method, a comment or a string.
@@ -897,19 +897,22 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
             if masked.get(start..start + 7) != content.get(start..start + 7) {
                 return None;
             }
-            // Newlines do not end a PHP statement: `$loader->` on the line
-            // before makes `require(...)` a method call.
+            // An include is an expression: it may follow `=`, `return`, `(`,
+            // `,` or `=>`. Only a member access, a declaration name or a
+            // variable sigil makes the keyword something else. Newlines do
+            // not end a PHP statement, so `$loader->` on the line before counts.
             let statement = |before: &str| {
                 let before = before.trim_end();
-                before.is_empty()
-                    || before.ends_with([';', '{', '}', ')'])
-                    || (before.ends_with(':') && !before.ends_with("::"))
-                    || before.ends_with("<?php")
-                    || before.ends_with("?>")
-                    || before
-                        .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
-                        .next()
-                        .is_some_and(|word| word.eq_ignore_ascii_case("else"))
+                let word = before
+                    .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                    .next()
+                    .unwrap_or_default();
+                !(before.ends_with("->")
+                    || before.ends_with("::")
+                    || before.ends_with(['\\', '$'])
+                    || ["function", "fn", "const"]
+                        .iter()
+                        .any(|k| word.eq_ignore_ascii_case(k)))
             };
             if !statement(masked.get(..start)?) {
                 return None;

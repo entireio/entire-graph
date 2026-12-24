@@ -772,3 +772,46 @@ fn a_php_method_named_require_on_the_next_line_is_not_an_include() {
         ["file:lib/more.php", "file:lib/real.php"]
     );
 }
+
+#[test]
+fn php_includes_in_expression_position() {
+    let index = "<?php\n$config =\n    require './config.php';\nreturn require 'routes.php';\n$all = ['db' => require 'db.php', 'x' => (include 'more.php')];\nclass Loader { public function include($p) {} }\n$l->include('ghost.php');";
+    let files = [
+        ("index.php", index),
+        ("config.php", "<?php\nreturn [];"),
+        ("routes.php", "<?php\nreturn [];"),
+        ("db.php", "<?php\nreturn [];"),
+        ("more.php", "<?php\nreturn [];"),
+        ("ghost.php", "<?php\nreturn [];"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "index.php"),
+        [
+            "file:config.php",
+            "file:db.php",
+            "file:more.php",
+            "file:routes.php"
+        ]
+    );
+}
+
+#[test]
+fn an_absolute_rust_path_is_an_extern_crate_not_a_child() {
+    let lib = "mod jobs;\nuse ::jobs::enqueue;\nuse jobs::local;";
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
+        ),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn local() {}"),
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "src/lib.rs"),
+        ["file:jobs/src/lib.rs", "file:src/jobs.rs"]
+    );
+}

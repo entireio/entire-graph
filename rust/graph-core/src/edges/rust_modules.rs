@@ -291,6 +291,8 @@ impl Registry {
         if self.modules.is_empty() {
             return None;
         }
+        // `::name` is an extern crate in Rust 2018, never a child module.
+        let absolute = spec.trim_start().starts_with("::");
         let spec = normalize(spec);
         let (current, package) = self.context(path);
         let (head, rest) = spec.split_once("::").unwrap_or((spec, ""));
@@ -300,10 +302,11 @@ impl Registry {
         let mut key = match head {
             "crate" => join(package, rest),
             "self" | "super" if spec.contains("::") => relative(&current, spec),
-            _ if self
-                .children
-                .get(&current)
-                .is_some_and(|children| children.contains(head)) =>
+            _ if !absolute
+                && self
+                    .children
+                    .get(&current)
+                    .is_some_and(|children| children.contains(head)) =>
             {
                 join(&current, spec)
             }
