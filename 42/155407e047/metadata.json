@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "42155407e047",
+  "strategy": "manual-commit",
+  "branch": "codex/github-hosted-runners",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".github/workflows/lazy-fetch-git-matrix.yml",
+    ".github/workflows/semantic-diff.yml",
+    ".github/workflows/test.yml",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/42/155407e047/0/metadata.json",
+      "transcript": "/42/155407e047/0/full.jsonl",
+      "compact_transcript": "/42/155407e047/0/transcript.jsonl",
+      "content_hash": "/42/155407e047/0/content_hash.txt",
+      "prompt": "/42/155407e047/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 43960,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 874983,
+    "output_tokens": 3604,
+    "api_call_count": 27
+  },
+  "redaction": {
+    "replacements": 53,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 40,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

@@ -1,0 +1,9 @@
+I got an email saying "I saw you using depot-ubuntu-24.04-4 on entireio/entire-graph." Is that right? I thought we are using free GitHub Actions on our OSS repos.
+
+---
+
+Move all jobs back to free GitHub runners
+
+---
+
+Commit, push and open a PR. Check how CI times change.

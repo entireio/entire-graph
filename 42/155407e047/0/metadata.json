@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "42155407e047",
+  "session_id": "01a2a879-d2ed-7573-8d47-b76789362000",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T14:40:29.042961Z",
+  "branch": "codex/github-hosted-runners",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/lazy-fetch-git-matrix.yml",
+    ".github/workflows/semantic-diff.yml",
+    ".github/workflows/test.yml",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "ef992f3cab1c",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 43960,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 874983,
+    "output_tokens": 3604,
+    "api_call_count": 27
+  },
+  "session_token_usage": {
+    "input_tokens": 43960,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 874983,
+    "output_tokens": 3604,
+    "api_call_count": 27
+  },
+  "redaction": {
+    "replacements": 53,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 40,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
