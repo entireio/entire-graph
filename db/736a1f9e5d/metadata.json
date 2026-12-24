@@ -3,7 +3,7 @@
   "checkpoint_id": "db736a1f9e5d",
   "strategy": "manual-commit",
   "branch": "codex/github-hosted-runners",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     ".github/workflows/test.yml",
     "internal/cli/check_gate_test.go",
@@ -20,24 +20,31 @@
       "compact_transcript": "/db/736a1f9e5d/0/transcript.jsonl",
       "content_hash": "/db/736a1f9e5d/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/db/736a1f9e5d/1/metadata.json",
+      "transcript": "/db/736a1f9e5d/1/full.jsonl",
+      "compact_transcript": "/db/736a1f9e5d/1/transcript.jsonl",
+      "content_hash": "/db/736a1f9e5d/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 21274,
+    "input_tokens": 42700,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 2660677,
-    "output_tokens": 4522,
-    "api_call_count": 27
+    "cache_read_tokens": 5131335,
+    "output_tokens": 8423,
+    "api_call_count": 48
   },
   "redaction": {
-    "replacements": 142,
+    "replacements": 315,
     "layers": {
-      "betterleaks": 48,
+      "betterleaks": 98,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 1,
-      "credentialed_uri": 12,
-      "entropy": 129,
+      "credential_value": 4,
+      "credentialed_uri": 24,
+      "entropy": 287,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
