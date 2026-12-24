@@ -409,7 +409,9 @@ pub fn resolve_masked(
     // Where each JavaScript or TypeScript file declares global names.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
     // Files whose module facts could not be parsed, reported in path order.
-    let js_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // Each Python file's from-imports, parsed once per snapshot.
+    let python_imports = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -567,7 +569,8 @@ pub fn resolve_masked(
             python_stars: Default::default(),
             js_scripts: &js_scripts,
             scope_timeout: inv.scope_timeout.as_ref(),
-            js_failures: &js_failures,
+            scope_failures: &scope_failures,
+            python_imports: &python_imports,
             source: f,
             py: (f.language == "Python"
                 && (inv.full
@@ -902,7 +905,7 @@ pub fn resolve_masked(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
-    failures.extend(js_failures.into_inner().into_values());
+    failures.extend(scope_failures.into_inner().into_values());
     failures
 }
 
@@ -923,7 +926,8 @@ struct Calls<'a> {
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
     scope_timeout: Option<&'a (u64, String)>,
-    js_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
 }
 
 impl Calls<'_> {

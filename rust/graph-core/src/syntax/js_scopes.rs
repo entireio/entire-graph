@@ -1577,9 +1577,12 @@ impl Scan {
                 .any(|n| matches!(n.ty(), b"import_statement" | b"export_statement")),
             ..Default::default()
         };
-        // A name is local where a binding's scope covers the use: the
-        // program or enclosing function for declarations, the function
-        // itself for its parameters and for a named expression's name.
+        // A name is local where a binding's scope covers the use. `var` and
+        // plain function declarations (sloppy-mode hoisting) bind at the
+        // nearest function or the program; let, const, classes and
+        // generator declarations at their block; parameters and a named
+        // expression's name inside their own function. A binding covers its
+        // whole scope, so a use before the declaration is still local.
         let mut bindings: Vec<(String, std::ops::Range<usize>)> = Vec::new();
         let mut uses: Vec<(&str, usize)> = Vec::new();
         let mut bind = |pattern: Option<Node>, scope: &std::ops::Range<usize>| {
@@ -1587,10 +1590,12 @@ impl Scan {
             pattern_names(pattern, src, &mut names);
             bindings.extend(names.into_iter().map(|n| (n, scope.clone())));
         };
-        let mut stack = vec![(root, String::new(), root.start()..root.end())];
-        while let Some((node, path, scope)) = stack.pop() {
+        let program = root.start()..root.end();
+        let mut stack = vec![(root, String::new(), program.clone(), program)];
+        while let Some((node, path, function, block)) = stack.pop() {
             let mut inner = path.clone();
-            let own = if matches!(
+            let range = node.start()..node.end();
+            let callable = matches!(
                 node.ty(),
                 b"function_declaration"
                     | b"generator_function_declaration"
@@ -1599,12 +1604,25 @@ impl Scan {
                     | b"generator_function"
                     | b"arrow_function"
                     | b"method_definition"
-                    | b"catch_clause"
-                    | b"class"
-            ) {
-                node.start()..node.end()
+            );
+            let own_function = if callable {
+                range.clone()
             } else {
-                scope.clone()
+                function.clone()
+            };
+            let own_block = if callable
+                || matches!(
+                    node.ty(),
+                    b"statement_block"
+                        | b"switch_body"
+                        | b"catch_clause"
+                        | b"for_statement"
+                        | b"for_in_statement"
+                        | b"class"
+                ) {
+                range.clone()
+            } else {
+                block.clone()
             };
             match node.ty() {
                 b"ambient_declaration" => {
@@ -1631,22 +1649,41 @@ impl Scan {
                         }
                     }
                 }
-                // Declarations bind in the enclosing scope. A labeled
-                // statement's label is not a binding.
-                b"function_declaration"
-                | b"generator_function_declaration"
-                | b"variable_declarator"
+                // `var` binds at the function or program, let and const at
+                // the block. A labeled statement's label is not a binding.
+                b"variable_declaration" | b"lexical_declaration" => {
+                    let scope = if node.ty() == b"variable_declaration" {
+                        &function
+                    } else {
+                        &block
+                    };
+                    for declarator in node.children() {
+                        if declarator.ty() == b"variable_declarator" {
+                            bind(declarator.field(b"name"), scope);
+                        }
+                    }
+                }
+                b"for_in_statement" => {
+                    let var = node.field(b"kind").is_some_and(|k| k.text(src) == b"var");
+                    bind(
+                        node.field(b"left"),
+                        if var { &function } else { &own_block },
+                    );
+                }
+                // A plain function declaration also hoists out of a block.
+                b"function_declaration" => bind(node.field(b"name"), &function),
+                b"generator_function_declaration"
                 | b"class_declaration"
-                | b"function_signature" => bind(node.field(b"name"), &scope),
+                | b"function_signature" => bind(node.field(b"name"), &block),
                 // A named function, generator or class expression binds
                 // its name only inside itself.
                 b"function" | b"function_expression" | b"generator_function" | b"class" => {
-                    bind(node.field(b"name"), &own)
+                    bind(node.field(b"name"), &range)
                 }
                 // A single unparenthesized arrow parameter, as in
                 // require => require("x").
-                b"arrow_function" => bind(node.field(b"parameter"), &own),
-                b"catch_clause" => bind(node.field(b"parameter"), &own),
+                b"arrow_function" => bind(node.field(b"parameter"), &range),
+                b"catch_clause" => bind(node.field(b"parameter"), &range),
                 // Parameters bind inside the function that owns this list.
                 b"formal_parameters" => {
                     for param in node.children() {
@@ -1656,7 +1693,7 @@ impl Scan {
                             }
                             _ => Some(param),
                         };
-                        bind(pattern, &scope);
+                        bind(pattern, &function);
                     }
                 }
                 b"call_expression" => {
@@ -1711,7 +1748,7 @@ impl Scan {
             stack.extend(
                 node.children()
                     .into_iter()
-                    .map(|c| (c, inner.clone(), own.clone())),
+                    .map(|c| (c, inner.clone(), own_function.clone(), own_block.clone())),
             );
         }
         facts.module |= uses.iter().any(|(name, at)| {

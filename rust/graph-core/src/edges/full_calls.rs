@@ -10,7 +10,7 @@ mod nominal;
 mod python_calls;
 mod receivers;
 pub(super) mod sql;
-pub(in crate::edges) use direct::PythonStars;
+pub(in crate::edges) use direct::{FromImports, PythonStars};
 pub(in crate::edges) use receivers::{php_mask, rank};
 pub(super) mod variables;
 
@@ -1049,6 +1049,13 @@ async function shadow(work){ work() }"#,
             ("vue/Counter.vue", "<script setup lang=\"ts\">\nfunction mount() { return useCounter(); }\n</script>\n"),
             ("py4/lib.py", "def semiHelper():\n    return 1"),
             ("py4/caller.py", "pass; from lib import *\ndef semiCaller():\n    return semiHelper()"),
+            ("nsx/outer.ts", "namespace NSO {\n  export function outerFn() { return 1; }\n}\nnamespace NSD.deep {\n  export function deepFn() { return 2; }\n}"),
+            ("nsx/inner.ts", "namespace NSO.inner {\n  export function innerCall() { return outerFn(); }\n}\nnamespace NSD {\n  export function shallowCall() { return deepFn(); }\n}"),
+            ("pyc/a.py", "from b import *\ndef cycCaller():\n    return cycTarget()"),
+            ("pyc/b.py", "from a import *\ndef cycTarget():\n    return 1"),
+            ("pyn/x.py", "from y import loopName"),
+            ("pyn/y.py", "from x import loopName"),
+            ("pyn/caller.py", "from x import *\ndef loopCaller():\n    return loopName()"),
             ("py/core.py", "def coreHelper():\n    return 1"),
             ("py/facade.py", "from core import coreHelper"),
             ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
@@ -1094,6 +1101,11 @@ async function shadow(work){ work() }"#,
             ] {
                 assert!(!calls(from, to), "{full} {from} -> {to} {rows:?}");
             }
+            // NSD cannot see a member of the nested NSD.deep.
+            assert!(
+                !calls("inner.ts:function:shallowCall", "outer.ts:function:deepFn"),
+                "{full} {rows:?}"
+            );
             // Only the followed name crosses the hops, and the rest of a
             // Vue script stays local.
             assert!(
@@ -1189,6 +1201,10 @@ async function shadow(work){ work() }"#,
                     "caller.py:function:semiCaller",
                     "py4/lib.py:function:semiHelper",
                 ),
+                // A namespace nested in NSO sees NSO's members.
+                ("inner.ts:function:innerCall", "outer.ts:function:outerFn"),
+                // A star-import cycle terminates and still resolves.
+                ("a.py:function:cycCaller", "pyc/b.py:function:cycTarget"),
                 // A file that declares its own require is not CommonJS.
                 ("usereq.js:function:useReq", "req.js:function:reqSibling"),
                 // A star import exposes what the module imports by name.
@@ -1197,6 +1213,40 @@ async function shadow(work){ work() }"#,
                 assert_eq!(calls(from, to), full, "{from} -> {to} {rows:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_star_imported_module_is_parsed_once_per_snapshot() {
+        let mut owned = vec![(
+            "shared.py".to_owned(),
+            "def sharedFn():\n    return 1".to_owned(),
+        )];
+        for i in 0..10 {
+            owned.push((
+                format!("c{i}.py"),
+                format!("from shared import *\ndef call{i}():\n    return sharedFn()"),
+            ));
+        }
+        let files: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        crate::syntax::python_scopes::FROM_IMPORT_PARSES.with(|n| n.set(0));
+        let rows = snapshot(&files, true);
+        let parses = crate::syntax::python_scopes::FROM_IMPORT_PARSES.with(|n| n.get());
+        for i in 0..10 {
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    &format!("c{i}.py:function:call{i}"),
+                    "shared.py:function:sharedFn"
+                ),
+                "{rows:?}"
+            );
+        }
+        // Ten callers and the shared module, each parsed once.
+        assert_eq!(parses, 11);
     }
 
     #[test]
@@ -1247,6 +1297,59 @@ async function shadow(work){ work() }"#,
                 format!("{form}\nfunction cjsSib{i}() {{ return 1; }}"),
             ));
         }
+        // Where a binding is seen: var hoists to the function or program
+        // from any block, as does a plain function declaration in a block,
+        // and a binding covers uses before it. let, const, class and
+        // generator declarations stay in their block, and nothing declared
+        // inside an inner function covers a use outside it.
+        let scoped = [
+            ("if (a) { var require = f; }\nrequire(\"x\");", true),
+            ("for (var require of list) {}\nrequire(\"x\");", true),
+            (
+                "for (var require = f; ; ) { break; }\nrequire(\"x\");",
+                true,
+            ),
+            (
+                "switch (a) { case 1: var require = f; }\nrequire(\"x\");",
+                true,
+            ),
+            ("lbl: { var require = f; }\nrequire(\"x\");", true),
+            ("with (o) { var require = f; }\nrequire(\"x\");", true),
+            (
+                "try {} catch (e) { var require = f; }\nrequire(\"x\");",
+                true,
+            ),
+            ("if (a) { function require() {} }\nrequire(\"x\");", true),
+            ("require(\"x\");\nvar require = f;", true),
+            ("require(\"x\");\nfunction require() {}", true),
+            (
+                "function g() { var require = f; return require(\"x\"); }",
+                true,
+            ),
+            ("if (a) { let require = f; }\nrequire(\"x\");", false),
+            ("for (let require of list) {}\nrequire(\"x\");", false),
+            (
+                "switch (a) { case 1: let require = f; }\nrequire(\"x\");",
+                false,
+            ),
+            (
+                "try {} catch (e) { const require = f; }\nrequire(\"x\");",
+                false,
+            ),
+            ("{ class require {} }\nrequire(\"x\");", false),
+            ("if (a) { function* require() {} }\nrequire(\"x\");", false),
+            ("function g() { var require = f; }\nrequire(\"x\");", false),
+            (
+                "const h = () => { var module = {}; };\nmodule.exports = 1;",
+                false,
+            ),
+        ];
+        for (i, (form, _)) in scoped.iter().enumerate() {
+            owned.push((
+                format!("forms/scope{i}.js"),
+                format!("{form}\nfunction scopeSib{i}() {{ return 1; }}"),
+            ));
+        }
         // An AMD loader call keeps a browser script global.
         owned.push((
             "forms/amd.js".into(),
@@ -1266,6 +1369,7 @@ async function shadow(work){ work() }"#,
         let calls = (0..local.len())
             .map(|i| format!("bindSib{i}();"))
             .chain((0..commonjs.len()).map(|i| format!("cjsSib{i}();")))
+            .chain((0..scoped.len()).map(|i| format!("scopeSib{i}();")))
             .collect::<String>();
         owned.push((
             "forms/use.js".into(),
@@ -1294,6 +1398,13 @@ async function shadow(work){ work() }"#,
             );
         }
         assert!(calls("amd.js:function:amdSib"), "{rows:?}");
+        for (i, (form, local)) in scoped.iter().enumerate() {
+            assert_eq!(
+                calls(&format!("scope{i}.js:function:scopeSib{i}")),
+                *local,
+                "{form}"
+            );
+        }
     }
 
     #[test]

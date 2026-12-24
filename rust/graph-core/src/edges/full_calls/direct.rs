@@ -500,7 +500,7 @@ impl Calls<'_> {
                     self.scope_timeout,
                     &mut failures,
                 );
-                let mut reported = self.js_failures.borrow_mut();
+                let mut reported = self.scope_failures.borrow_mut();
                 for d in failures {
                     reported.entry(path.to_owned()).or_insert(d);
                 }
@@ -524,9 +524,11 @@ impl Calls<'_> {
             let Some(file) = self.modules.file(&path) else {
                 continue;
             };
-            let content = String::from_utf8_lossy(&file.content);
             let walked = path != self.source.path;
-            for (module, names) in crate::syntax::python_scopes::from_imports(&content) {
+            let Some(imports) = self.from_imports(&path, file) else {
+                continue;
+            };
+            for (module, names) in imports.iter().cloned() {
                 let target = self
                     .modules
                     .resolve(&path, &module)
@@ -567,6 +569,42 @@ impl Calls<'_> {
             }
         }
         stars
+    }
+}
+
+pub(in crate::edges) type FromImports = std::rc::Rc<Vec<(String, Option<Vec<String>>)>>;
+
+impl Calls<'_> {
+    /// A Python file's from-imports, parsed once per snapshot under the
+    /// relation-phase scope budget. A parse failure is reported once and
+    /// leaves the file without visible imports.
+    fn from_imports(&self, path: &str, file: &File) -> Option<FromImports> {
+        if let Some(cached) = self.python_imports.borrow().get(path) {
+            return cached.clone();
+        }
+        let content = String::from_utf8_lossy(&file.content);
+        let parsed = crate::syntax::python_scopes::from_imports(
+            &content,
+            self.scope_timeout.map(|(micros, _)| *micros),
+        )
+        .map(std::rc::Rc::new);
+        if parsed.is_none() {
+            let duration = self.scope_timeout.map_or("5s", |(_, label)| label.as_str());
+            let mut d = crate::syntax::diagnostic(
+                path,
+                "E_PARSE_TIMEOUT",
+                format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+            );
+            d.effect_on_semantic_completeness = "relation-phase scope parse failed; star imports of this file are not followed, so calls through them get no by-name edge".into();
+            self.scope_failures
+                .borrow_mut()
+                .entry(path.to_owned())
+                .or_insert(d);
+        }
+        self.python_imports
+            .borrow_mut()
+            .insert(path.to_owned(), parsed.clone());
+        parsed
     }
 }
 

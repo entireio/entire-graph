@@ -46,11 +46,21 @@ pub(crate) struct Scopes {
 /// Every `from module import ...` statement, found in the syntax tree so
 /// that any statement boundary counts. Each entry is the module text and
 /// either None for `*` or the names imported under their own name.
-pub(crate) fn from_imports(source: &str) -> Vec<(String, Option<Vec<String>>)> {
+/// None means the parse failed or exceeded `timeout_us`.
+pub(crate) fn from_imports(
+    source: &str,
+    timeout_us: Option<u64>,
+) -> Option<Vec<(String, Option<Vec<String>>)>> {
+    #[cfg(test)]
+    FROM_IMPORT_PARSES.with(|n| n.set(n.get() + 1));
     let mut parser = Parser::new(unsafe { tree_sitter_python() });
-    let Some(tree) = parser.parse(source.as_bytes()) else {
-        return Vec::new();
-    };
+    // Tree-sitter interprets zero as unlimited, even for an expired budget.
+    if let Some(micros) = timeout_us {
+        unsafe {
+            super::ts_parser_set_timeout_micros(parser.0, micros.max(1));
+        }
+    }
+    let tree = parser.parse(source.as_bytes())?;
     let tree = super::reparse::recover(
         &mut parser,
         tree,
@@ -90,7 +100,13 @@ pub(crate) fn from_imports(source: &str) -> Vec<(String, Option<Vec<String>>)> {
         out.push((text(module), (!star).then_some(names)));
     }
     out.sort();
-    out
+    Some(out)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Parses made by from_imports on this thread, for cache tests.
+    pub(crate) static FROM_IMPORT_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 // Do not let tree-sitter nodes escape the lifetime of the parsed tree.
