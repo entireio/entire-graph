@@ -1103,3 +1103,27 @@ fn enum_and_annotation_masks_scan_unclosed_input_once() {
     assert!(super::mask::kotlin_runs(&kotlin).is_empty());
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
+
+#[test]
+fn php_enum_constants_keep_names_and_lines_around_comments_and_breaks() {
+    let src = b"<?php\nenum E {\n    const A = 1, /* why */ B = 2 /* end */;\n    public\n    const C = 3, # x, y\n        G = '#, //';\n    case D;\n    public function f() {}\n}\n";
+    let masked = super::mask::php(src);
+    assert_eq!(
+        masked.iter().filter(|&&b| b == b'\n').count(),
+        src.iter().filter(|&&b| b == b'\n').count()
+    );
+    let p = parse("E.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    for (name, signature, line) in [
+        ("A", "A = 1", 3),
+        ("B", "B = 2", 3),
+        ("C", "C = 3", 5),
+        ("G", "G = '#, //'", 6),
+    ] {
+        let c = tests::lookup(&p, "variable", &format!("E.{name}"));
+        assert_eq!((c.signature.as_str(), c.start_line), (signature, line));
+    }
+    assert_eq!(tests::lookup(&p, "field", "E.D").start_line, 7);
+    assert_eq!(tests::lookup(&p, "method", "E.f").start_line, 8);
+    assert!(!p.entities.iter().any(|e| e.name.ends_with('.')), "{p:?}");
+}

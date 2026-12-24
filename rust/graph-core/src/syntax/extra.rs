@@ -534,7 +534,8 @@ fn php_const_elements(n: Node, src: &[u8]) -> Vec<(usize, usize)> {
         return Vec::new();
     };
     let base = name.start();
-    let code = crate::c::strip(&src[base..n.end()]);
+    let comments = php_blank_comments(&src[base..n.end()]);
+    let code = crate::c::strip(&comments);
     let mut spans = Vec::new();
     let (mut depth, mut from) = (0usize, 0);
     for (i, &c) in code.iter().enumerate() {
@@ -549,15 +550,59 @@ fn php_const_elements(n: Node, src: &[u8]) -> Vec<(usize, usize)> {
         }
     }
     spans.push((from, code.len()));
+    // Trim with comments blanked, so a comment around an element is not
+    // part of it; string literals stay.
     spans
         .into_iter()
         .filter_map(|(a, b)| {
-            let text = &src[base + a..base + b];
+            let text = &comments[a..b];
             let lead = text.len() - text.trim_ascii_start().len();
             let text = text.trim_ascii();
             (!text.is_empty()).then(|| (base + a + lead, base + a + lead + text.len()))
         })
         .collect()
+}
+
+// A copy of PHP source with its comments blanked and its strings kept.
+fn php_blank_comments(text: &[u8]) -> Vec<u8> {
+    let mut out = text.to_vec();
+    let mut i = 0;
+    while i < out.len() {
+        let end = match out[i] {
+            quote @ (b'\'' | b'"') => {
+                let mut j = i + 1;
+                while j < out.len() && out[j] != quote {
+                    j += if out[j] == b'\\' { 2 } else { 1 };
+                }
+                i = j + 1;
+                continue;
+            }
+            b'/' if out.get(i + 1) == Some(&b'*') => out[i + 2..]
+                .windows(2)
+                .position(|w| w == b"*/")
+                .map_or(out.len(), |p| i + 2 + p + 2),
+            b'/' if out.get(i + 1) == Some(&b'/') => line_end(&out, i),
+            b'#' if out.get(i + 1) != Some(&b'[') => line_end(&out, i),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        for c in &mut out[i..end] {
+            if *c != b'\n' {
+                *c = b' '
+            }
+        }
+        i = end;
+    }
+    out
+}
+
+fn line_end(text: &[u8], from: usize) -> usize {
+    text[from..]
+        .iter()
+        .position(|&c| c == b'\n')
+        .map_or(text.len(), |p| from + p)
 }
 
 fn php_const_name(src: &[u8], start: usize) -> &[u8] {

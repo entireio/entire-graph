@@ -1154,7 +1154,10 @@ fn php_enum_const(code: &[u8], mut at: usize, nested: usize, re: &Regex, out: &m
         // A case value must be a string or integer literal, so blank the
         // values and later elements: the member parses as a bare case up
         // to its semicolon.
-        pad(&mut out[at..at + cap.get(1).unwrap().end()], b"case");
+        // Keep line breaks inside the modifiers, so later lines keep theirs.
+        let keyword = &mut out[at..at + cap.get(1).unwrap().end()];
+        blank(keyword);
+        keyword[..4].copy_from_slice(b"case");
         blank(&mut out[value - 1..code.len()]);
     }
 }
