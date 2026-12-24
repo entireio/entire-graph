@@ -934,3 +934,30 @@ fn operator_spacing_is_not_a_change() {
         );
     }
 }
+
+// Co-declared bindings share one span and both report an edit to it; ESLint
+// globals in lowercase block comments are directives.
+#[test]
+fn co_declared_bindings_and_eslint_globals() {
+    let base = "package p\n\nvar A, B int\n";
+    let replies = parse(
+        "Go",
+        "a.go",
+        &[base.to_owned(), base.replacen("int", "string", 1)],
+    );
+    let mut got = changed(&replies[0], &replies[1]);
+    got.sort();
+    assert_eq!(got, vec!["A", "B"]);
+    for comment in [
+        "/* global window */",
+        "/*global window*/",
+        "/* exported foo */",
+    ] {
+        let base = "function f() {\n  return 1;\n}\n";
+        let edited = format!("{comment}\nfunction f() {{\n  return 1;\n}}\n");
+        assert!(
+            reported("JavaScript", "a.js", base, &edited),
+            "{comment} changed no key"
+        );
+    }
+}

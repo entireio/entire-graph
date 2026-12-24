@@ -349,6 +349,17 @@ const PROSE_LABELS: &[&str] = &[
 // match is reported, which is the safe direction.
 pub(crate) fn tool_comment(text: &[u8]) -> bool {
     let text = text.trim_ascii_start();
+    // ESLint and JSHint globals: `/* global window */`, `/*exported foo */`.
+    // Only the lowercase block form, so prose such as `// Global cache` is not.
+    if let Some(rest) = text.strip_prefix(b"/*") {
+        let word = rest.trim_ascii_start();
+        if [&b"global "[..], b"global\n", b"globals ", b"exported "]
+            .iter()
+            .any(|w| word.starts_with(w))
+        {
+            return true;
+        }
+    }
     if let Some(leader) = COMMENT_LEADERS
         .iter()
         .find(|l| text.starts_with(l.as_bytes()))
@@ -693,17 +704,11 @@ fn starting_within<'a>(
 }
 
 // Whether declaration `j` (its extent, and its own span) nests inside
-// declaration `i`. Of two declarations with the same span, such as a file's
-// document entity and the one root element it holds, the later one is the
-// inner one, so exactly one of them carries the content.
-fn contains(
-    outer: &Range<usize>,
-    extent: &Range<usize>,
-    i: usize,
-    j: usize,
-    span: &Range<usize>,
-) -> bool {
-    outer.start <= extent.start && extent.end <= outer.end && (span != outer || j > i)
+// declaration `i`. Two declarations with the same span are co-declared (Go's
+// `var A, B int`), not nested: each keeps the shared text in its own keys, so
+// an edit there reports both.
+fn contains(outer: &Range<usize>, extent: &Range<usize>, span: &Range<usize>) -> bool {
+    outer.start <= extent.start && extent.end <= outer.end && span != outer
 }
 
 fn tree_keys(
@@ -784,7 +789,7 @@ fn tree_keys(
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
         let shape = &shapes[i];
         walk.nested = starting_within(&order, range)
-            .filter(|&j| j != i && contains(range, &shapes[j].extent, i, j, &ranges[j]))
+            .filter(|&j| j != i && contains(range, &shapes[j].extent, &ranges[j]))
             .map(|j| shapes[j].extent.clone())
             .collect();
         walk.skip = shape.decorations.clone();
@@ -863,7 +868,7 @@ fn lexical_keys(
     let mut keys = Vec::with_capacity(entities.len());
     for (i, (entity, range)) in entities.iter().zip(ranges).enumerate() {
         let nested: Vec<&Range<usize>> = starting_within(&order, range)
-            .filter(|&j| j != i && contains(range, &ranges[j], i, j, &ranges[j]))
+            .filter(|&j| j != i && contains(range, &ranges[j], &ranges[j]))
             .map(|j| &ranges[j])
             .collect();
         let mut placed = vec![false; nested.len()];
