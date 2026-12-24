@@ -669,6 +669,17 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 			encoder.note.UnsupportedRelationCounts[relationType]++
 			continue
 		}
+		var sites *scipSites
+		if measured != nil {
+			sites = encoder.sites[scipEdge{relation.FromID, relation.ToID, relation.Type}]
+			if sites != nil {
+				// A retained edge consumes its merged site batch exactly once.
+				if !measured.pending[sites] {
+					continue
+				}
+				delete(measured.pending, sites)
+			}
+		}
 		target := symbols[relation.ToID]
 		targetKind := ""
 		if record, ok := encoder.symbols[relation.ToID]; ok {
@@ -683,7 +694,7 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		if target == "" {
 			encoder.note.MissingTargetRelations++
 			if measured != nil {
-				measured.project(encoder, relation, "", documents)
+				measured.project(encoder, relation, "", sites, documents)
 			}
 			continue
 		}
@@ -715,7 +726,7 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 			}
 		}
 		if measured != nil {
-			measured.project(encoder, relation, target, documents)
+			measured.project(encoder, relation, target, sites, documents)
 			continue
 		}
 		emitted := false
@@ -733,8 +744,12 @@ func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
 		}
 	}
 
-	if measured != nil && measured.matched != len(encoder.sites) {
-		return nil, errors.New("Rust SCIP positions without a matching relation")
+	if measured != nil {
+		// A resolver can report sites before a later pass filters its edge.
+		// Account for those sites without inventing an occurrence or relation.
+		for batch := range measured.pending {
+			encoder.note.ReferenceSites.OmittedSites += len(batch.ranges)
+		}
 	}
 	index := &scippb.Index{Metadata: scipMetadata(header, explicitWorktree)}
 	for _, info := range infos {

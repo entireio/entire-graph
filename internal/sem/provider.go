@@ -736,7 +736,7 @@ type ProviderSnapshotOptions struct {
 	ProjectVersion func(string)
 	// Only a complete SCIP export opts into private Rust reference frames.
 	// No site data is part of the provider records or either cache family.
-	scip *SCIPSnapshotEncoder
+	scip *scipSiteSink
 	// Progress, when non-nil, receives coarse local-only indexing telemetry.
 	// Callbacks run synchronously and should return quickly.
 	Progress func(ProgressEvent)

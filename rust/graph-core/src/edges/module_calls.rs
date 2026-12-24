@@ -286,7 +286,7 @@ impl Modules<'_> {
                 edge.to_id = to.id.clone();
                 // These spans were consumed before the generic pass. Dart
                 // keeps comments between the selector and its arguments.
-                if let Some(output) = positions {
+                let token = positions.and_then(|output| {
                     let start = if lang == "Bash" {
                         let quoted = matches!(source.as_bytes().get(at), Some(b'\'' | b'"'));
                         Some(at + usize::from(quoted))
@@ -305,12 +305,10 @@ impl Modules<'_> {
                             .strip_suffix(member)
                             .map(|prefix| at + prefix.len())
                     };
-                    if let Some(start) = start {
-                        output.token(&edge, member, start);
-                        if self.full() && call.awaited {
-                            output.asynchronous(&edge, member, 0, &[start]);
-                        }
-                    }
+                    start.map(|pos| (output, pos))
+                });
+                if let Some((output, pos)) = token {
+                    output.token(&edge, member, pos);
                 }
                 if self.full() && call.awaited && edge.kind == "CALLS" {
                     let mut awaited = edge.clone();
@@ -318,6 +316,9 @@ impl Modules<'_> {
                     awaited.confidence = 0.85;
                     awaited.reason = "async call site resolved to symbol".into();
                     awaited.evidence[0].kind = "async_call_site".into();
+                    if let Some((output, pos)) = token {
+                        output.token(&awaited, member, pos);
+                    }
                     emit(awaited);
                 }
                 emit(edge);

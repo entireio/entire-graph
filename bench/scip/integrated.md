@@ -1,10 +1,12 @@
 # Phase 2 agent comparison
 
-This screen compares the integrated [RFD 0006](../../docs/adr/0006-reference-positions.md)
-implementation at `a1d630940` against `main` at `87b41c928`. Both binaries
-reported version `dev` and identity revision 37. The [Phase 1 large-repository
-study](large.md) used earlier builds. Of those large repositories, only
-Prometheus was rerun here.
+This screen compares the [RFD 0006](../../docs/adr/0006-reference-positions.md)
+implementation at `a1d630940` against `main` at `87b41c928`, before the
+review fixes and v2 omission note. Both builds reported version `dev` and
+identity revision 37. The [Phase 1 large-repository study](large.md) used
+earlier builds. Of those large repositories, only Prometheus was rerun here.
+See [verification after review](#verification-after-review) for the
+separate check of the v2 build.
 
 **No agent regression reproduced.** All 198 measured agent pairs matched
 on normalized JSON, including 60 focused repeat pairs. All 12 cold index
@@ -137,3 +139,86 @@ All three repeats stayed within the median, p95 and memory thresholds.
 Context p95 was still 11.2% higher, below the 15% floor. Clean query
 p95 changed by −6.7% on repeated calls and +0.2% on medium. No single
 cause was isolated for the earlier spikes.
+
+## Verification after review
+
+A separate check on 24 December 2026 UTC compared the same main build
+with the reviewed host and companion (SHA-256 prefixes `b2d9d28d2ba5`
+and `da2c51ee82a0`). The fixes affect measured exports, including the v2
+omission note, duplicate and omitted positions and independent limits for
+ordinary and asynchronous calls. The original timing tables above cover
+`a1d630940`.
+
+Set `AFTER` to the reviewed build and repeat the following commands using
+the shell function and local inputs above. Each round alternated which
+build ran first in every adjacent command pair.
+
+```sh
+out=$(mktemp -d)
+compare_scip_builds --out "$out/repeated" --rounds 4 --focus cold_index \
+    warm_query warm_def warm_neighbors warm_impact warm_context \
+    verified_query edited_query scip
+python3 -B bench/scip/large.py --smoke --before "$BEFORE" --after "$AFTER" \
+    --sources "$SOURCES" --out "$out/prometheus"
+compare_scip_builds --out "$out/repeat" --rounds 20 --focus warm_neighbors warm_impact
+```
+
+The 48 initial agent pairs and 60 additional warm pairs matched on
+normalized JSON. All six cold index pairs matched on SQLite and total
+cache bytes. Repeated used 1,359,872 and 1,434,770 bytes respectively,
+Prometheus 93,851,648 and 98,156,467. Clean verification succeeded on
+repeated. Prometheus again selected 384 files for an uncached worktree
+snapshot on clean and edited inputs. The four separate SCIP pairs kept
+457 definitions and emitted 604 → 1,649 references.
+
+One-minute load during the initial pairs ranged from 26.99 to 71.91.
+Both samples are too small to estimate tail latency reliably. For
+example, Prometheus cold index p95 rose 21.9% while median CPU time
+fell 0.9%. Its noise threshold was 32.6%. The tables use the same units
+as the main screen.
+
+### Repeated after review
+
+| Command | Pairs | Wall ms | Δ | p95 ms | CPU ms | Peak MiB | Bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Cold index | 4 | 2,046 → 1,989 | -2.7% | 2,743 → 2,675 | 2,036 → 1,977 | 36.9 → 36.2 | 1,153 |
+| HEAD query | 4 | 1,698 → 1,774 | +4.5% | 2,335 → 2,138 | 1,634 → 1,685 | 26.4 → 26.5 | 13,062 |
+| Definition | 4 | 731 → 722 | -1.3% | 850 → 861 | 697 → 684 | 19.0 → 19.4 | 1,422 |
+| Incoming calls | 4 | 898 → 817 | -9.0% | 983 → 1,338 | 828 → 799 | 20.3 → 19.9 | 3,816 |
+| Impact | 4 | 926 → 1,028 | +11.0% | 1,651 → 1,360 | 850 → 859 | 20.3 | 9,412 |
+| Context | 4 | 676 → 708 | +4.8% | 888 → 839 | 651 → 674 | 19.5 | 4,178 |
+| Clean query | 4 | 2,171 → 2,277 | +4.9% | 2,874 → 2,990 | 2,080 → 2,187 | 26.5 → 26.6 | 13,062 |
+| Edited query | 4 | 3,075 → 3,247 | +5.6% | 3,364 → 4,077 | 2,977 → 2,994 | 35.3 | 13,160 |
+| SCIP export | 4 | 864 → 851 | -1.5% | 922 → 987 | 862 → 906 | 36.1 → 36.3 | 235,136 → 317,234 |
+
+### Prometheus after review
+
+| Command | Pairs | Wall ms | Δ | p95 ms | CPU ms | Peak MiB | Bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Cold index | 2 | 37,155 → 35,710 | -3.9% | 40,182 → 48,972 | 34,978 → 34,666 | 196.2 → 195.7 | 17,485 |
+| HEAD query | 2 | 5,032 → 4,564 | -9.3% | 7,487 → 5,968 | 5,348 → 5,126 | 165.1 → 166.2 | 16,850 |
+| Definition | 2 | 692 → 755 | +9.2% | 920 → 1,047 | 630 → 637 | 20.6 → 20.3 | 3,001 |
+| Incoming calls | 2 | 972 → 793 | -18.5% | 1,080 → 1,054 | 887 → 733 | 22.6 → 22.1 | 9,193 → 9,192 |
+| Impact | 2 | 849 → 1,151 | +35.5% | 1,141 → 1,418 | 762 → 915 | 25.2 → 25.5 | 15,944 → 15,946 |
+| Context | 2 | 959 → 905 | -5.6% | 1,400 → 1,288 | 723 → 726 | 24.8 → 25.1 | 8,552 |
+| Clean query | 2 | 20,392 → 14,568 | -28.6% | 26,095 → 16,275 | 22,255 → 18,192 | 102.4 → 103.5 | 16,793 → 16,792 |
+| Edited query | 2 | 14,542 → 14,196 | -2.4% | 15,312 → 16,012 | 17,727 → 17,410 | 105.2 → 103.6 | 16,804 |
+
+### Focused checks after review
+
+Only the repeated fixture's incoming calls crossed a threshold, with
+p95 up 36.1% against 31.2%. We also rechecked impact because its median
+rose 11.0% on repeated and 35.5% on Prometheus. For the latter we reused
+the two stores from the smoke test and alternated the same HEAD impact
+command (`--symbol NewEngine --file promql/engine.go`) for 20 pairs.
+
+| Command | Pairs | Wall ms | Δ | p95 ms | CPU ms | Peak MiB | Bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Repeated incoming calls | 20 | 694 → 669 | -3.6% | 1,088 → 956 | 672 → 662 | 19.6 | 3,813 |
+| Repeated impact | 20 | 697 → 647 | -7.2% | 1,059 → 1,235 | 686 → 641 | 20.0 → 20.2 | 9,409 |
+| Prometheus impact | 20 | 595 → 600 | +0.9% | 880 → 760 | 601 → 599 | 25.1 | 15,944 |
+
+No regression crossed the gates on these repeats. Incoming calls p95
+fell 12.1%. Impact p95 on repeated was 16.6% higher against a 51.0%
+threshold. The changing load and wide thresholds limit the size of the
+effect we could detect.

@@ -426,3 +426,54 @@ fn typescript_coalesced_receiver_does_not_borrow_a_shadowed_binding() {
         3
     );
 }
+
+#[test]
+fn async_sites_are_validated_before_the_direct_call_budget() {
+    // The last await is shadowed by the callback parameter. Neither the
+    // direct cap nor the shadowed call may consume the valid async budget.
+    let source = format!(
+        "function work() {{}}\nasync function run() {{\n{}\nawait work();\n[1].map(async (work) => await work());\n}}\n",
+        "work();".repeat(4096)
+    );
+    let rows = measured(&[("main.ts", "TypeScript", &source)]);
+    let calls = for_kind(&rows, "CALLS");
+    let direct = calls.iter().find(|r| r["target"] == "work").unwrap();
+    assert_eq!(direct["sites"].as_array().unwrap().len(), 4096);
+    assert_eq!(direct["sites_dropped"], 1);
+    let awaited = for_kind(&rows, "ASYNC_CALLS");
+    check(&awaited, "work", &[[3, 6, 3, 10]]);
+    assert_eq!(awaited[0]["sites_dropped"], 0);
+}
+
+#[test]
+fn async_overflow_uses_its_own_earliest_4096_sites() {
+    let source = format!(
+        "function work() {{}}\nasync function run() {{ work();\n{}\n}}\n",
+        "await work();".repeat(4097)
+    );
+    let rows = measured(&[("main.ts", "TypeScript", &source)]);
+    let calls = for_kind(&rows, "CALLS");
+    assert_eq!(calls[0]["sites_dropped"], 2);
+    let awaited = for_kind(&rows, "ASYNC_CALLS");
+    assert_eq!(awaited[0]["sites_dropped"], 1);
+    let retained = awaited[0]["sites"].as_array().unwrap();
+    assert_eq!(retained.len(), 4096);
+    assert_eq!(retained[0], json!([2, 6, 2, 10]));
+    let last = 4095 * "await work();".len() + 6;
+    assert_eq!(retained[4095], json!([2, last, 2, last + 4]));
+}
+
+#[test]
+fn dart_awaited_module_tokens_keep_their_independent_budget() {
+    let source = format!(
+        "import 'api.dart' as api;\nFuture<void> run() async {{\n{}\nawait api.work();\n}}\n",
+        "api.work();".repeat(4096)
+    );
+    let rows = measured(&[
+        ("main.dart", "Dart", &source),
+        ("api.dart", "Dart", "void work() {}\n"),
+    ]);
+    let direct = for_kind(&rows, "CALLS");
+    assert_eq!(direct[0]["sites_dropped"], 1);
+    check(&for_kind(&rows, "ASYNC_CALLS"), "work", &[[3, 10, 3, 14]]);
+}

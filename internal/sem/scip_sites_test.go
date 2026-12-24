@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
@@ -16,12 +17,13 @@ func TestSCIPSiteAcknowledgement(t *testing.T) {
 	for _, header := range []string{"[2,0]", "[2,0,0]", "[2,0,0,0]", "[2,1,0,1]", "[2,0,1,1]", "[2,0,0,1]"} {
 		for _, request := range []bool{false, true} {
 			p := &rustProvider{full: true, decoder: json.NewDecoder(strings.NewReader(header))}
+			acknowledged := false
 			if request {
-				p.scip = NewSCIPSnapshotEncoder(io.Discard, "")
+				p.scip = &scipSiteSink{begin: func() { acknowledged = true }}
 			}
 			wantOK := (request && header == "[2,0,0,1]") || (!request && header == "[2,0]")
 			err := p.files(t.Context(), nil)
-			if (err == nil) != wantOK || (request && (p.scip.sites != nil) != wantOK) {
+			if (err == nil) != wantOK || acknowledged != (request && wantOK) {
 				t.Fatalf("requested=%v header=%s: %v", request, header, err)
 			}
 		}
@@ -29,19 +31,22 @@ func TestSCIPSiteAcknowledgement(t *testing.T) {
 }
 
 func TestSCIPSiteCancellation(t *testing.T) {
-	p := siteProvider(t, siteFrame)
+	p, encoder := siteProvider(t, siteFrame)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := p.decodeSCIPRelation(ctx, new(rustRelationRow)); err != context.Canceled || len(p.scip.sites) != 0 {
-		t.Fatalf("canceled site stream: %v, sites=%d", err, len(p.scip.sites))
+	if err := p.decodeSCIPRelation(ctx, new(rustRelationRow)); err != context.Canceled || len(encoder.sites) != 0 {
+		t.Fatalf("canceled site stream: %v, sites=%d", err, len(encoder.sites))
 	}
 }
 
 const siteFrame = `{"record_type":"scip_site","file_path":"a.go","from_id":"a","to_id":"b","type":"CALLS","sites":[[0,0,0,1]]}`
 
-func siteProvider(t *testing.T, frames string) *rustProvider {
+func siteProvider(t *testing.T, frames string) (*rustProvider, *SCIPSnapshotEncoder) {
 	t.Helper()
-	p := &rustProvider{full: true, scip: NewSCIPSnapshotEncoder(io.Discard, ""), decoder: json.NewDecoder(strings.NewReader("[2,0,0,1]\n" + frames + `{"record_type":"done"}`))}
+	encoder := NewSCIPSnapshotEncoder(io.Discard, "")
+	var options ProviderSnapshotOptions
+	encoder.ConfigureSnapshot(&options)
+	p := &rustProvider{full: true, scip: options.scip, decoder: json.NewDecoder(strings.NewReader("[2,0,0,1]\n" + frames + `{"record_type":"done"}`))}
 	if err := p.files(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +56,11 @@ func siteProvider(t *testing.T, frames string) *rustProvider {
 		SymbolRecord{ID: "a", Name: "A", FilePath: "a.go", Language: "Go", StartLine: 1, EndLine: 4, Kind: "function"},
 		SymbolRecord{ID: "b", Name: "B", FilePath: "a.go", Language: "Go", StartLine: 5, EndLine: 5, Kind: "function"},
 	} {
-		if err := p.scip.Encode(record); err != nil {
+		if err := encoder.Encode(record); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return p
+	return p, encoder
 }
 
 func TestSCIPSiteProtocolRejectsMalformedFrames(t *testing.T) {
@@ -74,29 +79,34 @@ func TestSCIPSiteProtocolRejectsMalformedFrames(t *testing.T) {
 		"past end":           strings.Replace(siteFrame, "[0,0,0,1]", "[0,0,0,121]", 1),
 		"overflow":           strings.Replace(siteFrame, "[0,0,0,1]", "[0,0,0,2147483648]", 1),
 		"oversized batch":    strings.Replace(siteFrame, "[0,0,0,1]", strings.Repeat("[0,0,0,1],", 4096)+"[0,0,0,1]", 1),
-		"oversized total":    siteFrame + strings.Replace(siteFrame, "[0,0,0,1]", strings.Repeat("[0,0,0,1],", 4095)+"[0,0,0,1]", 1),
 		"truncated":          siteFrame[:len(siteFrame)-1],
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := siteProvider(t, bad)
+			p, _ := siteProvider(t, bad)
 			if err := p.decodeSCIPRelation(t.Context(), new(rustRelationRow)); err == nil {
 				t.Fatal("accepted bad site")
 			}
 		})
 	}
-	p := siteProvider(t, siteFrame)
+}
+
+func TestSCIPUnmatchedBatchIsOmitted(t *testing.T) {
+	p, encoder := siteProvider(t, siteFrame)
 	if err := p.decodeSCIPRelation(t.Context(), new(rustRelationRow)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.scip.Encode(SnapshotSummary{}); err == nil {
-		t.Fatal("accepted orphan site")
+	if err := encoder.Encode(SnapshotSummary{}); err != nil {
+		t.Fatal(err)
+	}
+	if note := encoder.OmissionNote(); note.ReferenceSites.OmittedSites != 1 || note.EmittedReferences != 0 || note.EmittedDefinitions != 2 {
+		t.Fatalf("orphan accounting: %+v %+v", note, note.ReferenceSites)
 	}
 }
 
 func TestSCIPSiteProjectionAccounting(t *testing.T) {
 	// Cover an origin at byte zero, a dropped site, an omitted mapping,
 	// a duplicate, an absent target and two kinds of unmeasured relation.
-	p := siteProvider(t, siteFrame+
+	p, encoder := siteProvider(t, siteFrame+
 		strings.Replace(siteFrame, `"b"`, `"unknown"`, 1)+
 		strings.Replace(siteFrame, `[[0,0,0,1]]`, `[],"sites_dropped":2,"sites_omitted":3`, 1)+
 		strings.Replace(siteFrame, "CALLS", "ASYNC_CALLS", 1))
@@ -114,16 +124,16 @@ func TestSCIPSiteProjectionAccounting(t *testing.T) {
 	} {
 		// Even one line of real native evidence is not a token range.
 		r.Evidence = []Evidence{{FilePath: "a.go", StartLine: 2, EndLine: 2}}
-		if err := p.scip.Encode(r); err != nil {
+		if err := encoder.Encode(r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	data, err := p.scip.marshalIndex()
+	data, err := encoder.marshalIndex()
 	if err != nil {
 		t.Fatal(err)
 	}
 	index := decodeSCIPIndex(t, data)
-	note := p.scip.OmissionNote()
+	note := encoder.OmissionNote()
 	requireSCIPRelationAccounting(t, note, 0, 1, 2, map[string]int{"DATA_FLOWS": 1})
 	report := note.ReferenceSites
 	if note.EmittedDefinitions != 2 || note.EmittedReferences != 1 || note.EmittedImplementations != 1 ||
@@ -150,13 +160,13 @@ func TestSCIPSiteProjectionAccounting(t *testing.T) {
 			}
 		}
 	}
-	again, err := p.scip.marshalIndex()
-	if err != nil || !bytes.Equal(data, again) || !reflect.DeepEqual(note, p.scip.OmissionNote()) {
+	again, err := encoder.marshalIndex()
+	if err != nil || !bytes.Equal(data, again) || !reflect.DeepEqual(note, encoder.OmissionNote()) {
 		t.Fatalf("projection changed on second marshal: %v", err)
 	}
-	detached := p.scip.OmissionNote()
+	detached := encoder.OmissionNote()
 	detached.ReferenceSites.ByLanguage["Go"]["CALLS"].Relations++
-	if !reflect.DeepEqual(note, p.scip.OmissionNote()) {
+	if !reflect.DeepEqual(note, encoder.OmissionNote()) {
 		t.Fatal("returned note aliases encoder state")
 	}
 }
@@ -212,19 +222,19 @@ func TestSCIPSiteReferenceFamilies(t *testing.T) {
 	} {
 		t.Run(family, func(t *testing.T) {
 			wire := strings.Replace(siteFrame, "CALLS", family, 1)
-			p := siteProvider(t, wire)
+			p, encoder := siteProvider(t, wire)
 			if err := p.decodeSCIPRelation(t.Context(), new(rustRelationRow)); err != nil {
 				t.Fatal(err)
 			}
-			if err := p.scip.Encode(RelationRecord{FromID: "a", ToID: "b", Type: family}); err != nil {
+			if err := encoder.Encode(RelationRecord{FromID: "a", ToID: "b", Type: family}); err != nil {
 				t.Fatal(err)
 			}
-			data, err := p.scip.marshalIndex()
+			data, err := encoder.marshalIndex()
 			if err != nil {
 				t.Fatal(err)
 			}
 			doc := decodeSCIPIndex(t, data).Documents[0]
-			note := p.scip.OmissionNote()
+			note := encoder.OmissionNote()
 			role := map[string]scippb.SymbolRole{
 				"IMPORTS":      scippb.SymbolRole_Import,
 				"READS_FIELD":  scippb.SymbolRole_ReadAccess,
@@ -241,5 +251,87 @@ func TestSCIPSiteReferenceFamilies(t *testing.T) {
 			}
 			t.Errorf("missing %s occurrence with role %v", family, role)
 		})
+	}
+}
+
+// Two independent producers can exceed the edge budget together. Deliver
+// the earliest site in the last frame and repeat a boundary site to check
+// that the budget applies to distinct ranges in source order.
+func TestSCIPSiteBudgetAcrossFrames(t *testing.T) {
+	const limit = 4096
+	var rows []string
+	for i := 1; i <= limit; i++ {
+		rows = append(rows, fmt.Sprintf("[0,%d,0,%d]", i, i+1))
+	}
+	full := strings.Replace(siteFrame, "[0,0,0,1]", strings.Join(rows, ","), 1)
+	early := strings.Replace(siteFrame, "[[0,0,0,1]]", `[[0,0,0,1],[0,1,0,2]],"sites_dropped":5`, 1)
+	provider := func(frames string) (*rustProvider, *SCIPSnapshotEncoder) {
+		p, encoder := siteProvider(t, frames)
+		file := encoder.files["a.go"]
+		file.Bytes = limit + 1
+		encoder.files[file.Path] = file
+		return p, encoder
+	}
+	bad := strings.Replace(siteFrame, "[0,0,0,1]", "[5,0,5,1]", 1)
+	if p, _ := provider(full + bad); p.decodeSCIPRelation(t.Context(), new(rustRelationRow)) == nil {
+		t.Fatal("accepted an out-of-file range after exhausting the budget")
+	}
+	var first []byte
+	for _, frames := range []string{full + early, early + full} {
+		p, encoder := provider(frames)
+		if err := p.decodeSCIPRelation(t.Context(), new(rustRelationRow)); err != nil {
+			t.Fatal(err)
+		}
+		if err := encoder.Encode(RelationRecord{FromID: "a", ToID: "b", Type: "CALLS"}); err != nil {
+			t.Fatal(err)
+		}
+		data, err := encoder.marshalIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		note := encoder.OmissionNote()
+		if note.EmittedReferences != limit || note.ReferenceSites.TruncatedSites != 6 || note.ReferenceSites.DuplicateSites != 1 {
+			t.Fatalf("references=%d sites=%+v", note.EmittedReferences, note.ReferenceSites)
+		}
+		if first != nil && !bytes.Equal(first, data) {
+			t.Error("frame order changed the index")
+		}
+		first = data
+		var n int32
+		for _, occ := range decodeSCIPIndex(t, data).Documents[0].Occurrences {
+			if occ.SymbolRoles&int32(scippb.SymbolRole_Definition) != 0 {
+				continue
+			}
+			site, ok := occ.SourceRange()
+			if !ok || site.Start.Character != n || site.End.Character != n+1 {
+				t.Fatalf("site %d = %v", n, site)
+			}
+			n++
+		}
+		if n != limit {
+			t.Fatalf("decoded %d references", n)
+		}
+	}
+}
+
+func TestSCIPRepeatedRelationCannotMaskAnOrphan(t *testing.T) {
+	orphan := strings.Replace(siteFrame, `"b"`, `"other"`, 1)
+	orphan = strings.Replace(orphan, "[[0,0,0,1]]", `[[0,0,0,1]],"sites_dropped":2,"sites_omitted":3`, 1)
+	p, encoder := siteProvider(t, siteFrame+orphan)
+	if err := p.decodeSCIPRelation(t.Context(), new(rustRelationRow)); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := encoder.Encode(RelationRecord{FromID: "a", ToID: "b", Type: "CALLS"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := encoder.marshalIndex(); err != nil {
+			t.Fatal(err)
+		}
+		note := encoder.OmissionNote()
+		sites := note.ReferenceSites
+		if note.EmittedReferences != 1 || sites.TruncatedSites != 2 || sites.OmittedSites != 4 || sites.DuplicateSites != 0 || sites.ByLanguage["Go"]["CALLS"].Relations != 1 {
+			t.Fatalf("reference accounting: %+v %+v", note, sites)
+		}
 	}
 }

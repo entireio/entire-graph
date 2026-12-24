@@ -60,8 +60,11 @@ establish a latency threshold.
 
 ## Reproduce
 
-Use a trusted baseline checkout at `87b41c9285b115e616c5fecf37a0c140085c3e1c`
-and the current checkout. Set `BASELINE_TREE` to the baseline checkout path.
+Use a trusted baseline checkout at `87b41c9285b115e616c5fecf37a0c140085c3e1c`.
+The measurements used candidate sources at `a1d630940`, before the v2
+omission note and the review fixes. The profiling scripts were added in
+`161a9f87f`, which has the same production code. Use that checkout to
+repeat the historical comparison. Set `BASELINE_TREE` to the baseline checkout path.
 Build a release pair in each using the same toolchain and the
 [benchmark instructions](README.md). Set `BEFORE` and `AFTER` to those binary
 directories. The [script](profile_export.py) needs Python 3.9+ on macOS

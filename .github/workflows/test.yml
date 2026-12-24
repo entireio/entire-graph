@@ -127,6 +127,7 @@ jobs:
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - run: go build -o entire-graph ./cmd/entire-graph
       - run: python3 -m unittest discover -s bench/locate -p 'test_*.py'
+      - run: python3 -B -m unittest discover -s bench/scip -p 'test_*.py'
       - run: python3 bench/locate/head_to_head.py --test --require-orchestration
         env:
           ENTIRE_GRAPH_BIN: ${{ github.workspace }}/entire-graph

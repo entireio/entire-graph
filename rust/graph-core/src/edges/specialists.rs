@@ -20,20 +20,25 @@ pub(super) fn scan(
     // Retain their native edges but withhold ambiguous sites.
     let mut edges = Vec::new();
     resolve(&mut |edge| edges.push(edge));
-    let mut selected = HashMap::new();
+    let mut selected = HashMap::<_, (&Relation, bool)>::new();
     for edge in &edges {
         if let Some(site) = edge.evidence.iter().find(|e| e.kind == "call_site") {
             selected
                 .entry(site.detail.as_str())
-                .and_modify(|r| *r = None)
-                .or_insert(Some(edge));
+                .and_modify(|(first, ambiguous)| *ambiguous |= first.to_id != edge.to_id)
+                .or_insert((edge, false));
         }
     }
-    for (spelling, edge) in selected {
-        let Some(edge) = edge else { continue };
+    for (spelling, (edge, ambiguous)) in selected {
         let name = spelling.rsplit([':', '.']).next().unwrap();
         let offsets = facts.specialists.offsets(spelling, range.clone());
-        output.record_offsets(edge, name, 0, offsets.iter().copied());
+        if ambiguous {
+            // Charge each rejected application head once, regardless of
+            // how many competing targets the resolver emitted.
+            output.omit(edge, offsets.len());
+        } else {
+            output.record_offsets(edge, name, 0, offsets.iter().copied());
+        }
     }
     for edge in edges {
         emit(edge);

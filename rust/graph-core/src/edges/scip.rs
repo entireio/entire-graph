@@ -150,6 +150,14 @@ impl Ranges {
 
 type Edge = (String, String, String);
 
+// Scratch for one caller only. Async syntax is a candidate, not a binding.
+// The ordinary resolver confirms each span before either cap is applied.
+#[derive(Default)]
+struct PendingAsync {
+    candidates: Vec<(usize, usize)>,
+    matched: Ranges,
+}
+
 pub(super) struct Batch(BTreeMap<Edge, Ranges>);
 
 pub(crate) struct Sites<'a> {
@@ -160,6 +168,7 @@ pub(crate) struct Sites<'a> {
     validation: Option<&'a crate::syntax::call_sites::Validation>,
     component: Option<&'a str>,
     edges: RefCell<BTreeMap<Edge, Ranges>>,
+    pending_async: RefCell<BTreeMap<Edge, PendingAsync>>,
 }
 
 fn supported(kind: &str) -> bool {
@@ -200,6 +209,7 @@ impl<'a> Sites<'a> {
             validation: file.call_exclusions.validation(),
             component,
             edges: RefCell::new(BTreeMap::new()),
+            pending_async: RefCell::default(),
         }
     }
 
@@ -348,8 +358,11 @@ impl<'a> Sites<'a> {
         if offsets.peek().is_none() {
             return;
         }
+        let key = self.key(edge);
+        let mut pending = self.pending_async.borrow_mut();
+        let mut asynchronous = pending.get_mut(&key);
         let mut edges = self.edges.borrow_mut();
-        let ranges = edges.entry(self.key(edge)).or_default();
+        let ranges = edges.entry(key).or_default();
         for offset in offsets {
             let start = base.saturating_add(offset);
             let end = start.saturating_add(name.len());
@@ -366,13 +379,16 @@ impl<'a> Sites<'a> {
                 ranges.omitted += 1;
                 continue;
             }
+            if let Some(batch) = asynchronous.as_mut() {
+                if batch.candidates.binary_search(&(start, end)).is_ok() {
+                    batch.matched.insert((start, end));
+                }
+            }
             ranges.insert((start, end));
         }
     }
 
-    // The async pass sees only a subset of the calls for a given name.
-    // Intersect it with the already resolved direct tokens for this target.
-    pub(super) fn asynchronous(
+    pub(super) fn expect_async(
         &self,
         target: &Relation,
         name: &str,
@@ -382,19 +398,32 @@ impl<'a> Sites<'a> {
         if target.kind != "CALLS" {
             return;
         }
-        let mut key = self.key(target);
+        let mut pending = self.pending_async.borrow_mut();
+        let batch = pending.entry(self.key(target)).or_default();
+        batch.candidates.extend(
+            offsets
+                .iter()
+                .map(|pos| (base + pos, base + pos + name.len())),
+        );
+    }
+
+    pub(super) fn validate_async(&self, direct: impl FnOnce()) {
+        // Aliases can share a target. Sort once after all of its spellings
+        // have been collected, then validate against the direct resolver.
+        for batch in self.pending_async.borrow_mut().values_mut() {
+            batch.candidates.sort_unstable();
+        }
+        direct();
         let mut edges = self.edges.borrow_mut();
-        let Some(calls) = edges.get(&key) else { return };
-        let matches: Vec<_> = offsets
-            .iter()
-            .map(|pos| (base + pos, base + pos + name.len()))
-            .filter(|span| calls.spans.contains(span))
-            .collect();
-        if !matches.is_empty() {
+        for (mut key, batch) in std::mem::take(&mut *self.pending_async.borrow_mut()) {
+            if batch.matched.spans.is_empty() {
+                continue;
+            }
             key.2 = "ASYNC_CALLS".into();
-            let found = edges.entry(key).or_default();
-            for span in matches {
-                found.insert(span);
+            let ranges = edges.entry(key).or_default();
+            ranges.dropped += batch.matched.dropped;
+            for span in batch.matched.spans {
+                ranges.insert(span);
             }
         }
     }

@@ -317,11 +317,18 @@ function next(){ const z=/doIt()/; @doIt() }
 func TestSCIPPositionProfiles(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, "main.go", "package p\nfunc caller() { callee() }\nfunc callee() {}\n")
+	t.Run("measured", func(t *testing.T) {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+		_, note := exportSCIPSites(t, repo, "--profile", "full", "--worktree")
+		if note.Version != "entire-graph-scip-omissions/v2" || note.ReferenceSites == nil || note.EmittedReferences != 1 {
+			t.Fatalf("unexpected measured export: %+v", note)
+		}
+	})
 	for _, profile := range []string{"fast", "syntax-only"} {
 		t.Run(profile, func(t *testing.T) {
 			t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 			_, note := exportSCIPSites(t, repo, "--profile", profile, "--worktree")
-			if note.ReferenceSites != nil || note.EmittedReferences != 0 || note.EmittedDefinitions != 2 {
+			if note.Version != "entire-graph-scip-omissions/v1" || note.ReferenceSites != nil || note.EmittedReferences != 0 || note.EmittedDefinitions != 2 {
 				t.Fatalf("unexpected %s export: %+v", profile, note)
 			}
 		})
@@ -329,7 +336,7 @@ func TestSCIPPositionProfiles(t *testing.T) {
 	t.Run("rollback", func(t *testing.T) {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 		_, note := exportSCIPSites(t, repo, "--profile", "full", "--worktree")
-		if note.ReferenceSites != nil || note.EmittedReferences != 1 {
+		if note.Version != "entire-graph-scip-omissions/v1" || note.ReferenceSites != nil || note.EmittedReferences != 1 {
 			t.Fatalf("unexpected rollback export: %+v", note)
 		}
 	})

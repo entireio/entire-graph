@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	scippb "github.com/scip-code/scip/bindings/go/scip"
@@ -16,7 +17,20 @@ import (
 // The public record stream and its caches never carry this private data.
 func (encoder *SCIPSnapshotEncoder) ConfigureSnapshot(options *ProviderSnapshotOptions) {
 	options.ProjectVersion = encoder.SetProjectVersion
-	options.scip = encoder
+	options.scip = &scipSiteSink{begin: encoder.beginSCIPSites, add: encoder.addSCIPSites}
+}
+
+// scipSiteSink is the private provider boundary. The receiver owns the
+// document index and decides how to buffer frames. No hooks run until
+// the full-profile companion has acknowledged support.
+type scipSiteSink struct {
+	begin func()
+	add   func(scipEdge, string, scipWireSites, uint32, uint32) error
+}
+
+func (encoder *SCIPSnapshotEncoder) beginSCIPSites() {
+	encoder.sites = make(map[scipEdge]*scipSites)
+	encoder.note.Version = "entire-graph-scip-omissions/v2"
 }
 
 // scipEdge uses the same identity as the native deduplication pass. More
@@ -26,9 +40,9 @@ type scipEdge struct {
 }
 
 type scipSites struct {
-	path             string
-	ranges           []scippb.Range
-	dropped, omitted int
+	path                         string
+	ranges                       []scippb.Range
+	dropped, omitted, duplicates int
 }
 
 const maxSitesPerEdge = 4096 // private protocol limit, independent of native evidence
@@ -85,38 +99,58 @@ func (p *rustProvider) decodeSCIPRelation(ctx context.Context, row *rustRelation
 		}
 		key := scipEdge{rustHostPath(frame.FromID), rustHostPath(frame.ToID), frame.Type}
 		path := rustHostPath(frame.FilePath)
-		file, ok := p.scip.files[path]
-		// The projection defines which relation families can carry measured
-		// sites. External targets arrive later in the stream.
-		if !ok || path == "" || key.from == "" || key.to == "" || !scipReferenceRelation(key.kind) ||
-			(len(frame.Sites) == 0 && frame.Dropped == 0 && frame.Omitted == 0) {
-			return errors.New("invalid Rust SCIP site frame")
+		if err := p.scip.add(key, path, frame.Sites, frame.Dropped, frame.Omitted); err != nil {
+			return err
 		}
-		if key.from != file.ID && p.scip.symbols[key.from].FilePath != path {
-			return errors.New("Rust SCIP site does not belong to the source document")
-		}
-		batch := p.scip.sites[key]
-		if batch == nil {
-			batch = &scipSites{path: path}
-			p.scip.sites[key] = batch
-		}
-		if path != batch.path || len(frame.Sites) > maxSitesPerEdge-len(batch.ranges) {
-			return errors.New("invalid Rust SCIP site batch")
-		}
-		for _, site := range frame.Sites {
-			line, start, end := site[0], site[1], site[3]
-			if line != site[2] || end <= start ||
-				(file.Lines > 0 && int(line) >= file.Lines) || int64(line)+int64(end) > int64(file.Bytes) {
-				return fmt.Errorf("invalid Rust SCIP site range in %q", path)
-			}
-			batch.ranges = append(batch.ranges, scippb.Range{
-				Start: scippb.Position{Line: line, Character: start},
-				End:   scippb.Position{Line: line, Character: end},
-			})
-		}
-		batch.dropped += int(frame.Dropped)
-		batch.omitted += int(frame.Omitted)
 	}
+}
+
+func (encoder *SCIPSnapshotEncoder) addSCIPSites(key scipEdge, path string, sites scipWireSites, dropped, omitted uint32) error {
+	file, ok := encoder.files[path]
+	// External targets arrive later, so defer resolving them until projection.
+	if !ok || path == "" || key.from == "" || key.to == "" || !scipReferenceRelation(key.kind) ||
+		(len(sites) == 0 && dropped == 0 && omitted == 0) {
+		return errors.New("invalid Rust SCIP site frame")
+	}
+	if key.from != file.ID && encoder.symbols[key.from].FilePath != path {
+		return errors.New("Rust SCIP site does not belong to the source document")
+	}
+	batch := encoder.sites[key]
+	if batch == nil {
+		batch = &scipSites{path: path}
+		encoder.sites[key] = batch
+	} else if batch.path != path {
+		return errors.New("invalid Rust SCIP site batch")
+	}
+	// Each incoming frame is bounded independently. Validate even the suffix
+	// that will not fit, then merge with at most one retained batch. Producers
+	// may report the earliest site last or report the same site twice.
+	ranges := slices.Grow(batch.ranges, len(sites))
+	for _, site := range sites {
+		line, start, end := site[0], site[1], site[3]
+		if line != site[2] || end <= start ||
+			(file.Lines > 0 && int(line) >= file.Lines) || int64(line)+int64(end) > int64(file.Bytes) {
+			return fmt.Errorf("invalid Rust SCIP site range in %q", path)
+		}
+		ranges = append(ranges, scippb.Range{
+			Start: scippb.Position{Line: line, Character: start},
+			End:   scippb.Position{Line: line, Character: end},
+		})
+	}
+	if len(ranges) > 1 {
+		slices.SortFunc(ranges, scippb.Range.CompareStrict)
+		unique := slices.Compact(ranges)
+		batch.duplicates += len(ranges) - len(unique)
+		ranges = unique
+	}
+	if len(ranges) > maxSitesPerEdge {
+		batch.dropped += len(ranges) - maxSitesPerEdge
+		ranges = slices.Clone(ranges[:maxSitesPerEdge])
+	}
+	batch.ranges = ranges
+	batch.dropped += int(dropped)
+	batch.omitted += int(omitted)
+	return nil
 }
 
 // SCIPSiteReport records only known site counts. No site count can be
@@ -146,19 +180,29 @@ type scipReference struct {
 type scipProjection struct {
 	seen          map[scipReference]struct{}
 	fileLanguages map[string]string
-	matched       int
+	pending       map[*scipSites]bool
 }
 
 func (encoder *SCIPSnapshotEncoder) newSCIPProjection() *scipProjection {
 	encoder.note.ReferenceSites = &SCIPSiteReport{ByLanguage: make(map[string]map[string]*SCIPReferenceCoverage)}
-	p := &scipProjection{seen: make(map[scipReference]struct{}), fileLanguages: make(map[string]string, len(encoder.files))}
+	p := &scipProjection{
+		pending:       make(map[*scipSites]bool, len(encoder.sites)),
+		seen:          make(map[scipReference]struct{}),
+		fileLanguages: make(map[string]string, len(encoder.files)),
+	}
+	for _, sites := range encoder.sites {
+		p.pending[sites] = true
+		encoder.note.ReferenceSites.DuplicateSites += sites.duplicates
+		encoder.note.ReferenceSites.TruncatedSites += sites.dropped
+		encoder.note.ReferenceSites.OmittedSites += sites.omitted
+	}
 	for _, file := range encoder.files {
 		p.fileLanguages[file.ID] = file.Language
 	}
 	return p
 }
 
-func (p *scipProjection) project(encoder *SCIPSnapshotEncoder, relation RelationRecord, target string, documents map[string]*scippb.Document) {
+func (p *scipProjection) project(encoder *SCIPSnapshotEncoder, relation RelationRecord, target string, sites *scipSites, documents map[string]*scippb.Document) {
 	note := &encoder.note
 	report := note.ReferenceSites
 	lang := encoder.symbols[relation.FromID].Language
@@ -179,12 +223,6 @@ func (p *scipProjection) project(encoder *SCIPSnapshotEncoder, relation Relation
 		families[relation.Type] = coverage
 	}
 	coverage.Relations++
-	sites := encoder.sites[scipEdge{relation.FromID, relation.ToID, relation.Type}]
-	if sites != nil {
-		p.matched++
-		report.TruncatedSites += sites.dropped
-		report.OmittedSites += sites.omitted
-	}
 	if target == "" {
 		coverage.MissingTarget++
 		if sites != nil {

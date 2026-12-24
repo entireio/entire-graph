@@ -137,28 +137,28 @@ impl Calls<'_> {
         if matches!(lang, "C" | "C++" | "Go") {
             return self.scan(from, block, emit);
         }
-        if lang == "Python" {
-            self.python_calls(index, from, block, offset, emit);
-        } else {
-            self.direct(from, block, offset, emit);
-        }
-        if let Some(from) = from {
-            async_calls(
-                from,
-                block,
-                |name, offsets| {
-                    let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
-                    let targets = self.targets_at(Some(from), name, false, sites.as_ref());
-                    if let Some(output) = self.sites {
-                        for target in &targets {
-                            output.asynchronous(target, name, offset, offsets);
-                        }
-                    }
-                    targets
-                },
-                emit,
-            );
-        }
+        let direct = |emit: &mut dyn FnMut(Relation)| {
+            if lang == "Python" {
+                self.python_calls(index, from, block, offset, emit);
+            } else {
+                self.direct(from, block, offset, emit);
+            }
+        };
+        let Some(from) = from else {
+            return direct(emit);
+        };
+        scan_with_async(
+            from,
+            block,
+            offset,
+            self.sites,
+            direct,
+            |name, offsets| {
+                let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
+                self.targets_at(Some(from), name, false, sites.as_ref())
+            },
+            emit,
+        );
     }
 
     pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
@@ -497,7 +497,7 @@ impl Calls<'_> {
                         );
                         evidence(&mut r, from, "call_site", name);
                         if let Some(output) = self.sites {
-                            julia::record(self.source, output, &r, name, offset, block);
+                            julia::record(self.source, output, &r, name, offset, block, false);
                         }
                         emit(r);
                         continue;
@@ -574,16 +574,24 @@ impl Calls<'_> {
                     {
                         output.omit(first, omitted);
                     }
+                } else if lang == "Julia" {
+                    if let Some(r) = targets.iter().find(|r| r.kind == "CALLS") {
+                        julia::record(
+                            self.source,
+                            output,
+                            r,
+                            name,
+                            offset,
+                            block,
+                            targets.len() > 1,
+                        );
+                    }
                 } else {
                     for r in &targets {
                         if callback_only && r.kind == "CONSTRUCTS" {
                             continue;
                         }
-                        if lang == "Julia" {
-                            if targets.len() == 1 && r.kind == "CALLS" {
-                                julia::record(self.source, output, r, name, offset, block);
-                            }
-                        } else if matches!(lang, "JavaScript" | "TypeScript") {
+                        if matches!(lang, "JavaScript" | "TypeScript") {
                             let target = self.file.get(name).and_then(|items| {
                                 items.iter().copied().find(|sym| sym.id == r.to_id)
                             });
@@ -610,6 +618,42 @@ impl Calls<'_> {
             }
         }
     }
+}
+
+// Measured exports identify candidate async calls first so the direct
+// resolver can validate them before truncation. Keep the native relation
+// order and leave unmeasured scans on their original streaming path.
+pub(super) fn scan_with_async(
+    from: &Symbol,
+    block: &str,
+    offset: usize,
+    output: Option<&scip::Sites<'_>>,
+    direct: impl FnOnce(&mut dyn FnMut(Relation)),
+    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let Some(output) = output else {
+        direct(emit);
+        return async_calls(from, block, targets, emit);
+    };
+    let mut delayed = Vec::new();
+    async_calls(
+        from,
+        block,
+        |name, offsets| {
+            let resolved = targets(name, offsets);
+            for target in &resolved {
+                output.expect_async(target, name, offset, offsets);
+            }
+            resolved
+        },
+        &mut |edge| delayed.push(edge),
+    );
+    if delayed.is_empty() {
+        return direct(emit);
+    }
+    output.validate_async(|| direct(emit));
+    delayed.into_iter().for_each(emit);
 }
 
 pub(super) fn async_calls(

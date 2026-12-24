@@ -268,53 +268,60 @@ impl<'a> Index<'a> {
         // fallback cannot emit a second, unrelated method for p->run().
         let cpp =
             (from.language == "C++" && block.contains("->")).then(|| block.replace("->", " ."));
-        let mut tokens = sites.map(|_| scip::Tokens::default());
-        for name in resolver::scan_names_with_sites(
-            stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
-            false,
-            false,
-            fields,
-            None,
-            tokens.as_mut(),
-        )
-        .into_keys()
-        {
-            // A nested #define is a child even though it is not callable.
-            // Neither its declaration nor its uses name a workspace function.
-            if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
-                continue;
+        let direct = |emit: &mut dyn FnMut(Relation)| {
+            let mut tokens = sites.map(|_| scip::Tokens::default());
+            for name in resolver::scan_names_with_sites(
+                stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
+                false,
+                false,
+                fields,
+                None,
+                tokens.as_mut(),
+            )
+            .into_keys()
+            {
+                // A nested #define is a child even though it is not callable.
+                // Neither its declaration nor its uses name a workspace function.
+                if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
+                    continue;
+                }
+                self.resolve(from, name, false, &mut |mut r| {
+                    if top {
+                        r.confidence = r.confidence.min(0.8);
+                        r.reason = "top-level call expression resolved to symbol".into();
+                        r.evidence.push(Evidence::new(
+                            "top_level_call_site",
+                            &file.path,
+                            0,
+                            0,
+                            name,
+                        ));
+                    } else {
+                        r.evidence.push(Evidence::symbol("call_site", from, name));
+                    }
+                    if let (Some(sites), Some(tokens)) = (sites, &tokens) {
+                        sites.record(&r, name, offset, tokens);
+                    }
+                    emit(r);
+                });
             }
-            self.resolve(from, name, false, &mut |mut r| {
-                if top {
-                    r.confidence = r.confidence.min(0.8);
-                    r.reason = "top-level call expression resolved to symbol".into();
-                    r.evidence
-                        .push(Evidence::new("top_level_call_site", &file.path, 0, 0, name));
-                } else {
-                    r.evidence.push(Evidence::symbol("call_site", from, name));
-                }
-                if let (Some(sites), Some(tokens)) = (sites, &tokens) {
-                    sites.record(&r, name, offset, tokens);
-                }
-                emit(r);
-            });
-        }
+        };
         if !top && matches!(from.kind.as_str(), "function" | "method") {
-            super::full_calls::async_calls(
+            super::full_calls::scan_with_async(
                 from,
                 block,
-                |name, offsets| {
+                offset,
+                sites,
+                direct,
+                |name, _| {
                     let mut out = Vec::new();
-                    self.resolve(from, name, false, &mut |r| {
-                        if let Some(output) = sites {
-                            output.asynchronous(&r, name, offset, offsets);
-                        }
-                        out.push(r);
-                    });
+                    self.resolve(from, name, false, &mut |r| out.push(r));
                     out
                 },
                 emit,
             );
+        } else {
+            direct(emit);
         }
         if let Some(stripped) = stripped {
             let (types, _) = super::full_calls::variables::field_types(from, &stripped);

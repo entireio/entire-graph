@@ -65,5 +65,8 @@ fn applications_respect_parameter_bindings_and_qualified_names() {
 fn erlang_ambiguous_arity_siblings_do_not_share_sites() {
     let src = "-module(demo).\ntarget(X) -> X.\ntarget(X, Y) -> X + Y.\nrun(X) -> target(X), target(X, X).\n";
     let rows = measured(&[("demo.erl", "Erlang", src)]);
-    assert!(rows.is_empty(), "{rows:?}");
+    // Two application heads, not four (two candidate targets per head).
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0]["sites"].as_array().unwrap().is_empty());
+    assert_eq!(rows[0]["sites_omitted"], 2);
 }

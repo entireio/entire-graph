@@ -296,14 +296,20 @@ language cannot tell them apart from the protobuf alone. Its `partial_failures` 
 summary's failure records rather than only their count, because a count says something was
 skipped while only the records say which path and why.
 
-The note carries its own contract version in `version`, currently
-`entire-graph-scip-omissions/v1`, independent of the snapshot `schema_version`. Within a
-version it evolves **additively only**, on the same tolerant-reader terms as
-[ADR 0001](adr/0001-ga-schema-contract.md): new optional fields may appear, a consumer must
-ignore fields it does not recognize, and it must not require any optional field to be present.
-An absent optional field means zero or false, never unknown -- the counters are omitted when
-they are zero precisely so a clean export stays quiet. Removing a field, renaming one, or
-changing what an existing one counts is a breaking change and bumps the version to `v2`.
+The omission note's `version` is independent of the native snapshot
+`schema_version`. Consumers should check the note version before interpreting
+the counters.
+
+| Note version | Export | What the two position counters measure |
+|---|---|---|
+| `entire-graph-scip-omissions/v1` | Go rollback, `fast` and `syntax-only` | `emitted_references` counts whole-line occurrences from native evidence. `missing_evidence_relations` counts relations with a target but no usable line evidence. |
+| `entire-graph-scip-omissions/v2` | Full Rust with acknowledged reference positions | `emitted_references` counts distinct measured occurrences. `missing_evidence_relations` counts relations with a target but no measured token, even when native evidence gives a line span. |
+
+Both versions evolve **additively only** within a version, on the
+tolerant-reader terms of [ADR 0001](adr/0001-ga-schema-contract.md).
+Consumers must ignore unknown fields and accept missing optional fields.
+An absent optional counter or flag means zero or false. Removing or renaming
+a field or changing what an existing counter measures requires a new version.
 
 The stderr note also reports what the encoder could not carry. `unidentified_records` counts records it could not key at all (a file with no path, a symbol or external endpoint with no id), and `unlocated_symbols` counts symbols with no file path, which are emitted but land in a synthetic document with no navigable definition location. `missing_source_relations` reports implementation metadata or containment that could not be attached because its source symbol was absent; missing targets remain in `missing_target_relations`. These are provider bugs rather than expected input, but this format reports them rather than letting an incomplete index look complete.
 
@@ -375,7 +381,7 @@ if the evidence occupies just one line. Measuring a call through an import
 does not imply that the import declaration has a measured position.
 Definitions and implementation relationships remain available.
 
-The single stderr note counts `missing_evidence_relations` once per
+The v2 note counts `missing_evidence_relations` once per
 reference-like relation with a target and no usable site. These families
 are `IMPORTS`, `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`,
 `IMPLEMENTS`, `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`,
@@ -383,19 +389,24 @@ are `IMPORTS`, `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`,
 A relation count cannot tell how many source tokens were missed. The note
 counts unsupported families separately in `unsupported_relation_counts`.
 
-Full Rust exports add `reference_sites`. Its `by_language` groups those
+The v2 note includes `reference_sites`. Its `by_language` groups those
 relations by source language and family, with counts for relations,
 missing targets, missing evidence and emitted references. The site counters
-have different units. `duplicate_sites` counts coincident projections,
-`omitted_sites` counts candidates rejected during binding or source mapping
-and measured sites without a target. It cannot count unrecognized call forms.
-`truncated_sites` counts sites beyond the limit of 4,096 per source,
-target and relation type. The first sites in source order are retained.
+have different units.
+
+- `duplicate_sites` counts repeated ranges merged for the same relation
+  and coincident occurrences suppressed across relations.
+- `omitted_sites` counts candidates rejected during binding or source mapping
+  and measured sites without a target or a surviving native relation.
+  It cannot count unrecognized call forms.
+- `truncated_sites` counts overflow in the Rust collector and when the
+  host merges multiple batches. The first 4,096 distinct ranges in source
+  order are retained per source, target and relation type.
 
 ```json
 {
   "record_type": "scip_omissions",
-  "version": "entire-graph-scip-omissions/v1",
+  "version": "entire-graph-scip-omissions/v2",
   "format": "scip",
   "unsupported_relation_counts": {"DATA_FLOWS": 1},
   "missing_target_relations": 0,

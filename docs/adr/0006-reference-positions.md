@@ -243,12 +243,28 @@ supported forms and the omission counters.
   namespace and awaited calls, Python attributes, Python and TypeScript
   constructors, Julia and Erlang calls, and Haskell and OCaml applications.
 - JSX and template identifiers can coexist with script calls on a single
-  relation. Coincident synchronous and asynchronous projections collapse
-  when document, range, target and role agree.
+  relation. `CALLS` and `ASYNC_CALLS` each retain up to 4,096 distinct
+  positions per source and target. An awaited call can survive even when
+  the ordinary call list is full. Coincident projections collapse when
+  document, range, target and role agree.
 - Go and C field accesses can distinguish reads and writes. Explicit
   hierarchy references and simple signature types are covered for selected
   languages. Arbitrary type expressions and import declarations remain
   outside the coverage guaranteed by these examples.
+
+Once the full Rust companion acknowledges measured positions, the single
+[omission note](../snapshot-format.md#reference-positions) uses
+`entire-graph-scip-omissions/v2`. Its missing-evidence count covers
+relations with a target but no measured token. The Go rollback, `fast`
+and `syntax-only` exports retain v1 and its line-evidence semantics.
+The native snapshot schema is unchanged.
+
+The host merges batches for the same relation, keeps the earliest
+distinct ranges in source order and reports duplicates and overflow.
+It counts measured positions without a surviving native relation as
+omitted. Where a specialist scanner finds competing targets for one
+spelling, it can withhold and count the ambiguous applications while
+preserving the native edges.
 
 The [decoded Phase 2 fixtures](../../internal/cli/scip_families_test.go)
 matched all 100 labeled references, with zero missing or misplaced. The
@@ -260,26 +276,29 @@ receiver calls are omitted. These checks supplement the 62 Phase 1
 direct-call labels. Repository-wide recall remains unknown. A precise
 position does not establish that the resolver chose the right target.
 
-On the repository at `87b41c928`, the Phase 2 release build (Rust SHA-256
-prefix `4cfa9c73313c`) emitted 78,963 references versus 64,134 in the
-unmodified export. All reference ranges were in bounds on a single line
+On the repository at `87b41c928`, the reviewed release build (SHA-256
+prefixes `b2d9d28d2ba5` for Go and `da2c51ee82a0` for Rust) emitted
+78,963 references versus 64,134 in the unmodified export. Its SCIP bytes
+matched the earlier Phase 2 build at `a1d630940` on this input.
+All reference ranges were in bounds on a single line
 at UTF-8 byte boundaries, with no duplicate occurrences. After removing
 references, decoded SCIP matched across 1,733 documents, including 27,040
 definitions and 215 implementation relationships. Native NDJSON
 (80,049,582 bytes) and compact NDJSON (18,661,429 bytes) each matched
 the baseline byte for byte.
 
-The omission note reported 10,378 relations with a target but no
-measured identifier, including
-1,769 of 45,172 calls and 5,573 imports. Another 753 lacked a target.
-It counted 560 omitted sites, 5,173 duplicate sites and zero truncated
+The v2 note reported 10,378 relations with a target but no measured
+identifier, including 1,769 of 45,172 calls and 5,573 imports. The
+baseline v1 count of 6,047 used the less restrictive line-evidence
+criterion. Both builds reported 753 relations without a target. The v2
+note counted 560 omitted sites, 5,173 duplicate sites and zero truncated
 sites. A relation can represent several calls, so counting relations
 without positions cannot tell us how many individual tokens were missed.
 
-In a [separate full SCIP export test](../../bench/scip/profile.md), a
-single Go file with 32,768 calls on one edge took 913 → 1,024 ms at
-the median over four pairs. The export kept the first 4,096 positions
-and reported 28,672 truncated. The Rust response grew by 63,560 bytes
+In a [separate full SCIP export test](../../bench/scip/profile.md) at
+`a1d630940`, a single Go file with 32,768 calls on one edge took
+913 → 1,024 ms at the median over four pairs. The export kept the first
+4,096 positions and reported 28,672 truncated. The Rust response grew by 63,560 bytes
 and median companion peak RSS rose from 61.4 to 66.3 MiB. The per-edge
 cap does not bound memory across many distinct edges. These measurements
 apply only to export.
@@ -299,6 +318,14 @@ only Prometheus was rerun, with two pairs per command. Cold indexing
 took 20.17 → 21.93 seconds (+8.7% against a 39.0% noise threshold).
 Both builds fell back to 384 files for worktree queries. This limited
 sample cannot exclude a smaller regression on large repositories.
+
+The [reviewed build](../../bench/scip/integrated.md#verification-after-review)
+matched main on all 108 additional agent response pairs after timing
+fields were stripped. All six cold index pairs matched on cache and store
+bytes. This check covered the repeated-call fixture and Prometheus.
+The initial incoming-call p95 flag cleared on 20 pairs. Prometheus
+impact rose 35.5% in two pairs and 0.9% in 20 more. High machine load
+and wide noise thresholds limit the conclusions.
 
 ### Phase 3 — Decide whether agents benefit
 

@@ -88,20 +88,21 @@ pub(super) fn record(
     name: &str,
     base: usize,
     block: &str,
+    ambiguous: bool,
 ) {
     let Some(facts) = file.call_exclusions.validation() else {
         return;
     };
     let offsets = facts.specialists.offsets(name, base..base + block.len());
-    output.record_offsets(
-        edge,
-        name,
-        0,
-        offsets.iter().copied().filter(|&i| {
-            let start = i - base;
-            block.get(start..start + name.len()) == Some(name)
-        }),
-    );
+    let offsets = offsets.iter().copied().filter(|&i| {
+        let start = i - base;
+        block.get(start..start + name.len()) == Some(name)
+    });
+    if ambiguous {
+        output.omit(edge, offsets.count());
+    } else {
+        output.record_offsets(edge, name, 0, offsets);
+    }
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ type rustProvider struct {
 	reused           int
 	full             bool
 	flowBufferBudget int
-	scip             *SCIPSnapshotEncoder
+	scip             *scipSiteSink
 }
 
 type rustSource struct {
@@ -43,7 +43,7 @@ func (p *rustProvider) close() {
 	}
 }
 
-func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *SCIPSnapshotEncoder) (*rustProvider, error) {
+func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
 	cmd := rustCommand(ctx, engine, false)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -232,7 +232,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		if len(header) != 4 || header[0] != 2 || header[1] != p.count || header[2] != p.reused || header[3] != 1 {
 			return fmt.Errorf("Rust companion did not acknowledge SCIP reference positions (header %v)", header)
 		}
-		p.scip.sites = make(map[scipEdge]*scipSites)
+		p.scip.begin()
 	} else if (p.reused == 0 && len(header) != 2) || (p.reused > 0 && (len(header) != 3 || header[2] != p.reused)) || header[0] != 2 || header[1] != p.count {
 		return fmt.Errorf("invalid Rust provider header %v", header)
 	}
