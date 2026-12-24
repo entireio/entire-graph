@@ -197,6 +197,11 @@ fn after_keyword(src: &[u8], at: usize) -> bool {
         .iter()
         .rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$'))
         .map_or(0, |p| p + 1);
+    // A property named like a keyword (`item.new / 2`, `x?.in`) is a value.
+    let before = src[..start].trim_ascii_end();
+    if before.ends_with(b".") {
+        return false;
+    }
     [
         &b"typeof"[..],
         b"return",

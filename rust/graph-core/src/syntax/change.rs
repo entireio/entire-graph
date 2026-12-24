@@ -1751,6 +1751,15 @@ pub(crate) mod lexical {
                     j += open.len();
                     while depth > 0 {
                         let b = *src.get(j)?;
+                        // A comment in the hole may hold the closing byte.
+                        if src[j..].starts_with(b"//") {
+                            j += src[j..].iter().position(|&c| c == b'\n')?;
+                            continue;
+                        }
+                        if src[j..].starts_with(b"/*") {
+                            j += src[j + 2..].windows(2).position(|w| w == b"*/")? + 4;
+                            continue;
+                        }
                         if let Some((o, c, m)) = strings
                             .iter()
                             .find(|(o, _, _)| src[j..].starts_with(o.as_bytes()))

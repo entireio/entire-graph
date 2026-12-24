@@ -1371,6 +1371,23 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         svelte,
         &svelte.replacen("old", "new", 1)
     ));
+    // A comment in a Groovy interpolation hole may hold a brace.
+    let groovy =
+        "class C {\n    def m() {\n        return \"${ /* } */ \" // old \" }\"\n    }\n}\n";
+    assert!(reported(
+        "Groovy",
+        "a.groovy",
+        groovy,
+        &groovy.replacen("old", "new", 1)
+    ));
+    // A property named like a keyword is a value, so `/` after it is division.
+    let svelte = "<p>{item.new / 2 + '/' + '}' + '<!--' + f('old') + '-->'}</p>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        svelte,
+        &svelte.replacen("old", "new", 1)
+    ));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(
