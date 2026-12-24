@@ -1,5 +1,6 @@
 //! HCL declarations. Nested attributes belong to their block. Top-level
 //! attributes also occur without any blocks in Terraform variable files.
+use super::secrets::{secret_name, secret_text, REDACTED};
 use super::*;
 
 pub(super) fn walk(root: Node, src: &[u8]) -> Declarations {
@@ -61,13 +62,11 @@ pub(super) fn walk(root: Node, src: &[u8]) -> Declarations {
     out
 }
 
-/// Shown in place of a value that looks like a credential.
-const REDACTED: &str = "<redacted>";
-
 // A block body holds arguments, which can carry passwords or tokens in
 // URLs, so the signature is the block header. A top-level attribute is its
 // own declaration; its value is kept unless the name looks like a secret,
-// a key inside the value does, or the value holds a URL with a password.
+// a key inside the value does or is computed, or the value holds a
+// credential by shape: a URL or DSN with a password, or a provider token.
 // Hashes are left as computed so change detection is unaffected.
 pub(super) fn adjust(row: &Row, src: &[u8], mut e: Entity) -> Entity {
     let n = row.node;
@@ -87,8 +86,8 @@ pub(super) fn adjust(row: &Row, src: &[u8], mut e: Entity) -> Entity {
     e
 }
 
-// Whether an attribute's value has a secret-named object key at any depth
-// or a URL whose user information carries a password.
+// Whether an attribute's value has a secret-named or computed object key at
+// any depth, or holds a credential by shape (secrets::secret_text).
 fn secret_value(attribute: Node, src: &[u8]) -> bool {
     let Some(value) = attribute
         .children()
@@ -98,7 +97,7 @@ fn secret_value(attribute: Node, src: &[u8]) -> bool {
     else {
         return false;
     };
-    if url_password(value.text(src)) {
+    if secret_text(value.text(src)) {
         return true;
     }
     let mut stack = vec![(value, 0)];
@@ -111,7 +110,10 @@ fn secret_value(attribute: Node, src: &[u8]) -> bool {
         if node.ty() == b"object_elem" {
             if let Some(key) = children.first() {
                 let key = String::from_utf8_lossy(trim(key.text(src)));
-                if secret_name(key.trim_matches('"')) {
+                // A computed key, `(local.name)` or `"${var.name}"`, names
+                // nothing the value can be judged by; keep the value out.
+                let literal = key.trim_matches('"');
+                if secret_name(literal) || !plain_key(&key) {
                     return true;
                 }
             }
@@ -121,66 +123,17 @@ fn secret_value(attribute: Node, src: &[u8]) -> bool {
     false
 }
 
-// `scheme://user:password@host` anywhere in the text. A user name alone
-// (`git@host`, `https://user@host`) is not a password.
-fn url_password(text: &[u8]) -> bool {
-    let mut rest = text;
-    while let Some(at) = rest.windows(3).position(|w| w == b"://") {
-        rest = &rest[at + 3..];
-        let authority = rest
-            .iter()
-            .position(|b| b"/?#\"' \t\r\n".contains(b))
-            .map_or(rest, |end| &rest[..end]);
-        if let Some(at) = authority.iter().rposition(|&b| b == b'@') {
-            if authority[..at].contains(&b':') {
-                return true;
-            }
-        }
+// An identifier or a quoted string without interpolation.
+fn plain_key(key: &str) -> bool {
+    let ident = |k: &str| {
+        !k.is_empty()
+            && k.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    match key.strip_prefix('"').and_then(|k| k.strip_suffix('"')) {
+        Some(inner) => !inner.contains("${") && !inner.contains("%{"),
+        None => ident(key),
     }
-    false
-}
-
-/// Whether an HCL setting's name ends in a credential noun, singular or
-/// plural. Matching the end keeps settings such as `max_tokens` or
-/// `secret_rotation_days`, whose values are not credentials, readable.
-/// Bare `tokens` counts only with a qualifier such as `auth_tokens`.
-fn secret_name(name: &str) -> bool {
-    let folded: String = name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let singular = folded.strip_suffix('s').unwrap_or(&folded);
-    let nouns = [
-        "password",
-        "passwd",
-        "passphrase",
-        "secret",
-        "secretkey",
-        "apikey",
-        "privatekey",
-        "accesskey",
-        "accesskeyid",
-        "credential",
-        "connectionstring",
-    ];
-    if nouns
-        .iter()
-        .any(|word| folded.ends_with(word) || singular.ends_with(word))
-    {
-        return true;
-    }
-    if folded.ends_with("token") {
-        return true;
-    }
-    folded.strip_suffix("tokens").is_some_and(|head| {
-        [
-            "auth", "access", "api", "bearer", "refresh", "session", "oauth", "client", "secret",
-            "id", "personal", "deploy",
-        ]
-        .iter()
-        .any(|q| head.ends_with(q))
-    })
 }
 
 #[cfg(test)]
@@ -303,6 +256,48 @@ mod tests {
                 ),
                 ("repo", "repo = \"git::ssh://git@github.com/org/x.git\""),
                 ("named", "named = \"https://user@example.com/path\""),
+            ]
+            .map(|(n, s)| (n.to_owned(), s.to_owned()))
+        );
+    }
+
+    #[test]
+    fn slash_passwords_dsns_and_computed_keys_are_redacted() {
+        // Composed at run time: no credential-shaped literal in the source.
+        let slash = format!(
+            "{}://{}:{}@{}/app",
+            "postgres", "app", "pa/ssWORDq", "db.example.invalid"
+        );
+        let dsn = format!(
+            "{}:{}@tcp({}:3306)/app",
+            "app", "dsnPASS77", "db.example.invalid"
+        );
+        let text = format!(
+            "db_url = \"{slash}\"\n\
+             conn = \"{dsn}\"\n\
+             settings = {{ (local.key_name) = \"compKEYval55\", region = \"eu\" }}\n\
+             labels = {{ \"${{var.k}}\" = \"v\" }}\n\
+             registry = \"https://registry.example.invalid:8080/@scope/pkg\"\n\
+             contact = \"mailto:team@example.invalid\"\n\
+             tags = {{ \"owner\" = \"team\", env-name = \"prod\" }}\n"
+        );
+        let got = signatures("prod.tfvars", &text);
+        assert_eq!(
+            got,
+            [
+                ("db_url", "db_url = <redacted>"),
+                ("conn", "conn = <redacted>"),
+                ("settings", "settings = <redacted>"),
+                ("labels", "labels = <redacted>"),
+                (
+                    "registry",
+                    "registry = \"https://registry.example.invalid:8080/@scope/pkg\""
+                ),
+                ("contact", "contact = \"mailto:team@example.invalid\""),
+                (
+                    "tags",
+                    "tags = { \"owner\" = \"team\", env-name = \"prod\" }"
+                ),
             ]
             .map(|(n, s)| (n.to_owned(), s.to_owned()))
         );

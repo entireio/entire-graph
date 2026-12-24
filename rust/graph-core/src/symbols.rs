@@ -122,7 +122,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             let digest = if lang == "Markdown" && e.kind == "section" {
                 hash(&normalize(&e.signature))
             } else {
-                hash(&e.signature)
+                hash(e.id_signature.as_deref().unwrap_or(&e.signature))
             };
             id.push_str(&digest);
             let ord = ordinals.entry(id.clone()).or_default();

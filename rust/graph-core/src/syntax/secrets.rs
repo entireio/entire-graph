@@ -1,0 +1,432 @@
+//! Credential-shaped values in signatures. A value is replaced by a marker
+//! when the name it is bound to looks like a credential or the value itself
+//! has a credential's shape: a URL or DSN with a password, or a token in a
+//! provider's format. IDs, hashes and fingerprints keep the source as written.
+use super::*;
+
+/// Shown in place of a value that looks like a credential.
+pub(super) const REDACTED: &str = "<redacted>";
+
+/// Whether a setting or parameter name ends in a credential noun, singular or
+/// plural. Matching the end keeps names such as `max_tokens` or
+/// `secret_rotation_days`, whose values are not credentials, readable.
+/// Bare `tokens` counts only with a qualifier such as `auth_tokens`.
+pub(super) fn secret_name(name: &str) -> bool {
+    let folded: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let singular = folded.strip_suffix('s').unwrap_or(&folded);
+    let nouns = [
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "secretkey",
+        "apikey",
+        "privatekey",
+        "accesskey",
+        "accesskeyid",
+        "credential",
+        "connectionstring",
+    ];
+    if nouns
+        .iter()
+        .any(|word| folded.ends_with(word) || singular.ends_with(word))
+    {
+        return true;
+    }
+    if folded.ends_with("token") {
+        return true;
+    }
+    folded.strip_suffix("tokens").is_some_and(|head| {
+        [
+            "auth", "access", "api", "bearer", "refresh", "session", "oauth", "client", "secret",
+            "id", "personal", "deploy",
+        ]
+        .iter()
+        .any(|q| head.ends_with(q))
+    })
+}
+
+/// Whether the text holds a credential by shape: a URL whose user
+/// information carries a password, a scheme-less DSN (`user:pass@host`) at
+/// the start of a quoted string, or a token in a known provider format.
+pub(super) fn secret_text(text: &[u8]) -> bool {
+    url_password(text) || dsn(text) || provider_token(text)
+}
+
+// `scheme://user:password@host` anywhere in the text. The password may hold
+// an unencoded `/`. A user name alone (`git@host`, `https://user@host`) is
+// not a password, and neither is `host:8080/path@x`, a port then a path.
+fn url_password(text: &[u8]) -> bool {
+    let mut rest = text;
+    while let Some(at) = rest.windows(3).position(|w| w == b"://") {
+        rest = &rest[at + 3..];
+        let segment = rest
+            .iter()
+            .position(|b| b"\"'` \t\r\n<>".contains(b))
+            .map_or(rest, |end| &rest[..end]);
+        if let Some(at) = segment.iter().position(|&b| b == b'@') {
+            if userinfo_password(&segment[..at]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// `user:password` before an `@`. The user part holds no `/`, so the `@`
+// cannot sit in a path; a password of digits up to a `/` is a port.
+fn userinfo_password(info: &[u8]) -> bool {
+    let Some(colon) = info.iter().position(|&b| b == b':') else {
+        return false;
+    };
+    let (user, password) = (&info[..colon], &info[colon + 1..]);
+    if password.is_empty() || user.iter().any(|b| b"/?#".contains(b)) {
+        return false;
+    }
+    match password.iter().position(|&b| b == b'/') {
+        Some(slash) => !password[..slash].iter().all(u8::is_ascii_digit),
+        None => true,
+    }
+}
+
+// `user:password@host` or `user:password@tcp(host)` as the whole start of a
+// quoted string, the form Go and MySQL drivers take without a scheme.
+fn dsn(text: &[u8]) -> bool {
+    text.iter().enumerate().any(|(i, &b)| {
+        (i == 0 || b"\"'`".contains(&b)) && {
+            let body = if b"\"'`".contains(&b) {
+                &text[i + 1..]
+            } else {
+                text
+            };
+            dsn_at(body)
+        }
+    })
+}
+
+fn dsn_at(body: &[u8]) -> bool {
+    let user = body
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || b"._~+-".contains(b))
+        .count();
+    if user == 0 || body.get(user) != Some(&b':') || body[..user].eq_ignore_ascii_case(b"mailto") {
+        return false;
+    }
+    let rest = &body[user + 1..];
+    let password = rest
+        .iter()
+        .take_while(|b| !b.is_ascii_whitespace() && !b"@\"'`".contains(b))
+        .count();
+    // `scheme://user@host` has `//` where a password would start.
+    password > 0
+        && !b"/:".contains(&rest[0])
+        && rest.get(password) == Some(&b'@')
+        && rest
+            .get(password + 1)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b"([".contains(b))
+        && !rest[..password].iter().all(u8::is_ascii_digit)
+}
+
+// A token in a provider's published format: a fixed prefix followed by a
+// long run of token characters, or a PEM private key header.
+fn provider_token(text: &[u8]) -> bool {
+    const PREFIXES: [(&[u8], usize); 20] = [
+        (b"ghp_", 30),
+        (b"gho_", 30),
+        (b"ghu_", 30),
+        (b"ghs_", 30),
+        (b"ghr_", 30),
+        (b"github_pat_", 30),
+        (b"glpat-", 20),
+        (b"xoxb-", 20),
+        (b"xoxp-", 20),
+        (b"xoxa-", 20),
+        (b"xoxr-", 20),
+        (b"xoxs-", 20),
+        (b"sk_live_", 20),
+        (b"rk_live_", 20),
+        (b"sk-ant-", 20),
+        (b"sk-proj-", 20),
+        (b"npm_", 30),
+        (b"AKIA", 16),
+        (b"ASIA", 16),
+        (b"AIza", 30),
+    ];
+    let token = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
+    for (i, _) in text.iter().enumerate() {
+        if i > 0 && token(&text[i - 1]) {
+            continue;
+        }
+        let rest = &text[i..];
+        if rest.starts_with(b"-----BEGIN") {
+            let line = rest
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(rest, |e| &rest[..e]);
+            if line.windows(11).any(|w| w == b"PRIVATE KEY") {
+                return true;
+            }
+        }
+        for (prefix, min) in PREFIXES {
+            if rest.starts_with(prefix)
+                && rest[prefix.len()..].iter().take_while(|b| token(b)).count() >= min
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Replaces credential-shaped default values in a Python, JavaScript or
+/// TypeScript signature. The original signature is kept for the ID digest of
+/// overloaded names, so redaction never re-keys a symbol.
+pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
+    if !e.signature.contains('=') {
+        return;
+    }
+    let mut signature = e.signature.clone();
+    let mut cursor = 0;
+    let mut stack = vec![(node, 0)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        if let Some((name, value)) = default_parts(n) {
+            let text = value.text(src);
+            let quoted = text.iter().any(|b| b"\"'`".contains(b));
+            if quoted
+                && (secret_name(&String::from_utf8_lossy(name.text(src))) || secret_text(text))
+            {
+                let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
+                let gap = &src[n.start()..value.start()];
+                let mut replacement = normalize(&String::from_utf8_lossy(gap));
+                if gap.last().is_some_and(u8::is_ascii_whitespace) {
+                    replacement.push(' ');
+                }
+                replacement.push_str(REDACTED);
+                if let Some(at) = signature[cursor..].find(&whole) {
+                    let at = cursor + at;
+                    signature.replace_range(at..at + whole.len(), &replacement);
+                    cursor = at + replacement.len();
+                } else {
+                    // The default sits outside the signature, in a body.
+                    let value = normalize(&String::from_utf8_lossy(text));
+                    if signature.contains(&value) {
+                        signature = signature.replace(&value, REDACTED);
+                    }
+                }
+                continue;
+            }
+            // A destructuring pattern can hold defaults of its own.
+        }
+        // Bodies and value literals hold no parameter of this signature;
+        // skipping them keeps the walk to the parameter lists.
+        if depth > 0
+            && matches!(
+                n.ty(),
+                b"block"
+                    | b"statement_block"
+                    | b"class_body"
+                    | b"decorated_definition"
+                    | b"object"
+                    | b"array"
+                    | b"dictionary"
+                    | b"list"
+                    | b"string"
+                    | b"template_string"
+                    | b"call"
+                    | b"call_expression"
+            )
+        {
+            continue;
+        }
+        let children = n.children();
+        stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
+    }
+    if signature != e.signature {
+        e.id_signature = Some(std::mem::replace(&mut e.signature, signature).into());
+    }
+}
+
+// The name and value of a parameter default: Python `name=value` and
+// `name: T = value`, JavaScript `name = value` (also inside a destructuring
+// pattern), and TypeScript parameters with an initializer.
+fn default_parts(n: Node) -> Option<(Node, Node)> {
+    let (name, value) = match n.ty() {
+        b"default_parameter" | b"typed_default_parameter" => {
+            (n.field(b"name")?, n.field(b"value")?)
+        }
+        b"assignment_pattern" | b"object_assignment_pattern" => {
+            (n.field(b"left")?, n.field(b"right")?)
+        }
+        b"required_parameter" | b"optional_parameter" => (n.field(b"pattern")?, n.field(b"value")?),
+        _ => return None,
+    };
+    Some((name, value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signatures(path: &str, lang: &str, text: &str) -> Vec<(String, String)> {
+        crate::syntax::parse(path, lang, text.as_bytes())
+            .entities
+            .into_iter()
+            .map(|e| (e.name, e.signature))
+            .collect()
+    }
+
+    // Values that look like credentials are composed at run time, so no
+    // credential-shaped literal sits in the source.
+    fn pw() -> String {
+        ["hun", "ter", "PW", "9x7"].concat()
+    }
+    fn tok() -> String {
+        ["tok", "ABCD", "1234zz"].concat()
+    }
+    fn url(password: &str) -> String {
+        format!(
+            "{}://{}:{}@{}/app",
+            "postgres", "app", password, "db.example.invalid"
+        )
+    }
+
+    #[test]
+    fn python_defaults_are_redacted_by_name_and_by_shape() {
+        let text = format!(
+            "def connect(dsn=\"{}\", password=\"{}\", api_token='{}', retries=3):\n    return dsn\n\
+             class Client:\n    def login(self, user=\"bob\", secret: str = \"{}\", *, timeout=5):\n        return user\n\
+             def plain(name=\"hello\", url=\"https://example.invalid/x\", password=None, token=TOKEN):\n    return name\n",
+            url(&pw()),
+            pw(),
+            tok(),
+            tok(),
+        );
+        assert_eq!(
+            signatures("app.py", "Python", &text),
+            [
+                (
+                    "connect",
+                    "def connect(dsn=<redacted>, password=<redacted>, api_token=<redacted>, retries=3)"
+                ),
+                ("Client", "class Client"),
+                (
+                    "Client.login",
+                    "def login(self, user=\"bob\", secret: str = <redacted>, *, timeout=5)"
+                ),
+                (
+                    "plain",
+                    "def plain(name=\"hello\", url=\"https://example.invalid/x\", password=None, token=TOKEN)"
+                ),
+            ]
+            .map(|(n, s)| (n.to_owned(), s.to_owned()))
+        );
+    }
+
+    #[test]
+    fn javascript_and_typescript_defaults_are_redacted() {
+        let js = format!(
+            "function connect(password = \"{}\", token = '{}', retries = 3) {{ return password; }}\n\
+             const login = (url = \"{}\", name = \"ok\") => url;\n\
+             class Api {{ call(apiKey = `{}`, mode = \"fast\") {{ return mode; }} }}\n\
+             function open({{ secret = \"{}\", host = \"h\" }} = {{}}) {{ return host; }}\n",
+            pw(),
+            tok(),
+            url(&pw()),
+            tok(),
+            pw(),
+        );
+        let got = signatures("app.js", "JavaScript", &js);
+        let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
+        let all = all.join("\n");
+        assert!(!all.contains(&pw()) && !all.contains(&tok()), "{all}");
+        assert!(
+            all.contains("password = <redacted>, token = <redacted>, retries = 3"),
+            "{all}"
+        );
+        assert!(all.contains("(url = <redacted>, name = \"ok\")"), "{all}");
+        assert!(
+            all.contains("call(apiKey = <redacted>, mode = \"fast\")"),
+            "{all}"
+        );
+        assert!(all.contains("secret = <redacted>, host = \"h\""), "{all}");
+
+        let ts = format!(
+            "export function connect(password: string = \"{}\", port: number = 5432): void {{}}\n\
+             function maybe(token?: string, name: string = \"x\") {{}}\n",
+            pw()
+        );
+        let got = signatures("app.ts", "TypeScript", &ts);
+        let all: Vec<_> = got.into_iter().map(|(_, s)| s).collect();
+        let all = all.join("\n");
+        assert!(!all.contains(&pw()), "{all}");
+        assert!(
+            all.contains("password: string = <redacted>, port: number = 5432"),
+            "{all}"
+        );
+        assert!(all.contains("name: string = \"x\""), "{all}");
+    }
+
+    #[test]
+    fn redaction_keeps_ids_and_change_detection() {
+        // Two definitions of one name are told apart by a digest of the
+        // signature. It is taken over the source as written, so the IDs do
+        // not move when the displayed values are redacted.
+        let text = format!(
+            "def f(password=\"{}\"):\n    pass\ndef f(password=\"{}\"):\n    pass\n",
+            pw(),
+            tok()
+        );
+        let parsed = crate::syntax::parse("dup.py", "Python", text.as_bytes());
+        let [a, b] = &parsed.entities[..] else {
+            panic!()
+        };
+        assert_eq!(a.signature, b.signature);
+        assert_ne!(a.id_signature, b.id_signature);
+        assert_eq!(
+            a.id_signature.as_deref(),
+            Some(format!("def f(password=\"{}\")", pw()).as_str())
+        );
+    }
+
+    #[test]
+    fn value_shapes() {
+        let secret = [
+            url(&pw()),
+            url("pa/ssWORDq"),
+            format!(
+                "\"{}:{}@tcp({}:3306)/app\"",
+                "app",
+                pw(),
+                "db.example.invalid"
+            ),
+            format!("'{}:{}@{}'", "app", pw(), "db.example.invalid"),
+            format!("x {}{}", "gh", "p_0123456789abcdefghijklmnopqrstuvwxyz"),
+            format!("{}{}", "AK", "IA0123456789ABCDEF"),
+            format!("{} RSA {}", "-----BEGIN", "PRIVATE KEY-----"),
+        ];
+        for text in &secret {
+            assert!(secret_text(text.as_bytes()), "{text}");
+        }
+        for text in [
+            "https://example.invalid/x",
+            "git::ssh://git@github.com/org/x.git",
+            "https://user@example.invalid/path",
+            "https://host.example.invalid:8080/@scope/pkg",
+            "https://api.example.invalid/v1?user=a:b",
+            "\"mailto:team@example.invalid\"",
+            "\"localhost:8080@x\"",
+            "\"user@example.invalid\"",
+            "ghp_short",
+            "MYAKIA0123456789ABCDEF",
+        ] {
+            assert!(!secret_text(text.as_bytes()), "{text}");
+        }
+    }
+}

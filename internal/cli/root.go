@@ -678,12 +678,25 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		// repository-controlled pathnames and entity names, and a snapshot carries no
 		// source text, so a hostile PATHNAME is the only C1 these streams can hold.
 		out = termsafe.NewJSONWriter(out)
+		var encode func(any) error
 		if compact {
-			return sem.NewCompactSnapshotEncoder(out).Encode
+			encode = sem.NewCompactSnapshotEncoder(out).Encode
+		} else {
+			encoder := json.NewEncoder(out)
+			encoder.SetEscapeHTML(false) // match json.Marshal used elsewhere (no < escaping)
+			encode = encoder.Encode
 		}
-		encoder := json.NewEncoder(out)
-		encoder.SetEscapeHTML(false) // match json.Marshal used elsewhere (no < escaping)
-		return encoder.Encode
+		// The header names no absolute path: the stream's paths are all
+		// repository-relative, and a snapshot file must not disclose where the
+		// repository was checked out. capture still sees the real root, which
+		// the records cache checks before it stores an entry.
+		return func(record any) error {
+			if header, ok := record.(sem.SnapshotHeader); ok {
+				header.RepoRoot = sem.PortableRepoRoot
+				record = header
+			}
+			return encode(record)
+		}
 	}
 	encodeRecord := newRecordEncoder(contextChunkWriterFor(ctx, recordsOut))
 	if scipEncoder != nil {
@@ -784,7 +797,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 				matched, flags.To, flags.From, strings.Join(flags.Relation, ","))
 		}
 		if recordsCache != nil {
-			if records, cachedSummary, hit := recordsCache.Load(); hit {
+			if records, cachedSummary, hit := recordsCache.LoadPortable(); hit {
 				filtered, matched, ok := filterCachedEdgeRecords(records, flags)
 				if ok {
 					// Same wrap as the unfiltered hit below: escaping is idempotent, and an
@@ -850,7 +863,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	}
 
 	if recordsCache != nil {
-		if records, cachedSummary, hit := recordsCache.Load(); hit {
+		if records, cachedSummary, hit := recordsCache.LoadPortable(); hit {
 			// Replayed bytes need the same wrap the encoder below gets. This path does
 			// not go through encodeRecord at all, so a cache entry written before the
 			// C1 rule existed — or by any build that predates it — would stream the

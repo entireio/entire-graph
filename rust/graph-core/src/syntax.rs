@@ -17,6 +17,7 @@ mod hcl;
 mod js_parameters;
 mod parameters;
 mod reparse;
+mod secrets;
 pub(crate) mod verilog;
 mod vue;
 mod wrapper;
@@ -805,6 +806,12 @@ fn parse_masked(
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
             if lang == Language::Python {
                 wrapper::extend(entity, row.node, src);
+            }
+            if matches!(
+                lang,
+                Language::Python | Language::JavaScript | Language::TypeScript
+            ) {
+                secrets::redact_defaults(row.node, src, entity);
             }
             if matches!(row.kind, Kind::Function | Kind::Method) {
                 entity.parameter_names = if js {

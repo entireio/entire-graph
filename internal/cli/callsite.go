@@ -81,7 +81,9 @@ type sourceLine struct {
 }
 
 // lineReader returns a repo-relative file's lines. Missing/unreadable/binary
-// files report false; callers degrade to the definition line.
+// files report false; callers degrade to the definition line. The lines are
+// quoted, so credential values and prompt-steering characters in them are
+// already rewritten (redactSourceLines).
 type lineReader func(relPath string) ([]string, bool)
 
 // openSnapshotLineReader returns one memoized source reader whose provenance
@@ -153,7 +155,7 @@ func openSnapshotLineReader(
 			return nil, false
 		}
 
-		lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+		lines := redactSourceLines(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
 		cache[relPath] = lines
 		return lines, true
 	}
@@ -233,6 +235,7 @@ func newRepoLineReader(repoRoot string) lineReader {
 			cache[relPath] = nil
 			return nil, false
 		}
+		lines = redactSourceLines(lines)
 		cache[relPath] = lines
 		return lines, true
 	}

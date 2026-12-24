@@ -183,7 +183,8 @@ excludes `pkg/client.key/**`. This behavior is intentional.
 Classification is based on PATHS, not content: Entire Graph does not inspect a
 file's bytes to decide whether an otherwise-unrecognized path contains a
 secret. A credential store whose path gives no signal — `deploy/prod-values.yaml`
-holding an inline API key — is not covered. Public halves (`.crt`, `.cer`,
+holding an inline API key — is not excluded. Its values are still redacted where
+they would be shown, as the next section describes. Public halves (`.crt`, `.cer`,
 `.pub`) are deliberately not excluded, and source code under
 `internal/secrets/` or `pkg/credentials/` stays fully searchable.
 
@@ -309,6 +310,46 @@ command does so.
   command first in repositories you do not trust.
 - No command executes repository code or a caller-supplied command. The only
   subprocess this binary starts is `git`.
+
+### Credential values in records and quoted source
+
+Files that are indexed can still hold credentials, so values are redacted where
+the graph would show them:
+
+- **Symbol records.** A Python, JavaScript or TypeScript default argument that
+  holds a string, and a top-level HCL setting (`.tf`, `.tfvars`, `.hcl`), show
+  `<redacted>` in the `signature` in place of the value when it is bound to a credential-shaped
+  name (one ending in `password`, `secret`, `token`, `api_key`, `credential` and
+  similar nouns), when an HCL object key inside it is credential-shaped or
+  computed (`(local.name) = …`, `"${var.name}" = …`), or when the value has a
+  credential's shape whatever its name: a URL whose user information carries a
+  password (also one holding an unencoded `/`), a scheme-less DSN such as
+  `user:pass@tcp(host)/db`, a PEM private key header, or a token in a known
+  provider format. An HCL block's signature is its header. IDs, body hashes and
+  fingerprints are computed from the source as written, so redaction re-keys
+  nothing and change detection still sees an edited value.
+- **Quoted source.** `query` (all formats), `def`, `neighbors` and
+  `impact` apply the same rules to the source they quote: a string literal bound
+  to a credential-shaped name or computed key, or credential-shaped by content,
+  is replaced by `<redacted>` (or, when shorter than the marker, by as many `*`),
+  so quoted text never grows and a byte budget still holds. A `query` result
+  whose body was rewritten loses the `complete-symbol` signal.
+
+The rules are heuristic. A credential in a multi-line string, assembled at run
+time, or bound to a name with no credential noun and no recognizable shape is
+shown as written. Snapshot, symbols and edges streams name no checkout path:
+their header's `repo_root` is `.` (see [snapshot-format.md](snapshot-format.md)).
+
+### Prompt-steering characters in quoted source
+
+Quoted source is meant for an agent's context, so the same commands neutralise
+two kinds of content that change how text is read rather than what it says.
+Bidirectional control characters (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F,
+U+061C), which reorder a drawn line, become U+FFFD (`??` for the two-byte
+U+061C). Chat-template control tokens — `<|name|>`, its full-width form, and
+`<start_of_turn>`/`<end_of_turn>` — keep their text but trade their angle
+brackets for square ones (`[|im_start|]`), so no template delimiter survives.
+Both rewrites keep the text's length.
 
 ## Payload integrity (`text` and `agent` formats)
 
