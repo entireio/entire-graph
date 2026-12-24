@@ -137,10 +137,17 @@ fn balanced_from(
     let mut j = at;
     // The last byte that is not whitespace, to tell a regex from division.
     let mut last = b'(';
+    // A comment came after `last`.
+    let mut commented = false;
     while j < src.len() {
         let b = src[j];
         if !b.is_ascii_whitespace() && !src[j..].starts_with(b"//") && !src[j..].starts_with(b"/*")
         {
+            // A comment between `++`/`--` (or its operand) and a `/` hides
+            // whether the operator is postfix: no keys.
+            if regex && b == b'/' && commented && matches!(last, b'+' | b'-') {
+                return None;
+            }
             // After `}` a `/` divides an object literal or opens a regex
             // after a block: which one is not modelled, so no keys.
             if regex && b == b'/' && last == b'}' {
@@ -160,7 +167,10 @@ fn balanced_from(
                     // After `)` (`if (c) ++x`) or a line break (a new
                     // statement) the `++` may be a prefix one: no keys.
                     let trimmed = operand.trim_ascii_end();
-                    if trimmed.ends_with(b")") || operand[trimmed.len()..].contains(&b'\n') {
+                    if trimmed.ends_with(b")")
+                        || trimmed.ends_with(b"*/")
+                        || operand[trimmed.len()..].contains(&b'\n')
+                    {
                         return None;
                     }
                     postfix = trimmed.last().is_some_and(|&c| {
@@ -174,13 +184,16 @@ fn balanced_from(
                 continue;
             }
             last = b;
+            commented = false;
         }
         if src[j..].starts_with(b"//") {
             j += src[j..].iter().position(|&c| c == b'\n')?;
+            commented = true;
             continue;
         }
         if src[j..].starts_with(b"/*") {
             j += find(&src[j + 2..], b"*/")? + 4;
+            commented = true;
             continue;
         }
         // A Razor comment inside a code block may hold braces.
@@ -466,6 +479,9 @@ fn tag_name(src: &[u8], at: usize) -> &[u8] {
 pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
     let mut out = Scan::default();
     let mut i = 0;
+    // Open Vue `<template>` elements: outside one, a top-level element is a
+    // block.
+    let mut templates = 0usize;
     if flavor == Flavor::Astro {
         let lead = src.len() - src.trim_ascii_start().len();
         if src[lead..].starts_with(b"---") {
@@ -530,13 +546,28 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
             let self_closing = src[..end].ends_with(b"/>");
             // HTML tag names ignore case, but in Vue, Svelte and Astro a
             // capitalised name (`<Script>`) is a component, not an element.
-            let spelled = String::from_utf8_lossy(tag_name(src, i)).into_owned();
+            let spelled = String::from_utf8_lossy(tag_name(src, if closing { i + 1 } else { i }))
+                .into_owned();
             let name = if flavor.html() {
                 spelled
             } else {
                 spelled.to_ascii_lowercase()
             };
             i = end;
+            // A Vue custom block (`<i18n>`, `<docs>`) is not HTML: its body
+            // may be JSON, YAML or Markdown, so the file gets no keys.
+            if flavor == Flavor::Vue && !closing && templates == 0 {
+                if !matches!(name.as_str(), "template" | "script" | "style") {
+                    return None;
+                }
+            }
+            if flavor == Flavor::Vue && name == "template" && !self_closing {
+                if closing {
+                    templates = templates.saturating_sub(1);
+                } else {
+                    templates += 1;
+                }
+            }
             // A template in another language (Pug) is not HTML: `<!--` in it
             // may be text, so the file gets no keys.
             if !closing && flavor.html() && name == "template" {

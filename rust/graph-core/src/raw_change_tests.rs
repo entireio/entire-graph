@@ -1472,6 +1472,30 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "{expression}"
         );
     }
+    // A comment beside `++` hides whether it is postfix.
+    for expression in [
+        "{(() => { let a = 1; return a/**/++ / '/' + '}' + '<!--' + f('x') + '-->' })()}",
+        "{(() => { let a = 1; return a++/**/ / '/' + '}' + '<!--' + f('x') + '-->' })()}",
+    ] {
+        let src = format!("<p>{expression}</p>\n");
+        assert!(
+            reported(
+                "Svelte",
+                "a.svelte",
+                &src,
+                &src.replacen("f('x')", "f('evil')", 1)
+            ),
+            "{expression}"
+        );
+    }
+    // A Vue custom block is not HTML.
+    let i18n = "<template>\n  <p>hi</p>\n</template>\n<i18n lang=\"json\">{\"en\":{\"message\":\"<!-- old -->\"}}</i18n>\n";
+    assert!(reported(
+        "Vue",
+        "a.vue",
+        i18n,
+        &i18n.replacen("old", "new", 1)
+    ));
     // A known macro after `::` is still expanded.
     let qualified = "#define S(x) g(#x)\nnamespace ns { const char *g(const char *s) { return s; } }\nconst char *f(int a, int b) {\n    return ns::S(a + b);\n}\n";
     assert!(reported(
@@ -1651,7 +1675,13 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         ("Svelte", "a.svelte"),
         ("Astro", "a.astro"),
     ] {
-        let source = "<script src=\"x.js\"></script>\n<p>x</p>\n";
+        // A Vue file's top-level elements are blocks, so its markup sits in
+        // a template.
+        let source = if language == "Vue" {
+            "<script src=\"x.js\"></script>\n<template><p>x</p></template>\n"
+        } else {
+            "<script src=\"x.js\"></script>\n<p>x</p>\n"
+        };
         assert!(
             try_parse(language, path, &[source.to_owned()])[0].is_some(),
             "{language}"
