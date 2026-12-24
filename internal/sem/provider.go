@@ -54,15 +54,16 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 51: identifiers outside ASCII are read whole. The Rust engine
+	// Revision 54: identifiers outside ASCII are read whole. The Rust engine
 	// masks non-ASCII identifier characters before parsing, so grammars that
 	// accept only ASCII or Latin-1 names (SQL, Elixir, Haskell, OCaml,
 	// Kotlin, Scala, Ruby constants) no longer drop or mangle declarations
 	// such as `CREATE TABLE 订单` or `let café_total`, and phantom symbols
 	// left by those parse errors disappear. ASCII and already-correct
-	// non-ASCII IDs are unchanged. Revisions 47 to 50 identify other parser
-	// changes, and 45 identified earlier builds of this one, so neither is
-	// reused here.
+	// non-ASCII IDs are unchanged, and letters of scripts without case read
+	// as capitalised wherever case tells types from values. Development
+	// builds of this change wrote caches under revisions 45 and 51, which
+	// are therefore not reused.
 	//
 	// Revision 52 (trail #3580): a PowerShell function's scope modifier
 	// (`script:`, `global:`, `local:`, `private:`, in any case) is no longer
@@ -241,7 +242,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "51"
+	IdentityRevision     = "54"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
