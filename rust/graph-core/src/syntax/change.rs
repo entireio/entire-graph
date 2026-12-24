@@ -111,6 +111,27 @@ fn span(e: &Entity, src: &[u8], starts: &mut Vec<usize>) -> Range<usize> {
     start.min(src.len())..end.min(src.len()).max(start.min(src.len()))
 }
 
+// Where the parser's signature ends in the source, matching it from the
+// declaration start while ignoring whitespace on both sides. None when the
+// source does not spell it.
+fn signature_end(src: &[u8], range: &Range<usize>, signature: &str) -> Option<usize> {
+    let sig = signature.as_bytes();
+    let (mut i, mut j) = (range.start, 0);
+    while j < sig.len() {
+        if sig[j].is_ascii_whitespace() {
+            j += 1;
+        } else if i < range.end && src[i].is_ascii_whitespace() {
+            i += 1;
+        } else if i < range.end && src[i] == sig[j] {
+            i += 1;
+            j += 1;
+        } else {
+            return None;
+        }
+    }
+    (i > range.start).then_some(i)
+}
+
 fn is_comment(ty: &[u8]) -> bool {
     ty.ends_with(b"comment") || ty == b"haddock" || ty == b"marginalia"
 }
@@ -468,7 +489,8 @@ fn tree_keys(
     }
     let shapes: Vec<Shape> = ranges
         .iter()
-        .map(|range| {
+        .zip(entities)
+        .map(|(range, entity)| {
             let nodes = exact_nodes(root, range);
             let Some(&outer) = nodes.first() else {
                 return Shape {
@@ -491,7 +513,16 @@ fn tree_keys(
                 .min()
                 .unwrap_or(range.start);
             Shape {
-                header: Some(range.start..header_end),
+                // Without a body the header would be the whole declaration
+                // and a value edit would read as a signature change. Use the
+                // source prefix that spells the parser's signature instead.
+                // A synthetic signature (YAML's `section server`) spells no
+                // source, so the parser's signature is compared as before.
+                header: if header_end < range.end {
+                    Some(range.start..header_end)
+                } else {
+                    signature_end(src, range, &entity.signature).map(|end| range.start..end)
+                },
                 decorations,
                 extent: extent_start..range.end,
             }
@@ -516,7 +547,8 @@ fn tree_keys(
                 walk.node(root, header);
                 walk.take()
             }
-            // No declaration node: keep the parser's own signature.
+            // No declaration node, or a signature that spells no source:
+            // keep the parser's own signature.
             None => hash(&entity.signature),
         };
         walk.node(root, range);
@@ -652,6 +684,30 @@ pub(crate) mod lexical {
         pub delimited: &'static [(&'static str, &'static str)],
         /// Spans where nothing is a comment, such as Markdown code.
         pub literal_regions: Option<fn(&[u8]) -> Vec<Range<usize>>>,
+        /// Block comments nest (Common Lisp `#| #| |# |#`).
+        pub nested_blocks: bool,
+    }
+
+    // The end of a block comment whose body starts at `body`, or None when it
+    // is never closed. Nested comments close only at their own depth.
+    fn block_end(src: &[u8], body: usize, open: &str, close: &str, nested: bool) -> Option<usize> {
+        let mut depth = 1;
+        let mut j = body;
+        while j < src.len() {
+            if src[j..].starts_with(close.as_bytes()) {
+                depth -= 1;
+                j += close.len();
+                if depth == 0 {
+                    return Some(j);
+                }
+            } else if nested && src[j..].starts_with(open.as_bytes()) {
+                depth += 1;
+                j += open.len();
+            } else {
+                j += 1;
+            }
+        }
+        None
     }
 
     // Markdown code: fenced blocks (``` or ~~~ lines) and inline code spans
@@ -785,7 +841,7 @@ pub(crate) mod lexical {
             },
             "GDScript" => Syntax {
                 line: &["#"],
-                strings: &["\"\"\"", "\"", "'"],
+                strings: &["\"\"\"", "\'\'\'", "\"", "'"],
                 lines: true,
                 indent: true,
                 ..Default::default()
@@ -794,6 +850,7 @@ pub(crate) mod lexical {
                 line: &[";"],
                 block: &[("#|", "|#")],
                 strings: &["\""],
+                nested_blocks: true,
                 ..Default::default()
             },
             "Pascal" => Syntax {
@@ -930,7 +987,7 @@ pub(crate) mod lexical {
                 .find(|(o, _)| rest.starts_with(o.as_bytes()))
                 .copied()
                 // An unclosed comment is not one the tokenizer can be sure of.
-                .filter(|(o, c)| find(&rest[o.len()..], c.as_bytes()).is_some())
+                .filter(|(o, c)| block_end(src, at + o.len(), o, c, syntax.nested_blocks).is_some())
         };
         let mut out = Vec::new();
         let mut i = 0;
@@ -1003,9 +1060,8 @@ pub(crate) mod lexical {
                 continue;
             }
             if let Some((open, close)) = block_marker(i) {
-                let body = &src[i + open.len()..];
-                let end = find(body, close.as_bytes())
-                    .map_or(src.len(), |p| i + open.len() + p + close.len());
+                let end = block_end(src, i + open.len(), open, close, syntax.nested_blocks)
+                    .unwrap_or(src.len());
                 if syntax
                     .directives
                     .iter()

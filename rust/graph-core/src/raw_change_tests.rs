@@ -552,6 +552,8 @@ fn directives_and_markup_text_still_change_a_key() {
         ("Liquid", "a.liquid", "{% capture one %}\n  {{ \"hello world\" }}\n{% endcapture %}\n", ("\"hello world\"", "\"hello  world\"")),
         ("Blade", "a.blade.php", "@section('one')\n  {{ \"hello world\" }}\n@endsection\n", ("\"hello world\"", "\"hello  world\"")),
         ("Common Lisp", "a.lisp", "(defun f () (list #\\; 1))\n\n(defun g () 2)\n", ("; 1))", "; 2))")),
+        ("Common Lisp", "a.lisp", "(defun f () #| outer #| inner |# ; outer |# 1)\n\n(defun g () 2)\n", ("|# 1)", "|# 2)")),
+        ("GDScript", "a.gd", "func f():\n\treturn '''\n# old\n'''\n", ("old", "new")),
         ("Groovy", "a.groovy", "class C {\n    String m() {\n        return $/https://one.example/$\n    }\n}\n", ("one.example", "two.example")),
         ("Groovy", "a.groovy", "class C {\n    String m() {\n        return $/ a // one /$\n    }\n}\n", ("one", "two")),
         ("Markdown", "a.md", "# T\n\n## One\n\nUse `<!-- old -->` here.\n", ("old", "new")),
@@ -589,4 +591,21 @@ fn directives_and_markup_text_still_change_a_key() {
     );
     assert_eq!(replies[0].module, replies[1].module);
     assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
+}
+
+// A declaration with no body (a YAML section) keys only the source prefix
+// that spells its signature, so a value edit is a body change.
+#[test]
+fn bodyless_declarations_report_value_edits_as_body_changes() {
+    let base = "server:\n  timeout: 10\n";
+    let replies = parse(
+        "YAML",
+        "a.yaml",
+        &[base.to_owned(), base.replacen("10", "20", 1)],
+    );
+    let key = |reply: &Reply| reply.entities[0].2.clone();
+    let (old, new) = (key(&replies[0]), key(&replies[1]));
+    assert_eq!(replies[0].entities[0].1, "server");
+    assert_eq!(old["signature"], new["signature"]);
+    assert_ne!(old["body"], new["body"]);
 }
