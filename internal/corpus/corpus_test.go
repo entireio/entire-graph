@@ -42,34 +42,33 @@ const maxSectionLines = 500
 // corpusShards is how many top-level tests the corpus is split into, so CI's
 // native shard planner can spread it across runners (it places top-level
 // tests, never subtests). TestCorpus00 to TestCorpus15 in shards_test.go each
-// replay every corpusShards-th fixture; locally `go test` runs them all.
+// replay every corpusShards-th fixture. In one process (`go test`, and so
+// `mise run check`) they run in parallel and share fixtureSlots.
 const corpusShards = 16
 
 var (
 	packOnce   sync.Once
 	engineOnce sync.Once
 	engineErr  error
+	// fixtureSlots bounds how many fixtures build at once across all shards.
+	fixtureSlots = make(chan struct{}, fixtureConcurrency())
 )
 
 func runCorpusShard(t *testing.T, shard int) {
+	t.Parallel()
 	if *pack != "" {
 		packOnce.Do(func() { packFixtures(t, *pack, filepath.Join("testdata", *packTo)) })
 	}
-	// The reference output comes from the maintained Rust engine.
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	requireEngine(t)
 	fixtures := listFixtures(t)
-	// Every fixture starts a few Git processes and a companion. More of them
-	// at once than the provider's own worker bound only adds contention.
-	slots := make(chan struct{}, min(runtime.GOMAXPROCS(0), 8))
 	for i, name := range fixtures {
 		if i%corpusShards != shard {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			slots <- struct{}{}
-			defer func() { <-slots }()
+			fixtureSlots <- struct{}{}
+			defer func() { <-fixtureSlots }()
 			runFixture(t, name)
 		})
 	}
@@ -84,7 +83,16 @@ func requireEngine(t *testing.T) {
 	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
 		t.Fatal("set ENTIRE_GRAPH_RUST_BINARY to the absolute path of the standalone-graph companion (mise run build:rust builds it)")
 	}
-	engineOnce.Do(func() { engineErr = probeEngine(t.TempDir()) })
+	engineOnce.Do(func() {
+		// The reference output comes from the maintained Rust engine. The
+		// shards run in parallel, so this is set once for the process rather
+		// than with t.Setenv.
+		if err := os.Setenv("ENTIRE_GRAPH_ENGINE", "rust"); err != nil {
+			engineErr = err
+			return
+		}
+		engineErr = probeEngine(t.TempDir())
+	})
 	if engineErr != nil {
 		t.Fatalf("the Rust engine cannot build a one-file repository, so no fixture can be compared: %v", engineErr)
 	}
@@ -279,20 +287,41 @@ func runFixture(t *testing.T, name string) {
 }
 
 // commitFixture commits the fixture's files as the single commit of a new
-// repository in dir. A fixture with its own ignore or attributes rules is
-// committed by Git, so those rules decide what the tree holds; any other is
-// written directly, to the same tree (TestWriteRepoMatchesGit).
+// repository in dir, as `git init && git add -A && git commit` would, and
+// starts a Git process only where Git's own rules decide the outcome. A
+// fixture without ignore or attributes files is written directly. One with
+// only .gitignore files asks Git once which files those rules leave, then
+// writes exactly those. One with .gitattributes (none today) is committed by
+// Git, since attributes can rewrite content. TestWriteRepoMatchesGit checks
+// the first two give the tree Git commits.
 func commitFixture(t *testing.T, dir string, files []corpus.File) {
 	t.Helper()
-	if !needsGit(files) {
-		if err := writeRepo(dir, files); err != nil {
+	switch {
+	case !needsGit(files):
+	case !hasFile(files, ".gitattributes"):
+		if err := initRepo(filepath.Join(dir, ".git")); err != nil {
 			t.Fatal(err)
 		}
+		kept := map[string]bool{}
+		for _, name := range strings.Split(git(t, dir, "ls-files", "-z", "--others", "--exclude-standard"), "\x00") {
+			kept[name] = true
+		}
+		var committed []corpus.File
+		for _, file := range files {
+			if kept[file.Path] {
+				committed = append(committed, file)
+			}
+		}
+		files = committed
+	default:
+		git(t, dir, "init", "-q", ".")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-q", "--allow-empty", "-m", "fixture")
 		return
 	}
-	git(t, dir, "init", "-q", ".")
-	git(t, dir, "add", "-A")
-	git(t, dir, "commit", "-q", "--allow-empty", "-m", "fixture")
+	if err := writeRepo(dir, files); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // fixtureRefusal reports whether a failed build is the provider refusing the
@@ -562,4 +591,13 @@ func packFixtures(t *testing.T, src, dst string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// fixtureConcurrency is one build per core, up to eight. A build is mostly
+// process starts (the provider's Git calls and the companion), and past eight
+// at once they only contend. Measured on a 32-core Mac at load average 22 to
+// 28 without -race, the corpus took 146 s with 8 builds at once, 243 s with 16
+// and 337 s with 32; with -race, 362 to 578 s with 8 and 734 s with 32.
+func fixtureConcurrency() int {
+	return min(max(runtime.GOMAXPROCS(0), 1), 8)
 }

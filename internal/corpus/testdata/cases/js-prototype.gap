@@ -4,3 +4,5 @@ Symbols for `MN.runNode = (g, n) => ...`, `exports.exported = function...` and
 `control()`, imported by destructured require from ns.js, but there is no
 CALLS caller -> control (nor to MN.runNode / MN.sub.deep / Foo.prototype.bar);
 only the IMPORTS edge exists.
+
+check: lacks CALLS JavaScript:src/use.js:function:caller -> JavaScript:src/ns.js:function:control

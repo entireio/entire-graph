@@ -5,3 +5,7 @@ lib2/z.ts q, and no IMPORTS from lib/index.ts to lib/z.ts or lib2/index.ts to
 lib2/z.ts. The same shapes without comments resolve in the sibling barrel
 fixtures, so correct output would show both calls and the re-export import
 edges.
+
+check: lacks CALLS TypeScript:main.ts:function:run -> TypeScript:lib/z.ts:function:x
+check: lacks IMPORTS file:lib/index.ts -> file:lib/z.ts
+check: lacks CALLS TypeScript:main.ts:function:run -> TypeScript:lib2/z.ts:function:q

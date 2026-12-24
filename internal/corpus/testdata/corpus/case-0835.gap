@@ -4,3 +4,5 @@ and `utils.normalizeType(obj)` via a namespace require. No CALLS edges are
 recorded from a, b, c or d, even though `decl` is a function symbol in
 utils.js and the IMPORTS edge is resolved. At least `c -> utils.js:decl`
 should be present.
+
+check: lacks CALLS JavaScript:use.js:function:c -> JavaScript:utils.js:function:decl

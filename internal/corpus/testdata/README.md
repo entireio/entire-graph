@@ -19,10 +19,11 @@ committed-tree snapshot with the full profile and renders it as text: totals,
 warnings and partial failures, files, external endpoints, symbols and
 relations, closed by a digest of every field of those records, so a change to
 a field not spelled out line by line (a relation's reason or evidence) fails
-too. That text must equal `NAME.golden`. A fixture with its own
-`.gitignore` or `.gitattributes` is committed by Git, so those rules decide
-what the commit holds; any other is written straight to the object store,
-which `TestWriteRepoMatchesGit` checks yields the tree Git would commit.
+too. That text must equal `NAME.golden`. For a fixture with its own
+`.gitignore`, Git is asked once which files those rules leave, and those are
+committed; one with `.gitattributes` (none today) is committed by Git itself.
+Any other fixture is written straight to a single pack.
+`TestWriteRepoMatchesGit` checks both give the tree Git would commit.
 
 ## When a golden file differs
 
@@ -37,7 +38,8 @@ companion the change builds (`mise run build:rust`):
 Use `-run 'TestCorpus[0-9]+'` to regenerate every golden file, and commit the
 goldens together with the change that moved them. The corpus is split into the
 top-level tests `TestCorpus00` to `TestCorpus15`, one per CI shard, so a
-fixture's test name is `TestCorpusNN/<fixture>`.
+fixture's test name is `TestCorpusNN/<fixture>`. In one process the shards run
+in parallel and share one bound on concurrent builds.
 
 ## Aliases
 
@@ -53,6 +55,16 @@ Where a fixture's recorded output is plainly wrong, `NAME.gap` beside the
 golden says what is wrong and what correct output would show. The golden still
 records the current, wrong output, so a change to it is noticed either way. A
 change that fixes the gap updates the golden and deletes the `.gap` file.
+
+Each note ends with check lines that tie it to the golden:
+
+    check: shows CALLS Python:use.py:function:a -> Python:svc.py:function:helper
+    check: lacks INHERITS Ruby:lib/a.rb:class:Kid -> Ruby:lib/a.rb:class:Base
+
+`shows` needs a golden line starting with the prefix (the wrong output);
+`lacks` needs none (the line a fix would add). `TestGapNotesStillHold` fails
+when a check stops holding, so a note cannot outlive its gap after
+`-update`, and a note without check lines fails at once.
 
 ## Adding fixtures
 

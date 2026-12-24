@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/corpus"
@@ -87,5 +88,62 @@ func TestFixtureCommitIgnoresUserGitFiles(t *testing.T) {
 	raw := git(t, dir, "cat-file", "-s", "HEAD:crlf.cs")
 	if raw != "12" {
 		t.Fatalf("crlf.cs committed as %s bytes, want its 12 bytes unconverted", raw)
+	}
+}
+
+// TestGapNotesStillHold keeps each known gap tied to its golden. Every .gap
+// note ends with check lines that hold while the described wrong output is
+// recorded: "check: shows <prefix>" needs a golden line starting with the
+// prefix (the wrong line), "check: lacks <prefix>" needs none (the line a
+// fix would add). When -update records output that no longer shows the gap,
+// a check stops holding and this test fails until the note is removed or
+// rewritten; a note without checks fails at once.
+func TestGapNotesStillHold(t *testing.T) {
+	notes := 0
+	for _, name := range listFixtures(t) {
+		base := filepath.Join("testdata", filepath.FromSlash(name))
+		note, err := os.ReadFile(base + ".gap")
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes++
+		golden, err := os.ReadFile(base + ".golden")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(golden), "\n")
+		checks := 0
+		for _, line := range strings.Split(string(note), "\n") {
+			rest, ok := strings.CutPrefix(line, "check: ")
+			if !ok {
+				continue
+			}
+			checks++
+			kind, prefix, _ := strings.Cut(rest, " ")
+			found := false
+			for _, golden := range lines {
+				if strings.HasPrefix(golden, prefix) {
+					found = true
+					break
+				}
+			}
+			switch {
+			case prefix == "" || (kind != "shows" && kind != "lacks"):
+				t.Errorf("testdata/%s.gap: malformed %q; want \"check: shows <prefix>\" or \"check: lacks <prefix>\"", name, line)
+			case kind == "shows" && !found:
+				t.Errorf("testdata/%s.gap: the golden no longer shows %q; if the gap is fixed, delete the note, else update its checks", name, prefix)
+			case kind == "lacks" && found:
+				t.Errorf("testdata/%s.gap: the golden now has %q; if the gap is fixed, delete the note, else update its checks", name, prefix)
+			}
+		}
+		if checks == 0 {
+			t.Errorf("testdata/%s.gap has no check lines, so nothing notices when the gap closes", name)
+		}
+	}
+	if notes == 0 {
+		t.Fatal("non-vacuity: no .gap notes found")
 	}
 }
