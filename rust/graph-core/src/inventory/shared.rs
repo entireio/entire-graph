@@ -93,10 +93,14 @@ fn fs_alternative(text: &str) -> Option<&'static str> {
     forth.is_match(&code).then_some("Forth")
 }
 
+// A regular expression literal starts where an operand is expected, so a
+// quote or backtick inside it opens no string.
 fn js_literals(text: &str) -> String {
     blank(
         text,
-        re!(r#"(?s)/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`"#),
+        re!(
+            r#"(?ms)/\*.*?\*/|//[^\n]*|(?:^|[=(,:\[!&|?{};+\-*%<>~^])[ \t]*/(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[A-Za-z]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`"#
+        ),
     )
 }
 
@@ -204,6 +208,12 @@ mod tests {
             ("// uniform float t;\n/* package x\n[indent=4] */\nfunction f() { return 'gl_FragColor'; }\n", None),
             ("var shader = `\n#version 330\nuniform float t;\nvoid main() {}\n`;\n", None),
             ("var a = \"uses java.util\";\n", None),
+            // A quote or backtick inside a regular expression literal opens no string.
+            ("var re = /`/;\nvar s = `\nuses java.util\n`;\n", None),
+            ("var re = /['\"]/g;\nvar s = \"package x\";\n", None),
+            ("if (/`/.test(s)) {}\nvar t = `\n[indent=4]\n`;\n", None),
+            // Division is not a regular expression.
+            ("var a = b / c / d;\nuses java.util.List\n", Some("Gosu")),
         ] {
             assert_eq!(classify("Code.gs", "JavaScript", source.as_bytes()), want, "{source:?}");
         }

@@ -3983,6 +3983,10 @@ var rustLanguageExtensions = map[string]languageSpec{
 	".svh": {language: "SystemVerilog"},
 }
 
+// rustContentLanguages are inventory languages the companion selects from a
+// shared extension's content alone; no table entry names them.
+var rustContentLanguages = []string{"Genie", "Gosu"}
+
 func rustTemplateLanguage(language string) bool {
 	return language == "Razor" || language == "Blade" || language == "Liquid"
 }

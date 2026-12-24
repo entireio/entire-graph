@@ -1231,12 +1231,11 @@ mod tests {
         // A Virtual Hard Disk image shares the .vhd extension.
         let mut image = b"conectix".to_vec();
         image.extend([0u8; 64]);
-        let inv = Inventory {
+        let mut inv = Inventory {
             full: true,
             key: "fixture".into(),
             ..Default::default()
         };
-        let mut inv = inv;
         include(
             &mut inv,
             "disk.vhd",

@@ -976,6 +976,12 @@ func Capabilities() CapabilityReport {
 		languageSet[language] = struct{}{}
 		inventoryOnlyLanguageSet[language] = struct{}{}
 	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			languageSet[language] = struct{}{}
+			inventoryOnlyLanguageSet[language] = struct{}{}
+		}
+	}
 	sort.Strings(extensions)
 	languages := make([]string, 0, len(languageSet))
 	for language := range languageSet {
@@ -1156,6 +1162,11 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 	}
 	for _, language := range specialFilenameLanguages() {
 		mergeLanguageSupport(support, language, languageSpec{language: language}, false)
+	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
+		}
 	}
 	// Rust recognizes additional nominal bases and embedded Go types.
 	// Advertise them only for the active engine. The shared support table

@@ -86,8 +86,11 @@ func NonProgramTextPath(path string) bool {
 // inverted once from the extension/filename tables so the lookup is O(1) per edge.
 var inventoryOnlyLanguages = func() map[string]bool {
 	names := make(map[string]bool, len(inventoryLanguageExtensions))
+	for _, language := range rustContentLanguages {
+		names[language] = true
+	}
 	for _, table := range []map[string]languageSpec{
-		inventoryLanguageExtensions, inventoryLanguageFilenames,
+		inventoryLanguageExtensions, inventoryLanguageFilenames, rustLanguageExtensions,
 	} {
 		for _, spec := range table {
 			if spec.inventoryOnly {
