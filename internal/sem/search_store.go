@@ -961,6 +961,12 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	pub := cache.publication
 	directoryPath := filepath.Join(entry.root, filepath.Dir(entry.relative))
 	temporaryPath := filepath.Join(directoryPath, temporaryName)
+	var validation <-chan context.Context
+	if pub != nil && !pub.force && pub.marker != "" {
+		var wg sync.WaitGroup
+		validation = prepareStoreRetention(ctx, directory, cache.Snapshot.Header.RepoRoot, &wg)
+		defer wg.Wait()
+	}
 	stamp := stampSearchEntry(entry, entryDigest)
 	if err := pub.build(ctx, directory, temporary, temporaryName, temporaryPath, entryDigest, stamp, cache); err != nil {
 		return err
@@ -976,7 +982,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	// pass in another process can list, then remove, a name this rename has
 	// just replaced. Without the lock the store is still published; only the
 	// eviction is skipped (see search_store_retention.go).
-	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache)
+	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache, validation)
 	defer lock.release()
 	if err := directory.Rename(temporaryName, filepath.Base(store.relative)); err != nil {
 		return err

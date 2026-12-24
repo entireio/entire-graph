@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -150,11 +151,50 @@ func searchStoreSidecarName(name string) bool {
 	return ok && validSHA256Hex(key)
 }
 
+// A directory with enough stores may need eviction. Let a slow metadata
+// walk overlap the private write, but never cache a completed result.
+// The unbuffered, nonblocking handoff succeeds only if the publisher has
+// already released the lock and is waiting to run Git. Otherwise it will
+// validate synchronously if necessary. Only the locked group check decides
+// whether to trim.
+func prepareStoreRetention(ctx context.Context, directory *os.Root, root string, wg *sync.WaitGroup) <-chan context.Context {
+	keep := resolveSearchStoreKeep()
+	if keep <= 0 || root == "" {
+		return nil
+	}
+	dir, err := directory.Open(".")
+	if err != nil {
+		return nil
+	}
+	defer dir.Close()
+	for keep > 0 {
+		names, err := dir.Readdirnames(64)
+		for _, name := range names {
+			if searchStoreSidecarName(name) {
+				keep--
+			}
+		}
+		if err != nil && keep > 0 {
+			return nil
+		}
+	}
+	result := make(chan context.Context)
+	wg.Go(func() {
+		defer close(result)
+		fresh, _ := newGitMetadataValidation(ctx, root)
+		select {
+		case result <- fresh:
+		default:
+		}
+	})
+	return result
+}
+
 // Before paying for HEAD validation check whether a trim is possible.
 // If the entire group fits, hold the lock through the rename so a
 // concurrent publication cannot invalidate that decision. Otherwise
 // release it while running Git and re-list the group after publication.
-func lockStorePublication(ctx context.Context, directory *os.Root, path, temp string, store cacheEntry, cache *cachedSearchSnapshot) (searchStoreRetention, *completeBuildLock) {
+func lockStorePublication(ctx context.Context, directory *os.Root, path, temp string, store cacheEntry, cache *cachedSearchSnapshot, validation <-chan context.Context) (searchStoreRetention, *completeBuildLock) {
 	keep := resolveSearchStoreKeep()
 	if keep <= 0 {
 		return searchStoreRetention{}, nil
@@ -189,8 +229,14 @@ func lockStorePublication(ctx context.Context, directory *os.Root, path, temp st
 	// The build and its checksum can take seconds. Any setup receipt may
 	// have expired. Revalidate just before reading HEAD, and skip eviction
 	// if the repository metadata is unsafe for a Git subprocess.
-	fresh, safe := newGitMetadataValidation(ctx, root)
-	if !safe {
+	var fresh context.Context
+	if validation != nil {
+		fresh = <-validation
+	}
+	if fresh == nil {
+		fresh, _ = newGitMetadataValidation(ctx, root)
+	}
+	if !gitMetadataSafeForSubprocessContext(fresh, root) {
 		return searchStoreRetention{}, nil
 	}
 	if _, tree, err := resolveCommittedHEAD(fresh, root); err == nil {
