@@ -1,0 +1,25 @@
+Trail #3460 (URGENT; head 50ffafa5). The cold reviewer confirmed everything you fixed and left two findings; fix both with tests, whole intent, stay until green:
+- 01MAMS8YJBAC (medium): Java wildcard static imports (`import static X.*;`) must bind through class X. Today an external one falls back to the global unique-name match (a false workspace edge) and a workspace one links nothing (`rust/graph-core/src/edges/imports.rs:840`). Cover: external wildcard against a same-named workspace method (no edge), workspace wildcard (edge to X's member), two wildcards where only one class has the member, an explicit static import beating a wildcard, an inherited method beating both, a nested class `import static X.Inner.*`.
+- 01MAMS9575MX (low): Cargo `[[test]]`, `[[example]]`, `[[bench]]` and `[[bin]]` targets with a `path` are their own crate roots (`rust/graph-core/src/edges/rust_modules.rs:21`); `src/bin/*.rs` and `src/main.rs` beside `src/lib.rs` too, if not already (say which already worked).
+If corpus goldens move, re-record on the Git path and review by cause as before. Merge `origin/main` only if the pull request conflicts. Resolve each finding naming its commit; fix further real agent findings the same way. Green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict.
+Report (at most 12 lines): RESULT; head; the two fixes and their tests; corpus changes; findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>bmk7peohv</task-id>
+<tool-use-id>toolu_01G7LCr7akh92pbN3mXjxzwQ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ffa3e986-ee1e-43a3-9912-bc183f9ace90/tasks/bmk7peohv.output</output-file>
+<status>completed</status>
+<summary>Background command "Go goldens and full corpus replay" completed (exit code 1: No matches found)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bhi5ntbpm</task-id>
+<tool-use-id>toolu_01GcaQEHfSpNMX2NP7ScRbZn</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ffa3e986-ee1e-43a3-9912-bc183f9ace90/tasks/bhi5ntbpm.output</output-file>
+<status>completed</status>
+<summary>Background command "Corpus replay with final binary" completed (exit code 0)</summary>
+</task-notification>
