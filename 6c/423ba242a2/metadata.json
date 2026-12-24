@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "6c423ba242a2",
+  "strategy": "manual-commit",
+  "branch": "codex/3579-kotlin-supertype-kind",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "rust/graph-core/src/declaration_tests.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/type_imports.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/6c/423ba242a2/0/metadata.json",
+      "transcript": "/6c/423ba242a2/0/full.jsonl",
+      "compact_transcript": "/6c/423ba242a2/0/transcript.jsonl",
+      "content_hash": "/6c/423ba242a2/0/content_hash.txt",
+      "prompt": "/6c/423ba242a2/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 25792,
+    "cache_read_tokens": 7341531,
+    "output_tokens": 11787,
+    "api_call_count": 31
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3f30c2f04299dcc063c3ac3f92e51bb68509bbb5"
+  ]
+}
