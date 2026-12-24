@@ -1,6 +1,7 @@
 //! The provider visits every USES_TYPE first, then parameter and result types
 //! per declaration. TESTS follows both passes and uses broader eligibility.
 use super::*;
+use crate::syntax::generics;
 use std::collections::BTreeSet;
 
 pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
@@ -125,29 +126,78 @@ fn compatible(from: &Symbol, to: &Symbol) -> bool {
                 | ("Objective-C++", "C" | "C++" | "Objective-C" | "Swift")
         )
 }
+// Each `module.Name` in `sig` whose module is an import binding, as
+// (`Name`, spelling): the whole path for a module binding, else `module`.
+fn qualifiers<'a>(sig: &'a str, bindings: &imports::Bindings<'_>) -> Vec<(&'a str, &'a str)> {
+    let any = !bindings.is_empty() && (sig.contains('.') || sig.contains("::"));
+    re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)")
+        .captures_iter(if any { sig } else { "" })
+        .filter_map(|caps| {
+            let module = caps.get(1).unwrap().as_str();
+            let binding = bindings.get(module)?;
+            let name = caps.get(2).unwrap().as_str().rsplit(['.', ':']).next().unwrap().trim();
+            let spelling = if binding.module {
+                caps.get(0).unwrap().as_str()
+            } else {
+                module
+            };
+            Some((name, spelling))
+        })
+        .collect()
+}
 fn qualified<'a, 'b>(
     sig: &'a str,
     bindings: &'b imports::Bindings<'_>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    if bindings.is_empty() || !(sig.contains('.') || sig.contains("::")) {
-        return result;
-    }
-    for caps in re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)").captures_iter(sig){
-        let module=caps.get(1).unwrap().as_str();
-        if !bindings.contains_key(module){continue}
-        let name=caps.get(2).unwrap().as_str().rsplit(['.',':']).next().unwrap().trim();
-        let word=|c:&u8|c.is_ascii_alphanumeric()||*c==b'_';
-        let bare=sig.match_indices(name).any(|(i,_)|{
-            let prev=sig.as_bytes().get(i.wrapping_sub(1));
-            !prev.is_some_and(|c|word(c)||matches!(*c,b'.'|b':')) && !sig.as_bytes().get(i+name.len()).is_some_and(word)
+    for (name, spelling) in qualifiers(sig, bindings) {
+        let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+        let bare = sig.match_indices(name).any(|(i, _)| {
+            let prev = sig.as_bytes().get(i.wrapping_sub(1));
+            !prev.is_some_and(|c| word(c) || matches!(*c, b'.' | b':'))
+                && !sig.as_bytes().get(i + name.len()).is_some_and(word)
         });
         if !bare {
-            let spelling = if bindings.get(module).is_some_and(|b| b.module) { caps.get(0).unwrap().as_str() } else { module };
             result.entry(name).or_default().push(spelling);
         }
     }
     result
+}
+// Whether `text` names `name` as a member of something, `x.name` or
+// `x::name`, such as a class in a same-file namespace, or the C++
+// root-qualified `::name`. Such a path is never the bare type parameter.
+fn member(text: &str, name: &str, cpp: bool) -> bool {
+    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
+    let bytes = text.as_bytes();
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].trim_end();
+        // A TypeScript spread `...name` has no qualifier, and a Rust 2018
+        // `::name` is an external crate, but a C++ leading `::` is the global
+        // namespace.
+        let qualifier = before
+            .strip_suffix('.')
+            .or_else(|| before.strip_suffix("::"))
+            .map(str::trim_end);
+        let qualified = qualifier.is_some_and(|q| {
+            q.as_bytes().last().is_some_and(word) || (cpp && before.ends_with("::"))
+        });
+        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+            && !bytes.get(i + name.len()).is_some_and(word)
+            && qualified
+    })
+}
+// Whether `text` holds the TypeScript type query `typeof name`.
+fn type_query(text: &str, name: &str) -> bool {
+    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
+    let bytes = text.as_bytes();
+    text.match_indices("typeof").any(|(i, kw)| {
+        let rest = &text[i + kw.len()..];
+        let operand = rest.trim_start();
+        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+            && operand.len() < rest.len()
+            && operand.starts_with(name)
+            && !operand.as_bytes().get(name.len()).is_some_and(word)
+    })
 }
 // A single signature can use several different types with the same leaf.
 // Keep each qualified spelling until its own relation pass.
@@ -259,6 +309,126 @@ fn select<'a>(
     let target = same.next()?;
     same.next().is_none().then_some((target, "package"))
 }
+// Type parameter scopes of one file, computed on first use. A missing
+// candidate set means any name may be bound.
+enum Generics<'a> {
+    Unknown,
+    Absent,
+    Candidates(Option<HashSet<&'a [u8]>>),
+    Parsed(Option<HashSet<&'a [u8]>>, Vec<generics::Scope>),
+}
+
+// A name the symbol's own declaration, or one enclosing it, binds as a type
+// parameter refers to that parameter, never to a repository type.
+fn type_parameter<'a>(
+    f: &'a File,
+    s: &Symbol,
+    text: &str,
+    name: &str,
+    assigned: bool,
+    state: &mut Generics<'a>,
+) -> bool {
+    if s.language != f.language {
+        return false;
+    }
+    if matches!(state, Generics::Unknown) {
+        *state = match generics::supported(&f.language)
+            .then(|| generics::candidates(&f.language, &f.content))
+            .flatten()
+        {
+            Some(names) => Generics::Candidates((!names.is_empty()).then_some(names)),
+            None => Generics::Absent,
+        };
+    }
+    let candidate =
+        |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
+    match state {
+        Generics::Candidates(names) if candidate(names) => {
+            let scopes = generics::scopes(&f.path, &f.language, &f.content);
+            *state = Generics::Parsed(names.take(), scopes);
+        }
+        Generics::Parsed(names, _) if candidate(names) => {}
+        _ => return false,
+    }
+    let Generics::Parsed(_, scopes) = state else {
+        return false;
+    };
+    // Each bare use of the name in `text` is a parameter only inside a scope
+    // that binds it: in `func (b Box[Box])` the receiver's base type, and in
+    // `const f: (x: T) => T = <T>(x: T) => x` the annotation, name the real
+    // type. Qualified uses are left to the caller.
+    if let Some(uses) = source_uses(f, s, text, name) {
+        if !uses.is_empty() {
+            return uses
+                .into_iter()
+                .all(|b| generics::binds(scopes, generics::At::Byte(b), name, assigned));
+        }
+    }
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    let at = if start < end && end <= f.content.len() {
+        let short = s.name.as_bytes();
+        let offset = f.content[start..end]
+            .windows(short.len().max(1))
+            .position(|w| w == short);
+        generics::At::Byte(start + offset.unwrap_or(0))
+    } else {
+        generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
+    };
+    generics::binds(scopes, at, name, assigned)
+}
+
+// The source bytes of the bare uses of `name` in `text`, a slice of the
+// symbol's signature, found by aligning the signature with the declaration's
+// source while skipping whitespace on either side. None when `text` is not
+// part of the signature or the two do not align, as when a comment sits in
+// the declaration.
+fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize>> {
+    let sig = s.signature.as_bytes();
+    let offset = (text.as_ptr() as usize).checked_sub(sig.as_ptr() as usize)?;
+    if offset + text.len() > sig.len() || name.is_empty() {
+        return None;
+    }
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    let src = f.content.get(start..end)?;
+    let head = sig.iter().position(|b| !b.is_ascii_whitespace())?;
+    let first = &sig[head..];
+    let first = &first[..first
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .unwrap_or(first.len())];
+    let mut j = src.windows(first.len()).position(|w| w == first)?;
+    let mut at = vec![usize::MAX; sig.len()];
+    let mut i = head;
+    while i < sig.len() {
+        if j < src.len() && sig[i] == src[j] {
+            at[i] = start + j;
+            i += 1;
+            j += 1;
+        } else if sig[i].is_ascii_whitespace() {
+            i += 1;
+        } else if j < src.len() && src[j].is_ascii_whitespace() {
+            j += 1;
+        } else {
+            return None;
+        }
+    }
+    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
+    let bytes = text.as_bytes();
+    Some(
+        text.match_indices(name)
+            .filter(|(i, _)| {
+                let before = text[..*i].trim_end();
+                !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+                    && !bytes.get(i + name.len()).is_some_and(word)
+                    && !before.ends_with('.')
+                    && !before.ends_with("::")
+                    && !before.ends_with('\\')
+            })
+            .map(|(i, _)| at[offset + i])
+            .collect(),
+    )
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut files: Vec<_> = inv
         .files
@@ -306,8 +476,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         })
         .collect();
     let no_bindings = imports::Bindings::default();
+    let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        for (f, (bindings, annotations)) in files.iter().zip(&imports) {
+        for ((f, (bindings, annotations)), scopes) in files.iter().zip(&imports).zip(&mut scopes) {
             // VB annotations require the .NET resolver's compiled namespaces.
             // Keep the independent TESTS convention pass.
             if pass != 2 && f.language == "Visual Basic .NET" {
@@ -337,7 +508,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     qualified(&s.signature, bindings)
                 };
                 let mut seen = HashSet::new();
-                let mut visit = |raw: &str, kind: &'static str, reason: &str| {
+                let mut visit = |text: &str, raw: &str, kind: &'static str, reason: &str| {
                     let compact;
                     let spelling = if dotted && raw.contains(char::is_whitespace) {
                         compact = raw.split_whitespace().collect::<String>();
@@ -362,11 +533,36 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     // Untracked Python paths still use leaf lookup. An import
                     // of bare Inner must not capture Outer.Inner.
                     let untracked = dotted && !nested && name != spelling && annotation.is_none();
-                    let qualified = if (dotted || php) && name != spelling && !untracked {
+                    let mut qualified = if (dotted || php) && name != spelling && !untracked {
                         Some(std::slice::from_ref(&spelling))
                     } else {
                         q.get(name).map(Vec::as_slice)
                     };
+                    // A bare name a declaration binds is the type parameter, but
+                    // `module.Name` beside it still names the imported type, and
+                    // a TypeScript `typeof Name` reads the value of that name. A
+                    // Python binding the scope walker found, such as a
+                    // function-local import, decides before an enclosing
+                    // TypeVar assignment but not before a PEP 695 parameter.
+                    let bound: Vec<_>;
+                    if !test
+                        && !apex
+                        && name == spelling
+                        && type_parameter(f, s, text, name, annotation.is_none(), scopes)
+                    {
+                        bound = qualifiers(text, bindings)
+                            .into_iter()
+                            .filter(|(n, _)| *n == name)
+                            .map(|(_, m)| m)
+                            .collect();
+                        if !bound.is_empty() {
+                            qualified = Some(&bound);
+                        } else if !member(text, name, s.language == "C++")
+                            && !(s.language == "TypeScript" && type_query(text, name))
+                        {
+                            return;
+                        }
+                    }
                     let target = if apex {
                         let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
                         apex_types.find(owner, name).map(|to| {
@@ -434,9 +630,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     ] {
                         for ident in re!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*").find_iter(text) {
                             if pass == 0 {
-                                visit(ident.as_str(), "USES_TYPE", "type referenced in signature")
+                                visit(
+                                    text,
+                                    ident.as_str(),
+                                    "USES_TYPE",
+                                    "type referenced in signature",
+                                )
                             } else {
-                                visit(ident.as_str(), kind, reason)
+                                visit(text, ident.as_str(), kind, reason)
                             }
                         }
                     }
@@ -446,7 +647,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     0 => {
                         for n in references(&s.signature, false, dotted, php) {
                             if n != s.name {
-                                visit(n, "USES_TYPE", "type referenced in signature")
+                                visit(&s.signature, n, "USES_TYPE", "type referenced in signature")
                             }
                         }
                     }
@@ -461,13 +662,14 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             (ret, "RETURNS_TYPE", "return type referenced in signature"),
                         ] {
                             for n in references(text, imports.is_none(), dotted, php) {
-                                visit(n, kind, reason);
+                                visit(text, n, kind, reason);
                             }
                         }
                     }
                     _ => {
                         if let Some(n) = subject(&s.name) {
                             visit(
+                                "",
                                 n,
                                 "TESTS",
                                 "test name maps to the unit under test by convention",
@@ -527,3 +729,6 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         emit(r)
     }
 }
+
+#[cfg(test)]
+mod tests;

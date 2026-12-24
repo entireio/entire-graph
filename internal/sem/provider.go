@@ -54,6 +54,11 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 36: the Rust engine names Go methods on generic receivers
+	// after the receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push`
+	// rather than `V.Push`, and `Box[T]` methods are `Box.Get` rather than
+	// `Box[T.Get`. The frozen Go engine keeps the old names.
+	//
 	// Revision 35 invalidates cached snapshots that record a C++ header's
 	// `typedef Array(void) Array;` (a function-like macro in type position)
 	// as a parse failure. The Rust engine now parses it as C does.
@@ -178,7 +183,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "35"
+	IdentityRevision     = "36"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
