@@ -1,0 +1,28 @@
+Implement trail 3462
+
+---
+
+What ideas do you have to fix this?
+
+---
+
+Trail #3462 has been split. Read its intent again before you continue: the wording and the "Done when" have changed.\
+\
+What #3462 is now\
+\- Per-file extraction reuse, with resolution still running in full.\
+\- The quarter-of-cold time target is gone from this trail. It moved to #3590. The time bar here is: \`index\` after a one-line commit takes no more than two thirds of the cold time.\
+\- Do not build incremental resolution, incremental store publication or parallel resolution passes on this branch. They are #3590, #3589 and #3591.\
+\
+Do these, in this order\
+1\. Phase timing first. Make \`index\` report the time spent in extraction, resolution, serialization and store publication separately. Record the four numbers for a cold build and for a one-line commit in the trail, before changing anything else.\
+2\. Explain the 94.5% reuse. A one-line commit changes one file, so the number of files extracted again should equal the number of files changed. Find out why about one file in eighteen is extracted again. Fix it, or name each exception in the summary with its reason.\
+3\. Write the differential test. For a sequence of commits, the incremental build at each step must be byte-identical to a \`--force\` build. Cover a one-line edit, a rename, a deletion, a new file and a branch switch. Write it so that later trails can add cases; #3589, #3590 and #3591 all depend on it.\
+4\. Make the summary report how many files were reused and, for each file that was not, why.\
+5\. Finish to the new "Done when", then follow the usual loop: CI green, review findings resolved, merge under the standing rule.\
+\
+What to leave for the follow-up trails\
+\- #3589: write only the changed records when publishing the index store.\
+\- #3590: resolve relations only for files whose inputs changed. It carries the quarter-of-cold target. Its design is two digests per file (what the file declares; every name it looked up, including lookups that found nothing), not a table of edit kinds.\
+\- #3591: run independent resolution passes in parallel.\
+\
+If the phase timing shows something these four trails do not cover, write it in the trail as a finding. Do not widen this branch.\
