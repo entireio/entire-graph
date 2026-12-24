@@ -1052,13 +1052,18 @@ func secretKey(before string) bool {
 	if !SecretName(name) {
 		return false
 	}
-	// A bare `name:` binds only as a key or an annotation: after { ( [ , or
-	// at the start of a line. After `if`, `lambda`, `else` or a ternary's
-	// `?` it is a condition or a parameter, and what follows is no value of
-	// it (if password: log("checked"), ok ? token : "y").
+	// A bare `name:` is a key, an annotation or a keyword argument (YAML
+	// `- password: …`, Ruby `connect password: …`) except after a condition,
+	// lambda or ternary: there it is a condition or a parameter, and what
+	// follows is no value of it (if password: log("checked"),
+	// lambda token: fn("x"), ok ? token : "y").
 	if operator := strings.TrimSpace(before[len(key):]); operator == ":" {
 		lead := strings.TrimRight(head[:len(head)-len(name)], " \t")
-		if lead != "" && !strings.HasSuffix(lead, "\n") && strings.IndexByte("{([,", lead[len(lead)-1]) < 0 {
+		if strings.HasSuffix(lead, "?") {
+			return false
+		}
+		switch trailingIdentifier(lead) {
+		case "if", "elif", "while", "lambda", "else", "and", "or", "not", "return", "case":
 			return false
 		}
 	}
