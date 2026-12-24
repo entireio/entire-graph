@@ -15,26 +15,42 @@ import (
 // `warnings` and text/agent print it after the answer (writeRunWarningLines).
 //
 // sem.HeadDriftPaths decides what differs by hashing the raw bytes, as working
-// tree verification does (ADR 0005): no Git status, no conversion filter. A
-// comparison it cannot make adds nothing; the notice says only what was
-// established.
+// tree verification does (ADR 0005): no Git status, no conversion filter. Files
+// it could not compare are counted in one sem.HeadDriftUncheckedCode warning,
+// so a check cut short by its bounds is never mistaken for a clean one.
 
 // withHeadDriftWarnings appends one sem.HeadWorktreeDiffersCode warning per
-// path that differs between tree and the working tree of root. It returns
-// warnings unchanged for a working-tree answer (tree empty), or when nothing
-// was established to differ. The slice is fresh when anything is added, because warnings
-// may share a backing array with a cached snapshot.
-func withHeadDriftWarnings(ctx context.Context, root, tree string, warnings []sem.ProviderWarning, paths []string) []sem.ProviderWarning {
-	changed := sem.HeadDriftPaths(ctx, root, tree, paths)
-	if len(changed) == 0 {
+// answer file that differs between tree and the working tree of root, and one
+// sem.HeadDriftUncheckedCode warning when some could not be compared. paths is
+// called only for a committed-tree answer (tree not empty): a working-tree
+// answer cannot be stale against itself and pays nothing. The slice is fresh
+// when anything is added, because warnings may share a backing array with a
+// cached snapshot.
+func withHeadDriftWarnings(ctx context.Context, root, tree string, warnings []sem.ProviderWarning, paths func() []string) []sem.ProviderWarning {
+	if tree == "" {
 		return warnings
 	}
-	fresh := make([]sem.ProviderWarning, 0, len(warnings)+len(changed))
+	drift := sem.HeadDriftPaths(ctx, root, tree, paths())
+	if len(drift.Changed) == 0 && drift.Unchecked == 0 {
+		return warnings
+	}
+	fresh := make([]sem.ProviderWarning, 0, len(warnings)+len(drift.Changed)+1)
 	fresh = append(fresh, warnings...)
-	for _, path := range changed {
+	for _, path := range drift.Changed {
 		fresh = append(fresh, sem.HeadWorktreeDiffersWarning(path))
 	}
+	if drift.Unchecked > 0 {
+		fresh = append(fresh, sem.HeadDriftUncheckedWarning(drift.Unchecked))
+	}
 	return fresh
+}
+
+// searchAnswerPaths are the files a query answer located, quoted or derived
+// from: sem.SearchResponsePaths without the files its warnings and partial
+// failures name, which the answer reports on but does not show.
+func searchAnswerPaths(response sem.SearchResponse) []string {
+	response.Warnings, response.PartialFailures = nil, nil
+	return sem.SearchResponsePaths(response)
 }
 
 // headDriftAnswerKeys are the top-level fields of a relation or def response

@@ -208,7 +208,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	if len(response.Matches) == 0 {
 		response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, flags.Symbol)
 	}
-	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, answerFilePaths(response))
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit

@@ -312,7 +312,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	useHead := !snapshotUsesWorktree(snapshot)
 	response.Commit, response.Tree = snapshot.Header.Commit, snapshot.Header.Tree
 	response.WorktreeSnapshot = !useHead
-	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), explainWarnings(snapshot.Header.Warnings), answerFilePaths(response))
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), explainWarnings(snapshot.Header.Warnings), func() []string { return answerFilePaths(response) })
 	switch flags.Format {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
@@ -653,6 +653,9 @@ func RenderExplainWithProvenance(response ExplainResponse, maxBytes int, useHead
 func appendWarningLines(block []byte, warnings []sem.ProviderWarning) []byte {
 	for _, warning := range warnings {
 		switch {
+		case warning.Code == sem.HeadDriftUncheckedCode:
+			block = fmt.Appendf(block, "- warning %s: %s; any of them may have changed since HEAD, rerun without --head to read them\n",
+				warning.Code, termsafe.Line(warning.Detail))
 		case warning.FilePath == "":
 			block = fmt.Appendf(block, "- warning %s\n", warning.Code)
 		case warning.Code == sem.HeadWorktreeDiffersCode:

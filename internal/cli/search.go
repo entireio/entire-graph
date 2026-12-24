@@ -335,7 +335,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 							}
 							// The stored payload quotes the committed tree as it was; a file edited since
 							// is named now, as on a live --head answer, outside the stored bytes.
-							drift := withHeadDriftWarnings(ctx, repo, finalScope.Tree, nil, state.PayloadPaths)
+							drift := withHeadDriftWarnings(ctx, repo, finalScope.Tree, nil, func() []string { return state.AnswerPaths })
 							return writeRunWarningLines(opts.Stdout, []byte(state.Payload), drift)
 						}
 					}
@@ -405,8 +405,11 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if err := response.Validate(); err != nil {
 		return err
 	}
+	// The answer's own files, without the ones its diagnostics name. Kept for the session record, so
+	// a replay checks the same files a live answer does.
+	answerPaths := func() []string { return searchAnswerPaths(response) }
 	if !flags.Worktree {
-		response.Warnings = withHeadDriftWarnings(ctx, response.RepoRoot, response.Tree, response.Warnings, sem.SearchResponsePaths(response))
+		response.Warnings = withHeadDriftWarnings(ctx, response.RepoRoot, response.Tree, response.Warnings, answerPaths)
 	}
 	// With a session active the payload is teed, so the echo replays the exact bytes this call
 	// handed the agent — the stored answer is the rendered output, not a re-render of the response.
@@ -473,10 +476,11 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 					currentPolicy.AllowsReplayPaths(payloadPaths)
 			}
 		}
-		session.record(
+		session.recordAnswer(
 			flags.Query,
 			payload.Bytes(),
 			payloadPaths,
+			answerPaths(),
 			recordScope,
 			forceSessionReplace,
 			replayable,

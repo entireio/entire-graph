@@ -202,3 +202,54 @@ func TestSearchSessionReplayNamesFilesEditedSinceTheRecording(t *testing.T) {
 		t.Fatalf("replay does not end with the drift notice for a.go:\n%s", replayed)
 	}
 }
+
+// A query's warnings name files the answer reports on but never shows, such
+// as the first source file the repository's own ignore rules removed. Editing
+// that file does not make the answer's code stale, so it draws no notice.
+func TestQueryHeadDriftIgnoresFilesOnlyItsDiagnosticsName(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"go.mod":            "module example.com/drift\n\ngo 1.22\n",
+		".graphignore":      "ignored/\n",
+		"a.go":              "package drift\n\nfunc Alpha() int { return Beta() }\n\nfunc Beta() int { return 1 }\n",
+		"ignored/hidden.go": "package ignored\n\nfunc Hidden() int { return 1 }\n",
+	})
+	write(t, repo, "ignored/hidden.go", "package ignored\n\nfunc Hidden() int { return 2 }\n")
+	out := runHeadDriftCLI(t, repo, "", "query", "--head", "--format", "json", "--query", "Alpha returns Beta")
+	var payload struct {
+		Warnings []sem.ProviderWarning `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatal(err)
+	}
+	named := false
+	for _, warning := range payload.Warnings {
+		named = named || warning.FilePath == "ignored/hidden.go" && warning.Code != sem.HeadWorktreeDiffersCode
+	}
+	if !named {
+		t.Fatalf("fixture: no diagnostic names ignored/hidden.go:\n%s", out)
+	}
+	if got := headDriftJSONPaths(t, out); len(got) != 0 {
+		t.Fatalf("drift warnings = %q for a file only a diagnostic names", got)
+	}
+}
+
+// A working-tree answer cannot be stale against itself, so its paths are never
+// collected.
+func TestHeadDriftSkipsPathCollectionForAWorkingTreeAnswer(t *testing.T) {
+	warnings := []sem.ProviderWarning{{Code: "W_FILE_LIMIT"}}
+	got := withHeadDriftWarnings(t.Context(), t.TempDir(), "", warnings, func() []string {
+		t.Fatal("answer paths collected for a working-tree answer")
+		return nil
+	})
+	if len(got) != 1 {
+		t.Fatalf("warnings = %+v, want them unchanged", got)
+	}
+}
+
+func TestHeadDriftUncheckedLineGivesTheCount(t *testing.T) {
+	got := string(appendWarningLines(nil, []sem.ProviderWarning{sem.HeadDriftUncheckedWarning(3)}))
+	want := "- warning " + sem.HeadDriftUncheckedCode + ": 3 answered file(s) not compared with the working tree; any of them may have changed since HEAD, rerun without --head to read them\n"
+	if got != want {
+		t.Fatalf("line = %q, want %q", got, want)
+	}
+}

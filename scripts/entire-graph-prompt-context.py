@@ -80,8 +80,9 @@ COMPACT_DIAG = re.compile(r"^![ND](?: W\d+ F\d+ L\d+/\d+)?(?: I:[a-z-]+(?:/\d+)?
 COMPACT_LOW = re.compile(r"^!LOW s=-?\d+(?:\.\d+)?$")
 # The run-warning line query prints after its answer: the codes sem.IsRunWarning covers
 # (internal/sem/search_store.go). It reports this run's store write, not repository content.
-# W_HEAD_WORKTREE_DIFFERS is a run warning too, but it names a file and is kept on purpose:
-# it tells the agent that the injected code for that file is the committed version.
+# W_HEAD_WORKTREE_DIFFERS and W_HEAD_DRIFT_UNCHECKED are run warnings too, but they carry a file
+# or a count and are kept on purpose: they tell the agent the injected code may be the committed
+# version rather than what is on disk.
 RUN_WARNING = re.compile(r"^- warning (?:W_SEARCH_STORE_UNAVAILABLE|W_CACHE_ENTRY_REBUILT|W_SNAPSHOT_NOT_CACHED)$")
 
 

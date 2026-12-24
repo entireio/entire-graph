@@ -2,6 +2,7 @@ package sem
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -50,17 +51,17 @@ func TestHeadDriftPathsNamesOnlyEditedFiles(t *testing.T) {
 		"sub/nested.go", "replaced_dir.go", "untracked.go", "edited.go", ""}
 	got := HeadDriftPaths(t.Context(), repo, tree, asked)
 	want := []string{"deleted.go", "edited.go", "replaced_dir.go", "same_size.go", "sub/nested.go"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("HeadDriftPaths = %q, want %q", got, want)
+	if !slices.Equal(got.Changed, want) || got.Unchecked != 0 {
+		t.Fatalf("HeadDriftPaths = %+v, want %q and nothing unchecked", got, want)
 	}
 
 	// An answer for --repo sub names paths relative to sub.
-	if got := HeadDriftPaths(t.Context(), filepath.Join(repo, "sub"), tree, []string{"nested.go"}); !slices.Equal(got, []string{"nested.go"}) {
-		t.Fatalf("HeadDriftPaths under sub = %q, want [nested.go]", got)
+	if got := HeadDriftPaths(t.Context(), filepath.Join(repo, "sub"), tree, []string{"nested.go"}); !slices.Equal(got.Changed, []string{"nested.go"}) {
+		t.Fatalf("HeadDriftPaths under sub = %+v, want [nested.go]", got)
 	}
 	// A working-tree answer has no tree to drift from.
-	if got := HeadDriftPaths(t.Context(), repo, "", asked); got != nil {
-		t.Fatalf("HeadDriftPaths without a tree = %q, want nil", got)
+	if got := HeadDriftPaths(t.Context(), repo, "", asked); got.Changed != nil || got.Unchecked != 0 {
+		t.Fatalf("HeadDriftPaths without a tree = %+v, want nil", got)
 	}
 }
 
@@ -84,7 +85,60 @@ func TestHeadDriftPathsTreatsASymlinkReplacementAsChanged(t *testing.T) {
 	if err := os.Symlink("target.go", filepath.Join(repo, "linked.go")); err != nil {
 		t.Fatal(err)
 	}
-	if got := HeadDriftPaths(t.Context(), repo, tree, []string{"linked.go", "target.go"}); !slices.Equal(got, []string{"linked.go"}) {
-		t.Fatalf("HeadDriftPaths = %q, want [linked.go]", got)
+	if got := HeadDriftPaths(t.Context(), repo, tree, []string{"linked.go", "target.go"}); !slices.Equal(got.Changed, []string{"linked.go"}) {
+		t.Fatalf("HeadDriftPaths = %+v, want [linked.go]", got)
+	}
+}
+
+// A check cut short by its file or byte bound says how many files it skipped,
+// so a partial check is never read as a clean one.
+func TestHeadDriftPathsCountsFilesPastItsBounds(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		write(t, repo, name, "package p\n")
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	tree := strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD^{tree}"))
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		write(t, repo, name, "package q\n")
+	}
+	paths := []string{"c.go", "b.go", "a.go"}
+
+	// Two files fit the path bound; the third, in sorted order, is counted.
+	got := headDriftPaths(t.Context(), repo, tree, paths, 2, maxHeadDriftBytes)
+	if !slices.Equal(got.Changed, []string{"a.go", "b.go"}) || got.Unchecked != 1 {
+		t.Fatalf("path bound: %+v, want [a.go b.go] and 1 unchecked", got)
+	}
+	// Each file is 10 bytes; a 15-byte budget reads one.
+	got = headDriftPaths(t.Context(), repo, tree, paths, maxHeadDriftPaths, 15)
+	if !slices.Equal(got.Changed, []string{"a.go"}) || got.Unchecked != 2 {
+		t.Fatalf("byte bound: %+v, want [a.go] and 2 unchecked", got)
+	}
+}
+
+func TestHeadDriftPathsInASHA256Repository(t *testing.T) {
+	repo := t.TempDir()
+	cmd := exec.Command("git", "init", "--object-format=sha256", repo)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("Git lacks sha256: %v %s", err, out)
+	}
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "edited.go", "package p\n")
+	write(t, repo, "same.go", "package p\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	tree := strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD^{tree}"))
+	if len(tree) != 64 {
+		t.Fatalf("tree %q is not a SHA-256 ID", tree)
+	}
+	write(t, repo, "edited.go", "package q\n")
+	got := HeadDriftPaths(t.Context(), repo, tree, []string{"edited.go", "same.go"})
+	if !slices.Equal(got.Changed, []string{"edited.go"}) || got.Unchecked != 0 {
+		t.Fatalf("HeadDriftPaths = %+v, want [edited.go]", got)
 	}
 }

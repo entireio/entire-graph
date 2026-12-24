@@ -246,7 +246,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 		response.Degenerate, response.DegenerateReason = true, reason
 	}
 	finalizeImpactEvidence(&response, &snapshot.Header)
-	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, answerFilePaths(response))
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay

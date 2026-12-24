@@ -50,6 +50,7 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	CacheEntryRebuiltCode:                 true,
 	"E_NO_GIT_HEAD":                       true,
 	repoIgnoreGitUnavailableCode:          true,
+	HeadDriftUncheckedCode:                true,
 	repoIgnoreIncompleteCode:              true,
 	repoIgnoreTruncatedCode:               true,
 	CochangeHistoryUnavailableCode:        true,

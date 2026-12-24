@@ -201,7 +201,9 @@ the run warning `W_HEAD_WORKTREE_DIFFERS` (one per file, in `warnings`, and
 printed after the text or agent answer). The code shown for such a file is
 the committed version. The check hashes the raw bytes as working-tree
 verification does: it runs no Git status or conversion filter, and a
-line-ending-only difference does not count.
+line-ending-only difference does not count. It compares at most 512 files
+and 64 MiB per answer; files it could not compare are counted in one
+`W_HEAD_DRIFT_UNCHECKED` run warning.
 
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
