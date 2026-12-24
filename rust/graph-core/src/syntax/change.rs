@@ -131,9 +131,7 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
         None => {
             if let Some(flavor) = markup::Flavor::of(language) {
                 let tokens = markup_tokens(flavor, src)?;
-                return Some(token_keys(&tokens, entities, &ranges, |e| {
-                    hash(&e.signature)
-                }));
+                return token_keys(&tokens, entities, &ranges, |e| hash(&e.signature));
             }
             let lower = path.to_ascii_lowercase();
             let fixed_form = language == "Fortran"
@@ -142,9 +140,7 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
                     .any(|ext| lower.ends_with(ext));
             if fixed_form {
                 let tokens = owned(src, &lexical::fixed_form(src)?);
-                return Some(token_keys(&tokens, entities, &ranges, |e| {
-                    hash(&e.signature)
-                }));
+                return token_keys(&tokens, entities, &ranges, |e| hash(&e.signature));
             }
             lexical::syntax(language)
                 .and_then(|syntax| lexical_keys(&syntax, src, entities, &ranges))
@@ -1713,7 +1709,7 @@ fn lexical_keys(
     ranges: &[Range<usize>],
 ) -> Option<Change> {
     let tokens = owned(src, &lexical::tokens(syntax, src)?);
-    Some(token_keys(&tokens, entities, ranges, |entity| {
+    token_keys(&tokens, entities, ranges, |entity| {
         match lexical::tokens(syntax, entity.signature.as_bytes()) {
             Some(tokens) => join_tokens(
                 &mut tokens
@@ -1723,7 +1719,7 @@ fn lexical_keys(
             // A signature cut through a literal: compare it as written.
             None => hash(&entity.signature),
         }
-    }))
+    })
 }
 
 // Token texts from source ranges; an empty range is a separator.
@@ -1756,7 +1752,17 @@ fn token_keys(
     entities: &[Entity],
     ranges: &[Range<usize>],
     signature: impl Fn(&Entity) -> String,
-) -> Change {
+) -> Option<Change> {
+    // A token that crosses a declaration's boundary (Razor's `1;}int` in
+    // `int M(){return 1;}int F()`) belongs to neither side: not modelled.
+    for range in ranges {
+        for at in [range.start, range.end] {
+            let k = tokens.partition_point(|(t, _)| t.start < at);
+            if k > 0 && tokens[k - 1].0.end > at {
+                return None;
+            }
+        }
+    }
     let module = join_tokens(&mut tokens.iter().map(|(_, text)| text.as_slice()));
     let order = by_start(ranges.iter().map(|r| r.start));
     let mut keys = Vec::with_capacity(entities.len());
@@ -1804,10 +1810,10 @@ fn token_keys(
             decoration: String::new(),
         });
     }
-    Change {
+    Some(Change {
         module,
         entities: keys,
-    }
+    })
 }
 
 /// A comment- and literal-aware tokenizer for the semantic languages the diff

@@ -242,7 +242,8 @@ code, because fixed and free format cannot be told apart from the file.
 Compared by bytes (the file falls back):
 
 - Markdown and PowerShell, and any file with a syntax error, or with a
-  literal, comment, tag or block left open.
+  literal, comment, tag or block left open, or a token that crosses a
+  declaration's boundary (Razor `return 1;}int F()` on one line).
 - Java and Scala comments holding a `\u` escape; Groovy files with a `\u`
   escape, a `$` (GString interpolation, dollar-slashy strings) or a `/` outside
   a `//` or `/* */` comment (slashy strings and division read alike);

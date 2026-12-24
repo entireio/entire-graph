@@ -1830,6 +1830,8 @@ fn unmodelled_and_plain_template_constructs_report_real_changes() {
         ("Groovy", "a.groovy", "class C {\n    def m() {\n        def x = /* c *//ab /*2; evil() /* x */\n    }\n}\n", "evil()", "other()"),
         // Text joined across a dropped comment could form a character reference.
         ("Vue", "a.vue", "<template><p>&a<!-- note -->mp;</p></template>\n", "<!-- note -->", ""),
+        // A token crossing a declaration boundary in a Razor code block.
+        ("Razor", "a.cshtml", "@functions { int M(){return 1;}int F(){return 2;} }\n<p>x</p>\n", "return 1", "return 3"),
         // A Pascal comment holding another comment opener may nest.
         ("Pascal", "a.pas", "{$mode objfpc}{$nestedcomments on}\nfunction F: Integer;\nbegin\n  (* outer (* inner *) // outer *) Result := 1;\nend;\n", "Result := 1", "Result := 2"),
         // A Hollerith constant in a free-form FORMAT.
@@ -1845,6 +1847,27 @@ fn unmodelled_and_plain_template_constructs_report_real_changes() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// A token never crosses a declaration boundary: the edited method's own
+// keys change, or the file falls back to its bytes.
+#[test]
+fn an_edit_reaches_the_method_or_the_file_falls_back() {
+    let razor = "@functions { int M(){return 1;}int F(){return 2;} }\n<p>x</p>\n";
+    let replies = try_parse(
+        "Razor",
+        "a.cshtml",
+        &[razor.to_owned(), razor.replacen("return 1", "return 3", 1)],
+    );
+    if let [Some(before), Some(after)] = &replies[..] {
+        let keys = |r: &Reply| {
+            r.entities
+                .iter()
+                .find(|(_, n, _)| n.ends_with('M'))
+                .map(|(_, _, k)| k.clone())
+        };
+        assert_ne!(keys(before), keys(after), "M's keys did not change");
+    }
 }
 
 // Template code the scanner models exactly keeps the file keyed: a
