@@ -48,7 +48,9 @@ without version linker flags reports `dev`.
 ## Cache
 
 Queries build a snapshot of the repository graph and cache it as compressed
-derivative state. Nothing in the cache modifies repository files, and deleting
+derivative state. Nothing in the cache modifies repository files (a cache root
+inside the work tree adds one line to the clone-local `.git/info/exclude`, see
+below), and deleting
 the cache directory costs a rebuild, nothing else.
 
 ### Location
@@ -61,6 +63,16 @@ and `edges`. Of the interactive commands, only `explain` stops at
 `ENTIRE_PLUGIN_DATA_DIR` and
 rebuilds when neither the flag nor the variable is set. Repositories and
 worktrees sharing a cache root use keys to separate entries.
+
+For these repository commands a relative cache path, from the flag or the
+variable, is resolved against the checkout's top level rather than the
+directory the command runs from or a subdirectory named by `--repo`, so
+`index` at the root warms `query --repo ..` run from a subfolder. A cache root
+inside the repository's work tree is added to the repository's `info/exclude`
+(the common one for linked worktrees): `git status` stays clean and working-tree reads never index cache files as source. That
+file is local to the clone and never committed. Checkouts whose Git metadata
+the provider refuses get no entry. `statusline` resolves a relative cache path
+against the session's checkout; `stats` takes it as given.
 
 The caller-selected cache root is the filesystem trust boundary and may itself
 be a symlink. Beneath it, Entire Graph owns the family and version directories;
@@ -259,6 +271,38 @@ require a full snapshot in memory during repair.
 - JSON output from `query`, `impact`, and `neighbors` includes cache fields.
 - `query --format text` and `explain`: no cache state is reported.
 - `def`: JSON field only.
+
+### Size, staging files and pruning
+
+`entire graph doctor` reports the cache root it would use (`--cache-dir`
+selects another, resolved like the repository commands' cache), whether it
+exists, its total bytes and files, the staging files in it, and bytes per
+family (`cache` in `--json`). It only reads, follows no link, and stops after
+one million files with `truncated` set.
+
+A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
+place, so a killed run can leave one behind. The next command that writes the
+cache removes staging files older than 24 hours from the `search`, `records`
+and `stats` families. It runs only when the command refreshes the version
+directory's `last-used.marker`, which happens at most once per hour across
+every process sharing the cache, so a cache hit does not pay for the walk.
+`index` sweeps on every run, whatever the marker says. A live writer keeps touching its staging file, so it is
+never that old.
+
+`entire graph cache prune` removes key-addressed artifacts no write has touched
+for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
+older than the smaller of that age and 24 hours, derived directories left
+empty, and older idle version directories under the automatic rules above.
+Reads do not refresh an entry's age, so an entry still in use can be removed;
+the next command that needs it rebuilds it. A version directory with a lock
+another process holds is skipped. `--dry-run` reports without removing;
+`--format json` prints the counts.
+
+Both the sweep and `prune` stay beneath the cache root, open every directory
+with the redirect checks above, never follow a link, and touch only the
+families, version directories and file names Entire Graph generates, so a cache root that also
+holds other files loses none of them. A cache inside a checkout whose Git
+metadata the provider refuses is not swept, and `prune` refuses it.
 
 ## Updating and troubleshooting
 

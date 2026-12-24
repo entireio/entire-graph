@@ -69,6 +69,21 @@ func RepoRoot(ctx context.Context, cwd string) (string, error) {
 	return strings.TrimSuffix(out, "\n"), nil
 }
 
+// InfoExcludePath reports the absolute path of the repository's
+// `info/exclude` file. Git resolves it, so a linked worktree names the file in
+// the common directory that every worktree of the repository reads.
+func InfoExcludePath(ctx context.Context, repo string) (string, error) {
+	out, err := run(ctx, repo, "git", "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSuffix(out, "\n")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repo, path)
+	}
+	return filepath.Abs(path)
+}
+
 // RepoPrefix reports cwd's path from the repository root, including Git's
 // trailing slash when non-empty. Git is authoritative here: linked worktrees,
 // submodules, and unusual path bytes must use the same coordinate system as

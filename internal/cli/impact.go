@@ -198,7 +198,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	if err != nil {
 		return impactResponse{}, err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshotOptions := sem.ProviderSnapshotOptions{

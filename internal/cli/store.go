@@ -37,7 +37,7 @@ func runStore(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	result, err := sem.DescribeSearchStore(ctx, resolved, opts.Version, resolveCacheDir(cacheDir, opts.Env.PluginDataDir), sem.ProviderSnapshotOptions{NoNetwork: true, Profile: parsed, IgnoreFiles: ignores, IncludeFiles: includes})
+	result, err := sem.DescribeSearchStore(ctx, resolved, opts.Version, resolveRepoCacheDir(ctx, resolved, cacheDir, opts.Env.PluginDataDir), sem.ProviderSnapshotOptions{NoNetwork: true, Profile: parsed, IgnoreFiles: ignores, IncludeFiles: includes})
 	if errors.Is(err, sem.ErrSearchStoreMissing) {
 		return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(map[string]any{"contract_version": 1, "store_unavailable": true, "detail": err.Error()})
 	}
