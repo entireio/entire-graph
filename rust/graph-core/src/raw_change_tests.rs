@@ -1260,6 +1260,21 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         xaml,
         &xaml.replacen("/> <Run", "/><Run", 1)
     ));
+    // A non-JavaScript script body is data and keeps every byte.
+    let svelte = "<svelte:head>\n  <script type=\"text/plain\">// old\n</script>\n</svelte:head>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        svelte,
+        &svelte.replacen("old", "new", 1)
+    ));
+    let vue = "<template>\n  <p>x</p>\n</template>\n<script type=\"application/json\">{\"a\": \"// old\"}</script>\n";
+    assert!(reported(
+        "Vue",
+        "a.vue",
+        vue,
+        &vue.replacen("old", "new", 1)
+    ));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

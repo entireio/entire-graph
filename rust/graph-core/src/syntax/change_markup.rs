@@ -286,6 +286,44 @@ fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -
     None
 }
 
+// The value of attribute `name` in a tag, quoted or bare; None when absent.
+fn attribute<'a>(tag: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let mut from = 0;
+    while let Some(p) = find_ci(&tag[from..], name) {
+        let at = from + p;
+        from = at + name.len();
+        // The name must stand alone: preceded by whitespace, followed by `=`.
+        if !tag
+            .get(at.wrapping_sub(1))
+            .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            continue;
+        }
+        let rest = tag[from..].trim_ascii_start();
+        let Some(rest) = rest.strip_prefix(b"=") else {
+            continue;
+        };
+        let rest = rest.trim_ascii_start();
+        return Some(match rest.first() {
+            Some(&q) if q == b'"' || q == b'\'' => {
+                let end = rest[1..]
+                    .iter()
+                    .position(|&b| b == q)
+                    .map_or(rest.len(), |p| p + 1);
+                rest[1..end].trim_ascii()
+            }
+            _ => {
+                let end = rest
+                    .iter()
+                    .position(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+                    .unwrap_or(rest.len());
+                &rest[..end]
+            }
+        });
+    }
+    None
+}
+
 fn tag_name(src: &[u8], at: usize) -> &[u8] {
     let start = at + 1;
     let len = src[start..]
@@ -389,11 +427,31 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                     from = at + close.len();
                 };
                 let tag = &src[out.tags.last().unwrap().clone()];
-                let ts = find_ci(tag, b"lang=\"ts\"").is_some()
-                    || find_ci(tag, b"lang='ts'").is_some()
-                    || find_ci(tag, b"lang=\"typescript\"").is_some()
+                let lang = attribute(tag, b"lang").map(|v| v.to_ascii_lowercase());
+                let kind = attribute(tag, b"type").map(|v| v.to_ascii_lowercase());
+                let ts = matches!(lang.as_deref(), Some(b"ts" | b"typescript" | b"tsx"))
                     || flavor == Flavor::Astro;
-                if name == "script" && flavor.html() {
+                // Only a JavaScript or TypeScript body is read with the grammar;
+                // a data block (`type="text/plain"`, JSON, templates) or another
+                // language keeps every byte.
+                let javascript = lang.as_deref().is_none_or(|l| {
+                    matches!(
+                        l,
+                        b"js" | b"javascript" | b"jsx" | b"ts" | b"typescript" | b"tsx"
+                    )
+                }) && kind.as_deref().is_none_or(|t| {
+                    matches!(
+                        t,
+                        b"" | b"module"
+                            | b"text/javascript"
+                            | b"application/javascript"
+                            | b"text/ecmascript"
+                            | b"application/ecmascript"
+                            | b"text/typescript"
+                            | b"application/typescript"
+                    )
+                });
+                if name == "script" && flavor.html() && javascript {
                     if body_end > i {
                         out.scripts.push((i..body_end, ts));
                     }
