@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "3fdbe202f63f",
+  "strategy": "manual-commit",
+  "branch": "codex/3453-merge-base-diff",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/gitutil/git.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/3f/dbe202f63f/0/metadata.json",
+      "transcript": "/3f/dbe202f63f/0/full.jsonl",
+      "compact_transcript": "/3f/dbe202f63f/0/transcript.jsonl",
+      "content_hash": "/3f/dbe202f63f/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 4532,
+    "cache_read_tokens": 921401,
+    "output_tokens": 2569,
+    "api_call_count": 3
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "f66076e3df7a8dbd49b1c8ba8dd57a4a7eabe0b4"
+  ]
+}
