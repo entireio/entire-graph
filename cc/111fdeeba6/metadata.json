@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "cc111fdeeba6",
+  "strategy": "manual-commit",
+  "branch": "codex/3453-merge-base-diff",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "internal/cli/comparison.go",
+    "internal/cli/comparison_test.go",
+    "internal/cli/diff_positional_test.go",
+    "internal/cli/help.go",
+    "internal/cli/risk.go",
+    "internal/cli/risk_scope_test.go",
+    "internal/cli/root.go",
+    "internal/gitutil/git.go",
+    "internal/sem/analyze.go",
+    "internal/sem/diagnostic_scope.go",
+    "internal/sem/not_analyzed.go",
+    "internal/sem/not_analyzed_test.go",
+    "internal/sem/text.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/cc/111fdeeba6/0/metadata.json",
+      "transcript": "/cc/111fdeeba6/0/full.jsonl",
+      "compact_transcript": "/cc/111fdeeba6/0/transcript.jsonl",
+      "content_hash": "/cc/111fdeeba6/0/content_hash.txt",
+      "prompt": "/cc/111fdeeba6/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 170,
+    "cache_creation_tokens": 192813,
+    "cache_read_tokens": 10859423,
+    "output_tokens": 55828,
+    "api_call_count": 85
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "09f7c3195daf8e386300b6ea0cc7ce2cb19b98bc"
+  ]
+}

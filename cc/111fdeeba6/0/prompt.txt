@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bygoj5o6t</task-id>
+<tool-use-id>toolu_01Y21Fz5HWxgb9LExXaTDzgj</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/f2c1055c-e0bf-4e64-87f3-325f736593ea/tasks/bygoj5o6t.output</output-file>
+<status>completed</status>
+<summary>Background command "Build branch binaries and save main copy" completed (exit code 0)</summary>
+</task-notification>
