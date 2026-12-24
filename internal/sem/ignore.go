@@ -40,9 +40,17 @@ type ignoreRule struct {
 	// builtinSecretFileOnlyPatterns).
 	fileOnly     bool
 	basenameOnly bool
-	pattern      string
-	origin       ignoreOrigin
-	expression   *regexp.Regexp
+	// composed marks a graph-owned rule (.graphignore, --ignore-file,
+	// --include-file) that names non-ASCII text. Its pattern is compiled in
+	// Unicode normal form C and every path is brought to that form before it is
+	// matched, because macOS hands out decomposed (NFD) names while most editors
+	// write composed ones. Rules Git reads (.gitignore, .git/info/exclude) keep
+	// Git's byte comparison, and directory scopes stay raw, so two directories
+	// that differ only in normal form keep their own nested policies.
+	composed   bool
+	pattern    string
+	origin     ignoreOrigin
+	expression *regexp.Regexp
 }
 
 // ignoreOrigin records WHO controls a rule, which is the whole difference between
@@ -1679,8 +1687,11 @@ func trimIgnoreRule(line string) string {
 }
 
 func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignoreRule, bool) {
-	// Compile in normal form C; ignoreMatchPath brings every path to the same form.
-	line = norm.NFC.String(strings.TrimRight(line, "\r"))
+	line = strings.TrimRight(line, "\r")
+	composed := origin.gitInvisible && !isASCII(line)
+	if composed {
+		line = norm.NFC.String(line)
+	}
 	line = trimIgnoreRule(line)
 	if line == "" || strings.HasPrefix(line, "#") {
 		return ignoreRule{}, false
@@ -1717,6 +1728,7 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 		includeFile:  includeMode,
 		directory:    directory,
 		basenameOnly: basenameOnly,
+		composed:     composed,
 		pattern:      line,
 		origin:       origin,
 		expression:   regexp.MustCompile(globPatternExpression(line)),
@@ -1756,7 +1768,7 @@ func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
 // A filesystem walk must apply the exclusions itself. Nested .graphignore
 // applies in both views, below caller policy and the built-in secret rules.
 func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
-	rel = ignoreMatchPath(rel)
+	rel = cleanIgnorePath(rel)
 	winner, matched := m.localRule(rel, isDir)
 	if (len(levels) == 0 && len(m.nested) == 0) || (matched && winner.origin.callerControlled && !winner.origin.localExclude) {
 		return winner, matched
@@ -1878,7 +1890,7 @@ func (m ignoreMatcher) decideSelf(rel string, isDir bool) (bool, bool) {
 // decideSelfRule is decideSelf's single source of truth, so the verdict and the
 // attribution of that verdict cannot come from different rules.
 func (m ignoreMatcher) decideSelfRule(rel string, isDir bool) (ignoreRule, bool) {
-	rel = ignoreMatchPath(rel)
+	rel = cleanIgnorePath(rel)
 	if rel == "" {
 		return ignoreRule{}, false
 	}
@@ -1899,7 +1911,7 @@ func (m ignoreMatcher) decideSelfRule(rel string, isDir bool) (ignoreRule, bool)
 // the final call, so an include file that reopens a directory does not override a
 // rule naming one file inside it.
 func (m ignoreMatcher) Reincluded(rel string, isDir bool) bool {
-	rel = ignoreMatchPath(rel)
+	rel = cleanIgnorePath(rel)
 	if rel == "" {
 		return false
 	}
@@ -2068,10 +2080,9 @@ func (s *nestedIgnoreStack) enter(dir string) error {
 // same trade the walk budget and the unreadable-path disclosure already make.
 func (s *nestedIgnoreStack) enterCharged(ledger *repoIgnoreLedger, dir string) (bool, error) {
 	dir = cleanIgnorePath(dir)
-	matchDir := norm.NFC.String(dir) // level.dir is in the form ignoreMatchPath returns
 	kept := s.levels[:0]
 	for _, level := range s.levels {
-		if level.dir == matchDir || strings.HasPrefix(matchDir, level.dir+"/") {
+		if level.dir == dir || strings.HasPrefix(dir, level.dir+"/") {
 			kept = append(kept, level)
 			continue
 		}
@@ -2166,7 +2177,7 @@ func parseNestedLevel(dir, file, content string, budget *ignoreRuleBudget) (nest
 	origin := repoIgnoreOrigin(file)
 	origin.gitInvisible = path.Base(file) == graphIgnoreFileName
 	matcher, err := loadNestedIgnoreMatcher(content, budget, origin)
-	return nestedIgnoreLevel{dir: ignoreMatchPath(dir), matcher: matcher, graph: origin.gitInvisible}, err
+	return nestedIgnoreLevel{dir: dir, matcher: matcher, graph: origin.gitInvisible}, err
 }
 
 func (s *nestedIgnoreStack) Ignored(rel string, isDir bool) bool {
@@ -2331,7 +2342,7 @@ func (s *nestedIgnoreStack) notePrunedRepoExclusion(ledger *repoIgnoreLedger, re
 	}
 	defer func() { _ = sub.close() }()
 	for _, level := range s.levels {
-		if level.dir == norm.NFC.String(dir) {
+		if level.dir == dir {
 			continue
 		}
 		sub.levels = append(sub.levels, level)
@@ -2714,7 +2725,6 @@ func (s *nestedIgnoreStack) ignoredByGit(rel string, isDir bool) bool {
 // A graph rule can reopen a child of a graph-ignored directory. Git
 // exclusions still require an explicit caller include to enter a pruned tree.
 func (s *nestedIgnoreStack) MayIncludeDescendant(rel string) bool {
-	rel = ignoreMatchPath(rel)
 	if s.base.MayIncludeDescendant(rel) {
 		return true
 	}
@@ -2836,7 +2846,7 @@ func newNestedIgnoreRulesWithBudget(base ignoreMatcher, budget *ignoreRuleBudget
 // file. Refusals are reported rather than turning a resource limit into a
 // successful but incomplete listing.
 func (r *nestedIgnoreRules) addFile(file, content string) error {
-	dir := ignoreMatchPath(path.Dir(filepath.ToSlash(file)))
+	dir := cleanIgnorePath(path.Dir(filepath.ToSlash(file)))
 	if dir == "" {
 		return nil
 	}
@@ -2929,7 +2939,7 @@ func subtreesOverlap(a, b string) bool {
 }
 
 func (m ignoreMatcher) MayIncludeDescendant(rel string) bool {
-	rel = ignoreMatchPath(rel)
+	rel = cleanIgnorePath(rel)
 	if rel == "" {
 		return false
 	}
@@ -2959,11 +2969,11 @@ func (m ignoreMatcher) ReincludesDescendant(rel string) bool {
 // in dir rather than at the repository root: its patterns are relative to dir, so
 // each literal prefix is resolved against dir before being compared to rel.
 func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
-	rel = ignoreMatchPath(rel)
+	rel = cleanIgnorePath(rel)
 	if rel == "" {
 		return false
 	}
-	dir = ignoreMatchPath(dir)
+	dir = cleanIgnorePath(dir)
 	for _, rule := range m.rules {
 		if rule.ignore || rule.includeFile {
 			continue
@@ -2972,7 +2982,12 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 		if !ok {
 			continue
 		}
-		if prefix == rel || strings.HasPrefix(prefix, rel+"/") {
+		candidate := rel
+		if sub, under := pathUnder(dir, rel); rule.composed && under {
+			// The pattern part is composed; dir keeps its raw bytes.
+			candidate = strings.TrimPrefix(dir+"/", "/") + norm.NFC.String(sub)
+		}
+		if prefix == candidate || strings.HasPrefix(prefix, candidate+"/") {
 			return true
 		}
 	}
@@ -3003,11 +3018,11 @@ func (m ignoreMatcher) ReincludesPath(rel string) bool {
 // the negation never names. Ancestors still count, because a directory
 // negation (`!/mypkg/`) re-includes the files beneath it.
 func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
-	rel = ignoreMatchPath(rel)
+	rel = cleanIgnorePath(rel)
 	if rel == "" {
 		return false
 	}
-	dir = ignoreMatchPath(dir)
+	dir = cleanIgnorePath(dir)
 	sub, ok := pathUnder(dir, rel)
 	if !ok || sub == "" {
 		return false
@@ -3058,6 +3073,9 @@ func negationPathScope(rule ignoreRule, dir string) (string, bool) {
 }
 
 func (r ignoreRule) matchKind(rel string, isDir bool) ignoreMatchKind {
+	if r.composed {
+		rel = norm.NFC.String(rel)
+	}
 	if r.fileOnly {
 		return r.matchFileOnly(rel, isDir)
 	}
@@ -3134,12 +3152,24 @@ func (r ignoreRule) mayMatchDescendant(rel string) bool {
 	if r.basenameOnly {
 		return true
 	}
+	if r.composed {
+		rel = norm.NFC.String(rel)
+	}
 	prefix := literalPatternPrefix(r.pattern)
 	// A wildcard may start in the middle of a component, as in gen[12]/x.
 	if prefix == "" || (strings.ContainsAny(r.pattern, "*?[") && strings.HasPrefix(rel, prefix)) {
 		return true
 	}
 	return prefix == rel || strings.HasPrefix(prefix, rel+"/") || strings.HasPrefix(rel, prefix+"/")
+}
+
+func isASCII(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func cleanIgnorePath(value string) string {
@@ -3150,16 +3180,6 @@ func cleanIgnorePath(value string) string {
 		return ""
 	}
 	return strings.TrimPrefix(cleaned, "/")
-}
-
-// ignoreMatchPath is cleanIgnorePath in Unicode normal form C, the form every
-// rule pattern is compiled in (parseIgnoreRule). macOS file systems and editors
-// hand out decomposed (NFD) names while most others write composed (NFC) ones,
-// so the same "café" can arrive in either form on either side; comparing raw
-// bytes made a rule naming it match nothing. Use it only for matching: paths
-// reported back or opened keep the bytes Git and the file system returned.
-func ignoreMatchPath(value string) string {
-	return norm.NFC.String(cleanIgnorePath(value))
 }
 
 func literalPatternPrefix(pattern string) string {

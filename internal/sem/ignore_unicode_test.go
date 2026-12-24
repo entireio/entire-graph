@@ -181,3 +181,62 @@ func TestGraphIgnoreMustBeUTF8(t *testing.T) {
 		}
 	})
 }
+
+// TestNestedGraphIgnoreKeepsNormalFormDistinctDirectories: Linux file systems
+// keep "café" composed and decomposed as two directories. Each keeps its own
+// nested policy; a negation in one must not reopen a file the other hides.
+func TestNestedGraphIgnoreKeepsNormalFormDistinctDirectories(t *testing.T) {
+	var base ignoreMatcher
+	rules := newNestedIgnoreRules(base)
+	if err := rules.addFile(cafeNFC+"/.graphignore", "a.go\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rules.addFile(cafeNFD+"/.graphignore", "!a.go\n"); err != nil {
+		t.Fatal(err)
+	}
+	base.nested = rules.byDir
+	if !base.Ignored(cafeNFC+"/a.go", false) {
+		t.Error("the composed directory's own rule no longer hides its a.go")
+	}
+	if base.Ignored(cafeNFD+"/a.go", false) {
+		t.Error("the composed directory's rule hid the decomposed directory's a.go")
+	}
+}
+
+// TestGitReadIgnoreFilesKeepGitByteComparison: Git compares .gitignore and
+// .git/info/exclude patterns byte for byte, so the graph does too.
+func TestGitReadIgnoreFilesKeepGitByteComparison(t *testing.T) {
+	for _, origin := range []ignoreOrigin{repoIgnoreOrigin(".gitignore"), localIgnoreOrigin(".git/info/exclude")} {
+		var matcher ignoreMatcher
+		if err := matcher.loadContent(cafeNFC+".go\n", false, origin); err != nil {
+			t.Fatal(err)
+		}
+		if !matcher.Ignored("src/"+cafeNFC+".go", false) {
+			t.Errorf("%s: the same-form control is not hidden", origin.label)
+		}
+		if matcher.Ignored("src/"+cafeNFD+".go", false) {
+			t.Errorf("%s: a composed rule hid a decomposed path Git keeps", origin.label)
+		}
+	}
+}
+
+// TestComposedGraphNegationReincludesDecomposedPath holds the vendored-tree
+// heuristic to the same normal-form-blind reading as the matcher.
+func TestComposedGraphNegationReincludesDecomposedPath(t *testing.T) {
+	for _, dir := range []string{"", "pkg"} {
+		var matcher ignoreMatcher
+		if err := matcher.loadContent("vendor/*\n!vendor/"+cafeNFC+"/\n", false, graphIgnoreOrigin()); err != nil {
+			t.Fatal(err)
+		}
+		prefix := strings.TrimPrefix(dir+"/", "/")
+		if !matcher.reincludesDescendantUnder(dir, prefix+"vendor/"+cafeNFD) {
+			t.Errorf("dir %q: the negation does not reach the decomposed directory", dir)
+		}
+		if !matcher.reincludesPathUnder(dir, prefix+"vendor/"+cafeNFD+"/a.go") {
+			t.Errorf("dir %q: the negation does not reach a file under the decomposed directory", dir)
+		}
+		if matcher.reincludesDescendantUnder(dir, prefix+"vendor/other") {
+			t.Errorf("dir %q: the negation reached an unrelated directory", dir)
+		}
+	}
+}
