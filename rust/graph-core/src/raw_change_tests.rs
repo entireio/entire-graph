@@ -1406,6 +1406,14 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     ));
     let keyed = try_parse("DreamMaker", "a.dm", &[dm.to_owned()]);
     assert!(keyed[0].is_some(), "DreamMaker hole comment keeps keys");
+    // A `/` after `}` may divide an object literal.
+    let object = "<p>{({} / 2 + '/' + '}' + '<!-- old -->')}</p>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        object,
+        &object.replacen("old", "new", 1)
+    ));
     // A raw string may take any delimiter.
     let raw = "/proc/f()\n\treturn @| // old|\n";
     assert!(reported(

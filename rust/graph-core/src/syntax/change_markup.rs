@@ -141,6 +141,11 @@ fn balanced_from(
         let b = src[j];
         if !b.is_ascii_whitespace() && !src[j..].starts_with(b"//") && !src[j..].starts_with(b"/*")
         {
+            // After `}` a `/` divides an object literal or opens a regex
+            // after a block: which one is not modelled, so no keys.
+            if regex && b == b'/' && last == b'}' {
+                return None;
+            }
             if regex && b == b'/' && (regex_may_start(last) || after_keyword(src, j)) {
                 j = regex_end(src, j)?;
                 last = b'/';
@@ -234,7 +239,6 @@ fn regex_may_start(last: u8) -> bool {
             | b'|'
             | b'?'
             | b'{'
-            | b'}'
             | b';'
             | b'+'
             | b'-'
