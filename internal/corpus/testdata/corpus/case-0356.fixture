@@ -1,0 +1,8 @@
+fixture-archive v1
+file "ext.dart" 82
+extension type Id(int value) {
+  int doubled() => value * 2;
+}
+
+int after() => 1;
+

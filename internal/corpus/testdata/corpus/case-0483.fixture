@@ -1,0 +1,9 @@
+fixture-archive v1
+file "ops.c" 244
+struct ops { int (*run)(void); int (*stop)(void); };
+int run(void) { return 1; }
+int stop(void) { return 2; }
+int via_ptr(struct ops *ops) { return ops->run(); }
+int via_val(struct ops o) { return o.stop(); }
+int direct(void) { return run(); }
+

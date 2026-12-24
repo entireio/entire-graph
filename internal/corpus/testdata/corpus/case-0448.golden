@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages C++=semantic
+file "src/Foo.cpp" C++
+file "src/Foo.h" C++
+symbol C++:src/Foo.cpp:function:bar 2-2 "int Foo::bar()"
+symbol C++:src/Foo.h:class:Foo 1-4 "class Foo"
+symbol C++:src/Foo.h:method:Foo.bar#sig:efaac38008fb66c9 3-3 "int bar()" qualified "Foo.bar" in C++:src/Foo.h:class:Foo
+CONTAINS C++:src/Foo.h:class:Foo -> C++:src/Foo.h:method:Foo.bar#sig:efaac38008fb66c9 exact 1 file/symbol
+DEFINES file:src/Foo.cpp -> C++:src/Foo.cpp:function:bar exact 1 file/symbol
+DEFINES file:src/Foo.h -> C++:src/Foo.h:class:Foo exact 1 file/symbol
+DEFINES file:src/Foo.h -> C++:src/Foo.h:method:Foo.bar#sig:efaac38008fb66c9 exact 1 file/symbol
+IMPORTS file:src/Foo.cpp -> file:src/Foo.h import_resolved 0.95 module/file
+USES_TYPE C++:src/Foo.cpp:function:bar -> C++:src/Foo.h:class:Foo name_only 0.75 module/symbol
+records sha256 9b7b8cfe953c8a25c2821c7e99236d1eadf624952a41aed1e6796b820469de2d

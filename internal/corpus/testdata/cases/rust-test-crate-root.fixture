@@ -1,0 +1,38 @@
+fixture-archive v1
+file "Cargo.toml" 42
+[package]
+name = "demo"
+version = "0.1.0"
+
+file "src/common.rs" 33
+pub fn helper() -> i32 {
+    1
+}
+
+file "src/lib.rs" 30
+pub mod common;
+pub mod user;
+
+file "src/user.rs" 117
+use crate::common::helper;
+pub fn run() -> i32 {
+    let x = helper();
+    x
+}
+pub fn tail() -> i32 {
+    helper()
+}
+
+file "tests/common/mod.rs" 32
+pub fn setup() -> i32 {
+    2
+}
+
+file "tests/integ.rs" 70
+mod common;
+use crate::common::setup;
+#[test]
+fn t() {
+    setup();
+}
+

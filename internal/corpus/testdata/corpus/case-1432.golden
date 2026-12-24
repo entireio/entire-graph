@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "src/main/kotlin/com/example/svc/Mailer.kt" Kotlin
+file "src/main/kotlin/com/example/wire/Wiring.kt" Kotlin
+external external:import:com.example.svc.helperFn import "com.example.svc.helperFn"
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer 3-5 "class Mailer(val host: String)"
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.constructor 3-3 "(val host: String)" qualified "Mailer.constructor" in Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:field:Mailer.host 3-3 "host String" qualified "Mailer.host" in Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.send 4-4 "fun send(to: String): Boolean" qualified "Mailer.send" in Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:function:helperFn 7-7 "fun helperFn(x: Int): Int"
+symbol Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildImported 6-6 "fun buildImported(): Mailer"
+symbol Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildQualified 8-8 "fun buildQualified(): com.example.svc.Mailer"
+symbol Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:useFunction 10-10 "fun useFunction(): Int"
+CALLS Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:useFunction -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:function:helperFn import_resolved 0.86 module/symbol
+CONSTRUCTS Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildImported -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer import_resolved 0.86 module/symbol
+CONTAINS Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:field:Mailer.host exact 1 file/symbol
+CONTAINS Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.constructor exact 1 file/symbol
+CONTAINS Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.send exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:field:Mailer.host exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:function:helperFn exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.constructor exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.send exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/wire/Wiring.kt -> Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildImported exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/wire/Wiring.kt -> Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildQualified exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/wire/Wiring.kt -> Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:useFunction exact 1 file/symbol
+IMPORTS file:src/main/kotlin/com/example/wire/Wiring.kt -> external:import:com.example.svc.helperFn name_only 0.8 external/external
+IMPORTS file:src/main/kotlin/com/example/wire/Wiring.kt -> file:src/main/kotlin/com/example/svc/Mailer.kt import_resolved 0.9 module/file
+RETURNS_TYPE Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildImported -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer import_resolved 0.85 module/symbol
+RETURNS_TYPE Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildQualified -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildImported -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:buildQualified -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer import_resolved 0.85 module/symbol
+records sha256 9c545cf442d14951b8a356a8d6c0fe88937823645e2aa164b51fcef3fc29dc5b

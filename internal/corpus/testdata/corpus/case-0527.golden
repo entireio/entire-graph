@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=4 relations=6 partial_failures=1 completeness=unsafe
+languages C#=semantic
+failure E_PARSE_ERROR "A.cs"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"public class Config {\\n    public string BeforeOne() { return \\\"a\\\"; }\\n    public s...\"; error ERROR at line 6 column 32 near \"return \\\"b\\\"; }\\n    public string AfterTwo()\"; error ERROR at line 7 column 19 near \"AfterTwo\"; error ERROR at line 7 column 32 near \"return\"; error ERROR at line 7 column 42 near \";\""
+file "A.cs" C#
+file "B.cs" C#
+symbol C#:A.cs:method:BeforeOne 2-2 "public string BeforeOne()"
+symbol C#:B.cs:class:Ctl 1-6 "public class Ctl"
+symbol C#:B.cs:method:Ctl.Ok 2-4 "public string Ok(string name)" qualified "Ctl.Ok" in C#:B.cs:class:Ctl
+symbol C#:B.cs:method:Ctl.After 5-5 "public string After()" qualified "Ctl.After" in C#:B.cs:class:Ctl
+CONTAINS C#:B.cs:class:Ctl -> C#:B.cs:method:Ctl.After exact 1 file/symbol
+CONTAINS C#:B.cs:class:Ctl -> C#:B.cs:method:Ctl.Ok exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:BeforeOne exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:Ctl exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Ctl.After exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Ctl.Ok exact 1 file/symbol
+records sha256 167da92c20726655f9640f52604c4922e5345baaf2948b5d2bcbe04b01b754a0

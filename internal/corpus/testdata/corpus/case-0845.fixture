@@ -1,0 +1,16 @@
+fixture-archive v1
+file "barrel.ts" 24
+export * from './impl';
+
+file "impl.ts" 68
+export function x() { return 1; }
+export function y() { return 2; }
+
+file "named.ts" 28
+export { y } from './impl';
+
+file "use.ts" 101
+import { x } from './barrel';
+import { y } from './named';
+export function u() { return x() + y(); }
+

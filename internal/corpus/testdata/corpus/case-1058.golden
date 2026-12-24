@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:function:square 4-4 "pub fn square(x: u32) -> u32"
+symbol Rust:src/lib.rs:function:use_macro 5-5 "pub fn use_macro() -> u32"
+symbol Rust:src/lib.rs:function:use_fn 6-6 "pub fn use_fn() -> u32"
+CALLS Rust:src/lib.rs:function:use_fn -> Rust:src/lib.rs:function:square exact 0.92 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:square exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:use_fn exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:use_macro exact 1 file/symbol
+records sha256 92b56d1180da82daa2bfd32d8055ef5e04d105ff8feca712c199963f6d095fae

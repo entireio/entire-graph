@@ -1,0 +1,15 @@
+fixture-archive v1
+file "lib.rb" 80
+def helper_fn; end
+def helper_paren; end
+module Util
+  def self.shared; end
+end
+
+file "main.rb" 54
+def go
+  helper_fn
+  helper_paren()
+  Util.shared
+end
+

@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "credentials/manager.py" Python
+file "internal/secrets/vault.py" Python
+symbol Python:app.py:function:app 1-2 "def app()"
+symbol Python:credentials/manager.py:function:mgr 1-2 "def mgr()"
+symbol Python:internal/secrets/vault.py:function:vault 1-2 "def vault()"
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+DEFINES file:credentials/manager.py -> Python:credentials/manager.py:function:mgr exact 1 file/symbol
+DEFINES file:internal/secrets/vault.py -> Python:internal/secrets/vault.py:function:vault exact 1 file/symbol
+records sha256 200b5032bb1eb4796ecc1ae67c6873dcba9b00dba304ed7832ec47a58d8f0553

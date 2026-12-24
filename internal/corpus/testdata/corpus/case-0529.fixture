@@ -1,0 +1,13 @@
+fixture-archive v1
+file "A.cs" 352
+public class Window { public void Refresh() {} }
+public class Panel { public void Refresh() {} }
+public class Editor {
+    private Window _window;
+    public void Redraw() { _window?.Refresh(); }
+    public void Ctl() { _window.Refresh(); }
+    public void Save() {}
+    public void T() { this?.Save(); }
+}
+public class Other { public void Save() {} }
+

@@ -1,0 +1,59 @@
+fixture-archive v1
+file "src/ClassicController.php" 309
+<?php
+namespace App;
+
+class ClassicController
+{
+    private LeadService $leadService;
+
+    public function __construct(LeadService $leadService)
+    {
+        $this->leadService = $leadService;
+    }
+
+    public function unlock(int $id): bool
+    {
+        return $this->leadService->unlockLead($id);
+    }
+}
+
+file "src/LeadService.php" 123
+<?php
+namespace App;
+
+class LeadService
+{
+    public function unlockLead(int $id): bool
+    {
+        return true;
+    }
+}
+
+file "src/LocalVarCaller.php" 169
+<?php
+namespace App;
+
+class LocalVarCaller
+{
+    public function run(): bool
+    {
+        $service = new LeadService();
+        return $service->unlockLead(1);
+    }
+}
+
+file "src/PromotedController.php" 236
+<?php
+namespace App;
+
+class PromotedController
+{
+    public function __construct(private readonly LeadService $leadService) {}
+
+    public function unlock(int $id): bool
+    {
+        return $this->leadService->unlockLead($id);
+    }
+}
+

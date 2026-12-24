@@ -1,0 +1,31 @@
+fixture-archive v1
+file "controllers/page.py" 74
+def home():
+    return render("index")
+
+def render(name):
+    return name
+
+file "dashboard/today.py" 356
+def today_dashboard_content(user):
+    """Dashboard home page content: KPI cards and alerts for today in a grid."""
+    cards = load_kpi_cards(user)
+    alerts = load_alerts(user)
+    return layout_grid(cards, alerts)
+
+def load_kpi_cards(user):
+    return []
+
+def load_alerts(user):
+    return []
+
+def layout_grid(cards, alerts):
+    return cards + alerts
+
+file "util/misc.py" 57
+def list():
+    return []
+
+def grid_view():
+    return 1
+

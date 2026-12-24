@@ -1,0 +1,31 @@
+stats files=3 parsed=3 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/engine_a.rs" Rust
+file "src/engine_b.rs" Rust
+file "src/lib.rs" Rust
+symbol Rust:src/engine_a.rs:function:before 1-1 "pub fn before(s: Sink) -> Sink"
+symbol Rust:src/engine_a.rs:struct:Sink 2-2 "pub struct Sink"
+symbol Rust:src/engine_a.rs:field:Sink.a 2-2 "a u8" qualified "Sink.a" in Rust:src/engine_a.rs:struct:Sink
+symbol Rust:src/engine_a.rs:function:after 3-3 "pub fn after(s: Sink) -> Sink"
+symbol Rust:src/engine_b.rs:struct:Sink 1-1 "pub struct Sink"
+symbol Rust:src/engine_b.rs:field:Sink.b 1-1 "b u8" qualified "Sink.b" in Rust:src/engine_b.rs:struct:Sink
+symbol Rust:src/engine_b.rs:function:other 2-2 "pub fn other(s: Sink) -> Sink"
+CONTAINS Rust:src/engine_a.rs:struct:Sink -> Rust:src/engine_a.rs:field:Sink.a exact 1 file/symbol
+CONTAINS Rust:src/engine_b.rs:struct:Sink -> Rust:src/engine_b.rs:field:Sink.b exact 1 file/symbol
+DEFINES file:src/engine_a.rs -> Rust:src/engine_a.rs:field:Sink.a exact 1 file/symbol
+DEFINES file:src/engine_a.rs -> Rust:src/engine_a.rs:function:after exact 1 file/symbol
+DEFINES file:src/engine_a.rs -> Rust:src/engine_a.rs:function:before exact 1 file/symbol
+DEFINES file:src/engine_a.rs -> Rust:src/engine_a.rs:struct:Sink exact 1 file/symbol
+DEFINES file:src/engine_b.rs -> Rust:src/engine_b.rs:field:Sink.b exact 1 file/symbol
+DEFINES file:src/engine_b.rs -> Rust:src/engine_b.rs:function:other exact 1 file/symbol
+DEFINES file:src/engine_b.rs -> Rust:src/engine_b.rs:struct:Sink exact 1 file/symbol
+PARAM_TYPE Rust:src/engine_a.rs:function:after -> Rust:src/engine_a.rs:struct:Sink exact 0.85 file/symbol
+PARAM_TYPE Rust:src/engine_a.rs:function:before -> Rust:src/engine_a.rs:struct:Sink exact 0.85 file/symbol
+PARAM_TYPE Rust:src/engine_b.rs:function:other -> Rust:src/engine_b.rs:struct:Sink exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/engine_a.rs:function:after -> Rust:src/engine_a.rs:struct:Sink exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/engine_a.rs:function:before -> Rust:src/engine_a.rs:struct:Sink exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/engine_b.rs:function:other -> Rust:src/engine_b.rs:struct:Sink exact 0.85 file/symbol
+USES_TYPE Rust:src/engine_a.rs:function:after -> Rust:src/engine_a.rs:struct:Sink exact 0.85 file/symbol
+USES_TYPE Rust:src/engine_a.rs:function:before -> Rust:src/engine_a.rs:struct:Sink exact 0.85 file/symbol
+USES_TYPE Rust:src/engine_b.rs:function:other -> Rust:src/engine_b.rs:struct:Sink exact 0.85 file/symbol
+records sha256 8f26e91dbb03e225dc174df5b985ce50fa1a8a982d39b678e10df464404609a9

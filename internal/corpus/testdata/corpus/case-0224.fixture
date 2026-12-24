@@ -1,0 +1,38 @@
+fixture-archive v1
+file "a.cs" 975
+using System.Linq;
+using System.Collections.Generic;
+namespace App {
+    public class AppUser {}
+    public class Config {
+        public static Config Instance { get; }
+        public int Limit { get; set; }
+    }
+    public class AppDb {
+        public List<AppUser> Users { get; set; }
+        public List<AppUser> Orders { get; set; }
+    }
+    public class Svc {
+        private readonly AppDb _db;
+        public int Count { get; set; }
+        public int ViaParam(AppDb db) {
+            return db.Users.Where(u => u != null).Count();
+        }
+        public int ViaField() {
+            return _db.Orders.Count();
+        }
+        public int ViaThisField() {
+            return this._db.Orders.Count();
+        }
+        public int ViaThis() {
+            return this.Count;
+        }
+        public Config ViaStatic() {
+            return Config.Instance;
+        }
+        public int ViaStaticChain() {
+            return Config.Instance.Limit;
+        }
+    }
+}
+

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.php" 149
+<?php
+class Bag {
+    public function other() { return true; }
+}
+function user($x) {
+    if (empty($x)) { return; }
+    if (isset($x)) { return; }
+}
+

@@ -1,0 +1,40 @@
+stats files=1 parsed=1 symbols=10 relations=26 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.js" JavaScript
+symbol JavaScript:a.js:class:K 1-11 "class K"
+symbol JavaScript:a.js:method:K.a_self 2-2 "a_self()" qualified "K.a_self" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.b_that 3-3 "b_that()" qualified "K.b_that" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.c_this 4-4 "c_this()" qualified "K.c_this" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.d_me 5-5 "d_me()" qualified "K.d_me" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.e_vm 6-6 "e_vm()" qualified "K.e_vm" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.f_s0 7-7 "f_s0()" qualified "K.f_s0" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.g_nested 8-8 "g_nested()" qualified "K.g_nested" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.i_arrow 9-9 "i_arrow()" qualified "K.i_arrow" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.h 10-10 "h()" qualified "K.h" in JavaScript:a.js:class:K
+CALLS JavaScript:a.js:method:K.a_self -> JavaScript:a.js:method:K.h type_inferred 0.9 file/symbol
+CALLS JavaScript:a.js:method:K.b_that -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
+CALLS JavaScript:a.js:method:K.c_this -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
+CALLS JavaScript:a.js:method:K.d_me -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
+CALLS JavaScript:a.js:method:K.f_s0 -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
+CALLS JavaScript:a.js:method:K.g_nested -> JavaScript:a.js:method:K.h type_inferred 0.9 file/symbol
+CALLS JavaScript:a.js:method:K.i_arrow -> JavaScript:a.js:method:K.h type_inferred 0.9 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.a_self exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.b_that exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.c_this exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.d_me exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.e_vm exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.f_s0 exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.g_nested exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.h exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.i_arrow exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:class:K exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.a_self exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.b_that exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.c_this exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.d_me exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.e_vm exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.f_s0 exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.g_nested exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.h exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.i_arrow exact 1 file/symbol
+records sha256 4a040bfa24b28fe0ab71f13be46e7ca8f88badad12689fb973e904b7c120c035

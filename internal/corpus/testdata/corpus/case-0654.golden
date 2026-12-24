@@ -1,0 +1,25 @@
+stats files=5 parsed=5 symbols=8 relations=9 partial_failures=0 completeness=ok
+languages Go=semantic Kotlin=semantic Python=semantic Ruby=semantic TypeScript=semantic
+file "android/HeadingSensorBridge.kt" Kotlin
+file "go/x.go" Go
+file "py/worker.py" Python
+file "rb/x.rb" Ruby
+file "web/Upcoming.tsx" TypeScript
+symbol Kotlin:android/HeadingSensorBridge.kt:class:HeadingSensorBridge 1-3 "class HeadingSensorBridge"
+symbol Kotlin:android/HeadingSensorBridge.kt:method:HeadingSensorBridge.refreshHeading 2-2 "fun refreshHeading()" qualified "HeadingSensorBridge.refreshHeading" in Kotlin:android/HeadingSensorBridge.kt:class:HeadingSensorBridge
+symbol Kotlin:android/HeadingSensorBridge.kt:function:topLevelKt 4-4 "fun topLevelKt()"
+symbol Go:go/x.go:function:Run 2-2 "func Run()"
+symbol Python:py/worker.py:function:process 1-3 "def process()"
+symbol Ruby:rb/x.rb:function:rr 1-3 "def rr"
+symbol TypeScript:web/Upcoming.tsx:function:register 1-1 "function register(cb: () => void): void"
+symbol TypeScript:web/Upcoming.tsx:function:UpcomingPanel 2-5 "function UpcomingPanel()"
+CONTAINS Kotlin:android/HeadingSensorBridge.kt:class:HeadingSensorBridge -> Kotlin:android/HeadingSensorBridge.kt:method:HeadingSensorBridge.refreshHeading exact 1 file/symbol
+DEFINES file:android/HeadingSensorBridge.kt -> Kotlin:android/HeadingSensorBridge.kt:class:HeadingSensorBridge exact 1 file/symbol
+DEFINES file:android/HeadingSensorBridge.kt -> Kotlin:android/HeadingSensorBridge.kt:function:topLevelKt exact 1 file/symbol
+DEFINES file:android/HeadingSensorBridge.kt -> Kotlin:android/HeadingSensorBridge.kt:method:HeadingSensorBridge.refreshHeading exact 1 file/symbol
+DEFINES file:go/x.go -> Go:go/x.go:function:Run exact 1 file/symbol
+DEFINES file:py/worker.py -> Python:py/worker.py:function:process exact 1 file/symbol
+DEFINES file:rb/x.rb -> Ruby:rb/x.rb:function:rr exact 1 file/symbol
+DEFINES file:web/Upcoming.tsx -> TypeScript:web/Upcoming.tsx:function:UpcomingPanel exact 1 file/symbol
+DEFINES file:web/Upcoming.tsx -> TypeScript:web/Upcoming.tsx:function:register exact 1 file/symbol
+records sha256 acb03b3a201573c4bad6ce7862445d5de9d5cc6d65c41732bc317164ee6d7b8f

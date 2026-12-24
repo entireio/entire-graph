@@ -1,0 +1,20 @@
+fixture-archive v1
+file "src/decide.test.ts" 425
+import { decide, setup } from './decide';
+describe('decide', () => {
+  beforeEach(() => { setup(); });
+  it('accepts two', () => { expect(decide(2)).toBe(true); });
+  test('rejects zero', () => { expect(decide(0)).toBe(false); });
+  it.only('works', () => { decide(5); });
+  it.skip('works', () => { decide(6); });
+  test.each([[1],[2]])('row %i', (n) => { decide(n); });
+  it('todo');
+  [1,2].forEach((n) => decide(n));
+});
+
+file "src/decide.ts" 186
+export function decide(n: number) { return n > 1; }
+export function setup() { return 1; }
+export function namedHelper() { return decide(3); }
+export function run() { return decide(2); }
+

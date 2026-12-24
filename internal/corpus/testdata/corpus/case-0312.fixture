@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/app/main.ts" 83
+import { helper } from "utils/helper";
+export function main() { return helper(); }
+
+file "src/utils/helper.ts" 39
+export function helper() { return 1; }
+
+file "tsconfig.base.json" 40
+{"compilerOptions":{"baseUrl":"./src"}}
+
+file "tsconfig.json" 69
+{"extends":"./tsconfig.base.json","compilerOptions":{"strict":true}}
+

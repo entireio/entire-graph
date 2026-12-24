@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "p.clj" Clojure
+symbol Clojure:p.clj:interface:Shape 2-4 "(defprotocol Shape"
+symbol Clojure:p.clj:class:Sq 5-8 "(defrecord Sq [s]"
+symbol Clojure:p.clj:function:total 9-9 "(defn total [sh]"
+DEFINES file:p.clj -> Clojure:p.clj:class:Sq exact 1 file/symbol
+DEFINES file:p.clj -> Clojure:p.clj:function:total exact 1 file/symbol
+DEFINES file:p.clj -> Clojure:p.clj:interface:Shape exact 1 file/symbol
+records sha256 6c0cef5735d8703394e55ff5d2cb9501b3143b8bc61c2d07450727d87e379649

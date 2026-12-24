@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.py" 295
+def incidence_algebra(x):
+    return x
+
+def incidence(x):
+    """incidence incidence incidence of a graph, zeta function"""
+    return x
+
+def algebra(x):
+    """algebra algebra algebra zeta function"""
+    return x
+
+def zeta_function(x):
+    """zeta function"""
+    return incidence(algebra(x))
+

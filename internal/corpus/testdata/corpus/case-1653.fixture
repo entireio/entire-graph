@@ -1,0 +1,13 @@
+fixture-archive v1
+file "Svc.php" 92
+<?php
+class A { public function run(): void {} }
+class B { public function run(): void {} }
+
+file "Use.php" 103
+<?php
+class Outer {
+    private A $dep;
+    public function plainProp(): void { $this->dep->run(); }
+}
+

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "f.py" 122
+def base():
+<<<<<<< HEAD
+    return 3
+
+def main_fn():
+=======
+    return 2
+
+def side_fn():
+>>>>>>> side
+    return base()
+

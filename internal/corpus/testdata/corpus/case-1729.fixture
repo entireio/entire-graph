@@ -1,0 +1,20 @@
+fixture-archive v1
+file "A.java" 62
+public class A {
+    public static int help() { return 1; }
+}
+
+file "B.java" 54
+public class B {
+    int run() { return A.help(); }
+}
+
+file "main.ts" 85
+import { Util } from "./util";
+export function run(): number { return Util.help(); }
+
+file "util.ts" 60
+export class Util {
+  static help(): number { return 1; }
+}
+

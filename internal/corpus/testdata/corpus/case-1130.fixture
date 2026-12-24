@@ -1,0 +1,16 @@
+fixture-archive v1
+file "s.sql" 263
+CREATE OR REPLACE PACKAGE BODY hr_pkg AS
+  PROCEDURE load_emp IS
+  BEGIN
+    INSERT INTO emp_copy SELECT * FROM emp;
+  END load_emp;
+  FUNCTION cnt RETURN NUMBER IS
+    n NUMBER;
+  BEGIN
+    SELECT COUNT(*) INTO n FROM emp;
+    RETURN n;
+  END cnt;
+END hr_pkg;
+/
+

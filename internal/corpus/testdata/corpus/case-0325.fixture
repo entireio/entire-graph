@@ -1,0 +1,8 @@
+fixture-archive v1
+file "a.js" 77
+import { helper } from "./b.mjs";
+export function run() { return helper(); }
+
+file "b.mjs" 39
+export function helper() { return 1; }
+

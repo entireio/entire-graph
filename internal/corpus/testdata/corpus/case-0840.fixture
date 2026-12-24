@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Base.java" 63
+package p;
+public class Base {
+    protected void audit() {}
+}
+
+file "Child.java" 82
+package p;
+public class Child extends Base {
+    public void pay() { audit(); }
+}
+
+file "Other.java" 54
+package p;
+public class Other {
+    void audit() {}
+}
+

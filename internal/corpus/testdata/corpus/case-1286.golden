@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.js" JavaScript
+symbol JavaScript:a.js:function:helper#sig:92b006754af76ca6 1-1 "function helper()"
+symbol JavaScript:a.js:function:blockCase 2-7 "function blockCase(x)"
+symbol JavaScript:a.js:function:helper#sig:9619d75c38306f79 4-4 "helper = () =>" in JavaScript:a.js:function:blockCase
+symbol JavaScript:a.js:function:loopCase 8-11 "function loopCase(xs)"
+symbol JavaScript:a.js:function:control 12-15 "function control(xs)"
+symbol JavaScript:a.js:function:helper#sig:9619d75c38306f79#2 13-13 "helper = () =>" in JavaScript:a.js:function:control
+CALLS JavaScript:a.js:function:loopCase -> JavaScript:a.js:function:helper#sig:92b006754af76ca6 exact 0.92 file/symbol
+CONTAINS JavaScript:a.js:function:blockCase -> JavaScript:a.js:function:helper#sig:9619d75c38306f79 exact 1 file/symbol
+CONTAINS JavaScript:a.js:function:control -> JavaScript:a.js:function:helper#sig:9619d75c38306f79#2 exact 1 file/symbol
+DATA_FLOWS JavaScript:a.js:function:helper#sig:92b006754af76ca6 -> JavaScript:a.js:function:blockCase name_only 0.62 file/symbol
+DATA_FLOWS JavaScript:a.js:function:helper#sig:92b006754af76ca6 -> JavaScript:a.js:function:loopCase exact 0.75 file/symbol
+DATA_FLOWS JavaScript:a.js:function:helper#sig:9619d75c38306f79#2 -> JavaScript:a.js:function:control name_only 0.62 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:blockCase exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:control exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:helper#sig:92b006754af76ca6 exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:helper#sig:9619d75c38306f79 exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:helper#sig:9619d75c38306f79#2 exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:loopCase exact 1 file/symbol
+records sha256 56814e06b2959600b03d2d0370c61af692cc21c639868f11b66eb6ad0851bf0d

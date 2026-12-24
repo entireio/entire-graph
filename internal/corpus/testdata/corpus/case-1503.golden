@@ -1,0 +1,58 @@
+stats files=2 parsed=2 symbols=15 relations=35 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "a.py" Python
+file "b.ts" TypeScript
+external external:import:sys import "sys"
+external external:import:typing import "typing"
+external external:import:typing.overload import "typing.overload"
+symbol Python:a.py:function:win 4-4 "def win()"
+symbol Python:a.py:function:posix 5-5 "def posix()"
+symbol Python:a.py:function:third 6-6 "def third()"
+symbol Python:a.py:function:helper#sig:4fd83bc1b168c988 9-10 "def helper()"
+symbol Python:a.py:function:helper#sig:4fd83bc1b168c988#2 12-13 "def helper()"
+symbol Python:a.py:class:K 15-26 "class K"
+symbol Python:a.py:method:K.m 20-21 "def m(self, x)" qualified "K.m" in Python:a.py:class:K
+symbol Python:a.py:method:K.dup#sig:9b1ff4cb5a044704 23-24 "def dup(self)" qualified "K.dup" in Python:a.py:class:K
+symbol Python:a.py:method:K.dup#sig:9b1ff4cb5a044704#2 25-26 "def dup(self)" qualified "K.dup" in Python:a.py:class:K
+symbol Python:a.py:function:caller 28-29 "def caller()"
+symbol TypeScript:b.ts:function:alpha 1-1 "function alpha()"
+symbol TypeScript:b.ts:function:beta 2-2 "function beta()"
+symbol TypeScript:b.ts:variable:pick 3-3 "pick: () => void"
+symbol TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe 5-5 "function inner()"
+symbol TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe#2 8-8 "function inner()"
+CALLS Python:a.py:function:caller -> Python:a.py:function:helper#sig:4fd83bc1b168c988#2 name_only 0.62 file/symbol
+CALLS Python:a.py:function:helper#sig:4fd83bc1b168c988#2 -> Python:a.py:function:posix exact 0.92 file/symbol
+CALLS Python:a.py:function:helper#sig:4fd83bc1b168c988 -> Python:a.py:function:win exact 0.92 file/symbol
+CALLS Python:a.py:method:K.dup#sig:9b1ff4cb5a044704#2 -> Python:a.py:function:posix exact 0.92 file/symbol
+CALLS Python:a.py:method:K.dup#sig:9b1ff4cb5a044704 -> Python:a.py:function:win exact 0.92 file/symbol
+CALLS Python:a.py:method:K.m -> Python:a.py:function:third exact 0.92 file/symbol
+CALLS TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe#2 -> TypeScript:b.ts:function:beta exact 0.92 file/symbol
+CALLS TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe -> TypeScript:b.ts:function:alpha exact 0.92 file/symbol
+CONTAINS Python:a.py:class:K -> Python:a.py:method:K.dup#sig:9b1ff4cb5a044704 exact 1 file/symbol
+CONTAINS Python:a.py:class:K -> Python:a.py:method:K.dup#sig:9b1ff4cb5a044704#2 exact 1 file/symbol
+CONTAINS Python:a.py:class:K -> Python:a.py:method:K.m exact 1 file/symbol
+DATA_FLOWS Python:a.py:function:helper#sig:4fd83bc1b168c988#2 -> Python:a.py:function:caller name_only 0.62 file/symbol
+DATA_FLOWS Python:a.py:function:posix -> Python:a.py:function:helper#sig:4fd83bc1b168c988#2 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:posix -> Python:a.py:method:K.dup#sig:9b1ff4cb5a044704#2 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:third -> Python:a.py:method:K.m exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:win -> Python:a.py:function:helper#sig:4fd83bc1b168c988 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:win -> Python:a.py:method:K.dup#sig:9b1ff4cb5a044704 exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:class:K exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:caller exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:helper#sig:4fd83bc1b168c988 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:helper#sig:4fd83bc1b168c988#2 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:posix exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:third exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:win exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:K.dup#sig:9b1ff4cb5a044704 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:K.dup#sig:9b1ff4cb5a044704#2 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:K.m exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:alpha exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:beta exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:inner#sig:5df07ad2db9edefe#2 exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:variable:pick exact 1 file/symbol
+IMPORTS file:a.py -> external:import:sys name_only 0.8 external/external
+IMPORTS file:a.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:a.py -> external:import:typing.overload name_only 0.8 external/external
+records sha256 d9ea056dfb7b13755ea47036f6358b8a7ffc2d38e9c0808c858862207addeed2

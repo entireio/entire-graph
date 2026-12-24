@@ -1,0 +1,33 @@
+stats files=1 parsed=1 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Par 2-2 "class Par"
+symbol PHP:a.php:method:Par.touch 2-2 "public function touch(): void" qualified "Par.touch" in PHP:a.php:class:Par
+symbol PHP:a.php:class:Service 3-5 "class Service extends Par"
+symbol PHP:a.php:method:Service.log 4-4 "public function log(string $m): void" qualified "Service.log" in PHP:a.php:class:Service
+symbol PHP:a.php:enum:Status 6-6 "enum Status"
+symbol PHP:a.php:field:Status.Active 6-6 "Active" qualified "Status.Active" in PHP:a.php:enum:Status
+symbol PHP:a.php:method:Status.label 6-6 "public function label(): string" qualified "Status.label" in PHP:a.php:enum:Status
+symbol PHP:a.php:class:U 7-7 "class U"
+symbol PHP:a.php:method:U.f 7-7 "public function f(Status $s): string" qualified "U.f" in PHP:a.php:class:U
+CALLS PHP:a.php:method:Service.log -> PHP:a.php:method:Par.touch type_inferred 0.82 file/symbol
+CALLS PHP:a.php:method:U.f -> PHP:a.php:method:Status.label type_inferred 0.83 file/symbol
+CONTAINS PHP:a.php:class:Par -> PHP:a.php:method:Par.touch exact 1 file/symbol
+CONTAINS PHP:a.php:class:Service -> PHP:a.php:method:Service.log exact 1 file/symbol
+CONTAINS PHP:a.php:class:U -> PHP:a.php:method:U.f exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Status -> PHP:a.php:field:Status.Active exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Status -> PHP:a.php:method:Status.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Par exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Service exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:U exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Status exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Status.Active exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Par.touch exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Service.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Status.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:U.f exact 1 file/symbol
+EXTENDS PHP:a.php:class:Service -> PHP:a.php:class:Par exact 0.9 file/symbol
+INHERITS PHP:a.php:class:Service -> PHP:a.php:class:Par exact 0.9 file/symbol
+PARAM_TYPE PHP:a.php:method:U.f -> PHP:a.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:U.f -> PHP:a.php:enum:Status import_resolved 0.85 module/symbol
+records sha256 51618040be1bb4a3a7fbca310dfa0ea50cbc096d4880cbd21f58a5478ce53d9a

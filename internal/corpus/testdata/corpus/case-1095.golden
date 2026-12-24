@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:target 1-2 "def target()"
+symbol Python:a.py:function:c1 3-3 "def c1()"
+symbol Python:a.py:function:c2 4-4 "def c2()"
+symbol Python:a.py:function:c3 5-5 "def c3()"
+symbol Python:a.py:function:c4 6-6 "def c4()"
+symbol Python:a.py:function:c5 7-7 "def c5()"
+CALLS Python:a.py:function:c1 -> Python:a.py:function:target exact 0.92 file/symbol
+CALLS Python:a.py:function:c2 -> Python:a.py:function:target exact 0.92 file/symbol
+CALLS Python:a.py:function:c3 -> Python:a.py:function:target exact 0.92 file/symbol
+CALLS Python:a.py:function:c4 -> Python:a.py:function:target exact 0.92 file/symbol
+CALLS Python:a.py:function:c5 -> Python:a.py:function:target exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:target -> Python:a.py:function:c1 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:target -> Python:a.py:function:c2 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:target -> Python:a.py:function:c3 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:target -> Python:a.py:function:c4 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:target -> Python:a.py:function:c5 exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:c1 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:c2 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:c3 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:c4 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:c5 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:target exact 1 file/symbol
+records sha256 2dd2013f2cadc36fe1bcc1006d6e098f0a7326acbafba5d160d846b8a3079e00

@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "lib/foo.js" JavaScript
+file "main.js" JavaScript
+symbol JavaScript:lib/foo.js:function:foo 1-1 "function foo()"
+symbol JavaScript:main.js:function:m 2-2 "function m()"
+CALLS JavaScript:main.js:function:m -> JavaScript:lib/foo.js:function:foo import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:lib/foo.js:function:foo -> JavaScript:main.js:function:m import_resolved 0.75 module/symbol
+DEFINES file:lib/foo.js -> JavaScript:lib/foo.js:function:foo exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:m exact 1 file/symbol
+IMPORTS file:main.js -> file:lib/foo.js import_resolved 0.95 module/file
+records sha256 167cb51e688088f7ea00792e0e371ce4e4c952ac4e0725a027281ecb338a23fc

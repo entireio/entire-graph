@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.cs" 373
+using Microsoft.AspNetCore.Mvc;
+namespace App {
+    [ApiController]
+    [Route("api/Orders")]
+    public class OrdersController : ControllerBase {
+        [HttpGet("{id}")]
+        public IActionResult Get(int id) {
+            return Ok();
+        }
+        [HttpPost]
+        [Route("Add")]
+        public IActionResult Add() {
+            return Ok();
+        }
+    }
+}
+

@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "api.d.ts" TypeScript
+file "main.ts" TypeScript
+file "types/index.d.ts" TypeScript
+external external:import:./api import "./api"
+external external:import:./types import "./types"
+symbol TypeScript:api.d.ts:function:fetchIt 1-1 "function fetchIt(): number"
+symbol TypeScript:api.d.ts:interface:Opts 2-2 "interface Opts"
+symbol TypeScript:api.d.ts:field:Opts.a 2-2 "a : number" qualified "Opts.a" in TypeScript:api.d.ts:interface:Opts
+symbol TypeScript:main.ts:function:run 3-3 "function run(o: Opts): Shape"
+symbol TypeScript:types/index.d.ts:interface:Shape 1-1 "interface Shape"
+symbol TypeScript:types/index.d.ts:field:Shape.w 1-1 "w : number" qualified "Shape.w" in TypeScript:types/index.d.ts:interface:Shape
+symbol TypeScript:types/index.d.ts:function:mk 2-2 "function mk(): Shape"
+CONTAINS TypeScript:api.d.ts:interface:Opts -> TypeScript:api.d.ts:field:Opts.a exact 1 file/symbol
+CONTAINS TypeScript:types/index.d.ts:interface:Shape -> TypeScript:types/index.d.ts:field:Shape.w exact 1 file/symbol
+DEFINES file:api.d.ts -> TypeScript:api.d.ts:field:Opts.a exact 1 file/symbol
+DEFINES file:api.d.ts -> TypeScript:api.d.ts:function:fetchIt exact 1 file/symbol
+DEFINES file:api.d.ts -> TypeScript:api.d.ts:interface:Opts exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+DEFINES file:types/index.d.ts -> TypeScript:types/index.d.ts:field:Shape.w exact 1 file/symbol
+DEFINES file:types/index.d.ts -> TypeScript:types/index.d.ts:function:mk exact 1 file/symbol
+DEFINES file:types/index.d.ts -> TypeScript:types/index.d.ts:interface:Shape exact 1 file/symbol
+IMPORTS file:main.ts -> external:import:./api name_only 0.8 external/external
+IMPORTS file:main.ts -> external:import:./types name_only 0.8 external/external
+RETURNS_TYPE TypeScript:types/index.d.ts:function:mk -> TypeScript:types/index.d.ts:interface:Shape exact 0.85 file/symbol
+USES_TYPE TypeScript:types/index.d.ts:function:mk -> TypeScript:types/index.d.ts:interface:Shape exact 0.85 file/symbol
+records sha256 9998a922258378c4606a21d9152beddb0702fff3ac5b6da4f8bee834058f4a34

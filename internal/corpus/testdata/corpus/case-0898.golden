@@ -1,0 +1,26 @@
+stats files=3 parsed=3 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a/v1.ts" TypeScript
+file "a/v2.ts" TypeScript
+file "b/spec.ts" TypeScript
+symbol TypeScript:a/v1.ts:function:shorthand 1-4 "function shorthand()"
+symbol TypeScript:a/v1.ts:function:plain 5-8 "function plain()"
+symbol TypeScript:a/v1.ts:function:submit 9-9 "function submit(x: unknown)"
+symbol TypeScript:a/v2.ts:function:ctl 2-4 "function ctl()"
+symbol TypeScript:a/v2.ts:function:submit2 5-5 "function submit2(x: unknown)"
+symbol TypeScript:b/spec.ts:function:requestId 1-1 "function requestId(): string"
+symbol TypeScript:b/spec.ts:function:other 2-2 "function other(): string"
+CALLS TypeScript:a/v1.ts:function:plain -> TypeScript:a/v1.ts:function:submit exact 0.92 file/symbol
+CALLS TypeScript:a/v1.ts:function:plain -> TypeScript:b/spec.ts:function:other name_only 0.68 workspace/symbol
+CALLS TypeScript:a/v1.ts:function:shorthand -> TypeScript:a/v1.ts:function:submit exact 0.92 file/symbol
+CALLS TypeScript:a/v2.ts:function:ctl -> TypeScript:a/v2.ts:function:submit2 exact 0.92 file/symbol
+CALLS TypeScript:a/v2.ts:function:ctl -> TypeScript:b/spec.ts:function:requestId import_resolved 0.86 module/symbol
+DEFINES file:a/v1.ts -> TypeScript:a/v1.ts:function:plain exact 1 file/symbol
+DEFINES file:a/v1.ts -> TypeScript:a/v1.ts:function:shorthand exact 1 file/symbol
+DEFINES file:a/v1.ts -> TypeScript:a/v1.ts:function:submit exact 1 file/symbol
+DEFINES file:a/v2.ts -> TypeScript:a/v2.ts:function:ctl exact 1 file/symbol
+DEFINES file:a/v2.ts -> TypeScript:a/v2.ts:function:submit2 exact 1 file/symbol
+DEFINES file:b/spec.ts -> TypeScript:b/spec.ts:function:other exact 1 file/symbol
+DEFINES file:b/spec.ts -> TypeScript:b/spec.ts:function:requestId exact 1 file/symbol
+IMPORTS file:a/v2.ts -> file:b/spec.ts import_resolved 0.95 module/file
+records sha256 aeffd6555eb9579c585d8c78f7c0fc2e5fd7cf0a5e2e4961150056c184b49d41

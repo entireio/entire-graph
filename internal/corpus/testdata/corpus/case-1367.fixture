@@ -1,0 +1,11 @@
+fixture-archive v1
+file "binary.py" 11 base64
+AP/+gGJpbmFyeQA=
+file "empty.py" 0
+
+file "pkg/__init__.py" 0
+
+file "pkg/a.py" 22
+def f():
+    return 1
+

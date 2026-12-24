@@ -1,0 +1,67 @@
+stats files=1 parsed=1 symbols=18 relations=43 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "sample.dart" Dart
+external external:import:dart:async import "dart:async"
+external external:type:Comparable type "Comparable"
+symbol Dart:sample.dart:type:IntMapper 3-3 "typedef IntMapper = int Function(int)"
+symbol Dart:sample.dart:enum:Status 5-5 "enum Status"
+symbol Dart:sample.dart:class:Animal 7-10 "abstract class Animal"
+symbol Dart:sample.dart:method:Animal.name 8-8 "String get name" qualified "Animal.name" in Dart:sample.dart:class:Animal
+symbol Dart:sample.dart:method:Animal.speak 9-9 "void speak()" qualified "Animal.speak" in Dart:sample.dart:class:Animal
+symbol Dart:sample.dart:trait:Walker 12-14 "mixin Walker"
+symbol Dart:sample.dart:method:Walker.walk 13-13 "void walk()" qualified "Walker.walk" in Dart:sample.dart:trait:Walker
+symbol Dart:sample.dart:class:Dog 16-39 "class Dog extends Animal with Walker implements Comparable<Dog>"
+symbol Dart:sample.dart:method:Dog.Dog 18-18 "Dog(this._name)" qualified "Dog.Dog" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.named 19-19 "factory Dog.named(String n)" qualified "Dog.named" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.name 22-22 "String get name" qualified "Dog.name" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.speak 25-27 "void speak()" qualified "Dog.speak" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.compareTo 30-30 "int compareTo(Dog other)" qualified "Dog.compareTo" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.fetch 32-38 "Future<void> fetch({ required String id, int retries = 3, })" qualified "Dog.fetch" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:type:DogExt 41-43 "extension DogExt on Dog"
+symbol Dart:sample.dart:method:DogExt.bark 42-42 "void bark()" qualified "DogExt.bark" in Dart:sample.dart:type:DogExt
+symbol Dart:sample.dart:class:Id 45-47 "extension type Id(int value)"
+symbol Dart:sample.dart:method:Id.doubled 46-46 "int doubled()" qualified "Id.doubled" in Dart:sample.dart:class:Id
+CALLS Dart:sample.dart:method:Dog.fetch -> Dart:sample.dart:method:Dog.speak exact 0.92 file/symbol
+CALLS Dart:sample.dart:method:Dog.speak -> Dart:sample.dart:method:Walker.walk exact 0.92 file/symbol
+CALLS Dart:sample.dart:method:DogExt.bark -> Dart:sample.dart:method:Dog.speak name_only 0.62 file/symbol
+CONSTRUCTS Dart:sample.dart:method:Dog.named -> Dart:sample.dart:class:Dog exact 0.92 file/symbol
+CONTAINS Dart:sample.dart:class:Animal -> Dart:sample.dart:method:Animal.name exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Animal -> Dart:sample.dart:method:Animal.speak exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.Dog exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.compareTo exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.fetch exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.name exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.named exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.speak exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Id -> Dart:sample.dart:method:Id.doubled exact 1 file/symbol
+CONTAINS Dart:sample.dart:trait:Walker -> Dart:sample.dart:method:Walker.walk exact 1 file/symbol
+CONTAINS Dart:sample.dart:type:DogExt -> Dart:sample.dart:method:DogExt.bark exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:class:Animal exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:class:Dog exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:class:Id exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:enum:Status exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Animal.name exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Animal.speak exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.Dog exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.compareTo exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.fetch exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.name exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.named exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.speak exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:DogExt.bark exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Id.doubled exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Walker.walk exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:trait:Walker exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:type:DogExt exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:type:IntMapper exact 1 file/symbol
+EXTENDS Dart:sample.dart:class:Dog -> Dart:sample.dart:class:Animal exact 0.9 file/symbol
+IMPLEMENTS Dart:sample.dart:class:Dog -> external:type:Comparable name_only 0.8 external/external
+IMPLEMENTS Dart:sample.dart:class:Dog -> Dart:sample.dart:trait:Walker exact 0.9 file/symbol
+IMPORTS file:sample.dart -> external:import:dart:async name_only 0.8 external/external
+INHERITS Dart:sample.dart:class:Dog -> Dart:sample.dart:class:Animal exact 0.9 file/symbol
+OVERRIDES Dart:sample.dart:method:Dog.name -> Dart:sample.dart:method:Animal.name exact 0.85 module/symbol
+OVERRIDES Dart:sample.dart:method:Dog.speak -> Dart:sample.dart:method:Animal.speak exact 0.85 module/symbol
+PARAM_TYPE Dart:sample.dart:method:Dog.compareTo -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
+USES_TYPE Dart:sample.dart:method:Dog.compareTo -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
+USES_TYPE Dart:sample.dart:method:Dog.named -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
+records sha256 ddb18508bf908fddcadb42f7b2d759857bd7764163058a5a9206368474600da0

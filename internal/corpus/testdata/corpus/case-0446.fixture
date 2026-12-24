@@ -1,0 +1,12 @@
+fixture-archive v1
+file "s.sh" 218
+#!/bin/bash
+helper() { echo 1; }
+argfn() { echo 2; }
+testfn() { echo 3; }
+plain() { echo 4; }
+a() { x=$(helper); echo "$x"; }
+b() { echo "at $(argfn)"; }
+c() { if [ "$(testfn)" = x ]; then echo y; fi; }
+d() { plain; }
+

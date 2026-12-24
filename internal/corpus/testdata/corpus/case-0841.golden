@@ -1,0 +1,56 @@
+stats files=3 parsed=3 symbols=12 relations=38 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Factory.java" Java
+file "Gateway.java" Java
+file "User.java" Java
+symbol Java:Factory.java:class:Factory 2-5 "public class Factory"
+symbol Java:Factory.java:method:Factory.create 3-3 "public Gateway create()" qualified "Factory.create" in Java:Factory.java:class:Factory
+symbol Java:Factory.java:method:Factory.builder 4-4 "public static Factory builder()" qualified "Factory.builder" in Java:Factory.java:class:Factory
+symbol Java:Gateway.java:class:Gateway 2-5 "public class Gateway"
+symbol Java:Gateway.java:method:Gateway.charge 3-3 "public void charge()" qualified "Gateway.charge" in Java:Gateway.java:class:Gateway
+symbol Java:Gateway.java:method:Gateway.self 4-4 "public Gateway self()" qualified "Gateway.self" in Java:Gateway.java:class:Gateway
+symbol Java:User.java:class:User 2-8 "public class User"
+symbol Java:User.java:method:User.chained 3-3 "public void chained(Factory factory)" qualified "User.chained" in Java:User.java:class:User
+symbol Java:User.java:method:User.viaNew 4-4 "public void viaNew()" qualified "User.viaNew" in Java:User.java:class:User
+symbol Java:User.java:method:User.viaCast 5-5 "public void viaCast(Object o)" qualified "User.viaCast" in Java:User.java:class:User
+symbol Java:User.java:method:User.staticChain 6-6 "public void staticChain()" qualified "User.staticChain" in Java:User.java:class:User
+symbol Java:User.java:method:User.ctl 7-7 "public void ctl(Gateway g)" qualified "User.ctl" in Java:User.java:class:User
+CALLS Java:User.java:method:User.chained -> Java:Factory.java:method:Factory.create type_inferred 0.83 module/symbol
+CALLS Java:User.java:method:User.ctl -> Java:Gateway.java:method:Gateway.charge type_inferred 0.83 module/symbol
+CALLS Java:User.java:method:User.staticChain -> Java:Factory.java:method:Factory.builder type_inferred 0.82 module/symbol
+CALLS Java:User.java:method:User.viaNew -> Java:Gateway.java:method:Gateway.charge type_inferred 0.78 module/symbol
+CONSTRUCTS Java:Factory.java:method:Factory.builder -> Java:Factory.java:class:Factory import_resolved 0.86 module/symbol
+CONSTRUCTS Java:Factory.java:method:Factory.create -> Java:Gateway.java:class:Gateway import_resolved 0.86 module/symbol
+CONSTRUCTS Java:User.java:method:User.viaNew -> Java:Gateway.java:class:Gateway import_resolved 0.86 module/symbol
+CONTAINS Java:Factory.java:class:Factory -> Java:Factory.java:method:Factory.builder exact 1 file/symbol
+CONTAINS Java:Factory.java:class:Factory -> Java:Factory.java:method:Factory.create exact 1 file/symbol
+CONTAINS Java:Gateway.java:class:Gateway -> Java:Gateway.java:method:Gateway.charge exact 1 file/symbol
+CONTAINS Java:Gateway.java:class:Gateway -> Java:Gateway.java:method:Gateway.self exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.chained exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.ctl exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.staticChain exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.viaCast exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.viaNew exact 1 file/symbol
+DEFINES file:Factory.java -> Java:Factory.java:class:Factory exact 1 file/symbol
+DEFINES file:Factory.java -> Java:Factory.java:method:Factory.builder exact 1 file/symbol
+DEFINES file:Factory.java -> Java:Factory.java:method:Factory.create exact 1 file/symbol
+DEFINES file:Gateway.java -> Java:Gateway.java:class:Gateway exact 1 file/symbol
+DEFINES file:Gateway.java -> Java:Gateway.java:method:Gateway.charge exact 1 file/symbol
+DEFINES file:Gateway.java -> Java:Gateway.java:method:Gateway.self exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:class:User exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.chained exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.staticChain exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.viaCast exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.viaNew exact 1 file/symbol
+PARAM_TYPE Java:User.java:method:User.chained -> Java:Factory.java:class:Factory import_resolved 0.85 module/symbol
+PARAM_TYPE Java:User.java:method:User.ctl -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:Factory.java:method:Factory.builder -> Java:Factory.java:class:Factory import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:Factory.java:method:Factory.create -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:Gateway.java:method:Gateway.self -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+USES_TYPE Java:Factory.java:method:Factory.builder -> Java:Factory.java:class:Factory import_resolved 0.85 module/symbol
+USES_TYPE Java:Factory.java:method:Factory.create -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+USES_TYPE Java:Gateway.java:method:Gateway.self -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.chained -> Java:Factory.java:class:Factory import_resolved 0.85 module/symbol
+USES_TYPE Java:User.java:method:User.ctl -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+records sha256 499edf55fc33e13aa5a0497d4d798b0d5b81f97fda3f610e657fc791f1fb92a1

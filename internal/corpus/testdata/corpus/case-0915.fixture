@@ -1,0 +1,20 @@
+fixture-archive v1
+file "foo.py" 43
+class Foo:
+    def bar(self):
+        pass
+
+file "note.md" 106
+---
+type: x
+# comment
+---
+# Title
+See [[other]] and `Foo.bar()` and [x](other.md).
+~~~
+## not heading
+~~~
+
+file "other.md" 8
+# Other
+

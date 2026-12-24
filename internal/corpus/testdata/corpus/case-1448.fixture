@@ -1,0 +1,9 @@
+fixture-archive v1
+file ".scripts/hidden.py" 30
+def hidden_fn():
+    return 1
+
+file "a.py" 26
+def shown():
+    return 1
+

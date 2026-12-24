@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=3 relations=10 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+external external:import:Microsoft.AspNetCore.Mvc import "Microsoft.AspNetCore.Mvc"
+external external:route:/api/Orders/Add route "/api/Orders/Add"
+external external:route:/api/Orders/{id} route "/api/Orders/{id}"
+external external:type:ControllerBase type "ControllerBase"
+symbol C#:a.cs:class:OrdersController 3-15 "[ApiController] [Route(\"api/Orders\")] public class OrdersController : ControllerBase"
+symbol C#:a.cs:method:OrdersController.Get 6-9 "[HttpGet(\"{id}\")] public IActionResult Get(int id)" qualified "OrdersController.Get" in C#:a.cs:class:OrdersController
+symbol C#:a.cs:method:OrdersController.Add 10-14 "[HttpPost] [Route(\"Add\")] public IActionResult Add()" qualified "OrdersController.Add" in C#:a.cs:class:OrdersController
+CONTAINS C#:a.cs:class:OrdersController -> C#:a.cs:method:OrdersController.Add exact 1 file/symbol
+CONTAINS C#:a.cs:class:OrdersController -> C#:a.cs:method:OrdersController.Get exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:OrdersController exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:OrdersController.Add exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:OrdersController.Get exact 1 file/symbol
+EXTENDS C#:a.cs:class:OrdersController -> external:type:ControllerBase name_only 0.7 external/external
+HANDLES_ROUTE C#:a.cs:method:OrdersController.Add -> external:route:/api/Orders/Add pattern 0.7 external/route
+HANDLES_ROUTE C#:a.cs:method:OrdersController.Get -> external:route:/api/Orders/{id} pattern 0.7 external/route
+IMPORTS file:a.cs -> external:import:Microsoft.AspNetCore.Mvc name_only 0.8 external/external
+INHERITS C#:a.cs:class:OrdersController -> external:type:ControllerBase name_only 0.7 external/external
+records sha256 196bb3e11af3e9c64afc17577a9bdcf123a149f33fdae8d4905b438eba8f2273

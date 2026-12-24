@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Haskell=semantic
+file "Geometry.hs" Haskell
+file "Shapes.hs" Haskell
+symbol Haskell:Geometry.hs:function:scale 4-4 "scale x = x * 2"
+symbol Haskell:Shapes.hs:type:Shape 5-5 "data Shape = Circle Double | Square Double"
+symbol Haskell:Shapes.hs:function:area 8-8 "area (Circle r) = 3.14 * r * r"
+symbol Haskell:Shapes.hs:function:totalArea 12-12 "totalArea xs = sum (map area xs)"
+symbol Haskell:Shapes.hs:function:bigger 15-15 "bigger s = scale (area s)"
+CALLS Haskell:Shapes.hs:function:bigger -> Haskell:Geometry.hs:function:scale import_resolved 0.86 module/symbol
+CALLS Haskell:Shapes.hs:function:bigger -> Haskell:Shapes.hs:function:area exact 0.92 file/symbol
+CALLS Haskell:Shapes.hs:function:totalArea -> Haskell:Shapes.hs:function:area exact 0.92 file/symbol
+DEFINES file:Geometry.hs -> Haskell:Geometry.hs:function:scale exact 1 file/symbol
+DEFINES file:Shapes.hs -> Haskell:Shapes.hs:function:area exact 1 file/symbol
+DEFINES file:Shapes.hs -> Haskell:Shapes.hs:function:bigger exact 1 file/symbol
+DEFINES file:Shapes.hs -> Haskell:Shapes.hs:function:totalArea exact 1 file/symbol
+DEFINES file:Shapes.hs -> Haskell:Shapes.hs:type:Shape exact 1 file/symbol
+records sha256 58be669ab2a2d36ac9c558dae7ff7e8cd956f33c0a9a1f180c5ee298d5358d35

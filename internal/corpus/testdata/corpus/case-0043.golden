@@ -1,0 +1,23 @@
+stats files=7 parsed=7 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a/__init__.py" Python
+file "a/b/__init__.py" Python
+file "a/b/utils.py" Python
+file "c/__init__.py" Python
+file "c/b/__init__.py" Python
+file "c/b/utils.py" Python
+file "main.py" Python
+symbol Python:a/b/utils.py:function:helper 1-2 "def helper()"
+symbol Python:a/b/utils.py:class:Settings 5-6 "class Settings"
+symbol Python:c/b/utils.py:function:helper 1-2 "def helper()"
+symbol Python:c/b/utils.py:class:Settings 5-6 "class Settings"
+symbol Python:main.py:function:go 4-5 "def go()"
+CALLS Python:main.py:function:go -> Python:a/b/utils.py:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS Python:a/b/utils.py:function:helper -> Python:main.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:a/b/utils.py -> Python:a/b/utils.py:class:Settings exact 1 file/symbol
+DEFINES file:a/b/utils.py -> Python:a/b/utils.py:function:helper exact 1 file/symbol
+DEFINES file:c/b/utils.py -> Python:c/b/utils.py:class:Settings exact 1 file/symbol
+DEFINES file:c/b/utils.py -> Python:c/b/utils.py:function:helper exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+IMPORTS file:main.py -> file:a/b/utils.py import_resolved 0.88 module/file
+records sha256 e586f03819216d6a00c357d0c622473fbd8d41df0ee8f992d7e34e157f2c1754

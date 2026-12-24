@@ -1,0 +1,7 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "s.sql"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 19 near \"PACKAGE BODY hr_pkg AS\"; error ERROR at line 2 column 22 near \"IS\"; error ERROR at line 4 column 43 near \";\"; error ERROR at line 5 column 7 near \"load_emp\"; error ERROR at line 6 column 3 near \"FUNCTION cnt RETURN NUMBER IS\\n    n NUMBER;\""
+file "s.sql" SQL
+symbol SQL:s.sql:function:load_emp 1-5 "CREATE OR REPLACE PACKAGE BODY hr_pkg AS PROCEDURE load_emp IS BEGIN INSERT INTO emp_copy SELECT * FROM emp; END"
+DEFINES file:s.sql -> SQL:s.sql:function:load_emp exact 1 file/symbol
+records sha256 b01569505d50aee8be8cfd995eb3c82f57c38bda4cd82b6e571a908d18d2d40a

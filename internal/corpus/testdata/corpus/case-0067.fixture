@@ -1,0 +1,6 @@
+fixture-archive v1
+file "schema.sql" 218
+CREATE TABLE customer (id INT PRIMARY KEY);
+CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT REFERENCES customer(id));
+CREATE VIEW v_orders AS SELECT o.id FROM orders o JOIN customer c ON c.id = o.customer_id;
+

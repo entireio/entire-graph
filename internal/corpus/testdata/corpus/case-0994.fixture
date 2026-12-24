@@ -1,0 +1,22 @@
+fixture-archive v1
+file "app.py" 58
+from widget import Widget
+
+def run():
+    return Widget()
+
+file "widget.py" 197
+def make(w: "Widget"):
+    return w
+
+def make2(w: Widget):
+    return w.draw()
+
+class Widget:
+    def draw(self):
+        return 1
+
+class Helper:
+    def make(self):
+        return Widget().draw()
+

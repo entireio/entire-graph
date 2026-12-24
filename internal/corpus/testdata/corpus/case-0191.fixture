@@ -1,0 +1,137 @@
+fixture-archive v1
+file "svc.py" 1398
+def svc():
+    dep_00()
+    dep_01()
+    dep_02()
+    dep_03()
+    dep_04()
+    dep_05()
+    dep_06()
+    dep_07()
+    dep_08()
+    dep_09()
+    dep_10()
+    dep_11()
+    dep_12()
+    dep_13()
+    dep_14()
+    dep_15()
+    dep_16()
+    dep_17()
+    dep_18()
+    dep_19()
+    dep_20()
+    dep_21()
+    dep_22()
+    dep_23()
+    dep_24()
+    dep_25()
+    dep_26()
+    dep_27()
+    dep_28()
+    dep_29()
+
+def dep_00():
+    return 0
+
+def dep_01():
+    return 1
+
+def dep_02():
+    return 2
+
+def dep_03():
+    return 3
+
+def dep_04():
+    return 4
+
+def dep_05():
+    return 5
+
+def dep_06():
+    return 6
+
+def dep_07():
+    return 7
+
+def dep_08():
+    return 8
+
+def dep_09():
+    return 9
+
+def dep_10():
+    return 10
+
+def dep_11():
+    return 11
+
+def dep_12():
+    return 12
+
+def dep_13():
+    return 13
+
+def dep_14():
+    return 14
+
+def dep_15():
+    return 15
+
+def dep_16():
+    return 16
+
+def dep_17():
+    return 17
+
+def dep_18():
+    return 18
+
+def dep_19():
+    return 19
+
+def dep_20():
+    return 20
+
+def dep_21():
+    return 21
+
+def dep_22():
+    return 22
+
+def dep_23():
+    return 23
+
+def dep_24():
+    return 24
+
+def dep_25():
+    return 25
+
+def dep_26():
+    return 26
+
+def dep_27():
+    return 27
+
+def dep_28():
+    return 28
+
+def dep_29():
+    return 29
+
+def caller_0():
+    return svc()
+
+def caller_1():
+    return svc()
+
+def caller_2():
+    return svc()
+
+def caller_3():
+    return svc()
+
+

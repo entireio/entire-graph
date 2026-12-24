@@ -1,0 +1,16 @@
+fixture-archive v1
+file "lib.sh" 32
+#!/bin/bash
+build() { echo b; }
+
+file "main.sh" 100
+#!/bin/bash
+source ./lib.sh
+main() {
+  build
+  local v=$(build)
+  ./lib.sh
+  out=$(./lib.sh)
+}
+main
+

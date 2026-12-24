@@ -1,0 +1,43 @@
+stats files=7 parsed=7 symbols=12 relations=20 partial_failures=0 completeness=ok
+languages Python=semantic Swift=semantic
+file "Dup.swift" Swift
+file "Inner.swift" Swift
+file "a.py" Python
+file "b.swift" Swift
+file "dup.py" Python
+file "pyonly.py" Python
+file "usedup.py" Python
+external external:import:dup.Dup import "dup.Dup"
+symbol Swift:Dup.swift:class:Dup 1-3 "class Dup"
+symbol Swift:Dup.swift:method:Dup.go 2-2 "static func go() -> Int" qualified "Dup.go" in Swift:Dup.swift:class:Dup
+symbol Swift:Inner.swift:class:Inner 1-3 "class Inner"
+symbol Swift:Inner.swift:method:Inner.go 2-2 "static func go() -> Int" qualified "Inner.go" in Swift:Inner.swift:class:Inner
+symbol Python:a.py:function:use 1-2 "def use()"
+symbol Python:a.py:function:use2 4-5 "def use2()"
+symbol Swift:b.swift:function:useIt 1-3 "func useIt() -> Int"
+symbol Python:dup.py:class:Dup 1-4 "class Dup"
+symbol Python:dup.py:method:Dup.go 2-4 "def go()" qualified "Dup.go" in Python:dup.py:class:Dup
+symbol Python:pyonly.py:class:PyOnly 1-4 "class PyOnly"
+symbol Python:pyonly.py:method:PyOnly.go 2-4 "def go()" qualified "PyOnly.go" in Python:pyonly.py:class:PyOnly
+symbol Python:usedup.py:function:call_dup 3-4 "def call_dup()"
+CALLS Python:usedup.py:function:call_dup -> Python:dup.py:method:Dup.go type_inferred 0.82 module/symbol
+CONTAINS Python:dup.py:class:Dup -> Python:dup.py:method:Dup.go exact 1 file/symbol
+CONTAINS Python:pyonly.py:class:PyOnly -> Python:pyonly.py:method:PyOnly.go exact 1 file/symbol
+CONTAINS Swift:Dup.swift:class:Dup -> Swift:Dup.swift:method:Dup.go exact 1 file/symbol
+CONTAINS Swift:Inner.swift:class:Inner -> Swift:Inner.swift:method:Inner.go exact 1 file/symbol
+DEFINES file:Dup.swift -> Swift:Dup.swift:class:Dup exact 1 file/symbol
+DEFINES file:Dup.swift -> Swift:Dup.swift:method:Dup.go exact 1 file/symbol
+DEFINES file:Inner.swift -> Swift:Inner.swift:class:Inner exact 1 file/symbol
+DEFINES file:Inner.swift -> Swift:Inner.swift:method:Inner.go exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:use exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:use2 exact 1 file/symbol
+DEFINES file:b.swift -> Swift:b.swift:function:useIt exact 1 file/symbol
+DEFINES file:dup.py -> Python:dup.py:class:Dup exact 1 file/symbol
+DEFINES file:dup.py -> Python:dup.py:method:Dup.go exact 1 file/symbol
+DEFINES file:pyonly.py -> Python:pyonly.py:class:PyOnly exact 1 file/symbol
+DEFINES file:pyonly.py -> Python:pyonly.py:method:PyOnly.go exact 1 file/symbol
+DEFINES file:usedup.py -> Python:usedup.py:function:call_dup exact 1 file/symbol
+IMPORTS file:usedup.py -> external:import:dup.Dup name_only 0.8 external/external
+IMPORTS file:usedup.py -> file:dup.py import_resolved 0.88 module/file
+SIMILAR_TO Swift:Dup.swift:method:Dup.go -> Swift:Inner.swift:method:Inner.go pattern 1 workspace/symbol
+records sha256 91d5c56676811141e60834d64c480dcacd7cb1a54aa4b1482503958cc0c255e1

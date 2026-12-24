@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/notify.py" Python
+file "tests/test_notify.py" Python
+external external:import:datetime import "datetime"
+external external:import:datetime.timedelta import "datetime.timedelta"
+external external:symbol:datetime.timedelta symbol "datetime.timedelta"
+symbol Python:src/notify.py:function:compute_fire_date 4-11 "def compute_fire_date(cycle_start, cycle_day, hour)"
+symbol Python:src/notify.py:function:schedule_notification_for_cycle_day 14-18 "def schedule_notification_for_cycle_day(center, cycle_start, cycle_day, hour)"
+symbol Python:src/notify.py:function:schedule_default_cycle_day_notification 21-22 "def schedule_default_cycle_day_notification(center, cycle_start)"
+symbol Python:tests/test_notify.py:function:test_schedule_notification_for_cycle_day_fire_date 4-5 "def test_schedule_notification_for_cycle_day_fire_date()"
+symbol Python:tests/test_notify.py:function:test_schedule_notification_cycle_day_default 8-9 "def test_schedule_notification_cycle_day_default()"
+symbol Python:tests/test_notify.py:function:test_fire_date_computed_for_cycle_day 12-13 "def test_fire_date_computed_for_cycle_day()"
+symbol Python:tests/test_notify.py:function:test_notification_cycle_day_bad_hour 16-17 "def test_notification_cycle_day_bad_hour()"
+symbol Python:tests/test_notify.py:function:test_schedule_notification_fire_date_next_day 20-21 "def test_schedule_notification_fire_date_next_day()"
+CALLS Python:src/notify.py:function:compute_fire_date -> external:symbol:datetime.timedelta import_external 0.78 external/external
+CALLS Python:src/notify.py:function:schedule_default_cycle_day_notification -> Python:src/notify.py:function:schedule_notification_for_cycle_day exact 0.92 file/symbol
+CALLS Python:src/notify.py:function:schedule_notification_for_cycle_day -> Python:src/notify.py:function:compute_fire_date exact 0.92 file/symbol
+CALLS Python:tests/test_notify.py:function:test_fire_date_computed_for_cycle_day -> Python:src/notify.py:function:compute_fire_date import_resolved 0.86 module/symbol
+CALLS Python:tests/test_notify.py:function:test_notification_cycle_day_bad_hour -> Python:src/notify.py:function:compute_fire_date import_resolved 0.86 module/symbol
+CALLS Python:tests/test_notify.py:function:test_schedule_notification_cycle_day_default -> Python:src/notify.py:function:schedule_default_cycle_day_notification import_resolved 0.86 module/symbol
+CALLS Python:tests/test_notify.py:function:test_schedule_notification_fire_date_next_day -> Python:src/notify.py:function:compute_fire_date import_resolved 0.86 module/symbol
+CALLS Python:tests/test_notify.py:function:test_schedule_notification_for_cycle_day_fire_date -> Python:src/notify.py:function:schedule_notification_for_cycle_day import_resolved 0.86 module/symbol
+DATA_FLOWS Python:src/notify.py:function:schedule_default_cycle_day_notification -> Python:src/notify.py:function:schedule_notification_for_cycle_day exact 0.7 file/symbol
+DATA_FLOWS Python:src/notify.py:function:schedule_notification_for_cycle_day -> Python:src/notify.py:function:compute_fire_date exact 0.7 file/symbol
+DATA_FLOWS Python:src/notify.py:function:schedule_notification_for_cycle_day -> Python:src/notify.py:function:schedule_default_cycle_day_notification exact 0.75 file/symbol
+DEFINES file:src/notify.py -> Python:src/notify.py:function:compute_fire_date exact 1 file/symbol
+DEFINES file:src/notify.py -> Python:src/notify.py:function:schedule_default_cycle_day_notification exact 1 file/symbol
+DEFINES file:src/notify.py -> Python:src/notify.py:function:schedule_notification_for_cycle_day exact 1 file/symbol
+DEFINES file:tests/test_notify.py -> Python:tests/test_notify.py:function:test_fire_date_computed_for_cycle_day exact 1 file/symbol
+DEFINES file:tests/test_notify.py -> Python:tests/test_notify.py:function:test_notification_cycle_day_bad_hour exact 1 file/symbol
+DEFINES file:tests/test_notify.py -> Python:tests/test_notify.py:function:test_schedule_notification_cycle_day_default exact 1 file/symbol
+DEFINES file:tests/test_notify.py -> Python:tests/test_notify.py:function:test_schedule_notification_fire_date_next_day exact 1 file/symbol
+DEFINES file:tests/test_notify.py -> Python:tests/test_notify.py:function:test_schedule_notification_for_cycle_day_fire_date exact 1 file/symbol
+IMPORTS file:src/notify.py -> external:import:datetime name_only 0.8 external/external
+IMPORTS file:src/notify.py -> external:import:datetime.timedelta name_only 0.8 external/external
+IMPORTS file:tests/test_notify.py -> file:src/notify.py import_resolved 0.88 module/file
+records sha256 f8d0c8b3f5b9db012dd0c24f1021d282a546e9400326864577ba8e3f2d0da7b8

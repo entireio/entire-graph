@@ -1,0 +1,17 @@
+fixture-archive v1
+file "lib/index.ts" 99
+export { alpha } from "./y";
+export { beta as renamed } from "./y";
+export type { T1 } from "./y";
+
+file "lib/y.ts" 112
+export function alpha() {} export function beta() {} export type T1 = number; export default function dflt() {}
+
+file "star.ts" 25
+export * from "./lib/y";
+
+file "use.ts" 126
+import { alpha, renamed } from "./lib";
+import { beta } from "./star";
+export function user() { alpha(); renamed(); beta(); }
+

@@ -1,0 +1,9 @@
+fixture-archive v1
+file "t.jl" 123
+abstract type Animal end
+abstract type Dog <: Animal end
+struct Cat <: Animal
+    name::String
+end
+struct Puppy <: Dog end
+

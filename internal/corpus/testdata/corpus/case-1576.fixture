@@ -1,0 +1,26 @@
+fixture-archive v1
+file "billing.py" 139
+def invoice(order):
+    return order.lines
+
+def rounding(amount):
+    return round(amount, 2)
+
+def currency(code):
+    return code.upper()
+
+file "other1.py" 72
+def invoice_helper_1(x):
+    """invoice invoice invoice"""
+    return x
+
+file "other2.py" 72
+def invoice_helper_2(x):
+    """invoice invoice invoice"""
+    return x
+
+file "other3.py" 72
+def invoice_helper_3(x):
+    """invoice invoice invoice"""
+    return x
+

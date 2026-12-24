@@ -1,0 +1,46 @@
+stats files=2 parsed=2 symbols=11 relations=30 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "repo.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:repo.ts:interface:Repo 1-1 "interface Repo"
+symbol TypeScript:repo.ts:class:SqlRepo 2-4 "class SqlRepo implements Repo"
+symbol TypeScript:repo.ts:method:SqlRepo.find 3-3 "find(id: number): string" qualified "SqlRepo.find" in TypeScript:repo.ts:class:SqlRepo
+symbol TypeScript:repo.ts:class:MemRepo 5-7 "class MemRepo implements Repo"
+symbol TypeScript:repo.ts:method:MemRepo.find 6-6 "find(id: number): string" qualified "MemRepo.find" in TypeScript:repo.ts:class:MemRepo
+symbol TypeScript:repo.ts:class:Shape 8-10 "abstract class Shape"
+symbol TypeScript:repo.ts:method:Shape.area 9-9 "abstract area(): number" qualified "Shape.area" in TypeScript:repo.ts:class:Shape
+symbol TypeScript:repo.ts:class:Sq 11-13 "class Sq extends Shape"
+symbol TypeScript:repo.ts:method:Sq.area 12-12 "area(): number" qualified "Sq.area" in TypeScript:repo.ts:class:Sq
+symbol TypeScript:svc.ts:function:get 2-2 "function get(r: Repo)"
+symbol TypeScript:svc.ts:function:size 3-3 "function size(s: Shape)"
+CALLS TypeScript:svc.ts:function:get -> TypeScript:repo.ts:method:MemRepo.find type_inferred 0.7 module/symbol
+CALLS TypeScript:svc.ts:function:get -> TypeScript:repo.ts:method:SqlRepo.find type_inferred 0.7 module/symbol
+CALLS TypeScript:svc.ts:function:size -> TypeScript:repo.ts:method:Shape.area type_inferred 0.83 module/symbol
+CALLS TypeScript:svc.ts:function:size -> TypeScript:repo.ts:method:Sq.area type_inferred 0.72 module/symbol
+CONTAINS TypeScript:repo.ts:class:MemRepo -> TypeScript:repo.ts:method:MemRepo.find exact 1 file/symbol
+CONTAINS TypeScript:repo.ts:class:Shape -> TypeScript:repo.ts:method:Shape.area exact 1 file/symbol
+CONTAINS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:method:SqlRepo.find exact 1 file/symbol
+CONTAINS TypeScript:repo.ts:class:Sq -> TypeScript:repo.ts:method:Sq.area exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:MemRepo exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Shape exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Sq exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:SqlRepo exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:interface:Repo exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:MemRepo.find exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Shape.area exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Sq.area exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:SqlRepo.find exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:function:get exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:function:size exact 1 file/symbol
+EXTENDS TypeScript:repo.ts:class:Sq -> TypeScript:repo.ts:class:Shape exact 0.9 file/symbol
+IMPLEMENTS TypeScript:repo.ts:class:MemRepo -> TypeScript:repo.ts:interface:Repo exact 0.9 file/symbol
+IMPLEMENTS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:interface:Repo exact 0.9 file/symbol
+IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95 module/file
+INHERITS TypeScript:repo.ts:class:Sq -> TypeScript:repo.ts:class:Shape exact 0.9 file/symbol
+OVERRIDES TypeScript:repo.ts:method:Sq.area -> TypeScript:repo.ts:method:Shape.area exact 0.85 module/symbol
+PARAM_TYPE TypeScript:svc.ts:function:get -> TypeScript:repo.ts:interface:Repo import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:svc.ts:function:size -> TypeScript:repo.ts:class:Shape import_resolved 0.85 module/symbol
+SIMILAR_TO TypeScript:repo.ts:method:MemRepo.find -> TypeScript:repo.ts:method:SqlRepo.find pattern 1 workspace/symbol
+USES_TYPE TypeScript:svc.ts:function:get -> TypeScript:repo.ts:interface:Repo import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:svc.ts:function:size -> TypeScript:repo.ts:class:Shape import_resolved 0.85 module/symbol
+records sha256 61a2f11d634eb71b3920b3880bfc63a1ef5e503c978c375d81a1932d280de695

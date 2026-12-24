@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "tok.go" Go
+file "tok_test.go" Go
+external external:import:testing import "testing"
+symbol Go Module:go.mod:module:ex 1-1 "module ex"
+symbol Go:tok.go:function:RefreshToken 3-3 "func RefreshToken(s string) string"
+symbol Go:tok_test.go:function:TestRefreshToken 5-9 "func TestRefreshToken(t *testing.T)"
+CALLS Go:tok_test.go:function:TestRefreshToken -> Go:tok.go:function:RefreshToken package 0.8 module/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex exact 1 file/symbol
+DEFINES file:tok.go -> Go:tok.go:function:RefreshToken exact 1 file/symbol
+DEFINES file:tok_test.go -> Go:tok_test.go:function:TestRefreshToken exact 1 file/symbol
+IMPORTS file:tok_test.go -> external:import:testing name_only 0.8 external/external
+TESTS Go:tok_test.go:function:TestRefreshToken -> Go:tok.go:function:RefreshToken name_only 0.8 module/symbol
+records sha256 ca1653304afe481e6bca9b063cc66f147ba372d28b628884694537efb07677fc

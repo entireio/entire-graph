@@ -1,0 +1,84 @@
+fixture-archive v1
+file "py/app/__init__.py" 0
+
+file "py/app/main.py" 71
+from lib.arr import used
+def run():
+    used(1)
+    return validate(3)
+
+file "py/lib/__init__.py" 0
+
+file "py/lib/arr.py" 60
+def validate(x):
+    return x > 0
+def used(x):
+    return x
+
+file "req/app/main2.js" 158
+const { used } = require("../lib/arr");
+const arr = require("../lib/arr");
+function runjs() {
+  used(1);
+  return arr.other(2);
+}
+module.exports = { runjs };
+
+file "req/lib/arr.js" 97
+function used(x) { return x; }
+function other(x) { return x; }
+module.exports = { used, other };
+
+file "req2/app/main2.js" 107
+const { used } = require("../lib/arr");
+function runjs() {
+  return used(1);
+}
+module.exports = { runjs };
+
+file "req2/app/main3.js" 87
+const { used } = require("../lib/arr");
+export function runjs3() {
+  return used(1);
+}
+
+file "req2/lib/arr.js" 97
+function used(x) { return x; }
+function other(x) { return x; }
+module.exports = { used, other };
+
+file "req3/app/main2.js" 107
+const { used } = require("../lib/arr");
+function runjs() {
+  return used(1);
+}
+module.exports = { runjs };
+
+file "req3/app/main4.js" 82
+import { used } from "../lib/arr";
+export function runesm() {
+  return used(1);
+}
+
+file "req3/lib/arr.js" 38
+export function used(x) { return x; }
+
+file "ts/app/main.ts" 94
+import { used } from "../lib/arr";
+export function run() {
+  used(1);
+  return validate(3);
+}
+
+file "ts/app/main2.js" 122
+const { used } = require("../lib/arr");
+function runjs() {
+  used(1);
+  return validate(3);
+}
+module.exports = { runjs };
+
+file "ts/lib/arr.ts" 100
+export function validate(x: number) { return x > 0; }
+export function used(x: number) { return x; }
+

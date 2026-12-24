@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=8 relations=12 partial_failures=0 completeness=ok
+languages OCaml=semantic
+file "a.ml" OCaml
+symbol OCaml:a.ml:function:even 1-2 "let rec even n = if n = 0 then true else odd (n - 1) and odd n = if n = 0 then false else even (n - 1)"
+symbol OCaml:a.ml:function:even2 4-4 "let rec even2 n = if n = 0 then true else even (n - 1)"
+symbol OCaml:a.ml:type:a 6-7 "type a = A | B and b = C of a"
+symbol OCaml:a.ml:type:c 9-9 "type c = D"
+symbol OCaml:a.ml:module:M 11-13 "module M = struct let inner y = even y end"
+symbol OCaml:a.ml:method:M.inner 12-12 "let inner y = even y" qualified "M.inner" in OCaml:a.ml:module:M
+symbol OCaml:a.ml:function:use 15-15 "let use z = M.inner z"
+symbol OCaml:a.ml:function:use2 16-16 "let use2 z = even z"
+CALLS OCaml:a.ml:function:even2 -> OCaml:a.ml:function:even exact 0.92 file/symbol
+CALLS OCaml:a.ml:function:use2 -> OCaml:a.ml:function:even exact 0.92 file/symbol
+CALLS OCaml:a.ml:method:M.inner -> OCaml:a.ml:function:even exact 0.92 file/symbol
+CONTAINS OCaml:a.ml:module:M -> OCaml:a.ml:method:M.inner exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:function:even exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:function:even2 exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:function:use exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:function:use2 exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:method:M.inner exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:module:M exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:type:a exact 1 file/symbol
+DEFINES file:a.ml -> OCaml:a.ml:type:c exact 1 file/symbol
+records sha256 c19fb2ae49675bf8308072163999f05d1f27406af1e1a752e2e46ec25eb492ec

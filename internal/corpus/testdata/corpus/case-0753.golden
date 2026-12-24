@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "svc/svc.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:svc/svc.go:type:Greeter 3-3 "Greeter struct{}"
+symbol Go:svc/svc.go:method:Greeter.Greet 5-5 "func (g *Greeter) Greet()" qualified "Greeter.Greet" in Go:svc/svc.go:type:Greeter
+symbol Go:svc/svc.go:function:ViaVar 7-10 "func ViaVar()"
+symbol Go:svc/svc.go:function:ViaVarPtr 12-15 "func ViaVarPtr()"
+symbol Go:svc/svc.go:function:ViaLit 17-20 "func ViaLit()"
+CALLS Go:svc/svc.go:function:ViaLit -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.85 file/symbol
+CALLS Go:svc/svc.go:function:ViaVarPtr -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.85 file/symbol
+CALLS Go:svc/svc.go:function:ViaVar -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.85 file/symbol
+CONTAINS Go:svc/svc.go:type:Greeter -> Go:svc/svc.go:method:Greeter.Greet exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaLit exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaVar exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaVarPtr exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:method:Greeter.Greet exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:type:Greeter exact 1 file/symbol
+USES_TYPE Go:svc/svc.go:method:Greeter.Greet -> Go:svc/svc.go:type:Greeter exact 0.85 file/symbol
+records sha256 cae71b44f44d2918c9694e0ebdd1bf2ea25d3407da75fad3662afa5e7f6bf073

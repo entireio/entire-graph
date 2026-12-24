@@ -1,0 +1,15 @@
+fixture-archive v1
+file "Client.php" 76
+<?php
+namespace GuzzleHttp;
+class Client { public function get(): void {} }
+
+file "b.php" 198
+<?php
+namespace App\B;
+use GuzzleHttp\Client as HttpClient;
+class B {
+    public function f(HttpClient $c): void { $c->get(); }
+    public function h(): void { $x = new HttpClient(); $x->get(); }
+}
+

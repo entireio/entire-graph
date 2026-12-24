@@ -1,0 +1,28 @@
+stats files=4 parsed=4 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "other.py" Python
+file "svc.py" Python
+file "third.py" Python
+file "user.py" Python
+external external:import:svc.Alpha import "svc.Alpha"
+symbol Python:other.py:class:Beta 1-4 "class Beta"
+symbol Python:other.py:method:Beta.stat 2-4 "def stat(y)" qualified "Beta.stat" in Python:other.py:class:Beta
+symbol Python:svc.py:class:Alpha 1-4 "class Alpha"
+symbol Python:svc.py:method:Alpha.stat 2-4 "def stat(y)" qualified "Alpha.stat" in Python:svc.py:class:Alpha
+symbol Python:third.py:class:Gamma 1-3 "class Gamma"
+symbol Python:third.py:method:Gamma.stat 2-3 "def stat(self, y)" qualified "Gamma.stat" in Python:third.py:class:Gamma
+symbol Python:user.py:function:caller 4-5 "def caller()"
+CALLS Python:user.py:function:caller -> Python:svc.py:method:Alpha.stat type_inferred 0.82 module/symbol
+CONTAINS Python:other.py:class:Beta -> Python:other.py:method:Beta.stat exact 1 file/symbol
+CONTAINS Python:svc.py:class:Alpha -> Python:svc.py:method:Alpha.stat exact 1 file/symbol
+CONTAINS Python:third.py:class:Gamma -> Python:third.py:method:Gamma.stat exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:class:Beta exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:method:Beta.stat exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:class:Alpha exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:method:Alpha.stat exact 1 file/symbol
+DEFINES file:third.py -> Python:third.py:class:Gamma exact 1 file/symbol
+DEFINES file:third.py -> Python:third.py:method:Gamma.stat exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:caller exact 1 file/symbol
+IMPORTS file:user.py -> external:import:svc.Alpha name_only 0.8 external/external
+IMPORTS file:user.py -> file:svc.py import_resolved 0.88 module/file
+records sha256 6d7ce1cf1d615195a5273ca6527aced60aa5a17ca3622a95ddf4fb130d10638a

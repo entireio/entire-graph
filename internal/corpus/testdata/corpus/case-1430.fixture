@@ -1,0 +1,29 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/api.py" 306
+from pkg import billing as _billing
+from pkg.billing import charge
+import pkg.billing as pb
+from pkg import billing
+
+
+def via_alias(x):
+    return _billing.charge(x)
+
+
+def via_import(x):
+    return charge(x)
+
+
+def via_import_as(x):
+    return pb.charge(x)
+
+
+def via_module(x):
+    return billing.charge(x)
+
+file "pkg/billing.py" 42
+def charge(amount):
+    return amount * 2
+

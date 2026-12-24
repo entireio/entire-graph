@@ -1,0 +1,13 @@
+fixture-archive v1
+file ".claude/workflow.js" 89
+function workflowStep() { return 1; }
+function workflowMain() { return workflowStep(); }
+
+file ".kb/engine.js" 120
+function parseThing(a) { return a + 1; }
+function runEngine() { return parseThing(2); }
+module.exports = { runEngine };
+
+file "site.js" 34
+function siteMain() { return 3; }
+

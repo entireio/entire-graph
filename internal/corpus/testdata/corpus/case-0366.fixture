@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.ex" 73
+defmodule Channels do
+  def create_channel(attrs) do
+    attrs
+  end
+end
+
+file "b.ex" 83
+defmodule Api do
+  def full(attrs) do
+    Channels.create_channel(attrs)
+  end
+end
+

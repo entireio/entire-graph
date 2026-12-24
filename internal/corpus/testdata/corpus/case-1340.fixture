@@ -1,0 +1,66 @@
+fixture-archive v1
+file ".venv/lib/m.py" 33
+def fn__venv_lib():
+    return 1
+
+file "__pycache__/m.py" 35
+def fn___pycache__():
+    return 1
+
+file "app/assets/js/vendor/m.py" 44
+def fn_app_assets_js_vendor():
+    return 1
+
+file "build/m.py" 29
+def fn_build():
+    return 1
+
+file "dist/m.py" 28
+def fn_dist():
+    return 1
+
+file "generated/m.py" 33
+def fn_generated():
+    return 1
+
+file "node_modules/pkg/m.py" 40
+def fn_node_modules_pkg():
+    return 1
+
+file "out/m.py" 27
+def fn_out():
+    return 1
+
+file "site-packages/x/m.py" 39
+def fn_site-packages_x():
+    return 1
+
+file "src/app.min.js" 47
+function a(){return 1}function b(){return a()}
+
+file "src/m.py" 27
+def fn_src():
+    return 1
+
+file "src/real.js" 37
+export function real() { return 1; }
+
+file "src/s.min.css" 14
+.a{color:red}
+
+file "target/debug/m.py" 36
+def fn_target_debug():
+    return 1
+
+file "third_party/m.py" 35
+def fn_third_party():
+    return 1
+
+file "vendor/lib/m.py" 34
+def fn_vendor_lib():
+    return 1
+
+file "venv/lib/m.py" 32
+def fn_venv_lib():
+    return 1
+

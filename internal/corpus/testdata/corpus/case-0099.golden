@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Groovy=semantic
+file "Jenkinsfile" Groovy
+file "ctl.groovy" Groovy
+symbol Groovy:Jenkinsfile:function:buildApp 2-2 "def buildApp()"
+symbol Groovy:Jenkinsfile:function:deploy 3-3 "def deploy()"
+symbol Groovy:ctl.groovy:function:buildApp 1-1 "def buildApp()"
+symbol Groovy:ctl.groovy:function:deploy 2-2 "def deploy()"
+CALLS Groovy:Jenkinsfile:function:deploy -> Groovy:Jenkinsfile:function:buildApp exact 0.92 file/symbol
+CALLS Groovy:ctl.groovy:function:deploy -> Groovy:ctl.groovy:function:buildApp exact 0.92 file/symbol
+CALLS file:Jenkinsfile -> Groovy:Jenkinsfile:function:buildApp exact 0.8 file/symbol
+CALLS file:Jenkinsfile -> Groovy:Jenkinsfile:function:deploy exact 0.8 file/symbol
+DEFINES file:Jenkinsfile -> Groovy:Jenkinsfile:function:buildApp exact 1 file/symbol
+DEFINES file:Jenkinsfile -> Groovy:Jenkinsfile:function:deploy exact 1 file/symbol
+DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:buildApp exact 1 file/symbol
+DEFINES file:ctl.groovy -> Groovy:ctl.groovy:function:deploy exact 1 file/symbol
+records sha256 d8ebccd835afdedb1ce546944d9c05a6a4d100c190ed4feb5dcdf5066d595361

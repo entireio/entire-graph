@@ -1,0 +1,18 @@
+fixture-archive v1
+file "consumer.js" 205
+export function findNamed(entries) {
+  const resolved = [];
+  for (const entry of entries) {
+    resolved.push({ entry });
+    entry();
+  }
+  return resolved;
+}
+export function ctl() {
+  return other();
+}
+
+file "declaration.js" 76
+export function entry() { return 1; }
+export function other() { return 2; }
+

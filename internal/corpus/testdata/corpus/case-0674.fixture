@@ -1,0 +1,5 @@
+fixture-archive v1
+file "t.ts" 87
+export interface T { a: number }
+export function g<A, B>(a: A): B { return a as any; }
+

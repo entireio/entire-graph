@@ -1,0 +1,69 @@
+fixture-archive v1
+file "Calls.cs" 540
+using Game.Data;
+namespace Game.Logic
+{
+    public class Service
+    {
+        public WeaponData Get() { return new WeaponData(); }
+    }
+    public class Runner
+    {
+        private Service _svc;
+        public Service Prop { get; set; }
+        public int ByLocal() { Service s = new Service(); var w = s.Get(); return w.Damage(); }
+        public int ByParam(WeaponData w) { return w.Damage(); }
+        public int ByField() { return _svc.Get().Damage(); }
+        public int ByProp() { var x = Prop.Get(); return x.Damage(); }
+    }
+}
+
+file "EditorData.cs" 92
+namespace Editor.Data
+{
+    public class WeaponData { public int Damage() { return 2; } }
+}
+
+file "GameData.cs" 232
+namespace Game.Data
+{
+    public class WeaponData { public int Damage() { return 1; } }
+    public enum Rarity { Common, Rare }
+    public struct Vec { public int X; }
+    public record Loot(int Gold);
+    public class Box<T> { }
+}
+
+file "Multi.cs" 190
+namespace A { public class T { public int Fa() { return 1; } } }
+namespace B { public class T { public int Fb() { return 2; } } }
+namespace C
+{
+    using B;
+    public class UsesB : T { }
+}
+
+file "Sword.cs" 216
+using Game.Data;
+namespace Game.Items
+{
+    public class Sword : WeaponData
+    {
+        public Rarity Rarity;
+        public Vec Pos;
+        public Loot Drop;
+        public int Hit() { return Damage(); }
+    }
+}
+
+file "Tool.cs" 180
+using W = Editor.Data.WeaponData;
+namespace Editor.Tools
+{
+    public class Inspector : W
+    {
+        public Game.Data.Box<int> Crate;
+        public Game.Data.Rarity R;
+    }
+}
+

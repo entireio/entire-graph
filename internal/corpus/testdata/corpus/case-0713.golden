@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=8 relations=12 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "S.swift" Swift
+symbol Swift:S.swift:protocol:Copyable2 1-3 "protocol Copyable2"
+symbol Swift:S.swift:method:Copyable2.copy 2-2 "func copy() -> Self" qualified "Copyable2.copy" in Swift:S.swift:protocol:Copyable2
+symbol Swift:S.swift:struct:Box 4-8 "struct Box<Element>"
+symbol Swift:S.swift:field:Box.item 5-5 "item Element" qualified "Box.item" in Swift:S.swift:struct:Box
+symbol Swift:S.swift:method:Box.get 6-6 "func get() -> Element" qualified "Box.get" in Swift:S.swift:struct:Box
+symbol Swift:S.swift:method:Box.map 7-7 "func map<R>(_ f: (Element) -> R) -> R" qualified "Box.map" in Swift:S.swift:struct:Box
+symbol Swift:S.swift:class:Element 9-9 "class Element"
+symbol Swift:S.swift:class:R 10-10 "class R"
+CONTAINS Swift:S.swift:protocol:Copyable2 -> Swift:S.swift:method:Copyable2.copy exact 1 file/symbol
+CONTAINS Swift:S.swift:struct:Box -> Swift:S.swift:field:Box.item exact 1 file/symbol
+CONTAINS Swift:S.swift:struct:Box -> Swift:S.swift:method:Box.get exact 1 file/symbol
+CONTAINS Swift:S.swift:struct:Box -> Swift:S.swift:method:Box.map exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:class:Element exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:class:R exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:field:Box.item exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:method:Box.get exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:method:Box.map exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:method:Copyable2.copy exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:protocol:Copyable2 exact 1 file/symbol
+DEFINES file:S.swift -> Swift:S.swift:struct:Box exact 1 file/symbol
+records sha256 c034fe52270edc987aa56e5bc16913beedf7eac3940e55c027f15ece16de73e2

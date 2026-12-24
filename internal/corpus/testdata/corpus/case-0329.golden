@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "main.ts" TypeScript
+file "ops.ts" TypeScript
+symbol TypeScript:main.ts:function:submit 2-2 "function submit(n: number)"
+symbol TypeScript:main.ts:function:dispatch 3-3 "function dispatch(n: number)"
+symbol TypeScript:main.ts:function:local 4-4 "function local(n: number)"
+symbol TypeScript:ops.ts:function:submit 1-1 "function submit(n: number)"
+symbol TypeScript:ops.ts:function:privateFn 2-2 "function privateFn()"
+CALLS TypeScript:main.ts:function:dispatch -> TypeScript:ops.ts:function:submit import_resolved 0.84 module/symbol
+CALLS TypeScript:main.ts:function:local -> TypeScript:main.ts:function:submit exact 0.92 file/symbol
+DATA_FLOWS TypeScript:main.ts:function:dispatch -> TypeScript:main.ts:function:submit exact 0.7 file/symbol
+DATA_FLOWS TypeScript:main.ts:function:local -> TypeScript:main.ts:function:submit exact 0.7 file/symbol
+DATA_FLOWS TypeScript:main.ts:function:submit -> TypeScript:main.ts:function:local exact 0.75 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:dispatch exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:local exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:submit exact 1 file/symbol
+DEFINES file:ops.ts -> TypeScript:ops.ts:function:privateFn exact 1 file/symbol
+DEFINES file:ops.ts -> TypeScript:ops.ts:function:submit exact 1 file/symbol
+IMPORTS file:main.ts -> file:ops.ts import_resolved 0.95 module/file
+records sha256 74793c79b84edd751879a7f66bde92cbb3fe7743329c7fba996a739bed6b53bd

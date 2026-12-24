@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "n.py" Python
+symbol Python:n.py:function:helper#sig:4fd83bc1b168c988 1-2 "def helper()"
+symbol Python:n.py:function:outer 4-9 "def outer()"
+symbol Python:n.py:function:inner 5-6 "def inner()" in Python:n.py:function:outer
+symbol Python:n.py:function:sibling 7-8 "def sibling()" in Python:n.py:function:outer
+symbol Python:n.py:function:shadow 11-14 "def shadow()"
+symbol Python:n.py:function:helper#sig:4fd83bc1b168c988#2 12-13 "def helper()" in Python:n.py:function:shadow
+CALLS Python:n.py:function:inner -> Python:n.py:function:helper#sig:4fd83bc1b168c988 exact 0.92 file/symbol
+CONTAINS Python:n.py:function:outer -> Python:n.py:function:inner exact 1 file/symbol
+CONTAINS Python:n.py:function:outer -> Python:n.py:function:sibling exact 1 file/symbol
+CONTAINS Python:n.py:function:shadow -> Python:n.py:function:helper#sig:4fd83bc1b168c988#2 exact 1 file/symbol
+DATA_FLOWS Python:n.py:function:helper#sig:4fd83bc1b168c988 -> Python:n.py:function:inner exact 0.75 file/symbol
+DATA_FLOWS Python:n.py:function:helper#sig:4fd83bc1b168c988 -> Python:n.py:function:outer exact 0.75 file/symbol
+DATA_FLOWS Python:n.py:function:inner -> Python:n.py:function:outer exact 0.75 file/symbol
+DEFINES file:n.py -> Python:n.py:function:helper#sig:4fd83bc1b168c988 exact 1 file/symbol
+DEFINES file:n.py -> Python:n.py:function:helper#sig:4fd83bc1b168c988#2 exact 1 file/symbol
+DEFINES file:n.py -> Python:n.py:function:inner exact 1 file/symbol
+DEFINES file:n.py -> Python:n.py:function:outer exact 1 file/symbol
+DEFINES file:n.py -> Python:n.py:function:shadow exact 1 file/symbol
+DEFINES file:n.py -> Python:n.py:function:sibling exact 1 file/symbol
+records sha256 7012afea45ed9e49225d4ca16d20b494e0d279f56dbdbec90cebe2386e93c8f2

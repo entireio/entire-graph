@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Dart=semantic JavaScript=semantic Python=semantic Ruby=semantic
+file "app.py" Python
+file "calc.rb" Ruby
+file "other.js" JavaScript
+file "widget.dart" Dart
+symbol Python:app.py:function:main 1-2 "def main()"
+symbol Ruby:calc.rb:function:compute_total 1-3 "def compute_total(x)"
+symbol JavaScript:other.js:function:caller 1-1 "function caller()"
+symbol Dart:widget.dart:function:render_widget 1-3 "int render_widget(int n)"
+DEFINES file:app.py -> Python:app.py:function:main exact 1 file/symbol
+DEFINES file:calc.rb -> Ruby:calc.rb:function:compute_total exact 1 file/symbol
+DEFINES file:other.js -> JavaScript:other.js:function:caller exact 1 file/symbol
+DEFINES file:widget.dart -> Dart:widget.dart:function:render_widget exact 1 file/symbol
+records sha256 dfca0e7e819f95009c27c234b0908b85a2ba73eb2a91cacdcd4057e992ca60a2

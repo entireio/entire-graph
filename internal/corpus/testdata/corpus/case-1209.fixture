@@ -1,0 +1,28 @@
+fixture-archive v1
+file ".github/workflows/ci.yml" 225
+name: ci
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./scripts/build.sh
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash scripts/test.sh
+
+file "scripts/build.sh" 39
+#!/bin/bash
+build() { echo hi; }
+build
+
+file "scripts/test.sh" 45
+#!/bin/bash
+runtests() { echo hi; }
+runtests
+

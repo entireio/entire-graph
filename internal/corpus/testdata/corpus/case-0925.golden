@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "email.py" Python
+symbol Python:email.py:class:EmailController 1-3 "class EmailController"
+symbol Python:email.py:method:EmailController.send 2-3 "def send(self)" qualified "EmailController.send" in Python:email.py:class:EmailController
+symbol Python:email.py:function:use 5-6 "def use()"
+CALLS Python:email.py:function:use -> Python:email.py:method:EmailController.send type_inferred 0.8 file/symbol
+CONSTRUCTS Python:email.py:function:use -> Python:email.py:class:EmailController exact 0.92 file/symbol
+CONTAINS Python:email.py:class:EmailController -> Python:email.py:method:EmailController.send exact 1 file/symbol
+DEFINES file:email.py -> Python:email.py:class:EmailController exact 1 file/symbol
+DEFINES file:email.py -> Python:email.py:function:use exact 1 file/symbol
+DEFINES file:email.py -> Python:email.py:method:EmailController.send exact 1 file/symbol
+records sha256 7301a99ffbd28cda50f67209ac09e5299350494f6e32aea6ee889cb507a21d12

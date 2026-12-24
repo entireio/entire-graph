@@ -1,0 +1,36 @@
+stats files=2 parsed=2 symbols=7 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+file "use.py" Python
+external external:import:functools import "functools"
+external external:import:m.f import "m.f"
+symbol Python:m.py:function:f 1-2 "def f()"
+symbol Python:use.py:function:top 5-6 "def top()"
+symbol Python:use.py:function:top_plain 8-9 "def top_plain()"
+symbol Python:use.py:class:K 11-17 "class K"
+symbol Python:use.py:method:K.meth 12-13 "def meth(self)" qualified "K.meth" in Python:use.py:class:K
+symbol Python:use.py:method:K.st 15-17 "def st()" qualified "K.st" in Python:use.py:class:K
+symbol Python:use.py:function:deco 19-21 "def deco()"
+CALLS Python:use.py:function:deco -> Python:m.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:top_plain -> Python:m.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:top -> Python:m.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:method:K.meth -> Python:m.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:use.py:method:K.st -> Python:m.py:function:f import_resolved 0.86 module/symbol
+CONTAINS Python:use.py:class:K -> Python:use.py:method:K.meth exact 1 file/symbol
+CONTAINS Python:use.py:class:K -> Python:use.py:method:K.st exact 1 file/symbol
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:function:deco import_resolved 0.75 module/symbol
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:function:top import_resolved 0.75 module/symbol
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:function:top_plain import_resolved 0.75 module/symbol
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:method:K.meth import_resolved 0.75 module/symbol
+DATA_FLOWS Python:m.py:function:f -> Python:use.py:method:K.st import_resolved 0.75 module/symbol
+DEFINES file:m.py -> Python:m.py:function:f exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:class:K exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:deco exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:top exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:top_plain exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:method:K.meth exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:method:K.st exact 1 file/symbol
+IMPORTS file:use.py -> external:import:functools name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:m.f name_only 0.8 external/external
+IMPORTS file:use.py -> file:m.py import_resolved 0.88 module/file
+records sha256 033aed6ce8ba15e20c1399a775c86846bcef5cbb2ab4d5cedf9136b87e418c96

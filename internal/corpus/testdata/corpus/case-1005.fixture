@@ -1,0 +1,32 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/a.py" 73
+def todo():
+    raise NotImplementedError()
+
+def op():
+    return open()
+
+file "pkg/b.py" 89
+from pkg.errors import NotImplementedError
+
+def todo2():
+    raise NotImplementedError()
+
+file "pkg/base.py" 75
+from pkg.errors import Other
+
+def todo3():
+    raise NotImplementedError()
+
+file "pkg/errors.py" 107
+class NotImplementedError(Exception):
+    pass
+
+class Other(Exception):
+    pass
+
+def open():
+    return 1
+

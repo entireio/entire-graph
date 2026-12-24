@@ -1,0 +1,33 @@
+fixture-archive v1
+file "Helper.cs" 108
+namespace App;
+public class Helper { public void Work() { } }
+public class Other { public void Work() { } }
+
+file "Widget.cs" 767
+namespace App;
+public interface IFoo { void Bar(); }
+public class Base { public virtual void Run() {} }
+public record Point(int X, int Y);
+public record class PointC(int X);
+public record struct PointS(int X);
+public struct Plain { public int V; }
+public enum Color { Red, Green }
+public delegate int Op(int a);
+public class Widget : Base, IFoo
+{
+    private Helper _h = new Helper();
+    public int Size { get; set; }
+    public Widget() { }
+    ~Widget() { }
+    void IFoo.Bar() { }
+    public void Bar() { Internal(); }
+    void Internal() { _h.Work(); }
+    public void Outer() {
+        int Local(int a) { return a; }
+        Local(1);
+    }
+    public void Param(Helper p) { p.Work(); var q = new Helper(); q.Work(); }
+}
+public class Ext : System.Exception { }
+

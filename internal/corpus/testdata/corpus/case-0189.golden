@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:function:target 1-2 "def target()"
+symbol Python:m.py:function:a 5-6 "def a()"
+symbol Python:m.py:function:b 9-10 "def b()"
+symbol Python:m.py:function:from_a 13-14 "def from_a()"
+symbol Python:m.py:function:from_b 17-18 "def from_b()"
+CALLS Python:m.py:function:a -> Python:m.py:function:target exact 0.92 file/symbol
+CALLS Python:m.py:function:b -> Python:m.py:function:target exact 0.92 file/symbol
+CALLS Python:m.py:function:from_a -> Python:m.py:function:a exact 0.92 file/symbol
+CALLS Python:m.py:function:from_b -> Python:m.py:function:b exact 0.92 file/symbol
+DATA_FLOWS Python:m.py:function:a -> Python:m.py:function:from_a exact 0.75 file/symbol
+DATA_FLOWS Python:m.py:function:b -> Python:m.py:function:from_b exact 0.75 file/symbol
+DATA_FLOWS Python:m.py:function:target -> Python:m.py:function:a exact 0.75 file/symbol
+DATA_FLOWS Python:m.py:function:target -> Python:m.py:function:b exact 0.75 file/symbol
+DEFINES file:m.py -> Python:m.py:function:a exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:b exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:from_a exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:from_b exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:target exact 1 file/symbol
+records sha256 73d3c9bb000d59be50d2060414597d23f255204f7fa0b74169cfab37c311189c

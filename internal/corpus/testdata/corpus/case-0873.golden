@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "src/App.jl" Julia
+file "src/Util.jl" Julia
+symbol Julia:src/App.jl:module:App 1-3 "module App"
+symbol Julia:src/Util.jl:module:Util 1-5 "module Util"
+symbol Julia:src/Util.jl:method:Util.target 2-4 "function target()" qualified "Util.target" in Julia:src/Util.jl:module:Util
+CONTAINS Julia:src/Util.jl:module:Util -> Julia:src/Util.jl:method:Util.target exact 1 file/symbol
+DEFINES file:src/App.jl -> Julia:src/App.jl:module:App exact 1 file/symbol
+DEFINES file:src/Util.jl -> Julia:src/Util.jl:method:Util.target exact 1 file/symbol
+DEFINES file:src/Util.jl -> Julia:src/Util.jl:module:Util exact 1 file/symbol
+records sha256 31f41435ed185ba2928a58bd50549998b37ddc4a119ba7cf22cd09a0a5720bd2

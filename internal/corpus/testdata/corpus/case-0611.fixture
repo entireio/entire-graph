@@ -1,0 +1,215 @@
+fixture-archive v1
+file "app.py" 24
+def app():
+    return 1
+
+file "f1.cls" 26
+Public Class C1
+End Class
+
+file "f10.cls" 27
+Public Class C10
+End Class
+
+file "f11.cls" 27
+Public Class C11
+End Class
+
+file "f12.cls" 27
+Public Class C12
+End Class
+
+file "f13.cls" 27
+Public Class C13
+End Class
+
+file "f14.cls" 27
+Public Class C14
+End Class
+
+file "f15.cls" 27
+Public Class C15
+End Class
+
+file "f16.cls" 27
+Public Class C16
+End Class
+
+file "f17.cls" 27
+Public Class C17
+End Class
+
+file "f18.cls" 27
+Public Class C18
+End Class
+
+file "f19.cls" 27
+Public Class C19
+End Class
+
+file "f2.cls" 26
+Public Class C2
+End Class
+
+file "f20.cls" 27
+Public Class C20
+End Class
+
+file "f21.cls" 27
+Public Class C21
+End Class
+
+file "f22.cls" 27
+Public Class C22
+End Class
+
+file "f23.cls" 27
+Public Class C23
+End Class
+
+file "f24.cls" 27
+Public Class C24
+End Class
+
+file "f25.cls" 27
+Public Class C25
+End Class
+
+file "f26.cls" 27
+Public Class C26
+End Class
+
+file "f27.cls" 27
+Public Class C27
+End Class
+
+file "f28.cls" 27
+Public Class C28
+End Class
+
+file "f29.cls" 27
+Public Class C29
+End Class
+
+file "f3.cls" 26
+Public Class C3
+End Class
+
+file "f30.cls" 27
+Public Class C30
+End Class
+
+file "f4.cls" 26
+Public Class C4
+End Class
+
+file "f5.cls" 26
+Public Class C5
+End Class
+
+file "f6.cls" 26
+Public Class C6
+End Class
+
+file "f7.cls" 26
+Public Class C7
+End Class
+
+file "f8.cls" 26
+Public Class C8
+End Class
+
+file "f9.cls" 26
+Public Class C9
+End Class
+
+file "g1.unknownext" 2
+x
+
+file "g10.unknownext" 2
+x
+
+file "g11.unknownext" 2
+x
+
+file "g12.unknownext" 2
+x
+
+file "g13.unknownext" 2
+x
+
+file "g14.unknownext" 2
+x
+
+file "g15.unknownext" 2
+x
+
+file "g16.unknownext" 2
+x
+
+file "g17.unknownext" 2
+x
+
+file "g18.unknownext" 2
+x
+
+file "g19.unknownext" 2
+x
+
+file "g2.unknownext" 2
+x
+
+file "g20.unknownext" 2
+x
+
+file "g21.unknownext" 2
+x
+
+file "g22.unknownext" 2
+x
+
+file "g23.unknownext" 2
+x
+
+file "g24.unknownext" 2
+x
+
+file "g25.unknownext" 2
+x
+
+file "g26.unknownext" 2
+x
+
+file "g27.unknownext" 2
+x
+
+file "g28.unknownext" 2
+x
+
+file "g29.unknownext" 2
+x
+
+file "g3.unknownext" 2
+x
+
+file "g30.unknownext" 2
+x
+
+file "g4.unknownext" 2
+x
+
+file "g5.unknownext" 2
+x
+
+file "g6.unknownext" 2
+x
+
+file "g7.unknownext" 2
+x
+
+file "g8.unknownext" 2
+x
+
+file "g9.unknownext" 2
+x
+

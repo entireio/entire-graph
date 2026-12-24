@@ -1,0 +1,14 @@
+fixture-archive v1
+file "dep.ts" 30
+export class Log { log() {} }
+
+file "r.ts" 182
+import { Log } from './dep';
+export class R {
+  x;
+  constructor(l: Log) { this.x = l; }
+  get inst(): Log { return new Log(); }
+  a() { this.inst.log(); }
+  b() { this.x.log(); }
+}
+

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Aaa.cs" 62
+namespace Aaa { public class Base { public void Ping() {} } }
+
+file "Base.cs" 63
+namespace Acme { public class Base { public void Ping() {} } }
+
+file "Other.cs" 63
+namespace Zeta { public class Base { public void Ping() {} } }
+
+file "X.cs" 108
+namespace Acme.Sub {
+  public class X : Base {
+    public void Go() { var b = new Base(); b.Ping(); }
+  }
+}
+

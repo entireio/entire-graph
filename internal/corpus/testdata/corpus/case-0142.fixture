@@ -1,0 +1,26 @@
+fixture-archive v1
+file "direct.ts" 84
+import { makeUser } from './types';
+export function direct() { return makeUser(); }
+
+file "named.ts" 36
+export { makeUser } from './types';
+
+file "star.ts" 25
+export * from './types';
+
+file "types.ts" 92
+export interface User { id: number }
+export function makeUser(): User { return { id: 1 }; }
+
+file "typestar.ts" 30
+export type * from './types';
+
+file "viastar.ts" 84
+import { makeUser } from './star';
+export function viaStar() { return makeUser(); }
+
+file "viatypestar.ts" 94
+import type { User } from './typestar';
+export function viaTypeStar(u: User) { return u.id; }
+

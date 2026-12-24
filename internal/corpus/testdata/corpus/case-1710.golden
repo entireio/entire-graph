@@ -1,0 +1,16 @@
+stats files=4 parsed=4 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "main.ts" TypeScript
+file "other/t.ts" TypeScript
+file "src/t.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:main.ts:function:user 2-2 "function user()"
+symbol TypeScript:other/t.ts:function:thing 1-1 "function thing()"
+symbol TypeScript:src/t.ts:function:thing 1-1 "function thing()"
+CALLS TypeScript:main.ts:function:user -> TypeScript:other/t.ts:function:thing import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:other/t.ts:function:thing -> TypeScript:main.ts:function:user import_resolved 0.75 module/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:user exact 1 file/symbol
+DEFINES file:other/t.ts -> TypeScript:other/t.ts:function:thing exact 1 file/symbol
+DEFINES file:src/t.ts -> TypeScript:src/t.ts:function:thing exact 1 file/symbol
+IMPORTS file:main.ts -> file:other/t.ts import_resolved 0.9 module/file
+records sha256 fafc5b9c091a033768aabb1ae09cde26c21fb76fc00cbe20fa4e048d853e539d

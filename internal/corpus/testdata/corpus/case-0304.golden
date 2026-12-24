@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "fake.ts" TypeScript
+file "main.ts" TypeScript
+file "real.ts" TypeScript
+symbol TypeScript:fake.ts:function:fake 1-1 "function fake()"
+symbol TypeScript:main.ts:function:run 2-2 "function run()"
+symbol TypeScript:real.ts:function:real 1-1 "function real()"
+DEFINES file:fake.ts -> TypeScript:fake.ts:function:fake exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+DEFINES file:real.ts -> TypeScript:real.ts:function:real exact 1 file/symbol
+records sha256 6e186292ef51e2117fd94199b886ed8716538a08d2582ca70b4bad96097100a0

@@ -1,0 +1,9 @@
+fixture-archive v1
+file "Loader.res" 36
+let loader = () => Model.compute(1)
+
+file "Model.res" 80
+let compute = (x) => x + 1
+type t = {a: int}
+module Inner = { let f = () => 1 }
+

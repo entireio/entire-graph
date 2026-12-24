@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.swift" 170
+struct Shape {}
+protocol Drawable {
+    func draw()
+    func area() -> Shape
+}
+struct Circle: Drawable {
+    func draw() {}
+    func area() -> Shape { return Shape() }
+}
+

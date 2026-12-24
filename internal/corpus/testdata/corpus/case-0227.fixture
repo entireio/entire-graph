@@ -1,0 +1,30 @@
+fixture-archive v1
+file "a.cs" 659
+using System.Collections.Generic;
+using System.Linq;
+namespace App {
+    public class Relation {
+        public bool Contains(string s) {
+            return true;
+        }
+        public void Add(int x) {}
+        public override string ToString() {
+            return "";
+        }
+        public int Where(int x) {
+            return x;
+        }
+    }
+    public class User {
+        public void F(string s, List<int> xs, object o) {
+            s.Contains("a");
+            xs.Add(1);
+            o.ToString();
+            var q = xs.Where(x => x > 1).ToList();
+        }
+        public void G(dynamic d) {
+            d.Contains("a");
+        }
+    }
+}
+

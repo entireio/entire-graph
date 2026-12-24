@@ -1,0 +1,7 @@
+fixture-archive v1
+file "i.ts" 230
+export interface Drawable { draw(): void; size: number }
+export class Circle implements Drawable { size = 1; draw() {} }
+export function paint(d: Drawable) { d.draw(); return d.size; }
+export function ctl(c: Circle) { c.draw(); }
+

@@ -1,0 +1,32 @@
+fixture-archive v1
+file "KStatus.kt" 407
+class KBuilder {
+    fun build(): String {
+        return "x"
+    }
+}
+
+class OtherBuilder {
+    fun build(): String {
+        return "y"
+    }
+}
+
+enum class KStatus {
+    OK, ERR;
+
+    fun builder(): KBuilder {
+        return KBuilder()
+    }
+}
+
+class User {
+    fun run(): String {
+        return KStatus.OK.builder().build()
+    }
+
+    fun direct(): KBuilder {
+        return KStatus.OK.builder()
+    }
+}
+

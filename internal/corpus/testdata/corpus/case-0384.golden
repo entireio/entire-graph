@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+symbol Python:app.py:function:helper 1-2 "def helper()"
+symbol Python:app.py:function:other 5-6 "def other()"
+symbol Python:app.py:function:endpoint 9-13 "async def endpoint()"
+symbol Python:app.py:function:generate 10-12 "async def generate()" in Python:app.py:function:endpoint
+symbol Python:app.py:function:outer 16-19 "def outer()"
+symbol Python:app.py:function:inner 17-18 "def inner()" in Python:app.py:function:outer
+CALLS Python:app.py:function:generate -> Python:app.py:function:helper exact 0.92 file/symbol
+CALLS Python:app.py:function:inner -> Python:app.py:function:other exact 0.92 file/symbol
+CONTAINS Python:app.py:function:endpoint -> Python:app.py:function:generate exact 1 file/symbol
+CONTAINS Python:app.py:function:outer -> Python:app.py:function:inner exact 1 file/symbol
+DATA_FLOWS Python:app.py:function:other -> Python:app.py:function:inner exact 0.75 file/symbol
+DATA_FLOWS Python:app.py:function:other -> Python:app.py:function:outer exact 0.75 file/symbol
+DEFINES file:app.py -> Python:app.py:function:endpoint exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:generate exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:helper exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:inner exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:other exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:outer exact 1 file/symbol
+records sha256 cbe5a6a71fe4778f19f4640771185b97784901122a4373a993779805eadbd327

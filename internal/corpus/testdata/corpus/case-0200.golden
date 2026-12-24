@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/a/Foo.java" Java
+file "src/app/Main.java" Java
+file "src/b/Foo.java" Java
+symbol Java:src/a/Foo.java:class:Foo 2-4 "public class Foo"
+symbol Java:src/a/Foo.java:method:Foo.run 3-3 "public static void run()" qualified "Foo.run" in Java:src/a/Foo.java:class:Foo
+symbol Java:src/app/Main.java:class:Main 3-5 "public class Main"
+symbol Java:src/app/Main.java:method:Main.go 4-4 "void go()" qualified "Main.go" in Java:src/app/Main.java:class:Main
+symbol Java:src/b/Foo.java:class:Foo 2-4 "public class Foo"
+symbol Java:src/b/Foo.java:method:Foo.run 3-3 "public static void run()" qualified "Foo.run" in Java:src/b/Foo.java:class:Foo
+CALLS Java:src/app/Main.java:method:Main.go -> Java:src/a/Foo.java:method:Foo.run type_inferred 0.82 module/symbol
+CONTAINS Java:src/a/Foo.java:class:Foo -> Java:src/a/Foo.java:method:Foo.run exact 1 file/symbol
+CONTAINS Java:src/app/Main.java:class:Main -> Java:src/app/Main.java:method:Main.go exact 1 file/symbol
+CONTAINS Java:src/b/Foo.java:class:Foo -> Java:src/b/Foo.java:method:Foo.run exact 1 file/symbol
+DEFINES file:src/a/Foo.java -> Java:src/a/Foo.java:class:Foo exact 1 file/symbol
+DEFINES file:src/a/Foo.java -> Java:src/a/Foo.java:method:Foo.run exact 1 file/symbol
+DEFINES file:src/app/Main.java -> Java:src/app/Main.java:class:Main exact 1 file/symbol
+DEFINES file:src/app/Main.java -> Java:src/app/Main.java:method:Main.go exact 1 file/symbol
+DEFINES file:src/b/Foo.java -> Java:src/b/Foo.java:class:Foo exact 1 file/symbol
+DEFINES file:src/b/Foo.java -> Java:src/b/Foo.java:method:Foo.run exact 1 file/symbol
+IMPORTS file:src/app/Main.java -> file:src/a/Foo.java import_resolved 0.9 module/file
+records sha256 1c3893f39b340548613c8ed9b8377b46203b5b3d1528b02af1efadad5bdd6734

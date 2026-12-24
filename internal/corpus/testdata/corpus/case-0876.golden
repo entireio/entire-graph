@@ -1,0 +1,62 @@
+stats files=4 parsed=4 symbols=12 relations=38 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Ledger.kt" Kotlin
+file "Money.kt" Kotlin
+file "w/Wild.kt" Kotlin
+file "x/Alias.kt" Kotlin
+external external:import:bank.core.* import "bank.core.*"
+external external:import:bank.core.Coin import "bank.core.Coin"
+external external:import:bank.core.zero import "bank.core.zero"
+external external:symbol:bank.core.Money.M symbol "bank.core.Money.M"
+external external:symbol:bank.core.zero.zero symbol "bank.core.zero.zero"
+symbol Kotlin:Ledger.kt:class:Ledger 5-10 "class Ledger"
+symbol Kotlin:Ledger.kt:method:Ledger.total 6-8 "fun total(): Money" qualified "Ledger.total" in Kotlin:Ledger.kt:class:Ledger
+symbol Kotlin:Ledger.kt:method:Ledger.coin 9-9 "fun coin(c: Coin)" qualified "Ledger.coin" in Kotlin:Ledger.kt:class:Ledger
+symbol Kotlin:Money.kt:class:Money 2-2 "class Money(val v: Int)"
+symbol Kotlin:Money.kt:method:Money.constructor 2-2 "(val v: Int)" qualified "Money.constructor" in Kotlin:Money.kt:class:Money
+symbol Kotlin:Money.kt:field:Money.v 2-2 "v Int" qualified "Money.v" in Kotlin:Money.kt:class:Money
+symbol Kotlin:Money.kt:class:Coin 3-3 "class Coin"
+symbol Kotlin:Money.kt:function:zero 4-6 "fun zero(): Money"
+symbol Kotlin:w/Wild.kt:class:Wild 3-7 "class Wild"
+symbol Kotlin:w/Wild.kt:method:Wild.total 4-6 "fun total(): Money" qualified "Wild.total" in Kotlin:w/Wild.kt:class:Wild
+symbol Kotlin:x/Alias.kt:class:Alias 3-7 "class Alias"
+symbol Kotlin:x/Alias.kt:method:Alias.total 4-6 "fun total(): M" qualified "Alias.total" in Kotlin:x/Alias.kt:class:Alias
+CALLS Kotlin:Ledger.kt:method:Ledger.total -> external:symbol:bank.core.zero.zero import_external 0.78 external/external
+CALLS Kotlin:w/Wild.kt:method:Wild.total -> Kotlin:Money.kt:function:zero name_only 0.68 workspace/symbol
+CALLS Kotlin:x/Alias.kt:method:Alias.total -> external:symbol:bank.core.Money.M import_external 0.78 external/external
+CONSTRUCTS Kotlin:Money.kt:function:zero -> Kotlin:Money.kt:class:Money exact 0.92 file/symbol
+CONTAINS Kotlin:Ledger.kt:class:Ledger -> Kotlin:Ledger.kt:method:Ledger.coin exact 1 file/symbol
+CONTAINS Kotlin:Ledger.kt:class:Ledger -> Kotlin:Ledger.kt:method:Ledger.total exact 1 file/symbol
+CONTAINS Kotlin:Money.kt:class:Money -> Kotlin:Money.kt:field:Money.v exact 1 file/symbol
+CONTAINS Kotlin:Money.kt:class:Money -> Kotlin:Money.kt:method:Money.constructor exact 1 file/symbol
+CONTAINS Kotlin:w/Wild.kt:class:Wild -> Kotlin:w/Wild.kt:method:Wild.total exact 1 file/symbol
+CONTAINS Kotlin:x/Alias.kt:class:Alias -> Kotlin:x/Alias.kt:method:Alias.total exact 1 file/symbol
+DATA_FLOWS Kotlin:Money.kt:class:Money -> Kotlin:Money.kt:function:zero exact 0.75 file/symbol
+DATA_FLOWS Kotlin:Money.kt:function:zero -> Kotlin:w/Wild.kt:method:Wild.total name_only 0.68 workspace/symbol
+DEFINES file:Ledger.kt -> Kotlin:Ledger.kt:class:Ledger exact 1 file/symbol
+DEFINES file:Ledger.kt -> Kotlin:Ledger.kt:method:Ledger.coin exact 1 file/symbol
+DEFINES file:Ledger.kt -> Kotlin:Ledger.kt:method:Ledger.total exact 1 file/symbol
+DEFINES file:Money.kt -> Kotlin:Money.kt:class:Coin exact 1 file/symbol
+DEFINES file:Money.kt -> Kotlin:Money.kt:class:Money exact 1 file/symbol
+DEFINES file:Money.kt -> Kotlin:Money.kt:field:Money.v exact 1 file/symbol
+DEFINES file:Money.kt -> Kotlin:Money.kt:function:zero exact 1 file/symbol
+DEFINES file:Money.kt -> Kotlin:Money.kt:method:Money.constructor exact 1 file/symbol
+DEFINES file:w/Wild.kt -> Kotlin:w/Wild.kt:class:Wild exact 1 file/symbol
+DEFINES file:w/Wild.kt -> Kotlin:w/Wild.kt:method:Wild.total exact 1 file/symbol
+DEFINES file:x/Alias.kt -> Kotlin:x/Alias.kt:class:Alias exact 1 file/symbol
+DEFINES file:x/Alias.kt -> Kotlin:x/Alias.kt:method:Alias.total exact 1 file/symbol
+IMPORTS file:Ledger.kt -> external:import:bank.core.Coin name_only 0.8 external/external
+IMPORTS file:Ledger.kt -> external:import:bank.core.zero name_only 0.8 external/external
+IMPORTS file:Ledger.kt -> file:Money.kt import_resolved 0.9 module/file
+IMPORTS file:w/Wild.kt -> external:import:bank.core.* name_only 0.8 external/external
+IMPORTS file:x/Alias.kt -> file:Money.kt import_resolved 0.9 module/file
+PARAM_TYPE Kotlin:Ledger.kt:method:Ledger.coin -> Kotlin:Money.kt:class:Coin name_only 0.75 module/symbol
+RETURNS_TYPE Kotlin:Ledger.kt:method:Ledger.total -> Kotlin:Money.kt:class:Money import_resolved 0.85 module/symbol
+RETURNS_TYPE Kotlin:Money.kt:function:zero -> Kotlin:Money.kt:class:Money exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:w/Wild.kt:method:Wild.total -> Kotlin:Money.kt:class:Money name_only 0.75 module/symbol
+SIMILAR_TO Kotlin:Ledger.kt:method:Ledger.total -> Kotlin:w/Wild.kt:method:Wild.total pattern 1 workspace/symbol
+USES_TYPE Kotlin:Ledger.kt:method:Ledger.coin -> Kotlin:Money.kt:class:Coin name_only 0.75 module/symbol
+USES_TYPE Kotlin:Ledger.kt:method:Ledger.total -> Kotlin:Money.kt:class:Money import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:Money.kt:function:zero -> Kotlin:Money.kt:class:Money exact 0.85 file/symbol
+USES_TYPE Kotlin:w/Wild.kt:method:Wild.total -> Kotlin:Money.kt:class:Money name_only 0.75 module/symbol
+records sha256 e3210590ebefd6f00c6ac8d0ba3f12ac8894da62f2cd77018f2ea1d91159b2f1

@@ -1,0 +1,16 @@
+fixture-archive v1
+file "crlf/A.cs" 177 base64
+dXNpbmcgU3lzdGVtOw0KbmFtZXNwYWNlIERlbW8gew0KICB1c2luZyBEbWcgPSBEZW1vLkRhbWFn
+ZTsNCiAgcHVibGljIGNsYXNzIERhbWFnZSB7IHB1YmxpYyB2b2lkIEhpdCgpIHt9IH0NCiAgcHVi
+bGljIGNsYXNzIFUgew0KICAgIHB1YmxpYyB2b2lkIEdvKERtZyBkKSB7IGQuSGl0KCk7IH0NCiAg
+fQ0KfQ0K
+file "lf/A.cs" 169
+using System;
+namespace Demo {
+  using Dmg = Demo.Damage;
+  public class Damage { public void Hit() {} }
+  public class U {
+    public void Go(Dmg d) { d.Hit(); }
+  }
+}
+

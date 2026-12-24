@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/kind_string.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/kind_string.go:type:Kind 3-3 "Kind int"
+symbol Go:p/kind_string.go:function:_#sig:c316d79b3f70efb4 5-8 "func _()"
+symbol Go:p/kind_string.go:function:_#sig:c316d79b3f70efb4#2 10-10 "func _()"
+symbol Go:p/kind_string.go:method:Kind.String 12-12 "func (k Kind) String() string" qualified "Kind.String" in Go:p/kind_string.go:type:Kind
+CONTAINS Go:p/kind_string.go:type:Kind -> Go:p/kind_string.go:method:Kind.String exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/kind_string.go -> Go:p/kind_string.go:function:_#sig:c316d79b3f70efb4 exact 1 file/symbol
+DEFINES file:p/kind_string.go -> Go:p/kind_string.go:function:_#sig:c316d79b3f70efb4#2 exact 1 file/symbol
+DEFINES file:p/kind_string.go -> Go:p/kind_string.go:method:Kind.String exact 1 file/symbol
+DEFINES file:p/kind_string.go -> Go:p/kind_string.go:type:Kind exact 1 file/symbol
+USES_TYPE Go:p/kind_string.go:method:Kind.String -> Go:p/kind_string.go:type:Kind exact 0.85 file/symbol
+records sha256 5d498205f47a6b7dfe6b042881569281998d08387f74106317ee201e49ac05d3

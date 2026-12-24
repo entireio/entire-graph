@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.cpp" 118
+using Session = int;
+void session() {}
+void take(Session s) {}
+class Token {};
+void token() {}
+void take2(Token t) {}
+

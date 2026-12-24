@@ -1,0 +1,24 @@
+fixture-archive v1
+file "packages/api/src/main.ts" 77
+import { help } from '@/util';
+export function main_api() { return help(); }
+
+file "packages/api/src/util.ts" 41
+export function help() { return 'api'; }
+
+file "packages/api/tsconfig.json" 97
+{ "extends": "../../tooling/base.json", "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }
+
+file "packages/web/src/main.ts" 77
+import { help } from '@/util';
+export function main_web() { return help(); }
+
+file "packages/web/src/util.ts" 41
+export function help() { return 'web'; }
+
+file "packages/web/tsconfig.json" 97
+{ "extends": "../../tooling/base.json", "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }
+
+file "tooling/base.json" 53
+{ "compilerOptions": { "baseUrl": "${configDir}" } }
+

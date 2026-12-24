@@ -1,0 +1,18 @@
+fixture-archive v1
+file "cli.py" 117
+import typer
+app = typer.Typer()
+
+@app.command()
+def run():
+    return services()
+
+def other():
+    return command()
+
+file "docker-compose.yaml" 47
+services:
+  api:
+    image: x
+    command: run
+

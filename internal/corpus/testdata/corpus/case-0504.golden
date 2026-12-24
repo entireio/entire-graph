@@ -1,0 +1,43 @@
+stats files=2 parsed=2 symbols=14 relations=24 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+file "tmpl.hpp" C++
+symbol C++:a.cpp:struct:Foo 3-7 "struct Foo"
+symbol C++:a.cpp:field:Foo.a 4-4 "a int" qualified "Foo.a" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:field:Foo.b 4-4 "b int" qualified "Foo.b" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:field:Foo.c 4-4 "c int" qualified "Foo.c" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 5-5 "Foo()" qualified "Foo.Foo" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:method:Foo.later#sig:5d3ef989f4d6410f 6-6 "void later()" qualified "Foo.later" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:function:Foo 8-14 "Foo::Foo() : a(1), #if defined(X) b(f()), #else b(g()), #endif c(2)"
+symbol C++:a.cpp:function:later 15-15 "void Foo::later()"
+symbol C++:a.cpp:function:tail 22-22 "int tail()"
+symbol C++:tmpl.hpp:class:Box 1-6 "class Box"
+symbol C++:tmpl.hpp:method:Box.get#sig:4c619254a6d1a89f 3-3 "T& get()" qualified "Box.get" in C++:tmpl.hpp:class:Box
+symbol C++:tmpl.hpp:method:Box.put 4-4 "void put(T v)" qualified "Box.put" in C++:tmpl.hpp:class:Box
+symbol C++:tmpl.hpp:field:Box.inner 5-5 "inner T" qualified "Box.inner" in C++:tmpl.hpp:class:Box
+symbol C++:tmpl.hpp:function:get 7-7 "T& Box<T>::get()"
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:field:Foo.a exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:field:Foo.b exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:field:Foo.c exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:method:Foo.later#sig:5d3ef989f4d6410f exact 1 file/symbol
+CONTAINS C++:tmpl.hpp:class:Box -> C++:tmpl.hpp:field:Box.inner exact 1 file/symbol
+CONTAINS C++:tmpl.hpp:class:Box -> C++:tmpl.hpp:method:Box.get#sig:4c619254a6d1a89f exact 1 file/symbol
+CONTAINS C++:tmpl.hpp:class:Box -> C++:tmpl.hpp:method:Box.put exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Foo.a exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Foo.b exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Foo.c exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:Foo exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:later exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:tail exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Foo.later#sig:5d3ef989f4d6410f exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Foo exact 1 file/symbol
+DEFINES file:tmpl.hpp -> C++:tmpl.hpp:class:Box exact 1 file/symbol
+DEFINES file:tmpl.hpp -> C++:tmpl.hpp:field:Box.inner exact 1 file/symbol
+DEFINES file:tmpl.hpp -> C++:tmpl.hpp:function:get exact 1 file/symbol
+DEFINES file:tmpl.hpp -> C++:tmpl.hpp:method:Box.get#sig:4c619254a6d1a89f exact 1 file/symbol
+DEFINES file:tmpl.hpp -> C++:tmpl.hpp:method:Box.put exact 1 file/symbol
+USES_TYPE C++:a.cpp:function:later -> C++:a.cpp:struct:Foo exact 0.85 file/symbol
+USES_TYPE C++:tmpl.hpp:function:get -> C++:tmpl.hpp:class:Box exact 0.85 file/symbol
+records sha256 276851c807f6cb2f2be040648d99aba1e2956010d2f867bf7f5b44c7d1ffc316

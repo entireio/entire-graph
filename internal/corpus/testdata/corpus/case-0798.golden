@@ -1,0 +1,45 @@
+stats files=2 parsed=2 symbols=12 relations=28 partial_failures=0 completeness=ok
+languages Groovy=semantic Java=semantic
+file "Ctl.java" Java
+file "S.groovy" Groovy
+symbol Java:Ctl.java:class:JBase 1-1 "class JBase"
+symbol Java:Ctl.java:method:JBase.hello 1-1 "void hello()" qualified "JBase.hello" in Java:Ctl.java:class:JBase
+symbol Java:Ctl.java:interface:JRepo 2-2 "interface JRepo"
+symbol Java:Ctl.java:method:JRepo.save 2-2 "void save()" qualified "JRepo.save" in Java:Ctl.java:interface:JRepo
+symbol Java:Ctl.java:class:JUserService 3-5 "class JUserService extends JBase implements JRepo"
+symbol Java:Ctl.java:method:JUserService.save 4-4 "public void save()" qualified "JUserService.save" in Java:Ctl.java:class:JUserService
+symbol Groovy:S.groovy:class:Base 1-3 "class Base"
+symbol Groovy:S.groovy:method:Base.hello 2-2 "void hello()" qualified "Base.hello" in Groovy:S.groovy:class:Base
+symbol Groovy:S.groovy:interface:Repo 4-6 "interface Repo"
+symbol Groovy:S.groovy:method:Repo.save 5-5 "void save()" qualified "Repo.save" in Groovy:S.groovy:interface:Repo
+symbol Groovy:S.groovy:class:UserService 7-9 "class UserService extends Base implements Repo"
+symbol Groovy:S.groovy:method:UserService.save 8-8 "void save()" qualified "UserService.save" in Groovy:S.groovy:class:UserService
+CALLS Groovy:S.groovy:method:UserService.save -> Groovy:S.groovy:method:Base.hello exact 0.92 file/symbol
+CALLS Java:Ctl.java:method:JUserService.save -> Java:Ctl.java:method:JBase.hello exact 0.92 file/symbol
+CONTAINS Groovy:S.groovy:class:Base -> Groovy:S.groovy:method:Base.hello exact 1 file/symbol
+CONTAINS Groovy:S.groovy:class:UserService -> Groovy:S.groovy:method:UserService.save exact 1 file/symbol
+CONTAINS Groovy:S.groovy:interface:Repo -> Groovy:S.groovy:method:Repo.save exact 1 file/symbol
+CONTAINS Java:Ctl.java:class:JBase -> Java:Ctl.java:method:JBase.hello exact 1 file/symbol
+CONTAINS Java:Ctl.java:class:JUserService -> Java:Ctl.java:method:JUserService.save exact 1 file/symbol
+CONTAINS Java:Ctl.java:interface:JRepo -> Java:Ctl.java:method:JRepo.save exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:class:JBase exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:class:JUserService exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:interface:JRepo exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:method:JBase.hello exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:method:JRepo.save exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:method:JUserService.save exact 1 file/symbol
+DEFINES file:S.groovy -> Groovy:S.groovy:class:Base exact 1 file/symbol
+DEFINES file:S.groovy -> Groovy:S.groovy:class:UserService exact 1 file/symbol
+DEFINES file:S.groovy -> Groovy:S.groovy:interface:Repo exact 1 file/symbol
+DEFINES file:S.groovy -> Groovy:S.groovy:method:Base.hello exact 1 file/symbol
+DEFINES file:S.groovy -> Groovy:S.groovy:method:Repo.save exact 1 file/symbol
+DEFINES file:S.groovy -> Groovy:S.groovy:method:UserService.save exact 1 file/symbol
+EXTENDS Groovy:S.groovy:class:UserService -> Groovy:S.groovy:class:Base exact 0.9 file/symbol
+EXTENDS Java:Ctl.java:class:JUserService -> Java:Ctl.java:class:JBase exact 0.9 file/symbol
+IMPLEMENTS Groovy:S.groovy:class:UserService -> Groovy:S.groovy:interface:Repo exact 0.9 file/symbol
+IMPLEMENTS Java:Ctl.java:class:JUserService -> Java:Ctl.java:interface:JRepo exact 0.9 file/symbol
+INHERITS Groovy:S.groovy:class:UserService -> Groovy:S.groovy:class:Base exact 0.9 file/symbol
+INHERITS Java:Ctl.java:class:JUserService -> Java:Ctl.java:class:JBase exact 0.9 file/symbol
+OVERRIDES Groovy:S.groovy:method:UserService.save -> Groovy:S.groovy:method:Repo.save exact 0.85 module/symbol
+OVERRIDES Java:Ctl.java:method:JUserService.save -> Java:Ctl.java:method:JRepo.save exact 0.85 module/symbol
+records sha256 69320677e038d7f8be39c7778ab269fd63caf83e970d40342c943942dfd7af84

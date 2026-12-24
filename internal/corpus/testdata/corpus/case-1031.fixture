@@ -1,0 +1,8 @@
+fixture-archive v1
+file "A.scala" 134
+package p
+trait Base
+trait Logging
+trait Greeter extends Base with Logging { def greet(): Unit }
+class Impl extends Base with Logging
+

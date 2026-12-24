@@ -1,0 +1,44 @@
+fixture-archive v1
+file "package.json" 31
+{"name":"x","version":"1.0.0"}
+
+file "src/consumer.ts" 102
+import { computeTotal } from "./lib";
+export function checkout(n: number) { return computeTotal(n); }
+
+file "src/consumer2.ts" 149
+import { total, lib } from "./index";
+export function a(n: number) { return total(n); }
+export function b(n: number) { return lib.computeTotal(n); }
+
+file "src/consumer3.ts" 183
+import { Ledger, LIMIT, Shape } from "./lib";
+export class Sub extends Ledger {}
+export function mk(s: Shape): Ledger { return new Ledger(); }
+export function lim() { return LIMIT; }
+
+file "src/direct.ts" 107
+import { computeTotal } from "./lib/target";
+export function direct(n: number) { return computeTotal(n); }
+
+file "src/index.ts" 83
+export * as lib from "./lib";
+export { computeTotal as total } from "./lib/index";
+
+file "src/lib/index.ts" 67
+export { computeTotal } from "./target";
+export * from "./target";
+
+file "src/lib/target.ts" 180
+export function computeTotal(a: number): number { return a * 2; }
+export class Ledger { add(x: number) { return x; } }
+export const LIMIT = 5;
+export interface Shape { w: number }
+
+file "test/consumer.test.ts" 102
+import { checkout } from "../src/consumer";
+test("checkout", () => { expect(checkout(1)).toBe(2); });
+
+file "tsconfig.json" 69
+{"compilerOptions":{"module":"esnext","moduleResolution":"bundler"}}
+

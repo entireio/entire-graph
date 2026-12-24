@@ -1,0 +1,45 @@
+stats files=10 parsed=10 symbols=11 relations=18 partial_failures=0 completeness=ok
+languages CSS=inventory-only Dockerfile=inventory-only Go=semantic JavaScript=semantic Make=inventory-only Python=semantic Ruby=semantic TypeScript=semantic
+file "Code.gs" JavaScript
+file "Dockerfile" Dockerfile
+file "Makefile" Make
+file "src/api_key.rb" Ruby
+file "src/control.py" Python
+file "src/credentials.py" Python
+file "src/password_reset.js" JavaScript
+file "src/secret_manager.go" Go
+file "src/tokens.ts" TypeScript
+file "tokens.css" CSS
+external external:config:docker/stage1 config "docker/stage1"
+external external:config:make/all config "make/all"
+external external:import:credentials.load_credentials import "credentials.load_credentials"
+symbol JavaScript:Code.gs:function:onOpen 1-1 "function onOpen()"
+symbol JavaScript:Code.gs:function:helperGs 2-2 "function helperGs()"
+symbol Dockerfile:Dockerfile:stage:stage1 1-3 "FROM alpine"
+symbol Make:Makefile:target:all 1-1 "make target all"
+symbol Ruby:src/api_key.rb:function:api_key_lookup 1-1 "def api_key_lookup; end"
+symbol Python:src/control.py:function:main 2-3 "def main()"
+symbol Python:src/credentials.py:function:load_credentials 1-2 "def load_credentials()"
+symbol JavaScript:src/password_reset.js:function:resetPassword 1-1 "function resetPassword()"
+symbol Go:src/secret_manager.go:function:RotateSecret 2-2 "func RotateSecret()"
+symbol TypeScript:src/tokens.ts:function:tokenColor 1-1 "function tokenColor()"
+symbol CSS:tokens.css:selector:a 2-2 "css selector .a"
+CALLS JavaScript:Code.gs:function:onOpen -> JavaScript:Code.gs:function:helperGs exact 0.92 file/symbol
+CALLS Python:src/control.py:function:main -> Python:src/credentials.py:function:load_credentials import_resolved 0.86 module/symbol
+CONFIGURES Dockerfile:Dockerfile:stage:stage1 -> external:config:docker/stage1 pattern 0.85 external/config
+CONFIGURES Make:Makefile:target:all -> external:config:make/all pattern 0.75 external/config
+DATA_FLOWS Python:src/credentials.py:function:load_credentials -> Python:src/control.py:function:main import_resolved 0.75 module/symbol
+DEFINES file:Code.gs -> JavaScript:Code.gs:function:helperGs exact 1 file/symbol
+DEFINES file:Code.gs -> JavaScript:Code.gs:function:onOpen exact 1 file/symbol
+DEFINES file:Dockerfile -> Dockerfile:Dockerfile:stage:stage1 exact 1 file/symbol
+DEFINES file:Makefile -> Make:Makefile:target:all exact 1 file/symbol
+DEFINES file:src/api_key.rb -> Ruby:src/api_key.rb:function:api_key_lookup exact 1 file/symbol
+DEFINES file:src/control.py -> Python:src/control.py:function:main exact 1 file/symbol
+DEFINES file:src/credentials.py -> Python:src/credentials.py:function:load_credentials exact 1 file/symbol
+DEFINES file:src/password_reset.js -> JavaScript:src/password_reset.js:function:resetPassword exact 1 file/symbol
+DEFINES file:src/secret_manager.go -> Go:src/secret_manager.go:function:RotateSecret exact 1 file/symbol
+DEFINES file:src/tokens.ts -> TypeScript:src/tokens.ts:function:tokenColor exact 1 file/symbol
+DEFINES file:tokens.css -> CSS:tokens.css:selector:a exact 1 file/symbol
+IMPORTS file:src/control.py -> external:import:credentials.load_credentials name_only 0.8 external/external
+IMPORTS file:src/control.py -> file:src/credentials.py import_resolved 0.88 module/file
+records sha256 f0d66bfb7dfa97672da32e187e370c036d499814773df65c4c8d158e15333a54

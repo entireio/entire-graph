@@ -1,0 +1,21 @@
+fixture-archive v1
+file "app/local.c" 43
+#include "local.h"
+int loc() { return 1; }
+
+file "app/local.h" 11
+int loc();
+
+file "app/main.c" 80
+#include "../lib/foo.h"
+#include "local.h"
+int main() { return foo() + loc(); }
+
+file "app/pkg/rel.py" 57
+from ...outside import thing
+def f():
+    return thing()
+
+file "lib/foo.h" 11
+int foo();
+

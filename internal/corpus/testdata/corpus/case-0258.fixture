@@ -1,0 +1,45 @@
+fixture-archive v1
+file "app/Sender.kt" 518
+package app
+
+import crypto.MessageCrypto
+
+class Sender(private val crypto: MessageCrypto) {
+    private val other: MessageCrypto = MessageCrypto()
+
+    fun send(s: String): String {
+        return crypto.encrypt(s)
+    }
+
+    fun sendThis(s: String): String {
+        return this.other.encrypt(s)
+    }
+
+    fun sendParam(c: MessageCrypto, s: String): String {
+        return c.encrypt(s)
+    }
+
+    fun sendLocal(s: String): String {
+        val c: MessageCrypto = MessageCrypto()
+        return c.encrypt(s)
+    }
+}
+
+file "crypto/MessageCrypto.kt" 100
+package crypto
+
+class MessageCrypto {
+    fun encrypt(s: String): String {
+        return s
+    }
+}
+
+file "legacy/MessageCrypto.kt" 100
+package legacy
+
+class MessageCrypto {
+    fun encrypt(s: String): String {
+        return s
+    }
+}
+

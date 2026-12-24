@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=7 relations=9 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "src/gen.js" JavaScript
+file "src/gen.ts" TypeScript
+file "src/ns.ts" TypeScript
+symbol JavaScript:src/gen.js:function:jhelper 4-4 "function jhelper()"
+symbol JavaScript:src/gen.js:function:juse 5-5 "function juse()"
+symbol TypeScript:src/gen.ts:function:helper 7-7 "function helper()"
+symbol TypeScript:src/gen.ts:function:useGen 8-10 "function useGen()"
+symbol TypeScript:src/ns.ts:function:inner#sig:5df07ad2db9edefe 2-2 "function inner()"
+symbol TypeScript:src/ns.ts:class:Inside 3-3 "class Inside"
+symbol TypeScript:src/ns.ts:function:inner#sig:5df07ad2db9edefe#2 6-6 "function inner()"
+CALLS file:src/gen.js -> JavaScript:src/gen.js:function:jhelper exact 0.8 file/symbol
+CALLS file:src/gen.ts -> TypeScript:src/gen.ts:function:helper exact 0.8 file/symbol
+DEFINES file:src/gen.js -> JavaScript:src/gen.js:function:jhelper exact 1 file/symbol
+DEFINES file:src/gen.js -> JavaScript:src/gen.js:function:juse exact 1 file/symbol
+DEFINES file:src/gen.ts -> TypeScript:src/gen.ts:function:helper exact 1 file/symbol
+DEFINES file:src/gen.ts -> TypeScript:src/gen.ts:function:useGen exact 1 file/symbol
+DEFINES file:src/ns.ts -> TypeScript:src/ns.ts:class:Inside exact 1 file/symbol
+DEFINES file:src/ns.ts -> TypeScript:src/ns.ts:function:inner#sig:5df07ad2db9edefe exact 1 file/symbol
+DEFINES file:src/ns.ts -> TypeScript:src/ns.ts:function:inner#sig:5df07ad2db9edefe#2 exact 1 file/symbol
+records sha256 86cefd320766ebc7c0aa8339eb6fc015bdee6d2024d2993a55b36a01ff5b93ba

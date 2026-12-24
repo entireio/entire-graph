@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "dep.ts" TypeScript
+file "r.ts" TypeScript
+symbol TypeScript:dep.ts:class:Log 1-1 "class Log"
+symbol TypeScript:dep.ts:method:Log.log 1-1 "log()" qualified "Log.log" in TypeScript:dep.ts:class:Log
+symbol TypeScript:r.ts:class:R 2-8 "class R"
+symbol TypeScript:r.ts:field:R.x 3-3 "x" qualified "R.x" in TypeScript:r.ts:class:R
+symbol TypeScript:r.ts:method:R.constructor 4-4 "constructor(l: Log)" qualified "R.constructor" in TypeScript:r.ts:class:R
+symbol TypeScript:r.ts:method:R.inst 5-5 "get inst(): Log" qualified "R.inst" in TypeScript:r.ts:class:R
+symbol TypeScript:r.ts:method:R.a 6-6 "a()" qualified "R.a" in TypeScript:r.ts:class:R
+symbol TypeScript:r.ts:method:R.b 7-7 "b()" qualified "R.b" in TypeScript:r.ts:class:R
+CONSTRUCTS TypeScript:r.ts:method:R.inst -> TypeScript:dep.ts:class:Log import_resolved 0.86 module/symbol
+CONTAINS TypeScript:dep.ts:class:Log -> TypeScript:dep.ts:method:Log.log exact 1 file/symbol
+CONTAINS TypeScript:r.ts:class:R -> TypeScript:r.ts:field:R.x exact 1 file/symbol
+CONTAINS TypeScript:r.ts:class:R -> TypeScript:r.ts:method:R.a exact 1 file/symbol
+CONTAINS TypeScript:r.ts:class:R -> TypeScript:r.ts:method:R.b exact 1 file/symbol
+CONTAINS TypeScript:r.ts:class:R -> TypeScript:r.ts:method:R.constructor exact 1 file/symbol
+CONTAINS TypeScript:r.ts:class:R -> TypeScript:r.ts:method:R.inst exact 1 file/symbol
+DEFINES file:dep.ts -> TypeScript:dep.ts:class:Log exact 1 file/symbol
+DEFINES file:dep.ts -> TypeScript:dep.ts:method:Log.log exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:class:R exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:field:R.x exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:method:R.a exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:method:R.b exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:method:R.constructor exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:method:R.inst exact 1 file/symbol
+IMPORTS file:r.ts -> file:dep.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:r.ts:method:R.constructor -> TypeScript:dep.ts:class:Log import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:r.ts:method:R.b -> TypeScript:r.ts:field:R.x type_inferred 0.9 file/symbol
+RETURNS_TYPE TypeScript:r.ts:method:R.inst -> TypeScript:dep.ts:class:Log import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:r.ts:method:R.constructor -> TypeScript:dep.ts:class:Log import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:r.ts:method:R.inst -> TypeScript:dep.ts:class:Log import_resolved 0.85 module/symbol
+WRITES_FIELD TypeScript:r.ts:method:R.constructor -> TypeScript:r.ts:field:R.x type_inferred 0.9 file/symbol
+records sha256 7e940b987f1b1201ab71c4a619523614615deb699a9ee9c9d4f355a106588cb2

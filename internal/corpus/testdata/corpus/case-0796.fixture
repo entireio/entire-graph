@@ -1,0 +1,21 @@
+fixture-archive v1
+file "frm.py" 55
+from pkg import helper
+
+def go2():
+    return helper()
+
+file "main.py" 46
+import pkg
+
+def go():
+    return pkg.helper()
+
+file "pkg/__init__.py" 47
+from .core import helper
+import json as helper
+
+file "pkg/core.py" 27
+def helper():
+    return 1
+

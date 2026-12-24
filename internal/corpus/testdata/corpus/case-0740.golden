@@ -1,0 +1,83 @@
+stats files=4 parsed=4 symbols=23 relations=53 partial_failures=0 completeness=ok
+languages C#=semantic C++=semantic Java=semantic Kotlin=semantic
+file "Over.cs" C#
+file "Over.java" Java
+file "Over.kt" Kotlin
+file "over.cpp" C++
+symbol C#:Over.cs:class:OverC 1-18 "class OverC"
+symbol C#:Over.cs:method:OverC.Run#sig:e7aad05abc986c0d 2-4 "void Run(string s)" qualified "OverC.Run" in C#:Over.cs:class:OverC
+symbol C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6 5-7 "void Run(int x, int y)" qualified "OverC.Run" in C#:Over.cs:class:OverC
+symbol C#:Over.cs:method:OverC.A 8-9 "void A()" qualified "OverC.A" in C#:Over.cs:class:OverC
+symbol C#:Over.cs:method:OverC.B 10-11 "void B()" qualified "OverC.B" in C#:Over.cs:class:OverC
+symbol C#:Over.cs:method:OverC.C1 12-14 "void C1()" qualified "OverC.C1" in C#:Over.cs:class:OverC
+symbol C#:Over.cs:method:OverC.C2 15-17 "void C2()" qualified "OverC.C2" in C#:Over.cs:class:OverC
+symbol Java:Over.java:class:OverJ 1-12 "class OverJ"
+symbol Java:Over.java:method:OverJ.run#sig:cbc16e1a7dbd6b29 2-3 "void run(String s)" qualified "OverJ.run" in Java:Over.java:class:OverJ
+symbol Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4 4-5 "void run(int x, int y)" qualified "OverJ.run" in Java:Over.java:class:OverJ
+symbol Java:Over.java:method:OverJ.c1 6-8 "void c1()" qualified "OverJ.c1" in Java:Over.java:class:OverJ
+symbol Java:Over.java:method:OverJ.c2 9-11 "void c2()" qualified "OverJ.c2" in Java:Over.java:class:OverJ
+symbol Kotlin:Over.kt:class:OverK 1-18 "class OverK"
+symbol Kotlin:Over.kt:method:OverK.run#sig:cd4591fc8a821ecb 2-4 "fun run(s: String)" qualified "OverK.run" in Kotlin:Over.kt:class:OverK
+symbol Kotlin:Over.kt:method:OverK.run#sig:caf3e34daa2903de 5-7 "fun run(x: Int, y: Int)" qualified "OverK.run" in Kotlin:Over.kt:class:OverK
+symbol Kotlin:Over.kt:method:OverK.a 8-9 "fun a()" qualified "OverK.a" in Kotlin:Over.kt:class:OverK
+symbol Kotlin:Over.kt:method:OverK.b 10-11 "fun b()" qualified "OverK.b" in Kotlin:Over.kt:class:OverK
+symbol Kotlin:Over.kt:method:OverK.c1 12-14 "fun c1()" qualified "OverK.c1" in Kotlin:Over.kt:class:OverK
+symbol Kotlin:Over.kt:method:OverK.c2 15-17 "fun c2()" qualified "OverK.c2" in Kotlin:Over.kt:class:OverK
+symbol C++:over.cpp:function:runo#sig:79afeae470b375c7 1-2 "void runo(const char* s)"
+symbol C++:over.cpp:function:runo#sig:9baf60d0e5625a5d 3-4 "void runo(int x, int y)"
+symbol C++:over.cpp:function:c1 5-7 "void c1()"
+symbol C++:over.cpp:function:c2 8-10 "void c2()"
+CALLS C#:Over.cs:method:OverC.C1 -> C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6 name_only 0.62 file/symbol
+CALLS C#:Over.cs:method:OverC.C2 -> C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6 name_only 0.62 file/symbol
+CALLS C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6 -> C#:Over.cs:method:OverC.B exact 0.92 file/symbol
+CALLS C#:Over.cs:method:OverC.Run#sig:e7aad05abc986c0d -> C#:Over.cs:method:OverC.A exact 0.92 file/symbol
+CALLS C++:over.cpp:function:c1 -> C++:over.cpp:function:runo#sig:9baf60d0e5625a5d name_only 0.62 file/symbol
+CALLS C++:over.cpp:function:c2 -> C++:over.cpp:function:runo#sig:9baf60d0e5625a5d name_only 0.62 file/symbol
+CALLS Java:Over.java:method:OverJ.c1 -> Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4 name_only 0.62 file/symbol
+CALLS Java:Over.java:method:OverJ.c2 -> Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4 name_only 0.62 file/symbol
+CALLS Kotlin:Over.kt:method:OverK.c1 -> Kotlin:Over.kt:method:OverK.run#sig:caf3e34daa2903de name_only 0.62 file/symbol
+CALLS Kotlin:Over.kt:method:OverK.c2 -> Kotlin:Over.kt:method:OverK.run#sig:caf3e34daa2903de name_only 0.62 file/symbol
+CALLS Kotlin:Over.kt:method:OverK.run#sig:caf3e34daa2903de -> Kotlin:Over.kt:method:OverK.b exact 0.92 file/symbol
+CALLS Kotlin:Over.kt:method:OverK.run#sig:cd4591fc8a821ecb -> Kotlin:Over.kt:method:OverK.a exact 0.92 file/symbol
+CONTAINS C#:Over.cs:class:OverC -> C#:Over.cs:method:OverC.A exact 1 file/symbol
+CONTAINS C#:Over.cs:class:OverC -> C#:Over.cs:method:OverC.B exact 1 file/symbol
+CONTAINS C#:Over.cs:class:OverC -> C#:Over.cs:method:OverC.C1 exact 1 file/symbol
+CONTAINS C#:Over.cs:class:OverC -> C#:Over.cs:method:OverC.C2 exact 1 file/symbol
+CONTAINS C#:Over.cs:class:OverC -> C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6 exact 1 file/symbol
+CONTAINS C#:Over.cs:class:OverC -> C#:Over.cs:method:OverC.Run#sig:e7aad05abc986c0d exact 1 file/symbol
+CONTAINS Java:Over.java:class:OverJ -> Java:Over.java:method:OverJ.c1 exact 1 file/symbol
+CONTAINS Java:Over.java:class:OverJ -> Java:Over.java:method:OverJ.c2 exact 1 file/symbol
+CONTAINS Java:Over.java:class:OverJ -> Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4 exact 1 file/symbol
+CONTAINS Java:Over.java:class:OverJ -> Java:Over.java:method:OverJ.run#sig:cbc16e1a7dbd6b29 exact 1 file/symbol
+CONTAINS Kotlin:Over.kt:class:OverK -> Kotlin:Over.kt:method:OverK.a exact 1 file/symbol
+CONTAINS Kotlin:Over.kt:class:OverK -> Kotlin:Over.kt:method:OverK.b exact 1 file/symbol
+CONTAINS Kotlin:Over.kt:class:OverK -> Kotlin:Over.kt:method:OverK.c1 exact 1 file/symbol
+CONTAINS Kotlin:Over.kt:class:OverK -> Kotlin:Over.kt:method:OverK.c2 exact 1 file/symbol
+CONTAINS Kotlin:Over.kt:class:OverK -> Kotlin:Over.kt:method:OverK.run#sig:caf3e34daa2903de exact 1 file/symbol
+CONTAINS Kotlin:Over.kt:class:OverK -> Kotlin:Over.kt:method:OverK.run#sig:cd4591fc8a821ecb exact 1 file/symbol
+DEFINES file:Over.cs -> C#:Over.cs:class:OverC exact 1 file/symbol
+DEFINES file:Over.cs -> C#:Over.cs:method:OverC.A exact 1 file/symbol
+DEFINES file:Over.cs -> C#:Over.cs:method:OverC.B exact 1 file/symbol
+DEFINES file:Over.cs -> C#:Over.cs:method:OverC.C1 exact 1 file/symbol
+DEFINES file:Over.cs -> C#:Over.cs:method:OverC.C2 exact 1 file/symbol
+DEFINES file:Over.cs -> C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6 exact 1 file/symbol
+DEFINES file:Over.cs -> C#:Over.cs:method:OverC.Run#sig:e7aad05abc986c0d exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:class:OverJ exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:OverJ.c1 exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:OverJ.c2 exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4 exact 1 file/symbol
+DEFINES file:Over.java -> Java:Over.java:method:OverJ.run#sig:cbc16e1a7dbd6b29 exact 1 file/symbol
+DEFINES file:Over.kt -> Kotlin:Over.kt:class:OverK exact 1 file/symbol
+DEFINES file:Over.kt -> Kotlin:Over.kt:method:OverK.a exact 1 file/symbol
+DEFINES file:Over.kt -> Kotlin:Over.kt:method:OverK.b exact 1 file/symbol
+DEFINES file:Over.kt -> Kotlin:Over.kt:method:OverK.c1 exact 1 file/symbol
+DEFINES file:Over.kt -> Kotlin:Over.kt:method:OverK.c2 exact 1 file/symbol
+DEFINES file:Over.kt -> Kotlin:Over.kt:method:OverK.run#sig:caf3e34daa2903de exact 1 file/symbol
+DEFINES file:Over.kt -> Kotlin:Over.kt:method:OverK.run#sig:cd4591fc8a821ecb exact 1 file/symbol
+DEFINES file:over.cpp -> C++:over.cpp:function:c1 exact 1 file/symbol
+DEFINES file:over.cpp -> C++:over.cpp:function:c2 exact 1 file/symbol
+DEFINES file:over.cpp -> C++:over.cpp:function:runo#sig:79afeae470b375c7 exact 1 file/symbol
+DEFINES file:over.cpp -> C++:over.cpp:function:runo#sig:9baf60d0e5625a5d exact 1 file/symbol
+SIMILAR_TO C#:Over.cs:method:OverC.C1 -> Java:Over.java:method:OverJ.c1 pattern 1 workspace/symbol
+SIMILAR_TO C#:Over.cs:method:OverC.C2 -> Java:Over.java:method:OverJ.c2 pattern 1 workspace/symbol
+records sha256 26a6f5b5177b2ab62e620ee135becd662c99da66f144fb5141af3dce13457eb9

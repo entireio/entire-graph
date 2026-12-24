@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.dart" 84
+class Shape {}
+final class Sq extends Shape {}
+base class B {}
+interface class I {}
+

@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+file "B.cs" C#
+symbol C#:A.cs:class:Cart 2-4 "public partial class Cart"
+symbol C#:A.cs:method:Cart.Add 3-3 "public void Add()" qualified "Cart.Add" in C#:A.cs:class:Cart
+symbol C#:B.cs:class:Cart 2-4 "public partial class Cart"
+symbol C#:B.cs:method:Cart.Recount 3-3 "public void Recount()" qualified "Cart.Recount" in C#:B.cs:class:Cart
+symbol C#:B.cs:class:User 5-7 "public class User"
+symbol C#:B.cs:method:User.Run 6-6 "public void Run()" qualified "User.Run" in C#:B.cs:class:User
+CALLS C#:A.cs:method:Cart.Add -> C#:B.cs:method:Cart.Recount name_only 0.68 workspace/symbol
+CALLS C#:B.cs:method:User.Run -> C#:A.cs:method:Cart.Add type_inferred 0.85 module/symbol
+CALLS C#:B.cs:method:User.Run -> C#:B.cs:method:Cart.Recount type_inferred 0.85 file/symbol
+CONSTRUCTS C#:B.cs:method:User.Run -> C#:B.cs:class:Cart import_resolved 0.86 module/symbol
+CONTAINS C#:A.cs:class:Cart -> C#:A.cs:method:Cart.Add exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cart -> C#:B.cs:method:Cart.Recount exact 1 module/symbol
+CONTAINS C#:B.cs:class:User -> C#:B.cs:method:User.Run exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Cart exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cart.Add exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:Cart exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:User exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Cart.Recount exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:User.Run exact 1 file/symbol
+records sha256 9d56339245915ae5e8212462d4e2d459de22ab4921113b30347edda370120791

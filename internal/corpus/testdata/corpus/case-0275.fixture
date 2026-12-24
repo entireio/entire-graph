@@ -1,0 +1,35 @@
+fixture-archive v1
+file "Panel.kt" 445
+class Theme {
+    fun icon(): Int {
+        return 1
+    }
+}
+
+object Fallback {
+    fun icon(): Int {
+        return 2
+    }
+}
+
+class Alt {
+    fun icon(): Int {
+        return 3
+    }
+}
+
+class Panel {
+    fun defaultIcon(): Int {
+        return Fallback.icon()
+    }
+
+    fun parameter(Fallback: Theme): Int {
+        return Fallback.icon()
+    }
+
+    fun local(): Int {
+        val Fallback: Alt = Alt()
+        return Fallback.icon()
+    }
+}
+

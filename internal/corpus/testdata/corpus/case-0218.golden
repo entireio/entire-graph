@@ -1,0 +1,60 @@
+stats files=5 parsed=5 symbols=13 relations=39 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Client.php" PHP
+file "Session.php" PHP
+file "Session2.php" PHP
+file "a.php" PHP
+file "b.php" PHP
+symbol PHP:Client.php:class:Client 3-3 "class Client"
+symbol PHP:Client.php:method:Client.get 3-3 "public function get(): void" qualified "Client.get" in PHP:Client.php:class:Client
+symbol PHP:Session.php:class:Session 3-3 "class Session"
+symbol PHP:Session.php:method:Session.id 3-3 "public function id(): void" qualified "Session.id" in PHP:Session.php:class:Session
+symbol PHP:Session2.php:class:Session 3-3 "class Session"
+symbol PHP:Session2.php:method:Session.id 3-3 "public function id(): void" qualified "Session.id" in PHP:Session2.php:class:Session
+symbol PHP:Session2.php:method:Session.shop 3-3 "public function shop(): void" qualified "Session.shop" in PHP:Session2.php:class:Session
+symbol PHP:a.php:class:A 4-4 "class A"
+symbol PHP:a.php:method:A.f 4-4 "public function f(Client $c): void" qualified "A.f" in PHP:a.php:class:A
+symbol PHP:b.php:class:B 6-10 "class B"
+symbol PHP:b.php:method:B.f 7-7 "public function f(HttpClient $c): void" qualified "B.f" in PHP:b.php:class:B
+symbol PHP:b.php:method:B.g 8-8 "public function g(LocalSession $l, ShopifySession $s): void" qualified "B.g" in PHP:b.php:class:B
+symbol PHP:b.php:method:B.h 9-9 "public function h(): void" qualified "B.h" in PHP:b.php:class:B
+CALLS PHP:a.php:method:A.f -> PHP:Client.php:method:Client.get type_inferred 0.83 module/symbol
+CALLS PHP:b.php:method:B.f -> PHP:Client.php:method:Client.get type_inferred 0.83 module/symbol
+CALLS PHP:b.php:method:B.g -> PHP:Session.php:method:Session.id type_inferred 0.83 module/symbol
+CALLS PHP:b.php:method:B.g -> PHP:Session2.php:method:Session.id type_inferred 0.83 module/symbol
+CONSTRUCTS PHP:b.php:method:B.h -> PHP:Session2.php:class:Session import_resolved 0.86 module/symbol
+CONTAINS PHP:Client.php:class:Client -> PHP:Client.php:method:Client.get exact 1 file/symbol
+CONTAINS PHP:Session.php:class:Session -> PHP:Session.php:method:Session.id exact 1 file/symbol
+CONTAINS PHP:Session2.php:class:Session -> PHP:Session2.php:method:Session.id exact 1 file/symbol
+CONTAINS PHP:Session2.php:class:Session -> PHP:Session2.php:method:Session.shop exact 1 file/symbol
+CONTAINS PHP:a.php:class:A -> PHP:a.php:method:A.f exact 1 file/symbol
+CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.f exact 1 file/symbol
+CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.g exact 1 file/symbol
+CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.h exact 1 file/symbol
+DEFINES file:Client.php -> PHP:Client.php:class:Client exact 1 file/symbol
+DEFINES file:Client.php -> PHP:Client.php:method:Client.get exact 1 file/symbol
+DEFINES file:Session.php -> PHP:Session.php:class:Session exact 1 file/symbol
+DEFINES file:Session.php -> PHP:Session.php:method:Session.id exact 1 file/symbol
+DEFINES file:Session2.php -> PHP:Session2.php:class:Session exact 1 file/symbol
+DEFINES file:Session2.php -> PHP:Session2.php:method:Session.id exact 1 file/symbol
+DEFINES file:Session2.php -> PHP:Session2.php:method:Session.shop exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:A exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:A.f exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:class:B exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:B.f exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:B.g exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:B.h exact 1 file/symbol
+IMPORTS file:a.php -> file:Client.php import_resolved 0.87 module/file
+IMPORTS file:b.php -> file:Client.php import_resolved 0.87 module/file
+IMPORTS file:b.php -> file:Session.php import_resolved 0.87 module/file
+IMPORTS file:b.php -> file:Session2.php import_resolved 0.87 module/file
+PARAM_TYPE PHP:a.php:method:A.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:b.php:method:B.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:b.php:method:B.g -> PHP:Session.php:class:Session import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:b.php:method:B.g -> PHP:Session2.php:class:Session import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:Session2.php:method:Session.id -> PHP:Session2.php:method:Session.shop pattern 1 workspace/symbol
+USES_TYPE PHP:a.php:method:A.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
+USES_TYPE PHP:b.php:method:B.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
+USES_TYPE PHP:b.php:method:B.g -> PHP:Session.php:class:Session import_resolved 0.85 module/symbol
+USES_TYPE PHP:b.php:method:B.g -> PHP:Session2.php:class:Session import_resolved 0.85 module/symbol
+records sha256 5729aa652ee75b9101445b19877b90eba1ffd8fcab43388eff4f602a07d52fc4

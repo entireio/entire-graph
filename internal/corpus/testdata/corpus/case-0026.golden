@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=6 relations=10 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "docs/handbook.md" Markdown
+file "src/a.py" Python
+symbol Markdown:docs/handbook.md:section:Operating-Handbook 1-64 "markdown heading Operating Handbook"
+symbol Markdown:docs/handbook.md:section:Authentication-principle 5-19 "markdown heading Authentication principle" in Markdown:docs/handbook.md:section:Operating-Handbook
+symbol Markdown:docs/handbook.md:section:Rollback-procedure 20-34 "markdown heading Rollback procedure" in Markdown:docs/handbook.md:section:Operating-Handbook
+symbol Markdown:docs/handbook.md:section:Caching-policy 35-49 "markdown heading Caching policy" in Markdown:docs/handbook.md:section:Operating-Handbook
+symbol Markdown:docs/handbook.md:section:Incident-escalation 50-64 "markdown heading Incident escalation" in Markdown:docs/handbook.md:section:Operating-Handbook
+symbol Python:src/a.py:function:rotate_tokens 1-2 "def rotate_tokens()"
+CONTAINS Markdown:docs/handbook.md:section:Operating-Handbook -> Markdown:docs/handbook.md:section:Authentication-principle exact 1 file/symbol
+CONTAINS Markdown:docs/handbook.md:section:Operating-Handbook -> Markdown:docs/handbook.md:section:Caching-policy exact 1 file/symbol
+CONTAINS Markdown:docs/handbook.md:section:Operating-Handbook -> Markdown:docs/handbook.md:section:Incident-escalation exact 1 file/symbol
+CONTAINS Markdown:docs/handbook.md:section:Operating-Handbook -> Markdown:docs/handbook.md:section:Rollback-procedure exact 1 file/symbol
+DEFINES file:docs/handbook.md -> Markdown:docs/handbook.md:section:Authentication-principle exact 1 file/symbol
+DEFINES file:docs/handbook.md -> Markdown:docs/handbook.md:section:Caching-policy exact 1 file/symbol
+DEFINES file:docs/handbook.md -> Markdown:docs/handbook.md:section:Incident-escalation exact 1 file/symbol
+DEFINES file:docs/handbook.md -> Markdown:docs/handbook.md:section:Operating-Handbook exact 1 file/symbol
+DEFINES file:docs/handbook.md -> Markdown:docs/handbook.md:section:Rollback-procedure exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:rotate_tokens exact 1 file/symbol
+records sha256 8232dffb7fc44cc83b1c7ef0d22ec4b8d7793e8722535bf195b5b954be9066c5

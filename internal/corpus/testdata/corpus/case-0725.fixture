@@ -1,0 +1,9 @@
+fixture-archive v1
+file "V.cs" 129
+class Enricher {}
+class VC {
+    void Enrich(params Enricher[] e) {}
+    void Arr(Enricher[] e) {}
+    void One(Enricher p) {}
+}
+

@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "api/datasources.go" Go
+file "go.mod" Go Module
+symbol Go:api/datasources.go:type:HTTPServer 3-3 "HTTPServer struct{}"
+symbol Go:api/datasources.go:method:HTTPServer.CheckDatasourceHealth 5-5 "func (hs *HTTPServer) CheckDatasourceHealth(name string) string" qualified "HTTPServer.CheckDatasourceHealth" in Go:api/datasources.go:type:HTTPServer
+symbol Go:api/datasources.go:method:HTTPServer.checkDatasourceHealth 7-7 "func (hs *HTTPServer) checkDatasourceHealth(name string) string" qualified "HTTPServer.checkDatasourceHealth" in Go:api/datasources.go:type:HTTPServer
+symbol Go:api/datasources.go:function:Use 9-9 "func Use(hs *HTTPServer) string"
+symbol Go Module:go.mod:module:example.com/demo 1-1 "module example.com/demo"
+CALLS Go:api/datasources.go:function:Use -> Go:api/datasources.go:method:HTTPServer.CheckDatasourceHealth type_inferred 0.85 file/symbol
+CALLS Go:api/datasources.go:method:HTTPServer.CheckDatasourceHealth -> Go:api/datasources.go:method:HTTPServer.checkDatasourceHealth type_inferred 0.85 file/symbol
+CONTAINS Go:api/datasources.go:type:HTTPServer -> Go:api/datasources.go:method:HTTPServer.CheckDatasourceHealth exact 1 file/symbol
+CONTAINS Go:api/datasources.go:type:HTTPServer -> Go:api/datasources.go:method:HTTPServer.checkDatasourceHealth exact 1 file/symbol
+DATA_FLOWS Go:api/datasources.go:method:HTTPServer.CheckDatasourceHealth -> Go:api/datasources.go:method:HTTPServer.checkDatasourceHealth exact 0.7 file/symbol
+DEFINES file:api/datasources.go -> Go:api/datasources.go:function:Use exact 1 file/symbol
+DEFINES file:api/datasources.go -> Go:api/datasources.go:method:HTTPServer.CheckDatasourceHealth exact 1 file/symbol
+DEFINES file:api/datasources.go -> Go:api/datasources.go:method:HTTPServer.checkDatasourceHealth exact 1 file/symbol
+DEFINES file:api/datasources.go -> Go:api/datasources.go:type:HTTPServer exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1 file/symbol
+PARAM_TYPE Go:api/datasources.go:function:Use -> Go:api/datasources.go:type:HTTPServer exact 0.85 file/symbol
+USES_TYPE Go:api/datasources.go:function:Use -> Go:api/datasources.go:type:HTTPServer exact 0.85 file/symbol
+USES_TYPE Go:api/datasources.go:method:HTTPServer.CheckDatasourceHealth -> Go:api/datasources.go:type:HTTPServer exact 0.85 file/symbol
+USES_TYPE Go:api/datasources.go:method:HTTPServer.checkDatasourceHealth -> Go:api/datasources.go:type:HTTPServer exact 0.85 file/symbol
+records sha256 b29a369275001e3d21fa4535c9a9de9c2e2d4bf6d86c2d19bc1fe11566a953e0
