@@ -991,3 +991,29 @@ fn a_php_include_does_not_import_its_namespace() {
         "app_fns.php:function:helper",
     );
 }
+
+#[test]
+fn a_part_parameter_shadows_an_inherited_import_prefix() {
+    // The library's import sits at a larger offset than the part's
+    // parameter; offsets from different files must not be compared.
+    let files = [
+        ("pubspec.yaml", "name: app\n"),
+        ("lib/util.dart", "void ping() {}"),
+        ("lib/main.dart", "// a long leading comment that pushes the import to a larger offset\nimport 'util.dart' as util;\npart 'part.dart';\nvoid top() { util.ping(); }"),
+        ("lib/part.dart", "part of 'main.dart';\nvoid run(dynamic util) { util.ping(); }\nvoid go() { util.ping(); }"),
+    ];
+    let rows = snapshot(&files, true);
+    absent(
+        &rows,
+        "CALLS",
+        "function:run",
+        "lib/util.dart:function:ping",
+    );
+    resolved(&rows, "CALLS", "function:go", "lib/util.dart:function:ping");
+    resolved(
+        &rows,
+        "CALLS",
+        "function:top",
+        "lib/util.dart:function:ping",
+    );
+}

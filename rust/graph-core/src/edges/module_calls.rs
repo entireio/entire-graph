@@ -202,11 +202,11 @@ impl Modules<'_> {
                 }));
             let name = &call.name;
             let (first, rest) = name.split_once('.').unwrap_or((name, ""));
-            let alias = visible
-                .clone()
-                .rev()
-                .find(|(_, i)| i.alias == first)
-                .map(|(_, i)| i);
+            let found = visible.clone().rev().find(|(_, i)| i.alias == first);
+            let alias = found.map(|(_, i)| i);
+            // An import inherited from the library is outside every scope of
+            // this part file; its offsets belong to the other file.
+            let inherited = found.is_some_and(|(owner, _)| owner.id != f.id);
             let mut selected = vec![];
             let mut excluded = false;
             let shadow = sites
@@ -216,7 +216,9 @@ impl Modules<'_> {
                 .and_then(|declarations| {
                     declarations.iter().rev().find(|local| {
                         local.scope.contains(&at)
-                            && alias.is_none_or(|import| local.scope.start > import.scope.start)
+                            && (inherited
+                                || alias
+                                    .is_none_or(|import| local.scope.start > import.scope.start))
                     })
                 });
             let member = if lang == "Bash" {
