@@ -201,8 +201,16 @@ func Source(text string) (string, bool) {
 			continue
 		}
 		// A regular-expression literal holding a quote (pattern = /"/) is
-		// skipped whole, so its quote does not pair with a later string's.
-		if end := regexLiteralEnd(text, i); end > i {
+		// scanned on its own, so its quote does not pair with a later
+		// string's, while a credential inside it (/password="…"/) is still
+		// masked. A '/' misread as a regex costs only that isolation.
+		if closing, end := regexLiteralEnd(text, i); end > i {
+			if masked, bodyChanged := Source(text[i+1 : closing]); bodyChanged {
+				out.WriteString(text[start : i+1])
+				out.WriteString(masked)
+				start = closing
+				changed = true
+			}
 			i = end - 1
 			continue
 		}
@@ -565,26 +573,32 @@ func maskLiteral(before, content string) (string, bool) {
 	return strings.Join(lines, "\n"), true
 }
 
-// regexLiteralEnd returns the index just past a JavaScript-style regular
-// expression literal that opens at i and holds a quote, or i. A '/' opens one
+// regexLiteralEnd returns the index of the closing '/' of a JavaScript-style
+// regular expression literal that opens at i and holds a quote, and the index
+// just past its flags, or i, i. A '/' opens one
 // only where an expression starts (after = ( [ , : ! & | ? { } ; or at the
 // start of a line) and not as a comment (// or /*). The body ends at an
 // unescaped '/' outside a character class on the same line, within 256 bytes;
 // a body with no quote is left to the ordinary scan, so a path such as
 // key: /usr/bin is unaffected.
-func regexLiteralEnd(text string, i int) int {
+func regexLiteralEnd(text string, i int) (closing, end int) {
 	if text[i] != '/' || i+1 >= len(text) || text[i+1] == '/' || text[i+1] == '*' {
-		return i
+		return i, i
+	}
+	// Python's positional-only marker, f(a, /, b): a '/' followed by a
+	// separator is no regex.
+	if after := strings.TrimLeft(text[i+1:min(len(text), i+66)], " \t"); after == "" || after[0] == ',' || after[0] == ')' {
+		return i, i
 	}
 	before := strings.TrimRight(text[max(0, i-64):i], " \t")
 	if before != "" && !strings.HasSuffix(before, "\n") && strings.IndexByte("=([,:!&|?{};", before[len(before)-1]) < 0 {
-		return i
+		return i, i
 	}
 	quoted, class := false, false
 	for j := i + 1; j < len(text) && j < i+256; j++ {
 		switch b := text[j]; {
 		case b == '\n':
-			return i
+			return i, i
 		case b == '\\':
 			j++
 		case b == '[':
@@ -595,16 +609,16 @@ func regexLiteralEnd(text string, i int) int {
 			quoted = true
 		case b == '/' && !class:
 			if !quoted {
-				return i
+				return i, i
 			}
 			end := j + 1
 			for end < len(text) && isAlnum(text[end]) {
 				end++
 			}
-			return end
+			return j, end
 		}
 	}
-	return i
+	return i, i
 }
 
 // closingTriple returns the index of the triple quote that closes a literal

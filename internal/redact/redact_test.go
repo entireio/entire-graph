@@ -317,6 +317,9 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		{`def f(password="" "` + password + `"):`, `def f(password="" "<redacted>"):`},
 		{`function f(pattern = /"/, password = "` + password + `") {}`, `function f(pattern = /"/, password = "<redacted>") {}`},
 		{`const re = /[/"']+/g; const token = '` + token + `';`, `const re = /[/"']+/g; const token = '<redacted>';`},
+		{`def f(a, /, password="` + password + `", url="https://example.invalid/x"):`, `def f(a, /, password="<redacted>", url="https://example.invalid/x"):`},
+		{`expect(h).toMatch(/password="` + password + `"/)`, `expect(h).toMatch(/password="<redacted>"/)`},
+		{`command: /entrypoint "--token=` + "gh" + "p_" + strings.Repeat("a1", 18) + `" /data`, `command: /entrypoint "<redacted>" /data`},
 		{`def f(password="""x\"""` + password + `"""): pass`, `def f(password="""<redacted>"""): pass`},
 		{`TOKEN = ("` + token + `"` + "\n" + `         "` + password + `")`, `TOKEN = ("<redacted>"` + "\n" + `         "<redacted>")`},
 	} {
