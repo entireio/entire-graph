@@ -192,7 +192,10 @@ func (p *storePublication) checksum(ctx context.Context, root *os.Root, name str
 		digest := sha256.New()
 		start := int64(i) * chunk
 		size := min(chunk, info.Size()-start)
-		if n, err := io.Copy(digest, io.NewSectionReader(f, start, size)); err != nil || n != size {
+		// Reading a new copy-on-write clone in 32 KiB increments can
+		// dominate publication. Request 512 KiB at a time per worker.
+		buf := make([]byte, min(size, 512<<10))
+		if n, err := io.CopyBuffer(digest, io.NewSectionReader(f, start, size), buf); err != nil || n != size {
 			return nil
 		}
 		return digest.Sum(nil)
