@@ -65,8 +65,17 @@ const (
 	// unbound bare calls resolve only to names in scope (Python star imports
 	// honour __all__ and private names; Go builtins, parameters and locals
 	// never bind elsewhere) and one-line members do not call each other.
-	// Revisions 38 and 42 are on main; 39 and 40 are held by other open
-	// changes. 41 differs from every revision a released build has used.
+	// Revisions 38, 42 and 46 are on main. 41 differs from every revision
+	// a released build has used.
+	//
+	// Revision 46: the Rust engine decodes UTF-16 and UTF-32 sources with a
+	// byte-order mark, and Windows-1252 sources, before parsing. Such files
+	// gain the symbols of their UTF-8 twin, Windows-1252 identifiers keep
+	// their accented letters (re-keying their IDs), and a source whose mark
+	// its bytes contradict reports E_UNSUPPORTED_ENCODING instead of a parse
+	// error. Search caches also record which files carry a byte-order mark.
+	// Development builds of this change wrote caches under revision 40, which
+	// is therefore not reused.
 	//
 	// Revision 42: Kotlin declarations that the grammar read as annotated
 	// expressions (stacked annotations, or one annotation in some contexts)
@@ -575,6 +584,10 @@ type FileRecord struct {
 	Language   string `json:"language,omitempty"`
 	Bytes      int    `json:"bytes"`
 	Lines      int    `json:"-"`
+	// ByteOrderMarked records that the file on disk starts with a UTF-16 or
+	// UTF-32 byte-order mark, whose terms Git grep cannot match in its bytes.
+	// Search caches carry it, so a warm query needs no scan to find them.
+	ByteOrderMarked bool `json:"-"`
 	// Generated marks a file whose opening comments carry a code generator's
 	// notice. Like Lines it stays off the public wire format; search caches
 	// and stores keep it for ranking.
