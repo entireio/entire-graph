@@ -1,0 +1,83 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "fb3f31a604d7",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/commands.md",
+    "docs/semantic-provider-requirements.md",
+    "internal/cli/impact.go",
+    "internal/cli/impact_members_test.go",
+    "internal/cli/impact_text.go",
+    "internal/cli/testdata/impact-members/cpp/model.h",
+    "internal/cli/testdata/impact-members/csharp/Model.cs",
+    "internal/cli/testdata/impact-members/dart/a.dart",
+    "internal/cli/testdata/impact-members/go/model.go",
+    "internal/cli/testdata/impact-members/java/Audited.java",
+    "internal/cli/testdata/impact-members/java/Customer.java",
+    "internal/cli/testdata/impact-members/java/Order.java",
+    "internal/cli/testdata/impact-members/kotlin/Model.kt",
+    "internal/cli/testdata/impact-members/php/src/Audited.php",
+    "internal/cli/testdata/impact-members/php/src/Customer.php",
+    "internal/cli/testdata/impact-members/php/src/NotFound.php",
+    "internal/cli/testdata/impact-members/php/src/Order.php",
+    "internal/cli/testdata/impact-members/py/shop/__init__.py",
+    "internal/cli/testdata/impact-members/py/shop/audit.py",
+    "internal/cli/testdata/impact-members/py/shop/customer.py",
+    "internal/cli/testdata/impact-members/py/shop/order.py",
+    "internal/cli/testdata/impact-members/rust/src/customer.rs",
+    "internal/cli/testdata/impact-members/rust/src/lib.rs",
+    "internal/cli/testdata/impact-members/rust/src/order.rs",
+    "internal/cli/testdata/impact-members/scala/a.scala",
+    "internal/cli/testdata/impact-members/swift/Model.swift",
+    "internal/cli/testdata/impact-members/ts/src/audited.ts",
+    "internal/cli/testdata/impact-members/ts/src/customer.ts",
+    "internal/cli/testdata/impact-members/ts/src/index.ts",
+    "internal/cli/testdata/impact-members/ts/src/order.ts",
+    "internal/sem/capability_relation_union_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/rust-vue-helpdesk.ndjson.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/edges/members/tests.rs",
+    "rust/graph-core/src/edges/signature.rs",
+    "rust/graph-core/src/syntax/extra.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fb/3f31a604d7/0/metadata.json",
+      "transcript": "/fb/3f31a604d7/0/full.jsonl",
+      "compact_transcript": "/fb/3f31a604d7/0/transcript.jsonl",
+      "content_hash": "/fb/3f31a604d7/0/content_hash.txt",
+      "prompt": "/fb/3f31a604d7/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 309,
+    "cache_creation_tokens": 324677,
+    "cache_read_tokens": 30696219,
+    "output_tokens": 124041,
+    "api_call_count": 155
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "9f2775354548561f259507bb37548dcb95211a41"
+  ]
+}
