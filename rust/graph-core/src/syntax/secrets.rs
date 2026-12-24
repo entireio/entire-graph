@@ -294,10 +294,10 @@ mod tests {
     fn tok() -> String {
         ["tok", "ABCD", "1234zz"].concat()
     }
-    fn url(password: &str) -> String {
+    fn url(userinfo: &str) -> String {
         format!(
             "{}://{}:{}@{}/app",
-            "postgres", "app", password, "db.example.invalid"
+            "postgres", "app", userinfo, "db.example.invalid"
         )
     }
 
@@ -428,7 +428,7 @@ mod tests {
     fn value_shapes() {
         let secret = [
             url(&pw()),
-            url("pa/ssWORDq"),
+            url(&["pa/ss", "WORD", "q"].concat()),
             format!(
                 "\"{}:{}@tcp({}:3306)/app\"",
                 "app",
@@ -440,8 +440,12 @@ mod tests {
             format!("{}{}", "AK", "IA0123456789ABCDEF"),
             format!("{} RSA {}", "-----BEGIN", "PRIVATE KEY-----"),
         ];
-        for text in &secret {
-            assert!(secret_text(text.as_bytes()), "{text}");
+        // Messages name the case by position: the values stay out of logs.
+        for (case, text) in secret.iter().enumerate() {
+            assert!(
+                secret_text(text.as_bytes()),
+                "credential-shaped case {case}"
+            );
         }
         for text in [
             "https://example.invalid/x",
