@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bzdimusyi</task-id>
+<tool-use-id>toolu_01MxWH8soDopngYv64UTKQce</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/04cef889-83ef-4279-81ed-fa602544f35e/tasks/bzdimusyi.output</output-file>
+<status>completed</status>
+<summary>Background command "cd /Users/thomi/Projects/entire-graph/.entire/worktrees/trail-420-codex-3578-kotlin-object-shadow; entire trail finding reply 01MAMZVG98ARKQHXDPX1S2HJC0 --trail 3578 -m "Also checked the variant with different types (class Panel(val Fallback: Other) { fun f(Fallback: Third) = this.Fallback.icon() }, and the same with a body property): main and this head again give identical CALLS (Fallback.icon exact, Third.icon type_inferred). this.X sites are typed by an earlier pass, before the dotted filter is reached, so the change does not alter them." 2&gt;&amp;1 | tail -1; source /tmp/t3578/env.sh; python3 scripts/graph-core.py test 2&gt;&amp;1 | grep -E "test result: ok. [1-9]|FAILED|Diff in|panicked"; python3 scripts/graph-core.py build 2&gt;&amp;1 | grep -E "^error"; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph; for g in '0[0-3]' '0[4-7]' '(08|09|10|11)' '1[2-5]'; do n=$(echo $g | tr -dc 0-9); go test ./internal/corpus -run "TestCorpus${g}\$" -count=1 -timeout 10m &gt; /tmp/t3578/corpus5-$n.log 2&gt;&amp;1; echo "$g: $(tail -1 /tmp/t3578/corpus5-$n.log)"; grep -h -- "    --- FAIL" /tmp/t3578/corpus5-$n.log; done 2&gt;&amp;1 | grep -v "^mise\|^Trust"" completed (exit code 0)</summary>
+</task-notification>
