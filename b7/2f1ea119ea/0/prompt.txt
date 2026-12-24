@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bvjkezu61</task-id>
+<tool-use-id>toolu_01WPZx4yYfdjBWGzVkf9hXcT</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/bvjkezu61.output</output-file>
+<status>completed</status>
+<summary>Background command "python3 scripts/graph-core.py build &gt; bench/.cache/build2.log 2&gt;&amp;1; echo built=$? &gt;&gt; bench/.cache/build2.log; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; : &gt; bench/.cache/shards6.log; for n in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do go test -timeout 8m ./internal/corpus -run "^TestCorpus$n\$" &gt;&gt; bench/.cache/shards6.log 2&gt;&amp;1; echo "shard $n exit=$?" &gt;&gt; bench/.cache/shards6.log; done; go test -timeout 5m ./internal/corpus -run 'TestGapNotesStillHold|TestCorpusInventory' &gt;&gt; bench/.cache/shards6.log 2&gt;&amp;1; echo "gt exit=$?" &gt;&gt; bench/.cache/shards6.log" completed (exit code 0)</summary>
+</task-notification>
