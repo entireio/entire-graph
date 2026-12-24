@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
@@ -51,7 +52,28 @@ const (
 	// callSiteHeaderLookback is how far above an opening brace the statement
 	// that owns it may start (`if cond\n  && other\n{`).
 	callSiteHeaderLookback = 6
+	// maxAdditionalCallSiteLines bounds how many further call sites of one
+	// caller an answer lists by line; the rest are counted.
+	maxAdditionalCallSiteLines = 32
 )
+
+// additionalSitesLabel is the text annotation for a call site's further sites:
+// how many, the lines of those it knows, and how many it cannot list.
+func additionalSitesLabel(site *callSite) string {
+	label := fmt.Sprintf("+%d more call site%s", site.AdditionalSites, pluralSuffix(site.AdditionalSites))
+	if len(site.AdditionalLines) == 0 {
+		return label
+	}
+	lines := make([]string, len(site.AdditionalLines))
+	for i, line := range site.AdditionalLines {
+		lines[i] = strconv.Itoa(line)
+	}
+	label += " at line" + pluralSuffix(len(lines)) + " " + strings.Join(lines, ", ")
+	if unlisted := site.AdditionalSites - len(site.AdditionalLines); unlisted > 0 {
+		label += fmt.Sprintf(" (%d more not listed)", unlisted)
+	}
+	return label
+}
 
 // callSite is the concrete location of a call inside a caller's body.
 type callSite struct {
@@ -60,6 +82,11 @@ type callSite struct {
 	// AdditionalSites counts further call sites of the same callee in the same
 	// caller, so a reader knows one line is not the whole story.
 	AdditionalSites int `json:"additional_sites,omitempty"`
+	// AdditionalLines are the lines of those further sites, in order, at most
+	// maxAdditionalCallSiteLines of them. AdditionalSites can exceed its length
+	// when the graph's evidence cap dropped sites whose lines it never kept, or
+	// when the list is capped; additionalSitesLabel states the difference.
+	AdditionalLines []int `json:"additional_lines,omitempty"`
 	// Guards are the enclosing block headers in force at the call, outermost
 	// first: the `if let` / `match` / `else if` chain a patch has to stay
 	// correct under. Verbatim source lines, never a synthesized claim.
@@ -148,14 +175,13 @@ func openSnapshotLineReader(
 		} else {
 			content, ok, readErr = batch.ReadFile(relPath)
 		}
-		if readErr != nil || !ok || strings.IndexByte(content, 0) >= 0 {
+		if readErr != nil || !ok {
 			cache[relPath] = nil
 			return nil, false
 		}
-
-		lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+		lines, ok := sourceLines([]byte(content))
 		cache[relPath] = lines
-		return lines, true
+		return lines, ok
 	}
 	closeReaders := func() error {
 		return errors.Join(batch.Close(), limited.Close())
@@ -264,10 +290,25 @@ func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
 	// Bound the read by the same ceiling rather than trusting the stat: the file
 	// can grow between the two calls.
 	content, err := io.ReadAll(io.LimitReader(file, callSiteMaxFileBytes+1))
-	if err != nil || int64(len(content)) > callSiteMaxFileBytes || bytes.IndexByte(content, 0) >= 0 {
+	if err != nil || int64(len(content)) > callSiteMaxFileBytes {
 		return nil, false
 	}
-	return strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n"), true
+	return sourceLines(content)
+}
+
+// sourceLines decodes a file the way the parser did (sem.DecodeSource), so a
+// quoted UTF-16 or Windows-1252 body reads as its symbols do. Text that cannot
+// be decoded is quoted as it is, as the parser read it; a file holding NUL
+// bytes either way is binary: no lines.
+func sourceLines(content []byte) ([]string, bool) {
+	text, err := sem.DecodeSource(content)
+	if err != nil {
+		text = content
+	}
+	if bytes.IndexByte(text, 0) >= 0 {
+		return nil, false
+	}
+	return strings.Split(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"), true
 }
 
 // Tag locations are exact, including kebab-case components and multiline
@@ -288,6 +329,9 @@ func templateCallSite(evidence []sem.Evidence, dropped int) *callSite {
 				site = &callSite{FilePath: item.FilePath, Line: item.StartLine, AdditionalSites: dropped}
 			} else {
 				site.AdditionalSites++
+				if item.FilePath == site.FilePath && len(site.AdditionalLines) < maxAdditionalCallSiteLines {
+					site.AdditionalLines = append(site.AdditionalLines, item.StartLine)
+				}
 			}
 		}
 	}
@@ -402,6 +446,9 @@ func resolveCallSite(read lineReader, relPath, token string, spanStart, spanEnd 
 		FilePath:        relPath,
 		Line:            hits[0],
 		AdditionalSites: len(hits) - 1,
+	}
+	if more := hits[1:]; len(more) > 0 {
+		site.AdditionalLines = append([]int(nil), more[:min(len(more), maxAdditionalCallSiteLines)]...)
 	}
 	site.Guards, site.GuardsOmitted = enclosingGuardLines(masked, lines, spanStart, hits[0], bracedLanguage(relPath))
 	site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, spanStart, spanEnd, hits[0])

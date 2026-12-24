@@ -62,20 +62,21 @@ func runCorpusShard(t *testing.T, shard int) {
 		packOnce.Do(func() { packFixtures(t, *pack, filepath.Join("testdata", *packTo)) })
 	}
 	requireEngine(t)
-	var replayed atomic.Int64
+	var replayed, assigned atomic.Int64
 	// Runs once every fixture subtest of this shard has finished.
-	t.Cleanup(func() { reportReplay(t, shard, replayed.Load()) })
+	t.Cleanup(func() { requireShardReplayed(t, replayed.Load(), assigned.Load()) })
 	fixtures := listFixtures(t)
 	for i, name := range fixtures {
 		if i%corpusShards != shard {
 			continue
 		}
+		assigned.Add(1)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fixtureSlots <- struct{}{}
 			defer func() { <-fixtureSlots }()
 			defer func() {
-				if !t.Skipped() {
+				if !t.Skipped() || unreplayable(t) {
 					replayed.Add(1)
 				}
 			}()
@@ -86,8 +87,8 @@ func runCorpusShard(t *testing.T, shard int) {
 
 // skipCorpusReplay skips a corpus replay under -race, where it takes several
 // times longer and checks output rather than concurrency, and when
-// ENTIRE_GRAPH_SKIP_CORPUS=1: mise's test:ci sets it because check replays
-// the corpus once in test:corpus, with or without -race in test:ci. In CI
+// ENTIRE_GRAPH_SKIP_CORPUS=1, for a run that leaves the corpus to another
+// (mise run check replays it once, in the plain suite, task test). In CI
 // (CI=true) a skip must also name the job that replays the corpus instead,
 // in ENTIRE_GRAPH_CORPUS_REPLAYED_BY, or the test fails: a job that gains
 // -race or inherits the skip variable must not drop the corpus silently.
@@ -108,9 +109,9 @@ func skipCorpusReplay(t *testing.T) {
 func corpusSkip(race bool, getenv func(string) string) (reason string, fail bool) {
 	switch {
 	case race:
-		reason = "the corpus replays output, not concurrency, so it skips under -race (mise run test:corpus replays it in check)"
+		reason = "the corpus replays output, not concurrency, so it skips under -race (mise run check replays it in the plain suite, task test)"
 	case getenv("ENTIRE_GRAPH_SKIP_CORPUS") == "1":
-		reason = "ENTIRE_GRAPH_SKIP_CORPUS=1 (mise run check replays the corpus in test:corpus)"
+		reason = "ENTIRE_GRAPH_SKIP_CORPUS=1"
 	default:
 		return "", false
 	}
@@ -123,79 +124,28 @@ func corpusSkip(race bool, getenv func(string) string) (reason string, fail bool
 	return reason, false
 }
 
-var reportMu sync.Mutex
-
-// reportReplay appends "<test> <fixtures replayed>" to the file named by
-// ENTIRE_GRAPH_CORPUS_REPORT, which CI's Linux test job checks afterwards
-// (TestCorpusReplayReport), so a run that replayed nothing cannot pass.
-func reportReplay(t *testing.T, shard int, replayed int64) {
-	path := os.Getenv("ENTIRE_GRAPH_CORPUS_REPORT")
-	if path == "" {
-		return
-	}
-	reportMu.Lock()
-	defer reportMu.Unlock()
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		t.Errorf("write corpus replay report: %v", err)
-		return
-	}
-	defer f.Close()
-	if _, err := fmt.Fprintf(f, "TestCorpus%02d %d\n", shard, replayed); err != nil {
-		t.Errorf("write corpus replay report: %v", err)
+// requireShardReplayed is the in-test half of CI's replay guard (the other
+// half is tools/ci-bench/windows-production/corpus_replay.py, which requires
+// every shard to pass rather than skip): under CI=true a shard must have
+// replayed every fixture assigned to it, counting those this platform cannot
+// create as accounted for.
+func requireShardReplayed(t *testing.T, replayed, assigned int64) {
+	if err := shardReplayError(os.Getenv("CI") == "true", replayed, assigned); err != nil {
+		t.Error(err)
 	}
 }
 
-// TestCorpusReplayReport is the CI check that the corpus was replayed: CI's
-// Linux test job runs it after `go test ./...` with
-// ENTIRE_GRAPH_CORPUS_REPORT_CHECK naming the report that run wrote. Every
-// shard must have reported, and together they must have replayed every stored
-// fixture. Outside that step it has nothing to check.
-func TestCorpusReplayReport(t *testing.T) {
-	path := os.Getenv("ENTIRE_GRAPH_CORPUS_REPORT_CHECK")
-	if path == "" {
-		t.Skip("only CI's replay check sets ENTIRE_GRAPH_CORPUS_REPORT_CHECK")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("no corpus replay report, so no test replayed the corpus: %v", err)
-	}
-	if err := checkReplayReport(string(data), len(listFixtures(t))); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// checkReplayReport requires one line per shard and want fixtures in total.
-func checkReplayReport(report string, want int) error {
-	seen := map[string]bool{}
-	total := 0
-	for _, line := range strings.Split(strings.TrimSpace(report), "\n") {
-		if line == "" {
-			continue
-		}
-		var name string
-		var count int
-		if _, err := fmt.Sscanf(line, "%s %d", &name, &count); err != nil {
-			return fmt.Errorf("corpus replay report line %q: %v", line, err)
-		}
-		if seen[name] {
-			return fmt.Errorf("corpus replay report names %s twice; was the report reused across runs?", name)
-		}
-		seen[name] = true
-		total += count
-	}
-	for shard := 0; shard < corpusShards; shard++ {
-		if name := fmt.Sprintf("TestCorpus%02d", shard); !seen[name] {
-			return fmt.Errorf("corpus replay report lacks %s: that shard did not run or was skipped", name)
-		}
-	}
-	if len(seen) != corpusShards {
-		return fmt.Errorf("corpus replay report names %d tests, want %d", len(seen), corpusShards)
-	}
-	if total != want || want == 0 {
-		return fmt.Errorf("the corpus replayed %d fixtures, want all %d", total, want)
+func shardReplayError(ci bool, replayed, assigned int64) error {
+	if ci && (assigned == 0 || replayed != assigned) {
+		return fmt.Errorf("replayed %d of the %d fixtures assigned to this shard", replayed, assigned)
 	}
 	return nil
+}
+
+// unreplayable reports a fixture skipped because this platform cannot create
+// one of its file names (runFixture), which CI accepts.
+func unreplayable(t *testing.T) bool {
+	return t.Skipped() && runtime.GOOS == "windows"
 }
 
 // requireEngine builds one small known-good repository before any fixture

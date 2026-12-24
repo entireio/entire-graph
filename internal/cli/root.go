@@ -49,6 +49,9 @@ type Options struct {
 	// interactive stands in for "stdin and stdout are both terminals" when non-nil: whether setup
 	// may ask before installing the status line. Tests set it to answer the prompt through Stdin.
 	interactive func() bool
+	// claudeHookProbe stands in for setup's check of the registered Claude Code hook command when
+	// non-nil (claudeHookProblem): it returns the problem to report, or "".
+	claudeHookProbe func(ctx context.Context, root string) string
 }
 
 // claudeConfigDir is Claude Code's config directory, found as Claude Code finds it:
@@ -1087,6 +1090,10 @@ type commonFlags struct {
 	// MaxSeconds is the overall analysis budget in seconds; -1 means the flag
 	// was not given (commands apply their default), 0 means unlimited.
 	MaxSeconds int
+	// IgnoreFiles and IncludeFiles carry the same policy files the snapshot
+	// family accepts, so a diff covers exactly the files that snapshot indexes.
+	IgnoreFiles  []string
+	IncludeFiles []string
 }
 
 type providerFlags struct {
@@ -1276,6 +1283,18 @@ func parseCommonFlags(args []string) (commonFlags, []string, error) {
 				return flags, nil, errors.New("--repo requires a value")
 			}
 			flags.Repo = args[i]
+		case "--ignore-file":
+			i++
+			if i >= len(args) {
+				return flags, nil, errors.New("--ignore-file requires a value")
+			}
+			flags.IgnoreFiles = append(flags.IgnoreFiles, args[i])
+		case "--include-file":
+			i++
+			if i >= len(args) {
+				return flags, nil, errors.New("--include-file requires a value")
+			}
+			flags.IncludeFiles = append(flags.IncludeFiles, args[i])
 		case "--":
 			rest = append(rest, args[i+1:]...)
 			return flags, rest, nil
@@ -1336,7 +1355,10 @@ func runCheckpoint(ctx context.Context, opts Options, args []string) error {
 	if err := requireRangeRepoRoot(ctx, repo, "checkpoint"); err != nil {
 		return err
 	}
-	result, err := sem.AnalyzeCheckpoint(ctx, repo, rest[0])
+	result, err := sem.AnalyzeCheckpointWithOptions(ctx, repo, rest[0], sem.AnalyzeOptions{
+		IgnoreFiles:  flags.IgnoreFiles,
+		IncludeFiles: flags.IncludeFiles,
+	})
 	if err != nil {
 		return err
 	}
@@ -1408,10 +1430,12 @@ type diffFlags struct {
 // parseCommonFlags consumes and the two the loop below does. It exists only for the separator scan
 // above, which runs before either parser and so cannot ask them.
 var diffValueFlags = map[string]bool{
-	"--repo":        true,
-	"--max-seconds": true,
-	"--base":        true,
-	"--head":        true,
+	"--repo":         true,
+	"--max-seconds":  true,
+	"--ignore-file":  true,
+	"--include-file": true,
+	"--base":         true,
+	"--head":         true,
 }
 
 func parseDiffFlags(args []string) (diffFlags, []string, error) {
@@ -1795,7 +1819,9 @@ func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string,
 		maxSeconds = defaultMaxSeconds
 	}
 	analyzeOptions := sem.AnalyzeOptions{
-		MaxDuration: time.Duration(maxSeconds) * time.Second,
+		MaxDuration:  time.Duration(maxSeconds) * time.Second,
+		IgnoreFiles:  flags.IgnoreFiles,
+		IncludeFiles: flags.IncludeFiles,
 	}
 	if flags.Progress {
 		analyzeOptions.Progress = func(event sem.AnalyzeProgressEvent) {

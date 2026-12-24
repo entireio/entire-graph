@@ -91,7 +91,19 @@ const commonGuide = verificationGuide + fallbackGuide
 // source-inspection sentence is replaced by the [complete]-marker doctrine, which
 // only makes sense where Graph output is in play. A Brain-only guide keeps the
 // neutral opener.
-const graphCommonGuide = graphVerificationGuide + fallbackGuide
+const graphCommonGuide = graphVerificationGuide + graphExitStatusGuide + fallbackGuide
+
+// graphExitStatusGuide is SHIPPED text, and it sits directly above the fallback rule on
+// purpose. query, def, neighbors and impact exit 2 on a miss and 3 on an ambiguous name
+// AFTER printing the answer (candidates, or every definition with its selector). Agent
+// harnesses show any non-zero status as an error, so without this paragraph an agent
+// that follows the fallback rule word for word discards a usable answer and greps.
+const graphExitStatusGuide = `
+Exit status 2 or 3 from query, def, neighbors or impact is an answer, not a failure:
+the answer is on stdout. Exit 2 means nothing matched exactly: pick one of the printed
+candidates or rephrase. Exit 3 means a name has several definitions: rerun with
+--file, --line or --kind to pick one. Only another non-zero status is a failed query.
+`
 
 const fallbackGuide = `
 If a Graph or Brain query fails, report the failure and fall back to direct source

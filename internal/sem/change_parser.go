@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -156,6 +157,30 @@ type changeParseResponse struct {
 	Failures, Warnings []struct{ Code, Detail string }
 }
 
+// The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source.
+func rustRefinedLanguage(path, requested, replied string) bool {
+	if replied == requested {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch requested {
+	case "V":
+		return ext == ".v" && replied == "Verilog"
+	case "Puppet":
+		return ext == ".pp" && replied == "Pascal"
+	case "Objective-C":
+		return ext == ".m" && replied == "MATLAB"
+	case "F#":
+		return ext == ".fs" && (replied == "GLSL" || replied == "Forth")
+	case "JavaScript":
+		return ext == ".gs" && (replied == "GLSL" || replied == "Gosu" || replied == "Genie")
+	case "BitBake":
+		return ext == ".bb" && replied == "Clojure"
+	default:
+		return false
+	}
+}
+
 func (w *parsePipe) request(path, language, content string) ([]Entity, string, ParseStatus, error) {
 	// Source can contain arbitrary bytes. JSON encoding here would silently
 	// replace malformed UTF-8 before parsing and invalidate source offsets.
@@ -178,10 +203,7 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	// The companion can refine shared .v and .pp suffixes after reading the source.
-	validLanguage := reply.Language == language || (language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog") ||
-		(language == "Puppet" && strings.HasSuffix(strings.ToLower(path), ".pp") && reply.Language == "Pascal")
-	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
+	if reply.Sequence != w.sequence || !rustRefinedLanguage(path, language, reply.Language) || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}
@@ -193,11 +215,19 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {
+		if d.Code == UndecodedSourceCode {
+			// The file was parsed as it is, as before decoding existed; its
+			// declarations compare like any complete parse.
+			continue
+		}
 		depth := d.Code == "E_PARSE_DEPTH_EXCEEDED"
 		status = ParseStatus{ParseError: true, Code: d.Code, Detail: d.Detail, Partial: depth || d.Code == "E_UNSUPPORTED_LANGUAGE",
 			DepthExceeded: depth || strings.Contains(d.Detail, "AST nesting also exceeded"),
 			GrammarGap:    d.Code == GoGrammarGapCode}
 	}
+	// The companion parses a UTF-16 or Windows-1252 source decoded, so its
+	// byte offsets index the decoded text (the same rule as DecodeSource).
+	decoded := decodeSourceText(content)
 	var entities []Entity
 	if len(reply.Entities) > 0 {
 		entities = make([]Entity, len(reply.Entities))
@@ -214,8 +244,8 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		if cpp := item.CPP; cpp != nil {
 			e.cLinkage, e.cPlusPlusOwners, e.cPlusPlusDefinitionName = cpp.CLinkage, cpp.Owners, cpp.DefinitionName
 		}
-		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(content) {
-			e.similaritySource = content[item.Start:item.End]
+		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(decoded) {
+			e.similaritySource = decoded[item.Start:item.End]
 		}
 		entities[i] = e
 	}

@@ -96,7 +96,7 @@ var commandDocs = []commandDoc{
 		group:   groupSetup,
 		summary: "Install the coding-agent guide into AGENTS.md/CLAUDE.md",
 		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline]"},
-		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user, untracked .claude/settings.local.json, merged into existing settings and added once. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.",
+		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository to install into (default: current repo)"},
 			{name: "--strict", desc: "Save strict guidance for all enabled products (exclusive with --normal)"},
@@ -250,6 +250,8 @@ var commandDocs = []commandDoc{
 			{name: "--index-all-files", desc: "Widen cold-search parsing to every file"},
 			{name: "--cache-dir", arg: "path", desc: "Override the committed-tree cache directory"},
 			{name: "--no-cache", desc: "Disable the committed-tree cache"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
 			`entire graph query --repo . --format text "token refresh returns 401"`,
@@ -280,6 +282,8 @@ var commandDocs = []commandDoc{
 			{name: "--exclude-tests", desc: "Drop test-only neighbors"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
 			"entire graph neighbors --repo . --symbol validateToken --relation CALLS --direction in",
@@ -310,6 +314,8 @@ var commandDocs = []commandDoc{
 			{name: "--exclude-tests", desc: "Drop test-only entries"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph impact --repo . --symbol WriteText", "entire graph impact --repo . --symbol WriteText --depth all --format json"},
 	},
@@ -331,6 +337,8 @@ var commandDocs = []commandDoc{
 			{name: "--format", arg: "text|json", desc: "Output format"},
 			{name: "--max-context-bytes", arg: "n", def: "4096", desc: "Total output budget, card and source, text or json, shared by all names; 0 = unbounded"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph def Result --repo ."},
 	},
@@ -466,6 +474,8 @@ var commandDocs = []commandDoc{
 		flags: []flagDoc{
 			{name: "--json", desc: "Emit the result as JSON"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph checkpoint abc123 --json"},
 	},
@@ -483,6 +493,8 @@ var commandDocs = []commandDoc{
 			{name: "--max-entities", arg: "n", def: "5", desc: "Maximum changed entities to impact-analyze"},
 			{name: "--profile", arg: "full|fast|syntax-only", def: "full", desc: "Graph snapshot profile"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk --checkpoint abc123 --format json"},
 	},
@@ -596,6 +608,8 @@ var commonFlagDocs = []flagDoc{
 	{name: "--progress", desc: "Emit progress events to stderr"},
 	{name: "--max-seconds", arg: "n", def: "120", desc: "Seconds for analysis only (0 = unlimited). Output writes can outlast the budget. " + stalledOutputNote},
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 }
 
 // unexpectedArgumentsError explains an argument the parser did not recognise, and says the one

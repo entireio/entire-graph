@@ -350,6 +350,9 @@ func readFocusedSearchStore(ctx context.Context, db *sql.DB, meta searchStoreMet
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
+	if err := readSearchStoreGenerated(ctx, db, meta, &cache); err != nil {
+		return cachedSearchSnapshot{}, storedRelationCounts{}, err
+	}
 
 	read := &focusedStoreRead{
 		ctx: ctx, db: db,

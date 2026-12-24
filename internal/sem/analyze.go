@@ -37,6 +37,12 @@ type AnalyzeOptions struct {
 	// warnings. The budget does not limit how long the caller can spend writing
 	// that result to a stalled output stream.
 	MaxDuration time.Duration
+	// IgnoreFiles and IncludeFiles are the caller's --ignore-file and
+	// --include-file policy files, applied after .graphignore exactly as the
+	// snapshot family applies them, so a diff reports changes only for files
+	// the matching snapshot indexes. Relative paths resolve against the repo.
+	IgnoreFiles  []string
+	IncludeFiles []string
 }
 
 // AnalyzeProgressEvent reports coarse progress for a semantic diff.
@@ -142,7 +148,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	// graph never indexes still produced entity changes here. A consumer that
 	// builds its index from `snapshot` and updates it from `diff` received
 	// symbols for files that its index has no record of and never will.
-	basePolicy, headPolicy, err := newDiffIndexPolicies(ctx, objectRepo, pinnedBase, pinnedHead, rootRelativeNames, changed, overBudget)
+	basePolicy, headPolicy, err := newDiffIndexPolicies(ctx, objectRepo, pinnedBase, pinnedHead, rootRelativeNames, changed, overBudget,
+		repoRelativePolicyFiles(repo, options.IgnoreFiles), repoRelativePolicyFiles(repo, options.IncludeFiles))
 	if err != nil {
 		return Result{}, err
 	}
@@ -1217,6 +1224,12 @@ func reconcileMoves(deltas []*fileDelta) []ProviderWarning {
 }
 
 func AnalyzeCheckpoint(ctx context.Context, repo, checkpointID string) (Result, error) {
+	return AnalyzeCheckpointWithOptions(ctx, repo, checkpointID, AnalyzeOptions{})
+}
+
+// AnalyzeCheckpointWithOptions is AnalyzeCheckpoint with the caller's analysis
+// options, such as its ignore and include policy files.
+func AnalyzeCheckpointWithOptions(ctx context.Context, repo, checkpointID string, options AnalyzeOptions) (Result, error) {
 	if err := EnsureGitMetadataSafeForSubprocess(repo); err != nil {
 		return Result{}, err
 	}
@@ -1228,7 +1241,7 @@ func AnalyzeCheckpoint(ctx context.Context, repo, checkpointID string) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	result, err := AnalyzeGitRange(ctx, repo, base, head, nil)
+	result, err := AnalyzeGitRangeWithOptions(ctx, repo, base, head, nil, options)
 	if err != nil {
 		return Result{}, err
 	}
@@ -1375,6 +1388,25 @@ const (
 	ambiguityMargin = 0.05
 )
 
+// repoRelativePolicyFiles anchors relative policy file paths at the caller's
+// --repo. The policy loader resolves relative paths against the directory it
+// is given, which for the diff is Git's command root rather than --repo.
+func repoRelativePolicyFiles(repo string, files []string) []string {
+	resolved := make([]string, 0, len(files))
+	for _, file := range files {
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(repo, file)
+		}
+		// --repo may itself be relative; an absolute path keeps the loader from
+		// joining its own directory in front of it a second time.
+		if absolute, err := filepath.Abs(file); err == nil {
+			file = absolute
+		}
+		resolved = append(resolved, file)
+	}
+	return resolved
+}
+
 // diffIndexPolicy answers, for ONE compared tree, the question the committed-tree
 // snapshot asks of its own listing (openSource in provider.go): would the graph
 // index this path? It applies the same two filters in the same order — the
@@ -1432,7 +1464,9 @@ func (p diffIndexPolicy) indexed(rel string) bool {
 		return true
 	}
 	rel = filepath.ToSlash(rel)
-	if vendoredPath(rel, p.vendorRules) {
+	// The caller's --ignore-file and --include-file rules can spare a vendored
+	// path as well as the committed .gitignore files can, as in openSource.
+	if vendoredPath(rel, anyReincludes{p.vendorRules, p.ignores}) {
 		return false
 	}
 	return !p.ignores.Ignored(rel, false)
@@ -1676,17 +1710,26 @@ func newDiffIndexPolicies(
 	rootRelative bool,
 	changed []gitutil.ChangedFile,
 	overBudget func() bool,
+	ignoreFiles, includeFiles []string,
 ) (diffIndexPolicy, diffIndexPolicy, error) {
 	// Nothing has been parsed yet, so a range that is already over budget will
 	// return an empty result with its budget warnings whatever the policy says.
 	// Listing whole trees to build one would only make the command overshoot the
 	// budget it promised the caller.
-	if !rootRelative || overBudget() {
-		return diffIndexPolicy{}, diffIndexPolicy{}, nil
-	}
-	ignores, err := loadExplicitIgnoreMatcher(repo, nil, nil)
+	//
+	// The caller's policy files are read first all the same, so a missing one
+	// fails closed on every range, as it does for the snapshot family.
+	ignores, err := loadExplicitIgnoreMatcher(repo, ignoreFiles, includeFiles)
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
+	}
+	if !rootRelative && len(ignoreFiles)+len(includeFiles) > 0 {
+		// Subtree names (HEAD:sub) are in no namespace the policy describes, so
+		// it cannot be applied; refusing beats silently ignoring the caller.
+		return diffIndexPolicy{}, diffIndexPolicy{}, errors.New("--ignore-file and --include-file apply to repository-root paths; this range compares subtrees, so the policy cannot be applied")
+	}
+	if !rootRelative || overBudget() {
+		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
 	// ignoreMatcher{} re-includes nothing, which is the correct starting rule set
 	// for a range that touches no vendorable path and the exact set the probe

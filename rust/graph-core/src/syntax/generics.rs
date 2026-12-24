@@ -166,7 +166,7 @@ pub(crate) fn candidates<'a>(language: &str, src: &'a [u8]) -> Option<HashSet<&'
 }
 
 pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
-    let (grammar, masked) = unsafe {
+    let (grammar, mut masked) = unsafe {
         match language {
             "TypeScript" => {
                 let tsx = path.to_ascii_lowercase().ends_with(".tsx");
@@ -195,9 +195,22 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         }
     };
     let mut parser = Parser::new(grammar);
-    let Some(tree) = parser.parse(&masked) else {
+    let Some(mut tree) = parser.parse(&masked) else {
         return Vec::new();
     };
+    // Recover Kotlin declarations read as annotated expressions, with the
+    // same passes as the declaration parse.
+    for _ in 0..4 {
+        if language != "Kotlin"
+            || !mask::kotlin_lost(unsafe { ts_tree_root_node(tree.0) }, &mut masked)
+        {
+            break;
+        }
+        let Some(next) = parser.parse(&masked) else {
+            return Vec::new();
+        };
+        tree = next;
+    }
     let root = unsafe { ts_tree_root_node(tree.0) };
     let assignments = if language == "Python" {
         python_type_vars(root, src)

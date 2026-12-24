@@ -3,14 +3,15 @@
 About 1,800 small fixtures (1,753 distinct), each a few files that exercise
 one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
-every one of them in `go test`, and so in CI and in `mise run check`, once:
-in task `test:corpus`, while `test:ci` skips them (`ENTIRE_GRAPH_SKIP_CORPUS=1`).
-They also skip under `-race`. A skip cannot drop the corpus silently in CI:
+every one of them in `go test`, and so in `mise run check` (inside the plain
+suite, task `test`) and in CI, where `internal/corpus` is a heavy package
+sharded on Linux, Windows and macOS. They skip under `-race` and with
+`ENTIRE_GRAPH_SKIP_CORPUS=1`. A skip cannot drop the corpus silently in CI:
 with `CI=true` it fails unless the job names who replays the corpus instead
-(`ENTIRE_GRAPH_CORPUS_REPLAYED_BY`), and CI's Linux test job writes a replay
-report (`ENTIRE_GRAPH_CORPUS_REPORT`) that its next step,
-`TestCorpusReplayReport`, requires to show all 16 shards and every stored
-fixture.
+(`ENTIRE_GRAPH_CORPUS_REPLAYED_BY`); each shard fails unless it replayed every
+fixture assigned to it; and each target's required aggregate check runs
+`tools/ci-bench/windows-production/corpus_replay.py`, which requires all 16
+shards to have passed rather than skipped.
 
 - `cases/NAME.fixture`: fixtures named for the behaviour they show.
 - `corpus/case-NNNN.fixture`: fixtures without descriptions.

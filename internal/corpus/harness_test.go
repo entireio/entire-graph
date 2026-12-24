@@ -2,7 +2,6 @@ package corpus_test
 
 import (
 	"crypto/sha256"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -314,37 +313,21 @@ func TestCorpusSkipGuard(t *testing.T) {
 	}
 }
 
-// The CI replay check refuses a report that shows no replay, part of one, or
-// one assembled from two runs, and accepts a complete one.
-func TestCheckReplayReport(t *testing.T) {
-	complete := func(counts ...int) string {
-		var b strings.Builder
-		for shard := 0; shard < corpusShards; shard++ {
-			count := 10
-			if shard < len(counts) {
-				count = counts[shard]
-			}
-			fmt.Fprintf(&b, "TestCorpus%02d %d\n", shard, count)
-		}
-		return b.String()
-	}
-	if err := checkReplayReport(complete(), 160); err != nil {
-		t.Fatalf("complete report refused: %v", err)
-	}
-	for name, c := range map[string]struct {
-		report string
-		want   int
+// Under CI a shard that replayed fewer fixtures than it was assigned, or was
+// assigned none, fails; outside CI the count is not enforced.
+func TestShardReplayError(t *testing.T) {
+	for _, c := range []struct {
+		ci                 bool
+		replayed, assigned int64
+		fail               bool
 	}{
-		"empty":           {"", 160},
-		"nothing run":     {complete(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 160},
-		"short count":     {complete(9), 160},
-		"missing shard":   {strings.Replace(complete(), "TestCorpus07 10\n", "", 1), 150},
-		"duplicate shard": {complete() + "TestCorpus03 10\n", 170},
-		"no fixtures":     {complete(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0},
-		"garbage":         {complete() + "nonsense\n", 160},
+		{true, 110, 110, false},
+		{true, 109, 110, true},
+		{true, 0, 0, true},
+		{false, 0, 110, false},
 	} {
-		if err := checkReplayReport(c.report, c.want); err == nil {
-			t.Errorf("%s: report accepted", name)
+		if err := shardReplayError(c.ci, c.replayed, c.assigned); (err != nil) != c.fail {
+			t.Errorf("ci=%v replayed=%d assigned=%d: err=%v, want failure %v", c.ci, c.replayed, c.assigned, err, c.fail)
 		}
 	}
 }
