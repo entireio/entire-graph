@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "5aa037842338",
+  "strategy": "manual-commit",
+  "branch": "codex/3467-graphignore-encoding",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/cache_policy.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/5a/a037842338/0/metadata.json",
+      "transcript": "/5a/a037842338/0/full.jsonl",
+      "compact_transcript": "/5a/a037842338/0/transcript.jsonl",
+      "content_hash": "/5a/a037842338/0/content_hash.txt",
+      "prompt": "/5a/a037842338/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 6966,
+    "cache_read_tokens": 1196708,
+    "output_tokens": 4099,
+    "api_call_count": 8
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a81749bef5e73f0a453cdda3987109e995f249f2"
+  ]
+}
