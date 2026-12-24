@@ -848,6 +848,10 @@ impl Walk<'_> {
                 }
                 continue;
             }
+            if ty == b"argument_list" && matches!(self.language, "C" | "C++" | "Objective-C") {
+                self.c_arguments(n, window);
+                continue;
+            }
             let children = n.all_children();
             if children.is_empty() || is_atomic(ty) {
                 let text = &self.src[start.max(window.start)..end.min(window.end)];
@@ -881,6 +885,35 @@ impl Walk<'_> {
                 at = child.start();
             }
             stack.push(Step::Gap(start, at));
+        }
+    }
+
+    // A C-family argument list: any macro may stringify its arguments (`#x`,
+    // `assert`), and stringification keeps whether tokens were separated, so
+    // whitespace or a comment between two tokens leaves a separator here.
+    fn c_arguments(&mut self, list: Node, window: &Range<usize>) {
+        let mut leaves = Vec::new();
+        let mut stack = vec![list];
+        while let Some(n) = stack.pop() {
+            let (start, end) = (n.start(), n.end());
+            if start == end || end <= window.start || start >= window.end || is_comment(n.ty()) {
+                continue;
+            }
+            let children = n.all_children();
+            if children.is_empty() || is_atomic(n.ty()) {
+                leaves.push(start.max(window.start)..end.min(window.end));
+            } else {
+                stack.extend(children.into_iter().rev());
+            }
+        }
+        let mut previous: Option<usize> = None;
+        for leaf in leaves {
+            if previous.is_some_and(|p| p < leaf.start) {
+                self.out.extend_from_slice(&[3, 0]);
+            }
+            let src = self.src;
+            self.token(&src[leaf.clone()]);
+            previous = Some(leaf.end);
         }
     }
 

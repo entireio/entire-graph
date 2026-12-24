@@ -251,10 +251,18 @@ fn template_end_at(src: &[u8], at: usize, level: usize, regex: bool) -> Option<u
     let before = |k: usize| at.checked_sub(k).map(|p| src[p]);
     let interpolated = quote == b'"'
         && (before(1) == Some(b'$') || (before(1) == Some(b'@') && before(2) == Some(b'$')));
+    // A C# verbatim string (`@"..."`, `$@"..."`, `@$"..."`) takes a backslash
+    // literally and escapes a quote by doubling it.
+    let verbatim = quote == b'"'
+        && (before(1) == Some(b'@') || (before(1) == Some(b'$') && before(2) == Some(b'@')));
     let mut j = at + 1;
     while j < src.len() {
         match src[j] {
-            b'\\' => j += 1,
+            b'"' if verbatim && src.get(j + 1) == Some(&b'"') => {
+                j += 2;
+                continue;
+            }
+            b'\\' if !verbatim => j += 1,
             b'$' if quote == b'`' && src.get(j + 1) == Some(&b'{') => {
                 j = balanced_end_at(src, j + 1, b'{', b'}', level + 1, regex)?;
                 continue;

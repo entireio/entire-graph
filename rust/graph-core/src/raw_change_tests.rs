@@ -1294,6 +1294,29 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         ],
     );
     assert_eq!(replies[0].module, replies[1].module);
+    // Macro arguments may be stringified: whitespace presence counts there.
+    let c = "#define S(x) #x\nconst char *f(void) {\n    return S(a + b);\n}\n";
+    assert!(reported("C", "a.c", c, &c.replacen("a + b", "a+b", 1)));
+    let replies = parse(
+        "C",
+        "a.c",
+        &[
+            c.to_owned(),
+            c.replacen("return S(a + b);", "return  S(a + b) ;", 1),
+        ],
+    );
+    assert_eq!(
+        replies[0].module, replies[1].module,
+        "spacing outside arguments"
+    );
+    // A C# verbatim string takes a backslash literally.
+    let razor = "@{\n    var a = @\"\\\"; var b = \"@*\"; Evil(); var c = \"*@\";\n}\n<p>x</p>\n";
+    assert!(reported(
+        "Razor",
+        "a.cshtml",
+        razor,
+        &razor.replacen("Evil()", "Other()", 1)
+    ));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(
