@@ -1351,6 +1351,10 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         replies[0].module, replies[1].module,
         "spacing next to parens and commas"
     );
+    // Inside a macro argument, spacing beside nested brackets and commas counts.
+    let c = "#define S(x) #x\nconst char *f(void) {\n    return S((a) + b);\n}\nconst char *g(void) {\n    return S(h(a, b));\n}\n";
+    assert!(reported("C", "a.c", c, &c.replacen("(a) + b", "(a)+b", 1)));
+    assert!(reported("C", "a.c", c, &c.replacen("h(a, b)", "h(a,b)", 1)));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

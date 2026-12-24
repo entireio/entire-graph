@@ -943,9 +943,12 @@ impl Walk<'_> {
     // two tokens of an argument leaves a separator. Comments a tool reads
     // stay as tokens.
     fn c_arguments(&mut self, list: Node, window: &Range<usize>) {
+        // Each leaf, and whether it is one of the list's own outer
+        // parentheses or top-level commas: stringification trims only the
+        // ends of each argument, so only whitespace beside those is free.
         let mut leaves: Vec<(Range<usize>, bool)> = Vec::new();
-        let mut stack = vec![list];
-        while let Some(n) = stack.pop() {
+        let mut stack = vec![(list, false)];
+        while let Some((n, top)) = stack.pop() {
             let (start, end) = (n.start(), n.end());
             if start == end || end <= window.start || start >= window.end {
                 continue;
@@ -956,31 +959,29 @@ impl Walk<'_> {
             let clipped = start.max(window.start)..end.min(window.end);
             if is_comment(n.ty()) {
                 if directive(n.text(self.src), start, self.src, self.language) {
-                    leaves.push((clipped, true));
+                    leaves.push((clipped, false));
                 }
                 continue;
             }
             let children = n.all_children();
             if children.is_empty() || is_atomic(n.ty()) {
-                leaves.push((clipped, false));
+                let edge = top && matches!(n.text(self.src), b"(" | b")" | b",");
+                leaves.push((clipped, edge));
             } else {
-                stack.extend(children.into_iter().rev());
+                let direct = n.id == list.id;
+                stack.extend(children.into_iter().rev().map(|c| (c, direct)));
             }
         }
         let src = self.src;
-        let mut previous: Option<&[u8]> = None;
-        let mut previous_end = 0;
-        for (leaf, _) in &leaves {
-            let text = &src[leaf.clone()];
-            let edge = |t: &[u8]| t == b"(" || t == b")" || t == b",";
-            if let Some(prev) = previous {
-                if previous_end < leaf.start && !edge(prev) && !edge(text) {
+        let mut previous: Option<(usize, bool)> = None;
+        for (leaf, edge) in &leaves {
+            if let Some((previous_end, previous_edge)) = previous {
+                if previous_end < leaf.start && !previous_edge && !edge {
                     self.out.extend_from_slice(&[3, 0]);
                 }
             }
-            self.token(text);
-            previous = Some(text);
-            previous_end = leaf.end;
+            self.token(&src[leaf.clone()]);
+            previous = Some((leaf.end, *edge));
         }
     }
 
