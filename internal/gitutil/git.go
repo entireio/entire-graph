@@ -253,6 +253,32 @@ func OnFirstParentChain(ctx context.Context, repo, tip, commit string) (bool, er
 	return false, nil
 }
 
+// BringingMerge returns the commit on tip's first-parent history that first contains commit:
+// for a commit that reached tip through a merge's other parent, the merge that brought it in.
+// It is "" when no first-parent commit descends from commit. The walk lists only the
+// first-parent commits between tip and that merge.
+func BringingMerge(ctx context.Context, repo, tip, commit string) (string, error) {
+	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--ancestry-path", "--end-of-options", tip, "^"+commit)
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Fields(out)
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return lines[len(lines)-1], nil
+}
+
+// IsShallow reports whether repo is a shallow clone, whose history stops at grafted
+// boundary commits.
+func IsShallow(ctx context.Context, repo string) (bool, error) {
+	out, err := run(ctx, repo, "git", "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "true", nil
+}
+
 func FindCommitWithCheckpoint(ctx context.Context, repo, checkpointID string) (string, error) {
 	// --all includes detached HEADs from every linked worktree because a
 	// checkpoint commit can be reachable only from one of them. --ignore-missing

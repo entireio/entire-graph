@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -122,7 +123,7 @@ func TestDiffMergeBaseListsOnlyTheBranchChange(t *testing.T) {
 // A branch already merged into trunk has an empty merge-base range. The comparison falls back
 // to the branch tip against its first parent and says so, instead of listing trunk's later
 // functions as removals.
-func TestDiffMergedBranchFallsBackToItsTipCommit(t *testing.T) {
+func TestDiffMergedBranchComparesFromItsForkPoint(t *testing.T) {
 	t.Parallel()
 	repo := mergeBaseRepo(t)
 
@@ -443,5 +444,126 @@ func TestRiskCountsUnnamedSkippedFiles(t *testing.T) {
 	report := riskJSON(t, repo)
 	if want := "205 changed files were skipped because Entire Graph does not analyze them (listed as changed, not analysed)"; report.NotAssessedReason != want {
 		t.Errorf("reason = %q, want %q", report.NotAssessedReason, want)
+	}
+}
+
+// mergedShapesRepo merges branches into trunk in every shape the merged-branch fallback meets.
+// Each branch adds one Go file per commit, so a listed function names the commit it came from.
+func mergedShapesRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	git(t, repo, "init", "-b", "shapes-trunk")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	git(t, repo, "config", "commit.gpgsign", "false")
+	add := func(name string) {
+		write(t, repo, strings.ToLower(name)+".go", "package p\n\nfunc "+name+"() {}\n")
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-q", "-m", name)
+	}
+	checkout := func(args ...string) { git(t, repo, append([]string{"checkout", "-q"}, args...)...) }
+	add("Base")
+	// sync: two commits, then trunk is merged into the branch (its tip is that sync merge),
+	// then the branch is merged back.
+	checkout("-b", "sync")
+	add("SyncOne")
+	add("SyncTwo")
+	checkout("shapes-trunk")
+	add("TrunkBeforeSync")
+	checkout("sync")
+	git(t, repo, "merge", "-q", "--no-edit", "shapes-trunk")
+	checkout("shapes-trunk")
+	add("TrunkAfterSync")
+	git(t, repo, "merge", "-q", "--no-ff", "--no-edit", "sync")
+	// multi: a plain branch of two commits, merged with a merge commit.
+	checkout("-b", "multi")
+	add("MultiOne")
+	add("MultiTwo")
+	checkout("shapes-trunk")
+	add("TrunkBeforeMulti")
+	git(t, repo, "merge", "-q", "--no-ff", "--no-edit", "multi")
+	// squash: squash-merged, so trunk never contains the branch's commits.
+	checkout("-b", "squash")
+	add("SquashOne")
+	add("SquashTwo")
+	checkout("shapes-trunk")
+	git(t, repo, "merge", "-q", "--squash", "squash")
+	git(t, repo, "commit", "-q", "-m", "squash")
+	// ff: fast-forwarded, so the branch's commits sit on trunk's first-parent history.
+	checkout("-b", "ff")
+	add("FastForward")
+	checkout("shapes-trunk")
+	git(t, repo, "merge", "-q", "--ff-only", "ff")
+	// octopus: two branches merged by one octopus merge.
+	checkout("-b", "octo-a")
+	add("OctoA")
+	checkout("shapes-trunk")
+	checkout("-b", "octo-b")
+	add("OctoB")
+	checkout("shapes-trunk")
+	add("TrunkBeforeOctopus")
+	git(t, repo, "merge", "-q", "--no-edit", "octo-a", "octo-b")
+	add("TrunkAfterAll")
+	return repo
+}
+
+func TestDiffMergedBranchShapes(t *testing.T) {
+	t.Parallel()
+	repo := mergedShapesRepo(t)
+	for _, tc := range []struct {
+		head, code string
+		want       []string
+	}{
+		// The tip is a merge of trunk: trunk's commits are not the branch's.
+		{"sync", mergedBranchFallbackCode, []string{"added SyncOne syncone.go", "added SyncTwo synctwo.go"}},
+		{"multi", mergedBranchFallbackCode, []string{"added MultiOne multione.go", "added MultiTwo multitwo.go"}},
+		{"squash", mergeBaseComparisonCode, []string{"added SquashOne squashone.go", "added SquashTwo squashtwo.go"}},
+		{"octo-a", mergedBranchFallbackCode, []string{"added OctoA octoa.go"}},
+		{"octo-b", mergedBranchFallbackCode, []string{"added OctoB octob.go"}},
+		// A fast-forward leaves no record of where the branch began.
+		{"ff", mergeBaseComparisonCode, nil},
+	} {
+		out, err := runDiffCommand(t, repo, "--json", "shapes-trunk..."+tc.head)
+		if err != nil {
+			t.Fatalf("diff shapes-trunk...%s: %v", tc.head, err)
+		}
+		result := decodeDiff(t, out)
+		if got := diffChangeSummary(result); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: changes = %q, want %q", tc.head, got, tc.want)
+		}
+		note, ok := warningByCode(result, tc.code)
+		if !ok {
+			t.Errorf("%s: no %s note: %#v", tc.head, tc.code, result.Warnings)
+			continue
+		}
+		switch tc.code {
+		case mergedBranchFallbackCode:
+			if !strings.Contains(note.Detail, "was merged into shapes-trunk by ") || !strings.Contains(note.Detail, "first parent") {
+				t.Errorf("%s: fallback note does not say what was compared: %q", tc.head, note.Detail)
+			}
+		case mergeBaseComparisonCode:
+			if tc.want == nil && (!strings.Contains(note.Detail, "fast-forwarded") || !strings.Contains(note.Detail, "cannot be recovered")) {
+				t.Errorf("%s: note does not say the range cannot be recovered: %q", tc.head, note.Detail)
+			}
+		}
+	}
+}
+
+// A shallow clone whose history stops before the branch point has no common ancestor to find.
+// Saying the histories are unrelated would send the caller back to the tip-to-tip comparison.
+func TestDiffMergeBaseSaysWhenAShallowCloneLacksTheMergeBase(t *testing.T) {
+	t.Parallel()
+	source := mergeBaseRepo(t)
+	clone := filepath.Join(t.TempDir(), "shallow")
+	git(t, t.TempDir(), "clone", "-q", "--depth", "1", "--no-single-branch", "file://"+filepath.ToSlash(source), clone)
+	git(t, clone, "branch", "-q", "feature", "origin/feature")
+
+	_, err := runDiffCommand(t, clone, "--json", "mergebase-trunk...feature")
+	if err == nil || !strings.Contains(err.Error(), "shallow clone") || !strings.Contains(err.Error(), "fetch") || strings.Contains(err.Error(), "no common ancestor") {
+		t.Fatalf("shallow merge-base diff = %v, want a shallow-clone error suggesting a fetch", err)
+	}
+	// Control: the full repository finds the merge base.
+	if _, err := runDiffCommand(t, source, "--json", "mergebase-trunk...feature"); err != nil {
+		t.Fatalf("full repository: %v", err)
 	}
 }

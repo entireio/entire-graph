@@ -60,10 +60,13 @@ func (c comparison) displayHead() string {
 // the way `git diff base...head` does, so only head's own side of the history is listed.
 //
 // When that range is empty because head was merged into base (base reached it through a
-// merge's other parent), it falls back to head's tip against its first parent and says so,
-// rather than printing nothing or listing the base's later work as removals. A head that is
-// simply on base's first-parent history (a branch with no commits of its own, or base itself)
-// has nothing of its own, and is compared with itself, as `git diff base...head` is.
+// merge's other parent), it finds the merge on base's first-parent history that brought head
+// in and compares head with the merge base of head and that merge's first parent: every
+// commit head had of its own, and none of base's, even when head's tip is itself a merge of
+// base. It says so rather than printing nothing or listing base's later work as removals. A
+// head on base's first-parent history (a branch with no commits of its own, one that was
+// fast-forwarded into base, or base itself) leaves no record of its own range, so nothing is
+// compared and the note says why.
 func resolveComparison(ctx context.Context, repo, base, head string, mergeBase bool) (comparison, error) {
 	if !mergeBase {
 		return comparison{base: base, head: head}, nil
@@ -86,6 +89,13 @@ func resolveComparison(ctx context.Context, repo, base, head string, mergeBase b
 		return comparison{}, err
 	}
 	if len(bases) == 0 {
+		shallow, shallowErr := gitutil.IsShallow(ctx, repo)
+		if shallowErr != nil {
+			return comparison{}, shallowErr
+		}
+		if shallow {
+			return comparison{}, fmt.Errorf("merge-base comparison: this repository is a shallow clone and its history does not reach a common ancestor of %s and %s; fetch more history (git fetch --deepen=<n>, or git fetch --unshallow) and retry", base, head)
+		}
 		return comparison{}, fmt.Errorf("merge-base comparison: %s and %s have no common ancestor; compare the two tips with --base %s --head %s", base, head, base, head)
 	}
 	pinned := comparison{head: headCommit, headLabel: head}
@@ -101,16 +111,15 @@ func resolveComparison(ctx context.Context, repo, base, head string, mergeBase b
 	nothingOwn := func(why string) comparison {
 		pinned.base = headCommit
 		pinned.notes = []sem.ProviderWarning{comparisonNote(mergeBaseComparisonCode, "nothing is compared",
-			fmt.Sprintf("%s %s, so it has no commits of its own relative to %s and the merge-base range is empty", head, why, base))}
+			fmt.Sprintf("%s %s; the merge-base range is empty and %s's own range cannot be recovered, so nothing is compared", head, why, head))}
 		return pinned
 	}
 	if headCommit == baseCommit {
 		return nothingOwn("is the same commit as " + base), nil
 	}
-	parent, err := gitutil.FirstParent(ctx, repo, headCommit)
-	if err != nil {
-		// A root commit has no first parent to fall back to, and checking the first-parent
-		// history for it would walk all of base's history.
+	if _, err := gitutil.FirstParent(ctx, repo, headCommit); err != nil {
+		// A root commit has no parent, and checking the first-parent history for it would
+		// walk all of base's history.
 		return nothingOwn("is a root commit already contained in " + base), nil
 	}
 	onChain, err := gitutil.OnFirstParentChain(ctx, repo, baseCommit, headCommit)
@@ -118,12 +127,30 @@ func resolveComparison(ctx context.Context, repo, base, head string, mergeBase b
 		return comparison{}, err
 	}
 	if onChain {
-		return nothingOwn("is on the first-parent history of " + base), nil
+		return nothingOwn("is on the first-parent history of " + base + ": it has no commits of its own, or it was fast-forwarded into " + base + ", and then history no longer records where its own range began"), nil
 	}
-	pinned.base = parent
+	merge, err := gitutil.BringingMerge(ctx, repo, baseCommit, headCommit)
+	if err != nil {
+		return comparison{}, err
+	}
+	if merge == "" {
+		return nothingOwn("is contained in " + base + " but no merge on its first-parent history brought it in"), nil
+	}
+	mergeParent, err := gitutil.FirstParent(ctx, repo, merge)
+	if err != nil {
+		return comparison{}, err
+	}
+	forks, err := gitutil.MergeBases(ctx, repo, headCommit, mergeParent)
+	if err != nil {
+		return comparison{}, err
+	}
+	if len(forks) == 0 {
+		return nothingOwn("was brought into " + base + " by " + merge + " from an unrelated history"), nil
+	}
+	pinned.base = forks[0]
 	pinned.notes = []sem.ProviderWarning{comparisonNote(mergedBranchFallbackCode,
-		"only the tip commit of "+head+" is compared",
-		fmt.Sprintf("%s was merged into %s, so the merge-base range is empty; compared the tip of %s with its first parent (%s) instead", head, base, head, parent))}
+		"the base is where "+head+" stood apart from "+base+" before the merge that brought it in",
+		fmt.Sprintf("%s was merged into %s by %s, so the merge-base range is empty; compared %s with its merge base (%s) with that merge's first parent (%s), which lists every commit %s had of its own and none of %s's", head, base, merge, head, forks[0], mergeParent, head, base))}
 	return pinned, nil
 }
 
