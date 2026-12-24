@@ -1,0 +1,15 @@
+<task-notification>
+<task-id>bs40zrjej</task-id>
+<summary>Monitor event: "CI checks on PR 514"</summary>
+<event>[Monitor expired after 10m with no events delivered. Re-arm it if you still need the watch — and widen the filter if silence was unexpected.]</event>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b12icezc2</task-id>
+<tool-use-id>toolu_01HLkZteFro5fUn6xvJU2sLu</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ed630ba9-f826-42f8-90ae-13411858813c/tasks/b12icezc2.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for review agents to report" completed (exit code 0)</summary>
+</task-notification>
