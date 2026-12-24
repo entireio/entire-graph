@@ -79,6 +79,32 @@ pub(crate) fn decode(data: &[u8]) -> Result<Option<Vec<u8>>, Undecodable> {
     windows_1252(data).map(Some).map_err(unmarked)
 }
 
+/// Decodes the leading bytes of a file holding a UTF-16 or UTF-32 byte-order
+/// mark, for routing by its first line. The prefix is cut back to whole code
+/// units, and past a split surrogate pair, first. Other text needs no
+/// decoding for that: a shebang line is ASCII in every encoding decoded here.
+pub(crate) fn decode_prefix(prefix: &[u8]) -> Option<Vec<u8>> {
+    let unit = if prefix.starts_with(&[0xFF, 0xFE, 0, 0]) || prefix.starts_with(&[0, 0, 0xFE, 0xFF])
+    {
+        4
+    } else if prefix.starts_with(&[0xFF, 0xFE]) || prefix.starts_with(&[0xFE, 0xFF]) {
+        2
+    } else {
+        return None;
+    };
+    let mut whole = &prefix[..prefix.len() - prefix.len() % unit];
+    for _ in 0..2 {
+        if let Ok(Some(text)) = decode(whole) {
+            return Some(text);
+        }
+        if whole.len() < unit {
+            break;
+        }
+        whole = &whole[..whole.len() - unit];
+    }
+    None
+}
+
 /// The diagnostic for a source `decode` refused: a partial failure for a
 /// marked source, which is not parsed, and a warning for an unmarked one,
 /// which is parsed as it is.
@@ -258,6 +284,18 @@ mod tests {
                 (got, _, _) => panic!("{}: {got:?}", case.name),
             }
         }
+    }
+
+    #[test]
+    fn prefixes_decode_to_whole_characters() {
+        let text = "#!/usr/bin/env python3\nx = '\u{1F600}'\n";
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        // Cut inside the surrogate pair of the emoji, and at an odd byte.
+        let cut = 2 + 2 * text.find('\u{1F600}').unwrap() + 3;
+        let decoded = decode_prefix(&utf16[..cut]).unwrap();
+        assert!(decoded.starts_with(b"#!/usr/bin/env python3\nx = '"));
+        assert_eq!(decode_prefix(b"#!/bin/sh\n"), None);
     }
 
     #[test]

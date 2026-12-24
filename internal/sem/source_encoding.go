@@ -3,6 +3,7 @@ package sem
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -159,4 +160,28 @@ func decodedContentReader(read contentReader) contentReader {
 		}
 		return decodeSourceText(content), true
 	}
+}
+
+// decodeSourcePrefix decodes the leading bytes of a file for routing by its
+// first line. A UTF-16 or UTF-32 prefix is cut back to whole code units (and
+// a split surrogate pair) first; any other prefix is returned as it is, since
+// a shebang line is ASCII in every encoding decoded here.
+func decodeSourcePrefix(prefix string) string {
+	unit := 0
+	switch {
+	case strings.HasPrefix(prefix, "\xff\xfe\x00\x00"), strings.HasPrefix(prefix, "\x00\x00\xfe\xff"):
+		unit = 4
+	case strings.HasPrefix(prefix, "\xff\xfe"), strings.HasPrefix(prefix, "\xfe\xff"):
+		unit = 2
+	default:
+		return prefix
+	}
+	whole := prefix[:len(prefix)-len(prefix)%unit]
+	for cut := 0; cut <= 2 && len(whole) >= unit; cut += unit {
+		if decoded, err := DecodeSource([]byte(whole)); err == nil {
+			return string(decoded)
+		}
+		whole = whole[:len(whole)-unit]
+	}
+	return prefix
 }

@@ -193,6 +193,11 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {
+		if d.Code == UndecodedSourceCode {
+			// The file was parsed as it is, as before decoding existed; its
+			// declarations compare like any complete parse.
+			continue
+		}
 		depth := d.Code == "E_PARSE_DEPTH_EXCEEDED"
 		status = ParseStatus{ParseError: true, Code: d.Code, Detail: d.Detail, Partial: depth || d.Code == "E_UNSUPPORTED_LANGUAGE",
 			DepthExceeded: depth || strings.Contains(d.Detail, "AST nesting also exceeded"),

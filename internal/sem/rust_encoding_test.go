@@ -165,12 +165,10 @@ func TestRustDiffDecodesSourceEncodings(t *testing.T) {
 			t.Errorf("%s changes = %q, want the UTF-8 twin's %q", path, got, want)
 		}
 	}
-	var named bool
-	for _, warning := range result.Warnings {
-		named = named || (warning.Code == UndecodedSourceCode && warning.FilePath == "unassigned.py")
-	}
-	if !named {
-		t.Errorf("warnings = %+v, want %s for unassigned.py", result.Warnings, UndecodedSourceCode)
+	// Undecodable without a mark: parsed as it is, so its change compares
+	// like any complete parse instead of being suppressed.
+	if got := changes["unassigned.py"]; !slices.Equal(got, []string{"body_changed function a"}) {
+		t.Errorf("unassigned.py changes = %q, warnings = %+v", got, result.Warnings)
 	}
 }
 
@@ -315,5 +313,55 @@ func TestRustJudgesDecodedLineLengths(t *testing.T) {
 	}
 	if len(s.Symbols) == 0 || s.Symbols[0].QualifiedName != "kept" {
 		t.Fatalf("symbols = %+v", s.Symbols)
+	}
+}
+
+// Text no rule decodes is parsed as it is, as before decoding existed, so
+// its diff is a complete comparison: removing its last function reports it.
+func TestRustDiffKeepsUndecodedSourceChanges(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	initRepo(t, repo)
+	header := "# \x81\x41\x81\x42\n"
+	writeFile(t, repo, "sjis.py", header+"def gone():\n    return 2\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	base := rev(t, repo, "HEAD")
+	// The last function goes: the head side declares nothing, which a parse
+	// failure would make indistinguishable from an unreadable file.
+	writeFile(t, repo, "sjis.py", header+"x = 1\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "head")
+	result, err := AnalyzeGitRange(t.Context(), repo, base, rev(t, repo, "HEAD"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changes []string
+	for _, file := range result.Files {
+		for _, change := range file.Changes {
+			changes = append(changes, change.Type+" "+change.Name)
+		}
+	}
+	if !slices.Contains(changes, "removed gone") {
+		t.Fatalf("changes = %q, warnings = %+v", changes, result.Warnings)
+	}
+}
+
+// An extensionless UTF-16 script routes by its decoded shebang.
+func TestRustRoutesDecodedShebang(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	initRepo(t, repo)
+	writeFile(t, repo, "bin/tool", string(utf16WithMark("#!/usr/bin/env python3\ndef tool():\n    return 1\n", binary.LittleEndian)))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "script")
+	for _, worktree := range []bool{false, true} {
+		s, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: worktree, Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Symbols) != 1 || s.Symbols[0].QualifiedName != "tool" || s.Symbols[0].Language != "Python" {
+			t.Fatalf("worktree=%v symbols = %+v, failures = %+v", worktree, s.Symbols, s.Header.PartialFailures)
+		}
 	}
 }

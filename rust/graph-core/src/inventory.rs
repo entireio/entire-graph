@@ -608,7 +608,14 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         size,
         mut digest,
     } = blob;
-    let Some(language) = languages::for_path(path).or_else(|| shebang(&data)) else {
+    // A UTF-16 or UTF-32 script routes by its decoded first line.
+    let Some(language) = languages::for_path(path)
+        .or_else(|| shebang(&data))
+        .or_else(|| {
+            crate::encoding::decode_prefix(&data[..data.len().min(4096)])
+                .and_then(|text| shebang(&text))
+        })
+    else {
         if let Some((_, ext)) = path.rsplit_once('.') {
             if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
                 inv.failures.push(failure(
@@ -1088,6 +1095,19 @@ mod tests {
             assert_eq!(inv.warnings[0].code, "W_UNDECODED_SOURCE");
             assert_eq!(inv.warnings[0].file_path, "other.py");
         }
+        // An extensionless UTF-16 script routes by its decoded shebang.
+        let script: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(
+                "#!/usr/bin/env python3\ndef tool():\n    return 1\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect();
+        let inv = fixture_bytes("bin/tool", &script);
+        assert_eq!(inv.files.len(), 1);
+        assert_eq!(inv.files[0].language, "Python");
+        assert_eq!(names(&inv), ["tool def tool()"]);
         // A byte-order mark that misdescribes the file: nothing to parse.
         let inv = fixture_bytes("bad.py", b"\xff\xfed\x00e\x00f");
         assert!(inv.files[0].symbols.is_empty() && inv.files[0].skip);

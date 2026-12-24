@@ -91,12 +91,12 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if !pathKnown {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
-				routedLanguage, routedLanguageOK = languageForShebang(prefix)
+				routedLanguage, routedLanguageOK = languageForShebang(decodeSourcePrefix(prefix))
 			}
 		}
 		if !routedLanguageOK {
 			if over, isOversize := sc.oversizeAt(path); isOversize && over.Prefix != "" {
-				routedLanguage, routedLanguageOK = languageForShebang(over.Prefix)
+				routedLanguage, routedLanguageOK = languageForShebang(decodeSourcePrefix(over.Prefix))
 				if routedLanguageOK {
 					routedOversize = &over
 				}
@@ -169,7 +169,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 			if include && prefixOK {
 				// The companion classifies .inc even when parsing is skipped.
 				result.source = prefix[:min(len(prefix), shebangSniffLimit)]
-			} else if prefixOK && !scriptPrefixMatches(path, pathSpec.language, prefix, over.Bytes) {
+			} else if prefixOK && !scriptPrefixMatches(path, pathSpec.language, decodeSourcePrefix(prefix), over.Bytes) {
 				return result
 			}
 		}
@@ -182,7 +182,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				// reason the read above was refused (Git blob reads are
 				// all-or-nothing); reuse the prefix already captured while
 				// streaming this blob's digest instead of retrying it.
-				langSpec, langOK = languageForShebang(over.Prefix)
+				langSpec, langOK = languageForShebang(decodeSourcePrefix(over.Prefix))
 			}
 			if !langOK {
 				result.failures = append(result.failures, PartialFailure{
