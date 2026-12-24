@@ -1,0 +1,33 @@
+package cli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
+)
+
+// A rebuilt or unstored entry explains why this `index` took a build's time, so the terminal
+// summary names it rather than leaving it behind a count. A graph warning is still only counted.
+func TestIndexTextNamesRunWarnings(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	response := indexResponse{RepoRoot: "/r", Profile: "full", Warnings: []sem.ProviderWarning{
+		{Code: sem.CacheEntryRebuiltCode, Severity: "warning"},
+		{Code: sem.SnapshotNotCachedCode, Severity: "warning"},
+		{Code: "W_FILE_LIMIT", Severity: "warning"},
+	}}
+	if err := writeIndexText(&out, response, ""); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	for _, want := range []string{"3 warning(s)", "      " + sem.CacheEntryRebuiltCode + "\n", "      " + sem.SnapshotNotCachedCode + "\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("summary does not report %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "W_FILE_LIMIT") {
+		t.Fatalf("a graph warning was named as a run warning:\n%s", text)
+	}
+}

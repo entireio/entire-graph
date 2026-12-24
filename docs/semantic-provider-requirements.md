@@ -373,8 +373,13 @@ Relation vocabulary:
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that
   references another block (e.g. `aws_vpc.main.id`, `var.cidr`) depends on it.
-  Blocks are indexed by their referenceable name and references resolved within
-  the module.
+  Blocks are indexed by their referenceable name and references resolve only
+  within the module directory that declares them; `local.NAME` resolves to the
+  `locals` block declaring `NAME`. Modules connect only through a `module`
+  block with a local (`./`, `../`) source: its arguments depend on the child's
+  variables, and `module.NAME.OUT` depends on the child's output. Names declared
+  twice in one module, and remote module sources, get no edge; `override.tf`
+  and `*_override.tf` files declare nothing of their own.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project

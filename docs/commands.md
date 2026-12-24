@@ -9,13 +9,33 @@ the commands by task and records the defaults that matter most.
 
 Pass `--repo .` (or a path) when running outside an Entire session.
 
+Flags accept `--flag value` or `--flag=value` and may come in any order with
+positional arguments. A flag that takes one value may be given once; only
+flags documented as repeatable, such as `--ignore-file`, may repeat.
+`--format json` selects JSON output on every command that has it, and
+`--json` is accepted as the same thing.
+
+## Exit status
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command succeeded and found what it was asked for. |
+| 1 | Error: bad arguments, no repository, no commits, a failed build. |
+| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. |
+| 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
+| 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. |
+| 130 | Interrupted (128 plus the signal number for other signals). |
+
+Codes 2 to 4 are reported after the full answer, in every format, with a
+one-line reason on stderr.
+
 ## Set up
 
 | Command | What it does |
 | --- | --- |
 | `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
-| `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). |
+| `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). `--strict` exits 4 on any structural failure, after caching the partial graph. |
 | `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON. Feature-detect with this before relying on a relation family. |
 
 ## Inspect
@@ -89,6 +109,12 @@ In Go these include Test, Fuzz, Example and Benchmark entry points.
 Listing a benchmark does not run it.
 It follows calls through shared helpers and always expands the focus.
 `--exclude-tests` skips test paths and test sources. Containment, co-change and similarity cannot bridge two paths.
+A test is a symbol in a conventional test path or a `TESTS` source. In Rust
+this includes functions in a `#[cfg(test)]` module and `*_tests.rs` files. A
+function in a `#[cfg(test)]` module without a test attribute is test support:
+test code, listed under `Test helpers`, never recommended as a test to run.
+`neighbors` and the depth-one and depth-two `impact` overview use the same rule
+to list tests apart from production callers.
 A missing path never proves a change is safe.
 
 Text shows covering tests first, then dependents, with one chain per row.
@@ -127,7 +153,7 @@ same profile, cache directory, and ignore/include policy. See the
 | `commit <ref>` | Entity-level change list for a commit vs its first parent, with heuristic dependent counts. |
 | `diff --base A --head B` | The same between two refs. `analyze` is an alias of `diff`. |
 | `checkpoint <id>` | Analyzes the commit behind an Entire-Checkpoint trailer. |
-| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B` or `--checkpoint <id>` to select the change. |
+| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range or `--checkpoint <id>` to select the change. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. |
 
 ## Export
 
@@ -151,7 +177,7 @@ Stream and record formats are specified in
 
 | Command | What it does |
 | --- | --- |
-| `health` | Reports source indexing coverage and diagnostics for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. |
+| `health` | Reports source indexing coverage and diagnostics for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. `--strict` exits 4 on any structural failure. |
 | `doctor` | Checks the provider environment and reports its no-egress policy. `--assert "<command line>"` validates flags without running the command. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
 | `help` | Lists public commands. Use `<command> --help` for command-specific flags. |

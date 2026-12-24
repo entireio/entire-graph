@@ -100,7 +100,8 @@ def run(binary, repo, q, budget):
     p = subprocess.run([binary, "query", "--repo", repo, "--query", q, "--format", "agent",
                         "--max-context-bytes", str(budget), "--no-cache"],
                        capture_output=True, timeout=900)
-    if p.returncode != 0:
+    # Exit 2 is graph's "no match": the agent answer is still printed and scores as a miss.
+    if p.returncode not in (0, 2):
         raise SystemExit(f"query failed (exit {p.returncode}); refusing to score a failed arm")
     hits = []
     for line in p.stdout.decode("utf8", "replace").splitlines():
