@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "a6ff713a9cf8",
+  "strategy": "manual-commit",
+  "branch": "codex/incremental-store-3589",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/index_extraction_test.go",
+    "internal/sem/search_store.go",
+    "internal/sem/search_store_delta.go",
+    "internal/sem/search_store_delta_test.go",
+    "internal/sem/search_store_retention.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a6/ff713a9cf8/0/metadata.json",
+      "transcript": "/a6/ff713a9cf8/0/full.jsonl",
+      "compact_transcript": "/a6/ff713a9cf8/0/transcript.jsonl",
+      "content_hash": "/a6/ff713a9cf8/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 22871,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2956280,
+    "output_tokens": 4703,
+    "api_call_count": 28,
+    "subagent_tokens": {
+      "input_tokens": 20393,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 5027035,
+      "output_tokens": 6824,
+      "api_call_count": 32
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 462,
+    "layers": {
+      "betterleaks": 102,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 24,
+      "entropy": 430,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
