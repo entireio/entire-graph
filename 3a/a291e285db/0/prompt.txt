@@ -1,0 +1,10 @@
+<task-notification>
+<task-id>bma0mjtw3</task-id>
+<tool-use-id>toolu_01VNXRusWztjX4wGv4zFdqkV</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/5fcd70ea-79ea-4e02-a69e-d69f835ccb0e/tasks/bma0mjtw3.output</output-file>
+<status>completed</status>
+<summary>Background command "sleep 120; until out=$(entire trail show 3544 2&gt;/dev/null) &amp;&amp; echo "$out" | grep -q "Head:       1d8d1f80" &amp;&amp; echo "$out" | grep -qE " 0 running" &amp;&amp; ! echo "$out" | grep -qE "findings +pending"; do sleep 60; done; echo "$out" | sed -n '/Gates for/,/Intent/p'; entire trail finding list 3544 2&gt;&amp;1 | grep -v mise; entire trail show 3544 --json 2&gt;/dev/null | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+for r in d['changes'][0]['mergeability']['gates'][2]['value']['reviewers']: print(r['name'], r['status'], r['blocking_findings'], r['non_blocking_findings'])"" completed (exit code 0)</summary>
+</task-notification>
