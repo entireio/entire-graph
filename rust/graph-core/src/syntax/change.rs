@@ -92,9 +92,9 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
             if root.has_error() {
                 return None;
             }
-            // Java decodes `\u` escapes before it reads comments, so one in
-            // a comment may end it (`// \u000a return 1;`).
-            if language == "Java" && comment_with_unicode_escape(root, src) {
+            // Java and Scala 2 decode `\u` escapes before they read comments,
+            // so one in a comment may end it (`// \u000a return 1;`).
+            if matches!(language, "Java" | "Scala") && comment_with_unicode_escape(root, src) {
                 return None;
             }
             Some(tree_keys(root, language, src, entities, &ranges))
@@ -874,162 +874,6 @@ fn macro_like(name: &[u8]) -> bool {
     })
 }
 
-// Standard C, C++ and POSIX headers: they define no stringifying macro
-// other than `assert`, which `macro_like` covers.
-const STANDARD_HEADERS: &[&str] = &[
-    "assert.h",
-    "complex.h",
-    "ctype.h",
-    "errno.h",
-    "fenv.h",
-    "float.h",
-    "inttypes.h",
-    "iso646.h",
-    "limits.h",
-    "locale.h",
-    "math.h",
-    "setjmp.h",
-    "signal.h",
-    "stdalign.h",
-    "stdarg.h",
-    "stdatomic.h",
-    "stdbool.h",
-    "stddef.h",
-    "stdint.h",
-    "stdio.h",
-    "stdlib.h",
-    "stdnoreturn.h",
-    "string.h",
-    "strings.h",
-    "tgmath.h",
-    "threads.h",
-    "time.h",
-    "uchar.h",
-    "wchar.h",
-    "wctype.h",
-    "unistd.h",
-    "fcntl.h",
-    "pthread.h",
-    "dirent.h",
-    "dlfcn.h",
-    "poll.h",
-    "netdb.h",
-    "sys/types.h",
-    "sys/stat.h",
-    "sys/socket.h",
-    "sys/time.h",
-    "sys/wait.h",
-    "sys/mman.h",
-    "netinet/in.h",
-    "arpa/inet.h",
-    "algorithm",
-    "any",
-    "array",
-    "atomic",
-    "bit",
-    "bitset",
-    "cassert",
-    "cctype",
-    "cerrno",
-    "cfloat",
-    "charconv",
-    "chrono",
-    "cinttypes",
-    "climits",
-    "clocale",
-    "cmath",
-    "compare",
-    "complex",
-    "concepts",
-    "condition_variable",
-    "cstdarg",
-    "cstddef",
-    "cstdint",
-    "cstdio",
-    "cstdlib",
-    "cstring",
-    "ctime",
-    "cwchar",
-    "deque",
-    "exception",
-    "filesystem",
-    "format",
-    "forward_list",
-    "fstream",
-    "functional",
-    "future",
-    "initializer_list",
-    "iomanip",
-    "ios",
-    "iosfwd",
-    "iostream",
-    "istream",
-    "iterator",
-    "limits",
-    "list",
-    "locale",
-    "map",
-    "memory",
-    "mutex",
-    "new",
-    "numbers",
-    "numeric",
-    "optional",
-    "ostream",
-    "queue",
-    "random",
-    "ranges",
-    "ratio",
-    "regex",
-    "set",
-    "shared_mutex",
-    "source_location",
-    "span",
-    "sstream",
-    "stack",
-    "stdexcept",
-    "streambuf",
-    "string",
-    "string_view",
-    "system_error",
-    "thread",
-    "tuple",
-    "type_traits",
-    "typeindex",
-    "typeinfo",
-    "unordered_map",
-    "unordered_set",
-    "utility",
-    "valarray",
-    "variant",
-    "vector",
-];
-
-// Whether a C-family file includes a header other than the standard ones:
-// a quoted header, a library header or a computed `#include NAME`.
-fn includes_other_headers(src: &[u8]) -> bool {
-    src.split(|&b| b == b'\n').any(|line| {
-        let Some(rest) = line.trim_ascii().strip_prefix(b"#") else {
-            return false;
-        };
-        let rest = rest.trim_ascii_start();
-        let Some(target) = [&b"include_next"[..], b"include", b"import"]
-            .iter()
-            .find_map(|d| rest.strip_prefix(*d))
-        else {
-            return false;
-        };
-        let target = target.trim_ascii();
-        match target
-            .strip_prefix(b"<")
-            .and_then(|t| t.split(|&b| b == b'>').next())
-        {
-            Some(name) => !STANDARD_HEADERS.iter().any(|h| h.as_bytes() == name),
-            None => true,
-        }
-    })
-}
-
 // Names a C-family file defines or declares (prototypes included) as
 // functions, plus the standard library functions.
 fn declared_functions(root: Node, src: &[u8], entities: &[Entity]) -> Vec<Vec<u8>> {
@@ -1175,8 +1019,6 @@ struct Walk<'a> {
     macros: Vec<Vec<u8>>,
     // Names a C-family file defines or declares as functions.
     functions: Vec<Vec<u8>>,
-    // The file includes a header that may define any macro.
-    headers: bool,
 }
 
 impl Walk<'_> {
@@ -1297,9 +1139,10 @@ impl Walk<'_> {
     // a function-like macro that stringifies its arguments. Only a plain name
     // can be one (`a.f()`, `p->f()` and `ns::f()` cannot). A name counts when
     // the file defines it as a macro, or when the file does not define or
-    // declare it as a function and either includes a header other than the
-    // standard C, C++ and POSIX ones (which may define any macro) or spells
-    // it like a macro (all capitals) or like a stringifying one (`assert`).
+    // declare it as a function and spells it like a macro (all capitals) or
+    // like a stringifying one (`assert`, `ck_assert`, `g_return_if_fail`).
+    // Any other lowercase call is taken to be a function: a header may still
+    // define it as a stringifying macro, a limit the documentation states.
     fn may_be_macro_call(&self, list: Node) -> bool {
         let Some(call) = list.parent() else {
             return false;
@@ -1312,7 +1155,7 @@ impl Walk<'_> {
         }
         let name = trim(callee.text(self.src));
         self.macros.iter().any(|m| m == name)
-            || (!self.functions.iter().any(|f| f == name) && (self.headers || macro_like(name)))
+            || (!self.functions.iter().any(|f| f == name) && macro_like(name))
     }
 
     // The arguments of a possible macro call: a macro may stringify them, and
@@ -1534,7 +1377,6 @@ fn tree_keys(
         } else {
             Vec::new()
         },
-        headers: matches!(language, "C" | "C++" | "Objective-C") && includes_other_headers(src),
     };
     let whole = 0..src.len();
     walk.node(root, &whole);
@@ -1878,6 +1720,12 @@ pub(crate) mod lexical {
             .any(|w| w[0] == b'@' && !w[1].is_ascii_whitespace())
     }
 
+    // Groovy, like Java, decodes `\u` escapes before it reads comments and
+    // literals, so one may end a comment or a string.
+    fn unicode_escapes(src: &[u8]) -> bool {
+        src.windows(2).any(|w| w == b"\\u")
+    }
+
     // COBOL with `DECIMAL-POINT IS COMMA` writes `1,5` for one number, so a
     // comma there is not the separator this table reads it as.
     fn cobol_ambiguous(src: &[u8]) -> bool {
@@ -2038,6 +1886,7 @@ pub(crate) mod lexical {
                 slashy: true,
                 // A newline ends a Groovy statement (`return\n x` returns null).
                 lines: true,
+                ambiguous: unicode_escapes,
                 ..base
             },
             // "..." with [...] embedded expressions, {"..."} text documents,

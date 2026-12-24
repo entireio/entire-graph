@@ -1434,21 +1434,39 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         nested,
         &nested.replacen("old", "new", 1)
     ));
-    for header in [
-        "#include \"render.h\"\n",
-        "#include <glib.h>\n",
-        "#include RENDER_H\n",
-    ] {
-        let c = format!("{header}const char *f(int a, int b) {{\n    return render(a + b);\n}}\n");
-        assert!(
-            reported("C", "a.c", &c, &c.replacen("a + b", "a+b", 1)),
-            "{header}"
-        );
+    // Any other lowercase callee is taken to be a function, header or not.
+    for header in ["#include \"render.h\"\n", "#include <glib.h>\n"] {
+        let c = format!("{header}int f(int a) {{\n    return helper(a+1);\n}}\n");
+        let replies = parse("C", "a.c", &[c.clone(), c.replacen("a+1", "a + 1", 1)]);
+        assert_eq!(replies[0].module, replies[1].module, "{header}");
     }
     // Word parts, not substrings: `checksum` is a function.
     let c = "#include <stdint.h>\nint f(int a) {\n    return checksum(a+1);\n}\n";
     let replies = parse("C", "a.c", &[c.to_owned(), c.replacen("a+1", "a + 1", 1)]);
     assert_eq!(replies[0].module, replies[1].module);
+    // Scala 2 and Groovy decode unicode escapes before comments too.
+    let scala = "object A {\n  def m(): Int = {\n    // note \\u000a evil()\n    0\n  }\n}\n";
+    assert!(reported(
+        "Scala",
+        "A.scala",
+        scala,
+        &scala.replacen("evil", "other", 1)
+    ));
+    let groovy = "def m() {\n    // note \\u000a evil()\n    0\n}\n";
+    assert!(reported(
+        "Groovy",
+        "a.groovy",
+        groovy,
+        &groovy.replacen("evil", "other", 1)
+    ));
+    // A quoted attribute value never names the script type.
+    let head = "<svelte:head><script data-note=' type=\"text/javascript\"' type=\"text/plain\">// old\n</script></svelte:head>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        head,
+        &head.replacen("old", "new", 1)
+    ));
     // Java decodes unicode escapes before comments.
     let java = "class A {\n    int m() {\n        // note \\u000a return 1;\n        return 0;\n    }\n}\n";
     assert!(reported(

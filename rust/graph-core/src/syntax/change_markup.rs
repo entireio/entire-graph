@@ -356,44 +356,76 @@ fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -
 }
 
 // The value of attribute `name` in a tag, quoted or bare; None when absent.
+// Attributes are read in order, so text inside another attribute's quoted
+// value never matches. An attribute expression that cannot be read gives a
+// value no rule accepts, so the content keeps every byte.
 fn attribute<'a>(tag: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
-    let mut from = 0;
-    while let Some(p) = find_ci(&tag[from..], name) {
-        let at = from + p;
-        from = at + name.len();
-        // The name must stand alone: preceded by whitespace, followed by `=`.
-        if !tag
-            .get(at.wrapping_sub(1))
-            .is_some_and(|b| b.is_ascii_whitespace())
-        {
+    const UNREAD: &[u8] = b"\0unread";
+    let end_of = |k: usize, stop: &dyn Fn(u8) -> bool| {
+        (k..tag.len()).find(|&e| stop(tag[e])).unwrap_or(tag.len())
+    };
+    // Skip `<` and the tag name.
+    let mut k = end_of(1, &|b| b.is_ascii_whitespace() || b == b'>' || b == b'/');
+    while k < tag.len() {
+        let b = tag[k];
+        if b.is_ascii_whitespace() || b == b'/' {
+            k += 1;
             continue;
         }
-        let rest = tag[from..].trim_ascii_start();
-        let Some(rest) = rest.strip_prefix(b"=") else {
+        if b == b'>' {
+            break;
+        }
+        if b == b'{' {
+            // A Svelte or Astro `{expression}` or `{...spread}` attribute.
+            k = js_expression_end(tag, k).unwrap_or(tag.len());
             continue;
-        };
-        let rest = rest.trim_ascii_start();
-        return Some(match rest.first() {
+        }
+        let name_end = end_of(k, &|c| {
+            c.is_ascii_whitespace() || matches!(c, b'=' | b'>' | b'/')
+        });
+        let this = &tag[k..name_end.max(k + 1)];
+        k = name_end.max(k + 1);
+        while k < tag.len() && tag[k].is_ascii_whitespace() {
+            k += 1;
+        }
+        if tag.get(k) != Some(&b'=') {
+            continue;
+        }
+        k += 1;
+        while k < tag.len() && tag[k].is_ascii_whitespace() {
+            k += 1;
+        }
+        let value: &[u8] = match tag.get(k) {
             Some(&q) if q == b'"' || q == b'\'' => {
-                let end = rest[1..]
-                    .iter()
-                    .position(|&b| b == q)
-                    .map_or(rest.len(), |p| p + 1);
-                rest[1..end].trim_ascii()
+                let close = tag[k + 1..].iter().position(|&c| c == q).map(|p| k + 1 + p);
+                let Some(close) = close else {
+                    return this.eq_ignore_ascii_case(name).then_some(UNREAD);
+                };
+                let v = &tag[k + 1..close];
+                k = close + 1;
+                v.trim_ascii()
+            }
+            Some(b'{') => {
+                let end = js_expression_end(tag, k);
+                k = end.unwrap_or(tag.len());
+                UNREAD
             }
             _ => {
-                // An unquoted value (`type=text/javascript`) ends at
-                // whitespace, `>` or `/>`.
-                let end = (0..rest.len())
-                    .find(|&k| {
-                        rest[k].is_ascii_whitespace()
-                            || rest[k] == b'>'
-                            || rest[k..].starts_with(b"/>")
+                let e = (k..tag.len())
+                    .find(|&e| {
+                        tag[e].is_ascii_whitespace()
+                            || tag[e] == b'>'
+                            || tag[e..].starts_with(b"/>")
                     })
-                    .unwrap_or(rest.len());
-                &rest[..end]
+                    .unwrap_or(tag.len());
+                let v = &tag[k..e];
+                k = e;
+                v
             }
-        });
+        };
+        if this.eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
     }
     None
 }
