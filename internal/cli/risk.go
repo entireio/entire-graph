@@ -45,6 +45,10 @@ type riskFlags struct {
 	Format      string
 	Profile     string
 	MaxEntities int
+	// IgnoreFiles and IncludeFiles shape both the semantic diff and the graph
+	// snapshot the impact evidence is read from.
+	IgnoreFiles  []string
+	IncludeFiles []string
 }
 
 // riskEvidence counts production callers only: a test that calls the changed
@@ -162,6 +166,18 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 				return flags, err
 			}
 			flags.Profile = item
+		case "--ignore-file":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			flags.IgnoreFiles = append(flags.IgnoreFiles, item)
+		case "--include-file":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			flags.IncludeFiles = append(flags.IncludeFiles, item)
 		case "--max-entities":
 			item, err := value()
 			if err != nil {
@@ -220,13 +236,18 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 
 	var diff sem.Result
 	if flags.Checkpoint != "" {
-		diff, err = sem.AnalyzeCheckpoint(ctx, repo, flags.Checkpoint)
+		diff, err = sem.AnalyzeCheckpointWithOptions(ctx, repo, flags.Checkpoint, sem.AnalyzeOptions{
+			IgnoreFiles:  flags.IgnoreFiles,
+			IncludeFiles: flags.IncludeFiles,
+		})
 	} else {
 		// Match the normal diff command's default budget. The report preserves
 		// the semantic diff's explicit budget warning rather than silently
 		// treating a partial result as a complete changeset.
 		diff, err = sem.AnalyzeGitRangeWithOptions(ctx, repo, flags.Base, flags.Head, nil, sem.AnalyzeOptions{
-			MaxDuration: time.Duration(defaultMaxSeconds) * time.Second,
+			MaxDuration:  time.Duration(defaultMaxSeconds) * time.Second,
+			IgnoreFiles:  flags.IgnoreFiles,
+			IncludeFiles: flags.IncludeFiles,
 		})
 	}
 	if err != nil {
@@ -238,6 +259,7 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	// the checkout's current committed tree.
 	snapshot, _, err := sem.LoadOrBuildProviderSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
 		NoNetwork: true, Worktree: false, Profile: profile,
+		IgnoreFiles: flags.IgnoreFiles, IncludeFiles: flags.IncludeFiles,
 	}, resolveRepoCacheDir(ctx, repo, "", opts.Env.PluginDataDir), false)
 	if err != nil {
 		return err

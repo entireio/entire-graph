@@ -423,7 +423,7 @@ func rawParserLanguage(path, content string) (languageSpec, bool) {
 func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
 	spec, ok := languageForPathWithEngine(path, rustEnabled)
 	if !ok {
-		spec, ok = languageForShebang(content)
+		spec, ok = languageForShebangWithEngine(content, rustEnabled())
 	}
 	if !ok {
 		return languageSpec{}, false
@@ -3938,11 +3938,21 @@ var rustLanguageExtensions = map[string]languageSpec{
 	".robot":    {language: "Robot Framework"},
 	".resource": {language: "Robot Framework"},
 	".gd":       {language: "GDScript"},
-	".mjs":      treeSitterLanguages[".js"],
-	".cjs":      treeSitterLanguages[".js"],
-	".mts":      treeSitterLanguages[".ts"],
-	".cts":      treeSitterLanguages[".ts"],
-	".pyi":      treeSitterLanguages[".py"],
+	// Google Apps Script. The companion may refine a GLSL, Gosu or Genie source.
+	".gs":  treeSitterLanguages[".js"],
+	".vhd": {language: "VHDL", inventoryOnly: true},
+	".lhs": {language: "Literate Haskell", inventoryOnly: true},
+	".pks": {language: "PLSQL", inventoryOnly: true},
+	".pkb": {language: "PLSQL", inventoryOnly: true},
+	// The companion may refine a Babashka script to Clojure.
+	".bb":    {language: "BitBake", inventoryOnly: true},
+	".qmd":   treeSitterLanguages[".md"],
+	".phtml": treeSitterLanguages[".php"],
+	".mjs":   treeSitterLanguages[".js"],
+	".cjs":   treeSitterLanguages[".js"],
+	".mts":   treeSitterLanguages[".ts"],
+	".cts":   treeSitterLanguages[".ts"],
+	".pyi":   treeSitterLanguages[".py"],
 	// The companion checks .inc content and may refine a Puppet .pp file to Pascal.
 	".pas": {language: "Pascal"},
 	".dpr": {language: "Pascal"},
@@ -3972,6 +3982,10 @@ var rustLanguageExtensions = map[string]languageSpec{
 	".sv":  {language: "SystemVerilog"},
 	".svh": {language: "SystemVerilog"},
 }
+
+// rustContentLanguages are inventory languages the companion selects from a
+// shared extension's content alone; no table entry names them.
+var rustContentLanguages = []string{"Genie", "Gosu"}
 
 func rustTemplateLanguage(language string) bool {
 	return language == "Razor" || language == "Blade" || language == "Liquid"
@@ -4006,6 +4020,9 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 	}
 	if base == "kustomization.yaml" || base == "kustomization.yml" || base == "kustomization" {
 		return languageSpec{language: "Kustomize"}, true
+	}
+	if (base == "jenkinsfile" || strings.HasSuffix(base, ".jenkinsfile")) && rustEnabled() {
+		return treeSitterLanguages[".groovy"], true
 	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
 		if rustTemplateLanguage(spec.language) && rustEnabled() {

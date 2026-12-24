@@ -17,7 +17,7 @@ relying on command defaults.
 
 A precomputed code graph is available through the `entire graph` command — functions, classes, methods, types, routes, and the calls/inheritance/field/service relations between them, parsed with tree-sitter. Built-in analysis is local and no-egress (no network, no model, no keys). Use it for every code-location or relationship question, including when you already know the file. The same repository view and options yield the same graph, but static relations can be heuristic or incomplete; inspect focused source and verify the resulting change. Some commands write derivative caches or explicitly requested setup/report files; inspect command help when filesystem writes matter.
 
-Default flags to remember: pass `--repo .` when you're not inside an Entire session. The interactive query family (`query`, `def`, `explain`, `neighbors`, and `impact`) reads your **working tree by default** so uncommitted edits are visible; `--head` switches those commands to committed-tree semantics. Other command families have different defaults.
+Default flags to remember: pass `--repo .` when you're not inside an Entire session. The interactive query family (`query`, `def`, `explain`, `neighbors`, and `impact`) reads your **working tree by default** so uncommitted edits are visible; `--head` switches those commands to committed-tree semantics, and names each answered file that differs in the working tree (`W_HEAD_WORKTREE_DIFFERS`). Other command families have different defaults.
 
 ---
 
@@ -62,7 +62,7 @@ Everything the graph knows about changing **one** symbol, in a single bounded ex
 entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--format text|json]
 ```
 
-- Ambiguous names return the definition list — rerun with `--file` to pick one.
+- Ambiguous names return the definition list and exit 3 — rerun with `--file`, `--line` or `--kind` to pick one.
 - `--depth` N|all (default: 2). Above two hops or with `all`, inspect dependency paths and covering tests. Budget stops mean counts are lower bounds.
 - `--limit N` per-section entry cap; `--max-context-bytes N` total text budget; `--exclude-tests`; `--head` / `--profile` as in `neighbors`.
 
@@ -231,10 +231,15 @@ Use Graph for discovery, structural analysis, and semantic revision comparisons,
 Brain for retained knowledge, prior decisions, and checkpoint/session history.
 
 Current source and executed tests establish present behavior; historical answers
-explain prior intent. Investigate disagreements. A failed query is reported and falls
+explain prior intent. Investigate disagreements. Exit status 2 or 3 from `query`,
+`def`, `neighbors` or `impact` is an answer, not a failure: the answer is on stdout.
+On 2 nothing matched exactly, so pick one of the printed candidates or rephrase; on 3
+a name has several definitions, so rerun with `--file`, `--line` or `--kind`. Only
+another non-zero status is a failed query. A failed query is reported and falls
 back to direct source inspection for that query only — it does not retire the tool for
 the session — and does not authorize automatic installation, configuration, or repair.
-See [the contract](docs/agent-coordination.md).
+See [the contract](docs/agent-coordination.md) and the
+[exit-status table](docs/commands.md#exit-status).
 
 ## Operating doctrine
 
@@ -266,8 +271,15 @@ If your task is modifying this repository (not just using it), the build/test su
 ```sh
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + race tests + Rust tests + build
+mise run check   # fmt + vet + the Go tests CI runs + Rust tests + build
 ```
+
+`check` runs the Go tests CI runs and no more: the plain suite (`test`), the
+one race test CI runs (`test:race:guard`, the sidecar/full-load equivalence
+guard) and the cache-encoder step without the jsonv2 experiment
+(`test:nojsonv2`). The whole suite under the race detector is the opt-in
+`mise run test:race`; it takes over 30 minutes on an 8-core machine. Run it
+when you change Go code that shares state across goroutines.
 
 For direct Go test commands on Unix, first run `mise run build:rust` and
 `export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"`. On Windows,

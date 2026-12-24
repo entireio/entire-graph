@@ -42,7 +42,7 @@ func openSearchSelectionStore(ctx context.Context, entry cacheEntry, absRepo, co
 	}
 	storedKey := cache.Snapshot.Header.RepoKey
 	counts, err := readSearchStoreRelationCounts(ctx, db, &cache)
-	if err != nil || readSearchStoreFiles(ctx, db, &cache) != nil {
+	if err != nil || readSearchStoreFiles(ctx, db, &cache) != nil || readSearchStoreGenerated(ctx, db, store.meta, &cache) != nil {
 		return miss()
 	}
 	// The binder needs every file to compute history and whole-graph stats.
