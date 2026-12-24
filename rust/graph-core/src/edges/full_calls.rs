@@ -1072,7 +1072,7 @@ async function shadow(work){ work() }"#,
             ("jss/a.js", "class Holder { static { var helperSB = 1; } }\nfunction runSB() { return helperSB(); }"),
             ("jss/b.js", "function helperSB() { return 2; }"),
             ("jsp/block.js", "function runBlock() { jcb(); { let jcb = 1; } }"),
-            ("jsp/cb.js", "function runCallback(jcb) { return items.forEach(jcb); }\nfunction runThen(jcb) { return p.then(jcb); }\nfunction runNew(Widget) { return new Widget(); }\nfunction ctlCallback() { return items.forEach(jcb); }"),
+            ("jsp/cb.js", "function runCallback(jcb) { return items.forEach(jcb); }\nfunction runThen(jcb) { return p.then(jcb); }\nfunction runNew(Widget) { return new Widget(); }\nfunction ctlCallback() { return items.forEach(jcb); }\nfunction ctlCallbackBlock() { items.forEach(jcb); arr.map((jcb) => jcb + 1); { let jcb = 1; } }"),
             ("jsp/widget.js", "class Widget {}"),
             ("pyall/mutated.py", "__all__ = []\n__all__.append(\"appended\")\ndef appended():\n    return 8"),
             ("pyall/usemutated.py", "from mutated import *\ndef mutatedMain():\n    return appended()"),
@@ -1162,6 +1162,11 @@ async function shadow(work){ work() }"#,
                 );
             }
             if full {
+                // A nested binding does not shadow the callback reference.
+                assert!(
+                    calls("cb.js:function:ctlCallbackBlock", "jsp/g.js:function:jcb"),
+                    "{rows:?}"
+                );
                 // Passing the global itself as a callback still links it.
                 assert!(
                     calls("cb.js:function:ctlCallback", "jsp/g.js:function:jcb"),

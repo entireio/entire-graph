@@ -487,11 +487,11 @@ impl Calls<'_> {
         }
     }
 
-    /// Report whether every bare call to `name` from the caller sits where
-    /// the caller's own file binds that name (a parameter, catch parameter
-    /// or local). Such a call never reaches another file's function. A
-    /// binding elsewhere in the caller, such as a later inner block, does
-    /// not shadow a call outside it.
+    /// Report whether every reference to `name` in the caller (a call, a
+    /// constructor or a callback argument) sits where the caller's own file
+    /// binds that name (a parameter, catch parameter or local). Such a use
+    /// never reaches another file's function. A binding elsewhere in the
+    /// caller, such as a later inner block, does not shadow a use outside it.
     fn js_shadowed(&self, from: Option<&Symbol>, name: &str) -> bool {
         let mut cache = self.js_scripts.borrow_mut();
         let Some(own) = self.module_facts(&mut cache, &self.source.path) else {
@@ -506,23 +506,12 @@ impl Calls<'_> {
             .filter(|(callee, at)| callee == name && inside(*at))
             .map(|(_, at)| *at)
             .peekable();
-        if sites.peek().is_none() {
-            // A name used without a recorded call site, such as a callback
-            // argument, is shadowed by any binding of it in or over the caller.
-            return own.bindings.iter().any(|(bound, scope)| {
-                bound == name
-                    && from.is_none_or(|caller| {
-                        scope.contains(&caller.source_start_byte)
-                            || (caller.source_start_byte <= scope.start
-                                && scope.end <= caller.source_end_byte)
-                    })
-            });
-        }
-        sites.all(|at| {
-            own.bindings
-                .iter()
-                .any(|(bound, scope)| bound == name && scope.contains(&at))
-        })
+        sites.peek().is_some()
+            && sites.all(|at| {
+                own.bindings
+                    .iter()
+                    .any(|(bound, scope)| bound == name && scope.contains(&at))
+            })
     }
 
     fn module_facts<'c>(

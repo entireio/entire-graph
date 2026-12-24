@@ -393,7 +393,8 @@ pub(crate) struct ModuleFacts {
     /// Every local name the file binds, with the byte range of its scope:
     /// parameters, catch parameters, var, let, const and declarations.
     pub bindings: Vec<(String, std::ops::Range<usize>)>,
-    /// Bare calls (an identifier callee) with the callee's byte offset.
+    /// Every identifier reference with its byte offset, including callees,
+    /// constructors and callback arguments.
     pub calls: Vec<(String, usize)>,
 }
 
@@ -1703,22 +1704,12 @@ impl Scan {
                         bind(pattern, &function);
                     }
                 }
-                b"new_expression" => {
-                    if let Some(ctor) = node
-                        .field(b"constructor")
-                        .filter(|f| f.ty() == b"identifier")
-                    {
-                        facts.calls.push((text(src, ctor).to_owned(), ctor.start()));
-                    }
+                // Every reference by name: a callee, a constructor, a
+                // callback argument or a shorthand property value.
+                b"identifier" | b"shorthand_property_identifier" => {
+                    facts.calls.push((text(src, node).to_owned(), node.start()));
                 }
                 b"call_expression" => {
-                    if let Some(callee) =
-                        node.field(b"function").filter(|f| f.ty() == b"identifier")
-                    {
-                        facts
-                            .calls
-                            .push((text(src, callee).to_owned(), callee.start()));
-                    }
                     // An AMD loader call, require([...], callback), does not
                     // make a script a CommonJS module.
                     let amd = node
