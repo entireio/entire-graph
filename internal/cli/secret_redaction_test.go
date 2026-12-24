@@ -334,6 +334,16 @@ func TestQuotedRewritesNameOnlyShownFiles(t *testing.T) {
 	if got := paths(long.withWarning(nil, "    5 | "+cut+"\n", false)); !slices.Equal(got, []string{"long.py"}) {
 		t.Errorf("a cut long line names %v", got)
 	}
+	// A fully masked line (a PEM body inside a literal) changes at its
+	// indent; a stray '<' elsewhere in the answer does not name its file.
+	pem := &quotedRewrites{}
+	keyLines := pem.rewrite("key.go", []string{"var key = `" + "-----BEGIN" + " RSA PRIVATE KEY-----", "    " + strings.Repeat("Q", 40), "-----END" + " RSA PRIVATE KEY-----`"})
+	if got := paths(pem.withWarning(nil, "func f[T any](x List<T>) *T {}", false)); len(got) != 0 {
+		t.Errorf("a stray '<' names %v", got)
+	}
+	if got := paths(pem.withWarning(nil, "  2→ "+strings.TrimSpace(keyLines[1]), false)); !slices.Equal(got, []string{"key.go"}) {
+		t.Errorf("the shown masked line names %v", got)
+	}
 	// A line whose rewrite lies past the cut shows none.
 	far := &quotedRewrites{}
 	farRaw := "x(" + strings.Repeat("a=1, ", 60) + "password=\"" + value + "\")"

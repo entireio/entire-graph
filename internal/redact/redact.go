@@ -200,6 +200,12 @@ func Source(text string) (string, bool) {
 			lineStart = i + 1
 			continue
 		}
+		// A regular-expression literal holding a quote (pattern = /"/) is
+		// skipped whole, so its quote does not pair with a later string's.
+		if end := regexLiteralEnd(text, i); end > i {
+			i = end - 1
+			continue
+		}
 		// Outside a literal: a quoted window can open mid-string, and config
 		// text holds bare values, so a credential-shaped token, or a bare
 		// value under a credential-shaped name, is masked too. A token is
@@ -557,6 +563,48 @@ func maskLiteral(before, content string) (string, bool) {
 		return content, false
 	}
 	return strings.Join(lines, "\n"), true
+}
+
+// regexLiteralEnd returns the index just past a JavaScript-style regular
+// expression literal that opens at i and holds a quote, or i. A '/' opens one
+// only where an expression starts (after = ( [ , : ! & | ? { } ; or at the
+// start of a line) and not as a comment (// or /*). The body ends at an
+// unescaped '/' outside a character class on the same line, within 256 bytes;
+// a body with no quote is left to the ordinary scan, so a path such as
+// key: /usr/bin is unaffected.
+func regexLiteralEnd(text string, i int) int {
+	if text[i] != '/' || i+1 >= len(text) || text[i+1] == '/' || text[i+1] == '*' {
+		return i
+	}
+	before := strings.TrimRight(text[max(0, i-64):i], " \t")
+	if before != "" && !strings.HasSuffix(before, "\n") && strings.IndexByte("=([,:!&|?{};", before[len(before)-1]) < 0 {
+		return i
+	}
+	quoted, class := false, false
+	for j := i + 1; j < len(text) && j < i+256; j++ {
+		switch b := text[j]; {
+		case b == '\n':
+			return i
+		case b == '\\':
+			j++
+		case b == '[':
+			class = true
+		case b == ']':
+			class = false
+		case b == '"' || b == '\'' || b == '`':
+			quoted = true
+		case b == '/' && !class:
+			if !quoted {
+				return i
+			}
+			end := j + 1
+			for end < len(text) && isAlnum(text[end]) {
+				end++
+			}
+			return end
+		}
+	}
+	return i
 }
 
 // closingTriple returns the index of the triple quote that closes a literal

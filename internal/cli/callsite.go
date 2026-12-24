@@ -1022,11 +1022,19 @@ func rewrittenFragment(raw, rewritten string) string {
 		start--
 	}
 	end := min(len(rewritten), changed+1)
+	// A change at the start of the line's text (a fully masked line of a
+	// multi-line literal) would leave a one-byte fragment that any '<' or '*'
+	// matches: take at least minRewrittenFragment bytes, or the whole line.
+	end = max(end, min(len(rewritten), start+minRewrittenFragment))
 	for end < len(rewritten) && !utf8.RuneStart(rewritten[end]) {
 		end++
 	}
 	return rewritten[min(start, end):end]
 }
+
+// minRewrittenFragment is the shortest fragment withWarning looks for: the
+// length of the redaction marker.
+const minRewrittenFragment = 10
 
 // withWarning appends one sem.QuotedSourceRewrittenCode warning per file,
 // in path order, one of whose rewritten fragments (rewrittenFragment)

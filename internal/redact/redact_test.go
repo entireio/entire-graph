@@ -315,6 +315,8 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		{"// it's here " + dbURL(password), "// it's here <redacted>"},
 		{`def f(password=("` + password + `")):`, `def f(password=("<redacted>")):`},
 		{`def f(password="" "` + password + `"):`, `def f(password="" "<redacted>"):`},
+		{`function f(pattern = /"/, password = "` + password + `") {}`, `function f(pattern = /"/, password = "<redacted>") {}`},
+		{`const re = /[/"']+/g; const token = '` + token + `';`, `const re = /[/"']+/g; const token = '<redacted>';`},
 		{`def f(password="""x\"""` + password + `"""): pass`, `def f(password="""<redacted>"""): pass`},
 		{`TOKEN = ("` + token + `"` + "\n" + `         "` + password + `")`, `TOKEN = ("<redacted>"` + "\n" + `         "<redacted>")`},
 	} {
@@ -330,6 +332,8 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		`region = "eu"`,
 		`log("value")`,
 		`x = f("label")`,
+		"x = a / b; y = \"plain\" / 2",
+		"path: /usr/bin \"quoted\"",
 	} {
 		if got, changed := Source(kept); changed || got != kept {
 			t.Errorf("Source(%q) = %q, changed=%v", kept, got, changed)
