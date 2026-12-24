@@ -393,6 +393,13 @@ def tool_events(path):
     return out
 
 
+def graph_answer_body(block):
+    text = result_text(block)
+    if not (isinstance(block, dict) and block.get("is_error")):
+        return text
+    first, _, rest = text.partition("\n")
+    return rest if first.strip() in ("Exit code 2", "Exit code 3") else ""
+
 def result_text(block):
     if not isinstance(block, dict):
         return ""
@@ -431,8 +438,10 @@ def qualify(root):
                 continue
             _, argv = inv
             rblock = res.get(uid, {})
-            # An errored result is not an artifact: it records a failure, not a payload.
-            body = "" if rblock.get("is_error") else result_text(rblock)
+            # An errored result is not an artifact: it records a failure, not a payload. A
+            # lookup that exited 2 (no match) or 3 (ambiguous) printed its answer; the harness
+            # marks it is_error only for the exit status, so its body is kept without that line.
+            body = graph_answer_body(rblock)
             if not output_is_attributable(cmdtext):
                 # The command ran, but the transcript cannot say which stage produced the
                 # recorded bytes. Unknown is the honest tier; crediting the graph is how
@@ -721,6 +730,9 @@ def _tests_body():
 
     check("echo is not an invocation", graph_invocation("echo 'graph search'"), None)
     check("rg mentioning graph is not one", graph_invocation("rg -n 'entire graph query' ."), None)
+    check("exit 3 answer kept", graph_answer_body({"is_error": True, "content": "Exit code 3\n1. a.go:1 X s=1"}), "1. a.go:1 X s=1")
+    check("exit 2 answer kept", graph_answer_body({"is_error": True, "content": "Exit code 2\nNo search results."}), "No search results.")
+    check("exit 1 is a failure", graph_answer_body({"is_error": True, "content": "Exit code 1\n1. a.go:1 X s=1"}), "")
     check("real invocation", (graph_invocation("entire graph query --repo . --query x") or ("",))[0], "query")
     check("entire-graph binary", (graph_invocation("/tmp/entire-graph search --repo .") or ("",))[0], "search")
     check("after cd", (graph_invocation("cd /r && entire graph impact --symbol X") or ("",))[0], "impact")

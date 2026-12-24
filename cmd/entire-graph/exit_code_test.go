@@ -21,6 +21,9 @@ func TestExitCodeUsesConventionalSignalStatusForSignalError(t *testing.T) {
 	}{
 		{"nil", nil, 0},
 		{"ordinary error", errors.New("boom"), 1},
+		{"no match", &cli.ResultError{Code: cli.ExitNoMatch, Reason: "query: no results"}, 2},
+		{"ambiguous", &cli.ResultError{Code: cli.ExitAmbiguous, Reason: "impact: ambiguous"}, 3},
+		{"incomplete", &cli.ResultError{Code: cli.ExitIncomplete, Reason: "index --strict"}, 4},
 		{"SIGINT", &cli.SignalError{Signal: syscall.SIGINT, Err: errors.New("context canceled")}, 130},
 		{"SIGTERM", &cli.SignalError{Signal: syscall.SIGTERM, Err: errors.New("context canceled")}, 143},
 		{

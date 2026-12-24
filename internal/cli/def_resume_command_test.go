@@ -31,12 +31,12 @@ func TestDefClippedBodyHintResumesThroughPublicCommand(t *testing.T) {
 			run := func(args []string) string {
 				t.Helper()
 				var out bytes.Buffer
-				if err := Run(t.Context(), Options{Version: "resume-test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, append([]string{"def", "--repo", repo, "--worktree", "--no-cache"}, args...)); err != nil {
+				if err := Run(t.Context(), Options{Version: "resume-test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, append([]string{"def", "--no-cache"}, args...)); err != nil {
 					t.Fatal(err)
 				}
 				return out.String()
 			}
-			first := run([]string{"Run", mode, "--max-context-bytes", "1500"})
+			first := run([]string{"--repo", repo, "Run", mode, "--max-context-bytes", "1500"})
 			_, note, ok := strings.Cut(first, "rerun with ")
 			if !ok {
 				t.Fatalf("fixture did not produce a resume hint: %s", first)

@@ -54,7 +54,7 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 35: Go methods on generic receivers are named after the
+	// Revision 36: Go methods on generic receivers are named after the
 	// receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push` rather
 	// than `V.Push`, and `Box[T]` methods are `Box.Get` rather than `Box[T.Get`.
 	//
@@ -178,7 +178,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "35"
+	IdentityRevision     = "36"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -496,6 +496,36 @@ func partialFailuresTruncated(failures []PartialFailure) bool {
 	return false
 }
 
+// runDependentFailureCodes are partial failures caused by the run that built a
+// snapshot rather than by the bytes it read. A parse budget is a clock: on
+// macOS Tree-sitter measures it in the CPU time of the whole process, so files
+// parsed side by side spend each other's budget, and a loaded machine does the
+// same to wall time elsewhere. The same tree can parse cleanly on the next run.
+var runDependentFailureCodes = map[string]bool{
+	"E_PARSE_TIMEOUT": true,
+}
+
+// snapshotRunDependent reports whether a snapshot carries a failure from
+// runDependentFailureCodes. Like a truncation, such a result is never persisted
+// as the answer for a tree: the cache key holds the tree and options only, so a
+// stored timeout would be replayed as a hit until --force while the files it
+// lost parse cleanly. Every cache writer enforces this.
+func snapshotRunDependent(summary *SnapshotSummary) bool {
+	if summary == nil {
+		return false
+	}
+	return partialFailuresRunDependent(summary.PartialFailures)
+}
+
+func partialFailuresRunDependent(failures []PartialFailure) bool {
+	for _, failure := range failures {
+		if runDependentFailureCodes[failure.Code] {
+			return true
+		}
+	}
+	return false
+}
+
 type FileRecord struct {
 	RecordType string `json:"record_type"`
 	ID         string `json:"id"`
@@ -730,6 +760,10 @@ type ProviderSnapshotOptions struct {
 	// selective view was successfully derived from. A search reports coverage
 	// from it so cold and warm derived views disclose the same diagnostics.
 	onCompleteDerivation func(SnapshotHeader)
+	// cacheDamage collects the first search cache entry this call found present
+	// but unreadable, so the snapshot rebuilt in its place can say why the
+	// call was slow (CacheEntryRebuiltCode). Internal wiring, not a cache key.
+	cacheDamage *cacheDamageNote
 	// historyCochanges pins the local history view for a record-cache transaction.
 	// A shallow clone can have the same commit/tree but different available history.
 	historyCochanges *capturedFileCochanges
