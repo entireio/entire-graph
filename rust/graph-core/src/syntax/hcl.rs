@@ -86,7 +86,9 @@ pub(super) fn adjust(row: &Row, src: &[u8], mut e: Entity) -> Entity {
     e
 }
 
-/// Whether an attribute or parameter name suggests a credential value.
+/// Whether an HCL setting's name ends in a credential noun. Matching the
+/// end keeps settings such as `max_tokens` or `secret_rotation_days`, whose
+/// values are not credentials, readable.
 fn secret_name(name: &str) -> bool {
     let folded: String = name
         .chars()
@@ -98,15 +100,18 @@ fn secret_name(name: &str) -> bool {
         "passwd",
         "passphrase",
         "secret",
+        "secretkey",
         "token",
         "apikey",
         "privatekey",
         "accesskey",
+        "accesskeyid",
         "credential",
+        "credentials",
         "connectionstring",
     ]
     .iter()
-    .any(|word| folded.contains(word))
+    .any(|word| folded.ends_with(word))
 }
 
 #[cfg(test)]
@@ -170,6 +175,7 @@ mod tests {
             "github-token = \"ghp_fake\"\n",
             "region = \"us-east-1\"\n",
             "instance_count = 3\n",
+            "max_tokens = 4096\n",
         );
         assert_eq!(
             signatures("prod.tfvars", text),
@@ -178,6 +184,7 @@ mod tests {
                 ("github-token", "github-token = <redacted>"),
                 ("region", "region = \"us-east-1\""),
                 ("instance_count", "instance_count = 3"),
+                ("max_tokens", "max_tokens = 4096"),
             ]
             .map(|(n, s)| (n.to_owned(), s.to_owned()))
         );
@@ -192,10 +199,22 @@ mod tests {
             "client_secret",
             "private-key",
             "AccessKeyId",
+            "github-token",
+            "aws_secret_access_key",
         ] {
             assert!(secret_name(name), "{name}");
         }
-        for name in ["region", "instance_type", "author", "key_name", "public_ip"] {
+        for name in [
+            "region",
+            "instance_type",
+            "author",
+            "key_name",
+            "public_ip",
+            "max_tokens",
+            "tokenizer",
+            "secret_rotation_days",
+            "password_length",
+        ] {
             assert!(!secret_name(name), "{name}");
         }
     }
