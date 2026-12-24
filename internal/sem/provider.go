@@ -64,6 +64,14 @@ const (
 	// changes, and 45 identified earlier builds of this one, so neither is
 	// reused here.
 	//
+	// Revision 52 (trail #3580): a PowerShell function's scope modifier
+	// (`script:`, `global:`, `local:`, `private:`, in any case) is no longer
+	// part of its name. `function script:Write-Log` is the function
+	// `Write-Log`, so its symbol ID and qualified name drop the modifier,
+	// and so do the names of functions nested in it. The modifier stays in
+	// the symbol's signature as written. Calls written with a modifier
+	// (`script:Write-Log`) resolve to the bare name.
+	//
 	// Revision 47 (trail #3459): the Rust engine no longer turns attributes
 	// or locals into symbols, and no longer drops a declaration behind an
 	// attribute. An Objective-C class, implementation or protocol after

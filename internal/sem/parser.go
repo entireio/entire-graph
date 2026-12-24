@@ -246,6 +246,11 @@ type ParseStatus struct {
 	GrammarGap bool
 	Code       string
 	Detail     string
+	// contentKey is the Rust change worker's hash of the file's tokens with
+	// comments and the whitespace between tokens left out. The diff compares
+	// it instead of the raw bytes to decide whether a file with no changed
+	// entity changed at module scope. Empty when the worker sent no key.
+	contentKey string
 }
 
 // GoGrammarGapCode is the warning code for a Go file that go/parser accepts but
