@@ -337,8 +337,14 @@ inside it. The deciding name may also be the key a read uses for the literal
 it falls back to (`os.environ.get("DB_PASSWORD", …)`, `getenv`, `config.get`,
 `ENV.fetch`, `process.env.DB_PASSWORD || …`, `??`, `or`), or the label of an
 HCL `variable` or `output` block for its `default` or `value`. The key read is
-a name and stays readable; only the literals that are values are replaced, so
-`token=os.environ["TOKEN"]` or an empty `password=""` keep their text.
+a name and stays readable, for secret readers too (`get_secret("db-name")`,
+`secrets.get`, `read_secret`); only the literals that are values are replaced,
+so `token=os.environ["TOKEN"]` or an empty `password=""` keep their text. A
+two-element `(user, password)` tuple or list bound to `auth`, `basic_auth` or
+`http_auth` (`auth=("admin", …)`, `'auth' => [...]`) has its second element
+replaced, as does the second argument of a basic-auth constructor or setter
+(`HTTPBasicAuth("admin", …)`, `HTTPDigestAuth`, `SetBasicAuth`); `auth=None`
+and arguments that are variables stay as written.
 Decorator arguments in a class, method or function signature follow the same
 rule. Names end in a credential noun (`password`, `secret`, `token`,
 `api_key`, `credential`, `creds`, `authorization` and similar); bare `auth`,

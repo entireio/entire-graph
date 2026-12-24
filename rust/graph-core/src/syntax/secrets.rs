@@ -224,8 +224,9 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
         if let Some((name, value)) = default_parts(n, src) {
             // Under a credential-named default every non-empty string literal
             // in the value is replaced and the expression around it stays
-            // readable (token=os.environ["TOKEN"], secret=get_secret(…)); an
-            // empty literal stays as written.
+            // readable (token=os.environ["TOKEN"]); the key a reader reads
+            // is a name (secret=get_secret("db-name")); an empty literal
+            // stays as written.
             let named = secret_name(&String::from_utf8_lossy(name.text(src)));
             // A readable default can still hold credentials inside its value:
             // a string run under a credential-named key, keyword or pair
@@ -235,7 +236,14 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             // replaced in place; the rest of the default stays readable.
             let whole = normalize(&String::from_utf8_lossy(&src[n.start()..value.end()]));
             let mut spans = Vec::new();
-            value_spans(value, src, named, &mut spans);
+            // A (user, password) pair under an auth keyword:
+            // auth=("admin", "…"), basic_auth=["ops", "…"].
+            if let Some((user, password)) = auth_pair(name.text(src), value) {
+                value_spans(user, src, named, &mut spans);
+                value_spans(password, src, true, &mut spans);
+            } else {
+                value_spans(value, src, named, &mut spans);
+            }
             let shown = if spans.is_empty() {
                 whole.clone()
             } else {
@@ -358,6 +366,14 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             }
             continue;
         }
+        // The password argument of a basic-auth constructor:
+        // HTTPBasicAuth("admin", "…"), BasicAuth(login, "…").
+        if let Some(args) = auth_call(n, src) {
+            for (k, arg) in args.into_iter().enumerate() {
+                stack.push((arg, named || k == 1, depth + 1));
+            }
+            continue;
+        }
         if let Some((left, right)) = fallback(n, src) {
             let name = read_name(left, src).unwrap_or_default();
             stack.push((right, named || secret_name(&name), depth + 1));
@@ -397,6 +413,12 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
         if let Some((key, value)) = pair {
             let name = string_run(key, src)
                 .unwrap_or_else(|| String::from_utf8_lossy(key.text(src)).into_owned());
+            if let Some((user, password)) = auth_pair(name.as_bytes(), value) {
+                stack.push((password, true, depth + 1));
+                stack.push((user, named, depth + 1));
+                stack.push((key, false, depth + 1));
+                continue;
+            }
             // Under a credential name every string run is replaced, at any
             // depth; the key itself is a name, not a value.
             stack.push((value, named || secret_name(&name), depth + 1));
@@ -409,9 +431,65 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
     spans.sort_by_key(|r| r.start);
 }
 
+// The (user, password) elements of a two-element tuple, list or array bound
+// to an auth keyword (auth, basic_auth, http_auth, basicAuth, httpAuth); the
+// Go quoted-source rule uses the same names (redact.authName).
+fn auth_pair(name: &[u8], value: Node) -> Option<(Node, Node)> {
+    let name: Vec<u8> = trim(name)
+        .iter()
+        .filter(|&&b| !matches!(b, b'_' | b'$' | b'"' | b'\''))
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    if !matches!(&name[..], b"auth" | b"basicauth" | b"httpauth") {
+        return None;
+    }
+    if !matches!(value.ty(), b"tuple" | b"list" | b"array") {
+        return None;
+    }
+    let elements: Vec<_> = value
+        .children()
+        .into_iter()
+        .filter(|c| !matches!(c.ty(), b"(" | b")" | b"[" | b"]" | b"," | b"comment"))
+        .collect();
+    match elements[..] {
+        [user, password] => Some((user, password)),
+        _ => None,
+    }
+}
+
+// The arguments of a call to a basic-auth constructor or setter, whose
+// second positional argument is a password: HTTPBasicAuth, HTTPDigestAuth,
+// aiohttp.BasicAuth, SetBasicAuth (redact.authCallee).
+fn auth_call(n: Node, src: &[u8]) -> Option<Vec<Node>> {
+    let function = match n.ty() {
+        b"call" | b"call_expression" => n.field(b"function")?,
+        b"new_expression" => n.field(b"constructor")?,
+        _ => return None,
+    };
+    let callee = match function.ty() {
+        b"attribute" => function.field(b"attribute")?,
+        b"member_expression" => function.field(b"property")?,
+        _ => function,
+    };
+    let callee = trim(callee.text(src));
+    if ![&b"BasicAuth"[..], b"DigestAuth", b"ProxyAuth"]
+        .iter()
+        .any(|suffix| callee.ends_with(suffix))
+    {
+        return None;
+    }
+    Some(
+        n.field(b"arguments")?
+            .children()
+            .into_iter()
+            .filter(|c| !matches!(c.ty(), b"(" | b")" | b"," | b"comment"))
+            .collect(),
+    )
+}
+
 // Callees whose first string argument is a key being read and whose later
 // arguments are its fallback.
-const READERS: [&[u8]; 8] = [
+const READERS: [&[u8]; 12] = [
     b"get",
     b"getenv",
     b"get_env",
@@ -420,6 +498,10 @@ const READERS: [&[u8]; 8] = [
     b"getProperty",
     b"getString",
     b"env",
+    b"get_secret",
+    b"getSecret",
+    b"read_secret",
+    b"readSecret",
 ];
 
 // A call that reads a key: its key argument and the fallback arguments

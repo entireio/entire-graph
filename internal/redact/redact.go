@@ -384,6 +384,11 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		if name, ok := fallbackName(text, i); ok && SecretName(name) {
 			before = name + " = "
 		}
+		// The password argument of a basic-auth constructor:
+		// HTTPBasicAuth("user", "…"), req.SetBasicAuth(user, "…").
+		if authCallPassword(text, i) {
+			before = "password = "
+		}
 		readKey := isReadKey(text, i)
 		labelled := state.labelNamesAttribute(before)
 		if readKey {
@@ -818,7 +823,8 @@ func openerBinding(text string, pos int) bool {
 // readers are callees whose first string argument is a key being read and
 // whose later arguments are its fallback; the Rust engine uses the same list
 // (secrets::READERS).
-var readers = []string{"get", "getenv", "get_env", "getOrDefault", "fetch", "getProperty", "getString", "env"}
+var readers = []string{"get", "getenv", "get_env", "getOrDefault", "fetch", "getProperty", "getString", "env",
+	"get_secret", "getSecret", "read_secret", "readSecret"}
 
 // readerCall reports whether prefix ends with a call opener `….get(`.
 func readerCall(prefix string) bool {
@@ -829,6 +835,81 @@ func readerCall(prefix string) bool {
 	name := trailingIdentifier(strings.TrimRight(head, " \t"))
 	for _, reader := range readers {
 		if name == reader {
+			return true
+		}
+	}
+	return false
+}
+
+// authKeyword reports whether prefix ends with a binding of an auth keyword
+// (auth=, basic_auth:, http_auth =, 'auth' =>), whose (user, password) pair
+// holds a credential as its second element. The Rust engine uses the same
+// names (secrets::auth_keyword).
+func authKeyword(prefix string) bool {
+	head := strings.TrimRight(prefix, " \t\r\n")
+	trimmed := false
+	for _, operator := range []string{"=>", "=", ":"} {
+		if h, ok := strings.CutSuffix(head, operator); ok {
+			head, trimmed = strings.TrimRight(h, " \t\r\n"), true
+			break
+		}
+	}
+	if !trimmed || head == "" || strings.IndexByte("=!<>", head[len(head)-1]) >= 0 {
+		return false
+	}
+	name := trailingIdentifier(head)
+	if quote := head[len(head)-1]; strings.IndexByte("\"'", quote) >= 0 {
+		if open := strings.LastIndexByte(head[:len(head)-1], quote); open >= 0 {
+			name = head[open+1 : len(head)-1]
+		}
+	}
+	return authName(name)
+}
+
+// authName reports whether name is an auth keyword: auth, basic_auth,
+// http_auth, basicAuth or httpAuth.
+func authName(name string) bool {
+	switch strings.ReplaceAll(strings.ToLower(strings.TrimLeft(name, "$")), "_", "") {
+	case "auth", "basicauth", "httpauth":
+		return true
+	}
+	return false
+}
+
+// authCallPassword reports whether the literal at i is the second positional
+// argument of a basic-auth constructor or setter, the password:
+// HTTPBasicAuth("user", "…"), aiohttp.BasicAuth(login, "…"),
+// HTTPDigestAuth, req.SetBasicAuth(user, "…").
+func authCallPassword(text string, i int) bool {
+	args, ok := strings.CutSuffix(strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n"), ",")
+	if !ok {
+		return false
+	}
+	open := matchOpen(args)
+	if open < 0 || args[open] != '(' || !authCallee(trailingIdentifier(strings.TrimRight(args[:open], " \t"))) {
+		return false
+	}
+	depth := 0
+	for _, c := range []byte(args[open+1:]) {
+		switch c {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// authCallee reports whether a callee takes (user, password): its name ends
+// in BasicAuth, DigestAuth or ProxyAuth.
+func authCallee(name string) bool {
+	for _, suffix := range []string{"BasicAuth", "DigestAuth", "ProxyAuth"} {
+		if strings.HasSuffix(name, suffix) {
 			return true
 		}
 	}
@@ -1017,6 +1098,11 @@ func bindingPrefix(text string, i int, closes bool) string {
 				if !call && (strings.HasSuffix(opener, "(") || strings.HasSuffix(opener, "[")) {
 					if name := trimmed[open+1 : len(trimmed)-1]; SecretName(name) {
 						return name + " = "
+					}
+					// A (user, password) pair under an auth keyword:
+					// auth=("admin", "…"), 'auth' => ['admin', '…'].
+					if authKeyword(opener[:len(opener)-1]) {
+						return "password = "
 					}
 				}
 			}

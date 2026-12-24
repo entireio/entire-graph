@@ -52,6 +52,7 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 	}
 	write(t, repo, "enc16.py", string(encoded))
 	write(t, repo, "cont.py", "def cont(password=\\\n         \""+password+"\", mode=\"fast\"):\n    return mode\n")
+	write(t, repo, "auth.py", "def send(url, secret=get_secret(\"db-name\"), auth=(\"admin\", \""+password+"\")):\n    return requests.post(url, auth=(\"admin\", \""+token+"\"))\n")
 	write(t, repo, "enc1252.py", "# caf\xe9\ndef enc1252(token=\""+token+"\", mode=\"fast\"):\n    return mode\n")
 	write(t, repo, "deploy/values.yaml", "db:\n  password: "+yamlPassword+"\n  host: db.example.invalid\n")
 	write(t, repo, "app.js", "function connect(password = \""+password+"\", token = '"+token+"', retries = 3) {\n  return password;\n}\n"+
@@ -101,7 +102,8 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 			run("def", "readConfig", "--format", "text") +
 			run("def", "enc16", "--format", "text") +
 			run("def", "enc1252", "--format", "text") +
-			run("def", "cont", "--format", "text"),
+			run("def", "cont", "--format", "text") +
+			run("def", "send", "--format", "text"),
 	}
 	for _, format := range []string{"text", "agent", "json"} {
 		for _, query := range []string{"connect to the database with a password", "login with a token", "database url settings", "prompt template", "multi passphrase", "replica", "read config primary region", "db password host values"} {
@@ -149,6 +151,16 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 	for _, decoded := range []string{"def enc16(password=<redacted>, mode=", "def enc1252(token=<redacted>, mode="} {
 		if !strings.Contains(outputs["symbols"], decoded) {
 			t.Errorf("symbols lacks the decoded, redacted signature %q", decoded)
+		}
+	}
+	// The key a reader reads stays readable; the auth pair's user too.
+	// Records are JSON, so their quotes are escaped; def prints them as is.
+	for _, kept := range []string{`get_secret("db-name")`, `auth=("admin", <redacted>)`} {
+		if escaped := strings.ReplaceAll(kept, `"`, `\"`); !strings.Contains(outputs["symbols"], escaped) {
+			t.Errorf("symbols output lost %s", escaped)
+		}
+		if !strings.Contains(outputs["def"], kept) {
+			t.Errorf("def output lost %s", kept)
 		}
 	}
 	for _, kept := range []string{`def plain(name=\"hello\", url=\"https://example.invalid/x\")`, `region = \"eu-west-1\"`, "retries=3", "<redacted>"} {
