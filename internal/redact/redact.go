@@ -11,6 +11,7 @@
 package redact
 
 import (
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -193,9 +194,7 @@ func Source(text string) (string, bool) {
 	var out strings.Builder
 	changed := false
 	start, lineStart := 0, 0
-	// unclosed remembers openers that found no closing delimiter: none can
-	// close a later one either, so the scan stays linear.
-	unclosed := map[string]bool{}
+	state := &scanState{text: text, unclosed: map[string]bool{}}
 	for i := 0; i < len(text); i++ {
 		if text[i] == '\n' {
 			lineStart = i + 1
@@ -217,7 +216,7 @@ func Source(text string) (string, bool) {
 			i = end - 1
 			continue
 		}
-		from, to, next, ok := literalAt(text, i, unclosed)
+		from, to, next, ok := literalAt(text, i, state)
 		if !ok {
 			if next > i {
 				i = next - 1
@@ -225,7 +224,7 @@ func Source(text string) (string, bool) {
 			continue
 		}
 		content := text[from:to]
-		if masked, maskChanged := maskLiteral(text[lineStart:i], content); maskChanged {
+		if masked, maskChanged := maskLiteral(bindingPrefix(text, i), content); maskChanged {
 			out.WriteString(text[start:from])
 			out.WriteString(masked)
 			start = to
@@ -340,7 +339,8 @@ func restOfLineBlank(text string, from int) bool {
 // at i and the index just past it. When no literal opens at i it reports
 // ok=false and, for an unterminated single-line quote, next at the line's
 // end so the rest of that line is not paired up (an apostrophe in prose).
-func literalAt(text string, i int, unclosed map[string]bool) (from, to, next int, ok bool) {
+func literalAt(text string, i int, state *scanState) (from, to, next int, ok bool) {
+	unclosed := state.unclosed
 	rest := text[i:]
 	switch {
 	case strings.HasPrefix(rest, `"""`), strings.HasPrefix(rest, "'''"):
@@ -366,22 +366,21 @@ func literalAt(text string, i int, unclosed map[string]bool) (from, to, next int
 	case rest[0] == '"' || rest[0] == '\'':
 		end := closingQuote(text, i+1, rest[0], false)
 		if end < 0 {
-			lineEnd := strings.IndexByte(rest, '\n')
-			if lineEnd < 0 {
-				return 0, 0, len(text), false
-			}
-			return 0, 0, i + lineEnd, false
+			// No later quote of this kind on the line can close either, so
+			// the rest of the line is still scanned without pairing up an
+			// apostrophe in prose.
+			return 0, 0, i + 1, false
 		}
 		return i + 1, end, end + 1, true
 	case strings.HasPrefix(rest, "<<"):
-		return heredocAt(text, i, unclosed)
+		return heredocAt(text, i, state)
 	}
 	return 0, 0, i, false
 }
 
 // heredocAt matches <<EOT, <<-EOT, <<~EOT and a quoted marker, whose body
 // runs from the next line up to a line holding only the marker.
-func heredocAt(text string, i int, unclosed map[string]bool) (from, to, next int, ok bool) {
+func heredocAt(text string, i int, state *scanState) (from, to, next int, ok bool) {
 	j := i + 2
 	if j < len(text) && (text[j] == '-' || text[j] == '~') {
 		j++
@@ -398,22 +397,115 @@ func heredocAt(text string, i int, unclosed map[string]bool) (from, to, next int
 	}
 	name := text[marker:j]
 	lineEnd := strings.IndexByte(text[j:], '\n')
-	if lineEnd < 0 || unclosed["<<"+name] {
+	if lineEnd < 0 {
 		return 0, 0, i + 2, false
 	}
 	body := j + lineEnd + 1
-	for line := body; line < len(text); {
-		end := strings.IndexByte(text[line:], '\n')
-		if end < 0 {
-			end = len(text) - line
-		}
-		if strings.TrimSpace(text[line:line+end]) == name {
-			return body, line, line + end, true
-		}
-		line += end + 1
+	line, ok := state.markerLine(name, body)
+	if !ok {
+		return 0, 0, i + 2, false
 	}
-	unclosed["<<"+name] = true
-	return 0, 0, i + 2, false
+	end := strings.IndexByte(text[line:], '\n')
+	if end < 0 {
+		end = len(text) - line
+	}
+	return body, line, line + end, true
+}
+
+// scanState is what one Source call learns about its text as it goes.
+type scanState struct {
+	text string
+	// unclosed remembers openers that found no closing delimiter: none can
+	// close a later one either, so the scan stays linear.
+	unclosed map[string]bool
+	// markers indexes, once per text, the lines that could close a heredoc
+	// (a lone identifier) by that identifier, as ascending line offsets.
+	markers map[string][]int
+}
+
+// markerLine returns the offset of the first line at or after from that
+// holds only name, looked up in an index built on first use, so any number
+// of unterminated heredocs costs one pass over the text.
+func (state *scanState) markerLine(name string, from int) (int, bool) {
+	if state.markers == nil {
+		state.markers = map[string][]int{}
+		for offset := 0; offset < len(state.text); {
+			end := strings.IndexByte(state.text[offset:], '\n')
+			if end < 0 {
+				end = len(state.text) - offset
+			}
+			if word := strings.TrimSpace(state.text[offset : offset+end]); word != "" && trailingIdentifier(word) == word {
+				state.markers[word] = append(state.markers[word], offset)
+			}
+			offset += end + 1
+		}
+	}
+	lines := state.markers[name]
+	at := sort.SearchInts(lines, from)
+	if at == len(lines) {
+		return 0, false
+	}
+	return lines[at], true
+}
+
+// maxBinding bounds how far before a literal Source looks for the name it is
+// bound to; a name, its annotation and a list opener are short.
+const maxBinding = 512
+
+// bindingPrefix returns the text a literal at i is bound by: the text before
+// it, reading back over whitespace and line breaks (password =\n "…"), list
+// separators and earlier elements (passwords = ["a", "b"]), and a Python
+// string prefix (password=r"…"), within maxBinding bytes.
+func bindingPrefix(text string, i int) string {
+	p := text[max(0, i-maxBinding):i]
+	before := p
+	// Earlier elements are crossed only on the way to a list opener: in an
+	// object or argument list the literal before a comma belongs to another
+	// key, so the binding is the literal's own prefix.
+	for crossed := false; ; {
+		trimmed := strings.TrimRight(p, " \t\r\n")
+		switch {
+		case strings.HasSuffix(trimmed, "["):
+			return bindingWord(strings.TrimRight(trimmed[:len(trimmed)-1], " \t\r\n") + " ")
+		case strings.HasSuffix(trimmed, ","):
+			p, crossed = trimmed[:len(trimmed)-1], true
+			continue
+		case crossed && trimmed != "" && strings.IndexByte("\"'`", trimmed[len(trimmed)-1]) >= 0:
+			quote := trimmed[len(trimmed)-1]
+			open := strings.LastIndexByte(trimmed[:len(trimmed)-1], quote)
+			if open < 0 {
+				return bindingWord(before)
+			}
+			p = trimmed[:open]
+			continue
+		case crossed:
+			return bindingWord(before)
+		}
+		return bindingWord(before)
+	}
+}
+
+// bindingWord drops a Python string prefix (r, b, f, u, rb, …) that sits
+// right before the quote, and reads a binding on the previous line
+// (password =\n    "…") when nothing precedes the literal on its own.
+func bindingWord(prefix string) string {
+	if word := trailingIdentifier(prefix); len(word) > 0 && len(word) <= 2 && len(word) < len(prefix) &&
+		strings.Trim(strings.ToLower(word), "rbfu") == "" {
+		prefix = prefix[:len(prefix)-len(word)]
+	}
+	trimmed := strings.TrimRight(prefix, " \t")
+	if newline := strings.LastIndexByte(trimmed, '\n'); newline >= 0 && strings.TrimSpace(trimmed[newline+1:]) == "" {
+		// Only indentation on the literal's line: the binding ends the line above.
+		above := strings.TrimRight(trimmed[:newline], " \t\r")
+		if line := strings.LastIndexByte(above, '\n'); line >= 0 {
+			above = above[line+1:]
+		}
+		return above + " "
+	}
+	if line := strings.LastIndexByte(prefix, '\n'); line >= 0 {
+		return prefix[line+1:]
+	}
+	return prefix
 }
 
 // maskLiteral masks a literal's content as Source describes, given the text
@@ -633,7 +725,9 @@ func chatToken(text string) int {
 			continue
 		}
 		body := text[1+len(bar):]
-		end := strings.Index(body, bar+">")
+		// A token body is at most 64 bytes: look no further, so a file full of
+		// the <| operator (Elm, F#, Haskell) stays linear.
+		end := strings.Index(body[:min(len(body), 64+len(bar)+1)], bar+">")
 		if end <= 0 || end > 64 || strings.ContainsAny(body[:end], " \t\r\n<>|") {
 			continue
 		}

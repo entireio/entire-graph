@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,6 +284,53 @@ func TestSharedSecretCases(t *testing.T) {
 	for index, parts := range cases.PlainTexts {
 		if SecretText(strings.Join(parts, "")) {
 			t.Errorf("plain text case %d is taken for a credential", index)
+		}
+	}
+}
+
+// TestSourceSecondReviewRound pins the review round on 75b1d6062: bindings
+// across a line break, inside a list and behind a Python string prefix; a
+// later credential on a line with an unmatched apostrophe; and inputs that
+// were quadratic (distinct unterminated heredocs, many <| operators, long
+// assignment chains).
+func TestSourceSecondReviewRound(t *testing.T) {
+	for _, testCase := range []struct{ in, want string }{
+		{"password =\n    \"" + password + "\"", "password =\n    \"<redacted>\""},
+		{`passwords = ["` + password + `", "` + token + `"]`, `passwords = ["<redacted>", "<redacted>"]`},
+		{"api_keys = [\n  \"" + token + "\",\n  \"" + password + "\",\n]", "api_keys = [\n  \"<redacted>\",\n  \"<redacted>\",\n]"},
+		{`def f(password=r"` + password + `", token=b'` + token + `'):`, `def f(password=r"<redacted>", token=b'<redacted>'):`},
+		{"# don't commit this: password = \"" + password + "\"", "# don't commit this: password = \"<redacted>\""},
+		{"// it's here " + dbURL(password), "// it's here <redacted>"},
+	} {
+		if got, changed := Source(testCase.in); !changed || got != testCase.want {
+			t.Errorf("Source(%q)\n got %q\nwant %q", testCase.in, got, testCase.want)
+		}
+	}
+	for _, kept := range []string{
+		`tags = ["owner", "team"]`,
+		`f("password", "value")`,
+		`x = {"password": None, "user": "bob"}`,
+		"password = (\n    get_password()\n)",
+		`region = "eu"`,
+	} {
+		if got, changed := Source(kept); changed || got != kept {
+			t.Errorf("Source(%q) = %q, changed=%v", kept, got, changed)
+		}
+	}
+	var heredocs strings.Builder
+	for i := range 100000 {
+		fmt.Fprintf(&heredocs, "x = <<A%d\n", i)
+	}
+	for _, text := range []string{
+		heredocs.String(),
+		strings.Repeat("<|", 1<<19) + "\"x\"",
+		strings.Repeat(`"a"=`, 1<<18),
+	} {
+		if got, _ := Source(text); len(got) != len(text) {
+			t.Fatal("a pathological input changed length")
+		}
+		if got, _ := Controls(text); len(got) != len(text) {
+			t.Fatal("a pathological input changed length")
 		}
 	}
 }

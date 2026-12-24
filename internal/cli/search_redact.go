@@ -172,19 +172,23 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 	}
 	type file struct{ raw, redacted []string }
 	files := map[string]*file{}
+	load := func(path string) *file {
+		f, ok := files[path]
+		if !ok {
+			f = &file{}
+			if raw, ok := read(path); ok && path != "" {
+				f.raw = raw
+				f.redacted = redactSourceLines(raw)
+			}
+			files[path] = f
+		}
+		return f
+	}
 	window := func(path, text string, start int) (string, bool) {
 		if text == "" || start <= 0 || path == "" {
 			return text, false
 		}
-		f, ok := files[path]
-		if !ok {
-			f = &file{}
-			if raw, ok := read(path); ok {
-				f.raw = raw
-				f.redacted = redactSourceLines(slices.Clone(raw))
-			}
-			files[path] = f
-		}
+		f := load(path)
 		if f.raw == nil {
 			return text, false
 		}
@@ -226,17 +230,42 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 		response.Results = results
 	}
 	if cluster := response.LiteralCluster; cluster != nil {
-		if hits, changed := redactEach(cluster.Hits, func(hit sem.SearchLiteralHit) (sem.SearchLiteralHit, bool) {
+		hits, hitsChanged := redactEach(cluster.Hits, func(hit sem.SearchLiteralHit) (sem.SearchLiteralHit, bool) {
 			body, changed := window(hit.FilePath, hit.Body, hit.BodyStartLine)
 			hit.Body = body
 			return hit, changed
-		}); changed {
+		})
+		// The literal is string content without its binding: when the file's
+		// redaction removes it from any line a hit names, it is a value the
+		// symbol records redact, so the cluster must not print it either.
+		literal, literalChanged := cluster.Literal, false
+		for _, hit := range cluster.Hits {
+			if literal == "" || literalChanged {
+				break
+			}
+			f := load(hit.FilePath)
+			if f.raw == nil || hit.Line <= 0 || hit.Line > len(f.raw) {
+				continue
+			}
+			if strings.Contains(f.raw[hit.Line-1], literal) && !strings.Contains(f.redacted[hit.Line-1], literal) {
+				literal, literalChanged = maskValue(literal), true
+			}
+		}
+		if hitsChanged || literalChanged {
 			copied := *cluster
-			copied.Hits = hits
+			copied.Hits, copied.Literal = hits, literal
 			response.LiteralCluster = &copied
 		}
 	}
 	return response
+}
+
+// maskValue is redact's masking for one value outside its source text.
+func maskValue(value string) string {
+	if len(value) >= len(redact.Marker) {
+		return redact.Marker
+	}
+	return strings.Repeat("*", len(value))
 }
 
 // openSearchSourceReader opens an unrewritten reader over the source the

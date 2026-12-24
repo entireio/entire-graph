@@ -236,9 +236,10 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
                 }
                 continue;
             }
-            // A destructuring pattern can hold defaults of its own.
         }
-        // Bodies and value literals hold no parameter of this signature;
+        // A default that is not redacted falls through: its pattern can hold
+        // defaults of its own (`{ secret = "…" } = {}`). Bodies and value
+        // literals hold no parameter of this signature;
         // skipping them keeps the walk to the parameter lists.
         if depth > 0
             && matches!(

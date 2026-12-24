@@ -247,3 +247,27 @@ func TestRedactSearchWindowsUsesTheWholeFile(t *testing.T) {
 		t.Error("the window rewrite is not stable under the per-text rewrite")
 	}
 }
+
+// TestRedactSearchWindowsMasksAClusterLiteral: a literal cluster prints the
+// string it searched for without its binding. When the file's redaction
+// removes that string from a line a hit names, the literal is masked too.
+func TestRedactSearchWindowsMasksAClusterLiteral(t *testing.T) {
+	value := "cluster" + "PASS81"
+	file := []string{"DEFAULTS = {", "    \"db_password\": \"" + value + "\",", "    \"region\": \"eu-west-1\",", "}"}
+	read := func(string) ([]string, bool) { return slices.Clone(file), true }
+	response := sem.SearchResponse{LiteralCluster: &sem.SearchLiteralCluster{
+		Literal: value, Hits: []sem.SearchLiteralHit{{FilePath: "conf.py", Line: 2}},
+	}}
+	if got := redactSearchWindows(response, read).LiteralCluster.Literal; got != "<redacted>" {
+		t.Errorf("cluster literal = %q", got)
+	}
+	if response.LiteralCluster.Literal != value {
+		t.Error("the caller's cluster was written")
+	}
+	plain := sem.SearchResponse{LiteralCluster: &sem.SearchLiteralCluster{
+		Literal: "eu-west-1", Hits: []sem.SearchLiteralHit{{FilePath: "conf.py", Line: 3}},
+	}}
+	if got := redactSearchWindows(plain, read).LiteralCluster.Literal; got != "eu-west-1" {
+		t.Errorf("an ordinary literal was masked: %q", got)
+	}
+}
