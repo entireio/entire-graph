@@ -401,3 +401,65 @@ func TestRedactSearchWindowsMasksABudgetCutLine(t *testing.T) {
 		t.Errorf("the cut line lost its readable parts or elision: %q", got)
 	}
 }
+
+// TestDiffKeepsSecretsOut covers the two diff paths main brought in after
+// redaction landed: the fail-safe change keys (an edited credential default
+// between two commits) and merge-base ranges (A...B and --merge-base over a
+// branch that adds one). The credential values appear in no text or JSON
+// output; the change is still reported.
+func TestDiffKeepsSecretsOut(t *testing.T) {
+	first := strings.Join([]string{"first", "PW", "71x"}, "")
+	second := strings.Join([]string{"second", "PW", "82y"}, "")
+	branch := strings.Join([]string{"branch", "TOK", "93z"}, "")
+
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "config", "user.name", "Redaction Test")
+	git(t, repo, "config", "user.email", "redaction@example.invalid")
+	write(t, repo, "app.py", "def connect(password=\""+first+"\", mode=\"fast\"):\n    return mode\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "first")
+	write(t, repo, "app.py", "def connect(password=\""+second+"\", mode=\"fast\"):\n    return mode\n")
+	git(t, repo, "commit", "-qam", "second")
+	git(t, repo, "checkout", "-qb", "feature")
+	write(t, repo, "auth.py", "def login(user, token=\""+branch+"\"):\n    return user\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "feature")
+	git(t, repo, "checkout", "-q", "main")
+	write(t, repo, "later.py", "def later():\n    return 1\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "later")
+
+	run := func(args ...string) string {
+		t.Helper()
+		var out, diagnostics bytes.Buffer
+		if err := Run(t.Context(), Options{
+			Version: "redaction-test",
+			Env:     EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()},
+			Stdout:  &out,
+			Stderr:  &diagnostics,
+		}, append(args, "--repo", repo)); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, diagnostics.String())
+		}
+		return out.String() + diagnostics.String()
+	}
+	outputs := map[string]string{
+		"change keys": run("diff", "--base", "main~2", "--head", "main~1") +
+			run("diff", "--base", "main~2", "--head", "main~1", "--json"),
+		"merge base": run("diff", "main...feature") + run("diff", "main...feature", "--json") +
+			run("diff", "--base", "main", "--head", "feature", "--merge-base", "--json"),
+	}
+	for name, output := range outputs {
+		for _, secret := range []string{first, second, branch} {
+			if strings.Contains(output, secret) {
+				t.Errorf("%s: diff output shows a credential value:\n%s", name, output)
+			}
+		}
+	}
+	if !strings.Contains(outputs["change keys"], "connect") {
+		t.Errorf("change keys: the edited definition is not reported:\n%s", outputs["change keys"])
+	}
+	if !strings.Contains(outputs["merge base"], "login") || !strings.Contains(outputs["merge base"], "W_MERGE_BASE_COMPARISON") {
+		t.Errorf("merge base: the branch's definition or the range note is missing:\n%s", outputs["merge base"])
+	}
+}
