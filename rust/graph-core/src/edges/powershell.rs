@@ -1,7 +1,7 @@
 //! PowerShell command resolution is case insensitive and limited to the
 //! current scope and explicitly loaded repository files.
 use super::*;
-use crate::syntax::powershell::{Invocation, ModuleImport};
+use crate::syntax::powershell::{Invocation, ModuleImport, Scope as Visibility};
 
 type Names<'a> = HashMap<String, Option<&'a Symbol>>;
 type Loader<'a> = (&'a File, usize);
@@ -14,6 +14,8 @@ pub(super) struct Index<'a> {
     scopes: Vec<Names<'a>>,
     loaders: Vec<Option<Loader<'a>>>,
     frames: HashMap<&'a str, HashMap<Option<usize>, Names<'a>>>,
+    // Functions declared with a scope modifier other than `local:`.
+    modifiers: HashMap<&'a str, Visibility>,
 }
 
 fn bind<'a, K: std::hash::Hash + Eq>(
@@ -83,30 +85,6 @@ fn module_prefix<'a>(raw: &'a str, target: &'a File) -> Option<&'a str> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Visibility {
-    Local,
-    Private,
-    Script,
-    Global,
-}
-
-// The modifier is part of the written declaration and its stable ID,
-// but command lookup and function export filters use the bare name.
-fn function_binding(name: &str) -> (Visibility, &str) {
-    if let Some((scope, bare)) = name.split_once(':').filter(|(_, n)| !n.is_empty()) {
-        let visibility = match scope.to_ascii_lowercase().as_str() {
-            "private" => Visibility::Private,
-            "local" => Visibility::Local,
-            "script" => Visibility::Script,
-            "global" => Visibility::Global,
-            _ => return (Visibility::Local, name),
-        };
-        return (visibility, bare);
-    }
-    (Visibility::Local, name)
-}
-
 fn binding_name(name: &str, prefix: &str) -> String {
     if prefix.is_empty() {
         return name.to_lowercase();
@@ -151,6 +129,13 @@ impl<'a> Index<'a> {
                     })
                     .or_insert_with(|| Some(base.to_owned()));
             }
+            if let Some(script) = &file.powershell {
+                for (symbol, &modifier) in file.symbols.iter().zip(&script.modifiers) {
+                    if modifier != Visibility::Local {
+                        index.modifiers.insert(symbol.id.as_str(), modifier);
+                    }
+                }
+            }
             index
                 .paths
                 .entry(path)
@@ -159,6 +144,15 @@ impl<'a> Index<'a> {
         }
         index.index_scopes();
         index
+    }
+
+    // A function's name never carries its scope modifier. The parser
+    // records the modifier, which decides where the declaration is visible.
+    fn visibility(&self, symbol: &Symbol) -> Visibility {
+        self.modifiers
+            .get(symbol.id.as_str())
+            .copied()
+            .unwrap_or_default()
     }
 
     fn target(&self, from: &File, invocation: &Invocation) -> Option<&'a File> {
@@ -266,9 +260,11 @@ impl<'a> Index<'a> {
             .iter()
             .filter(|s| s.kind == "function" && !s.local)
         {
-            let (visibility, bare) = function_binding(&symbol.name);
-            let promote = matches!(visibility, Visibility::Script | Visibility::Global);
-            add(bare.to_lowercase(), symbol, promote);
+            let promote = matches!(
+                self.visibility(symbol),
+                Visibility::Script | Visibility::Global
+            );
+            add(symbol.name.to_lowercase(), symbol, promote);
         }
         let Some(script) = &file.powershell else {
             return;
@@ -321,10 +317,10 @@ impl<'a> Index<'a> {
             .flat_map(|f| &f.symbols)
             .filter(|s| s.kind == "function" && !s.local)
         {
-            let (visibility, bare) = function_binding(&s.name);
-            if visibility == Visibility::Private {
+            if self.visibility(s) == Visibility::Private {
                 continue;
             }
+            let bare = s.name.as_str();
             if filter.is_some_and(|set| !set.is_match(bare))
                 || (!exports.is_empty() && !exports.iter().any(|set| set.is_match(bare)))
                 || manifest_exports.is_some_and(|set| !set.is_match(bare))
@@ -431,10 +427,9 @@ impl<'a> Index<'a> {
         };
         for (symbol, &body) in file.symbols.iter().zip(&script.body_scopes) {
             if symbol.kind == "function" {
-                let (_, name) = function_binding(&symbol.name);
                 bind(
                     frames.entry(script.parents[body]).or_default(),
-                    name.to_lowercase(),
+                    symbol.name.to_lowercase(),
                     symbol,
                 );
             }
@@ -459,7 +454,7 @@ impl<'a> Index<'a> {
             let script = file.powershell.as_ref()?;
             let mut outer = script.parents[scope];
             let visible = |s: &&Option<&Symbol>| {
-                !s.is_some_and(|v| function_binding(&v.name).0 == Visibility::Private)
+                !s.is_some_and(|v| self.visibility(v) == Visibility::Private)
             };
             loop {
                 let binding = frames
@@ -535,9 +530,8 @@ impl<'a> Index<'a> {
                 continue;
             };
             let scope = script.parents[body];
-            let (visibility, bare) = function_binding(&s.name);
-            let name = bare.to_lowercase();
-            if matches!(visibility, Visibility::Script | Visibility::Global) {
+            let name = s.name.to_lowercase();
+            if matches!(self.visibility(s), Visibility::Script | Visibility::Global) {
                 // A named owner can also contain an unexecuted anonymous block.
                 if let Some(owner) =
                     script.owners[i].filter(|&o| Some(script.body_scopes[o]) == scope)
@@ -597,14 +591,20 @@ impl<'a> Index<'a> {
             };
             // Stop at the nearest binding, even if ambiguous. A child
             // inherits imports and functions from every enclosing scope.
+            // `script:` and `global:` start the lookup at file scope;
+            // `local:` and `private:` look in the current scope only.
             let mut key = (cmd.scope, name.clone());
+            if matches!(cmd.selector, Some(Visibility::Script | Visibility::Global)) {
+                key.0 = None;
+            }
+            let current_only =
+                matches!(cmd.selector, Some(Visibility::Local | Visibility::Private));
             let target = loop {
                 // A private command is visible in this exact scope, even
                 // when a dot-sourced sibling installed it here.
                 let visible = |candidate: &Option<&Symbol>| {
                     key.0 == cmd.scope
-                        || !candidate
-                            .is_some_and(|s| function_binding(&s.name).0 == Visibility::Private)
+                        || !candidate.is_some_and(|s| self.visibility(s) == Visibility::Private)
                 };
                 let bound = bindings.get(&key).copied().filter(visible);
                 let Some(i) = key.0 else {
@@ -624,9 +624,19 @@ impl<'a> Index<'a> {
                 if let Some(found) = bound {
                     break found;
                 }
+                if current_only {
+                    break None;
+                }
                 key.0 = script.parents[i];
             };
             let Some(target) = target else { continue };
+            // The global scope depends on how the script is run. Only a
+            // function declared `global:` is known to live there.
+            if cmd.selector == Some(Visibility::Global)
+                && self.visibility(target) != Visibility::Global
+            {
+                continue;
+            }
             // Publish script/global declarations and imports only after
             // a direct top-level call to the loader.
             if cmd.scope.is_none() {
@@ -981,9 +991,243 @@ Hidden
                 (6, "Get-Thing"),
                 (7, "Secret"),
                 (9, "Load"),
-                (10, "Later"),
+                (10, "Load.Later"),
                 (12, "Get-Tool")
             ]
+        );
+    }
+
+    fn symbols(sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
+        let mut inv = Inventory {
+            files: sources
+                .iter()
+                .map(|&(path, source)| File {
+                    id: path.into(),
+                    path: path.into(),
+                    language: "PowerShell".into(),
+                    content: source.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        inv.files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| {
+                (
+                    s.id.trim_start_matches(":PowerShell:").to_string(),
+                    s.name.to_string(),
+                    s.signature.to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn calls(edges: &[Relation]) -> Vec<(usize, &str, &str)> {
+        edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                (
+                    r.evidence[0].start_line,
+                    r.to_id.rsplit(':').next().unwrap(),
+                    r.resolution.as_str(),
+                )
+            })
+            .collect()
+    }
+
+    // The G_powershell_scope_prefix fixture: a scope modifier is not part
+    // of the function's name, in its declaration or in a call.
+    const SCOPE_PREFIX_FIXTURE: &str = r#"function script:Write-Log {
+    param($m)
+    $m
+}
+function Start-Work {
+    Write-Log "hi"
+}
+function Plain-Fn {
+    param($m)
+    $m
+}
+function Other-Work {
+    script:Plain-Fn "x"
+    Plain-Fn "y"
+}
+function global:Helper {
+    param($m)
+    $m
+}
+function Call-Helper {
+    Helper 1
+}
+"#;
+
+    #[test]
+    fn scope_prefix_fixture_names_functions_without_the_modifier() {
+        assert_eq!(
+            symbols(&[("a.ps1", SCOPE_PREFIX_FIXTURE)]),
+            [
+                (
+                    "a.ps1:function:Write-Log",
+                    "Write-Log",
+                    "function script:Write-Log"
+                ),
+                (
+                    "a.ps1:function:Start-Work",
+                    "Start-Work",
+                    "function Start-Work"
+                ),
+                ("a.ps1:function:Plain-Fn", "Plain-Fn", "function Plain-Fn"),
+                (
+                    "a.ps1:function:Other-Work",
+                    "Other-Work",
+                    "function Other-Work"
+                ),
+                ("a.ps1:function:Helper", "Helper", "function global:Helper"),
+                (
+                    "a.ps1:function:Call-Helper",
+                    "Call-Helper",
+                    "function Call-Helper"
+                ),
+            ]
+            .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+        );
+        let edges = run(&[("a.ps1", SCOPE_PREFIX_FIXTURE)]);
+        assert_eq!(
+            calls(&edges),
+            [
+                (6, "Write-Log", "exact"),
+                (13, "Plain-Fn", "exact"),
+                (14, "Plain-Fn", "exact"),
+                (21, "Helper", "exact")
+            ]
+        );
+    }
+
+    #[test]
+    fn each_scope_modifier_is_dropped_from_declarations_and_calls() {
+        // PowerShell is case-insensitive, so the modifier is too.
+        for (modifier, written) in [
+            ("script", "SCRIPT"),
+            ("global", "Global"),
+            ("local", "lOcAl"),
+            ("private", "private"),
+        ] {
+            let source = format!(
+                "function {written}:Get-{modifier} {{}}\n{modifier}:Get-{modifier}\nGet-{modifier}\nfunction Use-It {{ Get-{modifier}; {written}:Get-{modifier} }}\n"
+            );
+            let found = symbols(&[("a.ps1", &source)]);
+            assert_eq!(found[0].0, format!("a.ps1:function:Get-{modifier}"));
+            assert_eq!(found[0].1, format!("Get-{modifier}"));
+            assert_eq!(found[0].2, format!("function {written}:Get-{modifier}"));
+            let edges = run(&[("a.ps1", &source)]);
+            let target = format!("Get-{modifier}");
+            let mut expected = vec![(2, target.as_str(), "exact"), (3, target.as_str(), "exact")];
+            // Inside Use-It, the declaration's modifier still sets its
+            // visibility (a private function is hidden from the child
+            // scope), and the call's modifier still selects the scope
+            // (`local:` looks only in Use-It, `script:` and `global:` at
+            // file scope).
+            let child = match modifier {
+                "private" => 0,
+                "local" => 1,
+                _ => 2,
+            };
+            expected.extend(std::iter::repeat_n((4, target.as_str(), "exact"), child));
+            assert_eq!(calls(&edges), expected, "{modifier}");
+        }
+    }
+
+    #[test]
+    fn a_comment_before_the_name_keeps_the_declared_scope() {
+        // The modifier comes from the syntax tree, not the signature text.
+        let source = "function <# note #> private:Hidden {}\nHidden\nfunction Use-It { Hidden }\n";
+        let found = symbols(&[("a.ps1", source)]);
+        assert_eq!(found[0].0, "a.ps1:function:Hidden");
+        assert_eq!(calls(&run(&[("a.ps1", source)])), [(2, "Hidden", "exact")]);
+    }
+
+    #[test]
+    fn a_call_modifier_selects_the_scope_it_names() {
+        let edges = run(&[(
+            "a.ps1",
+            r#"function Get-X {}
+function script:Only {}
+function Run {
+    function Get-X {}
+    script:Get-X
+    Get-X
+    local:Get-X
+    local:Only
+    private:Only
+    global:Only
+    global:Get-X
+}
+Run
+global:Get-X
+"#,
+        )]);
+        // script: skips Run's own Get-X; local: and private: never look
+        // past Run; global: reaches only a function declared global:.
+        assert_eq!(
+            calls(&edges),
+            [
+                (5, "Get-X", "exact"),
+                (6, "Run.Get-X", "exact"),
+                (7, "Run.Get-X", "exact"),
+                (13, "Run", "exact")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_modified_and_a_plain_declaration_of_one_name_keep_distinct_ids() {
+        // Both now share the name `Foo`. The second replaces the first at
+        // run time, so a call cannot pick one and is omitted.
+        let source = "function script:Foo { 1 }\nfunction Foo { 2 }\nFoo\nscript:Foo\n";
+        let first = symbols(&[("a.ps1", source)]);
+        assert_eq!(first.len(), 2);
+        assert_ne!(first[0].0, first[1].0);
+        assert!(first
+            .iter()
+            .all(|(id, name, _)| name == "Foo" && id.starts_with("a.ps1:function:Foo")));
+        assert_eq!(symbols(&[("a.ps1", source)]), first);
+        assert_eq!(calls(&run(&[("a.ps1", source)])), []);
+    }
+
+    #[test]
+    fn other_qualifiers_are_not_scope_modifiers() {
+        // Drive-qualified names (`function:`, `env:`) are out of scope and
+        // keep their written name. A plain call cannot reach them.
+        let source = "function function:Get-Drive {}\nfunction env:Get-Env {}\nfunction scripts:Get-Near {}\nGet-Drive\nGet-Env\nGet-Near\nscripts:Get-Near\n";
+        let names: Vec<_> = symbols(&[("a.ps1", source)])
+            .into_iter()
+            .map(|(_, name, _)| name)
+            .collect();
+        assert_eq!(
+            names,
+            ["function:Get-Drive", "env:Get-Env", "scripts:Get-Near"]
+        );
+        assert_eq!(
+            calls(&run(&[("a.ps1", source)])),
+            [(7, "Get-Near", "exact")]
+        );
+    }
+
+    #[test]
+    fn modifier_still_controls_visibility_after_leaving_the_name() {
+        // private: hides the function from a dot-sourcing caller's child
+        // scope; script: inside a function publishes it after the call.
+        let edges = run(&[(
+            "main.ps1",
+            "function Load { function script:Later {} }\nLater\nLoad\nLater\n",
+        )]);
+        assert_eq!(
+            calls(&edges),
+            [(3, "Load", "exact"), (4, "Load.Later", "exact")]
         );
     }
 
@@ -1168,7 +1412,7 @@ Run
                 ("Inner", "Tool"),
                 ("lib.ps1", "Helper"),
                 ("lib.ps1", "Run.Local"),
-                ("lib.ps1", "Secret"),
+                ("lib.ps1", "Run.Secret"),
                 ("lib.ps1", "Tool"),
                 ("main.ps1", "Run"),
             ]

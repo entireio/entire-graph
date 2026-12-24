@@ -268,7 +268,16 @@ The [Rust engine](rust-engine.md) recognizes `.ps1`, `.psm1` and `.psd1`
 files by default. The Go fallback skips these files.
 
 The Rust engine indexes functions (including filters), classes, methods
-and enums. Fast and full profiles resolve static dot-sourcing and
+and enums. A scope modifier (`script:`, `global:`, `local:` or
+`private:`, in any case) is not part of a function's name:
+`function script:Write-Log` is indexed as `Write-Log`, the signature keeps
+the modifier as written, and a call such as `script:Write-Log` resolves
+to it. The modifier still decides where the function is visible. On a
+call, `script:` and `global:` look the name up at file scope (`global:`
+only finds a function declared `global:`), and `local:` and `private:`
+look only in the current scope.
+Drive-qualified names such as `function:` keep their written name.
+Fast and full profiles resolve static dot-sourcing and
 `Import-Module` within the repository, including `$PSScriptRoot` paths.
 Graph assumes the working directory is the repository root throughout
 execution. Relative paths such as `./helpers.ps1` use this directory even
