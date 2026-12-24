@@ -453,6 +453,10 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				documented["Pascal"] = true
 				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true
 				documented["Blade"], documented["Razor"] = true, true
+				// Rust-only names and languages selected from content.
+				for _, language := range append([]string{"Literate Haskell", "PLSQL", "BitBake"}, rustContentLanguages...) {
+					delete(documented, language)
+				}
 			}
 		}
 		if len(documented) == 0 {

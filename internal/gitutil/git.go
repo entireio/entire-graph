@@ -69,6 +69,21 @@ func RepoRoot(ctx context.Context, cwd string) (string, error) {
 	return strings.TrimSuffix(out, "\n"), nil
 }
 
+// InfoExcludePath reports the absolute path of the repository's
+// `info/exclude` file. Git resolves it, so a linked worktree names the file in
+// the common directory that every worktree of the repository reads.
+func InfoExcludePath(ctx context.Context, repo string) (string, error) {
+	out, err := run(ctx, repo, "git", "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSuffix(out, "\n")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repo, path)
+	}
+	return filepath.Abs(path)
+}
+
 // RepoPrefix reports cwd's path from the repository root, including Git's
 // trailing slash when non-empty. Git is authoritative here: linked worktrees,
 // submodules, and unusual path bytes must use the same coordinate system as
@@ -1105,7 +1120,7 @@ func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string,
 }
 
 // files is nil for the whole tree before exclusions. Scoped callers must never pass an empty batch.
-func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string) ([]string, error) {
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string, extra ...string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -1129,6 +1144,7 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	} else {
 		args = append(args, "-i", "-F", "-l")
 	}
+	args = append(args, extra...)
 	patternCount := 0
 	for _, pattern := range patterns {
 		if pattern == "" {

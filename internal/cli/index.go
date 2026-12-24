@@ -92,7 +92,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	if cacheDir == "" {
 		return errors.New("index requires --cache-dir or ENTIRE_PLUGIN_DATA_DIR: this platform has no resolvable per-user cache directory")
 	}
@@ -228,9 +228,13 @@ func strictIndexOutcome(command string, strict bool, response indexResponse) err
 	if status == "" {
 		status = "unknown"
 	}
+	because := ""
+	if reason := sem.GraphHealthReason(response.Completeness.Health, response.Counts); reason != "" {
+		because = "; health is " + status + " because " + reason
+	}
 	return &ResultError{Code: ExitIncomplete, Reason: termsafe.Line(fmt.Sprintf(
-		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)",
-		command, status, len(failed)))}
+		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)%s",
+		command, status, len(failed), because))}
 }
 
 // indexTextPartialFailures caps how many unparsed files the summary names before it defers the rest

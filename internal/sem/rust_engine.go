@@ -84,12 +84,15 @@ func pascalInclude(path, language string) bool {
 
 // Shared script suffixes also require markers on oversized or skipped inputs.
 func sharedScriptExtension(path, language string) bool {
-	if language != "Common Lisp" && language != "Robot Framework" {
+	if language != "Common Lisp" && language != "Robot Framework" && language != "VHDL" {
 		return false
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	return (ext == ".cl" || ext == ".resource") && rustLanguageExtensions[ext].language == language
+	return (ext == ".cl" || ext == ".resource" || ext == ".vhd") && rustLanguageExtensions[ext].language == language
 }
+
+// binarySniffLimit bounds the NUL-byte check, as Git's own binary detection does.
+const binarySniffLimit = 8000
 
 // Keep the shared-extension markers aligned with fallback::scripts::unclassified.
 // Snapshot workers also use these for files too large to send to the companion.
@@ -98,6 +101,10 @@ var robotSection = regexp.MustCompile(`(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(setting
 func scriptContentMatches(path, language, content string) bool {
 	if !sharedScriptExtension(path, language) {
 		return true
+	}
+	if language == "VHDL" {
+		// A Virtual Hard Disk image shares .vhd; source text holds no NUL byte.
+		return !strings.Contains(content[:min(len(content), binarySniffLimit)], "\x00")
 	}
 	content = strings.TrimLeft(content, "\ufeff")
 	if language == "Robot Framework" {
@@ -119,7 +126,7 @@ func scriptPrefixMatches(path, language, prefix string, size int64) bool {
 	if scriptContentMatches(path, language, prefix) {
 		return true
 	}
-	if int64(len(prefix)) >= size {
+	if int64(len(prefix)) >= size || language == "VHDL" {
 		return false
 	}
 	comment := ";"

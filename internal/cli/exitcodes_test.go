@@ -113,14 +113,14 @@ func TestCommandExitCodeTable(t *testing.T) {
 		{name: "def hit", args: r("def", "Foo"), code: 0, stdout: "function Foo"},
 		{name: "def miss", args: r("def", "Nope"), code: ExitNoMatch, reason: `def: no symbol named "Nope"`, stdout: "No symbols matched"},
 		{name: "def miss json", args: r("def", "--format", "json", "Nope"), code: ExitNoMatch, json: true},
-		{name: "def ambiguous", args: r("def", "Run"), code: ExitAmbiguous, reason: `"Run" matches 2 definitions`, stdout: "U::Run"},
+		{name: "def ambiguous", args: r("def", "Run"), code: ExitAmbiguous, reason: `def: "Run" matches 2 definitions; narrow with --file, --line or --kind`, stdout: "U::Run"},
 		{name: "def one miss among hits", args: r("def", "Foo", "Run", "Nope"), code: ExitNoMatch, reason: "Nope"},
 		{name: "def --json alias", args: r("def", "--json", "Foo"), code: 0, json: true},
 		// neighbors
 		{name: "neighbors hit", args: r("neighbors", "--symbol", "Foo"), code: 0, json: true},
 		{name: "neighbors miss", args: r("neighbors", "--symbol", "Nope"), code: ExitNoMatch, reason: "no symbol named", json: true},
 		{name: "neighbors miss agent", args: r("neighbors", "--symbol", "Nope", "--format", "agent"), code: ExitNoMatch, stdout: "No symbols matched"},
-		{name: "neighbors ambiguous", args: r("neighbors", "--symbol", "Run", "--format", "text"), code: ExitAmbiguous, reason: "matches 2 definitions"},
+		{name: "neighbors ambiguous", args: r("neighbors", "--symbol", "Run", "--format", "text"), code: ExitAmbiguous, reason: `neighbors: "Run" matches 2 definitions; narrow with --file, --line or --kind`},
 		{name: "neighbors --json alias", args: r("neighbors", "--symbol", "Foo", "--json"), code: 0, json: true},
 		{name: "neighbors --json conflicts", args: r("neighbors", "--symbol", "Foo", "--json", "--format", "text"), code: ExitError, reason: "--json conflicts with --format text"},
 		// impact
@@ -128,7 +128,7 @@ func TestCommandExitCodeTable(t *testing.T) {
 		{name: "impact miss", args: r("impact", "--symbol", "Nope"), code: ExitNoMatch, reason: `impact: no symbol named "Nope"`, stdout: "No symbols matched"},
 		{name: "impact miss json", args: r("impact", "--symbol", "Nope", "--format", "json"), code: ExitNoMatch, json: true},
 		{name: "impact fuzzy", args: r("impact", "--symbol", "fo_o"), code: ExitNoMatch, reason: "closest candidates shown"},
-		{name: "impact ambiguous", args: r("impact", "--symbol", "Run"), code: ExitAmbiguous, reason: "matches 2 definitions", stdout: "U.Run"},
+		{name: "impact ambiguous", args: r("impact", "--symbol", "Run"), code: ExitAmbiguous, reason: `impact: "Run" matches 2 definitions; narrow with --file, --line or --kind`, stdout: "U.Run"},
 		{name: "impact narrowed", args: r("impact", "--symbol", "Run", "--file", "a.go", "--line", "9"), code: 0},
 		{name: "impact --flag=value", args: []string{"impact", "--repo=" + repo, "--symbol=Foo"}, code: 0, stdout: "Foo — function"},
 		{name: "impact repeated --symbol", args: r("impact", "--symbol", "Nope", "--symbol", "Foo"), code: ExitError, reason: "--symbol was given more than once"},
@@ -154,6 +154,47 @@ func TestCommandExitCodeTable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { runExitCodeCase(t, env, tc) })
 	}
+}
+
+// TestAmbiguousReasonNamesTheStdoutSelectors pins the one-line stderr reason for an
+// ambiguous name to the selectors the stdout notes name. Every verb that reports
+// ambiguity (def, neighbors, impact) accepts --file, --line and --kind, so a reason
+// that names fewer sends the caller to an incomplete set of flags.
+func TestAmbiguousReasonNamesTheStdoutSelectors(t *testing.T) {
+	const selectors = "narrow with --file, --line or --kind"
+	for _, note := range []string{
+		defBodiesOmittedNote(1, 100),
+		renderDefTextOmission(t),
+	} {
+		if !strings.Contains(note, selectors) {
+			t.Fatalf("stdout note %q no longer names %q; keep it and the stderr reason in step", note, selectors)
+		}
+	}
+	for _, command := range []string{"def", "neighbors", "impact"} {
+		err := symbolLookupOutcome(command, "Run", 2, false)
+		if ExitCode(err) != ExitAmbiguous {
+			t.Fatalf("%s: exit %d, want %d", command, ExitCode(err), ExitAmbiguous)
+		}
+		want := command + `: "Run" matches 2 definitions; ` + selectors
+		if err.Error() != want {
+			t.Fatalf("%s: reason %q, want %q", command, err.Error(), want)
+		}
+	}
+	// Controls: a unique name is no error, and a miss names no selectors.
+	if err := symbolLookupOutcome("def", "Run", 1, false); err != nil {
+		t.Fatalf("unique name: %v", err)
+	}
+	if err := symbolLookupOutcome("def", "Nope", 0, false); ExitCode(err) != ExitNoMatch || strings.Contains(err.Error(), "--file") {
+		t.Fatalf("miss: %v", err)
+	}
+}
+
+// renderDefTextOmission renders a def answer that lists fewer declarations than
+// the name has, which is where the text format names its selectors.
+func renderDefTextOmission(t *testing.T) string {
+	t.Helper()
+	response := defResponse{Query: "Run", DeclarationTotal: 2, Declarations: []defDeclaration{{Name: "Run", Kind: "method", FilePath: "a.go", StartLine: 9}}}
+	return string(renderDefText(response, 0))
 }
 
 // TestOutsideRepositoryNamesRepoFlag runs from a directory that is not a
