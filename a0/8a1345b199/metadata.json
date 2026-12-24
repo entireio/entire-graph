@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "a08a1345b199",
+  "strategy": "manual-commit",
+  "branch": "codex/3535-impact-sibling-overrides",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_through_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a0/8a1345b199/0/metadata.json",
+      "transcript": "/a0/8a1345b199/0/full.jsonl",
+      "compact_transcript": "/a0/8a1345b199/0/transcript.jsonl",
+      "content_hash": "/a0/8a1345b199/0/content_hash.txt",
+      "prompt": "/a0/8a1345b199/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 75,
+    "cache_creation_tokens": 84824,
+    "cache_read_tokens": 2553609,
+    "output_tokens": 14729,
+    "api_call_count": 38
+  },
+  "redaction": {
+    "replacements": 13,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 11,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5b9fec438b77634f314d6028a63e4145b6d944ce"
+  ]
+}
