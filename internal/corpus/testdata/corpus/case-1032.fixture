@@ -1,0 +1,15 @@
+fixture-archive v1
+file "Foo.scala" 89
+package app
+class Foo extends pkg.Base with other.Trait
+class Bar extends pkg.GBase[Int]
+
+file "other/Trait.scala" 26
+package other
+trait Trait
+
+file "pkg/Base.scala" 38
+package pkg
+class Base
+class GBase[T]
+

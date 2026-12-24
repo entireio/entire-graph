@@ -1,0 +1,27 @@
+stats files=6 parsed=6 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "lib" Bash
+file "lib2.sh" Bash
+file "lib3.sh" Bash
+file "main.sh" Bash
+file "main2.sh" Bash
+file "main3.sh" Bash
+symbol Bash:lib:function:helper_fn 2-4 "helper_fn()"
+symbol Bash:lib2.sh:function:bare_fn 1-3 "bare_fn()"
+symbol Bash:lib3.sh:function:ctl_fn 1-3 "ctl_fn()"
+symbol Bash:main.sh:function:run_main 3-5 "run_main()"
+symbol Bash:main2.sh:function:run_two 2-4 "run_two()"
+symbol Bash:main3.sh:function:run_three 2-4 "run_three()"
+CALLS Bash:main.sh:function:run_main -> Bash:lib:function:helper_fn import_resolved 0.9 module/symbol
+CALLS Bash:main2.sh:function:run_two -> Bash:lib2.sh:function:bare_fn import_resolved 0.9 module/symbol
+CALLS Bash:main3.sh:function:run_three -> Bash:lib3.sh:function:ctl_fn import_resolved 0.9 module/symbol
+DEFINES file:lib2.sh -> Bash:lib2.sh:function:bare_fn exact 1 file/symbol
+DEFINES file:lib3.sh -> Bash:lib3.sh:function:ctl_fn exact 1 file/symbol
+DEFINES file:lib -> Bash:lib:function:helper_fn exact 1 file/symbol
+DEFINES file:main.sh -> Bash:main.sh:function:run_main exact 1 file/symbol
+DEFINES file:main2.sh -> Bash:main2.sh:function:run_two exact 1 file/symbol
+DEFINES file:main3.sh -> Bash:main3.sh:function:run_three exact 1 file/symbol
+IMPORTS file:main.sh -> file:lib import_resolved 0.9 module/file
+IMPORTS file:main2.sh -> file:lib2.sh import_resolved 0.9 module/file
+IMPORTS file:main3.sh -> file:lib3.sh import_resolved 0.9 module/file
+records sha256 45266c9918368e79b4bbf0e36023f8a291e18b2a58df5fa13a9053875b29fe80

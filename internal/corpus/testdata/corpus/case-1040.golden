@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Rec 1-17 "class Rec"
+symbol Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c 2-4 "def save" qualified "Rec.save" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 5-7 "def save=(v)" qualified "Rec.save" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go 8-10 "def go" qualified "Rec.go" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go2 11-13 "def go2" qualified "Rec.go2" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go3 14-16 "def go3" qualified "Rec.go3" in Ruby:a.rb:class:Rec
+CALLS Ruby:a.rb:method:Rec.go2 -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c type_inferred 0.85 file/symbol
+CALLS Ruby:a.rb:method:Rec.go2 -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 name_only 0.62 file/symbol
+CALLS Ruby:a.rb:method:Rec.go3 -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c type_inferred 0.9 file/symbol
+CALLS Ruby:a.rb:method:Rec.go -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c type_inferred 0.85 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go2 exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go3 exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Rec exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go2 exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go3 exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 exact 1 file/symbol
+records sha256 b642cf8410a6d2689a99826a439dec60f6657df954d5c6980316c997d9b4803e

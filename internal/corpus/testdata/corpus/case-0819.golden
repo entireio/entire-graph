@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "factory.js" JavaScript
+symbol JavaScript:factory.js:function:helper 1-1 "function helper()"
+symbol JavaScript:factory.js:function:createApi 2-11 "function createApi()"
+symbol JavaScript:factory.js:method:api.load 4-6 "api.load = async function load() {" qualified "api.load"
+symbol JavaScript:factory.js:function:load 4-6 "async function load()" in JavaScript:factory.js:function:createApi
+symbol JavaScript:factory.js:method:api.save 7-9 "api.save = function () {" qualified "api.save"
+CALLS JavaScript:factory.js:function:createApi -> JavaScript:factory.js:function:helper exact 0.92 file/symbol
+CALLS JavaScript:factory.js:function:createApi -> JavaScript:factory.js:method:api.load exact 0.82 file/symbol
+CALLS JavaScript:factory.js:function:load -> JavaScript:factory.js:function:helper exact 0.92 file/symbol
+CALLS JavaScript:factory.js:method:api.load -> JavaScript:factory.js:function:helper exact 0.92 file/symbol
+CALLS JavaScript:factory.js:method:api.save -> JavaScript:factory.js:method:api.load exact 0.82 file/symbol
+CONTAINS JavaScript:factory.js:function:createApi -> JavaScript:factory.js:function:load exact 1 file/symbol
+DATA_FLOWS JavaScript:factory.js:function:helper -> JavaScript:factory.js:function:createApi exact 0.75 file/symbol
+DATA_FLOWS JavaScript:factory.js:function:helper -> JavaScript:factory.js:function:load exact 0.75 file/symbol
+DATA_FLOWS JavaScript:factory.js:function:helper -> JavaScript:factory.js:method:api.load exact 0.75 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:function:createApi exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:function:helper exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:function:load exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:method:api.load exact 1 file/symbol
+DEFINES file:factory.js -> JavaScript:factory.js:method:api.save exact 1 file/symbol
+SIMILAR_TO JavaScript:factory.js:function:load -> JavaScript:factory.js:method:api.load pattern 1 workspace/symbol
+records sha256 56bf29568e16ab28037d5f3cd174c2040643b6f0092e16f48c914b89402e69cc

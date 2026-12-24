@@ -1,0 +1,26 @@
+fixture-archive v1
+file "Cargo.toml" 35
+[package]
+name="x"
+version="0.1.0"
+
+file "src/a.rs" 32
+pub struct Thing { pub x: i32 }
+
+file "src/b.rs" 107
+use crate::a::Thing;
+impl Thing {
+    pub fn make() -> Thing { Thing { x: 1 } }
+    pub fn run(&self) {}
+}
+
+file "src/c.rs" 87
+use crate::a::Thing;
+pub fn user(t: Thing) {
+    t.run();
+    let _ = Thing::make();
+}
+
+file "src/lib.rs" 33
+pub mod a; pub mod b; pub mod c;
+

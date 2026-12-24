@@ -1,0 +1,30 @@
+stats files=3 parsed=3 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "controllers/page.py" Python
+file "dashboard/today.py" Python
+file "util/misc.py" Python
+symbol Python:controllers/page.py:function:home 1-2 "def home()"
+symbol Python:controllers/page.py:function:render 4-5 "def render(name)"
+symbol Python:dashboard/today.py:function:today_dashboard_content 1-5 "def today_dashboard_content(user)"
+symbol Python:dashboard/today.py:function:load_kpi_cards 7-8 "def load_kpi_cards(user)"
+symbol Python:dashboard/today.py:function:load_alerts 10-11 "def load_alerts(user)"
+symbol Python:dashboard/today.py:function:layout_grid 13-14 "def layout_grid(cards, alerts)"
+symbol Python:util/misc.py:function:list 1-2 "def list()"
+symbol Python:util/misc.py:function:grid_view 4-5 "def grid_view()"
+CALLS Python:controllers/page.py:function:home -> Python:controllers/page.py:function:render exact 0.92 file/symbol
+CALLS Python:dashboard/today.py:function:today_dashboard_content -> Python:dashboard/today.py:function:layout_grid exact 0.92 file/symbol
+CALLS Python:dashboard/today.py:function:today_dashboard_content -> Python:dashboard/today.py:function:load_alerts exact 0.92 file/symbol
+CALLS Python:dashboard/today.py:function:today_dashboard_content -> Python:dashboard/today.py:function:load_kpi_cards exact 0.92 file/symbol
+DATA_FLOWS Python:controllers/page.py:function:render -> Python:controllers/page.py:function:home exact 0.75 file/symbol
+DATA_FLOWS Python:dashboard/today.py:function:layout_grid -> Python:dashboard/today.py:function:today_dashboard_content exact 0.75 file/symbol
+DATA_FLOWS Python:dashboard/today.py:function:today_dashboard_content -> Python:dashboard/today.py:function:load_alerts exact 0.7 file/symbol
+DATA_FLOWS Python:dashboard/today.py:function:today_dashboard_content -> Python:dashboard/today.py:function:load_kpi_cards exact 0.7 file/symbol
+DEFINES file:controllers/page.py -> Python:controllers/page.py:function:home exact 1 file/symbol
+DEFINES file:controllers/page.py -> Python:controllers/page.py:function:render exact 1 file/symbol
+DEFINES file:dashboard/today.py -> Python:dashboard/today.py:function:layout_grid exact 1 file/symbol
+DEFINES file:dashboard/today.py -> Python:dashboard/today.py:function:load_alerts exact 1 file/symbol
+DEFINES file:dashboard/today.py -> Python:dashboard/today.py:function:load_kpi_cards exact 1 file/symbol
+DEFINES file:dashboard/today.py -> Python:dashboard/today.py:function:today_dashboard_content exact 1 file/symbol
+DEFINES file:util/misc.py -> Python:util/misc.py:function:grid_view exact 1 file/symbol
+DEFINES file:util/misc.py -> Python:util/misc.py:function:list exact 1 file/symbol
+records sha256 e30af0128fdc19678a52b266932a138d62e7e94408d59b73078e8a8c963c624f

@@ -1,0 +1,10 @@
+stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "a.jl" Julia
+file "b.jl" Julia
+symbol Julia:a.jl:function:caller 2-4 "function caller()"
+symbol Julia:b.jl:function:target 1-3 "function target()"
+CALLS Julia:a.jl:function:caller -> Julia:b.jl:function:target name_only 0.68 workspace/symbol
+DEFINES file:a.jl -> Julia:a.jl:function:caller exact 1 file/symbol
+DEFINES file:b.jl -> Julia:b.jl:function:target exact 1 file/symbol
+records sha256 d1e170af65b230f014b019b79a6eeaa09f042b6547eba499270b7cf39f9233b5

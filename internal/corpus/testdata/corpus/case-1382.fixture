@@ -1,0 +1,42 @@
+fixture-archive v1
+file "Anon.java" 203
+public class Anon {
+  public void run() {}
+  public Runnable make() {
+    return new Runnable() {
+      public void run() { helper(); }
+    };
+  }
+  void helper() {}
+  void caller(Anon a) { a.run(); }
+}
+
+file "Bar.java" 24
+public class Bar<X> { }
+
+file "Base.java" 47
+public class Base<T> { public void real() {} }
+
+file "Child.java" 131
+public final class Child extends Base<Item> {
+  public void use() {
+    Child c = new Child();
+    c.poison();
+    c.real();
+  }
+}
+
+file "Foo.java" 39
+public class Foo<T> extends Bar<T> { }
+
+file "Item.java" 46
+public class Item { public void poison() {} }
+
+file "Sorted.java" 103
+public final class Sorted implements Comparable<Item> {
+  public int compareTo(Item o) { return 0; }
+}
+
+file "T.java" 19
+public class T { }
+

@@ -1,0 +1,18 @@
+fixture-archive v1
+file "A.cs" 98
+namespace Shop {
+    public partial class Cart {
+        public void Add() { Recount(); }
+    }
+}
+
+file "B.cs" 193
+namespace Shop {
+    public partial class Cart {
+        public void Recount() { }
+    }
+    public class User {
+        public void Run() { var c = new Cart(); c.Add(); c.Recount(); }
+    }
+}
+

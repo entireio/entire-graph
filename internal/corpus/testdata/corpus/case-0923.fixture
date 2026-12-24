@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.py" 121
+class Base:
+    def run(self):
+        pass
+
+class Child(Base):
+    def run(self):
+        Base.run(self)
+        Base()
+

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.cpp" 201
+void process() {}
+void real() {}
+void caller() {
+    auto process = [](int x) { return x; };
+    process(1);
+    real();
+}
+void caller2(int (*real)(int)) {
+    real(2);
+}
+void control() { process(); }
+

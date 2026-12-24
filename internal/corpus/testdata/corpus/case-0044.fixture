@@ -1,0 +1,66 @@
+fixture-archive v1
+file "A.h" 255
+#import <Foundation/Foundation.h>
+@protocol OcNamed
+- (NSString *)name;
+@end
+@interface OcBase : NSObject
+@end
+@interface OcArg : NSObject
+@end
+@interface OcImpl : OcBase <OcNamed>
+@property (nonatomic, strong) OcArg *arg;
+- (OcArg *)run:(OcArg *)a;
+@end
+
+file "A.m" 173
+#import "A.h"
+@implementation OcBase
+@end
+@implementation OcArg
+@end
+@implementation OcImpl
+- (NSString *)name { return @"a"; }
+- (OcArg *)run:(OcArg *)a { return a; }
+@end
+
+file "a.jl" 157
+abstract type JlShape end
+struct JlArg
+    x::Int
+end
+struct JlImpl <: JlShape
+    arg::JlArg
+end
+function jl_run(a::JlArg)::JlImpl
+    return JlImpl(a)
+end
+
+file "c.c" 92
+typedef struct { int w; int h; } CRect;
+CRect *c_make(CRect *defaults) { return defaults; }
+
+file "p.cpp" 284
+#include <vector>
+class CppBase { public: virtual void go() {} };
+class CppArg {};
+template <typename T> class CppBox {};
+class CppImpl : public CppBase {
+public:
+  CppArg field;
+  void go() override {}
+  CppBox<CppArg> run(const CppArg &a, CppArg *b) { return CppBox<CppArg>(); }
+};
+
+file "s.scala" 224
+package demo
+trait ScNamed { def name: String }
+class ScBase
+class ScArg
+class ScRet
+class ScImpl extends ScBase with ScNamed {
+  val prop: ScArg = new ScArg
+  def name: String = "a"
+  def run(a: ScArg): ScRet = new ScRet
+}
+

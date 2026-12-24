@@ -1,0 +1,46 @@
+fixture-archive v1
+file "src/A.php" 245
+<?php
+namespace App\Svc;
+use App\Foo;
+class A {
+    public function h()
+    {
+        return Foo::make();
+    }
+    public function c()
+    {
+        return Foo::X;
+    }
+    public function i($x)
+    {
+        return $x instanceof Foo;
+    }
+}
+
+file "src/B.php" 183
+<?php
+namespace App\Svc;
+use App\Foo as Bar;
+class B {
+    public function h()
+    {
+        return Bar::make();
+    }
+    public function n()
+    {
+        return new Bar();
+    }
+}
+
+file "src/Foo.php" 129
+<?php
+namespace App;
+class Foo {
+    const X = 1;
+    public static function make(): Foo
+    {
+        return new Foo();
+    }
+}
+

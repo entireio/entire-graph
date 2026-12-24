@@ -1,0 +1,27 @@
+stats files=4 parsed=4 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "db/db.go" Go
+file "go.mod" Go Module
+file "noimp/n.go" Go
+file "util/u.go" Go
+symbol Go:db/db.go:function:Add 5-9 "func Add(ch chan int, s []int) int"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:noimp/n.go:function:N 3-6 "func N(ch chan int) int"
+symbol Go:util/u.go:function:min 3-3 "func min(a, b int) int"
+symbol Go:util/u.go:function:close 4-4 "func close(x int)"
+symbol Go:util/u.go:function:copy 5-5 "func copy(x int)"
+symbol Go:util/u.go:function:Real 6-6 "func Real() int"
+CALLS Go:db/db.go:function:Add -> Go:util/u.go:function:Real import_resolved 0.84 module/symbol
+CALLS Go:db/db.go:function:Add -> Go:util/u.go:function:min name_only 0.68 workspace/symbol
+CALLS Go:noimp/n.go:function:N -> Go:util/u.go:function:min name_only 0.68 workspace/symbol
+DATA_FLOWS Go:util/u.go:function:min -> Go:db/db.go:function:Add name_only 0.68 workspace/symbol
+DATA_FLOWS Go:util/u.go:function:min -> Go:noimp/n.go:function:N name_only 0.68 workspace/symbol
+DEFINES file:db/db.go -> Go:db/db.go:function:Add exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:noimp/n.go -> Go:noimp/n.go:function:N exact 1 file/symbol
+DEFINES file:util/u.go -> Go:util/u.go:function:Real exact 1 file/symbol
+DEFINES file:util/u.go -> Go:util/u.go:function:close exact 1 file/symbol
+DEFINES file:util/u.go -> Go:util/u.go:function:copy exact 1 file/symbol
+DEFINES file:util/u.go -> Go:util/u.go:function:min exact 1 file/symbol
+IMPORTS file:db/db.go -> file:util/u.go import_resolved 0.93 module/file
+records sha256 b5d42a6c673060f52752627a7a38c7bc0cfc5b992634f7c25a0d5ea3df83bb09

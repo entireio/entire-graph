@@ -1,0 +1,26 @@
+fixture-archive v1
+file "libs/consumer.ts" 119
+import { svcRun } from "@x/svc";
+import { libRun } from "@x/lib";
+export function go() { return svcRun() + libRun(); }
+
+file "package.json" 31
+{"name":"root","private":true}
+
+file "pk/lib/index.ts" 39
+export function libRun() { return 1; }
+
+file "pk/lib/package.json" 36
+{"name":"@x/lib","main":"index.ts"}
+
+file "pnpm-workspace.yaml" 82
+packages:
+  - "services/runner/stg/**" # staging runner infrastructure
+  - "pk/*"
+
+file "services/runner/stg/svc/index.ts" 39
+export function svcRun() { return 1; }
+
+file "services/runner/stg/svc/package.json" 36
+{"name":"@x/svc","main":"index.ts"}
+

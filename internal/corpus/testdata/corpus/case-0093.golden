@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "M.swift" Swift
+symbol Swift:M.swift:struct:Engine 1-5 "struct Engine"
+symbol Swift:M.swift:field:Engine.hp 2-2 "hp Int" qualified "Engine.hp" in Swift:M.swift:struct:Engine
+symbol Swift:M.swift:method:Engine.init 3-3 "init(hp: Int)" qualified "Engine.init" in Swift:M.swift:struct:Engine
+symbol Swift:M.swift:method:Engine.start 4-4 "func start()" qualified "Engine.start" in Swift:M.swift:struct:Engine
+symbol Swift:M.swift:function:helper 6-6 "func helper()"
+symbol Swift:M.swift:function:build 7-12 "func build() -> Engine"
+CALLS Swift:M.swift:function:build -> Swift:M.swift:function:helper exact 0.92 file/symbol
+CALLS Swift:M.swift:function:build -> Swift:M.swift:method:Engine.start type_inferred 0.85 file/symbol
+CONSTRUCTS Swift:M.swift:function:build -> Swift:M.swift:struct:Engine exact 0.92 file/symbol
+CONTAINS Swift:M.swift:struct:Engine -> Swift:M.swift:field:Engine.hp exact 1 file/symbol
+CONTAINS Swift:M.swift:struct:Engine -> Swift:M.swift:method:Engine.init exact 1 file/symbol
+CONTAINS Swift:M.swift:struct:Engine -> Swift:M.swift:method:Engine.start exact 1 file/symbol
+DATA_FLOWS Swift:M.swift:struct:Engine -> Swift:M.swift:function:build exact 0.75 file/symbol
+DEFINES file:M.swift -> Swift:M.swift:field:Engine.hp exact 1 file/symbol
+DEFINES file:M.swift -> Swift:M.swift:function:build exact 1 file/symbol
+DEFINES file:M.swift -> Swift:M.swift:function:helper exact 1 file/symbol
+DEFINES file:M.swift -> Swift:M.swift:method:Engine.init exact 1 file/symbol
+DEFINES file:M.swift -> Swift:M.swift:method:Engine.start exact 1 file/symbol
+DEFINES file:M.swift -> Swift:M.swift:struct:Engine exact 1 file/symbol
+USES_TYPE Swift:M.swift:function:build -> Swift:M.swift:struct:Engine exact 0.85 file/symbol
+WRITES_FIELD Swift:M.swift:method:Engine.init -> Swift:M.swift:field:Engine.hp type_inferred 0.9 file/symbol
+records sha256 75ce12b5aaea18e2fe6b4c3f4a4afee956f2af33170691fe0c21c443bd279e34

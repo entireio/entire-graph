@@ -1,0 +1,5 @@
+fixture-archive v1
+file "v.sql" 113
+CREATE TABLE emp (id INTEGER, name VARCHAR(50));
+CREATE OR REPLACE FORCE VIEW emp_v AS SELECT id, name FROM emp;
+

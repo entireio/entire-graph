@@ -1,0 +1,18 @@
+fixture-archive v1
+file "run.ts" 262
+import type { Store, LockingStore } from "./store";
+export async function persist(store: Store): Promise<void> {
+  await store.save("a");
+}
+export async function guarded(store: LockingStore): Promise<void> {
+  if (await store.lock("a")) await store.save("a");
+}
+
+file "store.ts" 148
+export interface Store {
+  save(id: string): Promise<void>;
+}
+export interface LockingStore extends Store {
+  lock(id: string): Promise<boolean>;
+}
+

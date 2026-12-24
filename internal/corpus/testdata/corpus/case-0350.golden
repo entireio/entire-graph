@@ -1,0 +1,21 @@
+stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "aaa.ts" TypeScript
+file "base.ts" TypeScript
+file "dog.ts" TypeScript
+symbol TypeScript:aaa.ts:class:Animal 1-1 "class Animal"
+symbol TypeScript:aaa.ts:method:Animal.other 1-1 "other()" qualified "Animal.other" in TypeScript:aaa.ts:class:Animal
+symbol TypeScript:base.ts:class:Animal 1-1 "class Animal"
+symbol TypeScript:base.ts:method:Animal.speak 1-1 "speak()" qualified "Animal.speak" in TypeScript:base.ts:class:Animal
+symbol TypeScript:dog.ts:class:Dog 2-2 "class Dog extends Animal"
+CONTAINS TypeScript:aaa.ts:class:Animal -> TypeScript:aaa.ts:method:Animal.other exact 1 file/symbol
+CONTAINS TypeScript:base.ts:class:Animal -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+DEFINES file:aaa.ts -> TypeScript:aaa.ts:class:Animal exact 1 file/symbol
+DEFINES file:aaa.ts -> TypeScript:aaa.ts:method:Animal.other exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Animal exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+DEFINES file:dog.ts -> TypeScript:dog.ts:class:Dog exact 1 file/symbol
+EXTENDS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+IMPORTS file:dog.ts -> file:base.ts import_resolved 0.95 module/file
+INHERITS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+records sha256 5ed7f80674c12fbea7f0e8235db4e5a0dbd7f207207082ed1202e1ed021dc64f

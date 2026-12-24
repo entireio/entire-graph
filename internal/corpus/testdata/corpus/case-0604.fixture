@@ -1,0 +1,32 @@
+fixture-archive v1
+file "a/x.py" 93
+def f():
+    return 1
+class Portal:
+    def bar(self): return 1
+    def _bar(self): return 2
+
+file "a_x.py" 93
+def f():
+    return 1
+class Portal:
+    def bar(self): return 1
+    def _bar(self): return 2
+
+file "b/x.py" 93
+def f():
+    return 1
+class Portal:
+    def bar(self): return 1
+    def _bar(self): return 2
+
+file "portal.html" 58
+<html><body><script>function f(){}</script></body></html>
+
+file "portal.py" 93
+def f():
+    return 1
+class Portal:
+    def bar(self): return 1
+    def _bar(self): return 2
+

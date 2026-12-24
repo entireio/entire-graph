@@ -1,0 +1,17 @@
+fixture-archive v1
+file "addon.lua" 205
+local Addon = {}
+local function helper()
+  return 1
+end
+function Addon:Method()
+  return helper()
+end
+function Addon.Static()
+  return Addon:Method()
+end
+function Addon.Other()
+  return 2
+end
+return Addon
+

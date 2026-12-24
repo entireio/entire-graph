@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=1 completeness=unsafe
+languages Objective-C=semantic
+failure E_PARSE_ERROR "Mode.h"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 33 near \", Mode\"; error ERROR at line 2 column 41 near \"{\"; error ERROR at line 4 column 14 near \",\\n}\""
+file "Mode.h" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Mode.h:type:ModeCurrent 2-5 "typedef NS_CLOSED_ENUM(NSInteger, Mode) { ModeOld, ModeCurrent, }"
+symbol Objective-C:Mode.h:class:K 6-7 "@interface K : NSObject @end"
+DEFINES file:Mode.h -> Objective-C:Mode.h:class:K exact 1 file/symbol
+DEFINES file:Mode.h -> Objective-C:Mode.h:type:ModeCurrent exact 1 file/symbol
+EXTENDS Objective-C:Mode.h:class:K -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Mode.h:class:K -> external:type:NSObject name_only 0.8 external/external
+records sha256 a6dd41e426709ed6380b899dc77d19c000864bab098487f97e0ca0cfbebdf887

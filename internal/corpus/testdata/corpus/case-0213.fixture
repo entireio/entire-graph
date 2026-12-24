@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.php" 294
+<?php
+class Par { public function touch(): void {} }
+class Service extends Par {
+    public function log(string $m): void { $this->touch(); }
+}
+enum Status { case Active; public function label(): string { return 'x'; } }
+class U { public function f(Status $s): string { return $s->label(); } }
+

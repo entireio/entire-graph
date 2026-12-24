@@ -1,0 +1,18 @@
+fixture-archive v1
+file "src/demo/Impl.java" 135
+package demo;
+public class Impl {
+    private final int n;
+    public Impl(int n) { this.n = n; }
+    public int get() { return n; }
+}
+
+file "src/demo/Main.java" 221
+package demo;
+public class Main {
+    private Impl field;
+    public static Impl make() { return new Impl(3); }
+    public void take(Impl p) { Object o = new Impl(4); }
+    public void local() { Impl i = new Impl(5); }
+}
+

@@ -1,0 +1,41 @@
+stats files=6 parsed=6 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages C++=semantic Java=semantic Kotlin=semantic PHP=semantic Python=semantic TypeScript=semantic
+file "app/exception.ts" TypeScript
+file "cpp/timer_user.cpp" C++
+file "java/RuntimeException.java" Java
+file "kt/MTimer.kt" Kotlin
+file "packages/FooApiException.php" PHP
+file "py/err.py" Python
+external external:type:Exception type "Exception"
+external external:type:RuntimeException type "RuntimeException"
+external external:type:mTimer type "mTimer"
+symbol TypeScript:app/exception.ts:class:Exception 1-1 "class Exception"
+symbol C++:cpp/timer_user.cpp:class:ServerTick 1-4 "class ServerTick : public mTimer"
+symbol C++:cpp/timer_user.cpp:method:ServerTick.tick 3-3 "void tick()" qualified "ServerTick.tick" in C++:cpp/timer_user.cpp:class:ServerTick
+symbol Java:java/RuntimeException.java:class:RuntimeException 2-2 "public class RuntimeException"
+symbol Kotlin:kt/MTimer.kt:class:mTimer 1-1 "open class mTimer"
+symbol PHP:packages/FooApiException.php:class:FooApiException 3-3 "class FooApiException extends \\Exception"
+symbol PHP:packages/FooApiException.php:class:Bar 4-4 "class Bar extends \\RuntimeException"
+symbol Python:py/err.py:class:MyErr 1-2 "class MyErr(Exception)"
+symbol Python:py/err.py:class:MyB 3-4 "class MyB(RuntimeException)"
+CONTAINS C++:cpp/timer_user.cpp:class:ServerTick -> C++:cpp/timer_user.cpp:method:ServerTick.tick exact 1 file/symbol
+DEFINES file:app/exception.ts -> TypeScript:app/exception.ts:class:Exception exact 1 file/symbol
+DEFINES file:cpp/timer_user.cpp -> C++:cpp/timer_user.cpp:class:ServerTick exact 1 file/symbol
+DEFINES file:cpp/timer_user.cpp -> C++:cpp/timer_user.cpp:method:ServerTick.tick exact 1 file/symbol
+DEFINES file:java/RuntimeException.java -> Java:java/RuntimeException.java:class:RuntimeException exact 1 file/symbol
+DEFINES file:kt/MTimer.kt -> Kotlin:kt/MTimer.kt:class:mTimer exact 1 file/symbol
+DEFINES file:packages/FooApiException.php -> PHP:packages/FooApiException.php:class:Bar exact 1 file/symbol
+DEFINES file:packages/FooApiException.php -> PHP:packages/FooApiException.php:class:FooApiException exact 1 file/symbol
+DEFINES file:py/err.py -> Python:py/err.py:class:MyB exact 1 file/symbol
+DEFINES file:py/err.py -> Python:py/err.py:class:MyErr exact 1 file/symbol
+EXTENDS C++:cpp/timer_user.cpp:class:ServerTick -> external:type:mTimer name_only 0.8 external/external
+EXTENDS PHP:packages/FooApiException.php:class:Bar -> external:type:RuntimeException name_only 0.8 external/external
+EXTENDS PHP:packages/FooApiException.php:class:FooApiException -> external:type:Exception name_only 0.8 external/external
+EXTENDS Python:py/err.py:class:MyB -> external:type:RuntimeException name_only 0.8 external/external
+EXTENDS Python:py/err.py:class:MyErr -> external:type:Exception name_only 0.8 external/external
+INHERITS C++:cpp/timer_user.cpp:class:ServerTick -> external:type:mTimer name_only 0.8 external/external
+INHERITS PHP:packages/FooApiException.php:class:Bar -> external:type:RuntimeException name_only 0.8 external/external
+INHERITS PHP:packages/FooApiException.php:class:FooApiException -> external:type:Exception name_only 0.8 external/external
+INHERITS Python:py/err.py:class:MyB -> external:type:RuntimeException name_only 0.8 external/external
+INHERITS Python:py/err.py:class:MyErr -> external:type:Exception name_only 0.8 external/external
+records sha256 3e0cb88bc35ad22cad89b5b9a26dfeace309255bda5a191c1c3b5099193bd871

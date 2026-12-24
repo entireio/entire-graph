@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:class:AHelper 1-4 "class AHelper"
+symbol C++:a.cpp:method:AHelper.FindNearest 3-3 "static int FindNearest(int w)" qualified "AHelper.FindNearest" in C++:a.cpp:class:AHelper
+symbol C++:a.cpp:function:UseIt 5-5 "void UseIt(int W)"
+CALLS C++:a.cpp:function:UseIt -> C++:a.cpp:method:AHelper.FindNearest exact 0.92 file/symbol
+CONTAINS C++:a.cpp:class:AHelper -> C++:a.cpp:method:AHelper.FindNearest exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:AHelper exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:UseIt exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:AHelper.FindNearest exact 1 file/symbol
+records sha256 7becc6f582bb8170cb63525813b0bb1963bc331b7b08aae56755455594cdfdb9

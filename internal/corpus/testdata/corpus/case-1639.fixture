@@ -1,0 +1,9 @@
+fixture-archive v1
+file "main/a.py" 42
+def which_checkout():
+    return "parent"
+
+file "wt/a.py" 41
+def which_checkout():
+    return "dirty"
+

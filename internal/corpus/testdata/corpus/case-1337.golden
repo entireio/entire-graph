@@ -1,0 +1,43 @@
+stats files=8 parsed=8 symbols=13 relations=19 partial_failures=0 completeness=ok
+languages Go=semantic Java=semantic JavaScript=semantic Python=semantic
+file "Svc.java" Java
+file "Use.java" Java
+file "svc.go" Go
+file "svc.js" JavaScript
+file "svc.py" Python
+file "use.go" Go
+file "use.js" JavaScript
+file "use.py" Python
+symbol Java:Svc.java:class:Svc 1-1 "class Svc"
+symbol Java:Svc.java:method:Svc.uniqueJavaMethod 1-1 "int uniqueJavaMethod()" qualified "Svc.uniqueJavaMethod" in Java:Svc.java:class:Svc
+symbol Java:Use.java:class:Use 1-1 "class Use"
+symbol Java:Use.java:method:Use.run 1-1 "int run(Object o)" qualified "Use.run" in Java:Use.java:class:Use
+symbol Go:svc.go:type:Svc 2-2 "Svc struct{}"
+symbol Go:svc.go:method:Svc.UniqueGoMethod 3-3 "func (s *Svc) UniqueGoMethod() int" qualified "Svc.UniqueGoMethod" in Go:svc.go:type:Svc
+symbol JavaScript:svc.js:class:Svc 1-1 "class Svc"
+symbol JavaScript:svc.js:method:Svc.uniqueJsMethod 1-1 "uniqueJsMethod()" qualified "Svc.uniqueJsMethod" in JavaScript:svc.js:class:Svc
+symbol Python:svc.py:class:Service 1-3 "class Service"
+symbol Python:svc.py:method:Service.unique_py_method 2-3 "def unique_py_method(self)" qualified "Service.unique_py_method" in Python:svc.py:class:Service
+symbol Go:use.go:function:run 2-2 "func run(svc interface{ UniqueGoMethod() int }) int"
+symbol JavaScript:use.js:function:run 1-1 "function run(svc)"
+symbol Python:use.py:function:run 1-2 "def run(svc)"
+CONTAINS Go:svc.go:type:Svc -> Go:svc.go:method:Svc.UniqueGoMethod exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.uniqueJavaMethod exact 1 file/symbol
+CONTAINS Java:Use.java:class:Use -> Java:Use.java:method:Use.run exact 1 file/symbol
+CONTAINS JavaScript:svc.js:class:Svc -> JavaScript:svc.js:method:Svc.uniqueJsMethod exact 1 file/symbol
+CONTAINS Python:svc.py:class:Service -> Python:svc.py:method:Service.unique_py_method exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:class:Svc exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.uniqueJavaMethod exact 1 file/symbol
+DEFINES file:Use.java -> Java:Use.java:class:Use exact 1 file/symbol
+DEFINES file:Use.java -> Java:Use.java:method:Use.run exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:method:Svc.UniqueGoMethod exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:type:Svc exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:class:Svc exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:method:Svc.uniqueJsMethod exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:class:Service exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:method:Service.unique_py_method exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:run exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:run exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:run exact 1 file/symbol
+USES_TYPE Go:svc.go:method:Svc.UniqueGoMethod -> Go:svc.go:type:Svc exact 0.85 file/symbol
+records sha256 8a2fd9ebabecdbd3173b35639f15030b95a5f2235c6274c931e5cfd39420b4ed

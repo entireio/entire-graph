@@ -1,0 +1,32 @@
+fixture-archive v1
+file "app/services/iface.go" 104
+package services
+
+type Service interface {
+	Common() string
+}
+
+func New() Service { return &service{} }
+
+file "app/services/impl.go" 132
+package services
+
+type service struct{}
+
+func (s *service) Common() string { return helper() }
+
+func helper() string { return "x" }
+
+file "cmd/main.go" 105
+package main
+
+import "ex.com/s/app/services"
+
+func run(s services.Service) string {
+	return s.Common()
+}
+
+file "go.mod" 24
+module ex.com/s
+go 1.22
+

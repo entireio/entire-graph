@@ -1,0 +1,10 @@
+fixture-archive v1
+file "Anonymous.kt" 105
+package demo
+
+import library.ExternalBase
+
+class Factory {
+    fun make() = object : ExternalBase() {}
+}
+

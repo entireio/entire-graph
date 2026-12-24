@@ -1,0 +1,13 @@
+fixture-archive v1
+file "main.R" 66
+source("util.R")
+library(stats)
+run <- function() {
+  helper(1)
+}
+
+file "util.R" 34
+helper <- function(x) {
+  x + 1
+}
+

@@ -1,0 +1,38 @@
+fixture-archive v1
+file "ctl.sh" 67
+#!/usr/bin/env bash
+start_c() {
+  echo hi
+}
+main_c() {
+  start_c
+}
+
+file "devctl" 79
+#!/usr/bin/env bash
+start_all() {
+  echo hi
+}
+main() {
+  start_all
+}
+main "$@"
+
+file "manage" 81
+#!/usr/bin/env python3
+def run():
+    return helper()
+def helper():
+    return 1
+
+file "rb" 34
+#!/usr/bin/ruby
+def hello
+  1
+end
+
+file "tool" 100
+#!/usr/bin/env -S node --no-warnings
+function go() { return stop(); }
+function stop() { return 1; }
+

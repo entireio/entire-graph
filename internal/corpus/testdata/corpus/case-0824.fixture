@@ -1,0 +1,13 @@
+fixture-archive v1
+file "svc.js" 274
+function helper() { return 1; }
+const F = function () {
+  this.load = function () { return helper(); };
+};
+function G() {
+  this.ctl = function () { return helper(); };
+}
+angular.module('x').service('name', function () {
+  this.fetch = function () { return helper(); };
+});
+

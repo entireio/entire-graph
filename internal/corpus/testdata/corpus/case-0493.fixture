@@ -1,0 +1,6 @@
+fixture-archive v1
+file "u.cpp" 107
+union Value { int i; float f; int get(); };
+struct Point { int x; };
+typedef union { int a; int b; } Anon;
+

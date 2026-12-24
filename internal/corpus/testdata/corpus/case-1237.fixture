@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.mjs" 38
+export function mjsFn() { return 1; }
+
+file "b.cjs" 59
+function cjsFn() { return 1; }
+module.exports = { cjsFn };
+
+file "c.mts" 81
+export interface Cfg { n: number }
+export function mtsFn(): number { return 1; }
+
+file "d.cts" 77
+export type T = { n: number };
+export function ctsFn(): number { return 1; }
+
+file "e.ts" 45
+export function tsFn(): number { return 1; }
+

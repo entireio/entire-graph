@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file ".hermes/plans/p.md" Markdown
+file ".hidden/h.py" Python
+file "secrets.py" Python
+file "src/a.py" Python
+symbol Markdown:.hermes/plans/p.md:section:Plan-Alpha 1-1 "markdown heading Plan Alpha"
+symbol Python:.hidden/h.py:function:hidden_fn 1-1 "def hidden_fn()"
+symbol Python:secrets.py:function:tok 2-2 "def tok()"
+symbol Python:src/a.py:function:visible_fn 1-1 "def visible_fn()"
+DEFINES file:.hermes/plans/p.md -> Markdown:.hermes/plans/p.md:section:Plan-Alpha exact 1 file/symbol
+DEFINES file:.hidden/h.py -> Python:.hidden/h.py:function:hidden_fn exact 1 file/symbol
+DEFINES file:secrets.py -> Python:secrets.py:function:tok exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:visible_fn exact 1 file/symbol
+records sha256 127cd51ddb2658c4eaec1bfc27d776a98d53621a7460d515e2b7f5b3fea5a7ae

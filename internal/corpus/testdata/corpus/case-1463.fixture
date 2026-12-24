@@ -1,0 +1,21 @@
+fixture-archive v1
+file "com/acme/Main.java" 137
+package com.acme;
+
+import com.acme.util.Strings;
+
+public class Main {
+    String run(String s) {
+        return Strings.trim(s);
+    }
+}
+
+file "com/acme/util/Strings.java" 128
+package com.acme.util;
+
+public final class Strings {
+    public static String trim(String s) {
+        return s.trim();
+    }
+}
+

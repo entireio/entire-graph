@@ -10,6 +10,12 @@
   "goMaxProcs": null,
   "heavyPackages": [
     {
+      "argument": "./internal/corpus",
+      "importPath": "github.com/entireio/entire-graph/internal/corpus",
+      "binaryName": "corpus.test",
+      "expectedTestMainDeclarations": []
+    },
+    {
       "argument": "./internal/sem",
       "importPath": "github.com/entireio/entire-graph/internal/sem",
       "binaryName": "sem.test",

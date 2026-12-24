@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "handler.py" Python
+file "other.py" Python
+symbol Python:handler.py:function:request_handler 1-2 "def request_handler(req)"
+symbol Python:handler.py:function:credential_store 5-6 "def credential_store()"
+symbol Python:other.py:function:unrelated_parser 1-2 "def unrelated_parser(text)"
+DEFINES file:handler.py -> Python:handler.py:function:credential_store exact 1 file/symbol
+DEFINES file:handler.py -> Python:handler.py:function:request_handler exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:function:unrelated_parser exact 1 file/symbol
+records sha256 48868af940d9bb0faa135dab18208218860ad9d9b63722a6749c31c73511a8b1

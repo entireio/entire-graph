@@ -1,0 +1,31 @@
+fixture-archive v1
+file "Cargo.toml" 59
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+file "src/a/b.rs" 39
+pub struct C;
+pub fn make() -> C { C }
+
+file "src/a/mod.rs" 11
+pub mod b;
+
+file "src/lexical.rs" 135
+use crate::a::b::C;
+use crate::a::b::make;
+use crate::Item;
+use std::collections::HashMap;
+pub fn lex() -> C { let _i = Item; make() }
+
+file "src/lib.rs" 61
+pub mod a;
+pub mod lexical;
+pub struct Item;
+pub fn top() {}
+
+file "tests/integ.rs" 30
+use crate::lexical;
+fn t() {}
+

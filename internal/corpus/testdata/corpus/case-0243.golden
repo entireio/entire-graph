@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/decorated.py" Python
+symbol Python:pkg/decorated.py:class:App 1-2 "class App"
+symbol Python:pkg/decorated.py:function:list_tools 6-8 "async def list_tools()"
+CONSTRUCTS file:pkg/decorated.py -> Python:pkg/decorated.py:class:App exact 0.8 file/symbol
+DEFINES file:pkg/decorated.py -> Python:pkg/decorated.py:class:App exact 1 file/symbol
+DEFINES file:pkg/decorated.py -> Python:pkg/decorated.py:function:list_tools exact 1 file/symbol
+records sha256 2a835635a32cc041ba1d22137e4c6ee3a1ac282475cee127fdda2e4f85032d25

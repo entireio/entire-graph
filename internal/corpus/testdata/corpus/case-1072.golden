@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:function:target 1-1 "pub fn target() -> u32"
+symbol Rust:src/lib.rs:function:ctl_target 2-2 "pub fn ctl_target() -> u32"
+symbol Rust:src/lib.rs:function:in_macro 3-7 "pub fn in_macro()"
+symbol Rust:src/lib.rs:function:ctl 8-8 "pub fn ctl()"
+symbol Rust:src/lib.rs:function:in_string 9-9 "pub fn in_string()"
+CALLS Rust:src/lib.rs:function:ctl -> Rust:src/lib.rs:function:ctl_target exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:in_macro -> Rust:src/lib.rs:function:target exact 0.92 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:ctl exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:ctl_target exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:in_macro exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:in_string exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:target exact 1 file/symbol
+records sha256 19e79e993b7b6d5f2f40530baf513520b87e5e5f9d6b33e3bc58a0a0fc44276e

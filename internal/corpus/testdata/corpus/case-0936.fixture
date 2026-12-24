@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Demo.m" 238
+@interface Guide : NSObject
+- (void)show;
+@end
+@implementation Guide
+- (void)show {
+}
+@end
+@implementation Controller
+- (void)go2 {
+  Guide *g = [[Guide alloc] init];
+  [g show];
+}
+- (void)go3 {
+  [self helper];
+}
+- (void)helper {
+}
+@end
+

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "src/app/core.clj" 72
+(ns app.core
+  (:require [app.util :as u]))
+(defn run [x] (u/helper x))
+
+file "src/app/third.clj" 80
+(ns app.third
+  (:require [app.util :refer [helper]]))
+(defn go [x] (helper x))
+
+file "src/app/util.clj" 40
+(ns app.util)
+(defn helper [x] (inc x))
+

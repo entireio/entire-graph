@@ -1,0 +1,31 @@
+fixture-archive v1
+file "Svc.java" 142
+class ServiceJ {
+    void run() {}
+}
+class AppJ {
+    static final ServiceJ SERVICE = new ServiceJ();
+    void handler() { SERVICE.run(); }
+}
+
+file "app.js" 121
+import { Service } from './svc.js';
+const service = new Service();
+export function handler() {
+  return service.run();
+}
+
+file "svc.go" 228
+package p
+type Service struct{}
+func (s *Service) Run() int { return 1 }
+var service = &Service{}
+var svc2 = NewService()
+func NewService() *Service { return &Service{} }
+func handler() int { return service.Run() + svc2.Run() }
+
+file "svc.js" 47
+export class Service {
+  run() { return 1; }
+}
+

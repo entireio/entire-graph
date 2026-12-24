@@ -1,0 +1,8 @@
+fixture-archive v1
+file "queries.ts" 194
+declare function sql<T>(strings: TemplateStringsArray): T;
+export function loadRows() {
+  return sql<{ id: string }[]>`select id from rows`;
+}
+export function afterRows() { return loadRows(); }
+

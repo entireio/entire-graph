@@ -1,0 +1,25 @@
+stats files=6 parsed=6 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ctl/__init__.py" Python
+file "ctl/brain2.py" Python
+file "ctl/main2.py" Python
+file "pkg/brain.py" Python
+file "pkg/ledger.py" Python
+file "pkg/main.py" Python
+symbol Python:ctl/brain2.py:function:think2 1-2 "def think2()"
+symbol Python:ctl/main2.py:function:run2 3-4 "def run2()"
+symbol Python:pkg/brain.py:function:think 1-2 "def think()"
+symbol Python:pkg/ledger.py:function:write 1-2 "def write()"
+symbol Python:pkg/main.py:function:run 3-5 "def run()"
+CALLS Python:ctl/main2.py:function:run2 -> Python:ctl/brain2.py:function:think2 import_resolved 0.84 module/symbol
+CALLS Python:pkg/main.py:function:run -> Python:pkg/brain.py:function:think import_resolved 0.84 module/symbol
+CALLS Python:pkg/main.py:function:run -> Python:pkg/ledger.py:function:write import_resolved 0.84 module/symbol
+DEFINES file:ctl/brain2.py -> Python:ctl/brain2.py:function:think2 exact 1 file/symbol
+DEFINES file:ctl/main2.py -> Python:ctl/main2.py:function:run2 exact 1 file/symbol
+DEFINES file:pkg/brain.py -> Python:pkg/brain.py:function:think exact 1 file/symbol
+DEFINES file:pkg/ledger.py -> Python:pkg/ledger.py:function:write exact 1 file/symbol
+DEFINES file:pkg/main.py -> Python:pkg/main.py:function:run exact 1 file/symbol
+IMPORTS file:ctl/main2.py -> file:ctl/brain2.py import_resolved 0.95 module/file
+IMPORTS file:pkg/main.py -> file:pkg/brain.py import_resolved 0.95 module/file
+IMPORTS file:pkg/main.py -> file:pkg/ledger.py import_resolved 0.95 module/file
+records sha256 c567c04f0b0ae23eae35a2c4441259fde12a45765f9f87371ad237512664d970

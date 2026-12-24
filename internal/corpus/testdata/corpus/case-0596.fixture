@@ -1,0 +1,15 @@
+fixture-archive v1
+file ".graphignore" 11 base64
+T3LnYW1lbnRvLwo=
+file "Oramento/o.py" 25
+def oram():
+    return 1
+
+file "Orçamento/c.py" 29
+def contrato():
+    return 1
+
+file "keep.py" 25
+def keep():
+    return 1
+

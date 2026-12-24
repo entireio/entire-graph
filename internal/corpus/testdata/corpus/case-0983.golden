@@ -1,0 +1,53 @@
+stats files=1 parsed=1 symbols=14 relations=35 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:GrandP 2-2 "class GrandP"
+symbol PHP:a.php:method:GrandP.helper 2-2 "public function helper()" qualified "GrandP.helper" in PHP:a.php:class:GrandP
+symbol PHP:a.php:method:GrandP.setup 2-2 "public static function setup()" qualified "GrandP.setup" in PHP:a.php:class:GrandP
+symbol PHP:a.php:class:Par 3-3 "class Par extends GrandP"
+symbol PHP:a.php:trait:T 4-4 "trait T"
+symbol PHP:a.php:method:T.both 4-4 "public function both()" qualified "T.both" in PHP:a.php:trait:T
+symbol PHP:a.php:method:T.tm 4-4 "public function tm()" qualified "T.tm" in PHP:a.php:trait:T
+symbol PHP:a.php:class:Decoy 5-5 "class Decoy"
+symbol PHP:a.php:method:Decoy.helper 5-5 "public function helper()" qualified "Decoy.helper" in PHP:a.php:class:Decoy
+symbol PHP:a.php:method:Decoy.tm 5-5 "public function tm()" qualified "Decoy.tm" in PHP:a.php:class:Decoy
+symbol PHP:a.php:class:Kid 6-15 "class Kid extends Par"
+symbol PHP:a.php:method:Kid.run 8-12 "public function run()" qualified "Kid.run" in PHP:a.php:class:Kid
+symbol PHP:a.php:method:Kid.boot 13-13 "public function boot()" qualified "Kid.boot" in PHP:a.php:class:Kid
+symbol PHP:a.php:method:Kid.make 14-14 "public static function make()" qualified "Kid.make" in PHP:a.php:class:Kid
+CALLS PHP:a.php:method:Kid.boot -> PHP:a.php:method:GrandP.setup type_inferred 0.85 file/symbol
+CALLS PHP:a.php:method:Kid.make -> PHP:a.php:method:GrandP.setup type_inferred 0.82 file/symbol
+CALLS PHP:a.php:method:Kid.run -> PHP:a.php:method:GrandP.helper type_inferred 0.82 file/symbol
+CALLS PHP:a.php:method:Kid.run -> PHP:a.php:method:T.tm type_inferred 0.9 file/symbol
+CONTAINS PHP:a.php:class:Decoy -> PHP:a.php:method:Decoy.helper exact 1 file/symbol
+CONTAINS PHP:a.php:class:Decoy -> PHP:a.php:method:Decoy.tm exact 1 file/symbol
+CONTAINS PHP:a.php:class:GrandP -> PHP:a.php:method:GrandP.helper exact 1 file/symbol
+CONTAINS PHP:a.php:class:GrandP -> PHP:a.php:method:GrandP.setup exact 1 file/symbol
+CONTAINS PHP:a.php:class:Kid -> PHP:a.php:method:Kid.boot exact 1 file/symbol
+CONTAINS PHP:a.php:class:Kid -> PHP:a.php:method:Kid.make exact 1 file/symbol
+CONTAINS PHP:a.php:class:Kid -> PHP:a.php:method:Kid.run exact 1 file/symbol
+CONTAINS PHP:a.php:trait:T -> PHP:a.php:method:T.both exact 1 file/symbol
+CONTAINS PHP:a.php:trait:T -> PHP:a.php:method:T.tm exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Decoy exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:GrandP exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Kid exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Par exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Decoy.helper exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Decoy.tm exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:GrandP.helper exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:GrandP.setup exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Kid.boot exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Kid.make exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Kid.run exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:T.both exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:T.tm exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:T exact 1 file/symbol
+EXTENDS PHP:a.php:class:Kid -> PHP:a.php:class:Par exact 0.9 file/symbol
+EXTENDS PHP:a.php:class:Par -> PHP:a.php:class:GrandP exact 0.9 file/symbol
+INHERITS PHP:a.php:class:Kid -> PHP:a.php:class:Par exact 0.9 file/symbol
+INHERITS PHP:a.php:class:Kid -> PHP:a.php:trait:T exact 0.85 file/symbol
+INHERITS PHP:a.php:class:Par -> PHP:a.php:class:GrandP exact 0.9 file/symbol
+SIMILAR_TO PHP:a.php:method:Decoy.helper -> PHP:a.php:method:Decoy.tm pattern 1 workspace/symbol
+SIMILAR_TO PHP:a.php:method:GrandP.helper -> PHP:a.php:method:GrandP.setup pattern 1 workspace/symbol
+SIMILAR_TO PHP:a.php:method:T.both -> PHP:a.php:method:T.tm pattern 1 workspace/symbol
+records sha256 79d035ea93787dc136ac23e5656bb74dd025b7f4da1f05a1daf5e9da65af5a2a

@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "repo/keep.py" Python
+file "repo/local_settings.py" Python
+file "repo/secret.py" Python
+symbol Python:repo/keep.py:function:keep 1-2 "def keep()"
+symbol Python:repo/local_settings.py:function:loc 1-2 "def loc()"
+symbol Python:repo/secret.py:function:secret 1-2 "def secret()"
+DEFINES file:repo/keep.py -> Python:repo/keep.py:function:keep exact 1 file/symbol
+DEFINES file:repo/local_settings.py -> Python:repo/local_settings.py:function:loc exact 1 file/symbol
+DEFINES file:repo/secret.py -> Python:repo/secret.py:function:secret exact 1 file/symbol
+records sha256 967f33e5c3c1f7404435bba8f55f234bb77f2fa2690da08ca3e32d53d910598d

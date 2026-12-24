@@ -1,0 +1,13 @@
+fixture-archive v1
+file "S.swift" 224
+protocol Copyable2 {
+    func copy() -> Self
+}
+struct Box<Element> {
+    var item: Element
+    func get() -> Element { return item }
+    func map<R>(_ f: (Element) -> R) -> R { return f(item) }
+}
+class Element {}
+class R {}
+

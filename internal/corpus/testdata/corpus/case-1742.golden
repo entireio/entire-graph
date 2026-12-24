@@ -1,0 +1,17 @@
+stats files=5 parsed=5 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "other/util.ts" TypeScript
+file "src/main.ts" TypeScript
+file "src/util.ts" TypeScript
+file "tooling/base.json" JSON
+file "tsconfig.json" JSON
+symbol TypeScript:other/util.ts:function:help 1-1 "function help()"
+symbol TypeScript:src/main.ts:function:main 2-2 "function main()"
+symbol TypeScript:src/util.ts:function:help 1-1 "function help()"
+CALLS TypeScript:src/main.ts:function:main -> TypeScript:src/util.ts:function:help import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/util.ts:function:help -> TypeScript:src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:other/util.ts -> TypeScript:other/util.ts:function:help exact 1 file/symbol
+DEFINES file:src/main.ts -> TypeScript:src/main.ts:function:main exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:help exact 1 file/symbol
+IMPORTS file:src/main.ts -> file:src/util.ts import_resolved 0.9 module/file
+records sha256 af29392470bca29e495025e5485533243975255cc0a147263cfb265b52ec7815

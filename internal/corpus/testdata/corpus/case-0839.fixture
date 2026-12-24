@@ -1,0 +1,26 @@
+fixture-archive v1
+file "Base.java" 94
+package p;
+public class Base {
+    protected Gateway gateway;
+    protected void audit() {}
+}
+
+file "Child.java" 100
+package p;
+public class Child extends Base {
+    public void pay() { gateway.charge(); audit(); }
+}
+
+file "Ctl.java" 134
+package p;
+public class Ctl {
+    private Gateway gateway;
+    void audit() {}
+    public void pay() { gateway.charge(); audit(); }
+}
+
+file "Gateway.java" 60
+package p;
+public class Gateway { public void charge() {} }
+

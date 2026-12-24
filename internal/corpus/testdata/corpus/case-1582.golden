@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "parent/dep/lib.py" Python
+file "parent/main.py" Python
+file "parent/plain/p.py" Python
+symbol Python:parent/dep/lib.py:function:helper 1-2 "def helper()"
+symbol Python:parent/main.py:function:top 3-4 "def top()"
+symbol Python:parent/plain/p.py:function:plainfn 1-2 "def plainfn()"
+CALLS Python:parent/main.py:function:top -> Python:parent/dep/lib.py:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS Python:parent/dep/lib.py:function:helper -> Python:parent/main.py:function:top import_resolved 0.75 module/symbol
+DEFINES file:parent/dep/lib.py -> Python:parent/dep/lib.py:function:helper exact 1 file/symbol
+DEFINES file:parent/main.py -> Python:parent/main.py:function:top exact 1 file/symbol
+DEFINES file:parent/plain/p.py -> Python:parent/plain/p.py:function:plainfn exact 1 file/symbol
+IMPORTS file:parent/main.py -> file:parent/dep/lib.py import_resolved 0.88 module/file
+records sha256 9634fa4e0087dde6ae628daf8f61651d4148f9cea5259c783f926d3117840722

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "src/app.ts" 84
+import { helper } from "@/utils/helper";
+export function app() { return helper(); }
+
+file "src/utils/helper.ts" 39
+export function helper() { return 1; }
+
+file "tsconfig.json" 50
+{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}
+

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Status.kt" 63
+package a
+enum class Status {
+    OK, FAIL;
+    fun log() {}
+}
+
+file "use.kt" 143
+package b
+import a.Status
+class U {
+    fun one() { Status.OK.log() }
+    fun two() { a.Status.OK.log() }
+    fun ctl(s: Status) { s.log() }
+}
+

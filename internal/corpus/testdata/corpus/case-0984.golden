@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "v.sql"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"CREATE TABLE t1 (id int);\\nCREATE VIEW big AS SELECT a.id FROM ((((((((t1 a JOIN ...\"; error ERROR at line 2 column 45 near \"t1 a JOIN t1 b ON\"; error ERROR at line 2 column 64 near \"a.id = b.id)) JOIN t1 c ON\"; error ERROR at line 2 column 92 near \"c.id = b.id)) JOIN t1 d ON\"; error ERROR at line 2 column 120 near \"d.id = c.id)) JOIN t1 e ON\""
+file "ctl.sql" SQL
+file "v.sql" SQL
+symbol SQL:ctl.sql:table:c1 1-1 "CREATE TABLE c1 (id int)"
+symbol SQL:ctl.sql:view:flat 2-2 "CREATE VIEW flat AS SELECT a.id FROM c1 a JOIN c1 b ON a.id = b.id JOIN c1 c ON c.id = b.id"
+symbol SQL:v.sql:table:t1 1-1 "CREATE TABLE t1 (id int)"
+DEFINES file:ctl.sql -> SQL:ctl.sql:table:c1 exact 1 file/symbol
+DEFINES file:ctl.sql -> SQL:ctl.sql:view:flat exact 1 file/symbol
+DEFINES file:v.sql -> SQL:v.sql:table:t1 exact 1 file/symbol
+USES_TYPE SQL:ctl.sql:view:flat -> SQL:ctl.sql:table:c1 name_only 0.8 file/symbol
+USES_TYPE file:v.sql -> SQL:v.sql:table:t1 name_only 0.8 file/symbol
+records sha256 22362895f879670462692e1f50c8cbf7cab6f4d1f576c78acf6c08bfff14ab9d

@@ -1,0 +1,36 @@
+fixture-archive v1
+file "a.js" 46
+function fn_a() {}
+module.exports = { fn_a };
+
+file "b.js" 46
+function fn_b() {}
+module.exports = { fn_b };
+
+file "c.js" 46
+function fn_c() {}
+module.exports = { fn_c };
+
+file "d.js" 46
+function fn_d() {}
+module.exports = { fn_d };
+
+file "e.js" 46
+function fn_e() {}
+module.exports = { fn_e };
+
+file "h.js" 46
+function fn_h() {}
+module.exports = { fn_h };
+
+file "main.js" 217
+const one = require('./a.js');
+const rules = [
+  require('./b.js'),
+];
+require('./c.js');
+use(require('./d.js'));
+module.exports.e = require('./e.js');
+function lazy() { return require('./h.js'); }
+function use(x) {}
+

@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/a.ts" TypeScript
+file "src/b.ts" TypeScript
+file "src/run.ts" TypeScript
+symbol TypeScript:src/a.ts:class:AlphaClient 1-1 "class AlphaClient"
+symbol TypeScript:src/a.ts:method:AlphaClient.nonce 1-1 "nonce(): number" qualified "AlphaClient.nonce" in TypeScript:src/a.ts:class:AlphaClient
+symbol TypeScript:src/b.ts:class:BetaClient 1-1 "class BetaClient"
+symbol TypeScript:src/b.ts:method:BetaClient.nonce 1-1 "nonce(): number" qualified "BetaClient.nonce" in TypeScript:src/b.ts:class:BetaClient
+symbol TypeScript:src/run.ts:function:run 2-2 "function run()"
+symbol TypeScript:src/run.ts:function:no_such_symbol_helper 3-3 "function no_such_symbol_helper()"
+symbol TypeScript:src/run.ts:function:format 4-4 "function format()"
+CALLS TypeScript:src/run.ts:function:no_such_symbol_helper -> TypeScript:src/run.ts:function:format exact 0.92 file/symbol
+CALLS TypeScript:src/run.ts:function:run -> TypeScript:src/b.ts:method:BetaClient.nonce type_inferred 0.85 module/symbol
+CONSTRUCTS TypeScript:src/run.ts:function:run -> TypeScript:src/b.ts:class:BetaClient import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/a.ts:class:AlphaClient -> TypeScript:src/a.ts:method:AlphaClient.nonce exact 1 file/symbol
+CONTAINS TypeScript:src/b.ts:class:BetaClient -> TypeScript:src/b.ts:method:BetaClient.nonce exact 1 file/symbol
+DATA_FLOWS TypeScript:src/run.ts:function:format -> TypeScript:src/run.ts:function:no_such_symbol_helper exact 0.75 file/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:class:AlphaClient exact 1 file/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:method:AlphaClient.nonce exact 1 file/symbol
+DEFINES file:src/b.ts -> TypeScript:src/b.ts:class:BetaClient exact 1 file/symbol
+DEFINES file:src/b.ts -> TypeScript:src/b.ts:method:BetaClient.nonce exact 1 file/symbol
+DEFINES file:src/run.ts -> TypeScript:src/run.ts:function:format exact 1 file/symbol
+DEFINES file:src/run.ts -> TypeScript:src/run.ts:function:no_such_symbol_helper exact 1 file/symbol
+DEFINES file:src/run.ts -> TypeScript:src/run.ts:function:run exact 1 file/symbol
+IMPORTS file:src/run.ts -> file:src/b.ts import_resolved 0.95 module/file
+records sha256 0520a1a9d5f7b41694f41b58d943095d5644aa0d7eb443e64e5873df7db03697

@@ -1,0 +1,33 @@
+fixture-archive v1
+file "app/api/checkout/route.ts" 120
+import { charge } from "../../../lib/pay";
+export async function POST(req: Request) { return Response.json(charge()); }
+
+file "app/checkout/page.tsx" 108
+import { charge } from "../../lib/pay";
+export default function CheckoutPage() { charge(); return <div/>; }
+
+file "lib/pay.ts" 39
+export function charge() { return 1; }
+
+file "package.json" 48
+{"dependencies":{"next":"15.0.0","react":"19"}}
+
+file "pages/api/legacy.ts" 106
+import { charge } from "../../lib/pay";
+export default function handler(req, res) { res.json(charge()); }
+
+file "pages/pricing.tsx" 53
+export default function Pricing() { return <div/>; }
+
+file "src/routes/pricing/+page.svelte" 93
+<script lang="ts">
+import { charge } from "../../../lib/pay";
+charge();
+</script>
+<h1>x</h1>
+
+file "src/routes/pricing/+server.ts" 114
+import { charge } from "../../../lib/pay";
+export async function GET() { return new Response(String(charge())); }
+

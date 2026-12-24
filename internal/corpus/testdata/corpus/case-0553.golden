@@ -1,0 +1,30 @@
+stats files=1 parsed=1 symbols=10 relations=15 partial_failures=1 completeness=unsafe
+languages Dart=semantic
+failure E_PARSE_ERROR "lib/t.dart"  "tree-sitter syntax error nodes present: missing Function at line 4 column 39 near \"typedef JsonMap = Map<String, dynamic>;\"; missing Function at line 5 column 22 near \"typedef Lookup = Repo;\""
+file "lib/t.dart" Dart
+symbol Dart:lib/t.dart:class:Repo 1-2 "class Repo"
+symbol Dart:lib/t.dart:type:Callback 3-3 "typedef Callback = void Function(int)"
+symbol Dart:lib/t.dart:type:JsonMap 4-4 "typedef JsonMap = Map<String, dynamic>"
+symbol Dart:lib/t.dart:type:Lookup 5-5 "typedef Lookup = Repo"
+symbol Dart:lib/t.dart:type:Compare 6-6 "typedef int Compare(Object a, Object b)"
+symbol Dart:lib/t.dart:type:Make 7-7 "typedef int Function(int) Make()"
+symbol Dart:lib/t.dart:function:twice 9-11 "int twice()"
+symbol Dart:lib/t.dart:type:Named 13-17 "extension Named on Repo"
+symbol Dart:lib/t.dart:method:Named.thrice 14-16 "int thrice()" qualified "Named.thrice" in Dart:lib/t.dart:type:Named
+symbol Dart:lib/t.dart:function:use 18-19 "void use(Callback c, Lookup l)"
+CONTAINS Dart:lib/t.dart:type:Named -> Dart:lib/t.dart:method:Named.thrice exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:class:Repo exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:function:twice exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:function:use exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:method:Named.thrice exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Callback exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Compare exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:JsonMap exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Lookup exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Make exact 1 file/symbol
+DEFINES file:lib/t.dart -> Dart:lib/t.dart:type:Named exact 1 file/symbol
+PARAM_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Callback exact 0.85 file/symbol
+PARAM_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Lookup exact 0.85 file/symbol
+USES_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Callback exact 0.85 file/symbol
+USES_TYPE Dart:lib/t.dart:function:use -> Dart:lib/t.dart:type:Lookup exact 0.85 file/symbol
+records sha256 a139a4eff5ab0a9facd676885638288e964da2142f891e5d174083dd54ad3932

@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Markdown=semantic
+file "README.md" Markdown
+symbol Markdown:README.md:section:docs-only 1-1 "markdown heading docs only"
+DEFINES file:README.md -> Markdown:README.md:section:docs-only exact 1 file/symbol
+records sha256 6a27bc460ef0dccc2d96c8d68ea3565237ac00f73df08ca40f53f58a72d47ebb

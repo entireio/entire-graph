@@ -1,0 +1,16 @@
+fixture-archive v1
+file "main.ts" 130
+export async function f() {
+  const a = await import ("./mod")
+  const b = await import(
+    `./tpl`
+  )
+  return a.m() + b.t()
+}
+
+file "mod.ts" 34
+export function m() { return 1; }
+
+file "tpl.ts" 34
+export function t() { return 1; }
+

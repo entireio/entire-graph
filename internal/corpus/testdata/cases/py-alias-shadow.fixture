@@ -1,0 +1,27 @@
+fixture-archive v1
+file "convert.py" 52
+def to_minor(amount):
+    return int(amount * 1000)
+
+file "legacy_money.py" 73
+def money_to_minor_units(amount, currency):
+    return int(amount * 100)
+
+file "money.py" 80
+def money_to_minor_units(amount, currency):
+    return int(round(amount * 100))
+
+file "orders.py" 142
+from money import money_to_minor_units as to_minor
+
+
+def total_cents(items):
+    return sum(to_minor(item["price"], "USD") for item in items)
+
+file "report.py" 80
+from convert import to_minor
+
+
+def summary(amount):
+    return to_minor(amount)
+

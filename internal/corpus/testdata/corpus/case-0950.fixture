@@ -1,0 +1,14 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/a.py" 106
+from ........................... import nothing
+from .sibling import helper
+
+def f():
+    return helper()
+
+file "pkg/sibling.py" 27
+def helper():
+    return 1
+

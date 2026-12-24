@@ -1,0 +1,31 @@
+fixture-archive v1
+file "ov.py" 474
+from typing import overload
+
+@overload
+def conv(x: int) -> int: ...
+@overload
+def conv(x: str) -> str: ...
+def conv(x):
+    return x
+
+def outer():
+    @overload
+    def inner(x: int) -> int: ...
+    @overload
+    def inner(x: str) -> str: ...
+    def inner(x):
+        return x
+    return inner
+
+class K:
+    @overload
+    def m(self, x: int) -> int: ...
+    @overload
+    def m(self, x: str) -> str: ...
+    def m(self, x):
+        return x
+
+def user():
+    return conv(1)
+

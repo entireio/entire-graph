@@ -1,0 +1,17 @@
+fixture-archive v1
+file "n.py" 215
+def helper():
+    return 1
+
+def outer():
+    def inner():
+        return helper()
+    def sibling():
+        return inner()
+    return sibling()
+
+def shadow():
+    def helper():
+        return 2
+    return helper()
+

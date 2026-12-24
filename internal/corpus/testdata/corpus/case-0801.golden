@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=10 relations=12 partial_failures=0 completeness=ok
+languages Go=semantic JavaScript=semantic Python=semantic
+file "islem.py" Python
+file "t.go" Go
+file "t.js" JavaScript
+symbol Python:islem.py:function:İslemYap 1-2 "def İslemYap()"
+symbol Python:islem.py:function:İkinci 4-5 "def İkinci()"
+symbol Python:islem.py:function:caller 7-8 "def caller()"
+symbol Python:islem.py:function:ascii_ctl 10-11 "def ascii_ctl()"
+symbol Go:t.go:function:İslemYap 3-3 "func İslemYap() int"
+symbol Go:t.go:function:Çağır 5-5 "func Çağır() int"
+symbol Go:t.go:function:Ctl 7-7 "func Ctl() int"
+symbol JavaScript:t.js:function:İçerik 1-1 "function İçerik()"
+symbol JavaScript:t.js:function:straße 2-2 "function straße()"
+symbol JavaScript:t.js:function:ctl 3-3 "function ctl()"
+CALLS Python:islem.py:function:ascii_ctl -> Python:islem.py:function:caller exact 0.92 file/symbol
+DATA_FLOWS Python:islem.py:function:caller -> Python:islem.py:function:ascii_ctl exact 0.75 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:ascii_ctl exact 1 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:caller exact 1 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:İkinci exact 1 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:İslemYap exact 1 file/symbol
+DEFINES file:t.go -> Go:t.go:function:Ctl exact 1 file/symbol
+DEFINES file:t.go -> Go:t.go:function:Çağır exact 1 file/symbol
+DEFINES file:t.go -> Go:t.go:function:İslemYap exact 1 file/symbol
+DEFINES file:t.js -> JavaScript:t.js:function:ctl exact 1 file/symbol
+DEFINES file:t.js -> JavaScript:t.js:function:straße exact 1 file/symbol
+DEFINES file:t.js -> JavaScript:t.js:function:İçerik exact 1 file/symbol
+records sha256 a70de81cee5dfd44e7cc2bc305ff79fb660fb7de3e5f115d5dc38fa8b3d553a0

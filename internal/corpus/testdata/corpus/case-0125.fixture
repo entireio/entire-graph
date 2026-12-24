@@ -1,0 +1,11 @@
+fixture-archive v1
+file "pkg/__init__.py" 46
+def a():
+    return 1
+def b():
+    return a()
+
+file "we|ird_name_x.py" 22
+def c():
+    return 1
+

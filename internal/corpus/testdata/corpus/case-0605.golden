@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "h.py" Python
+symbol Python:h.py:function:कि 1-2 "def कि()"
+symbol Python:h.py:function:की 3-4 "def की()"
+symbol Python:h.py:function:के 5-6 "def के()"
+symbol Python:h.py:function:use 7-8 "def use()"
+DEFINES file:h.py -> Python:h.py:function:use exact 1 file/symbol
+DEFINES file:h.py -> Python:h.py:function:कि exact 1 file/symbol
+DEFINES file:h.py -> Python:h.py:function:की exact 1 file/symbol
+DEFINES file:h.py -> Python:h.py:function:के exact 1 file/symbol
+records sha256 3f3f536e3ee5152e3225233972fab5afad50eb0440ab71dd15a097680ed7fcac

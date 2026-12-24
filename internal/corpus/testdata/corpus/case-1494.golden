@@ -1,0 +1,47 @@
+stats files=10 parsed=10 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "lib/config.js" JavaScript
+file "lib/config2.js" JavaScript
+file "server.js" JavaScript
+file "server2.js" JavaScript
+file "src/App.tsx" TypeScript
+file "src/Hook.ts" TypeScript
+file "src/Legacy.ts" TypeScript
+file "src/Page.tsx" TypeScript
+file "src/Side.ts" TypeScript
+file "src/Types.ts" TypeScript
+symbol JavaScript:lib/config.js:function:load 1-1 "function load()"
+symbol JavaScript:lib/config2.js:function:load 1-1 "function load()"
+symbol JavaScript:server.js:function:start 2-2 "function start()"
+symbol JavaScript:server2.js:function:start2 2-2 "function start2()"
+symbol TypeScript:src/App.tsx:function:lazy 3-3 "function lazy(f:any):any"
+symbol TypeScript:src/App.tsx:function:loadHook 5-5 "async function loadHook()"
+symbol TypeScript:src/App.tsx:variable:z 7-7 "z = legacy"
+symbol TypeScript:src/Hook.ts:function:useThing 1-1 "function useThing()"
+symbol TypeScript:src/Page.tsx:function:Page 1-1 "function Page()"
+symbol TypeScript:src/Side.ts:variable:side 1-1 "side = 1"
+symbol TypeScript:src/Types.ts:type:Foo 1-1 "type Foo = number"
+CALLS JavaScript:server.js:function:start -> JavaScript:lib/config.js:function:load import_resolved 0.84 module/symbol
+CALLS JavaScript:server2.js:function:start2 -> JavaScript:lib/config2.js:function:load import_resolved 0.84 module/symbol
+CALLS TypeScript:src/App.tsx:function:loadHook -> TypeScript:src/Hook.ts:function:useThing import_resolved 0.86 module/symbol
+CALLS file:src/App.tsx -> TypeScript:src/App.tsx:function:lazy exact 0.8 file/symbol
+DATA_FLOWS TypeScript:src/Hook.ts:function:useThing -> TypeScript:src/App.tsx:function:loadHook import_resolved 0.75 module/symbol
+DEFINES file:lib/config.js -> JavaScript:lib/config.js:function:load exact 1 file/symbol
+DEFINES file:lib/config2.js -> JavaScript:lib/config2.js:function:load exact 1 file/symbol
+DEFINES file:server.js -> JavaScript:server.js:function:start exact 1 file/symbol
+DEFINES file:server2.js -> JavaScript:server2.js:function:start2 exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:lazy exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:loadHook exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:variable:z exact 1 file/symbol
+DEFINES file:src/Hook.ts -> TypeScript:src/Hook.ts:function:useThing exact 1 file/symbol
+DEFINES file:src/Page.tsx -> TypeScript:src/Page.tsx:function:Page exact 1 file/symbol
+DEFINES file:src/Side.ts -> TypeScript:src/Side.ts:variable:side exact 1 file/symbol
+DEFINES file:src/Types.ts -> TypeScript:src/Types.ts:type:Foo exact 1 file/symbol
+IMPORTS file:server.js -> file:lib/config.js import_resolved 0.95 module/file
+IMPORTS file:server2.js -> file:lib/config2.js import_resolved 0.95 module/file
+IMPORTS file:src/App.tsx -> file:src/Hook.ts import_resolved 0.95 module/file
+IMPORTS file:src/App.tsx -> file:src/Legacy.ts import_resolved 0.95 module/file
+IMPORTS file:src/App.tsx -> file:src/Page.tsx import_resolved 0.95 module/file
+IMPORTS file:src/App.tsx -> file:src/Side.ts import_resolved 0.95 module/file
+IMPORTS file:src/App.tsx -> file:src/Types.ts import_resolved 0.95 module/file
+records sha256 5ca3ea37e4628fc67c70b100ee5899c864e343a54c52dd7d20b3f410fbce4655

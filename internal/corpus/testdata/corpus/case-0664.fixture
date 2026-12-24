@@ -1,0 +1,30 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/consumer.py" 221
+from pkg.deco import my_decorator, param
+from pkg import deco
+@my_decorator
+def business_logic():
+    return 1
+@param(3)
+def two():
+    return 2
+@deco.param(4)
+class K:
+    @my_decorator
+    def m(self):
+        return 3
+
+file "pkg/deco.py" 186
+import functools
+def my_decorator(fn):
+    @functools.wraps(fn)
+    def wrapper(*a):
+        return fn(*a)
+    return wrapper
+def param(n):
+    def d(fn):
+        return fn
+    return d
+

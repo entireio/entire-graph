@@ -1,0 +1,14 @@
+fixture-archive v1
+file "ctl.ts" 79
+import { sql } from './sql';
+export function plain() { return sql`select 1`; }
+
+file "q.ts" 236
+import { sql } from './sql';
+export function count(id: number) { return sql<number>`select count(*) from t where id = ${id}`; }
+export function cond(a: boolean) { return a ? sql<number>`x` : sql<number>`y`; }
+export function after() {}
+
+file "sql.ts" 92
+export function sql<T>(s: TemplateStringsArray, ...v: unknown[]): T { return null as any; }
+

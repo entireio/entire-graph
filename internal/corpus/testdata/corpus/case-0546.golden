@@ -1,0 +1,21 @@
+stats files=3 parsed=3 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A1.cs" C#
+file "A2.cs" C#
+file "Z.cs" C#
+symbol C#:A1.cs:class:Engine 2-6 "public partial class Engine"
+symbol C#:A1.cs:method:Engine.Start 3-5 "public void Start()" qualified "Engine.Start" in C#:A1.cs:class:Engine
+symbol C#:A2.cs:class:Engine 2-5 "public partial class Engine"
+symbol C#:A2.cs:method:Engine.Helper 3-4 "public void Helper()" qualified "Engine.Helper" in C#:A2.cs:class:Engine
+symbol C#:Z.cs:class:Unrelated 2-5 "public class Unrelated"
+symbol C#:Z.cs:method:Unrelated.Helper 3-4 "public void Helper()" qualified "Unrelated.Helper" in C#:Z.cs:class:Unrelated
+CONTAINS C#:A1.cs:class:Engine -> C#:A1.cs:method:Engine.Start exact 1 file/symbol
+CONTAINS C#:A1.cs:class:Engine -> C#:A2.cs:method:Engine.Helper exact 1 module/symbol
+CONTAINS C#:Z.cs:class:Unrelated -> C#:Z.cs:method:Unrelated.Helper exact 1 file/symbol
+DEFINES file:A1.cs -> C#:A1.cs:class:Engine exact 1 file/symbol
+DEFINES file:A1.cs -> C#:A1.cs:method:Engine.Start exact 1 file/symbol
+DEFINES file:A2.cs -> C#:A2.cs:class:Engine exact 1 file/symbol
+DEFINES file:A2.cs -> C#:A2.cs:method:Engine.Helper exact 1 file/symbol
+DEFINES file:Z.cs -> C#:Z.cs:class:Unrelated exact 1 file/symbol
+DEFINES file:Z.cs -> C#:Z.cs:method:Unrelated.Helper exact 1 file/symbol
+records sha256 f7cd45fe334764ee3a5ef96ae9958b838cb2779c8f65489d44426e1dcd7cf395

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.md" 42
+# Alpha
+## Setup alpha
+text about widgets
+
+file "b.markdown" 40
+# Beta
+## Setup beta
+text about gadgets
+

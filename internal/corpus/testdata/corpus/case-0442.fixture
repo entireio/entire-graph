@@ -1,0 +1,22 @@
+fixture-archive v1
+file "View.m" 296
+#import <Foundation/Foundation.h>
+@interface View : NSObject
+- (int)value;
+- (int)both;
+- (int)onlySend;
+@end
+@implementation View
+- (int)value {
+    return 1;
+}
+- (int)both {
+    int a = self.value;
+    int b = [self value];
+    return a + b;
+}
+- (int)onlySend {
+    return [self value];
+}
+@end
+

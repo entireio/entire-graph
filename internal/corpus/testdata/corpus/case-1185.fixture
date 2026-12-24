@@ -1,0 +1,16 @@
+fixture-archive v1
+file "repo.js" 39
+export class Repo { static save() {} }
+
+file "repo2.ts" 40
+export class Repo2 { static save() {} }
+
+file "use.js" 72
+import { Repo } from './repo.js';
+export function go() { Repo.save(); }
+
+file "use2.ts" 151
+import { Repo2 } from './repo2';
+export function go2() { Repo2.save(); }
+export function hidden(Repo2x) { const Repo2 = { save() {} }; Repo2.save(); }
+

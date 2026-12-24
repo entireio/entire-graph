@@ -1,0 +1,19 @@
+fixture-archive v1
+file "comp.ts" 379
+import { Svc } from "./svc";
+export class Comp {
+  constructor(private readonly svc: Svc, public pub: Svc, protected prot: Svc, readonly ro: Svc, plain: Svc) {}
+  a() { this.svc.login(); }
+  b() { this.pub.destroy(); }
+  c() { this.prot.keep(); }
+  d() { this.ro.over(); }
+}
+export class Ctrl {
+  private f: Svc;
+  constructor(f: Svc) { this.f = f; }
+  e() { this.f.login(); }
+}
+
+file "svc.ts" 89
+export class Svc { login(): void {} destroy(): void {} keep(): void {} over(): void {} }
+

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "UserMapper.java" 68
+package a.b;
+public interface UserMapper { User findById(int id); }
+
+file "UserMapper.xml" 156
+<?xml version="1.0"?>
+<mapper namespace="a.b.UserMapper">
+  <select id="findById" resultType="User">select * from users where id = #{id}</select>
+</mapper>
+

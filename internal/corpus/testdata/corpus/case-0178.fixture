@@ -1,0 +1,27 @@
+fixture-archive v1
+file "a.c" 252
+void helper(void) {}
+void g(void) { helper(); }
+void f(
+#ifdef FEATURE
+    int x
+#else
+    void
+#endif
+) { helper(); }
+enum Mode {
+  A,
+#ifdef OPT
+  B,
+#endif
+  C
+};
+struct S { unsigned a : 3; unsigned : 1; unsigned b : 4; };
+void after(void) { g(); }
+
+file "ctl.c" 102
+void helper(void) {}
+void g(void) { helper(); }
+void f(int x) { helper(); }
+void after(void) { g(); }
+

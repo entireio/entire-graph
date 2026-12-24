@@ -1,0 +1,48 @@
+stats files=2 parsed=2 symbols=12 relations=31 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "svc.go" Go
+symbol Go Module:go.mod:module:ex 1-1 "module ex"
+symbol Go:svc.go:type:Svc 3-3 "Svc struct{}"
+symbol Go:svc.go:method:Svc.Run 5-5 "func (s *Svc) Run() int" qualified "Svc.Run" in Go:svc.go:type:Svc
+symbol Go:svc.go:type:Box 7-7 "Box[T any] struct{ v T }"
+symbol Go:svc.go:field:Box.v 7-7 "v T" qualified "Box.v" in Go:svc.go:type:Box
+symbol Go:svc.go:method:Box.Get 9-9 "func (b *Box[T]) Get() T" qualified "Box.Get" in Go:svc.go:type:Box
+symbol Go:svc.go:type:Inner 11-11 "Inner struct{}"
+symbol Go:svc.go:method:Inner.Hello 13-13 "func (i Inner) Hello() string" qualified "Inner.Hello" in Go:svc.go:type:Inner
+symbol Go:svc.go:type:Outer 15-15 "Outer struct{ Inner }"
+symbol Go:svc.go:function:UseParam 17-17 "func UseParam(s *Svc) int"
+symbol Go:svc.go:function:UseGeneric 19-19 "func UseGeneric(b *Box[int]) int"
+symbol Go:svc.go:function:UsePromoted 21-21 "func UsePromoted(o Outer) string"
+CALLS Go:svc.go:function:UseGeneric -> Go:svc.go:method:Box.Get type_inferred 0.85 file/symbol
+CALLS Go:svc.go:function:UseParam -> Go:svc.go:method:Svc.Run type_inferred 0.85 file/symbol
+CALLS Go:svc.go:function:UsePromoted -> Go:svc.go:method:Inner.Hello type_inferred 0.85 file/symbol
+CONTAINS Go:svc.go:type:Box -> Go:svc.go:field:Box.v exact 1 file/symbol
+CONTAINS Go:svc.go:type:Box -> Go:svc.go:method:Box.Get exact 1 file/symbol
+CONTAINS Go:svc.go:type:Inner -> Go:svc.go:method:Inner.Hello exact 1 file/symbol
+CONTAINS Go:svc.go:type:Svc -> Go:svc.go:method:Svc.Run exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:field:Box.v exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:function:UseGeneric exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:function:UseParam exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:function:UsePromoted exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:method:Box.Get exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:method:Inner.Hello exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:method:Svc.Run exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:type:Box exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:type:Inner exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:type:Outer exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:type:Svc exact 1 file/symbol
+EXTENDS Go:svc.go:type:Outer -> Go:svc.go:type:Inner exact 0.9 file/symbol
+INHERITS Go:svc.go:type:Outer -> Go:svc.go:type:Inner exact 0.9 file/symbol
+PARAM_TYPE Go:svc.go:function:UseGeneric -> Go:svc.go:type:Box exact 0.85 file/symbol
+PARAM_TYPE Go:svc.go:function:UseParam -> Go:svc.go:type:Svc exact 0.85 file/symbol
+PARAM_TYPE Go:svc.go:function:UsePromoted -> Go:svc.go:type:Outer exact 0.85 file/symbol
+READS_FIELD Go:svc.go:method:Box.Get -> Go:svc.go:field:Box.v type_inferred 0.9 file/symbol
+USES_TYPE Go:svc.go:function:UseGeneric -> Go:svc.go:type:Box exact 0.85 file/symbol
+USES_TYPE Go:svc.go:function:UseParam -> Go:svc.go:type:Svc exact 0.85 file/symbol
+USES_TYPE Go:svc.go:function:UsePromoted -> Go:svc.go:type:Outer exact 0.85 file/symbol
+USES_TYPE Go:svc.go:method:Box.Get -> Go:svc.go:type:Box exact 0.85 file/symbol
+USES_TYPE Go:svc.go:method:Inner.Hello -> Go:svc.go:type:Inner exact 0.85 file/symbol
+USES_TYPE Go:svc.go:method:Svc.Run -> Go:svc.go:type:Svc exact 0.85 file/symbol
+records sha256 55d1cea0886af5d03f6550b86e2cfe77b80fa969fcc2b3ad35116e3779abaa42

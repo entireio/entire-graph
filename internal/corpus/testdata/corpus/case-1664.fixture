@@ -1,0 +1,16 @@
+fixture-archive v1
+file ".claude/worktrees/wt/.gitignore" 19
+.claude/worktrees/
+
+file ".claude/worktrees/wt/a.ts" 87
+export function retries() { return 4 }
+export function onlyInWt() { return retries() }
+
+file ".gitignore" 19
+.claude/worktrees/
+
+file "a.ts" 39
+export function retries() { return 4 }
+
+file "e1" 0
+

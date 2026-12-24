@@ -1,0 +1,16 @@
+fixture-archive v1
+file "IReport.cs" 45
+public interface IReport { string Build(); }
+
+file "Report.cs" 124
+public class Report : IReport {
+    public string Build() { return Format(); }
+    private string Format() { return ""; }
+}
+
+file "User.cs" 92
+public class User {
+    private readonly IReport _r;
+    public void Go() { _r.Build(); }
+}
+

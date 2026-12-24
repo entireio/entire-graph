@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Screen.kt" 438
+class Dialog {
+    fun show(host: Int): Boolean {
+        return true
+    }
+}
+
+interface Action {
+    fun show()
+}
+
+class Screen {
+    fun callback(): Action {
+        return object : Action {
+            override fun show() {
+                ready()
+            }
+
+            private fun ready() {
+                println("r")
+            }
+        }
+    }
+
+    fun open(host: Int): Boolean {
+        return Dialog().show(host)
+    }
+}
+

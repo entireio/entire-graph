@@ -1,0 +1,11 @@
+fixture-archive v1
+file "main.ts" 185
+import * as ops from './ops'
+function submit(n: number) { return -n }
+export function dispatch(n: number) { return ops.submit(n) }
+export function local(n: number) { return submit(n) }
+
+file "ops.ts" 83
+export function submit(n: number) { return n; }
+function privateFn() { return 0; }
+

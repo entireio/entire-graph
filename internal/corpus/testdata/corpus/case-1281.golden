@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=7 relations=19 partial_failures=1 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "Helper.h"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 1 near \"UCLASS()\"; missing ; at line 5 column 21 near \"GENERATED_BODY()\""
+file "Helper.cpp" C++
+file "Helper.h" C++
+file "User.cpp" C++
+external external:type:AActor type "AActor"
+symbol C++:Helper.cpp:function:FindNearest 2-5 "AHelper* AHelper::FindNearest(UWorld* World)"
+symbol C++:Helper.cpp:function:Count 6-6 "int AHelper::Count()"
+symbol C++:Helper.h:class:AHelper 3-9 "class AHelper : public AActor"
+symbol C++:Helper.h:method:AHelper.GENERATED_BODY#sig:aaf10b956f93dc64 5-5 "GENERATED_BODY()" qualified "AHelper.GENERATED_BODY" in C++:Helper.h:class:AHelper
+symbol C++:Helper.h:method:AHelper.FindNearest#sig:7407e1d599f7350e 7-7 "static AHelper* FindNearest(UWorld* World)" qualified "AHelper.FindNearest" in C++:Helper.h:class:AHelper
+symbol C++:Helper.h:method:AHelper.Count#sig:3cf77996094fcccb 8-8 "int Count()" qualified "AHelper.Count" in C++:Helper.h:class:AHelper
+symbol C++:User.cpp:function:UseIt 2-5 "void UseIt(UWorld* W)"
+CONTAINS C++:Helper.h:class:AHelper -> C++:Helper.h:method:AHelper.Count#sig:3cf77996094fcccb exact 1 file/symbol
+CONTAINS C++:Helper.h:class:AHelper -> C++:Helper.h:method:AHelper.FindNearest#sig:7407e1d599f7350e exact 1 file/symbol
+CONTAINS C++:Helper.h:class:AHelper -> C++:Helper.h:method:AHelper.GENERATED_BODY#sig:aaf10b956f93dc64 exact 1 file/symbol
+DEFINES file:Helper.cpp -> C++:Helper.cpp:function:Count exact 1 file/symbol
+DEFINES file:Helper.cpp -> C++:Helper.cpp:function:FindNearest exact 1 file/symbol
+DEFINES file:Helper.h -> C++:Helper.h:class:AHelper exact 1 file/symbol
+DEFINES file:Helper.h -> C++:Helper.h:method:AHelper.Count#sig:3cf77996094fcccb exact 1 file/symbol
+DEFINES file:Helper.h -> C++:Helper.h:method:AHelper.FindNearest#sig:7407e1d599f7350e exact 1 file/symbol
+DEFINES file:Helper.h -> C++:Helper.h:method:AHelper.GENERATED_BODY#sig:aaf10b956f93dc64 exact 1 file/symbol
+DEFINES file:User.cpp -> C++:User.cpp:function:UseIt exact 1 file/symbol
+EXTENDS C++:Helper.h:class:AHelper -> external:type:AActor name_only 0.8 external/external
+IMPORTS file:Helper.cpp -> file:Helper.h import_resolved 0.95 module/file
+IMPORTS file:User.cpp -> file:Helper.h import_resolved 0.95 module/file
+INHERITS C++:Helper.h:class:AHelper -> external:type:AActor name_only 0.8 external/external
+RETURNS_TYPE C++:Helper.cpp:function:FindNearest -> C++:Helper.h:class:AHelper name_only 0.75 module/symbol
+RETURNS_TYPE C++:Helper.h:method:AHelper.FindNearest#sig:7407e1d599f7350e -> C++:Helper.h:class:AHelper exact 0.85 file/symbol
+USES_TYPE C++:Helper.cpp:function:Count -> C++:Helper.h:class:AHelper name_only 0.75 module/symbol
+USES_TYPE C++:Helper.cpp:function:FindNearest -> C++:Helper.h:class:AHelper name_only 0.75 module/symbol
+USES_TYPE C++:Helper.h:method:AHelper.FindNearest#sig:7407e1d599f7350e -> C++:Helper.h:class:AHelper exact 0.85 file/symbol
+records sha256 e192fb0c766b32df5e6e199e1737d75989749a2cd3b093e69b04408b110acd56

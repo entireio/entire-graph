@@ -1,0 +1,12 @@
+fixture-archive v1
+file "c.md" 72
+# Real
+<!--
+## Old steps
+```
+-->
+## Next
+text
+<!-- one line -->
+## Last
+

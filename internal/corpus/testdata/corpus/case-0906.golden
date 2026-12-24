@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=9 relations=18 partial_failures=1 completeness=unsafe
+languages Kotlin=semantic
+failure E_PARSE_ERROR "a.kt"  "tree-sitter syntax error nodes present: missing val at line 3 column 32 near \"val city: StateFlow<String>\""
+file "a.kt" Kotlin
+file "ctl.kt" Kotlin
+symbol Kotlin:a.kt:class:Vm 2-7 "class Vm"
+symbol Kotlin:a.kt:field:Vm.city 3-3 "city StateFlow<String>" qualified "Vm.city" in Kotlin:a.kt:class:Vm
+symbol Kotlin:a.kt:field:Vm.field 3-4 "field" qualified "Vm.field" in Kotlin:a.kt:class:Vm
+symbol Kotlin:a.kt:method:Vm.update 5-5 "fun update(v: String)" qualified "Vm.update" in Kotlin:a.kt:class:Vm
+symbol Kotlin:a.kt:method:Vm.second 6-6 "fun second()" qualified "Vm.second" in Kotlin:a.kt:class:Vm
+symbol Kotlin:a.kt:function:helper 8-8 "fun helper(v: String)"
+symbol Kotlin:ctl.kt:class:Vm2 2-6 "class Vm2"
+symbol Kotlin:ctl.kt:field:Vm2.name 3-3 "name String" qualified "Vm2.name" in Kotlin:ctl.kt:class:Vm2
+symbol Kotlin:ctl.kt:method:Vm2.update2 5-5 "fun update2(v: String)" qualified "Vm2.update2" in Kotlin:ctl.kt:class:Vm2
+CALLS Kotlin:a.kt:method:Vm.update -> Kotlin:a.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:ctl.kt:method:Vm2.update2 -> Kotlin:a.kt:function:helper name_only 0.68 workspace/symbol
+CONTAINS Kotlin:a.kt:class:Vm -> Kotlin:a.kt:field:Vm.city exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Vm -> Kotlin:a.kt:field:Vm.field exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Vm -> Kotlin:a.kt:method:Vm.second exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Vm -> Kotlin:a.kt:method:Vm.update exact 1 file/symbol
+CONTAINS Kotlin:ctl.kt:class:Vm2 -> Kotlin:ctl.kt:field:Vm2.name exact 1 file/symbol
+CONTAINS Kotlin:ctl.kt:class:Vm2 -> Kotlin:ctl.kt:method:Vm2.update2 exact 1 file/symbol
+DATA_FLOWS Kotlin:a.kt:method:Vm.update -> Kotlin:a.kt:function:helper exact 0.7 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Vm exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:field:Vm.city exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:field:Vm.field exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:helper exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Vm.second exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Vm.update exact 1 file/symbol
+DEFINES file:ctl.kt -> Kotlin:ctl.kt:class:Vm2 exact 1 file/symbol
+DEFINES file:ctl.kt -> Kotlin:ctl.kt:field:Vm2.name exact 1 file/symbol
+DEFINES file:ctl.kt -> Kotlin:ctl.kt:method:Vm2.update2 exact 1 file/symbol
+records sha256 72f39967bda07dfc50b872b6410318cc549f7b54d9290b9eb72a727e9878ecea

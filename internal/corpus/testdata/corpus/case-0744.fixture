@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Ctl.swift" 68
+struct P {
+    let engine: Engine
+    func go() { engine.play() }
+}
+
+file "Data.swift" 52
+class Data {
+    func count() -> Int { return 1 }
+}
+
+file "NSLock.swift" 36
+class Engine {
+    func play() {}
+}
+
+file "Use.swift" 140
+import Foundation
+struct Holder {
+    let payload: Foundation.Data
+    let lock: NSLock
+    func size() -> Int { return payload.count() }
+}
+

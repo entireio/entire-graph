@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file ".kb/k.ts" TypeScript
+file "src/a.ts" TypeScript
+symbol TypeScript:.kb/k.ts:function:kb 1-1 "function kb(): number"
+symbol TypeScript:src/a.ts:function:useKb 2-2 "function useKb(): number"
+CALLS TypeScript:src/a.ts:function:useKb -> TypeScript:.kb/k.ts:function:kb import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:.kb/k.ts:function:kb -> TypeScript:src/a.ts:function:useKb import_resolved 0.75 module/symbol
+DEFINES file:.kb/k.ts -> TypeScript:.kb/k.ts:function:kb exact 1 file/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:useKb exact 1 file/symbol
+IMPORTS file:src/a.ts -> file:.kb/k.ts import_resolved 0.95 module/file
+records sha256 acf23e8e750956bc20f7a371634ebf9c479009427f9421e1b34b341a1b1c82be

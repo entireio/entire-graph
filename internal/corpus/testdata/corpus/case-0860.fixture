@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Name.java" 127
+package p;
+public class Name {
+    public Name(String s) {}
+    public String trim() { return ""; }
+    public void ctl() {}
+}
+
+file "Order.java" 202
+package p;
+public class Order {
+    private Name name;
+    void set(String name) {
+        String t = name.trim();
+    }
+    void ctl() {
+        Name name = new Name("x");
+        name.trim();
+    }
+}
+

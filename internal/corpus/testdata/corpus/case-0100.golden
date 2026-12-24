@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "archive/old.py" Python
+symbol Python:archive/old.py:function:old_fn 1-2 "def old_fn()"
+DEFINES file:archive/old.py -> Python:archive/old.py:function:old_fn exact 1 file/symbol
+records sha256 c2937418bbbbf109b22b16782a4407ec65719c382be12cebd70a09f353e6823c

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "other.rb" 102
+class Other
+  def work = ActiveRecord::Base.transaction { 1 }
+  def ctl = Thing::Base.transaction
+end
+
+file "thing.rb" 65
+class Thing
+  class Base
+    def self.transaction; end
+  end
+end
+

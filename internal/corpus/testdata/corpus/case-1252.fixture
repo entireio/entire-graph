@@ -1,0 +1,51 @@
+fixture-archive v1
+file "ctl.sql" 145
+CREATE TABLE ctl_t (id integer PRIMARY KEY);
+
+CREATE OR REPLACE FUNCTION public.ctl_fn() RETURNS integer
+    LANGUAGE sql
+    AS $$ SELECT 1 $$;
+
+file "q.sql" 720
+CREATE TABLE "public"."before_t" ("id" integer PRIMARY KEY);
+
+CREATE OR REPLACE FUNCTION "public"."raise_notice_fn"() RETURNS void
+    LANGUAGE "plpgsql"
+    AS $$
+BEGIN
+  RAISE NOTICE 'hello';
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION "public"."perform_fn"() RETURNS void
+    LANGUAGE "plpgsql"
+    AS $$
+BEGIN
+  PERFORM "public"."raise_notice_fn"();
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION "public"."assign_fn"() RETURNS integer
+    LANGUAGE "plpgsql"
+    AS $$
+DECLARE
+  v integer;
+BEGIN
+  v := 1;
+  IF v > 0 THEN
+    RETURN v;
+  END IF;
+  RETURN 0;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE "public"."proc_p"()
+    LANGUAGE "plpgsql"
+    AS $$
+BEGIN
+  NULL;
+END;
+$$;
+
+CREATE TABLE "public"."after_t" ("id" integer PRIMARY KEY);
+

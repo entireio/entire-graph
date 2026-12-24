@@ -1,0 +1,27 @@
+fixture-archive v1
+file "A.cs" 331
+using System.Collections.Generic;
+public class K {
+    public void Before() {}
+    public void M(bool x, List<int> required) {
+        bool partial = false;
+        if (x) {
+            partial |= x;
+        } else {
+            required.Add(1);
+        }
+    }
+    public void After1() {}
+    public void After2() { After1(); }
+}
+
+file "B.cs" 134
+public class K2 {
+    public void M(int x) {
+        var with = x;
+        nint = 1;
+    }
+    int nint;
+    public void After() {}
+}
+

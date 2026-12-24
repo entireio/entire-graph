@@ -1,0 +1,425 @@
+fixture-archive v1
+file "shadow.py" 2048
+def open(*a):
+    return 1
+
+def len(*a):
+    return 1
+
+def print(*a):
+    return 1
+
+def range(*a):
+    return 1
+
+def str(*a):
+    return 1
+
+def int(*a):
+    return 1
+
+def list(*a):
+    return 1
+
+def dict(*a):
+    return 1
+
+def set(*a):
+    return 1
+
+def tuple(*a):
+    return 1
+
+def sorted(*a):
+    return 1
+
+def sum(*a):
+    return 1
+
+def min(*a):
+    return 1
+
+def max(*a):
+    return 1
+
+def any(*a):
+    return 1
+
+def all(*a):
+    return 1
+
+def map(*a):
+    return 1
+
+def filter(*a):
+    return 1
+
+def zip(*a):
+    return 1
+
+def enumerate(*a):
+    return 1
+
+def isinstance(*a):
+    return 1
+
+def getattr(*a):
+    return 1
+
+def setattr(*a):
+    return 1
+
+def hasattr(*a):
+    return 1
+
+def type(*a):
+    return 1
+
+def id(*a):
+    return 1
+
+def hash(*a):
+    return 1
+
+def input(*a):
+    return 1
+
+def iter(*a):
+    return 1
+
+def next(*a):
+    return 1
+
+def repr(*a):
+    return 1
+
+def round(*a):
+    return 1
+
+def abs(*a):
+    return 1
+
+def bool(*a):
+    return 1
+
+def bytes(*a):
+    return 1
+
+def float(*a):
+    return 1
+
+def format(*a):
+    return 1
+
+def super(*a):
+    return 1
+
+def vars(*a):
+    return 1
+
+def dir(*a):
+    return 1
+
+def callable(*a):
+    return 1
+
+def chr(*a):
+    return 1
+
+def ord(*a):
+    return 1
+
+def hex(*a):
+    return 1
+
+def pow(*a):
+    return 1
+
+def reversed(*a):
+    return 1
+
+def slice(*a):
+    return 1
+
+def divmod(*a):
+    return 1
+
+def compile(*a):
+    return 1
+
+def eval(*a):
+    return 1
+
+def exec(*a):
+    return 1
+
+def globals(*a):
+    return 1
+
+def locals(*a):
+    return 1
+
+def object(*a):
+    return 1
+
+def property(*a):
+    return 1
+
+def staticmethod(*a):
+    return 1
+
+def classmethod(*a):
+    return 1
+
+def issubclass(*a):
+    return 1
+
+def delattr(*a):
+    return 1
+
+def memoryview(*a):
+    return 1
+
+def bytearray(*a):
+    return 1
+
+def frozenset(*a):
+    return 1
+
+def complex(*a):
+    return 1
+
+def bin(*a):
+    return 1
+
+def oct(*a):
+    return 1
+
+def ascii(*a):
+    return 1
+
+def breakpoint(*a):
+    return 1
+
+def help(*a):
+    return 1
+
+def exit(*a):
+    return 1
+
+def quit(*a):
+    return 1
+
+
+file "user.py" 2766
+def use_open(x):
+    return open(x)
+
+def use_len(x):
+    return len(x)
+
+def use_print(x):
+    return print(x)
+
+def use_range(x):
+    return range(x)
+
+def use_str(x):
+    return str(x)
+
+def use_int(x):
+    return int(x)
+
+def use_list(x):
+    return list(x)
+
+def use_dict(x):
+    return dict(x)
+
+def use_set(x):
+    return set(x)
+
+def use_tuple(x):
+    return tuple(x)
+
+def use_sorted(x):
+    return sorted(x)
+
+def use_sum(x):
+    return sum(x)
+
+def use_min(x):
+    return min(x)
+
+def use_max(x):
+    return max(x)
+
+def use_any(x):
+    return any(x)
+
+def use_all(x):
+    return all(x)
+
+def use_map(x):
+    return map(x)
+
+def use_filter(x):
+    return filter(x)
+
+def use_zip(x):
+    return zip(x)
+
+def use_enumerate(x):
+    return enumerate(x)
+
+def use_isinstance(x):
+    return isinstance(x)
+
+def use_getattr(x):
+    return getattr(x)
+
+def use_setattr(x):
+    return setattr(x)
+
+def use_hasattr(x):
+    return hasattr(x)
+
+def use_type(x):
+    return type(x)
+
+def use_id(x):
+    return id(x)
+
+def use_hash(x):
+    return hash(x)
+
+def use_input(x):
+    return input(x)
+
+def use_iter(x):
+    return iter(x)
+
+def use_next(x):
+    return next(x)
+
+def use_repr(x):
+    return repr(x)
+
+def use_round(x):
+    return round(x)
+
+def use_abs(x):
+    return abs(x)
+
+def use_bool(x):
+    return bool(x)
+
+def use_bytes(x):
+    return bytes(x)
+
+def use_float(x):
+    return float(x)
+
+def use_format(x):
+    return format(x)
+
+def use_super(x):
+    return super(x)
+
+def use_vars(x):
+    return vars(x)
+
+def use_dir(x):
+    return dir(x)
+
+def use_callable(x):
+    return callable(x)
+
+def use_chr(x):
+    return chr(x)
+
+def use_ord(x):
+    return ord(x)
+
+def use_hex(x):
+    return hex(x)
+
+def use_pow(x):
+    return pow(x)
+
+def use_reversed(x):
+    return reversed(x)
+
+def use_slice(x):
+    return slice(x)
+
+def use_divmod(x):
+    return divmod(x)
+
+def use_compile(x):
+    return compile(x)
+
+def use_eval(x):
+    return eval(x)
+
+def use_exec(x):
+    return exec(x)
+
+def use_globals(x):
+    return globals(x)
+
+def use_locals(x):
+    return locals(x)
+
+def use_object(x):
+    return object(x)
+
+def use_property(x):
+    return property(x)
+
+def use_staticmethod(x):
+    return staticmethod(x)
+
+def use_classmethod(x):
+    return classmethod(x)
+
+def use_issubclass(x):
+    return issubclass(x)
+
+def use_delattr(x):
+    return delattr(x)
+
+def use_memoryview(x):
+    return memoryview(x)
+
+def use_bytearray(x):
+    return bytearray(x)
+
+def use_frozenset(x):
+    return frozenset(x)
+
+def use_complex(x):
+    return complex(x)
+
+def use_bin(x):
+    return bin(x)
+
+def use_oct(x):
+    return oct(x)
+
+def use_ascii(x):
+    return ascii(x)
+
+def use_breakpoint(x):
+    return breakpoint(x)
+
+def use_help(x):
+    return help(x)
+
+def use_exit(x):
+    return exit(x)
+
+def use_quit(x):
+    return quit(x)
+
+

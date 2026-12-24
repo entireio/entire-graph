@@ -1,0 +1,12 @@
+fixture-archive v1
+file "lib.js" 46
+export function d() {}
+export function e() {}
+
+file "main.js" 130
+import { d, e } from './lib.js';
+export function Ctor() {
+  this.go = function (d) { d(); };
+  this.ctl = function () { e(); };
+}
+

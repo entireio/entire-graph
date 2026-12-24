@@ -1,0 +1,17 @@
+fixture-archive v1
+file "foo.h" 17
+int bar_c(void);
+
+file "foo.py" 24
+def bar():
+    return 1
+
+file "main.c" 50
+#include "foo.h"
+int m2(void) { return bar_c(); }
+
+file "main.py" 41
+import foo
+def m():
+    return foo.bar()
+

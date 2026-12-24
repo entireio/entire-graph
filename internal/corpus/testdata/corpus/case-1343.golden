@@ -1,0 +1,43 @@
+stats files=10 parsed=10 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "deep/__init__.py" Python
+file "deep/l0/__init__.py" Python
+file "deep/l0/m14.py" Python
+file "deep/l1/__init__.py" Python
+file "deep/l1/caller.py" Python
+file "deep/l1/caller2.py" Python
+file "deep/l1/caller3.py" Python
+file "deep/l1/caller4.py" Python
+file "deep/l1/m14.py" Python
+file "deep/l1/shadow.py" Python
+symbol Python:deep/l0/m14.py:function:value_m14 1-2 "def value_m14()"
+symbol Python:deep/l1/caller.py:function:use 3-4 "def use()"
+symbol Python:deep/l1/caller2.py:function:use2 3-4 "def use2()"
+symbol Python:deep/l1/caller3.py:function:use3 3-4 "def use3()"
+symbol Python:deep/l1/caller4.py:function:use4 3-4 "def use4()"
+symbol Python:deep/l1/m14.py:function:value_m14 1-2 "def value_m14()"
+symbol Python:deep/l1/shadow.py:function:value_m14 1-2 "def value_m14()"
+symbol Python:deep/l1/shadow.py:function:use5 6-7 "def use5()"
+CALLS Python:deep/l1/caller.py:function:use -> Python:deep/l0/m14.py:function:value_m14 import_resolved 0.86 module/symbol
+CALLS Python:deep/l1/caller2.py:function:use2 -> Python:deep/l0/m14.py:function:value_m14 import_resolved 0.86 module/symbol
+CALLS Python:deep/l1/caller3.py:function:use3 -> Python:deep/l0/m14.py:function:value_m14 import_resolved 0.86 module/symbol
+CALLS Python:deep/l1/caller4.py:function:use4 -> Python:deep/l0/m14.py:function:value_m14 import_resolved 0.86 module/symbol
+CALLS Python:deep/l1/shadow.py:function:use5 -> Python:deep/l1/shadow.py:function:value_m14 exact 0.92 file/symbol
+DATA_FLOWS Python:deep/l0/m14.py:function:value_m14 -> Python:deep/l1/caller.py:function:use import_resolved 0.75 module/symbol
+DATA_FLOWS Python:deep/l0/m14.py:function:value_m14 -> Python:deep/l1/caller4.py:function:use4 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:deep/l1/shadow.py:function:value_m14 -> Python:deep/l1/shadow.py:function:use5 exact 0.75 file/symbol
+DEFINES file:deep/l0/m14.py -> Python:deep/l0/m14.py:function:value_m14 exact 1 file/symbol
+DEFINES file:deep/l1/caller.py -> Python:deep/l1/caller.py:function:use exact 1 file/symbol
+DEFINES file:deep/l1/caller2.py -> Python:deep/l1/caller2.py:function:use2 exact 1 file/symbol
+DEFINES file:deep/l1/caller3.py -> Python:deep/l1/caller3.py:function:use3 exact 1 file/symbol
+DEFINES file:deep/l1/caller4.py -> Python:deep/l1/caller4.py:function:use4 exact 1 file/symbol
+DEFINES file:deep/l1/m14.py -> Python:deep/l1/m14.py:function:value_m14 exact 1 file/symbol
+DEFINES file:deep/l1/shadow.py -> Python:deep/l1/shadow.py:function:use5 exact 1 file/symbol
+DEFINES file:deep/l1/shadow.py -> Python:deep/l1/shadow.py:function:value_m14 exact 1 file/symbol
+IMPORTS file:deep/l1/caller.py -> file:deep/l0/m14.py import_resolved 0.88 module/file
+IMPORTS file:deep/l1/caller2.py -> file:deep/l0/__init__.py import_resolved 0.88 module/file
+IMPORTS file:deep/l1/caller2.py -> file:deep/l0/m14.py import_resolved 0.88 module/file
+IMPORTS file:deep/l1/caller3.py -> file:deep/l0/m14.py import_resolved 0.88 module/file
+IMPORTS file:deep/l1/caller4.py -> file:deep/l0/m14.py import_resolved 0.95 module/file
+IMPORTS file:deep/l1/shadow.py -> file:deep/l0/m14.py import_resolved 0.88 module/file
+records sha256 61f4a98a5fcf45fec94d24bda14db14d62046087dbf95bcff9532f84b7832393

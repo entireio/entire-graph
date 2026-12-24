@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Controller.php" 398
+<?php
+namespace App;
+class Controller {
+    public function __construct(private Service $service) {}
+    public function post(int $id): void { $this->service->post($id); }
+    public function store(int $id): void { $this->service->save($id); }
+    public function raw($client): void { $client->post(1); }
+    public function helper(): void {}
+    public function run(): void { $this->helper(); }
+}
+
+file "Service.php" 125
+<?php
+namespace App;
+class Service {
+    public function post(int $id): void {}
+    public function save(int $id): void {}
+}
+

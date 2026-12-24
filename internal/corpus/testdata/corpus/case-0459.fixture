@@ -1,0 +1,30 @@
+fixture-archive v1
+file "bin/control.sh" 36
+#!/bin/bash
+. ../lib/greet.sh
+greet
+
+file "bin/envroot.sh" 103
+#!/bin/bash
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+. "$HERE/lib/env.sh"
+. "$ROOT/lib/greet.sh"
+greet
+
+file "bin/inline.sh" 69
+#!/bin/bash
+. "$(cd "$(dirname "$0")/.." && pwd)/lib/greet.sh"
+greet
+
+file "bin/suffix.sh" 80
+#!/bin/bash
+LIB="$(cd "$(dirname "$0")/.." && pwd)/lib"
+. "$LIB/greet.sh"
+greet
+
+file "lib/env.sh" 56
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+file "lib/greet.sh" 21
+greet() { echo hi; }
+

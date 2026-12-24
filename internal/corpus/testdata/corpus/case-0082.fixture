@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a.dart" 300
+class Item {
+  final String sku;
+  Item(this.sku);
+  factory Item.empty() => Item('');
+  static const int maxQty = 99;
+  String get label => sku;
+}
+class Order {
+  final _ = 0;
+  Item first() { return Item.empty(); }
+  Item second() { return Item('a'); }
+  String third(Item i) { return i.label; }
+}
+

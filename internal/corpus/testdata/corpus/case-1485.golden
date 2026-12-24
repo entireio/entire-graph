@@ -1,0 +1,23 @@
+stats files=4 parsed=4 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/app/other.ts" TypeScript
+file "src/app/page.ts" TypeScript
+file "src/lib/format.ts" TypeScript
+file "tsconfig.json" JSON
+external external:config:json/compilerOptions config "json/compilerOptions"
+symbol TypeScript:src/app/other.ts:function:renderOther 2-2 "function renderOther(): string"
+symbol TypeScript:src/app/page.ts:function:render 2-2 "function render(): string"
+symbol TypeScript:src/lib/format.ts:function:formatMoney 1-1 "function formatMoney(v: number): string"
+symbol JSON:tsconfig.json:section:compilerOptions 3-3 "json key compilerOptions"
+CALLS TypeScript:src/app/other.ts:function:renderOther -> TypeScript:src/lib/format.ts:function:formatMoney import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/page.ts:function:render -> TypeScript:src/lib/format.ts:function:formatMoney import_resolved 0.86 module/symbol
+CONFIGURES JSON:tsconfig.json:section:compilerOptions -> external:config:json/compilerOptions pattern 0.65 external/config
+DATA_FLOWS TypeScript:src/lib/format.ts:function:formatMoney -> TypeScript:src/app/other.ts:function:renderOther import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/format.ts:function:formatMoney -> TypeScript:src/app/page.ts:function:render import_resolved 0.75 module/symbol
+DEFINES file:src/app/other.ts -> TypeScript:src/app/other.ts:function:renderOther exact 1 file/symbol
+DEFINES file:src/app/page.ts -> TypeScript:src/app/page.ts:function:render exact 1 file/symbol
+DEFINES file:src/lib/format.ts -> TypeScript:src/lib/format.ts:function:formatMoney exact 1 file/symbol
+DEFINES file:tsconfig.json -> JSON:tsconfig.json:section:compilerOptions exact 1 file/symbol
+IMPORTS file:src/app/other.ts -> file:src/lib/format.ts import_resolved 0.95 module/file
+IMPORTS file:src/app/page.ts -> file:src/lib/format.ts import_resolved 0.9 module/file
+records sha256 77c2f4908181a685c93045157d25b09d2d8255935f0be9a86ac24fd61364c995

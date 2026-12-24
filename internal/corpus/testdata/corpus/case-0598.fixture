@@ -1,0 +1,11 @@
+fixture-archive v1
+file "e.py" 134
+import os
+import requests
+from missing_local import gone
+def f():
+    os.getcwd()
+    requests.get("x")
+    gone()
+    undefined_fn()
+

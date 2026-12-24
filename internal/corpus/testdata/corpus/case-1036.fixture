@@ -1,0 +1,11 @@
+fixture-archive v1
+file "src/mods/widget.ts" 39
+export function widget() { return 1; }
+
+file "src/packs/dash.ts" 75
+import { widget } from 'mods/widget';
+export function dash() { widget(); }
+
+file "tsconfig.json" 40
+{"compilerOptions": {"baseUrl": "src"}}
+

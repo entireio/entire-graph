@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "t.sql" SQL
+symbol SQL:t.sql:table:dbo.Customer 1-4 "CREATE TABLE dbo.Customer ( Id INT NOT NULL PRIMARY KEY, Name NVARCHAR(100) )" qualified "dbo.Customer"
+symbol SQL:t.sql:table:dbo.Invoice 5-7 "CREATE TABLE dbo.Invoice ( Id INT NOT NULL PRIMARY KEY )" qualified "dbo.Invoice"
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Customer exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Invoice exact 1 file/symbol
+records sha256 ca43b6dd88a30b8e412f94bcef60cae04ad4346bfc41fc05bbb75a5dc75795bd

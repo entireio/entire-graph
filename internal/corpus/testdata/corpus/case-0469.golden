@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:function:bbb_two 1-2 "def bbb_two()"
+DEFINES file:m.py -> Python:m.py:function:bbb_two exact 1 file/symbol
+records sha256 87683961cb6a4ede7e4533fad26870aa6558728f7497928e74942c5e29a26a3e

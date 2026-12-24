@@ -1,0 +1,13 @@
+fixture-archive v1
+file "util.go" 45
+package util
+
+func GoOnly() int { return 1 }
+
+file "util.py" 28
+def py_only():
+    return 1
+
+file "util.ts" 47
+export function tsOnly(): number { return 1; }
+

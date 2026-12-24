@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Bar.php" 74
+<?php
+namespace App;
+class Bar { public function __construct(int $x) {} }
+
+file "a.php" 368
+<?php
+namespace App\Svc;
+use App\Bar;
+class Bus { public function dispatch($c) {} }
+class Foo {
+    public function a() { $b = new Bar(1); return $b; }
+    public function b(Bus $bus) { $bus->dispatch(new Bar(2)); }
+    public function c() { return new \App\Bar(3); }
+    public function d($cls) { return new $cls(); }
+    public function e() { return new self(); }
+}
+

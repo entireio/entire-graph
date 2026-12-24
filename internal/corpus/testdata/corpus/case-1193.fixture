@@ -1,0 +1,14 @@
+fixture-archive v1
+file "cjk.py" 60
+def 日本():
+    return 1
+
+def use2():
+    return 日本()
+
+file "crlf.py" 70 base64
+77u/ZGVmIGJvbV9mbigpOg0KICAgIHJldHVybiBoZWxwZXIoKQ0KDQpkZWYgaGVscGVyKCk6DQog
+ICAgcmV0dXJuIDENCg==
+file "latin1.py" 79 base64
+IyBjYWbpIGxhdGluMSBjb21tZW50CmRlZiBsYXRpbigpOgogICAgcmV0dXJuIDEKCmRlZiB1c2Uo
+KToKICAgIHJldHVybiBsYXRpbigpCg==

@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.php" 174
+<?php
+enum Suit: string { case Hearts = 'H'; case Spades = 'S'; public function label() { return 'x'; } }
+enum Pure { case A; case B; }
+function f() { return Suit::Hearts; }
+

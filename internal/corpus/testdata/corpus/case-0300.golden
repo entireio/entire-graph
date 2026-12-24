@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "widget.js" JavaScript
+symbol JavaScript:widget.js:function:track 1-1 "function track()"
+symbol JavaScript:widget.js:method:globalThis.onWidgetFail 3-3 "globalThis.onWidgetFail = function () { return track(); };" qualified "globalThis.onWidgetFail"
+symbol JavaScript:widget.js:function:setup 4-6 "function setup()"
+CALLS JavaScript:widget.js:function:setup -> JavaScript:widget.js:function:track exact 0.92 file/symbol
+CALLS JavaScript:widget.js:method:globalThis.onWidgetFail -> JavaScript:widget.js:function:track exact 0.92 file/symbol
+CALLS file:widget.js -> JavaScript:widget.js:function:track exact 0.8 file/symbol
+DATA_FLOWS JavaScript:widget.js:function:track -> JavaScript:widget.js:method:globalThis.onWidgetFail exact 0.75 file/symbol
+DEFINES file:widget.js -> JavaScript:widget.js:function:setup exact 1 file/symbol
+DEFINES file:widget.js -> JavaScript:widget.js:function:track exact 1 file/symbol
+DEFINES file:widget.js -> JavaScript:widget.js:method:globalThis.onWidgetFail exact 1 file/symbol
+records sha256 707367aae640d37296fdbb3433871cf37b621b7e023ea003974040f36e552dba

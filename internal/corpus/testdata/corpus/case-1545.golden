@@ -1,0 +1,24 @@
+stats files=6 parsed=6 symbols=2 relations=10 partial_failures=0 completeness=ok
+languages C=semantic
+file "a/dup.h" C
+file "b/dup.h" C
+file "include/proj/util.h" C
+file "other/util.c" C
+file "src/net/conn.c" C
+file "src/net/conn.h" C
+external external:import:dup.h import "dup.h"
+external external:import:missing.h import "missing.h"
+external external:import:stdio.h import "stdio.h"
+symbol C:other/util.c:function:util_add 2-2 "int util_add(int a, int b)"
+symbol C:src/net/conn.c:function:conn_open 6-6 "int conn_open(int x)"
+CALLS C:src/net/conn.c:function:conn_open -> C:other/util.c:function:util_add name_only 0.68 workspace/symbol
+DATA_FLOWS C:other/util.c:function:util_add -> C:src/net/conn.c:function:conn_open name_only 0.68 workspace/symbol
+DEFINES file:other/util.c -> C:other/util.c:function:util_add exact 1 file/symbol
+DEFINES file:src/net/conn.c -> C:src/net/conn.c:function:conn_open exact 1 file/symbol
+IMPORTS file:other/util.c -> file:include/proj/util.h import_resolved 0.95 module/file
+IMPORTS file:src/net/conn.c -> external:import:dup.h name_only 0.8 external/external
+IMPORTS file:src/net/conn.c -> external:import:missing.h name_only 0.8 external/external
+IMPORTS file:src/net/conn.c -> external:import:stdio.h name_only 0.8 external/external
+IMPORTS file:src/net/conn.c -> file:include/proj/util.h import_resolved 0.95 module/file
+IMPORTS file:src/net/conn.c -> file:src/net/conn.h import_resolved 0.95 module/file
+records sha256 cf98f0b91f736096a93e9f1cb7349c36e6d5b751d4cc17bb9f26a2a693a6681b

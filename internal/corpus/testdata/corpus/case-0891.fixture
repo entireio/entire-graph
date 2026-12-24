@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.kt" 196
+package p
+class Validator {
+    fun isEmpty(): Boolean = true
+    fun bonus(): Int = 1
+    fun check(): Boolean = !isEmpty()
+    fun negated(): Int = -bonus()
+    fun ctl(): Boolean = isEmpty()
+}
+

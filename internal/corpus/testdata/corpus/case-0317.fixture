@@ -1,0 +1,12 @@
+fixture-archive v1
+file "fn.ts" 308
+import { User, Result } from "./types";
+export function f(u: User): Result { return { ok: !!u }; }
+export const g = (u: User): Promise<Result> => Promise.resolve({ ok: !!u });
+export const h = function (u: User): Result[] { return [{ ok: !!u }]; };
+export function inl(p: { user: User; n: number }): void {}
+
+file "types.ts" 77
+export interface User { id: string }
+export interface Result { ok: boolean }
+

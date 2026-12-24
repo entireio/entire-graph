@@ -1,0 +1,15 @@
+fixture-archive v1
+file ".graphignore" 18 base64
+T3LnYW1lbnRvLwpwbGFpbi8K
+file "Orçamento/c.py" 29
+def contrato():
+    return 1
+
+file "keep.py" 25
+def keep():
+    return 1
+
+file "plain/p.py" 23
+def pp():
+    return 1
+

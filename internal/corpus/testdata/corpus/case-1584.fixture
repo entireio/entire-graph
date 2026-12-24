@@ -1,0 +1,12 @@
+fixture-archive v1
+file "src/app.py" 56
+def main():
+    return 1
+def other():
+    return main()
+
+file "src/settings.py" 106
+# Throttling configuration for the webhook dispatcher
+RETRY_BACKOFF_SECONDS = 30
+MAX_WEBHOOK_ATTEMPTS = 5
+

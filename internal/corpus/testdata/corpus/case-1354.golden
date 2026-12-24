@@ -1,0 +1,52 @@
+stats files=4 parsed=4 symbols=13 relations=32 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/busy.py" Python
+file "src/moved.py" Python
+file "src/test_busy.py" Python
+file "src/use.py" Python
+symbol Python:src/busy.py:class:Ledger 1-6 "class Ledger"
+symbol Python:src/busy.py:method:Ledger.total 2-3 "def total(self)" qualified "Ledger.total" in Python:src/busy.py:class:Ledger
+symbol Python:src/busy.py:method:Ledger.other 5-6 "def other(self)" qualified "Ledger.other" in Python:src/busy.py:class:Ledger
+symbol Python:src/busy.py:function:alpha 9-11 "def alpha()"
+symbol Python:src/busy.py:function:beta 16-18 "def beta(): # inner comment"
+symbol Python:src/busy.py:function:gamma 22-24 "def gamma(): # inner only"
+symbol Python:src/busy.py:function:brand_new 27-28 "def brand_new()"
+symbol Python:src/moved.py:function:moved_fn 1-2 "def moved_fn()"
+symbol Python:src/moved.py:function:moved_two 5-6 "def moved_two()"
+symbol Python:src/test_busy.py:function:test_alpha 4-5 "def test_alpha()"
+symbol Python:src/use.py:function:caller_one 4-5 "def caller_one()"
+symbol Python:src/use.py:function:caller_two 8-9 "def caller_two()"
+symbol Python:src/use.py:function:feat 12-13 "def feat()"
+CALLS Python:src/busy.py:function:alpha -> Python:src/busy.py:method:Ledger.total type_inferred 0.8 file/symbol
+CALLS Python:src/busy.py:function:beta -> Python:src/busy.py:function:alpha exact 0.92 file/symbol
+CALLS Python:src/busy.py:function:gamma -> Python:src/busy.py:function:beta exact 0.92 file/symbol
+CALLS Python:src/moved.py:function:moved_two -> Python:src/moved.py:function:moved_fn exact 0.92 file/symbol
+CALLS Python:src/test_busy.py:function:test_alpha -> Python:src/busy.py:function:alpha import_resolved 0.86 module/symbol
+CALLS Python:src/use.py:function:caller_one -> Python:src/busy.py:function:alpha import_resolved 0.86 module/symbol
+CALLS Python:src/use.py:function:caller_two -> Python:src/busy.py:function:beta import_resolved 0.86 module/symbol
+CONSTRUCTS Python:src/busy.py:function:alpha -> Python:src/busy.py:class:Ledger exact 0.92 file/symbol
+CONTAINS Python:src/busy.py:class:Ledger -> Python:src/busy.py:method:Ledger.other exact 1 file/symbol
+CONTAINS Python:src/busy.py:class:Ledger -> Python:src/busy.py:method:Ledger.total exact 1 file/symbol
+DATA_FLOWS Python:src/busy.py:class:Ledger -> Python:src/busy.py:function:alpha exact 0.75 file/symbol
+DATA_FLOWS Python:src/busy.py:function:alpha -> Python:src/busy.py:function:beta exact 0.75 file/symbol
+DATA_FLOWS Python:src/busy.py:function:alpha -> Python:src/use.py:function:caller_one import_resolved 0.75 module/symbol
+DATA_FLOWS Python:src/busy.py:function:beta -> Python:src/busy.py:function:gamma exact 0.75 file/symbol
+DATA_FLOWS Python:src/busy.py:function:beta -> Python:src/use.py:function:caller_two import_resolved 0.75 module/symbol
+DATA_FLOWS Python:src/moved.py:function:moved_fn -> Python:src/moved.py:function:moved_two exact 0.75 file/symbol
+DEFINES file:src/busy.py -> Python:src/busy.py:class:Ledger exact 1 file/symbol
+DEFINES file:src/busy.py -> Python:src/busy.py:function:alpha exact 1 file/symbol
+DEFINES file:src/busy.py -> Python:src/busy.py:function:beta exact 1 file/symbol
+DEFINES file:src/busy.py -> Python:src/busy.py:function:brand_new exact 1 file/symbol
+DEFINES file:src/busy.py -> Python:src/busy.py:function:gamma exact 1 file/symbol
+DEFINES file:src/busy.py -> Python:src/busy.py:method:Ledger.other exact 1 file/symbol
+DEFINES file:src/busy.py -> Python:src/busy.py:method:Ledger.total exact 1 file/symbol
+DEFINES file:src/moved.py -> Python:src/moved.py:function:moved_fn exact 1 file/symbol
+DEFINES file:src/moved.py -> Python:src/moved.py:function:moved_two exact 1 file/symbol
+DEFINES file:src/test_busy.py -> Python:src/test_busy.py:function:test_alpha exact 1 file/symbol
+DEFINES file:src/use.py -> Python:src/use.py:function:caller_one exact 1 file/symbol
+DEFINES file:src/use.py -> Python:src/use.py:function:caller_two exact 1 file/symbol
+DEFINES file:src/use.py -> Python:src/use.py:function:feat exact 1 file/symbol
+IMPORTS file:src/test_busy.py -> file:src/busy.py import_resolved 0.88 module/file
+IMPORTS file:src/use.py -> file:src/busy.py import_resolved 0.88 module/file
+TESTS Python:src/test_busy.py:function:test_alpha -> Python:src/busy.py:function:alpha import_resolved 0.8 module/symbol
+records sha256 92a7cb7d85eb45b055fbf951dda2101a306e3adc190072c6145da6db0eb32be5

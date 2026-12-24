@@ -1,0 +1,36 @@
+fixture-archive v1
+file "src/M.jl" 422
+module M
+abstract type Shape end
+struct Circle <: Shape
+    r::Float64
+end
+mutable struct Box{T} <: Shape
+    v::T
+end
+primitive type MyBits 8 end
+const K = 3
+helper(x) = x + 1
+function fit(x)
+    helper(x)
+end
+Base.show(io::IO, c::Circle) = print(io, c.r)
+function Base.size(b::Box)
+    (1,)
+end
+area(c::T) where {T<:Shape} = helper(c.r)
+@inline g(x) = x
+function stub end
+macro m(ex)
+    ex
+end
+bc(xs) = helper.(xs)
+end
+
+file "src/use.jl" 58
+include("M.jl")
+using .M
+function top(x)
+    M.fit(x)
+end
+

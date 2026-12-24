@@ -1,0 +1,48 @@
+stats files=6 parsed=6 symbols=10 relations=25 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/core.rs" Rust
+file "src/core_tests.rs" Rust
+file "src/lib.rs" Rust
+file "src/tests.rs" Rust
+file "tests/it.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/core.rs:function:compute 1-1 "pub fn compute(x: u32) -> u32"
+symbol Rust:src/core.rs:function:caller 2-2 "pub fn caller() -> u32"
+symbol Rust:src/core.rs:function:inline_test 7-7 "fn inline_test()"
+symbol Rust:src/core_tests.rs:function:from_core_tests 3-3 "fn from_core_tests()"
+symbol Rust:src/tests.rs:function:from_tests_rs 3-3 "fn from_tests_rs()"
+symbol Rust:tests/it.rs:function:integration 3-3 "fn integration()"
+CALLS Rust:src/core.rs:function:caller -> Rust:src/core.rs:function:compute exact 0.92 file/symbol
+CALLS Rust:src/core.rs:function:inline_test -> Rust:src/core.rs:function:compute exact 0.92 file/symbol
+CALLS Rust:src/core_tests.rs:function:from_core_tests -> Rust:src/core.rs:function:compute import_resolved 0.86 module/symbol
+CALLS Rust:src/tests.rs:function:from_tests_rs -> Rust:src/core.rs:function:compute import_resolved 0.86 module/symbol
+CALLS Rust:tests/it.rs:function:integration -> Rust:src/core.rs:function:compute import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:caller exact 1 file/symbol
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:compute exact 1 file/symbol
+DEFINES file:src/core.rs -> Rust:src/core.rs:function:inline_test exact 1 file/symbol
+DEFINES file:src/core_tests.rs -> Rust:src/core_tests.rs:function:from_core_tests exact 1 file/symbol
+DEFINES file:src/tests.rs -> Rust:src/tests.rs:function:from_tests_rs exact 1 file/symbol
+DEFINES file:tests/it.rs -> Rust:tests/it.rs:function:integration exact 1 file/symbol
+IMPORTS file:src/core.rs -> file:src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:src/core_tests.rs -> file:src/core.rs import_resolved 0.88 module/file
+IMPORTS file:src/tests.rs -> file:src/core.rs import_resolved 0.88 module/file
+IMPORTS file:tests/it.rs -> file:src/core.rs import_resolved 0.88 module/file
+TESTS Rust:src/core.rs:function:inline_test -> Rust:src/core.rs:function:compute exact 0.92 file/symbol
+TESTS Rust:src/core.rs:function:inline_test -> file:src/core.rs exact 1 module/file
+records sha256 f680a541979e10b3b224269b20e477d42fcf1279ae1eff72e253e183532e8796

@@ -1,0 +1,26 @@
+fixture-archive v1
+file "A1.cs" 102
+namespace Kit {
+  public partial class Engine {
+    public void Start() {
+      Helper();
+    }
+  }
+}
+
+file "A2.cs" 87
+namespace Kit {
+  public partial class Engine {
+    public void Helper() {
+    }
+  }
+}
+
+file "Z.cs" 82
+namespace Zed {
+  public class Unrelated {
+    public void Helper() {
+    }
+  }
+}
+

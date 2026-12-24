@@ -1,0 +1,21 @@
+fixture-archive v1
+file "app/menu.tsx" 180
+import { Palette } from "lucide-react";
+
+export function Menu() {
+  const items = { icon: Palette };
+  render(Palette);
+  return Palette();
+}
+function render(x: any) { return x; }
+
+file "app/menu2.tsx" 92
+import { Palette } from "../pkgA/Palette";
+
+export function Menu2() {
+  return Palette();
+}
+
+file "pkgA/Palette.tsx" 43
+export function Palette() { return null; }
+
