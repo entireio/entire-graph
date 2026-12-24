@@ -60,6 +60,14 @@ const (
 	// their accented letters (re-keying their IDs), and an undecodable source
 	// reports E_UNSUPPORTED_ENCODING instead of a parse error.
 	//
+	// Revision 42: Kotlin declarations that the grammar read as annotated
+	// expressions (stacked annotations, or one annotation in some contexts)
+	// are recovered, so their classes reappear and their former free
+	// functions become methods. PHP enums that declare a constant parse,
+	// keeping the enum's later members and publishing the constant as a
+	// variable. Unchanged source yields different symbols and IDs, so cached
+	// snapshots and records must not be served.
+	//
 	// Revision 38 invalidates cached Rust snapshots that list a MATLAB .m file
 	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
 	// The Rust engine now reads the source of these shared extensions.
@@ -21051,6 +21059,11 @@ func worktreeSourceListingWithLister(
 	// vendoredScanPath drop a path Git had just re-included, so vendorRules
 	// below is built from the FULL matcher, local excludes included.
 	finalIgnores := ignores.withoutLocalExcludes()
+	// reopened holds the paths Git ignored and an explicit include file brought
+	// back. They alone are judged by the full merged rules, .gitignore included,
+	// so an include file that reopens a directory still yields to a .gitignore
+	// rule naming one file inside it.
+	var reopened map[string]struct{}
 	if hasIncludeFiles {
 		// An explicit include file's negations are allowed to reach into ignored
 		// content; nothing else is, so the ignored listing is only ever requested
@@ -21059,9 +21072,11 @@ func worktreeSourceListingWithLister(
 		if ignoredErr != nil {
 			return nil, nil, nil, fmt.Errorf("list ignored Git worktree paths for explicit includes: %w", ignoredErr)
 		}
+		reopened = make(map[string]struct{})
 		for _, rel := range ignored {
 			if finalIgnores.Reincluded(filepath.ToSlash(rel), false) {
 				listed = append(listed, rel)
+				reopened[filepath.ToSlash(rel)] = struct{}{}
 			}
 		}
 	}
@@ -21094,8 +21109,15 @@ func worktreeSourceListingWithLister(
 		return nil, nil, nil, err
 	}
 	finalIgnores.nested = vendorRules.byDir
+	// Every other listed path is one Git itself lists: tracked, or untracked and
+	// not ignored. Git has already applied .gitignore and info/exclude to those,
+	// and it never hides a tracked file for them, so reapplying those rules could
+	// only drop a tracked file the committed-tree listing keeps.
+	listedIgnores := finalIgnores.withoutGitAppliedRules()
 	// Keep the policy used to filter whole-tree grep hits in sync with the
-	// listing. Do not re-read nested files after the initial enumeration.
+	// listing. That grep reads the committed tree, whose paths are all tracked.
+	// Do not re-read nested files after the initial enumeration.
+	effective.rules = listedIgnores.rules
 	effective.nested = vendorRules.byDir
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
@@ -21174,11 +21196,12 @@ func worktreeSourceListingWithLister(
 		}
 		// Explicit ignore/include rules still arbitrate: an include file may have
 		// pulled this path back in, and its own rules may then exclude part of
-		// what it re-included. That verdict is taken BELOW, against finalIgnores
-		// and after the ledger has counted the candidate — dropping the path here
-		// would hide from the disclosure the very exclusion it exists to report,
-		// and would take the verdict from the matcher that still carries the
-		// checkout's own .git/info/exclude.
+		// what it re-included. That verdict is taken BELOW, after the ledger has
+		// counted the candidate: against listedIgnores for a path Git listed, and
+		// against finalIgnores only for one an include file reopened. Dropping
+		// the path here would hide from the disclosure the very exclusion it
+		// exists to report, and would take the verdict from the matcher that
+		// still carries the checkout's own .git/info/exclude.
 		//
 		// Git lists index entries for files staged as deleted and can list a
 		// symlink; the snapshot reads neither. Eligibility is decided BEFORE the
@@ -21190,14 +21213,18 @@ func worktreeSourceListingWithLister(
 			continue
 		}
 		ledger.noteListingCandidate()
-		if finalIgnores.Ignored(rel, false) {
+		verdict := listedIgnores
+		if _, ok := reopened[rel]; ok {
+			verdict = finalIgnores
+		}
+		if verdict.Ignored(rel, false) {
 			// Git's listing already applied the repository's exclude stack to
 			// UNTRACKED content (`--exclude-standard`), so a path that reaches
 			// this line and is dropped here is one Git would still show — a
 			// tracked file, or one an include file reopened. Disclosing those and
 			// nothing else is what keeps the report free of the ordinary
 			// build-output noise every repository gitignores.
-			finalIgnores.noteRepoExclusion(ledger, rel, false)
+			verdict.noteRepoExclusion(ledger, rel, false)
 			continue
 		}
 		seen[rel] = struct{}{}

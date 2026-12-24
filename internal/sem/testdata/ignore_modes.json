@@ -6,10 +6,14 @@
     "want": ["vendor/sub/mine.go"]
   },
   {
-    "name": "descendant policy reopens a child",
-    "policies": {".graphignore": "hidden/\n", "hidden/sub/.graphignore": "!keep.go\n"},
-    "files": ["hidden/sub/keep.go", "hidden/keep.go", "hidden/sub/drop.go"],
-    "want": ["hidden/sub/keep.go"]
+    "name": "descendant policy cannot reopen below an excluded directory",
+    "policies": {
+      ".graphignore": "hidden/\nshown/*\n!shown/sub/\n",
+      "hidden/sub/.graphignore": "!keep.go\n",
+      "shown/sub/.graphignore": "drop.go\n"
+    },
+    "files": ["hidden/sub/keep.go", "hidden/keep.go", "hidden/sub/drop.go", "shown/top.go", "shown/sub/keep.go", "shown/sub/drop.go"],
+    "want": ["shown/sub/keep.go"]
   },
   {
     "name": "nested graph vendor opt-in",
@@ -40,13 +44,25 @@
     "want": ["drop.go", "pkg/keep.gen.go", "pkg/lib/drop.go"]
   },
   {
-    "name": "reopen ignored children",
+    "name": "excluded directory keeps its children",
     "policies": {
-      ".graphignore": "rootdir/\n!rootdir/keep.go\nown/\n",
+      ".graphignore": "rootdir/\n!rootdir/keep.go\nown/\nopen/*\n!open/keep.go\n",
       "own/.graphignore": "!keep.go\n",
-      "pkg/.graphignore": "gen/\n!gen/keep.go\n!gen/deep/also.go\n"
+      "pkg/.graphignore": "gen/\n!gen/keep.go\n!gen/deep/also.go\nlib/**\n!lib/x.go\n"
     },
-    "files": ["rootdir/drop.go", "rootdir/keep.go", "own/drop.go", "own/keep.go", "pkg/gen/drop.go", "pkg/gen/keep.go", "pkg/gen/deep/also.go", "pkg/gen/deep/drop.go"],
-    "want": ["own/keep.go", "pkg/gen/deep/also.go", "pkg/gen/keep.go", "rootdir/keep.go"]
+    "files": ["rootdir/drop.go", "rootdir/keep.go", "own/drop.go", "own/keep.go", "open/drop.go", "open/keep.go", "pkg/gen/drop.go", "pkg/gen/keep.go", "pkg/gen/deep/also.go", "pkg/gen/deep/drop.go", "pkg/lib/x.go", "pkg/lib/y.go"],
+    "want": ["open/keep.go", "pkg/lib/x.go"]
+  },
+  {
+    "name": "graphignore negation fixture",
+    "policies": {".graphignore": "gen/\n!gen/keep.go\nbuild/**\n!build/x.go\nsecret.go\n"},
+    "files": ["gen/keep.go", "gen/drop.go", "build/x.go", "build/y.go", "secret.go", "src/main.go"],
+    "want": ["build/x.go", "src/main.go"]
+  },
+  {
+    "name": "wildcard directory exclusion",
+    "policies": {".graphignore": "*\n!*/\n!*.go\n**/skip/\n!**/skip/keep.go\n"},
+    "files": ["a.go", "pkg/b.go", "pkg/skip/keep.go", "pkg/skip/c.go"],
+    "want": ["a.go", "pkg/b.go"]
   }
 ]
