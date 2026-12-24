@@ -472,8 +472,19 @@ impl<'a> Index<'a> {
                 let root = spelling.split('.').next().unwrap();
                 let mut binding = bindings.and_then(|b| b.get(root));
                 let kotlin = from.language == "Kotlin";
-                if kotlin && root == spelling {
-                    // `import a.Marker as M` declares M as Marker.
+                // `import a.Marker as M` declares M as Marker, unless a type
+                // M nested in an enclosing declaration hides the import.
+                if kotlin
+                    && root == spelling
+                    && type_imports
+                        .kotlin_enclosing(
+                            file,
+                            from,
+                            root,
+                            types.get(root).into_iter().flatten().copied(),
+                        )
+                        .is_none()
+                {
                     if let Some(imported) = type_imports.kotlin_imported_name(file, root) {
                         leaf = imported;
                     }

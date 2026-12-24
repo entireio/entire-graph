@@ -343,6 +343,11 @@ impl<'a> Index<'a> {
     /// included, then the file's package, then star imports. `None`
     /// leaves the name unconstrained; `Some(None)` names a type imported from
     /// outside the repository, or one that several declarations match.
+    ///
+    /// Kotlin stays out of choose(): that resolver also binds Java, C# and
+    /// Swift calls, and Kotlin call binding is resolved elsewhere. These
+    /// steps follow Kotlin's own order, with aliases and star imports below
+    /// the package.
     pub(super) fn kotlin_type<'s>(
         &self,
         file: &File,
@@ -350,6 +355,9 @@ impl<'a> Index<'a> {
         spelling: &str,
         candidates: impl Iterator<Item = &'s Symbol> + Clone,
     ) -> Option<Option<&'s Symbol>> {
+        if let Some(found) = self.kotlin_enclosing(file, from, spelling, candidates.clone()) {
+            return Some(found);
+        }
         let scope = self.scopes.get(file.path.as_str())?.first()?;
         let (root, rest) = spelling
             .split_once('.')
@@ -363,36 +371,7 @@ impl<'a> Index<'a> {
                 .collect::<Vec<_>>()
                 .join(".")
         };
-        let only = |names: &[String]| {
-            let mut found = candidates.clone().filter(|s| {
-                self.names
-                    .get(s.id.as_str())
-                    .is_some_and(|n| names.contains(n))
-            });
-            let first = found.next()?;
-            if found.clone().next().is_none() {
-                return Some(Some(first));
-            }
-            // A declaration in the class's own file is the visible one,
-            // even when another language declares the name in the same
-            // (default) package.
-            let mut local = std::iter::once(first)
-                .chain(found)
-                .filter(|s| s.file_path == file.path);
-            Some(local.next().filter(|_| local.next().is_none()))
-        };
-        // A class's supertypes see the nested types of the declarations
-        // around it, not its own.
-        let mut owner = self.names.get(from.id.as_str()).map(String::as_str);
-        while let Some((outer, _)) = owner.and_then(|name| name.rsplit_once('.')) {
-            if outer == scope.namespace {
-                break;
-            }
-            if let Some(found) = only(&[format!("{outer}.{spelling}")]) {
-                return Some(found);
-            }
-            owner = Some(outer);
-        }
+        let only = |names: &[String]| self.kotlin_only(file, names, candidates.clone());
         if let Some(paths) = scope.imports.get(root) {
             let names: Vec<_> = paths.iter().map(|p| join(&[p])).collect();
             return Some(only(&names).flatten());
@@ -406,6 +385,57 @@ impl<'a> Index<'a> {
             opened.push(spelling.to_owned());
         }
         only(&opened)
+    }
+
+    /// The type a Kotlin spelling names among those nested in declarations
+    /// enclosing `from`. A class's supertypes see the nested types of the
+    /// declarations around it, not its own, and these hide imports.
+    pub(super) fn kotlin_enclosing<'s>(
+        &self,
+        file: &File,
+        from: &Symbol,
+        spelling: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<Option<&'s Symbol>> {
+        let namespace = &self.scopes.get(file.path.as_str())?.first()?.namespace;
+        let mut owner = self.names.get(from.id.as_str()).map(String::as_str);
+        while let Some((outer, _)) = owner.and_then(|name| name.rsplit_once('.')) {
+            if outer == namespace {
+                break;
+            }
+            if let Some(found) =
+                self.kotlin_only(file, &[format!("{outer}.{spelling}")], candidates.clone())
+            {
+                return Some(found);
+            }
+            owner = Some(outer);
+        }
+        None
+    }
+
+    /// The one candidate with one of `names` as its qualified name.
+    fn kotlin_only<'s>(
+        &self,
+        file: &File,
+        names: &[String],
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Option<Option<&'s Symbol>> {
+        let mut found = candidates.filter(|s| {
+            self.names
+                .get(s.id.as_str())
+                .is_some_and(|n| names.contains(n))
+        });
+        let first = found.next()?;
+        if found.clone().next().is_none() {
+            return Some(Some(first));
+        }
+        // A declaration in the class's own file is the visible one, even
+        // when another language declares the name in the same (default)
+        // package.
+        let mut local = std::iter::once(first)
+            .chain(found)
+            .filter(|s| s.file_path == file.path);
+        Some(local.next().filter(|_| local.next().is_none()))
     }
 
     // PHP type names, namespace segments and type aliases ignore ASCII

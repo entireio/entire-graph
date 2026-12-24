@@ -537,6 +537,47 @@ fn kotlin_nested_supertypes_shadow_imports_and_the_package() {
 }
 
 #[test]
+fn kotlin_nested_type_hides_an_import_alias_of_the_same_name() {
+    let files = [
+        ("q/Marker.kt", "package q\ninterface Marker\n"),
+        (
+            "p/Outer.kt",
+            "package p\nimport q.Marker as M\nclass Outer {\n    open class M\n    class Child : M()\n}\n",
+        ),
+    ];
+    assert_eq!(
+        kotlin_bases(&files, 1),
+        ["EXTENDS p/Outer.kt:M", "INHERITS p/Outer.kt:M"]
+    );
+}
+
+#[test]
+fn kotlin_package_qualified_supertypes_take_their_declared_kind() {
+    let files = [
+        (
+            "lib/Decl.kt",
+            "package lib\nopen class Base\ninterface Marker\n",
+        ),
+        (
+            "other/Decl.kt",
+            "package other\ninterface Base\nopen class Marker\n",
+        ),
+        (
+            "c/C.kt",
+            "package c\nclass C : lib.Base, lib.Marker {\n    constructor() : super()\n}\n",
+        ),
+    ];
+    assert_eq!(
+        kotlin_bases(&files, 1),
+        [
+            "EXTENDS lib/Decl.kt:Base",
+            "IMPLEMENTS lib/Decl.kt:Marker",
+            "INHERITS lib/Decl.kt:Base"
+        ]
+    );
+}
+
+#[test]
 fn kotlin_aliased_supertype_takes_the_kind_of_its_declaration() {
     let decls = (
         "a/Decl.kt",
