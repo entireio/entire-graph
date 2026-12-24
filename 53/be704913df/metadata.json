@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "53be704913df",
+  "strategy": "manual-commit",
+  "branch": "codex/3580-powershell-scope-prefix",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/powershell.rs",
+    "rust/graph-core/src/syntax/powershell.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/53/be704913df/0/metadata.json",
+      "transcript": "/53/be704913df/0/full.jsonl",
+      "compact_transcript": "/53/be704913df/0/transcript.jsonl",
+      "content_hash": "/53/be704913df/0/content_hash.txt",
+      "prompt": "/53/be704913df/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 34454,
+    "cache_read_tokens": 4863193,
+    "output_tokens": 17478,
+    "api_call_count": 25
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1c93cc2a0df63845b279a48e36d7171fb98a3836"
+  ]
+}

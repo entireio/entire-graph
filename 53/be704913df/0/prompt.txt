@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b1hbgev7c</task-id>
+<tool-use-id>toolu_01QHsAXEGswU4kaFcqXmjz8V</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/b978d6db-1122-4ae8-84f3-2dfe53be87d9/tasks/b1hbgev7c.output</output-file>
+<status>completed</status>
+<summary>Background command "H=$(git rev-parse HEAD); for i in $(seq 1 10); do s=$(gh pr view 541 --json headRefOid,statusCheckRollup 2&gt;/dev/null); [ "$(echo "$s"|jq -r .headRefOid)" = "$H" ] || { sleep 60; continue; }; s=$(gh pr checks 541 --json name,bucket 2&gt;/dev/null); p=$(echo "$s" | jq '[.[]|select(.bucket=="pending")]|length'); f=$(echo "$s" | jq -r '[.[]|select(.bucket=="fail")|.name]|join(", ")'); echo "$(date +%H:%M) pending=$p fail=[$f]"; [ -n "$f" ] &amp;&amp; break; [ "$p" = 0 ] &amp;&amp; break; sleep 60; done" completed (exit code 0)</summary>
+</task-notification>
