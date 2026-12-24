@@ -620,9 +620,16 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
         size,
-        digest,
+        mut digest,
     } = blob;
-    let Some(language) = languages::for_path(path).or_else(|| shebang(&data)) else {
+    // A UTF-16 or UTF-32 script routes by its decoded first line.
+    let Some(language) = languages::for_path(path)
+        .or_else(|| shebang(&data))
+        .or_else(|| {
+            crate::encoding::decode_prefix(&data[..data.len().min(4096)])
+                .and_then(|text| shebang(&text))
+        })
+    else {
         if let Some((_, ext)) = path.rsplit_once('.') {
             if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
                 inv.failures.push(failure(
@@ -642,6 +649,23 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
+    let mut failures = Vec::new();
+    if size <= LIMIT {
+        match crate::encoding::decode(&data) {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                // The file record names the bytes on disk, not their decoding.
+                digest.get_or_insert_with(|| format!("{:x}", Sha256::digest(&data)));
+                data = text;
+            }
+            Err(problem) if problem.marked => {
+                failures.push(crate::encoding::diagnostic(path, problem))
+            }
+            Err(problem) => inv
+                .warnings
+                .push(crate::encoding::diagnostic(path, problem)),
+        }
+    }
     if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
         return;
     }
@@ -659,11 +683,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }
-    let mut failures = Vec::new();
     if size > LIMIT {
         data.clear();
         failures.push(failure(path,"E_FILE_TOO_LARGE",format!("file is {size} bytes, above max parser input {LIMIT} bytes; content was never held in memory")));
-    } else if minified(&data) {
+    } else if failures.is_empty() && minified(&data) {
         failures.push(failure(
             path,
             "E_MINIFIED",
@@ -1042,6 +1065,10 @@ mod tests {
     }
 
     fn fixture(path: &str, code: &str) -> Inventory {
+        fixture_bytes(path, code.as_bytes())
+    }
+
+    fn fixture_bytes(path: &str, code: &[u8]) -> Inventory {
         let mut inv = Inventory {
             full: true,
             key: "fixture".into(),
@@ -1051,13 +1078,80 @@ mod tests {
             &mut inv,
             path,
             Contents {
-                data: code.as_bytes().to_vec(),
+                data: code.to_vec(),
                 size: code.len(),
                 digest: None,
             },
         );
         crate::populate(&mut inv);
         inv
+    }
+
+    #[test]
+    fn other_encodings_yield_the_symbols_of_their_utf8_twin() {
+        let text = "class Grüße:\n    def größe(self):\n        return 1\n";
+        let names = |inv: &Inventory| -> Vec<String> {
+            inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| format!("{} {}", s.qualified_name.as_str(), s.signature))
+                .collect()
+        };
+        let twin = fixture("twin.py", text);
+        assert_eq!(
+            names(&twin),
+            ["Grüße class Grüße", "Grüße.größe def größe(self)"]
+        );
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        let latin: Vec<u8> = text
+            .chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap())
+            .collect();
+        for data in [utf16, latin] {
+            let inv = fixture_bytes("twin.py", &data);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert_eq!(names(&inv), names(&twin));
+            // The file record still describes the bytes on disk.
+            assert_eq!(inv.files[0].bytes, data.len());
+            assert_eq!(inv.files[0].blob, format!("{:x}", Sha256::digest(&data)));
+        }
+        // Unmarked text in another encoding (a byte Windows-1252 leaves
+        // unassigned; Shift-JIS punctuation 、。 is 81 41 81 42) is parsed as
+        // it is, as before decoding, so its ASCII identifiers survive.
+        for data in [
+            b"def plain():\n    return '\x81'\n".as_slice(),
+            b"# \x81\x41\x81\x42\ndef plain():\n    return 1\n",
+        ] {
+            let inv = fixture_bytes("other.py", data);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert!(!inv.files[0].skip);
+            assert_eq!(names(&inv), ["plain def plain()"]);
+            assert_eq!(inv.warnings.len(), 1, "{:?}", inv.warnings);
+            assert_eq!(inv.warnings[0].code, "W_UNDECODED_SOURCE");
+            assert_eq!(inv.warnings[0].file_path, "other.py");
+        }
+        // An extensionless UTF-16 script routes by its decoded shebang.
+        let script: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(
+                "#!/usr/bin/env python3\ndef tool():\n    return 1\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect();
+        let inv = fixture_bytes("bin/tool", &script);
+        assert_eq!(inv.files.len(), 1);
+        assert_eq!(inv.files[0].language, "Python");
+        assert_eq!(names(&inv), ["tool def tool()"]);
+        // A byte-order mark that misdescribes the file: nothing to parse.
+        let inv = fixture_bytes("bad.py", b"\xff\xfed\x00e\x00f");
+        assert!(inv.files[0].symbols.is_empty() && inv.files[0].skip);
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_UNSUPPORTED_ENCODING");
+        assert_eq!(inv.failures[0].file_path, "bad.py");
     }
 
     #[test]

@@ -25,7 +25,7 @@ import targets  # noqa: E402
 
 SHA = "a" * 40
 OTHER_SHA = "c" * 40
-TARGETS = (targets.WINDOWS_AMD64, targets.DARWIN_ARM64)
+TARGETS = tuple(targets.TARGETS.values())
 
 
 def go_version(target):
@@ -49,7 +49,7 @@ class Workspace:
         go.write_bytes(b"fake go")
         self.go = str(go)
         self.binary_name = "heavy" + target.binary_suffix
-        self.limit = 30000 if target is targets.WINDOWS_AMD64 else 262144
+        self.limit = min(262144, target.command_line_limit_maximum) if target.posix else 30000
 
     def go_environment(self):
         return json.dumps({**self.target.environment, "GOTOOLDIR": str(self.tool_directory)})
@@ -118,6 +118,17 @@ class FakePrepareCommands:
 
 
 class PrepareGuaranteeTests(unittest.TestCase):
+    def test_linux_plan_uses_native_binaries_and_bounds_each_argument(self):
+        settings = plan_shards.load_settings(SCRIPT_DIR / "settings.linux-amd64.json")
+        target = plan_shards.settings_target(settings)
+        self.assertIs(target, targets.LINUX_AMD64)
+        self.assertEqual(target.environment, {"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "1"})
+        self.assertEqual(target.host_platform, "linux")
+        self.assertEqual(target.binary_suffix, ".test")
+        self.assertTrue(target.valid_command_line_limit(settings["commandLineLimit"]))
+        self.assertFalse(target.valid_command_line_limit(131073))
+
+
     def run_prepare(self, target, adjust=None, expected_sha=SHA, test_mains=None):
         w = Workspace(self, target)
         settings = {
@@ -199,7 +210,7 @@ class PrepareGuaranteeTests(unittest.TestCase):
 
     def test_toolchain_for_another_target_is_refused(self):
         def other_target(fake):
-            fake.environment = json.dumps({"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "1", "GOTOOLDIR": "/x"})
+            fake.environment = json.dumps({"GOOS": "linux", "GOARCH": "arm64", "CGO_ENABLED": "1", "GOTOOLDIR": "/x"})
 
         self.refused(RuntimeError, "unexpected target Go environment", adjust=other_target)
 

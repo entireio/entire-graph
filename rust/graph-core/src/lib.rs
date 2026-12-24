@@ -6,6 +6,7 @@ mod c;
 mod declaration_tests;
 mod dotnet;
 mod edges;
+mod encoding;
 mod fallback;
 mod hcl;
 mod inventory;

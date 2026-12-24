@@ -1,0 +1,107 @@
+{
+ "comment": "Shared by the Rust core (rust/graph-core/src/encoding.rs) and the Go host (internal/sem/source_encoding.go): both decode source text by this one rule. A case with error is not decoded; marked says whether a byte-order mark declared the encoding (the Rust core then skips the file) or not (the file is parsed as it is).",
+ "cases": [
+  {
+   "name": "utf-8 is unchanged",
+   "input_hex": "636c617373204772c3bcc39f653a0a20202020646566206772c3b6c39f652873656c66293a0a202020202020202072657475726e2027e282ac270d0a"
+  },
+  {
+   "name": "ascii is unchanged",
+   "input_hex": "64656620706c61696e28293a0a2020202072657475726e20310a"
+  },
+  {
+   "name": "nul inside utf-8 is unchanged",
+   "input_hex": "78203d202700270a"
+  },
+  {
+   "name": "utf-8 byte-order mark is unchanged",
+   "input_hex": "efbbbf646566206628293a20706173730a"
+  },
+  {
+   "name": "mostly utf-8 with a stray byte is unchanged",
+   "input_hex": "636c617373204772c3bcc39f653a0a20202020646566206772c3b6c39f652873656c66293a0a202020202020202072657475726e2027e282ac270d0a2320737472617920e920627974650a"
+  },
+  {
+   "name": "utf-16le with a byte-order mark",
+   "input_hex": "fffe63006c00610073007300200047007200fc00df0065003a000a002000200020002000640065006600200067007200f600df0065002800730065006c00660029003a000a0020002000200020002000200020002000720065007400750072006e0020002700ac2027000d000a00",
+   "want": "class Grüße:\n    def größe(self):\n        return '€'\r\n"
+  },
+  {
+   "name": "utf-16be with a byte-order mark",
+   "input_hex": "feff0063006c00610073007300200047007200fc00df0065003a000a002000200020002000640065006600200067007200f600df0065002800730065006c00660029003a000a0020002000200020002000200020002000720065007400750072006e0020002720ac0027000d000a",
+   "want": "class Grüße:\n    def größe(self):\n        return '€'\r\n"
+  },
+  {
+   "name": "utf-16 surrogate pair",
+   "input_hex": "fffe780020003d00200027003dd800de27000a00",
+   "want": "x = '😀'\n"
+  },
+  {
+   "name": "utf-32le with a byte-order mark",
+   "input_hex": "fffe0000630000006c000000610000007300000073000000200000004700000072000000fc000000df000000650000003a0000000a00000020000000200000002000000020000000640000006500000066000000200000006700000072000000f6000000df000000650000002800000073000000650000006c00000066000000290000003a0000000a000000200000002000000020000000200000002000000020000000200000002000000072000000650000007400000075000000720000006e0000002000000027000000ac200000270000000d0000000a000000",
+   "want": "class Grüße:\n    def größe(self):\n        return '€'\r\n"
+  },
+  {
+   "name": "utf-32be with a byte-order mark",
+   "input_hex": "0000feff000000630000006c000000610000007300000073000000200000004700000072000000fc000000df000000650000003a0000000a00000020000000200000002000000020000000640000006500000066000000200000006700000072000000f6000000df000000650000002800000073000000650000006c00000066000000290000003a0000000a000000200000002000000020000000200000002000000020000000200000002000000072000000650000007400000075000000720000006e0000002000000027000020ac000000270000000d0000000a",
+   "want": "class Grüße:\n    def größe(self):\n        return '€'\r\n"
+  },
+  {
+   "name": "windows-1252",
+   "input_hex": "636c617373204772fcdf653a0a20202020646566206772f6df652873656c66293a0a202020202020202072657475726e202780270d0a",
+   "want": "class Grüße:\n    def größe(self):\n        return '€'\r\n"
+  },
+  {
+   "name": "windows-1252 punctuation",
+   "input_hex": "73203d209371756f746564942096206f6b850a",
+   "want": "s = “quoted” – ok…\n"
+  },
+  {
+   "name": "utf-16 without a byte-order mark",
+   "input_hex": "63006c00610073007300200047007200fc00df0065003a000a002000200020002000640065006600200067007200f600df0065002800730065006c00660029003a000a0020002000200020002000200020002000720065007400750072006e0020002700ac2027000d000a00",
+   "error": "byte-order mark",
+   "marked": false
+  },
+  {
+   "name": "byte unassigned in windows-1252",
+   "input_hex": "78203d202781e9270a",
+   "error": "0x81",
+   "marked": false
+  },
+  {
+   "name": "utf-16 with an odd length",
+   "input_hex": "fffe6100620078",
+   "error": "odd number",
+   "marked": true
+  },
+  {
+   "name": "utf-16 unpaired surrogate",
+   "input_hex": "fffe00d86100",
+   "error": "unpaired surrogate",
+   "marked": true
+  },
+  {
+   "name": "utf-32 length not a multiple of four",
+   "input_hex": "fffe0000610000",
+   "error": "multiple of four",
+   "marked": true
+  },
+  {
+   "name": "utf-32 code point out of range",
+   "input_hex": "0000feff00110000",
+   "error": "invalid code point",
+   "marked": true
+  },
+  {
+   "name": "windows-1252 holding an accidental utf-8 sequence",
+   "input_hex": "64656620636166e928293a2072657475726e20312020232093636166e985940a",
+   "want": "def café(): return 1  # “café…”\n"
+  },
+  {
+   "name": "shift-jis comment is parsed as is",
+   "input_hex": "64656620706c61696e28293a20202320814181420a",
+   "error": "0x81",
+   "marked": false
+  }
+ ]
+}
