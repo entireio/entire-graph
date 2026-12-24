@@ -3,44 +3,73 @@ package cli
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 // resolveRepoCacheDir is resolveCacheDir for a command that works on one
 // repository. Two things differ from the plain precedence:
 //
 //   - A relative cache path (from --cache-dir or ENTIRE_PLUGIN_DATA_DIR) is
-//     resolved against the repository root, not the directory the command runs
-//     from. Otherwise `index` at the root and `query --repo ..` from a
+//     resolved against the checkout's top level, not the directory the command
+//     runs from nor a subdirectory named by --repo. Otherwise `index` at the root and `query --repo ..` from a
 //     subfolder each make their own cache and the index never warms the query.
 //   - A cache directory that lands inside the repository is added to the
 //     repository's `info/exclude`, so `git status` stays clean and the
 //     working-tree walk (which honours Git's standard excludes) never indexes
 //     the cache's own files as source.
 //
-// Failing to write the exclude entry never fails the command: the cache still
-// works, it is only visible to Git.
+// The top level is found on the filesystem (the nearest ancestor holding a
+// `.git` entry), so a cache outside the checkout costs no Git subprocess. Git
+// runs only to locate info/exclude, and only after the provider's metadata
+// guard accepts the checkout: metadata that could reach off the local
+// filesystem gets no exclude entry rather than a Git call. Failing to write
+// the entry never fails the command: the cache still works, it is only
+// visible to Git.
 func resolveRepoCacheDir(ctx context.Context, repo, flagValue, pluginDataDir string) string {
 	dir := resolveCacheDir(flagValue, pluginDataDir)
 	if dir == "" || repo == "" {
 		return dir
 	}
-	root, err := filepath.Abs(repo)
+	abs, err := filepath.Abs(repo)
 	if err != nil {
 		return dir
+	}
+	root, inCheckout := checkoutTopLevel(abs)
+	if !inCheckout {
+		root = abs
 	}
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(root, dir)
 	}
 	dir = filepath.Clean(dir)
-	if rel, ok := cacheDirInsideRepo(root, dir); ok && !strings.ContainsAny(rel, "\n\r") {
+	if !inCheckout {
+		return dir
+	}
+	if rel, ok := cacheDirInsideRepo(root, dir); ok && !strings.ContainsAny(rel, "\n\r") &&
+		sem.EnsureGitMetadataSafeForSubprocess(root) == nil {
 		_ = excludeCacheDirFromRepo(ctx, root, rel)
 	}
 	return dir
+}
+
+// checkoutTopLevel is the nearest ancestor of dir (dir included) holding a
+// `.git` entry, looked for along the named path first and then along the
+// resolved one, so a --repo that is a link into a checkout still finds it.
+func checkoutTopLevel(dir string) (string, bool) {
+	if top, ok := gitEntryAncestor(dir); ok {
+		return top, true
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil || resolved == dir {
+		return "", false
+	}
+	return gitEntryAncestor(resolved)
 }
 
 // cacheDirInsideRepo reports the slash-separated path of dir below root, when
@@ -92,10 +121,16 @@ func evalExistingPrefix(path string) string {
 // excludeCacheDirFromRepo appends an anchored `/<rel>/` pattern to the
 // repository's info/exclude unless an equivalent line is already there.
 // info/exclude is local to the clone and never committed, so this changes
-// nothing a collaborator sees.
+// nothing a collaborator sees. An existing exclude entry that is not a regular
+// file (a planted symlink, say) is left alone rather than written through.
 func excludeCacheDirFromRepo(ctx context.Context, root, rel string) error {
 	path, err := gitutil.InfoExcludePath(ctx, root)
 	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	} else if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	existing, err := os.ReadFile(path)

@@ -65,13 +65,14 @@ rebuilds when neither the flag nor the variable is set. Repositories and
 worktrees sharing a cache root use keys to separate entries.
 
 For these repository commands a relative cache path, from the flag or the
-variable, is resolved against the repository root rather than the directory
-the command runs from, so `index` at the root warms `query --repo ..` run from
-a subfolder. A cache root inside the repository's work tree is added to the
-repository's `info/exclude` (the common one for linked worktrees): `git status`
-stays clean and working-tree reads never index cache files as source. That
-file is local to the clone and never committed. `stats` and `statusline` take
-a cache path as given.
+variable, is resolved against the checkout's top level rather than the
+directory the command runs from or a subdirectory named by `--repo`, so
+`index` at the root warms `query --repo ..` run from a subfolder. A cache root
+inside the repository's work tree is added to the repository's `info/exclude`
+(the common one for linked worktrees): `git status` stays clean and working-tree reads never index cache files as source. That
+file is local to the clone and never committed. Checkouts whose Git metadata
+the provider refuses get no entry. `statusline` resolves a relative cache path
+against the session's checkout; `stats` takes it as given.
 
 The caller-selected cache root is the filesystem trust boundary and may itself
 be a symlink. Beneath it, Entire Graph owns the family and version directories;

@@ -188,3 +188,77 @@ func TestInRepositoryCacheDirInLinkedWorktreeUsesCommonExclude(t *testing.T) {
 		t.Fatalf("git status in the linked worktree must stay clean, got:\n%s", status)
 	}
 }
+
+// A --repo naming a subdirectory still places a relative cache at the
+// checkout's top level, and the exclude entry is anchored there: Git anchors
+// info/exclude patterns at the top level, so a pattern computed from the
+// subdirectory would miss the cache and hide an unrelated root directory.
+func TestRelativeCacheDirWithSubdirectoryRepoUsesCheckoutTopLevel(t *testing.T) {
+	repo := cacheLocationRepo(t)
+	got := resolveRepoCacheDir(t.Context(), filepath.Join(repo, "pkg"), ".gc", "")
+	if want := filepath.Join(repo, ".gc"); got != want {
+		t.Fatalf("relative cache from a subdirectory --repo = %q, want the top-level %q", got, want)
+	}
+	write(t, repo, ".gc/entry.json", "{}\n")
+	write(t, repo, "pkg/.gc/control.json", "{}\n")
+	if status := gitStatusPorcelain(t, repo); status != "?? pkg/.gc/control.json\n" {
+		t.Fatalf("only the top-level cache may be excluded, git status:\n%s", status)
+	}
+}
+
+// Metadata the provider refuses to hand to Git must not reach Git through
+// the exclude step either: the cache is placed, but no exclude is written.
+func TestInRepositoryCacheDirSkipsExcludeWhenMetadataIsRefused(t *testing.T) {
+	repo := cacheLocationRepo(t)
+	configPath := filepath.Join(repo, ".git", "config")
+	config, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, append(config, []byte("[include]\n\tpath = ../other\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := resolveRepoCacheDir(t.Context(), repo, ".gc", ""), filepath.Join(repo, ".gc"); got != want {
+		t.Fatalf("cache dir = %q, want %q", got, want)
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude")); err == nil && strings.Contains(string(data), "/.gc/") {
+		t.Fatalf("refused metadata still got an exclude entry:\n%s", data)
+	}
+}
+
+// A planted info/exclude symlink is not written through.
+func TestExcludeCacheDirRefusesSymlinkedExcludeFile(t *testing.T) {
+	repo := cacheLocationRepo(t)
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(target, []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	excludePath := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.Remove(excludePath); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, excludePath); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	resolveRepoCacheDir(t.Context(), repo, ".gc", "")
+	if data, err := os.ReadFile(target); err != nil || string(data) != "outside\n" {
+		t.Fatalf("the symlink target was written through: %q, %v", data, err)
+	}
+}
+
+// The status line resolves a relative cache path against the session's
+// checkout, so it reads the entry `index` wrote even when it runs elsewhere.
+func TestStatuslineResolvesRelativeCacheDirAgainstSessionRepo(t *testing.T) {
+	repo := statuslineRepo(t)
+	t.Chdir(repo)
+	statuslineIndexAs(t, repo, ".gc", "full")
+	transcript := writeGrossCommandTranscript(t, repo, "ls", "a.go")
+	t.Chdir(t.TempDir())
+	want := "◤ entire graph · " + statuslineRepoSize + "\n"
+	if out := runStatuslineForTest(t, 120, ".gc", statuslineStdin(t, transcript, repo, "")); out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+}

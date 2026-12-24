@@ -222,7 +222,7 @@ these rules existed misses instead of re-emitting the paths it named.
   as the entry, and `entire graph statusline` reads it through `os.Root`,
   bounded at 4 KiB, to show the graph's size. Queries never modify repository source files. The
   cache directory you name is the trust boundary: it is resolved as given (a
-  relative path against the repository root) and may itself be a symlink. A
+  relative path against the checkout top level) and may itself be a symlink. A
   cache directory inside the work tree is listed in the clone-local
   `.git/info/exclude`, the only file outside the cache that caching writes. Everything below it is named by Entire Graph — a
   family, a version, and a SHA-256 digest. Writes open each family and version
