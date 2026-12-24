@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>buz4jc1gx</task-id>
+<tool-use-id>toolu_01S6udLr6nNrDbi1sTDgofsW</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/84a5f9c5-bc9a-4746-84d2-0521dc35bdec/tasks/buz4jc1gx.output</output-file>
+<status>completed</status>
+<summary>Background command "Build branch binaries (origin/main base)" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b06wjkilx</task-id>
+<tool-use-id>toolu_011qgiwzWR8TSm8q1ukpmubX</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/84a5f9c5-bc9a-4746-84d2-0521dc35bdec/tasks/b06wjkilx.output</output-file>
+<status>completed</status>
+<summary>Background command "Run the Rust test task" completed (exit code 0)</summary>
+</task-notification>
