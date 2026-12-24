@@ -262,11 +262,12 @@ Compared by bytes (the file falls back):
 - Any file with a syntax error, or with a literal, comment, tag or block left
   open, or a token that crosses a declaration's boundary (Razor
   `return 1;}int F()` on one line).
-- PowerShell with an expression in an expandable string (`"$(...)"`), a braced
+- PowerShell with a block comment holding another `<#`, an expression in an
+  expandable string (`"$(...)"`), a braced
   variable name (`${a#b}`), the stop-parsing token `--%`, curly quotes, a
   here-string opener with text after it or a closing line after a backtick, a
   comment marker not after whitespace (`a#b`, `(#`, or after a
-  backtick-escaped space), help written as `#` comments (`# .SYNOPSIS`), an
+  backtick-escaped space or line end), help written as `#` comments (`# .SYNOPSIS`), an
   Authenticode signature block, or text that is not UTF-8.
 - Markdown comments, compared as text, in a file that opens another HTML block
   (`<div>`, `</p>`, `<?php`, `<!DOCTYPE`), names a raw-text element such as

@@ -2199,6 +2199,11 @@ fn powershell_literal_and_escape_edits_are_reported() {
         ("function M {\n    <#\n    .SYNOPSIS\n    old\n    #>\n    return 1\n}\n", "old", "new"),
         ("function M {\n    # .SYNOPSIS\n    # old\n    return 1\n}\n", "old", "new"),
         ("function M {\n    return 1\n}\n# SIG # Begin signature block\n# MIIold\n# SIG # End signature block\n", "old", "new"),
+        // Block comments that nest, and a continuation over CRLF that joins
+        // the next line's `#` to a word.
+        ("function M {\n    <# outer <# inner #>\n    #> Write-Output old\n}\n", "old", "new"),
+        ("Write-Output a`\r\n#old\r\nfunction M {\r\n    return 1\r\n}\r\n", "old", "new"),
+        ("Write-Output a`\r\n<#old#>\r\nfunction M {\r\n    return 1\r\n}\r\n", "old", "new"),
         // Whitespace that separates command arguments.
         ("function M {\n    Write-Output a -b\n}\n", "a -b", "a-b"),
         ("function M {\n    Write-Output a .b\n}\n", "a .b", "a.b"),
@@ -2292,4 +2297,22 @@ fn change_keys_reuse_the_declaration_parse_tree() {
     assert_eq!(count("Lua", "a.lua", "function f()\n  return 1\nend\n"), 0);
     // C is declared by its own parser, which keeps no tree.
     assert_eq!(count("C", "a.c", "int f(void) {\n    return 1;\n}\n"), 1);
+}
+
+// A backtick escapes the line end after it, LF or CRLF, so a `#` that opens
+// the continued line is joined to the word before it, not a comment: the
+// PowerShell table must not drop it (it gives the file no keys instead).
+#[test]
+fn powershell_continued_line_marker_is_not_dropped_as_a_comment() {
+    let syntax = crate::syntax::change::lexical::syntax("PowerShell").unwrap();
+    for src in [
+        "Write-Output a`\n#old\n",
+        "Write-Output a`\r\n#old\r\n",
+        "Write-Output a`\r\n<#old#>\r\n",
+        "Write-Output a` #old\r\n",
+    ] {
+        let kept = crate::syntax::change::lexical::tokens(&syntax, src.as_bytes())
+            .is_none_or(|tokens| tokens.iter().any(|t| src[t.clone()].contains("old")));
+        assert!(kept, "{src:?}: the continued line was dropped");
+    }
 }

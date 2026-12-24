@@ -658,15 +658,17 @@ impl<'a> Source<'a> {
     fn coding_end(&self) -> usize {
         *self.coding_end.get_or_init(|| {
             let src = self.src;
-            let end = src
-                .iter()
-                .enumerate()
-                .filter(|(_, &b)| b == b'\n')
-                .nth(1)
-                .map_or(src.len(), |(i, _)| i);
-            #[cfg(test)]
-            CODING_BYTES_READ.with(|n| n.set(n.get() + (end + 1).min(src.len())));
-            end
+            let mut newlines = 0;
+            src.iter()
+                .inspect(|_| {
+                    #[cfg(test)]
+                    CODING_BYTES_READ.with(|n| n.set(n.get() + 1));
+                })
+                .position(|&b| {
+                    newlines += usize::from(b == b'\n');
+                    newlines == 2
+                })
+                .unwrap_or(src.len())
         })
     }
 
@@ -692,16 +694,10 @@ impl<'a> Source<'a> {
             CGO_STEPS.with(|n| n.set(n.get() + 1));
             passed.push(at);
             let rest = src[at..].trim_ascii_start();
-            let next = src.len() - rest.len();
-            if rest.starts_with(b"//") {
-                at = next + rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
-            } else if rest.starts_with(b"/*") {
-                match rest.windows(2).position(|w| w == b"*/") {
-                    Some(close) => at = next + close + 2,
-                    None => break false,
-                }
-            } else {
-                break imports_c(rest);
+            match go_comment(rest) {
+                Some(Some(len)) => at = src.len() - rest.len() + len,
+                Some(None) => break imports_c(rest),
+                None => break false,
             }
         };
         for at in passed {
@@ -1164,19 +1160,28 @@ fn stringifying_macro_rules(src: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
+// The length of the Go comment `rest` opens with: Some(None) when it opens
+// with no comment, None when it opens an unclosed block comment.
+fn go_comment(rest: &[u8]) -> Option<Option<usize>> {
+    if rest.starts_with(b"//") {
+        Some(Some(
+            rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len()),
+        ))
+    } else if rest.starts_with(b"/*") {
+        Some(Some(rest.windows(2).position(|w| w == b"*/")? + 2))
+    } else {
+        Some(None)
+    }
+}
+
 // The source after leading whitespace and comments; None inside an
 // unclosed block comment.
 fn skip_go_comments(mut rest: &[u8]) -> Option<&[u8]> {
     loop {
         rest = rest.trim_ascii_start();
-        if rest.starts_with(b"//") {
-            let line = rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
-            rest = &rest[line..];
-        } else if rest.starts_with(b"/*") {
-            let close = rest.windows(2).position(|w| w == b"*/")?;
-            rest = &rest[close + 2..];
-        } else {
-            return Some(rest);
+        match go_comment(rest)? {
+            Some(len) => rest = &rest[len..],
+            None => return Some(rest),
         }
     }
 }
@@ -2186,8 +2191,9 @@ pub(crate) mod lexical {
             })
     }
 
-    // PowerShell: curly quotes (PowerShell reads them as quotes), braced
-    // variable names (`${a#b}` holds any byte), the stop-parsing token
+    // PowerShell: a block comment holding another `<#`, whose nesting this
+    // table does not model, curly quotes (PowerShell reads them as quotes),
+    // braced variable names (`${a#b}` holds any byte), the stop-parsing token
     // `--%`, a here-string opener with text after it on its line, help
     // written as `#` comments (`# .SYNOPSIS`) and Authenticode signature
     // blocks, both read by tools line by line, are not modelled. Text that
@@ -2203,6 +2209,15 @@ pub(crate) mod lexical {
             || text.contains("# SIG # Begin signature block")
         {
             return true;
+        }
+        let mut rest = text;
+        while let Some(open) = rest.find("<#") {
+            let body = &rest[open + 2..];
+            let close = body.find("#>").unwrap_or(body.len());
+            if body[..close].contains("<#") {
+                return true;
+            }
+            rest = &body[close..];
         }
         text.lines().any(|line| {
             let line = line.trim_start();
@@ -2519,7 +2534,14 @@ pub(crate) mod lexical {
         }
         let sure = |at: usize| {
             if syntax.marker_after_space {
-                at == 0 || (src[at - 1].is_ascii_whitespace() && (at < 2 || src[at - 2] != b'`'))
+                // The whitespace must not be escaped: `` ` `` before a space,
+                // a line feed, or a carriage return and line feed.
+                let escaped = (at >= 2 && src[at - 2] == b'`')
+                    || (at >= 3
+                        && src[at - 1] == b'\n'
+                        && src[at - 2] == b'\r'
+                        && src[at - 3] == b'`');
+                at == 0 || (src[at - 1].is_ascii_whitespace() && !escaped)
             } else {
                 at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1])
             }
