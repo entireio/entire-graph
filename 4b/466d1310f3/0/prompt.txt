@@ -1,0 +1,11 @@
+You are a read-only investigation worker for `entireio/entire-graph`, running headless in the primary checkout `/Users/thomi/Projects/entire-graph`. Do not edit, commit, push, switch branches, or write inside any repository checkout. Write scratch output only under a new directory in `$TMPDIR`. You run unattended.
+
+Question: the Semantic diff CI action on commit `12a9990d4dc242fd256c381fc9dc58052fd4fa41` (branch `chore/claude-hooks-current`, base `e9466beb81ea9bf17eafd63dd0e041f76db5f0c7`) printed, for every entity, "Limitation: graph evidence is incomplete because this snapshot has partial failures". Which files does Entire Graph fail to parse or index in that snapshot, and why (the machine-readable failure code and message for each)?
+
+How:
+- Use the `main` build of the CLI at `/Users/thomi/.cache/entire-graph-orchestrator/main-0cb94d011/entire-graph` (Rust companion beside it; leave `ENTIRE_GRAPH_ENGINE` unset). Take flags from its `--help`. Do not use the installed `entire graph` plugin.
+- First read `.github/workflows` on that commit (`git show 12a9990d4:<path>`) to see exactly which command, profile and flags the Semantic diff action runs, so your reproduction uses the same ones.
+- The commit is checked out in the worktree `/Users/thomi/.cache/entire-graph-orchestrator/wt-claude-hooks` (read-only for you). Produce the partial-failure list for that commit, e.g. with `snapshot --repo <that worktree> --format ndjson` (committed tree) and by filtering the header / partial-failure / diagnostic records, or `query --format json` completeness output, or `health`, whichever exposes them. Use `--cache-dir` under your scratch directory so you write no cache into the repository.
+- Say whether the same partial failures exist on the base commit (i.e. they pre-date this change) and whether `.claude/settings.json` is among them.
+
+Final report (last printed message): the exact command(s) you ran; the count of partial failures; a table of file, failure code, message (group if more than 30, with counts per code and per directory, and list the first 30); whether they are in the base too; and one sentence on whether the `risk` output gives any way to see this list. Add a "Graph faults met" section if a command misbehaved.
