@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "71435c42ea81",
+  "strategy": "manual-commit",
+  "branch": "codex/3476-kotlin-php-decls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/provider.go",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/syntax/extra.rs",
+    "rust/graph-core/src/syntax/mask.rs",
+    "rust/graph-core/src/syntax/tests.rs",
+    "rust/graph-core/tests/data/grammar-pin/php.php"
+  ],
+  "sessions": [
+    {
+      "metadata": "/71/435c42ea81/0/metadata.json",
+      "transcript": "/71/435c42ea81/0/full.jsonl",
+      "compact_transcript": "/71/435c42ea81/0/transcript.jsonl",
+      "content_hash": "/71/435c42ea81/0/content_hash.txt",
+      "prompt": "/71/435c42ea81/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 371,
+    "cache_creation_tokens": 328676,
+    "cache_read_tokens": 34795045,
+    "output_tokens": 135780,
+    "api_call_count": 185
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "408d872d00b180d63314c41844c5962f3736112f"
+  ]
+}
