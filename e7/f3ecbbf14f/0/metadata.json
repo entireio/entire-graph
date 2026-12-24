@@ -1,0 +1,84 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "e7f3ecbbf14f",
+  "session_id": "01a2a546-4cb1-7a43-a671-98eaffae529a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T05:21:41.977815Z",
+  "branch": "rfd/reference-positions",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "bench/scip/integrated.md",
+    "bench/scip/profile.md",
+    "docs/adr/0006-reference-positions.md",
+    "docs/snapshot-format.md",
+    "internal/cli/help.go",
+    "internal/cli/scip_sites_test.go",
+    "internal/sem/compact_snapshot.go",
+    "internal/sem/provider.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/scip_sites.go",
+    "internal/sem/scip_sites_test.go",
+    "rust/graph-core/src/edges/full_c.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/julia.rs",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/edges/scip.rs",
+    "rust/graph-core/src/edges/specialists.rs",
+    "rust/graph-core/tests/scip_positions.rs",
+    "rust/graph-core/tests/scip_positions/specialists.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "98314f101077",
+  "previous_checkpoint_id": "e9154b2fa7f0",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 23591,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2930843,
+    "output_tokens": 3919,
+    "api_call_count": 62,
+    "subagent_tokens": {
+      "input_tokens": 264293,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 33649014,
+      "output_tokens": 55816,
+      "api_call_count": 295
+    },
+    "subagent_tokens_complete": true
+  },
+  "session_token_usage": {
+    "input_tokens": 607141,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 83758241,
+    "output_tokens": 70514,
+    "api_call_count": 574,
+    "subagent_tokens": {
+      "input_tokens": 3206280,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 243916750,
+      "output_tokens": 416532,
+      "api_call_count": 2087
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 709,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 709,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  }
+}

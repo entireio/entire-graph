@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "01a2a66b-8915-7d03-a406-067c55204254",
+  "agent_id": "01a2a66b-8915-7d03-a406-067c55204254",
+  "subagent_type": "worker",
+  "files": [
+    ".github/workflows/test.yml"
+  ],
+  "token_usage": {
+    "input_tokens": 19221,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1861742,
+    "output_tokens": 3249,
+    "api_call_count": 35
+  },
+  "started_at": "2026-12-23T20:59:56.079889-08:00",
+  "completed_at": "2026-12-23T21:21:35.343125-08:00"
+}
