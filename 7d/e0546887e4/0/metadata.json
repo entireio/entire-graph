@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7de0546887e4",
+  "session_id": "6a5776ba-4f8b-4de9-a839-1cbaf9b3554e",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T12:44:14.794582Z",
+  "branch": "codex/3452-diff-real-changes",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/raw_change_tests.rs",
+    "rust/graph-core/src/syntax/change.rs",
+    "rust/graph-core/src/syntax/change_markup.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "dba76e245587",
+  "previous_checkpoint_id": "440bd0d88d50",
+  "checkpoint_transcript_start": 5033,
+  "transcript_lines_at_start": 5033,
+  "compact_transcript_start": 677,
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 16190,
+    "cache_read_tokens": 1710117,
+    "output_tokens": 7092,
+    "api_call_count": 16
+  },
+  "session_token_usage": {
+    "input_tokens": 1158,
+    "cache_creation_tokens": 1406225,
+    "cache_read_tokens": 272765138,
+    "output_tokens": 524947,
+    "api_call_count": 578
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 51
+  }
+}
