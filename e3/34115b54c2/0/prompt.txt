@@ -1,0 +1,8 @@
+<task-notification>
+<task-id>bvsc0bcem</task-id>
+<tool-use-id>toolu_01RYzFRx1DMH8rT9PYiv27xk</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/bvsc0bcem.output</output-file>
+<status>killed</status>
+<summary>Background command "A='^(Code review|Security review|Trail Review \(Graph\))'; sleep 60; until ! gh pr checks 509 2&gt;/dev/null | grep -qE "pending|queued"; do sleep 60; done; gh pr checks 509 2&gt;&amp;1 | grep -v mise | awk -F'\t' '$2!="pass" &amp;&amp; $2!="skipping"'; echo checks-done; until [ $(entire trail finding 3452 2&gt;&amp;1 | grep -E "$A" | grep -c "succeeded  d2a5decc") -ge 3 ]; do sleep 60; done; entire trail finding 3452 2&gt;&amp;1 | grep -v mise | grep -E "Open findings|$A|  01M"; gh pr view 509 --json mergeable -q .mergeable" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped.</note>
+</task-notification>
