@@ -928,7 +928,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                         false,
                     ));
                 }
-                for c in re!(r"\bcatch\s*\(([^)$]*)\$").captures_iter(&masked) {
+                for c in re!(r"\bcatch\s*\(([^)$]*)[$)]").captures_iter(&masked) {
                     let m = c.get(1).unwrap();
                     let mut offset = m.start();
                     for part in m.as_str().split('|') {
@@ -1330,7 +1330,7 @@ fn shadowed(
         return Vec::new();
     };
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
-    let mut ranges = Vec::new();
+    let mut blocks = Vec::new();
     for (i, _) in body.match_indices(name) {
         let b = body.as_bytes();
         if i > 0 && word(b[i - 1]) || b.get(i + name.len()).copied().is_some_and(word) {
@@ -1376,53 +1376,47 @@ fn shadowed(
                 || !token.is_empty() && !keyword(token))
             && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'));
         if parameter || keyword_before("var") {
-            ranges.push(scope);
-        } else if keyword_before("const")
-            || keyword_before("let")
-            || typed
-            || after.starts_with(":=")
-        {
-            // A block-scoped binding hides the name from its declaration to
-            // the end of the innermost block around it.
-            ranges.push((at, block_end(masked.as_bytes(), scope, at)));
+            return vec![scope];
+        }
+        if keyword_before("const") || keyword_before("let") || typed || after.starts_with(":=") {
+            blocks.push(at);
         }
     }
-    ranges
+    // A block-scoped binding hides the name from its declaration to the end
+    // of the innermost block around it; one pass finds every block.
+    block_ends(masked.as_bytes(), scope, &blocks)
+        .into_iter()
+        .zip(blocks)
+        .map(|(end, at)| (at, end))
+        .collect()
 }
 
-// The end of the innermost brace block around `at` inside `scope`, or the
-// end of the scope when `at` lies in none.
-fn block_end(b: &[u8], scope: (usize, usize), at: usize) -> usize {
-    let mut depth = 0usize;
-    let mut open = None;
-    for i in (scope.0..at).rev() {
-        match b[i] {
-            b'}' => depth += 1,
-            b'{' if depth > 0 => depth -= 1,
-            b'{' => {
-                open = Some(i);
-                break;
-            }
-            _ => {}
+// The end of the innermost brace block around each position of `at`
+// (sorted) inside `scope`, or the end of the scope for a position in none,
+// found in one pass over the scope.
+fn block_ends(b: &[u8], scope: (usize, usize), at: &[usize]) -> Vec<usize> {
+    let mut open = vec![None; at.len()];
+    let mut close = HashMap::new();
+    let mut stack = Vec::new();
+    let mut next = 0;
+    for (i, &c) in b.iter().enumerate().take(scope.1).skip(scope.0) {
+        while next < at.len() && at[next] <= i {
+            open[next] = stack.last().copied();
+            next += 1;
         }
-    }
-    if open.is_none() {
-        return scope.1;
-    }
-    let mut depth = 1usize;
-    for (i, &c) in b.iter().enumerate().take(scope.1).skip(at) {
         match c {
-            b'{' => depth += 1,
+            b'{' => stack.push(i),
             b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return i;
+                if let Some(o) = stack.pop() {
+                    close.insert(o, i);
                 }
             }
             _ => {}
         }
     }
-    scope.1
+    open.into_iter()
+        .map(|o| o.and_then(|o| close.get(&o).copied()).unwrap_or(scope.1))
+        .collect()
 }
 
 // Whether `at` lies in one of the ranges where a binding hides a name.

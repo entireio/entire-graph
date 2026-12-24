@@ -892,3 +892,28 @@ fn block_locals_and_default_exports_keep_their_reads() {
         ])
     );
 }
+
+// A PHP 8 catch without a variable names its type too.
+#[test]
+fn a_php_catch_without_a_variable_names_its_type() {
+    let rows = edges(
+        "PHP",
+        &[(
+            "src/A.php",
+            "<?php\nnamespace App;\nclass NotFound extends \\Exception {}\nclass Svc {\n    public function run() { try { work(); } catch (NotFound) {} }\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Svc.run USES_TYPE NotFound"]));
+}
+
+// Many block-scoped declarations of a name cost one pass over the scope.
+#[test]
+fn many_block_locals_stay_linear() {
+    let mut body = String::from("export const X = 1;\nexport function f() {\n");
+    for _ in 0..20000 {
+        body.push_str("{ let X = 1; }\n");
+    }
+    body.push_str("return X;\n}\n");
+    let rows = edges("TypeScript", &[("src/a.ts", &body)]);
+    assert_eq!(rows, want(&["f READS_FIELD X"]));
+}

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 // TestImpactListsHoldingTypesAndConstantReaders runs impact over the
@@ -153,4 +155,25 @@ func impactSectionHas(section impactSection, qualifiedName, direction string) bo
 		}
 	}
 	return false
+}
+
+// A reader in a file that failed to parse is never confirmed evidence.
+func TestImpactReadersInAFlaggedFileArePartial(t *testing.T) {
+	t.Parallel()
+	focus := neighborEndpoint{ID: "c", Name: "LIMIT", FilePath: "c.ts"}
+	response := impactResponse{
+		Focus: &focus,
+		Readers: &impactSection{Entries: []impactEntry{{
+			Endpoint:      neighborEndpoint{ID: "r", Name: "read", FilePath: "broken.ts"},
+			Relation:      "READS_FIELD",
+			EvidenceState: sem.EvidenceConfirmed,
+		}}},
+	}
+	header := sem.SnapshotHeader{PartialFailures: []sem.PartialFailure{{
+		Code: "E_PARSE_ERROR", FilePath: "broken.ts", EffectScope: "file",
+	}}}
+	finalizeImpactEvidence(&response, &header)
+	if got := response.Readers.Entries[0].EvidenceState; got == sem.EvidenceConfirmed {
+		t.Fatalf("reader in a flagged file kept %q", got)
+	}
 }

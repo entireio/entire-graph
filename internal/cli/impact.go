@@ -1240,8 +1240,12 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		return
 	}
 	flagged := flaggedSourceFiles(header.PartialFailures)
-	for _, section := range []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
-		&response.DataFlows, &response.CoChanges, &response.Siblings} {
+	sections := []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
+		&response.DataFlows, &response.CoChanges, &response.Siblings}
+	if response.Readers != nil {
+		sections = append(sections, response.Readers)
+	}
+	for _, section := range sections {
 		for i := range section.Entries {
 			entry := &section.Entries[i]
 			entry.EvidenceState = capEdgeEvidence(entry.EvidenceState, flagged, response.Focus.FilePath, entry.Endpoint.FilePath)
