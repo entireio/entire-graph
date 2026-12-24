@@ -981,3 +981,20 @@ fn typed_group_entries_and_destructuring_hide_the_constant() {
     );
     assert_eq!(rows, want(&["e READS_FIELD LIMIT", "g READS_FIELD LIMIT"]));
 }
+
+// Brackets passed to a call in an arrow body read the constant; a nested
+// pattern binds it.
+#[test]
+fn call_arguments_read_and_nested_patterns_bind() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT } from \"./c\";\nexport const h = () => f([1, LIMIT]);\nexport const k = (x: any) => g(x, { a: LIMIT }, [LIMIT]);\nexport function n(o: any) { const { a: { LIMIT } } = o; return LIMIT; }\nexport const p = ([LIMIT]: number[]) => LIMIT;\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["h READS_FIELD LIMIT", "k READS_FIELD LIMIT"]));
+}

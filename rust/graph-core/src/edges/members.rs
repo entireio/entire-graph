@@ -1339,8 +1339,13 @@ fn shadowed(
     };
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
     let mut blocks = Vec::new();
-    // The declaration's own header ends at its first brace.
+    // The declaration's own header ends at its first brace; a parameter
+    // list ends there or at an arrow, whichever comes first.
     let open = body.find('{').unwrap_or(0);
+    let header = match (body.find('{'), body.find("=>")) {
+        (Some(a), Some(b)) => a.min(b),
+        (a, b) => a.or(b).unwrap_or(0),
+    };
     for (i, _) in body.match_indices(name) {
         let b = body.as_bytes();
         if i > 0 && word(b[i - 1]) || b.get(i + name.len()).copied().is_some_and(word) {
@@ -1386,7 +1391,7 @@ fn shadowed(
                 || !token.is_empty() && !keyword(token))
             && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'));
         // A destructuring pattern, `const { LIMIT } = o` or `[a, LIMIT]`.
-        let pattern = destructured(body, i, after);
+        let pattern = destructured(body, i, after, header);
         if parameter || keyword_before("var") || pattern == Some(Pattern::Parameter) {
             return vec![scope];
         }
@@ -1461,14 +1466,26 @@ enum Pattern {
 }
 
 // Whether the name at `i` of `body` is bound by a destructuring pattern:
-// inside an unclosed `{` or `[` that a declaration keyword or a parameter
-// list opens, in a binding position (not an object value or a key).
-fn destructured(body: &str, i: usize, after: &str) -> Option<Pattern> {
+// inside an unclosed `{` or `[` that a declaration keyword or the
+// callable's own parameter list opens, in a binding position (not an object
+// value or a key). `header` is where the parameter list ends: the first `{`
+// or `=>` of the declaration.
+fn destructured(body: &str, i: usize, after: &str, header: usize) -> Option<Pattern> {
     let before = body[..i].trim_end();
     if !before.ends_with(['{', '[', ',', ':']) || !after.starts_with([',', '}', ']', '=']) {
         return None;
     }
-    if after.starts_with('=') && after.starts_with("==") {
+    if after.starts_with("==") || after.starts_with("=>") {
+        return None;
+    }
+    pattern_at(body, i, header, 0)
+}
+
+// The pattern whose unclosed `{` or `[` encloses byte `i`, if a declaration
+// keyword or the parameter list opens it, directly or around an enclosing
+// pattern, `{ a: { LIMIT } }`.
+fn pattern_at(body: &str, i: usize, header: usize, nesting: usize) -> Option<Pattern> {
+    if nesting > 16 {
         return None;
     }
     let floor = i.saturating_sub(4096);
@@ -1491,16 +1508,12 @@ fn destructured(body: &str, i: usize, after: &str) -> Option<Pattern> {
                 if keyword {
                     return Some(Pattern::Local(head.len()));
                 }
-                // A pattern nested in another pattern, `{ a: { LIMIT } }`.
-                if head.ends_with(':') || head.ends_with(',') && depth == 0 {
-                    if let Some(outer) = destructured(body, p, &body[p..]) {
-                        return Some(outer);
-                    }
+                // The callable's own parameter list, before its body.
+                if head.ends_with(['(', ',']) && p < header && body[..p].contains('(') {
+                    return Some(Pattern::Parameter);
                 }
-                if head.ends_with('(') || head.ends_with(',') {
-                    let open = body.find('{').unwrap_or(0);
-                    return (p < open || open == 0 && body[..p].contains('('))
-                        .then_some(Pattern::Parameter);
+                if head.ends_with([':', ',', '[', '{']) {
+                    return pattern_at(body, p, header, nesting + 1);
                 }
                 return None;
             }
