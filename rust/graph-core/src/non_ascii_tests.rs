@@ -816,3 +816,43 @@ fn layout_columns_survive_non_ascii_names() {
         }
     }
 }
+
+// A masked name must not form an ASCII token the source gives meaning to,
+// such as a Ruby heredoc terminator.
+#[test]
+fn masking_never_ends_a_heredoc() {
+    let code = "text = <<xx\n\u{e9}\n\"\nxx\n\ndef run; 1; end\nclass \u{c9}cran; end\n";
+    let mut inv = crate::inventory::fixture_files(&[("doc.rb".into(), code.into())]);
+    crate::populate(&mut inv);
+    let file = &inv.files[0];
+    assert!(
+        file.failures.is_empty() && inv.failures.is_empty(),
+        "{:?} {:?}",
+        file.failures,
+        inv.failures
+    );
+    for name in ["run", "\u{c9}cran"] {
+        assert!(file.symbols.iter().any(|s| s.name == name), "no {name}");
+    }
+}
+
+// A cached file rebuilds its module sites from the same masked text a cold
+// parse reads, so module calls do not depend on cache state.
+#[test]
+fn module_sites_rebuild_like_a_cold_parse() {
+    let code = "defmodule Main do\n  def run do\n    Other.\u{5408}\u{8ba1}()\n    Other.go()\n  end\nend\ndefmodule Other do\n  def \u{5408}\u{8ba1}, do: 1\n  def go, do: 2\nend\n";
+    let mut inv = crate::inventory::fixture_files(&[("lib/main.ex".into(), code.into())]);
+    crate::populate(&mut inv);
+    let file = &mut inv.files[0];
+    let calls = |sites: &Option<Box<crate::syntax::module_sites::Sites>>| {
+        sites
+            .as_ref()
+            .map(|s| format!("{:?} {:?}", s.imports, s.calls))
+    };
+    let cold = calls(&file.module_sites);
+    assert!(
+        cold.as_deref().is_some_and(|c| c.contains("Other")),
+        "{cold:?}"
+    );
+    assert_eq!(cold, calls(&crate::syntax::module_sites::rebuild(file)));
+}

@@ -26,15 +26,40 @@ pattern!(
     r"^&(#([xX][0-9a-fA-F]{1,6}|[0-9]{1,5})|[A-Za-z]{1,30});"
 );
 
-// Several pinned grammars accept only ASCII or Latin-1 identifiers. Replace
-// each other identifier character with ASCII letters of the same width, in
-// its case, so the tree keeps every name; extraction reads the original. A
-// character literal (`'é'`, Ruby and Elixir `?é`) holds exactly one
-// character, so it is left alone. Layout-sensitive grammars (Haskell, Scala 3
-// indentation) measure columns in characters, so with `columns` each
-// character becomes one letter those grammars accept, of the same UTF-8
-// width and case, keeping both byte offsets and character columns.
-pub(super) fn identifiers(src: &mut [u8], columns: bool) {
+/// How a grammar that rejects some identifier characters must see them.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Names {
+    /// OCaml accepts no letter outside ASCII: ASCII letters of the same width.
+    Ascii,
+    /// SQL, Elixir and Kotlin accept Latin-1 and Latin Extended-A letters:
+    /// other characters become `é` (or `É`) and ASCII filler, so a masked
+    /// name still holds a non-ASCII letter and cannot form an ASCII token.
+    Latin,
+    /// Haskell layout and Scala 3 indentation measure columns in characters:
+    /// one letter those grammars accept, of the same UTF-8 width and case.
+    Columns,
+    /// Ruby accepts every lowercase name but reads constants from ASCII
+    /// capitals: only a capital that starts a word is replaced.
+    Constants,
+}
+
+/// The mask a grammar needs, or None when it accepts every identifier.
+pub(super) fn names_for(lang: super::Language) -> Option<Names> {
+    use super::Language::*;
+    match lang {
+        OCaml => Some(Names::Ascii),
+        Sql | Elixir | Kotlin => Some(Names::Latin),
+        Haskell | Scala => Some(Names::Columns),
+        Ruby => Some(Names::Constants),
+        _ => None,
+    }
+}
+
+// Replace the identifier characters a pinned grammar rejects with characters
+// it accepts, of the same UTF-8 width, so the tree keeps every name and every
+// byte offset; extraction reads the original. A character literal (`'é'`,
+// Ruby and Elixir `?é`) holds exactly one character, so it is left alone.
+pub(super) fn identifiers(src: &mut [u8], names: Names) {
     let mut i = 0;
     while i < src.len() {
         if src[i].is_ascii() {
@@ -63,24 +88,47 @@ pub(super) fn identifiers(src: &mut [u8], columns: bool) {
         let quoted = before == Some(b'\'') && after == Some(b'\'');
         let question =
             before == Some(b'?') && !word(i.checked_sub(2).map(|j| src[j])) && !word(after);
-        if quoted || question {
+        let upper = c.is_uppercase();
+        let accepted = match names {
+            Names::Ascii => false,
+            Names::Latin => ('\u{c0}'..='\u{17f}').contains(&c),
+            Names::Columns => false,
+            Names::Constants => !upper || word(before),
+        };
+        if quoted || question || accepted {
             i += len;
             continue;
         }
-        let upper = c.is_uppercase();
-        if columns {
-            let letter = match (len, upper) {
-                (2, false) => '\u{e9}',
-                (2, true) => '\u{c9}',
-                (3, false) => '\u{ff41}',
-                (3, true) => '\u{ff21}',
-                (_, false) => '\u{10428}',
-                (_, true) => '\u{10400}',
-            };
-            letter.encode_utf8(&mut src[i..i + len]);
-        } else {
-            src[i] = if upper { b'X' } else { b'x' };
-            src[i + 1..i + len].fill(b'x');
+        let span = &mut src[i..i + len];
+        match names {
+            Names::Ascii => {
+                span[0] = if upper { b'X' } else { b'x' };
+                span[1..].fill(b'x');
+            }
+            Names::Latin => {
+                (if upper { '\u{c9}' } else { '\u{e9}' }).encode_utf8(span);
+                span[2..].fill(b'x');
+            }
+            Names::Columns => {
+                let letter = match (len, upper) {
+                    (2, false) => '\u{e9}',
+                    (2, true) => '\u{c9}',
+                    (3, false) => '\u{ff41}',
+                    (3, true) => '\u{ff21}',
+                    (_, false) => '\u{10428}',
+                    (_, true) => '\u{10400}',
+                };
+                letter.encode_utf8(span);
+            }
+            Names::Constants => {
+                span[0] = b'X';
+                if len >= 3 {
+                    '\u{e9}'.encode_utf8(&mut span[1..]);
+                    span[3..].fill(b'x');
+                } else {
+                    span[1] = b'x';
+                }
+            }
         }
         i += len;
     }
@@ -1595,7 +1643,7 @@ mod identifier_tests {
     fn column_mask_keeps_bytes_and_character_columns() {
         let src = "run = (\"\u{e9}\", do putStrLn \"a\"\n               putStrLn \"b\")\n\u{5408}\u{8ba1} \u{c9}cran \u{1d41a}x = 1\n";
         let mut masked = src.as_bytes().to_vec();
-        super::identifiers(&mut masked, true);
+        super::identifiers(&mut masked, super::Names::Columns);
         let masked = String::from_utf8(masked).expect("the mask writes whole characters");
         assert_ne!(masked, src);
         for (before, after) in src.lines().zip(masked.lines()) {
