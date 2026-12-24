@@ -1345,6 +1345,21 @@ func Generic[G interface{ Read() int }](g G) int { return g.Read() }
 
 func Result() interface{ Read() int } { return nil }
 
+func Switch(i any) int {
+	switch rng := i.(type) {
+	case func() int:
+		return rng()
+	}
+	return 0
+}
+
+func Select(ch chan func() int) int {
+	select {
+	case clo := <-ch:
+		return clo()
+	}
+}
+
 func UsesDot() int { return Dotted() }
 
 func Ctl() int { return Helper() }
@@ -1398,6 +1413,15 @@ func Ctl() int { return Helper() }
             }
             assert!(
                 !calls("a/a.go:method:T.Recv", "a/helper.go:function:recv"),
+                "{full}"
+            );
+            // A type-switch alias and a select receive variable are locals.
+            assert!(
+                !calls("a/a.go:function:Switch", "a/helper.go:function:rng"),
+                "{full}"
+            );
+            assert!(
+                !calls("a/a.go:function:Select", "a/helper.go:function:clo"),
                 "{full}"
             );
             if full {

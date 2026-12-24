@@ -209,7 +209,23 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                 }
                 false
             }
-            (Language::Go, b"short_var_declaration" | b"var_spec" | b"range_clause") => {
+            // `switch v := x.(type)` binds v in every case of the switch.
+            (Language::Go, b"type_switch_statement") => {
+                if let Some(alias) = n.field(b"alias") {
+                    for id in alias
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"identifier")
+                    {
+                        params.push((id.text(src), alias.end(), n.end()));
+                    }
+                }
+                false
+            }
+            (
+                Language::Go,
+                b"short_var_declaration" | b"var_spec" | b"range_clause" | b"receive_statement",
+            ) => {
                 let names = if n.ty() == b"var_spec" {
                     children
                         .iter()
