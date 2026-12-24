@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bd7jqbtak</task-id>
+<tool-use-id>toolu_01YH4qyN7mB2vELb1haoGV3x</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ffa3e986-ee1e-43a3-9912-bc183f9ace90/tasks/bd7jqbtak.output</output-file>
+<status>failed</status>
+<summary>Background command "Run corpus tests in background" failed with exit code 144</summary>
+</task-notification>
