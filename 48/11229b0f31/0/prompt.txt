@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>blzwfu0wy</task-id>
+<tool-use-id>toolu_01HEp3SUJccS24pk5ur89Lmu</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/blzwfu0wy.output</output-file>
+<status>completed</status>
+<summary>Background command "end=$((SECONDS+1780)); while [ $SECONDS -lt $end ]; do c=$(gh pr checks 509 2&gt;&amp;1 | grep -v "Entire Gates"); f=$(entire trail finding 3452 2&gt;&amp;1); if echo "$f" | grep -q "611e7b30" &amp;&amp; ! echo "$c" | grep -qE "pending|in_progress|queued" &amp;&amp; ! echo "$f" | grep -qE " (queued|running|in_progress|pending) "; then break; fi; sleep 60; done; echo "$c" | awk -F'\t' '{print $2}' | sort | uniq -c; echo "$c" | grep -vE "\tpass\t|\tskipping\t"; echo "$f" | grep -v mise | sed -n '/Open findings/,/^Actions/p'" completed (exit code 0)</summary>
+</task-notification>
