@@ -56,6 +56,14 @@ type neighborEndpoint struct {
 	EndLine  int    `json:"end_line,omitempty"`
 	Language string `json:"language,omitempty"`
 	External bool   `json:"external,omitempty"`
+	// Test marks test code: a conventional test path, or a symbol a test-scope
+	// TESTS relation marks (a Rust #[cfg(test)] module). Callers that are tests
+	// are listed apart from production callers and dropped by --exclude-tests.
+	Test bool `json:"test,omitempty"`
+	// TestSupport marks test code that is not itself a test, such as a helper
+	// in a Rust #[cfg(test)] module: listed with the tests, never recommended
+	// as one to run.
+	TestSupport bool `json:"test_support,omitempty"`
 }
 
 type neighborEdge struct {
@@ -205,14 +213,18 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(response)
+		err = encoder.Encode(response)
 	case "agent":
-		return writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
+		err = writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
 	case "text":
-		return writeAgentNeighbors(opts.Stdout, response)
+		err = writeAgentNeighbors(opts.Stdout, response)
 	default:
 		return fmt.Errorf("neighbors --format must be json, text, or agent, got %q", flags.Format)
 	}
+	if err != nil {
+		return err
+	}
+	return symbolLookupOutcome("neighbors", response.Query, response.FocusMatchesTotal, response.FuzzyMatch)
 }
 
 func parseNeighborFlags(args []string) (neighborFlags, error) {
@@ -366,6 +378,7 @@ func buildNeighborResponseFromReader(
 	for _, external := range snapshot.Externals {
 		endpoints[external.ID] = endpointForExternal(external)
 	}
+	markTestScopedEndpoints(endpoints, snapshot.Relations)
 	ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, snapshot.Header.RepoRoot, snapshotFilePaths(snapshot))
 	// FIX B: an exact miss degrades to the fuzzy ladder rather than returning nothing. See
 	// resolveFocusSymbolsOrFuzzy for the measured cost of the empty answer.
@@ -554,15 +567,46 @@ func endpointForSymbol(symbol sem.SymbolRecord) neighborEndpoint {
 	return neighborEndpoint{
 		ID: symbol.ID, Name: symbol.Name, QualifiedName: symbol.QualifiedName,
 		Kind: symbol.Kind, FilePath: symbol.FilePath, StartLine: symbol.StartLine,
-		EndLine: symbol.EndLine, Language: symbol.Language,
+		EndLine: symbol.EndLine, Language: symbol.Language, Test: isConventionalTestPath(symbol.FilePath),
 	}
 }
 
 func endpointForFile(file sem.FileRecord) neighborEndpoint {
 	return neighborEndpoint{
 		ID: file.ID, Name: filepath.Base(file.Path), Kind: "file", FilePath: file.Path,
-		Language: file.Language,
+		Language: file.Language, Test: isConventionalTestPath(file.Path),
 	}
+}
+
+// markTestScopedEndpoints flags symbols that are test code by scope, which a
+// path check cannot see, and which of them are test support rather than tests.
+// See sem.TestScopedSymbolIDs.
+func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []sem.RelationRecord) {
+	for id, test := range sem.TestScopedSymbolIDs(relations) {
+		if endpoint, ok := endpoints[id]; ok {
+			endpoint.Test = true
+			endpoint.TestSupport = !test
+			endpoints[id] = endpoint
+		}
+	}
+}
+
+// endpointIsTest is the one test classifier for relation answers.
+func endpointIsTest(endpoint neighborEndpoint) bool {
+	return endpoint.Test || isConventionalTestPath(endpoint.FilePath)
+}
+
+// splitTestEdges separates test callers from production callers, keeping order.
+func splitTestEdges(edges []neighborEdge) (production, tests []neighborEdge) {
+	production = make([]neighborEdge, 0, len(edges))
+	for _, edge := range edges {
+		if endpointIsTest(edge.Endpoint) {
+			tests = append(tests, edge)
+		} else {
+			production = append(production, edge)
+		}
+	}
+	return production, tests
 }
 
 // focusQueryLanguage is the language a relation answer is about: the language of
@@ -641,7 +685,7 @@ func neighborEndpointAllowed(endpoint neighborEndpoint, flags neighborFlags) boo
 	if flags.InternalOnly && endpoint.External {
 		return false
 	}
-	return !flags.ExcludeTests || !isConventionalTestPath(endpoint.FilePath)
+	return !flags.ExcludeTests || !endpointIsTest(endpoint)
 }
 
 func isConventionalTestPath(path string) bool {
@@ -748,7 +792,7 @@ func neighborEndpointTier(endpoint neighborEndpoint) int {
 	if endpoint.External {
 		return 2
 	}
-	if isConventionalTestPath(endpoint.FilePath) {
+	if endpointIsTest(endpoint) {
 		return 1
 	}
 	return 0
@@ -843,7 +887,11 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		// result: "Callees: none" for a --direction in query is a false
 		// statement about the graph, and the reader has no way to tell.
 		if neighborDirectionQueried(response.Direction, "in") {
-			writeNeighborEdgeList(out, "Callers", match.Incoming, budget)
+			production, tests := splitTestEdges(match.Incoming)
+			writeNeighborEdgeList(out, "Callers", production, budget)
+			if len(tests) > 0 {
+				writeNeighborEdgeList(out, "Test callers", tests, budget)
+			}
 			if note := valueReferenceNote(response.Warnings, match.Symbol.Name); note != "" {
 				fmt.Fprintln(out, note)
 			}
@@ -980,7 +1028,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
 		}
-		for _, edge := range match.Incoming {
+		// Production callers first, as in the full form's "Test callers" split.
+		production, tests := splitTestEdges(match.Incoming)
+		for _, edge := range append(production, tests...) {
 			appendVariant(compactNeighborEdge("<", edge))
 		}
 		for _, edge := range match.Outgoing {
@@ -1012,6 +1062,10 @@ func compactNeighborEdge(direction string, edge neighborEdge) string {
 	// human/test check earns a visible flag, even at this tightest byte budget.
 	if edge.EvidenceState == sem.EvidenceRequiresVerification {
 		annotation += " [requires_verification]"
+	}
+	// There is no "Test callers" header here, so each test caller is marked.
+	if direction == "<" && endpointIsTest(edge.Endpoint) {
+		annotation += " [test]"
 	}
 	// The call site is the location a reader needs; the definition line is
 	// still reported so the caller can be found as a symbol.

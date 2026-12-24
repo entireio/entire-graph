@@ -47,10 +47,23 @@ func defBudgetRepo(t *testing.T) string {
 	return repo
 }
 
+// runDefForBudget returns def's stdout. The fixture's names are ambiguous (Run)
+// or fuzzy (run_) on purpose, so exit 3 and exit 2 are answers here; the budget
+// is what these tests measure.
 func runDefForBudget(t *testing.T, repo, cacheDir string, args ...string) string {
 	t.Helper()
-	stdout, _ := runVerb(t, repo, cacheDir, append([]string{"def", "--head"}, args...))
-	return stdout
+	var stdout, stderr bytes.Buffer
+	argv := append(append([]string{"def", "--head"}, args...), "--repo", repo)
+	err := Run(t.Context(), Options{
+		Version: "test-version",
+		Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
+		Stdout:  &stdout,
+		Stderr:  &stderr,
+	}, argv)
+	if code := ExitCode(err); code != 0 && code != ExitAmbiguous && code != ExitNoMatch {
+		t.Fatalf("%v: %v\nstdout:\n%s\nstderr:\n%s", argv, err, stdout.String(), stderr.String())
+	}
+	return stdout.String()
 }
 
 func TestDefHonoursTheByteBudgetOnEveryOutputPath(t *testing.T) {

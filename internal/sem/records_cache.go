@@ -74,7 +74,10 @@ import (
 // v50 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
 // v51 retires false calls to shadowed JavaScript and TypeScript imports.
 // v52 includes corrected Go dispatch paths and the TESTS feature in the header.
-const providerRecordsCacheVersion = "provider-records-v52-" + IdentityRevision
+// v53 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
+// marks every function in such a module as a test or test support, and limits
+// an inner #![cfg(test)] in an inline module to that module.
+const providerRecordsCacheVersion = "provider-records-v53-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
@@ -422,6 +425,14 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		// Not an error: persistence here is best effort by contract, and the
 		// caller already has the (correctly self-describing) records in hand.
 		return nil
+	}
+	if snapshotRunDependent(summary) {
+		// A parse timeout belongs to this run, not to the tree: the next run
+		// may parse the same file cleanly, so it rebuilds rather than replays.
+		// The caller drops its spool after Store, so it is discarded here, and
+		// the error is what the CLI prints as "not stored".
+		spool.Abandon()
+		return ErrRunDependentSnapshotNotCacheable
 	}
 	if observed.SchemaVersion != SchemaVersion ||
 		observed.Tree != transaction.tree ||

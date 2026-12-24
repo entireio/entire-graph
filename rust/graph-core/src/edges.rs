@@ -29,6 +29,7 @@ mod julia;
 mod markdown;
 mod ocaml;
 mod powershell;
+pub(crate) mod rust_tests;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
