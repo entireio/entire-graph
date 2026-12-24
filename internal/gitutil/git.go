@@ -1140,7 +1140,7 @@ func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string,
 }
 
 // files is nil for the whole tree before exclusions. Scoped callers must never pass an empty batch.
-func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string) ([]string, error) {
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string, extra ...string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -1164,6 +1164,7 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	} else {
 		args = append(args, "-i", "-F", "-l")
 	}
+	args = append(args, extra...)
 	patternCount := 0
 	for _, pattern := range patterns {
 		if pattern == "" {

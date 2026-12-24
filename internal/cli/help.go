@@ -250,6 +250,8 @@ var commandDocs = []commandDoc{
 			{name: "--index-all-files", desc: "Widen cold-search parsing to every file"},
 			{name: "--cache-dir", arg: "path", desc: "Override the committed-tree cache directory"},
 			{name: "--no-cache", desc: "Disable the committed-tree cache"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
 			`entire graph query --repo . --format text "token refresh returns 401"`,
@@ -280,6 +282,8 @@ var commandDocs = []commandDoc{
 			{name: "--exclude-tests", desc: "Drop test-only neighbors"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
 			"entire graph neighbors --repo . --symbol validateToken --relation CALLS --direction in",
@@ -310,6 +314,8 @@ var commandDocs = []commandDoc{
 			{name: "--exclude-tests", desc: "Drop test-only entries"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph impact --repo . --symbol WriteText", "entire graph impact --repo . --symbol WriteText --depth all --format json"},
 	},
@@ -331,6 +337,8 @@ var commandDocs = []commandDoc{
 			{name: "--format", arg: "text|json", desc: "Output format"},
 			{name: "--max-context-bytes", arg: "n", def: "4096", desc: "Total output budget, card and source, text or json, shared by all names; 0 = unbounded"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph def Result --repo ."},
 	},
@@ -466,6 +474,8 @@ var commandDocs = []commandDoc{
 		flags: []flagDoc{
 			{name: "--json", desc: "Emit the result as JSON"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph checkpoint abc123 --json"},
 	},
@@ -483,6 +493,8 @@ var commandDocs = []commandDoc{
 			{name: "--max-entities", arg: "n", def: "5", desc: "Maximum changed entities to impact-analyze"},
 			{name: "--profile", arg: "full|fast|syntax-only", def: "full", desc: "Graph snapshot profile"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk --checkpoint abc123 --format json"},
 	},
@@ -596,6 +608,8 @@ var commonFlagDocs = []flagDoc{
 	{name: "--progress", desc: "Emit progress events to stderr"},
 	{name: "--max-seconds", arg: "n", def: "120", desc: "Seconds for analysis only (0 = unlimited). Output writes can outlast the budget. " + stalledOutputNote},
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 }
 
 // unexpectedArgumentsError explains an argument the parser did not recognise, and says the one

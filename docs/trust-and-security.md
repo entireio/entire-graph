@@ -370,8 +370,10 @@ machine-readable partial failures rather than disappearing silently.
 ## Repository-controlled exclusions are disclosed
 
 `.graphignore`, `.gitignore` and `.git/info/exclude` live in the repository, so
-whoever can commit to it decides part of what the graph sees. One committed line
-naming a tracked source file removes that file from every answer.
+whoever can commit to it decides part of what the graph sees. One committed
+`.graphignore` line naming a tracked source file removes that file from every
+answer. `.gitignore` and `.git/info/exclude` never hide a tracked file, as in
+Git: they keep untracked files out of the working-tree view only.
 
 `query` therefore reports what those rules removed rather than presenting the
 surviving corpus as the whole of it. When repository-controlled rules exclude

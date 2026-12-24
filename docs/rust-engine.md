@@ -100,6 +100,15 @@ mise run build
 mise run check
 ```
 
+`mise run check` is the local gate. It runs the Go tests CI runs: the plain
+suite, the race-detector equivalence guard
+(`TestLookupsAnswerIdenticallyFromSidecarAndFullLoad`, as
+`mise run test:race:guard`) and the cache-encoder tests built with
+`GOEXPERIMENT=nojsonv2`. It does not run the whole suite under the race
+detector, which outlasts the 30-minute package limit on an 8-core machine.
+After changing Go code that shares state across goroutines, also run
+`mise run test:race`.
+
 Without mise, build the companion and CLI in the repository root. Test
 binaries live in temporary directories, so pass an absolute path to the
 trusted companion for direct Go tests. On Windows append `.exe`.
@@ -132,6 +141,17 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
   -run '^TestRustMixedLanguageWorkerOrder$' -update
 git diff -- internal/sem/testdata
 ```
+
+Goldens record what the engine does, not what is right. The ground-truth
+checks in `internal/cli/groundtruth_test.go` score the engine against answers
+that `internal/groundtruth` derives from its own generated fixtures: a seeded
+layered TypeScript and Python module graph in which every module reuses the
+same function names, and a fixed list of call shapes with the CALLS edges that
+must and must not exist. They compare import edges, call edges and
+`impact --depth all` dependents exactly. A known wrong answer is listed in
+`internal/groundtruth/gaps.txt`; when a change fixes it, the test fails until
+the entry is removed. Record a gap only for a wrong answer `main` already
+gives, never for a regression a change introduces.
 
 ## Component support
 

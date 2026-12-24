@@ -91,12 +91,12 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if !pathKnown {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
-				routedLanguage, routedLanguageOK = languageForShebang(prefix)
+				routedLanguage, routedLanguageOK = languageForShebangWithEngine(prefix, forRust)
 			}
 		}
 		if !routedLanguageOK {
 			if over, isOversize := sc.oversizeAt(path); isOversize && over.Prefix != "" {
-				routedLanguage, routedLanguageOK = languageForShebang(over.Prefix)
+				routedLanguage, routedLanguageOK = languageForShebangWithEngine(over.Prefix, forRust)
 				if routedLanguageOK {
 					routedOversize = &over
 				}
@@ -182,7 +182,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				// reason the read above was refused (Git blob reads are
 				// all-or-nothing); reuse the prefix already captured while
 				// streaming this blob's digest instead of retrying it.
-				langSpec, langOK = languageForShebang(over.Prefix)
+				langSpec, langOK = languageForShebangWithEngine(over.Prefix, forRust)
 			}
 			if !langOK {
 				result.failures = append(result.failures, PartialFailure{
@@ -203,6 +203,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				Language:   language,
 				Bytes:      int(over.Bytes),
 				Lines:      over.Lines,
+				Generated:  generatedSourceHeader(over.Prefix),
 			}
 			result.failures = append(result.failures, PartialFailure{
 				Code:                 "E_FILE_TOO_LARGE",
@@ -235,7 +236,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	}
 	langSpec, ok := pathSpec, pathKnown
 	if !ok {
-		langSpec, ok = languageForShebang(content)
+		langSpec, ok = languageForShebangWithEngine(content, forRust)
 	}
 	if !ok {
 		result.failures = append(result.failures, PartialFailure{
@@ -258,6 +259,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		Language:   language,
 		Bytes:      len(contentBytes),
 		Lines:      sourceLineCount(content),
+		Generated:  generatedSourceHeader(content),
 	}
 	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
 		if stop() {

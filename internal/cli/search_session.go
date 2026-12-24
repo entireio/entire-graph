@@ -86,7 +86,11 @@ type searchSessionState struct {
 	ReplaySchema      int      `json:"replay_schema,omitempty"`
 	PolicyFingerprint string   `json:"policy_fingerprint,omitempty"`
 	PayloadPaths      []string `json:"payload_paths"`
-	Format            string   `json:"format,omitempty"`
+	// AnswerPaths are the payload's own files, without the ones its diagnostics name
+	// (searchAnswerPaths): the files a replay checks for working-tree drift, as the live
+	// answer did. A replay is only ever served to the producer that recorded it.
+	AnswerPaths []string `json:"answer_paths,omitempty"`
+	Format      string   `json:"format,omitempty"`
 	// VerifyOmitted records that the payload was rendered with the VERIFY block suppressed. It is
 	// omitted when false, so a schema-6 record without it is an on-mode payload. A record from before
 	// schema 6 is refused on its schema, so a missing field there is never read as a mode.
@@ -290,6 +294,20 @@ func (s *searchSession) record(
 	forceReplace bool,
 	replayable bool,
 ) {
+	s.recordAnswer(query, payload, payloadPaths, nil, live, forceReplace, replayable)
+}
+
+// recordAnswer is record with the answer's own files (searchAnswerPaths), which a replay checks
+// for working-tree drift.
+func (s *searchSession) recordAnswer(
+	query string,
+	payload []byte,
+	payloadPaths []string,
+	answerPaths []string,
+	live searchSessionScope,
+	forceReplace bool,
+	replayable bool,
+) {
 	state, _ := s.load()
 	// A state file that belongs to another tree is replaced rather than counted into: its search
 	// count describes a different task, and carrying it over would cap this one before it ran.
@@ -308,6 +326,7 @@ func (s *searchSession) record(
 		state.Query = query
 		state.Payload = string(payload)
 		state.PayloadPaths = append([]string{}, payloadPaths...)
+		state.AnswerPaths = append([]string{}, answerPaths...)
 	}
 	data, err := json.Marshal(state)
 	if err != nil {
