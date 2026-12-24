@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "7837aa44fe6d",
+  "strategy": "manual-commit",
+  "branch": "codex/incremental-store-3589",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/search_store_delta.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/78/37aa44fe6d/0/metadata.json",
+      "transcript": "/78/37aa44fe6d/0/full.jsonl",
+      "compact_transcript": "/78/37aa44fe6d/0/transcript.jsonl",
+      "content_hash": "/78/37aa44fe6d/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10344,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2216079,
+    "output_tokens": 2717,
+    "api_call_count": 15,
+    "subagent_tokens": {
+      "input_tokens": 6430,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 2418220,
+      "output_tokens": 1400,
+      "api_call_count": 12
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 546,
+    "layers": {
+      "betterleaks": 102,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 24,
+      "entropy": 514,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
