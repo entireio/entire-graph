@@ -1,0 +1,18 @@
+Trail #3475 again (head 8e3d5115). All agents have now reported on that head (Code review reads true; Security review and Trail Review (Graph) false); 4 findings are open. The owner has removed every push limit and wants whole intent, fast: you triage and fix findings yourself now, nothing is "left for the reviewer" except what is truly a judgement call. Keep going until green (all checks passed, 0 open findings, three gating agents false, no conflict):
+- 01MAKD8R9XVH (medium): a companion that exists and is executable can still fail to launch; that must fail the test loudly, never be recorded as output or skipped.
+- 01MAKD3TRKZM (low): `TestIdenticalFixturesAgreeOnGaps` fails with "no identical fixtures found" in some configuration: fix.
+- 01MAKC76XHDB and 01MAKC6MKA4V (low): 53 byte-identical fixtures. Deduplicate: keep one archive per distinct content and record the other names as aliases in a small index (so the corpus as delivered is still fully named), which also cuts run time.
+- Done-when "under two minutes": met on Linux (14 s) but macOS CI takes 98 to 140 s and Windows 255 to 270 s. Bring both under two minutes using CI's own timings as the measure (no local benchmark runs): run fixtures in parallel within the test, reuse one long-lived provider process where the provider supports it, avoid per-fixture git process starts on every platform, and spread the corpus across the existing CI shards if the harness allows. If Windows still cannot get under two minutes after that, say exactly what the remaining time is spent on.
+- Also: the pull request description must not contain a "Semantic diff" section or any Graph output (AGENTS.md forbids it); if yours has one, delete exactly that section with `gh pr edit` and leave the rest.
+Same rules (session checks before each commit; no CHANGELOG.md edit; no credential-shaped literals, also not inside fixture archives you author: say if any delivered fixture contains one and how secret scanning is kept quiet, since archives are opaque; merge `origin/main` only if the PR conflicts).
+Report (at most 30 lines): RESULT: GREEN or NOT-GREEN (why); head; each done-when item met / not met with CI timings per platform; findings; the three gating agent rows; proposed changelog line; your session id; `entire trail sessions 3475`.
+
+---
+
+<task-notification>
+<task-id>bo9afup2l</task-id>
+<tool-use-id>toolu_011LdeoQFwZKT6dTaVUSXaUD</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/3662c0f5-3c77-4721-b7fe-f7d791077782/tasks/bo9afup2l.output</output-file>
+<status>completed</status>
+<summary>Background command "cd /Users/thomi/Projects/entire-graph/.entire/worktrees/trail-403-codex-3475-fixture-corpus; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; go test ./internal/corpus -count=1 -timeout 20m &gt; .scratch/check3.log 2&gt;&amp;1; grep -E "^--- FAIL|^    --- FAIL" .scratch/check3.log | head; tail -2 .scratch/check3.log" completed (exit code 0)</summary>
+</task-notification>
