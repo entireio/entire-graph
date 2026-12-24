@@ -517,7 +517,7 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 	case rest[0] == '`':
 		end := -1
 		if !unclosed["`"] {
-			end = closingQuote(text, i+1, '`', true)
+			end = closingTemplate(text, i+1)
 		}
 		if end < 0 {
 			unclosed["`"] = true
@@ -1329,6 +1329,52 @@ func regexQuotesConsistent(text string, from, to int) bool {
 		}
 	}
 	return true
+}
+
+// closingTemplate returns the index of the backtick that closes a template
+// literal opened just before from, following ${ … } interpolations and the
+// templates and strings nested in them (`${`x`}`), or -1 when the text ends
+// first. One pass with a stack of open templates and interpolations.
+func closingTemplate(text string, from int) int {
+	type frame struct {
+		template bool
+		depth    int
+	}
+	stack := []frame{{template: true}}
+	for i := from; i < len(text); i++ {
+		top := &stack[len(stack)-1]
+		c := text[i]
+		if top.template {
+			switch {
+			case c == '\\':
+				i++
+			case c == '`':
+				stack = stack[:len(stack)-1]
+				if len(stack) == 0 {
+					return i
+				}
+			case c == '$' && i+1 < len(text) && text[i+1] == '{':
+				stack = append(stack, frame{depth: 1})
+				i++
+			}
+			continue
+		}
+		switch c {
+		case '{':
+			top.depth++
+		case '}':
+			if top.depth--; top.depth == 0 {
+				stack = stack[:len(stack)-1]
+			}
+		case '`':
+			stack = append(stack, frame{template: true})
+		case '"', '\'':
+			if end := closingQuote(text, i+1, c, false); end > i {
+				i = end
+			}
+		}
+	}
+	return -1
 }
 
 // closingTriple returns the index of the triple quote that closes a literal
