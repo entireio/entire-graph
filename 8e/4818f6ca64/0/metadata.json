@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "8e4818f6ca64",
+  "session_id": "ed630ba9-f826-42f8-90ae-13411858813c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T01:32:47.581431Z",
+  "branch": "codex/3537-tsconfig-outdir-pattern-limit",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/js_maps.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "e90e0ab4d587",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 111,
+    "cache_creation_tokens": 108923,
+    "cache_read_tokens": 4564236,
+    "output_tokens": 25251,
+    "api_call_count": 55
+  },
+  "session_token_usage": {
+    "input_tokens": 111,
+    "cache_creation_tokens": 108923,
+    "cache_read_tokens": 4564236,
+    "output_tokens": 25251,
+    "api_call_count": 55
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

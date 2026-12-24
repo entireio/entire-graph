@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "8e4818f6ca64",
+  "strategy": "manual-commit",
+  "branch": "codex/3537-tsconfig-outdir-pattern-limit",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/js_maps.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/8e/4818f6ca64/0/metadata.json",
+      "transcript": "/8e/4818f6ca64/0/full.jsonl",
+      "compact_transcript": "/8e/4818f6ca64/0/transcript.jsonl",
+      "content_hash": "/8e/4818f6ca64/0/content_hash.txt",
+      "prompt": "/8e/4818f6ca64/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 111,
+    "cache_creation_tokens": 108923,
+    "cache_read_tokens": 4564236,
+    "output_tokens": 25251,
+    "api_call_count": 55
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "6ccad041c6f5a6fa9127a64f4233a9c887eaeb7e"
+  ]
+}
