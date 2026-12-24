@@ -1017,3 +1017,50 @@ fn a_part_parameter_shadows_an_inherited_import_prefix() {
         "lib/util.dart:function:ping",
     );
 }
+
+#[test]
+fn a_csharp_local_hides_a_static_import() {
+    let user = "using static N.Logger;
+namespace App {
+  public class User {
+    public void Go(System.Action Write) { Write(); }
+    public void Run() { System.Action Write = () => {}; Write(); }
+    public void Each() { foreach (var Write in items) { Write(); } }
+    public void Lambda() { Apply(Write => Write()); }
+    public void Plain() { Write(); }
+  }
+}";
+    let logger = "namespace N { public static class Logger { public static void Write() {} } }";
+    let rows = snapshot(&[("A.cs", user), ("L.cs", logger)], true);
+    for from in [
+        "method:User.Go",
+        "method:User.Run",
+        "method:User.Each",
+        "method:User.Lambda",
+    ] {
+        // The unique-name fallback is unchanged; only the import binding is
+        // withheld.
+        assert!(edge(&rows, "CALLS", from, "L.cs:method:Logger.Write")
+            .is_none_or(|r| r.resolution != "import_resolved"));
+    }
+    resolved(
+        &rows,
+        "CALLS",
+        "method:User.Plain",
+        "L.cs:method:Logger.Write",
+    );
+}
+
+#[test]
+fn a_csharp_local_hides_an_alias() {
+    let user = "using W = Acme.Util.Widget;
+namespace Acme.App {
+  public class User {
+    public void Run() { System.Action W = () => {}; W(); }
+    public void Make() { var w = new W(); }
+  }
+}";
+    let rows = snapshot(&[("A.cs", user), ("B.cs", CSHARP_UTIL)], true);
+    absent(&rows, "CONSTRUCTS", "method:User.Run", "class:Widget");
+    resolved(&rows, "CONSTRUCTS", "method:User.Make", "B.cs:class:Widget");
+}

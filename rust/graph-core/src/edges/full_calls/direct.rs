@@ -1,5 +1,25 @@
 use super::*;
 
+// Whether the caller declares `name` as a parameter, local or lambda
+// parameter. A local binding hides any member, imported or not.
+pub(in crate::edges) fn csharp_local_declares(file: &File, from: &Symbol, name: &str) -> bool {
+    let Some(text) = file
+        .content
+        .get(from.source_start_byte..from.source_end_byte)
+        .map(String::from_utf8_lossy)
+    else {
+        return false;
+    };
+    let code = resolver::masked(&text);
+    let name = regex::escape(name);
+    // `Type name` followed by `=`, `;`, `,`, `)` or `in`, or a lambda
+    // parameter `name =>` / `(a, name) =>`.
+    regex::Regex::new(&format!(
+        r"(?:[\w>\]?]\s+{name}\s*(?:[=;,)]|\bin\b))|(?:(?:^|[(,\s]){name}\s*(?:\)\s*)?=>)"
+    ))
+    .is_ok_and(|re| re.is_match(&code))
+}
+
 impl Calls<'_> {
     /// Resolve a direct call in the same order used for call, async and flow
     /// sites. Return the target metadata before the caller adds its evidence.
@@ -312,7 +332,12 @@ impl Calls<'_> {
                 .collect();
             // C# member lookup finds the caller's own and inherited members
             // first. Walk the hierarchy only when a static import exists.
-            if !types.is_empty() && !from.is_some_and(|f| self.csharp_hierarchy_declares(f, all)) {
+            if !types.is_empty()
+                && !from.is_some_and(|f| {
+                    csharp_local_declares(self.source, f, name)
+                        || self.csharp_hierarchy_declares(f, all)
+                })
+            {
                 let members: Vec<_> = all
                     .iter()
                     .copied()

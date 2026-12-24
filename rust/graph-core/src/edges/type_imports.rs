@@ -989,7 +989,7 @@ impl<'a> Calls<'a> {
         // keeps its precedence as a call.
         let lookup = self.type_imports.lookup_name(self.source, from, name);
         if lookup != name
-            && self
+            && (self
                 .global
                 .get(name)
                 .into_iter()
@@ -997,6 +997,7 @@ impl<'a> Calls<'a> {
                 .copied()
                 .filter(eligible.clone())
                 .any(|s| s.language == self.source.language && !is_type(s))
+                || from.is_some_and(|f| full_calls::csharp_local_declares(self.source, f, name)))
         {
             return Choice::Unconstrained;
         }
