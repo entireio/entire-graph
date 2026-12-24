@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "54e62f5de8e1",
+  "session_id": "960b0fac-ce40-464d-8772-816daa205ad6",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T10:14:10.642576Z",
+  "branch": "codex/3478-import-resolution",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/import_forms.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 359,
+    "cache_creation_tokens": 280079,
+    "cache_read_tokens": 31532161,
+    "output_tokens": 84996,
+    "api_call_count": 180
+  },
+  "session_token_usage": {
+    "input_tokens": 359,
+    "cache_creation_tokens": 280079,
+    "cache_read_tokens": 31532161,
+    "output_tokens": 84996,
+    "api_call_count": 180
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
