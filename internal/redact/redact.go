@@ -409,6 +409,12 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		if name, ok := fallbackName(text, i); ok && SecretName(name) {
 			before = name + " = "
 		}
+		// A literal before a credential read in the same ||, ?? or or chain
+		// is named by it too: "…" or os.getenv("DB_PASSWORD").
+		*steps += min(len(text)-next, maxBinding) // readAhead's window
+		if name, ok := readAhead(text, next); ok && SecretName(name) {
+			before = name + " = "
+		}
 		// The password of a (user, password) pair under an auth keyword,
 		// auth=(user, "…"), 'auth' => ['admin', '…'], or of a basic-auth
 		// constructor, HTTPBasicAuth("user", "…"), req.SetBasicAuth(user, "…").
@@ -1218,6 +1224,66 @@ func fallbackName(text string, i int) (string, bool) {
 	}
 	first, _, _ := strings.Cut(args[open+1:], ",")
 	return quotedContent(first)
+}
+
+// readAhead returns the name of the read that follows the literal ending at
+// next in a ||, ?? or or chain, past any further literal operands, within
+// maxBinding bytes: "…" or os.getenv("DB_PASSWORD"), "a" || "b" ||
+// process.env.API_TOKEN.
+func readAhead(text string, next int) (string, bool) {
+	window := text[next:min(len(text), next+maxBinding)]
+	for {
+		window = strings.TrimLeft(window, " \t")
+		switch {
+		case strings.HasPrefix(window, "||"), strings.HasPrefix(window, "??"):
+			window = window[2:]
+		case strings.HasPrefix(window, "or") && len(window) > 2 && isSpace(window[2]):
+			window = window[3:]
+		default:
+			return "", false
+		}
+		window = strings.TrimLeft(window, " \t")
+		if window == "" {
+			return "", false
+		}
+		if quote := window[0]; strings.IndexByte("\"'`", quote) >= 0 {
+			end := closingQuote(window, 1, quote)
+			if end < 0 {
+				return "", false
+			}
+			window = window[end+1:]
+			continue
+		}
+		k := 0
+		for k < len(window) && (isAlnum(window[k]) || strings.IndexByte("_$.", window[k]) >= 0) {
+			k++
+		}
+		if k == 0 {
+			return "", false
+		}
+		if k < len(window) && (window[k] == '(' || window[k] == '[') {
+			closeAt, depth := -1, 0
+			for at := k; at < len(window) && closeAt < 0; at++ {
+				switch window[at] {
+				case '(', '[':
+					depth++
+				case ')', ']':
+					if depth--; depth == 0 {
+						closeAt = at
+					}
+				case '"', '\'', '`':
+					if end := closingQuote(window, at+1, window[at]); end > at {
+						at = end
+					}
+				}
+			}
+			if closeAt < 0 {
+				return "", false
+			}
+			return readName(window[:closeAt+1])
+		}
+		return readName(window[:k])
+	}
 }
 
 // labelNamesAttribute reports whether a literal bound by before is the

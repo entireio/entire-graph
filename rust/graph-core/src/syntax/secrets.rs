@@ -372,6 +372,19 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             }
             continue;
         }
+        // A chain of ||, ?? or or that holds a credential-named read names
+        // every operand, on either side of the read: os.getenv("DB_PASSWORD")
+        // or "…", and "…" or os.getenv("DB_PASSWORD"). A reader's key stays
+        // a name (read_call).
+        if let Some(operands) = or_chain(n, src) {
+            if operands
+                .iter()
+                .any(|&o| read_name(o, src).is_some_and(|name| secret_name(&name)))
+            {
+                stack.extend(operands.into_iter().rev().map(|o| (o, true, depth + 1)));
+                continue;
+            }
+        }
         if let Some((left, right)) = fallback(n, src) {
             let name = read_name(left, src).unwrap_or_default();
             stack.push((right, named || secret_name(&name), depth + 1));
@@ -581,6 +594,30 @@ fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>, bool)> {
         })
         .collect();
     Some((*key, rest, name_key))
+}
+
+// The operands of a chain of ||, ?? and Python or at n, in source order,
+// read through nested links of the chain; None when n is no such link.
+fn or_chain(n: Node, src: &[u8]) -> Option<Vec<Node>> {
+    let link = |n: Node| {
+        matches!(n.ty(), b"binary_expression" | b"boolean_operator")
+            && n.field(b"operator")
+                .is_some_and(|o| matches!(trim(o.text(src)), b"||" | b"??" | b"or"))
+    };
+    if !link(n) {
+        return None;
+    }
+    let mut operands = Vec::new();
+    let mut stack = vec![n];
+    while let Some(at) = stack.pop() {
+        if link(at) && operands.len() < MAX_RUN_PIECES {
+            stack.push(at.field(b"right")?);
+            stack.push(at.field(b"left")?);
+        } else {
+            operands.push(at);
+        }
+    }
+    Some(operands)
 }
 
 // `left || right`, `left ?? right` or Python `left or right` whose left
