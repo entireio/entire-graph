@@ -287,6 +287,52 @@ fn rust_flat_test_roots_reach_only_the_modules_they_declare() {
 }
 
 #[test]
+fn rust_shared_test_module_names_no_single_crate() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+        ("src/lib.rs", ""),
+        ("tests/other.rs", "pub fn run() -> i32 {\n    1\n}\n"),
+        (
+            "tests/integ.rs",
+            "mod common;\nmod other {\n    pub fn run() -> i32 {\n        2\n    }\n}\n",
+        ),
+        // `crate` is whichever root loads this module: tests/other.rs is not.
+        (
+            "tests/common/mod.rs",
+            "mod util;\nuse crate::other::run;\nuse self::util::help;\npub fn setup() -> i32 {\n    help();\n    run()\n}\n",
+        ),
+        ("tests/common/util.rs", "pub fn help() -> i32 {\n    3\n}\n"),
+    ]);
+    assert_eq!(
+        calls(&rows, "tests/common/mod.rs:setup"),
+        [
+            "CALLS tests/common/mod.rs:setup -> external",
+            "CALLS tests/common/mod.rs:setup -> tests/common/util.rs:help",
+        ]
+    );
+}
+
+#[test]
+fn rust_library_rooted_in_a_target_directory_stays_the_library() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nautoexamples = false\n[lib]\npath = \"examples/lib.rs\"\n",
+        ),
+        ("examples/lib.rs", "pub mod common;\n"),
+        ("examples/common.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        (
+            "src/main.rs",
+            "use demo::common::f;\nfn main() {\n    f();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/main.rs:main"),
+        ["CALLS src/main.rs:main -> examples/common.rs:f"]
+    );
+}
+
+#[test]
 fn rust_nested_package_under_a_target_directory_keeps_its_own_root() {
     let rows = graph(&[
         ("Cargo.toml", "[package]\nname = \"app\"\n"),
@@ -373,7 +419,40 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/app/Inherits.java",
             "package app;\n\nimport static inh.Child.inherited;\n\npublic class Inherits {\n    public int go() {\n        return inherited();\n    }\n}\n",
         ),
+        // A member inherited from an external superclass is not the only
+        // workspace method of that name.
+        (
+            "src/inh/Widget.java",
+            "package inh;\n\npublic class Widget extends com.example.ExternalBase {\n}\n",
+        ),
+        (
+            "src/other/Unrelated.java",
+            "package other;\n\npublic class Unrelated {\n    public static int external() {\n        return 5;\n    }\n}\n",
+        ),
+        (
+            "src/app/External.java",
+            "package app;\n\nimport static inh.Widget.external;\n\npublic class External {\n    public int go() {\n        return external();\n    }\n}\n",
+        ),
+        // A second top-level type in a workspace package is not external.
+        (
+            "src/pkg/Helpers.java",
+            "package pkg;\n\npublic class Helpers {\n}\n\nclass Util {\n    static int helper() {\n        return 6;\n    }\n}\n",
+        ),
+        (
+            "src/pkg/Secondary.java",
+            "package pkg;\n\nimport static pkg.Util.helper;\n\npublic class Secondary {\n    public int go() {\n        return helper();\n    }\n}\n",
+        ),
     ]);
+    assert!(
+        !calls(&rows, "src/app/External.java:External.go")
+            .iter()
+            .any(|r| r.contains("Unrelated")),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        calls(&rows, "src/pkg/Secondary.java:Secondary.go"),
+        ["CALLS src/pkg/Secondary.java:Secondary.go -> src/pkg/Helpers.java:Util.helper"]
+    );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),
         ["CALLS src/app/Inherits.java:Inherits.go -> src/inh/Base.java:Base.inherited"]

@@ -160,6 +160,30 @@ impl Calls<'_> {
             (member == name).then_some(name),
         )
     }
+    // The names of the workspace superclasses of a Java class declared in
+    // one of `files`, nearest first. Names match by their last segment.
+    fn java_supers(&self, class: &str, files: &HashSet<&str>) -> HashSet<&str> {
+        let mut supers = HashSet::new();
+        let mut current = class;
+        for depth in 0..16 {
+            let declaration = self.global.get(current).into_iter().flatten().find(|s| {
+                s.language == "Java"
+                    && matches!(s.kind.as_str(), "class" | "interface")
+                    && (depth > 0 || files.contains(s.file_path.as_str()))
+            });
+            let Some(base) = declaration.and_then(|s| {
+                let c = re!(r"\bextends\s+([\w.]+)").captures(&s.signature)?;
+                Some(c.get(1)?.as_str().rsplit('.').next()?)
+            }) else {
+                break;
+            };
+            if !supers.insert(base) {
+                break;
+            }
+            current = base;
+        }
+        supers
+    }
     pub(super) fn bound_targets(
         &self,
         from: Option<&Symbol>,
@@ -352,12 +376,29 @@ impl Calls<'_> {
                     "import_resolved",
                 )];
             }
-            // An explicit binding suppresses the workspace fallback, even
-            // when only the external module is present. A Java static import
-            // of a workspace class may name a member that class inherits.
-            if lang != "Java" || bound.resolved.is_empty() {
-                return vec![];
+            // A Java static import of a workspace class may name a member
+            // that class inherits: link it only through its superclasses.
+            if lang == "Java" && !bound.resolved.is_empty() {
+                let class = bound.raw.first().and_then(|raw| raw.rsplit('.').next());
+                let supers = self.java_supers(class.unwrap_or_default(), &bound.resolved);
+                let mut inherited = candidates.clone().filter(|s| {
+                    s.qualified_name
+                        .rsplit_once('.')
+                        .is_some_and(|(owner, _)| supers.contains(owner))
+                });
+                if let (Some(to), None) = (inherited.next(), inherited.next()) {
+                    return vec![build(
+                        to,
+                        0.68,
+                        "Java static import resolved to a member its class inherits",
+                        "module",
+                        "name_only",
+                    )];
+                }
             }
+            // An explicit binding suppresses the workspace fallback, even
+            // when only the external module is present.
+            return vec![];
         }
         if matches!(lang, "Go" | "Dart") {
             let mut siblings = candidates.clone().filter(|s| {

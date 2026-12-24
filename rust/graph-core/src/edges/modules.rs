@@ -461,6 +461,11 @@ impl<'a> Modules<'a> {
             .copied()
     }
 
+    // Whether a JVM file in this repository declares the package.
+    pub fn jvm_package(&self, name: &str) -> bool {
+        self.packages_by_name.jvm_package(name)
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
         let ext = extension(path);
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {

@@ -832,12 +832,18 @@ pub(super) fn declarations<'a>(
                 // A static import names the class that declares the member.
                 // The binding resolves through that class, so an external
                 // import never falls back to a same-named workspace method.
+                // A class this repository's package may declare in another
+                // file is not external: leave its call to the workspace match.
                 // Commented-out imports must not bind a name.
                 let masked = resolver::masked(content);
                 let imported =
                     re!(r"(?m)^\s*import\s+static\s+([A-Za-z_][\w.]*)\.([A-Za-z_]\w*)\s*;");
                 for c in imported.captures_iter(&masked) {
-                    bind(&c[2], &c[1]);
+                    let class = &c[1];
+                    let package = class.rsplit_once('.').map_or("", |p| p.0);
+                    if modules.resolve(&f.path, class).is_some() || !modules.jvm_package(package) {
+                        bind(&c[2], class);
+                    }
                 }
             }
         }

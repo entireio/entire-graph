@@ -135,6 +135,7 @@ impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
         let mut packages = HashMap::new();
+        let paths: HashSet<&str> = inv.files.iter().map(|f| f.path.as_str()).collect();
         for (path, content) in manifest_sources(inv) {
             if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
                 continue;
@@ -154,9 +155,15 @@ impl Registry {
             }
             // The `#` keeps a target key from ever matching a crate name.
             for kind in TARGET_DIRS {
+                // `[lib] path = "examples/lib.rs"` makes the directory the
+                // library's source root, not a target directory.
+                let prefix = format!("{}/", clean(dir, kind));
+                if format!("{root}/").starts_with(&prefix) {
+                    continue;
+                }
                 this.targets.push(Target {
                     dir: dir.to_owned(),
-                    prefix: format!("{}/", clean(dir, kind)),
+                    prefix,
                     krate: format!("{package}#{kind}"),
                     flat: true,
                 });
@@ -203,21 +210,24 @@ impl Registry {
             let flat_root = this
                 .target(&file.path)
                 .filter(|(stem, target)| target.flat && !stem.contains('/'))
-                .map(|(stem, target)| join(&target.krate, stem));
-            if let Some(shared) = flat_root {
-                // A flat root is also the module a sibling loads with
-                // `mod name;`. Only the modules a root declares are its own:
-                // tests/integ.rs reaches tests/common/mod.rs by `mod common;`.
-                let krate = shared.rsplit_once("::").map_or("", |p| p.0).to_owned();
-                this.modules.entry(shared).or_insert(i);
+                .map(|(_, target)| (target.prefix.clone(), target.krate.clone()));
+            if let Some((prefix, krate)) = flat_root {
+                // Only the modules a root declares are its own: tests/integ.rs
+                // reaches tests/common/mod.rs by `mod common;`, and a sibling
+                // root such as tests/common.rs by the same declaration.
                 let masked = resolver::masked(&source);
                 for c in re!(
                     r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
                 )
                 .captures_iter(&masked)
                 {
-                    this.aliases
-                        .insert(join(&current, &c[1]), join(&krate, &c[1]));
+                    let name = &c[1];
+                    let module = if paths.contains(format!("{prefix}{name}.rs").as_str()) {
+                        format!("{krate}/{name}")
+                    } else {
+                        join(&krate, name)
+                    };
+                    this.aliases.insert(join(&current, name), module);
                 }
             }
             for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
@@ -275,7 +285,14 @@ impl Registry {
             } else {
                 stem.strip_suffix("/mod").unwrap_or(stem).replace('/', "::")
             };
-            return (join(&target.krate, &module), target.krate.clone());
+            // Several flat roots may load tests/common/mod.rs, so `crate`
+            // in it names no single crate: keep it unresolved.
+            let krate = if target.flat {
+                format!("{}/", target.krate)
+            } else {
+                target.krate.clone()
+            };
+            return (join(&target.krate, &module), krate);
         }
         let Some((rel, package)) = self
             .roots
