@@ -1013,8 +1013,16 @@ const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 // and explain through its own text path. The prompt-context
 // hook's clean() (scripts/entire-graph-prompt-context.py) matches the same codes.
 func IsRunWarning(code string) bool {
-	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode
+	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode ||
+		code == QuotedSourceRewrittenCode
 }
+
+// QuotedSourceRewrittenCode is the run warning def, neighbors and impact add
+// when source they quote was rewritten before it was shown: credential values
+// masked, bidi controls or chat-template tokens neutralised. The quoted lines
+// are then not the file's own bytes, which matters to a reader that copies one
+// as an edit anchor.
+const QuotedSourceRewrittenCode = "W_QUOTED_SOURCE_REWRITTEN"
 
 // withSearchStoreUnavailable is how every sidecar write site reports its
 // failure: snapshot with a SearchStoreUnavailableCode header warning appended,

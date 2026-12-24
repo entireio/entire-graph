@@ -242,7 +242,7 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, false, opts.Stderr)
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, false, opts.Stderr, nil)
 	if closeSource != nil {
 		defer closeSource()
 	}

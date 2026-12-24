@@ -253,7 +253,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             file_path: file_path.clone(),
             start_line: e.start_line,
             end_line: e.end_line,
-            signature: e.signature.clone(),
+            // Shown wherever the symbol is, so prompt-steering characters are
+            // neutralised; the ID digest above used the signature as written.
+            signature: crate::syntax::secrets::neutralize_controls(&e.signature).into_owned(),
             body_hash: e.body_hash.as_str().into(),
             language: language.clone(),
             container_id,

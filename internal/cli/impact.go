@@ -230,7 +230,8 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 		report.update("Checking committed graph cache", "Cache hit; parsing and linking skipped")
 	}
 	report.update("Collecting impact", "Callers, dependencies, types and coupling")
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -240,6 +241,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	}
 	report.update("Locating caller source lines", "")
 	annotateImpactCallSites(&response, readSource)
+	response.Warnings = rewrites.withWarning(response.Warnings)
 	// The verdict is computed once, on the finished response, so the text marker and the JSON fields
 	// can never disagree about whether this answer was worth reading.
 	if reason := impactDegenerateReason(response); reason != "" {

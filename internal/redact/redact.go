@@ -272,13 +272,10 @@ func bareSecret(text string, lineStart, i, end int) (int, int, bool) {
 		return 0, 0, false
 	}
 	if SecretText(token) {
-		// KEY=value keeps its key: only the value is masked.
-		for {
-			eq := strings.IndexByte(token, '=')
-			if eq < 0 || !SecretText(token[eq+1:]) {
-				break
-			}
-			i, token = i+eq+1, token[eq+1:]
+		// KEY=value keeps its key: only the value is masked. One narrowing
+		// at the first '=' keeps this to two scans of the token.
+		if eq := strings.IndexByte(token, '='); eq >= 0 && SecretText(token[eq+1:]) {
+			i += eq + 1
 		}
 		return i, end, true
 	}

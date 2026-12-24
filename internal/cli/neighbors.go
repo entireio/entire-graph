@@ -196,7 +196,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -205,6 +206,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// reader as fuzzy and ambiguous bodies. It runs after the graph query and is
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
+	response.Warnings = rewrites.withWarning(response.Warnings)
 	if len(response.Matches) == 0 {
 		response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, flags.Symbol)
 	}

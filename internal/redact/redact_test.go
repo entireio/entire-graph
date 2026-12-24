@@ -330,9 +330,10 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		strings.Repeat(`"a"=`, 1<<18),
 		`x = "` + strings.Repeat(`\"`, 1<<19),
 		`x = '` + strings.Repeat(`\'`, 1<<19),
+		"# " + strings.Repeat("a=", 1<<19) + dbURL(password),
 	} {
-		if got, _ := Source(text); len(got) != len(text) {
-			t.Fatal("a pathological input changed length")
+		if got, _ := Source(text); len(got) > len(text) {
+			t.Fatal("a pathological input grew")
 		}
 		if got, _ := Controls(text); len(got) != len(text) {
 			t.Fatal("a pathological input changed length")

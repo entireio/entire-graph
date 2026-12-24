@@ -285,6 +285,79 @@ fn default_parts(n: Node) -> Option<(Node, Node)> {
     Some((name, value))
 }
 
+/// Neutralises, in a displayed signature, what changes how text is read
+/// rather than what it says: a bidirectional control becomes U+FFFD (the
+/// two-byte U+061C becomes `??`), and the angle brackets of a chat-template
+/// control token (`<|name|>`, its full-width form, `<start_of_turn>`,
+/// `<end_of_turn>`) become square brackets. Lengths are kept. The Go
+/// quoted-source rewrite (internal/redact.Controls) applies the same rules.
+pub(crate) fn neutralize_controls(text: &str) -> std::borrow::Cow<'_, str> {
+    let bidi = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}');
+    if !text.contains('<') && !text.chars().any(bidi) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        if let Some(n) = chat_token(rest) {
+            out.push('[');
+            out.push_str(&rest[1..n - 1]);
+            out.push(']');
+            i += n;
+            changed = true;
+            continue;
+        }
+        let c = rest.chars().next().unwrap();
+        if bidi(c) {
+            out.push_str(if c == '\u{61c}' { "??" } else { "\u{fffd}" });
+            changed = true;
+        } else {
+            out.push(c);
+        }
+        i += c.len_utf8();
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+// The byte length of a chat-template control token at the start of text.
+fn chat_token(text: &str) -> Option<usize> {
+    if !text.starts_with('<') {
+        return None;
+    }
+    for fixed in ["<start_of_turn>", "<end_of_turn>"] {
+        if text.starts_with(fixed) {
+            return Some(fixed.len());
+        }
+    }
+    for bar in ["|", "\u{ff5c}"] {
+        let Some(body) = text[1..].strip_prefix(bar) else {
+            continue;
+        };
+        // A token body is at most 64 bytes; looking no further keeps a run
+        // of `<|` operators linear.
+        let mut limit = body.len().min(64 + bar.len() + 1);
+        while !body.is_char_boundary(limit) {
+            limit -= 1;
+        }
+        let window = &body[..limit];
+        let close = format!("{bar}>");
+        let Some(end) = window.find(&close) else {
+            continue;
+        };
+        if end == 0 || end > 64 || body[..end].contains([' ', '\t', '\r', '\n', '<', '>', '|']) {
+            continue;
+        }
+        return Some(1 + bar.len() + end + bar.len() + 1);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,6 +551,29 @@ mod tests {
         for (case, text) in texts("plain_texts").iter().enumerate() {
             assert!(!secret_text(text.as_bytes()), "plain text case {case}");
         }
+    }
+
+    #[test]
+    fn controls_are_neutralised_in_place() {
+        let text = "def f(m=\"<|im_start|>x<|im_end|>\", t=\"<start_of_turn>\") # \u{202e}r\u{202c} \u{61c} <\u{ff5c}a\u{ff5c}>";
+        let got = neutralize_controls(text);
+        assert_eq!(
+            got,
+            "def f(m=\"[|im_start|]x[|im_end|]\", t=\"[start_of_turn]\") # \u{fffd}r\u{fffd} ?? [\u{ff5c}a\u{ff5c}]"
+        );
+        assert_eq!(got.len(), text.len());
+        for plain in [
+            "a < b || c > d",
+            "x <| y",
+            "<s>strike</s>",
+            "<|not a token|>",
+            "caf\u{e9} \u{5d0}",
+            "<|\u{e9}\u{e9}",
+        ] {
+            assert_eq!(neutralize_controls(plain), plain);
+        }
+        let run = "<|".repeat(1 << 19);
+        assert_eq!(neutralize_controls(&run).len(), run.len());
     }
 
     #[test]

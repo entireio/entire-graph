@@ -354,9 +354,11 @@ and one digit, so a type annotation such as `password: str` stays readable.
 `query` redacts each quoted window with its whole file in view, so a window
 inside a long multi-line literal is masked as the literal is.
 
-Because of these rewrites, the source `def`, `neighbors` and `impact` quote is
-not always the file's own bytes; read the file before using a quoted line as an
-edit anchor where a marker, asterisks, U+FFFD or a bracketed chat token appears.
+Because of these rewrites, quoted source is not always the file's own bytes.
+`def`, `neighbors` and `impact` then add a `W_QUOTED_SOURCE_REWRITTEN` warning
+naming each file whose quoted lines were rewritten (`warnings` in JSON, a
+`- warning` line in text); read that file before using a quoted line as an
+edit anchor.
 
 The rules are heuristic. A credential assembled at run time, or bound to a name
 with no credential noun and with no recognizable shape, is shown as written.
@@ -373,7 +375,9 @@ U+061C), which reorder a drawn line, become U+FFFD (`??` for the two-byte
 U+061C). Chat-template control tokens — `<|name|>`, its full-width form, and
 `<start_of_turn>`/`<end_of_turn>` — keep their text but trade their angle
 brackets for square ones (`[|im_start|]`), so no template delimiter survives.
-Both rewrites keep the text's length.
+Both rewrites keep the text's length. Symbol `signature` fields get the same
+neutralisation wherever they are shown (records, `def`, `neighbors`, `impact`,
+`query`); IDs are computed from the signature as written.
 
 ## Payload integrity (`text` and `agent` formats)
 

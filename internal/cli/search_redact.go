@@ -140,12 +140,19 @@ func redactEach[T any](items []T, rewrite func(T) (T, bool)) ([]T, bool) {
 // rewritten whole, so a literal that spans lines is seen as one; masking
 // keeps every newline, so the line count is unchanged.
 func redactSourceLines(lines []string) []string {
+	out, _ := redactSourceLinesChanged(lines)
+	return out
+}
+
+// redactSourceLinesChanged is redactSourceLines reporting whether any line
+// changed.
+func redactSourceLinesChanged(lines []string) ([]string, bool) {
 	rewritten, changed := redactQuotedSource(strings.Join(lines, "\n"))
 	if !changed {
-		return lines
+		return lines, false
 	}
 	if out := strings.Split(rewritten, "\n"); len(out) == len(lines) {
-		return out
+		return out, true
 	}
 	// Masking keeps every newline, so this is a guard, not a path: should the
 	// counts ever differ, quote each line rewritten alone rather than the
@@ -154,7 +161,7 @@ func redactSourceLines(lines []string) []string {
 	for index, line := range lines {
 		out[index], _ = redactQuotedSource(line)
 	}
-	return out
+	return out, true
 }
 
 // redactSearchWindows rewrites each quoted window of a response with the
@@ -274,7 +281,7 @@ func maskValue(value string) string {
 // rewrite.
 func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, worktree bool) (lineReader, func()) {
 	snapshot := sem.ProviderSnapshot{Header: sem.SnapshotHeader{RepoRoot: response.RepoRoot, Commit: response.Commit}}
-	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, func(lines []string) []string { return lines })
+	read, closeReader, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, func(_ string, lines []string) []string { return lines })
 	if err != nil {
 		return nil, func() {}
 	}

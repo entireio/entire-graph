@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -96,7 +97,7 @@ func openSnapshotLineReader(
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
 ) (lineReader, func() error, error) {
-	return openSnapshotLineReaderWith(ctx, snapshot, worktree, redactSourceLines)
+	return openSnapshotLineReaderWith(ctx, snapshot, worktree, (*quotedRewrites)(nil).rewrite)
 }
 
 // openSnapshotLineReaderWith is openSnapshotLineReader with the rewrite its
@@ -106,7 +107,7 @@ func openSnapshotLineReaderWith(
 	ctx context.Context,
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
-	rewrite func([]string) []string,
+	rewrite func(path string, lines []string) []string,
 ) (lineReader, func() error, error) {
 	if worktree || snapshot.Header.Commit == "" {
 		return newRepoLineReaderWith(snapshot.Header.RepoRoot, rewrite), nil, nil
@@ -167,7 +168,7 @@ func openSnapshotLineReaderWith(
 			return nil, false
 		}
 
-		lines := rewrite(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
+		lines := rewrite(relPath, strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
 		cache[relPath] = lines
 		return lines, true
 	}
@@ -192,11 +193,12 @@ func openSnapshotLineReaderOrDegrade(
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
 	warn io.Writer,
+	rewrites *quotedRewrites,
 ) (lineReader, func() error) {
 	if sourceReaderOpenHook != nil {
 		sourceReaderOpenHook()
 	}
-	read, closeSource, err := openSnapshotLineReader(ctx, snapshot, worktree)
+	read, closeSource, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, rewrites.rewrite)
 	if err != nil {
 		if warn != nil {
 			warnf(warn, "committed source unavailable (%v); reporting locations without source", err)
@@ -234,10 +236,10 @@ func noSourceLineReader(string) ([]string, bool) { return nil, false }
 // ingests externally supplied snapshot records. Making the boundary structural
 // costs one syscall per distinct file and removes the question.
 func newRepoLineReader(repoRoot string) lineReader {
-	return newRepoLineReaderWith(repoRoot, redactSourceLines)
+	return newRepoLineReaderWith(repoRoot, (*quotedRewrites)(nil).rewrite)
 }
 
-func newRepoLineReaderWith(repoRoot string, rewrite func([]string) []string) lineReader {
+func newRepoLineReaderWith(repoRoot string, rewrite func(path string, lines []string) []string) lineReader {
 	cache := map[string][]string{}
 	return func(relPath string) ([]string, bool) {
 		if relPath == "" || repoRoot == "" {
@@ -251,7 +253,7 @@ func newRepoLineReaderWith(repoRoot string, rewrite func([]string) []string) lin
 			cache[relPath] = nil
 			return nil, false
 		}
-		lines = rewrite(lines)
+		lines = rewrite(relPath, lines)
 		cache[relPath] = lines
 		return lines, true
 	}
@@ -976,4 +978,39 @@ func trimSourceLine(text string, dedent int) string {
 		return trimmed[:callContextLineWidth] + "…"
 	}
 	return trimmed
+}
+
+// quotedRewrites records the files whose quoted lines a command's source
+// reader rewrote (redactSourceLines), so the answer can say its quotes are not
+// the files' own bytes. A nil recorder rewrites without recording.
+type quotedRewrites struct {
+	paths []string
+}
+
+func (rewrites *quotedRewrites) rewrite(path string, lines []string) []string {
+	out, changed := redactSourceLinesChanged(lines)
+	if changed && rewrites != nil && !slices.Contains(rewrites.paths, path) {
+		rewrites.paths = append(rewrites.paths, path)
+	}
+	return out
+}
+
+// withWarning appends one sem.QuotedSourceRewrittenCode warning per file the
+// reader rewrote, in path order, on a fresh slice (warnings may be the
+// snapshot's). Text output prints each as "- warning CODE: path".
+func (rewrites *quotedRewrites) withWarning(warnings []sem.ProviderWarning) []sem.ProviderWarning {
+	if rewrites == nil || len(rewrites.paths) == 0 {
+		return warnings
+	}
+	out := slices.Clone(warnings)
+	for _, path := range slices.Sorted(slices.Values(rewrites.paths)) {
+		out = append(out, sem.ProviderWarning{
+			Code:                 sem.QuotedSourceRewrittenCode,
+			Severity:             "warning",
+			FilePath:             path,
+			EffectOnCompleteness: "quoted source from this file is not its own bytes: credential values are masked and control characters neutralised; read the file before using a quoted line as an edit anchor",
+			EffectScope:          sem.DiagnosticEffectScope(sem.QuotedSourceRewrittenCode, path),
+		})
+	}
+	return out
 }

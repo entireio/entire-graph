@@ -17,7 +17,7 @@ mod hcl;
 mod js_parameters;
 mod parameters;
 mod reparse;
-mod secrets;
+pub(crate) mod secrets;
 pub(crate) mod verilog;
 mod vue;
 mod wrapper;
