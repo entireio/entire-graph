@@ -248,11 +248,13 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	// Git checks the whole word in them, case-sensitively, as the pattern does
 	// for the files read here: its substring hit alone would name a file that
 	// only holds a longer identifier.
+	// Each read file is matched as it is read and only the verdict is kept, so
+	// memory holds one file at a time however many candidates there are.
 	var unread []string
-	readable := make(map[string]string, len(candidates))
+	readMatched := make(map[string]bool, len(candidates))
 	for _, path := range candidates {
 		if content, ok := sc.read(path); ok {
-			readable[path] = content
+			readMatched[path] = pattern.MatchString(content)
 			continue
 		}
 		switch byPath[path].Reason {
@@ -274,8 +276,8 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	total := 0
 	for _, path := range candidates {
 		mention := byPath[path]
-		if content, ok := readable[path]; ok {
-			if !pattern.MatchString(content) {
+		if matched, read := readMatched[path]; read {
+			if !matched {
 				continue
 			}
 		} else if !wordHits[path] {

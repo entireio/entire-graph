@@ -30,45 +30,7 @@ func GrepTreePathsIncludingBinaryInFiles(ctx context.Context, repo, treeish stri
 // too: it is for files the caller could not read itself, such as oversized
 // ones.
 func GrepWordPathsInFiles(ctx context.Context, repo, treeish, word string, files []string) ([]string, error) {
-	if treeish == "" || strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
-		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
-	}
-	if word == "" || len(files) == 0 {
-		return []string{}, nil
-	}
-	seen := make(map[string]bool, len(files))
-	paths := make([]string, 0, len(files))
-	for _, path := range files {
-		if path == "" || strings.ContainsRune(path, '\x00') {
-			return nil, errors.New("git grep file name is empty or contains NUL")
-		}
-		if !seen[path] {
-			seen[path] = true
-			paths = append(paths, path)
-		}
-	}
-	sort.Strings(paths)
-	batchBytes := grepPathBatchBytes()
-	matches := make([]string, 0)
-	for start := 0; start < len(paths); {
-		end, size := start, 0
-		for end < len(paths) {
-			cost := len(":(literal)") + len(paths[end]) + 1
-			if end > start && size+cost > batchBytes {
-				break
-			}
-			size += cost
-			end++
-		}
-		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, []string{word}, false, true, paths[start:end], nil, "-w")
-		if err != nil {
-			return nil, err
-		}
-		matches = append(matches, batch...)
-		start = end
-	}
-	sort.Strings(matches)
-	return matches, nil
+	return grepTreePathsInFilesMatching(ctx, repo, treeish, []string{word}, files, false, true, grepPathBatchBytes(), "-w")
 }
 
 func grepPathBatchBytes() int {
@@ -81,6 +43,12 @@ func grepPathBatchBytes() int {
 }
 
 func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, files []string, textOnly bool, batchBytes int) ([]string, error) {
+	return grepTreePathsInFilesMatching(ctx, repo, treeish, patterns, files, textOnly, false, batchBytes)
+}
+
+// grepTreePathsInFilesMatching is grepTreePathsInFiles with the case rule and
+// extra git grep flags (such as -w) chosen by the caller.
+func grepTreePathsInFilesMatching(ctx context.Context, repo, treeish string, patterns, files []string, textOnly, caseSensitive bool, batchBytes int, extra ...string) ([]string, error) {
 	if treeish == "" || strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -130,7 +98,7 @@ func grepTreePathsInFiles(ctx context.Context, repo, treeish string, patterns, f
 			size += cost
 			end++
 		}
-		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, false, paths[start:end], nil)
+		batch, err := grepTreePathsWithFiles(ctx, repo, treeish, patterns, textOnly, caseSensitive, paths[start:end], nil, extra...)
 		if err != nil {
 			// Never return partial postings; callers can use their exhaustive fallback.
 			return nil, err
