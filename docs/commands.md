@@ -204,9 +204,26 @@ Keyed with certainty:
 - Every language parsed with a bundled grammar, for a file that parses without
   syntax errors. Text the grammar leaves outside every node is kept as content.
 - Apex, Verilog, SystemVerilog, Common Lisp, Pascal, Fortran (free and fixed
-  form), COBOL, Visual Basic .NET, GDScript, Groovy, DreamMaker and Robot
-  Framework, read by a table that lists each language's literals, escapes and
-  comments.
+  form), COBOL, Visual Basic .NET, GDScript, Groovy, DreamMaker, Robot
+  Framework and PowerShell, read by a table that lists each language's
+  literals, escapes and comments. PowerShell's table knows `'...'` with
+  doubled quotes, `"..."` with backtick escapes and doubled quotes, the
+  here-strings `@'...'@` and `@"..."@`, `#` and `<# #>` comments, which start
+  only after whitespace, and a backtick that escapes the next byte outside a
+  literal (`` `# `` is no comment); whether whitespace separates two tokens
+  counts, since it separates command arguments (`a -b` against `a-b`), while
+  its amount does not. `#Requires` and comment-based help in a `<# #>` block
+  stay content.
+- Markdown (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, `.mdwn`), keyed byte
+  for byte, whitespace included, except the text of an HTML comment that
+  forms its own HTML block: editing that text is no change, while adding,
+  removing or moving the comment still is. The comment must open its line
+  after at most three spaces and close with `-->` and nothing after it; a
+  comment over several lines must start at the margin after a blank line.
+  `<!--` inside an inline code span, a fence or front matter is text, and so
+  is a comment HTML would end elsewhere (text holding `--`, opening with `>`
+  or `->`, or ending with `-`), a conditional comment, a server-side include
+  and a comment a tool reads.
 - MSBuild, XAML, Razor, Blade, Liquid, Vue, Svelte and Astro: markup, XML and
   HTML comments (in MSBuild, XAML, Vue, Svelte and Astro; conditional comments
   and comments a tool reads are kept), the template comments `@* *@`,
@@ -221,7 +238,8 @@ Keyed with certainty:
 
 Whitespace counts only where removing it would split or join a token (Lisp
 `*global*` against `* global*`, COBOL `A-1` against `A - 1`). It also counts in
-Razor, Blade and Liquid output, in a Svelte file whose `<svelte:options>` sets
+Markdown, between two PowerShell tokens on a line (whether they are separated,
+not by how much), in Razor, Blade and Liquid output, in a Svelte file whose `<svelte:options>` sets
 `preserveWhitespace`, inside the arguments of a C, C++ or Objective-C call
 whose callee may be a stringifying macro, and inside a Rust macro invocation
 that may stringify its tokens; there, whether two tokens are separated counts.
@@ -241,9 +259,20 @@ code, because fixed and free format cannot be told apart from the file.
 
 Compared by bytes (the file falls back):
 
-- Markdown and PowerShell, and any file with a syntax error, or with a
-  literal, comment, tag or block left open, or a token that crosses a
-  declaration's boundary (Razor `return 1;}int F()` on one line).
+- Any file with a syntax error, or with a literal, comment, tag or block left
+  open, or a token that crosses a declaration's boundary (Razor
+  `return 1;}int F()` on one line).
+- PowerShell with an expression in an expandable string (`"$(...)"`), a braced
+  variable name (`${a#b}`), the stop-parsing token `--%`, curly quotes, a
+  here-string opener with text after it or a closing line after a backtick, a
+  comment marker not after whitespace (`a#b`, `(#`, or after a
+  backtick-escaped space), help written as `#` comments (`# .SYNOPSIS`), an
+  Authenticode signature block, or text that is not UTF-8.
+- Markdown comments, compared as text, in a file that opens another HTML block
+  (`<div>`, `</p>`, `<?php`, `<!DOCTYPE`), names a raw-text element such as
+  `<pre>`, `<script>` or `<textarea>`, holds `$$` math, opens a fence away
+  from the margin (in a list item or quote), or holds a comment over several
+  lines in a place this rule does not accept; and Markdown that is not UTF-8.
 - Java and Scala comments holding a `\u` escape; Groovy files with a `\u`
   escape, a `$` (GString interpolation, dollar-slashy strings) or a `/` outside
   a `//` or `/* */` comment (slashy strings and division read alike);

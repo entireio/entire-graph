@@ -26,6 +26,12 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 fn parse(file: &File) -> Parsed {
+    parse_keeping(file, None)
+}
+
+/// As `parse`; a language read by the generic Tree-sitter path also leaves
+/// its tree in `keep` when the tree is of the file's own bytes.
+fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed {
     let (p, l, s) = (
         file.path.as_str(),
         file.language.as_str(),
@@ -39,13 +45,13 @@ fn parse(file: &File) -> Parsed {
             ..Default::default()
         },
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
-        | "Ruby" | "Perl" => syntax::parse(p, l, s),
+        | "Ruby" | "Perl" => syntax::parse_keeping(p, l, s, keep),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
         "PowerShell" => syntax::powershell::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
-        l if syntax::supports(l) => syntax::parse(p, l, s),
+        l if syntax::supports(l) => syntax::parse_keeping(p, l, s, keep),
         _ => fallback::parse(p, l, s),
     }
 }
