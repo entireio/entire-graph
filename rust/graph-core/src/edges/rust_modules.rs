@@ -18,7 +18,8 @@ pub(super) struct Registry {
     packages: Vec<String>,
 }
 
-const TARGET_DIRS: [&str; 3] = ["tests", "examples", "benches"];
+// Cargo's auto-discovered target directories, relative to the package.
+const TARGET_DIRS: [&str; 4] = ["tests", "examples", "benches", "src/bin"];
 
 struct Target {
     dir: String,
@@ -37,10 +38,13 @@ fn join(base: &str, rest: &str) -> String {
     }
 }
 
-fn manifest(content: &str) -> (String, String) {
+// The package name, the [lib] path, and the `path` of every [[bin]],
+// [[test]], [[example]] and [[bench]] target: each is a crate root.
+fn manifest(content: &str) -> (String, String, Vec<String>) {
     let mut section = "";
     let mut package = String::new();
     let mut lib = String::new();
+    let mut targets = vec![];
     for line in content.lines() {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.starts_with('[') && line.ends_with(']') {
@@ -55,9 +59,16 @@ fn manifest(content: &str) -> (String, String) {
             package = value.to_lowercase().replace('-', "_");
         } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && lib.is_empty() {
             lib = value.to_owned();
+        } else if matches!(
+            section,
+            "[[bin]]" | "[[test]]" | "[[example]]" | "[[bench]]"
+        ) && key.trim().eq_ignore_ascii_case("path")
+            && value.ends_with(".rs")
+        {
+            targets.push(value.to_owned());
         }
     }
-    (package, lib)
+    (package, lib, targets)
 }
 
 fn normalize(spec: &str) -> &str {
@@ -140,7 +151,7 @@ impl Registry {
             if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
                 continue;
             }
-            let (package, lib) = manifest(&String::from_utf8_lossy(content));
+            let (package, lib, paths) = manifest(&String::from_utf8_lossy(content));
             if package.is_empty() {
                 continue;
             }
@@ -168,6 +179,21 @@ impl Registry {
                     flat: true,
                 });
             }
+            // A target declared with a path is a crate root too: its directory
+            // holds roots and the modules they declare, like tests/.
+            for path in &paths {
+                let target_dir = directory(&clean(dir, path)).to_owned();
+                let prefix = format!("{target_dir}/");
+                if prefix == format!("{root}/") || this.targets.iter().any(|t| t.prefix == prefix) {
+                    continue;
+                }
+                this.targets.push(Target {
+                    dir: dir.to_owned(),
+                    prefix,
+                    krate: format!("{package}#{target_dir}"),
+                    flat: true,
+                });
+            }
             this.packages.push(dir.to_owned());
             packages.insert(dir.to_owned(), package.clone());
             this.crates.insert(package.clone());
@@ -182,8 +208,15 @@ impl Registry {
             else {
                 continue;
             };
-            let (dir, kind) = parent.rsplit_once('/').unwrap_or(("", parent));
-            let Some(package) = packages.get(dir).filter(|_| TARGET_DIRS.contains(&kind)) else {
+            let Some((dir, kind, package)) = TARGET_DIRS.iter().find_map(|&kind| {
+                let dir = parent.strip_suffix(kind)?;
+                let dir = match dir.strip_suffix('/') {
+                    Some(dir) => dir,
+                    None if dir.is_empty() => dir,
+                    None => return None,
+                };
+                Some((dir, kind, packages.get(dir)?))
+            }) else {
                 continue;
             };
             this.targets.push(Target {

@@ -776,3 +776,159 @@ fn package_imports_never_bind_workspace_symbols() {
         );
     }
 }
+
+#[test]
+fn java_on_demand_static_imports_bind_through_their_classes() {
+    let rows = graph(&[
+        (
+            "src/acme/util/Decoy.java",
+            "package acme.util;\n\npublic class Decoy {\n    public static void checkNotNull(Object o) {\n    }\n}\n",
+        ),
+        (
+            "src/acme/util/Strings.java",
+            "package acme.util;\n\npublic class Strings {\n    public static String pad(String s) {\n        return s;\n    }\n}\n",
+        ),
+        (
+            "src/acme/util/Numbers.java",
+            "package acme.util;\n\npublic class Numbers {\n    public static int twice(int x) {\n        return x * 2;\n    }\n}\n",
+        ),
+        (
+            "src/acme/other/Pads.java",
+            "package acme.other;\n\npublic class Pads {\n    public static String pad(String s) {\n        return s;\n    }\n    public static int twice(int x) {\n        return x;\n    }\n}\n",
+        ),
+        (
+            "src/acme/base/Base.java",
+            "package acme.base;\n\npublic class Base {\n    public String pad(String s) {\n        return s;\n    }\n}\n",
+        ),
+        (
+            "src/acme/util/Outer.java",
+            "package acme.util;\n\npublic class Outer {\n    public static int deep() {\n        return 1;\n    }\n    public static class Inner {\n        public static int deep() {\n            return 2;\n        }\n    }\n}\n",
+        ),
+        // An external class: no workspace method of the name is a target.
+        (
+            "src/acme/app/External.java",
+            "package acme.app;\n\nimport static com.google.common.base.Preconditions.*;\n\npublic class External {\n    public void run() {\n        checkNotNull(this);\n    }\n}\n",
+        ),
+        (
+            "src/acme/app/Workspace.java",
+            "package acme.app;\n\nimport acme.other.Pads;\nimport static acme.util.Strings.*;\n\npublic class Workspace {\n    public String run() {\n        return pad(\"y\");\n    }\n    public Pads make() {\n        return new Pads();\n    }\n}\n",
+        ),
+        // Of two classes, only the one that declares the member.
+        (
+            "src/acme/app/Two.java",
+            "package acme.app;\n\nimport static acme.util.Strings.*;\nimport static acme.util.Numbers.*;\n\npublic class Two {\n    public int run() {\n        return twice(1);\n    }\n}\n",
+        ),
+        // A single static import beats an on-demand one.
+        (
+            "src/acme/app/Explicit.java",
+            "package acme.app;\n\nimport static acme.util.Strings.*;\nimport static acme.other.Pads.pad;\n\npublic class Explicit {\n    public String run() {\n        return pad(\"y\");\n    }\n}\n",
+        ),
+        // An inherited method beats both.
+        (
+            "src/acme/app/Kid.java",
+            "package acme.app;\n\nimport acme.base.Base;\nimport static acme.util.Strings.*;\nimport static acme.other.Pads.pad;\n\npublic class Kid extends Base {\n    public String run() {\n        return pad(\"y\");\n    }\n}\n",
+        ),
+        // A nested class: its members, not its enclosing class's.
+        (
+            "src/acme/app/Nested.java",
+            "package acme.app;\n\nimport static acme.util.Outer.Inner.*;\n\npublic class Nested {\n    public int run() {\n        return deep();\n    }\n}\n",
+        ),
+    ]);
+    let app = |name: &str| format!("src/acme/app/{name}.java:{name}.run");
+    assert!(
+        calls(&rows, &app("External"))
+            .iter()
+            .all(|r| r.ends_with("-> external")),
+        "{rows:#?}"
+    );
+    for (class, to) in [
+        ("Workspace", "src/acme/util/Strings.java:Strings.pad"),
+        ("Two", "src/acme/util/Numbers.java:Numbers.twice"),
+        ("Explicit", "src/acme/other/Pads.java:Pads.pad"),
+        ("Kid", "src/acme/base/Base.java:Base.pad"),
+        ("Nested", "src/acme/util/Outer.java:Inner.deep"),
+    ] {
+        let from = app(class);
+        assert_eq!(
+            calls(&rows, &from),
+            [format!("CALLS {from} -> {to}")],
+            "{class}"
+        );
+    }
+    // Control: a type keeps its constructor edge beside the on-demand import.
+    let make = "src/acme/app/Workspace.java:Workspace.make";
+    assert_eq!(
+        calls(&rows, make),
+        [format!(
+            "CONSTRUCTS {make} -> src/acme/other/Pads.java:Pads"
+        )]
+    );
+}
+
+#[test]
+fn rust_cargo_targets_with_a_path_and_src_bin_are_their_own_crates() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[test]]\nname = \"x\"\npath = \"checks/x.rs\"\n\n[[bin]]\nname = \"cli\"\npath = \"tools/cli.rs\"\n\n[[bench]]\nname = \"speed\"\npath = \"perf/speed.rs\"\n\n[[example]]\nname = \"tour\"\npath = \"demos/tour.rs\"\n",
+        ),
+        ("src/lib.rs", "pub mod common;\npub mod util;\npub mod args;\n"),
+        ("src/common.rs", "pub fn setup() -> i32 {\n    1\n}\n"),
+        ("src/util.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        ("src/args.rs", "pub fn parse() -> i32 {\n    1\n}\n"),
+        ("checks/common.rs", "pub fn setup() -> i32 {\n    2\n}\n"),
+        (
+            "checks/x.rs",
+            "mod common;\nuse crate::common::setup;\nfn xt() {\n    setup();\n}\n",
+        ),
+        // No `mod util;`: `crate::util` is not the library's module.
+        (
+            "tools/cli.rs",
+            "use crate::util::f;\nfn main() {\n    f();\n}\n",
+        ),
+        ("perf/helpers.rs", "pub fn f() -> i32 {\n    3\n}\n"),
+        (
+            "perf/speed.rs",
+            "mod helpers;\nuse crate::helpers::f;\nfn main() {\n    f();\n}\n",
+        ),
+        ("demos/common.rs", "pub fn setup() -> i32 {\n    4\n}\n"),
+        (
+            "demos/tour.rs",
+            "mod common;\nuse crate::common::setup;\nfn main() {\n    setup();\n}\n",
+        ),
+        ("src/bin/args.rs", "pub fn parse() -> i32 {\n    5\n}\n"),
+        (
+            "src/bin/tool.rs",
+            "mod args;\nuse crate::args::parse;\nfn main() {\n    parse();\n}\n",
+        ),
+        ("src/bin/multi/opts.rs", "pub fn parse() -> i32 {\n    6\n}\n"),
+        (
+            "src/bin/multi/main.rs",
+            "mod opts;\nuse crate::opts::parse;\nfn main() {\n    parse();\n}\n",
+        ),
+        // Control: the package's own binary shares the library's src/ tree.
+        ("src/cli.rs", "pub fn run() -> i32 {\n    7\n}\n"),
+        (
+            "src/main.rs",
+            "mod cli;\nuse crate::cli::run;\nuse demo::util::f;\nfn main() {\n    run();\n    f();\n}\n",
+        ),
+    ]);
+    for (from, to) in [
+        ("checks/x.rs:xt", vec!["checks/common.rs:setup"]),
+        ("tools/cli.rs:main", vec!["external"]),
+        ("perf/speed.rs:main", vec!["perf/helpers.rs:f"]),
+        ("demos/tour.rs:main", vec!["demos/common.rs:setup"]),
+        ("src/bin/tool.rs:main", vec!["src/bin/args.rs:parse"]),
+        (
+            "src/bin/multi/main.rs:main",
+            vec!["src/bin/multi/opts.rs:parse"],
+        ),
+        ("src/main.rs:main", vec!["src/cli.rs:run", "src/util.rs:f"]),
+    ] {
+        let want: Vec<_> = to
+            .iter()
+            .map(|to| format!("CALLS {from} -> {to}"))
+            .collect();
+        assert_eq!(calls(&rows, from), want, "{from}");
+    }
+}

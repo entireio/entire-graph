@@ -2,6 +2,9 @@ use super::*;
 use std::collections::BTreeSet;
 
 pub type Bindings<'a> = HashMap<String, Binding<'a>>;
+// The binding of a Java file's `import static X.*;` classes. No identifier
+// spells this key, so it is read only for a call no other binding names.
+pub(super) const JAVA_STATIC_ON_DEMAND: &str = "import static *";
 #[derive(Default)]
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
@@ -35,6 +38,9 @@ pub struct Binding<'a> {
     pub(super) python_has_object: std::sync::OnceLock<bool>,
     pub(super) resolved: HashSet<&'a str>,
     pub(super) missing_alias: bool,
+    // Java `import static X.*;`: `raw` lists every X, and only a member of
+    // one of those classes is a target.
+    pub(super) java_on_demand: bool,
 }
 
 impl Binding<'_> {
@@ -844,6 +850,27 @@ pub(super) fn declarations<'a>(
                     if modules.resolve(&f.path, class).is_some() || !modules.jvm_package(package) {
                         bind(&c[2], class);
                     }
+                }
+                // `import static X.*;` binds every other name through X the
+                // same way, unless a class may be declared in another file.
+                let on_demand = re!(r"(?m)^\s*import\s+static\s+([A-Za-z_][\w.]*)\.\*\s*;");
+                let mut wildcard = Binding {
+                    java_on_demand: true,
+                    ..Default::default()
+                };
+                let mut known = true;
+                for c in on_demand.captures_iter(&masked) {
+                    let class = &c[1];
+                    let package = class.rsplit_once('.').map_or("", |p| p.0);
+                    match modules.resolve(&f.path, class) {
+                        Some((i, ..)) => modules.follow(i, class, 0, &mut wildcard.resolved),
+                        None if !modules.jvm_package(package) => {}
+                        None => known = false,
+                    }
+                    wildcard.raw.push(class.to_owned());
+                }
+                if known && !wildcard.raw.is_empty() {
+                    bindings.insert(JAVA_STATIC_ON_DEMAND.to_owned(), wildcard);
                 }
             }
         }

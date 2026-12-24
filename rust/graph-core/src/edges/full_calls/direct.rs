@@ -73,7 +73,11 @@ impl Calls<'_> {
                 return self.bound_targets(from, name, allow_methods, None, Some(name));
             }
         }
-        let binding = self.bindings.get(name);
+        let binding = self.bindings.get(name).or_else(|| {
+            (self.source.language == "Java")
+                .then(|| self.bindings.get(imports::JAVA_STATIC_ON_DEMAND))
+                .flatten()
+        });
         let member = binding.and_then(|b| b.member.as_deref());
         let mut targets = vec![];
         if let Some(sites) = sites {
@@ -280,6 +284,15 @@ impl Calls<'_> {
         local_name: Option<&str>,
     ) -> Vec<Relation> {
         let lang = self.source.language.as_str();
+        // `import static X.*;` names members, never a type: a type keeps the
+        // resolution it has without that import.
+        let binding = binding.filter(|b| {
+            !b.java_on_demand
+                || !self
+                    .global
+                    .get(name)
+                    .is_some_and(|all| all.iter().any(|s| is_type(s)))
+        });
         let id = from.map_or(&self.source.id, |s| &s.id);
         let methods = allow_methods
             || matches!(
@@ -418,9 +431,21 @@ impl Calls<'_> {
                     }
                 }
             }
+            // `import static X.*;` reaches only members of a class X, not
+            // of another type declared in the same file.
+            let owned = |s: &Symbol| {
+                !bound.java_on_demand
+                    || s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
+                        let owner = owner.rsplit('.').next().unwrap_or(owner);
+                        bound
+                            .raw
+                            .iter()
+                            .any(|class| class.rsplit('.').next() == Some(owner))
+                    })
+            };
             let mut selected: Vec<_> = candidates
                 .clone()
-                .filter(|s| bound.matches_call(&self.source.path, &s.file_path))
+                .filter(|s| bound.matches_call(&self.source.path, &s.file_path) && owned(s))
                 .collect();
             if let Some(&first) = selected.first() {
                 if selected.len() > 1
@@ -494,8 +519,11 @@ impl Calls<'_> {
             // A Java static import of a workspace class may name a member
             // that class inherits: link it only through its superclasses.
             if lang == "Java" && !bound.resolved.is_empty() {
-                let class = bound.raw.first().and_then(|raw| raw.rsplit('.').next());
-                let supers = self.java_supers(class.unwrap_or_default(), &bound.resolved, false);
+                let mut supers = HashMap::new();
+                for class in &bound.raw {
+                    let class = class.rsplit('.').next().unwrap_or(class);
+                    supers.extend(self.java_supers(class, &bound.resolved, false));
+                }
                 let mut inherited = candidates
                     .clone()
                     .filter(|s| self.java_member_of(s, &supers));
