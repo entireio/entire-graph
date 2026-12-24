@@ -592,3 +592,19 @@ fn a_captured_parameter_hides_the_constant() {
     );
     assert_eq!(rows, want(&["g READS_FIELD LIMIT"]));
 }
+
+// A local of a sibling closure does not hide the constant from another one.
+#[test]
+fn a_sibling_closure_local_does_not_hide_the_constant() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT } from \"./c\";\nexport function outer() { const local = () => { const LIMIT = 2; return LIMIT; }; const f = () => LIMIT; return [local, f]; }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["f READS_FIELD LIMIT"]));
+}

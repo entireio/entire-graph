@@ -947,6 +947,12 @@ impl<'p, 'a> Pass<'p, 'a> {
         let mut cursor = owners.cursor();
         let mut seen = HashSet::new();
         let mut hidden = HashMap::new();
+        let callables: Vec<(usize, usize)> = owners
+            .spans
+            .iter()
+            .filter(|s| matches!(s.kind.as_str(), "function" | "method" | "constructor"))
+            .map(|s| (s.source_start_byte, s.source_end_byte))
+            .collect();
         for m in re!(r"\$?[A-Za-z_]\w*").find_iter(&masked) {
             let name = m.as_str();
             if name.starts_with('$')
@@ -1006,7 +1012,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     _ if cursor.enclosing().any(|scope| {
                         *hidden
                             .entry((scope.id.as_str(), owner))
-                            .or_insert_with(|| shadowed(&masked, scope, owner))
+                            .or_insert_with(|| shadowed(&masked, scope, owner, &callables))
                     }) =>
                     {
                         continue;
@@ -1020,7 +1026,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     || cursor.enclosing().any(|scope| {
                         *hidden
                             .entry((scope.id.as_str(), name))
-                            .or_insert_with(|| shadowed(&masked, scope, name))
+                            .or_insert_with(|| shadowed(&masked, scope, name, &callables))
                     })
                 {
                     continue;
@@ -1181,7 +1187,10 @@ fn decorator(s: &Symbol) -> bool {
 }
 
 // Whether the reader declares `name` itself, as a parameter or a local.
-fn shadowed(masked: &str, from: &Symbol, name: &str) -> bool {
+// Bindings inside a callable nested in `from` are that callable's own, so
+// occurrences within `nested` (absolute byte ranges) are skipped; a nested
+// callable's own name, at the start of its range, still counts.
+fn shadowed(masked: &str, from: &Symbol, name: &str, nested: &[(usize, usize)]) -> bool {
     if from
         .parameter_names
         .as_ref()
@@ -1197,6 +1206,14 @@ fn shadowed(masked: &str, from: &Symbol, name: &str) -> bool {
     body.match_indices(name).any(|(i, _)| {
         let b = body.as_bytes();
         if i > 0 && word(b[i - 1]) || b.get(i + name.len()).copied().is_some_and(word) {
+            return false;
+        }
+        // `nested` is sorted by start: only callables that start inside
+        // `from` and before the occurrence can hold it.
+        let at = from.source_start_byte + i;
+        let lo = nested.partition_point(|&(start, _)| start <= from.source_start_byte);
+        let hi = nested.partition_point(|&(start, _)| start < at);
+        if nested[lo..hi.max(lo)].iter().any(|&(_, end)| at < end) {
             return false;
         }
         let before = body[..i].trim_end();
