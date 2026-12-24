@@ -1556,8 +1556,20 @@ pub(crate) mod lexical {
             return None;
         }
         let close = close.as_bytes();
+        // Groovy's dollar-slashy string escapes with `$` (`$/`, `$$`) and
+        // takes a backslash literally.
+        let dollar_slashy = close == b"/$";
+        let escape = if dollar_slashy {
+            Escape::Doubled
+        } else {
+            escape
+        };
         let mut j = body;
         while j < src.len() {
+            if dollar_slashy && (src[j..].starts_with(b"$$") || src[j..].starts_with(b"$/")) {
+                j += 2;
+                continue;
+            }
             if let Some((open, end, nest)) = hole {
                 if src[j..].starts_with(open.as_bytes()) {
                     let mut depth = 1;

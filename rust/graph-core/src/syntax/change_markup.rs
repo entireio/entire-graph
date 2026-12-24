@@ -95,14 +95,27 @@ fn quoted_end(src: &[u8], at: usize) -> Option<usize> {
 // its matching `close`, skipping quoted literals (and `${...}` inside
 // template literals) and line and block comments. None when it never closes.
 fn balanced_end(src: &[u8], at: usize, open: u8, close: u8) -> Option<usize> {
-    balanced_end_at(src, at, open, close, 0)
+    balanced_end_at(src, at, open, close, 0, false)
+}
+
+// A JavaScript expression in braces (Svelte, Astro), where a `/` after an
+// operator opens a regex literal.
+fn js_expression_end(src: &[u8], at: usize) -> Option<usize> {
+    balanced_end_at(src, at, b'{', b'}', 0, true)
 }
 
 // Nesting beyond this many literal and interpolation levels is not read:
 // the file keeps the text comparison instead of exhausting the stack.
 const MAX_NESTING: usize = 64;
 
-fn balanced_end_at(src: &[u8], at: usize, open: u8, close: u8, level: usize) -> Option<usize> {
+fn balanced_end_at(
+    src: &[u8],
+    at: usize,
+    open: u8,
+    close: u8,
+    level: usize,
+    regex: bool,
+) -> Option<usize> {
     if level > MAX_NESTING {
         return None;
     }
@@ -114,7 +127,7 @@ fn balanced_end_at(src: &[u8], at: usize, open: u8, close: u8, level: usize) -> 
         let b = src[j];
         if !b.is_ascii_whitespace() && !src[j..].starts_with(b"//") && !src[j..].starts_with(b"/*")
         {
-            if b == b'/' && regex_may_start(last) {
+            if regex && b == b'/' && regex_may_start(last) {
                 j = regex_end(src, j)?;
                 last = b'/';
                 continue;
@@ -130,7 +143,7 @@ fn balanced_end_at(src: &[u8], at: usize, open: u8, close: u8, level: usize) -> 
             continue;
         }
         if b == b'"' || b == b'`' {
-            j = template_end_at(src, j, level + 1)?;
+            j = template_end_at(src, j, level + 1, regex)?;
             continue;
         }
         if b == b'\'' {
@@ -173,7 +186,6 @@ fn regex_may_start(last: u8) -> bool {
             | b'-'
             | b'*'
             | b'%'
-            | b'<'
             | b'>'
             | b'~'
             | b'^'
@@ -208,10 +220,10 @@ fn regex_end(src: &[u8], at: usize) -> Option<usize> {
 // A double-quoted or template literal, including nested `${...}` and C#
 // `{...}` interpolation holes that hold their own literals.
 fn template_end(src: &[u8], at: usize) -> Option<usize> {
-    template_end_at(src, at, 0)
+    template_end_at(src, at, 0, false)
 }
 
-fn template_end_at(src: &[u8], at: usize, level: usize) -> Option<usize> {
+fn template_end_at(src: &[u8], at: usize, level: usize, regex: bool) -> Option<usize> {
     if level > MAX_NESTING {
         return None;
     }
@@ -221,7 +233,7 @@ fn template_end_at(src: &[u8], at: usize, level: usize) -> Option<usize> {
         match src[j] {
             b'\\' => j += 1,
             b'$' if quote == b'`' && src.get(j + 1) == Some(&b'{') => {
-                j = balanced_end_at(src, j + 1, b'{', b'}', level + 1)?;
+                j = balanced_end_at(src, j + 1, b'{', b'}', level + 1, regex)?;
                 continue;
             }
             b if b == quote => return Some(j + 1),
@@ -246,7 +258,7 @@ fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -
                 continue;
             }
             b'{' if matches!(flavor, Flavor::Svelte | Flavor::Astro) => {
-                let end = balanced_end(src, j, b'{', b'}')?;
+                let end = js_expression_end(src, j)?;
                 raw.push(j..end);
                 j = end;
                 continue;
@@ -520,7 +532,29 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
             }
             Flavor::Svelte | Flavor::Astro => {
                 if rest[0] == b'{' {
-                    let end = balanced_end(src, i, b'{', b'}')?;
+                    // Svelte block tags (`{#if}`, `{:else}`, `{/each}`,
+                    // `{@html}`) open with a sigil, not a JavaScript value.
+                    let block_tag = flavor == Flavor::Svelte
+                        && matches!(rest.get(1), Some(b'#' | b':' | b'/' | b'@'));
+                    // `{/` closes a block only before a block keyword; any
+                    // other `{/` (a regex?) is not read with certainty.
+                    if block_tag && rest[1] == b'/' {
+                        let word: Vec<u8> = rest[2..]
+                            .iter()
+                            .take_while(|b| b.is_ascii_alphabetic())
+                            .copied()
+                            .collect();
+                        if ![&b"if"[..], b"each", b"await", b"key", b"snippet"]
+                            .contains(&word.as_slice())
+                        {
+                            return None;
+                        }
+                    }
+                    let end = if block_tag {
+                        balanced_end(src, i, b'{', b'}')?
+                    } else {
+                        js_expression_end(src, i)?
+                    };
                     out.raw.push(i..end);
                     i = end;
                     continue;

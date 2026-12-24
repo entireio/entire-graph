@@ -1140,6 +1140,42 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         svelte,
         &svelte.replacen("old", "new", 1)
     ));
+    // End tags inside Razor blocks and Astro or Svelte expressions keep the
+    // file keyed: a comment-only edit next to them changes nothing.
+    for (language, path, base) in [
+        (
+            "Razor",
+            "a.cshtml",
+            "@foreach (var x in xs) {\n    <li>@x</li>\n}\n<p>y</p>\n",
+        ),
+        (
+            "Astro",
+            "a.astro",
+            "---\nconst items = [1];\n---\n<ul>{items.map(i => <li>{i}</li>)}</ul>\n<p>y</p>\n",
+        ),
+        (
+            "Svelte",
+            "a.svelte",
+            "<ul>{#each items as i}<li>{i}</li>{/each}</ul>\n<p>y</p>\n",
+        ),
+    ] {
+        let comment = if language == "Razor" {
+            "@* c *@\n"
+        } else {
+            "<!-- c -->\n"
+        };
+        let edited = base.replacen("<p>y</p>", &format!("{comment}<p>y</p>"), 1);
+        let replies = parse(language, path, &[base.to_owned(), edited]);
+        assert_eq!(replies[0].module, replies[1].module, "{language}");
+    }
+    // Dollar-slashy escapes keep a Groovy literal whole.
+    let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
+    assert!(reported(
+        "Groovy",
+        "a.groovy",
+        groovy,
+        &groovy.replacen("old", "new", 1)
+    ));
     // An empty script element is keyed and does not stall the scan.
     for (language, path) in [
         ("Vue", "a.vue"),
