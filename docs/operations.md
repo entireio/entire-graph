@@ -273,6 +273,10 @@ large input or the retained graph can exceed available RAM. When the OS
 cannot supply a memory estimate, Graph keeps its usual scheduling and GC
 settings.
 
+The native resolver shares the parser worker budget. See the [resolution pass
+order and benchmark](resolution.md) for dependencies, concurrent work and
+output ordering.
+
 For full-profile NDJSON exports with the Rust engine, the CLI streams
 symbols and keeps a smaller lookup of the source fields needed for
 external endpoints, such as route handlers. Memory still grows with the
