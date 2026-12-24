@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.go" 75
+package main
+
+func GoHelper() int { return 1 }
+
+func main() { GoHelper() }
+
+file "b.py" 69
+def py_helper():
+    return 1
+
+def py_main():
+    return py_helper()
+

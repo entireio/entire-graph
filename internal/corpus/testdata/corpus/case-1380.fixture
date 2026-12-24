@@ -1,0 +1,12 @@
+fixture-archive v1
+file "bidi.py" 137
+def access_level(user="admin‮ ⁦# check⁩ ⁦", esc="[31mRED[0m]0;title"):
+    return user
+
+def use():
+    return access_level()
+
+file "ev\x1b[31mil.py" 28
+def in_evil():
+    return 1
+

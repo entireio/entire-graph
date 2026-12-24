@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "helper.rb" Ruby
+file "main.rb" Ruby
+symbol Ruby:helper.rb:class:Processor 1-5 "class Processor"
+symbol Ruby:helper.rb:method:Processor.run 2-4 "def run(items)" qualified "Processor.run" in Ruby:helper.rb:class:Processor
+symbol Ruby:main.rb:function:process_all 1-4 "def process_all(items)"
+CALLS Ruby:main.rb:function:process_all -> Ruby:helper.rb:method:Processor.run type_inferred 0.85 module/symbol
+CONTAINS Ruby:helper.rb:class:Processor -> Ruby:helper.rb:method:Processor.run exact 1 file/symbol
+DEFINES file:helper.rb -> Ruby:helper.rb:class:Processor exact 1 file/symbol
+DEFINES file:helper.rb -> Ruby:helper.rb:method:Processor.run exact 1 file/symbol
+DEFINES file:main.rb -> Ruby:main.rb:function:process_all exact 1 file/symbol
+records sha256 3ad0afa63a71b87440b35009fd504d26024132613d5e08028d8d649de5dfebe7

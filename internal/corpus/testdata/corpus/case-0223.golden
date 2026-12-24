@@ -1,0 +1,42 @@
+stats files=1 parsed=1 symbols=10 relations=28 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:interface:IFoo 2-4 "public interface IFoo"
+symbol C#:a.cs:method:IFoo.Bar 3-3 "void Bar()" qualified "IFoo.Bar" in C#:a.cs:interface:IFoo
+symbol C#:a.cs:class:Foo 5-7 "public class Foo : IFoo"
+symbol C#:a.cs:method:Foo.Bar 6-6 "public void Bar()" qualified "Foo.Bar" in C#:a.cs:class:Foo
+symbol C#:a.cs:class:FooExt 8-17 "public static class FooExt"
+symbol C#:a.cs:method:FooExt.Twice 10-12 "public void Twice()" qualified "FooExt.Twice" in C#:a.cs:class:FooExt
+symbol C#:a.cs:method:FooExt.Old 14-16 "public static void Old(this IFoo f)" qualified "FooExt.Old" in C#:a.cs:class:FooExt
+symbol C#:a.cs:class:User 18-25 "public class User"
+symbol C#:a.cs:method:User.F 19-21 "public void F(Foo x)" qualified "User.F" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.G 22-24 "public void G(Foo x)" qualified "User.G" in C#:a.cs:class:User
+CALLS C#:a.cs:method:FooExt.Old -> C#:a.cs:method:Foo.Bar type_inferred 0.7 file/symbol
+CALLS C#:a.cs:method:FooExt.Old -> C#:a.cs:method:IFoo.Bar type_inferred 0.83 file/symbol
+CALLS C#:a.cs:method:User.F -> C#:a.cs:method:FooExt.Old name_only 0.7 file/symbol
+CONTAINS C#:a.cs:class:FooExt -> C#:a.cs:method:FooExt.Old exact 1 file/symbol
+CONTAINS C#:a.cs:class:FooExt -> C#:a.cs:method:FooExt.Twice exact 1 file/symbol
+CONTAINS C#:a.cs:class:Foo -> C#:a.cs:method:Foo.Bar exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.F exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.G exact 1 file/symbol
+CONTAINS C#:a.cs:interface:IFoo -> C#:a.cs:method:FooExt.Old exact 0.9 extension/symbol
+CONTAINS C#:a.cs:interface:IFoo -> C#:a.cs:method:IFoo.Bar exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Foo exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:FooExt exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:interface:IFoo exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Foo.Bar exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:FooExt.Old exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:FooExt.Twice exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:IFoo.Bar exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.F exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.G exact 1 file/symbol
+IMPLEMENTS C#:a.cs:class:Foo -> C#:a.cs:interface:IFoo exact 0.7 file/symbol
+OVERRIDES C#:a.cs:method:Foo.Bar -> C#:a.cs:method:IFoo.Bar exact 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:FooExt.Old -> C#:a.cs:interface:IFoo import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:User.F -> C#:a.cs:class:Foo import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:User.G -> C#:a.cs:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:FooExt.Old -> C#:a.cs:interface:IFoo import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.F -> C#:a.cs:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.G -> C#:a.cs:class:Foo import_resolved 0.85 module/symbol
+records sha256 8e49595fb33f7cfde9f6a11819c1dd885bdb85ee95b09fb3b8f31f4d508237d0

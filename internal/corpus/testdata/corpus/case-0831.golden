@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/a.ts" TypeScript
+file "src/b.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/a.ts:function:a 2-2 "function a()"
+symbol TypeScript:src/b.ts:function:b 1-1 "function b()"
+CALLS TypeScript:src/a.ts:function:a -> TypeScript:src/b.ts:function:b import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/b.ts:function:b -> TypeScript:src/a.ts:function:a import_resolved 0.75 module/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:a exact 1 file/symbol
+DEFINES file:src/b.ts -> TypeScript:src/b.ts:function:b exact 1 file/symbol
+IMPORTS file:src/a.ts -> file:src/b.ts import_resolved 0.9 module/file
+records sha256 723ffa37609cec1c623a691cd0b4419054f6f898fb6ebc0ba7247916b5f5e84a

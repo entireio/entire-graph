@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Base 1-3 "class Base"
+symbol Ruby:a.rb:method:Base.render 2-2 "def render; end" qualified "Base.render" in Ruby:a.rb:class:Base
+symbol Ruby:a.rb:class:Plain 4-6 "class Plain < Base"
+symbol Ruby:a.rb:method:Plain.go 5-5 "def go" qualified "Plain.go" in Ruby:a.rb:class:Plain
+CONTAINS Ruby:a.rb:class:Base -> Ruby:a.rb:method:Base.render exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Plain -> Ruby:a.rb:method:Plain.go exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Base exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Plain exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Base.render exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Plain.go exact 1 file/symbol
+records sha256 6e9547eb3f3f95ef6b1e2a2df35d360e23ae3f2fbe4898496c9e7250f7275816

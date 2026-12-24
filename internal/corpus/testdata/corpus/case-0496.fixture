@@ -1,0 +1,21 @@
+fixture-archive v1
+file "include/widget.h" 64
+class Widget {
+public:
+    void render();
+    void helper();
+};
+
+file "src/aother.cpp" 17
+void helper() {}
+
+file "src/widget.cpp" 71
+#include "../include/widget.h"
+void Widget::render() {
+    helper();
+}
+
+file "src/widget_helper.cpp" 56
+#include "../include/widget.h"
+void Widget::helper() {}
+

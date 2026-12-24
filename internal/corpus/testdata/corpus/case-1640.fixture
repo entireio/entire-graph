@@ -1,0 +1,19 @@
+fixture-archive v1
+file " leading.ts" 77
+export function run() {
+  return helper();
+}
+function helper() { return 1; }
+
+file "nfc.py" 75
+import unicodedata
+def café():
+    return 1
+def use():
+    return café()
+
+file "normal.ts" 38
+export function ctl() {
+  return 2;
+}
+

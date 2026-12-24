@@ -1,0 +1,41 @@
+fixture-archive v1
+file "app/app.go" 240
+package app
+
+import "ex.com/m/pkg"
+
+func UseVar() {
+	b := pkg.NewBase()
+	b.Ping()
+}
+
+func UseErr() {
+	b, err := pkg.NewBaseErr()
+	_ = err
+	b.Ping()
+}
+
+func UseChain() {
+	pkg.NewBase().Ping()
+}
+
+func Control() {
+	var b *pkg.Base
+	b.Ping()
+}
+
+file "go.mod" 24
+module ex.com/m
+go 1.22
+
+file "pkg/base.go" 157
+package pkg
+
+type Base struct{}
+
+func (b *Base) Ping() {}
+
+func NewBase() *Base { return &Base{} }
+
+func NewBaseErr() (*Base, error) { return &Base{}, nil }
+

@@ -1,0 +1,21 @@
+stats files=6 parsed=6 symbols=6 relations=6 partial_failures=0 completeness=ok
+languages Bash=semantic Python=semantic
+file "app.py" Python
+file "bin2/s_bash" Bash
+file "bin2/s_envS" Python
+file "bin2/s_py27" Python
+file "bin2/s_py3" Python
+file "bin2/s_py312" Python
+symbol Python:app.py:function:app 1-2 "def app()"
+symbol Bash:bin2/s_bash:function:s_bash 2-2 "s_bash()"
+symbol Python:bin2/s_envS:function:s_envS 2-3 "def s_envS()"
+symbol Python:bin2/s_py27:function:s_py27 2-3 "def s_py27()"
+symbol Python:bin2/s_py3:function:s_py3 2-3 "def s_py3()"
+symbol Python:bin2/s_py312:function:s_py312 2-3 "def s_py312()"
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+DEFINES file:bin2/s_bash -> Bash:bin2/s_bash:function:s_bash exact 1 file/symbol
+DEFINES file:bin2/s_envS -> Python:bin2/s_envS:function:s_envS exact 1 file/symbol
+DEFINES file:bin2/s_py27 -> Python:bin2/s_py27:function:s_py27 exact 1 file/symbol
+DEFINES file:bin2/s_py312 -> Python:bin2/s_py312:function:s_py312 exact 1 file/symbol
+DEFINES file:bin2/s_py3 -> Python:bin2/s_py3:function:s_py3 exact 1 file/symbol
+records sha256 8e8a854d2b63e1e075df73a3ffe8c6b2602635431f58c4b21028a6a6ee41cbeb

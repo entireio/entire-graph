@@ -1,0 +1,195 @@
+stats files=16 parsed=16 symbols=65 relations=110 partial_failures=0 completeness=ok
+languages Bash=semantic C#=semantic Java=semantic Kotlin=semantic Markdown=semantic PHP=semantic Ruby=semantic Swift=semantic Zsh=semantic
+file "cs/Types.cs" C#
+file "ctor/A.cs" C#
+file "ctor/B.java" Java
+file "fb/NOTES.md" Markdown
+file "fb/Users.swift" Swift
+file "fb/build.gradle.kts" Kotlin
+file "fb/controller.rb" Ruby
+file "fb/deploy.bash" Bash
+file "fb/deploy.sh" Bash
+file "fb/deploy.zsh" Zsh
+file "fb/empty.kt" Kotlin
+file "fb/models.kt" Kotlin
+file "fb/notes.markdown" Markdown
+file "fb/payment.php" PHP
+file "fb/view.phtml" PHP
+file "kt/o.kt" Kotlin
+external external:import:System import "System"
+symbol C#:cs/Types.cs:interface:IRepository 4-4 "public interface IRepository"
+symbol C#:cs/Types.cs:method:IRepository.Save 4-4 "void Save(string data)" qualified "IRepository.Save" in C#:cs/Types.cs:interface:IRepository
+symbol C#:cs/Types.cs:struct:Point 5-5 "public struct Point"
+symbol C#:cs/Types.cs:field:Point.X 5-5 "X int" qualified "Point.X" in C#:cs/Types.cs:struct:Point
+symbol C#:cs/Types.cs:field:Point.Y 5-5 "Y int" qualified "Point.Y" in C#:cs/Types.cs:struct:Point
+symbol C#:cs/Types.cs:enum:Color 6-6 "public enum Color"
+symbol C#:cs/Types.cs:field:Color.Blue 6-6 "Blue" qualified "Color.Blue" in C#:cs/Types.cs:enum:Color
+symbol C#:cs/Types.cs:field:Color.Green 6-6 "Green" qualified "Color.Green" in C#:cs/Types.cs:enum:Color
+symbol C#:cs/Types.cs:field:Color.Red 6-6 "Red" qualified "Color.Red" in C#:cs/Types.cs:enum:Color
+symbol C#:cs/Types.cs:class:UserService 7-14 "public class UserService : IRepository"
+symbol C#:cs/Types.cs:field:UserService._name 9-9 "_name string" qualified "UserService._name" in C#:cs/Types.cs:class:UserService
+symbol C#:cs/Types.cs:field:UserService.Name 10-10 "Name string" qualified "UserService.Name" in C#:cs/Types.cs:class:UserService
+symbol C#:cs/Types.cs:method:UserService.UserService 11-11 "public UserService(string name)" qualified "UserService.UserService" in C#:cs/Types.cs:class:UserService
+symbol C#:cs/Types.cs:method:UserService.Save 12-12 "public void Save(string data)" qualified "UserService.Save" in C#:cs/Types.cs:class:UserService
+symbol C#:cs/Types.cs:method:UserService.GetUser 13-13 "internal string GetUser(int id)" qualified "UserService.GetUser" in C#:cs/Types.cs:class:UserService
+symbol C#:ctor/A.cs:class:UserService 2-6 "public class UserService"
+symbol C#:ctor/A.cs:method:UserService.UserService 3-3 "public UserService(string name)" qualified "UserService.UserService" in C#:ctor/A.cs:class:UserService
+symbol C#:ctor/A.cs:method:UserService.Init 4-4 "private void Init()" qualified "UserService.Init" in C#:ctor/A.cs:class:UserService
+symbol C#:ctor/A.cs:enum:Mode 5-5 "public enum Mode" in C#:ctor/A.cs:class:UserService
+symbol C#:ctor/A.cs:field:Mode.Off 5-5 "Off" qualified "Mode.Off" in C#:ctor/A.cs:enum:Mode
+symbol C#:ctor/A.cs:field:Mode.On 5-5 "On" qualified "Mode.On" in C#:ctor/A.cs:enum:Mode
+symbol C#:ctor/A.cs:class:Caller 7-7 "public class Caller"
+symbol C#:ctor/A.cs:method:Caller.Go 7-7 "public void Go()" qualified "Caller.Go" in C#:ctor/A.cs:class:Caller
+symbol Java:ctor/B.java:class:B 1-4 "public class B"
+symbol Java:ctor/B.java:method:B.B 2-2 "public B(String name)" qualified "B.B" in Java:ctor/B.java:class:B
+symbol Java:ctor/B.java:method:B.init 3-3 "private void init()" qualified "B.init" in Java:ctor/B.java:class:B
+symbol Markdown:fb/NOTES.md:section:Top-heading 1-4 "markdown heading Top heading"
+symbol Markdown:fb/NOTES.md:section:Sub-heading-with-dash 2-4 "markdown heading Sub-heading with-dash" in Markdown:fb/NOTES.md:section:Top-heading
+symbol Markdown:fb/NOTES.md:section:Third 3-4 "markdown heading Third" in Markdown:fb/NOTES.md:section:Sub-heading-with-dash
+symbol Swift:fb/Users.swift:class:UserManager 1-5 "class UserManager"
+symbol Swift:fb/Users.swift:method:UserManager.getUser 2-4 "func getUser() -> User" qualified "UserManager.getUser" in Swift:fb/Users.swift:class:UserManager
+symbol Swift:fb/Users.swift:struct:Point 6-9 "struct Point"
+symbol Swift:fb/Users.swift:field:Point.x 7-7 "x Double" qualified "Point.x" in Swift:fb/Users.swift:struct:Point
+symbol Swift:fb/Users.swift:field:Point.y 8-8 "y Double" qualified "Point.y" in Swift:fb/Users.swift:struct:Point
+symbol Swift:fb/Users.swift:enum:Status 10-13 "enum Status"
+symbol Swift:fb/Users.swift:field:Status.active 11-11 "active" qualified "Status.active" in Swift:fb/Users.swift:enum:Status
+symbol Swift:fb/Users.swift:field:Status.inactive 12-12 "inactive" qualified "Status.inactive" in Swift:fb/Users.swift:enum:Status
+symbol Kotlin:fb/build.gradle.kts:function:ktsFunc 1-1 "fun ktsFunc(x: Int): Int"
+symbol Ruby:fb/controller.rb:class:ApplicationController 2-9 "class ApplicationController"
+symbol Ruby:fb/controller.rb:method:ApplicationController.index 3-5 "def index" qualified "ApplicationController.index" in Ruby:fb/controller.rb:class:ApplicationController
+symbol Ruby:fb/controller.rb:method:ApplicationController.show 6-8 "def show" qualified "ApplicationController.show" in Ruby:fb/controller.rb:class:ApplicationController
+symbol Ruby:fb/controller.rb:module:Authentication 10-11 "module Authentication end"
+symbol Bash:fb/deploy.bash:function:deploy_staging 1-1 "function deploy_staging"
+symbol Bash:fb/deploy.bash:function:deploy_prod 2-2 "deploy_prod()"
+symbol Bash:fb/deploy.sh:function:deploy_sh 2-2 "deploy_sh()"
+symbol Zsh:fb/deploy.zsh:function:deploy_zsh 1-1 "function deploy_zsh"
+symbol Kotlin:fb/models.kt:class:Repository 2-3 "class Repository"
+symbol Kotlin:fb/models.kt:class:UserDto 4-4 "data class UserDto(val name: String)"
+symbol Kotlin:fb/models.kt:method:UserDto.constructor 4-4 "(val name: String)" qualified "UserDto.constructor" in Kotlin:fb/models.kt:class:UserDto
+symbol Kotlin:fb/models.kt:field:UserDto.name 4-4 "name String" qualified "UserDto.name" in Kotlin:fb/models.kt:class:UserDto
+symbol Kotlin:fb/models.kt:class:Singleton 5-5 "object Singleton"
+symbol Kotlin:fb/models.kt:function:realFunction 6-6 "fun realFunction(x: Int): Int"
+symbol Markdown:fb/notes.markdown:section:Markdown-ext 1-1 "markdown heading Markdown ext"
+symbol PHP:fb/payment.php:class:PaymentProcessor 3-7 "class PaymentProcessor"
+symbol PHP:fb/payment.php:method:PaymentProcessor.processPayment 4-6 "function processPayment($amount)" qualified "PaymentProcessor.processPayment" in PHP:fb/payment.php:class:PaymentProcessor
+symbol PHP:fb/payment.php:interface:Gateway 8-9 "interface Gateway"
+symbol PHP:fb/payment.php:function:helper 10-11 "function helper()"
+symbol PHP:fb/view.phtml:function:phtmlFunc 1-1 "function phtmlFunc()"
+symbol Kotlin:kt/o.kt:class:Bare 1-1 "object Bare"
+symbol Kotlin:kt/o.kt:class:WithBody 2-4 "object WithBody"
+symbol Kotlin:kt/o.kt:method:WithBody.f 3-3 "fun f(): Int" qualified "WithBody.f" in Kotlin:kt/o.kt:class:WithBody
+symbol Kotlin:kt/o.kt:class:Host 5-9 "class Host"
+symbol Kotlin:kt/o.kt:class:Host.Companion 6-8 "companion object" qualified "Host.Companion" in Kotlin:kt/o.kt:class:Host
+symbol Kotlin:kt/o.kt:method:Host.Companion.make 7-7 "fun make(): Host" qualified "Host.Companion.make" in Kotlin:kt/o.kt:class:Host.Companion
+symbol Kotlin:kt/o.kt:function:use 10-10 "fun use(): Int"
+CALLS Bash:fb/deploy.bash:function:deploy_prod -> Bash:fb/deploy.bash:function:deploy_staging exact 0.92 file/symbol
+CALLS C#:ctor/A.cs:method:UserService.UserService -> C#:ctor/A.cs:method:UserService.Init exact 0.92 file/symbol
+CALLS Java:ctor/B.java:method:B.B -> Java:ctor/B.java:method:B.init exact 0.92 file/symbol
+CALLS Kotlin:kt/o.kt:function:use -> Kotlin:kt/o.kt:method:WithBody.f exact 0.82 file/symbol
+CONSTRUCTS C#:ctor/A.cs:method:Caller.Go -> C#:ctor/A.cs:class:UserService import_resolved 0.86 module/symbol
+CONSTRUCTS Kotlin:kt/o.kt:method:Host.Companion.make -> Kotlin:kt/o.kt:class:Host exact 0.92 file/symbol
+CONTAINS C#:cs/Types.cs:class:UserService -> C#:cs/Types.cs:field:UserService.Name exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:class:UserService -> C#:cs/Types.cs:field:UserService._name exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:class:UserService -> C#:cs/Types.cs:method:UserService.GetUser exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:class:UserService -> C#:cs/Types.cs:method:UserService.Save exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:class:UserService -> C#:cs/Types.cs:method:UserService.UserService exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:enum:Color -> C#:cs/Types.cs:field:Color.Blue exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:enum:Color -> C#:cs/Types.cs:field:Color.Green exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:enum:Color -> C#:cs/Types.cs:field:Color.Red exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:interface:IRepository -> C#:cs/Types.cs:method:IRepository.Save exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:struct:Point -> C#:cs/Types.cs:field:Point.X exact 1 file/symbol
+CONTAINS C#:cs/Types.cs:struct:Point -> C#:cs/Types.cs:field:Point.Y exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:class:Caller -> C#:ctor/A.cs:method:Caller.Go exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:class:UserService -> C#:ctor/A.cs:enum:Mode exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:class:UserService -> C#:ctor/A.cs:method:UserService.Init exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:class:UserService -> C#:ctor/A.cs:method:UserService.UserService exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:enum:Mode -> C#:ctor/A.cs:field:Mode.Off exact 1 file/symbol
+CONTAINS C#:ctor/A.cs:enum:Mode -> C#:ctor/A.cs:field:Mode.On exact 1 file/symbol
+CONTAINS Java:ctor/B.java:class:B -> Java:ctor/B.java:method:B.B exact 1 file/symbol
+CONTAINS Java:ctor/B.java:class:B -> Java:ctor/B.java:method:B.init exact 1 file/symbol
+CONTAINS Kotlin:fb/models.kt:class:UserDto -> Kotlin:fb/models.kt:field:UserDto.name exact 1 file/symbol
+CONTAINS Kotlin:fb/models.kt:class:UserDto -> Kotlin:fb/models.kt:method:UserDto.constructor exact 1 file/symbol
+CONTAINS Kotlin:kt/o.kt:class:Host.Companion -> Kotlin:kt/o.kt:method:Host.Companion.make exact 1 file/symbol
+CONTAINS Kotlin:kt/o.kt:class:Host -> Kotlin:kt/o.kt:class:Host.Companion exact 1 file/symbol
+CONTAINS Kotlin:kt/o.kt:class:WithBody -> Kotlin:kt/o.kt:method:WithBody.f exact 1 file/symbol
+CONTAINS Markdown:fb/NOTES.md:section:Sub-heading-with-dash -> Markdown:fb/NOTES.md:section:Third exact 1 file/symbol
+CONTAINS Markdown:fb/NOTES.md:section:Top-heading -> Markdown:fb/NOTES.md:section:Sub-heading-with-dash exact 1 file/symbol
+CONTAINS PHP:fb/payment.php:class:PaymentProcessor -> PHP:fb/payment.php:method:PaymentProcessor.processPayment exact 1 file/symbol
+CONTAINS Ruby:fb/controller.rb:class:ApplicationController -> Ruby:fb/controller.rb:method:ApplicationController.index exact 1 file/symbol
+CONTAINS Ruby:fb/controller.rb:class:ApplicationController -> Ruby:fb/controller.rb:method:ApplicationController.show exact 1 file/symbol
+CONTAINS Swift:fb/Users.swift:class:UserManager -> Swift:fb/Users.swift:method:UserManager.getUser exact 1 file/symbol
+CONTAINS Swift:fb/Users.swift:enum:Status -> Swift:fb/Users.swift:field:Status.active exact 1 file/symbol
+CONTAINS Swift:fb/Users.swift:enum:Status -> Swift:fb/Users.swift:field:Status.inactive exact 1 file/symbol
+CONTAINS Swift:fb/Users.swift:struct:Point -> Swift:fb/Users.swift:field:Point.x exact 1 file/symbol
+CONTAINS Swift:fb/Users.swift:struct:Point -> Swift:fb/Users.swift:field:Point.y exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:class:UserService exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:enum:Color exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:field:Color.Blue exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:field:Color.Green exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:field:Color.Red exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:field:Point.X exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:field:Point.Y exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:field:UserService.Name exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:field:UserService._name exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:interface:IRepository exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:method:IRepository.Save exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:method:UserService.GetUser exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:method:UserService.Save exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:method:UserService.UserService exact 1 file/symbol
+DEFINES file:cs/Types.cs -> C#:cs/Types.cs:struct:Point exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:class:Caller exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:class:UserService exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:enum:Mode exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:field:Mode.Off exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:field:Mode.On exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:method:Caller.Go exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:method:UserService.Init exact 1 file/symbol
+DEFINES file:ctor/A.cs -> C#:ctor/A.cs:method:UserService.UserService exact 1 file/symbol
+DEFINES file:ctor/B.java -> Java:ctor/B.java:class:B exact 1 file/symbol
+DEFINES file:ctor/B.java -> Java:ctor/B.java:method:B.B exact 1 file/symbol
+DEFINES file:ctor/B.java -> Java:ctor/B.java:method:B.init exact 1 file/symbol
+DEFINES file:fb/NOTES.md -> Markdown:fb/NOTES.md:section:Sub-heading-with-dash exact 1 file/symbol
+DEFINES file:fb/NOTES.md -> Markdown:fb/NOTES.md:section:Third exact 1 file/symbol
+DEFINES file:fb/NOTES.md -> Markdown:fb/NOTES.md:section:Top-heading exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:class:UserManager exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:enum:Status exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:field:Point.x exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:field:Point.y exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:field:Status.active exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:field:Status.inactive exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:method:UserManager.getUser exact 1 file/symbol
+DEFINES file:fb/Users.swift -> Swift:fb/Users.swift:struct:Point exact 1 file/symbol
+DEFINES file:fb/build.gradle.kts -> Kotlin:fb/build.gradle.kts:function:ktsFunc exact 1 file/symbol
+DEFINES file:fb/controller.rb -> Ruby:fb/controller.rb:class:ApplicationController exact 1 file/symbol
+DEFINES file:fb/controller.rb -> Ruby:fb/controller.rb:method:ApplicationController.index exact 1 file/symbol
+DEFINES file:fb/controller.rb -> Ruby:fb/controller.rb:method:ApplicationController.show exact 1 file/symbol
+DEFINES file:fb/controller.rb -> Ruby:fb/controller.rb:module:Authentication exact 1 file/symbol
+DEFINES file:fb/deploy.bash -> Bash:fb/deploy.bash:function:deploy_prod exact 1 file/symbol
+DEFINES file:fb/deploy.bash -> Bash:fb/deploy.bash:function:deploy_staging exact 1 file/symbol
+DEFINES file:fb/deploy.sh -> Bash:fb/deploy.sh:function:deploy_sh exact 1 file/symbol
+DEFINES file:fb/deploy.zsh -> Zsh:fb/deploy.zsh:function:deploy_zsh exact 1 file/symbol
+DEFINES file:fb/models.kt -> Kotlin:fb/models.kt:class:Repository exact 1 file/symbol
+DEFINES file:fb/models.kt -> Kotlin:fb/models.kt:class:Singleton exact 1 file/symbol
+DEFINES file:fb/models.kt -> Kotlin:fb/models.kt:class:UserDto exact 1 file/symbol
+DEFINES file:fb/models.kt -> Kotlin:fb/models.kt:field:UserDto.name exact 1 file/symbol
+DEFINES file:fb/models.kt -> Kotlin:fb/models.kt:function:realFunction exact 1 file/symbol
+DEFINES file:fb/models.kt -> Kotlin:fb/models.kt:method:UserDto.constructor exact 1 file/symbol
+DEFINES file:fb/notes.markdown -> Markdown:fb/notes.markdown:section:Markdown-ext exact 1 file/symbol
+DEFINES file:fb/payment.php -> PHP:fb/payment.php:class:PaymentProcessor exact 1 file/symbol
+DEFINES file:fb/payment.php -> PHP:fb/payment.php:function:helper exact 1 file/symbol
+DEFINES file:fb/payment.php -> PHP:fb/payment.php:interface:Gateway exact 1 file/symbol
+DEFINES file:fb/payment.php -> PHP:fb/payment.php:method:PaymentProcessor.processPayment exact 1 file/symbol
+DEFINES file:fb/view.phtml -> PHP:fb/view.phtml:function:phtmlFunc exact 1 file/symbol
+DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:class:Bare exact 1 file/symbol
+DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:class:Host exact 1 file/symbol
+DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:class:Host.Companion exact 1 file/symbol
+DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:class:WithBody exact 1 file/symbol
+DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:function:use exact 1 file/symbol
+DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:method:Host.Companion.make exact 1 file/symbol
+DEFINES file:kt/o.kt -> Kotlin:kt/o.kt:method:WithBody.f exact 1 file/symbol
+IMPLEMENTS C#:cs/Types.cs:class:UserService -> C#:cs/Types.cs:interface:IRepository exact 0.7 file/symbol
+IMPORTS file:cs/Types.cs -> external:import:System name_only 0.8 external/external
+OVERRIDES C#:cs/Types.cs:method:UserService.Save -> C#:cs/Types.cs:method:IRepository.Save exact 0.85 module/symbol
+RETURNS_TYPE Kotlin:kt/o.kt:method:Host.Companion.make -> Kotlin:kt/o.kt:class:Host exact 0.85 file/symbol
+USES_TYPE Kotlin:kt/o.kt:method:Host.Companion.make -> Kotlin:kt/o.kt:class:Host exact 0.85 file/symbol
+records sha256 210c3ab4c444ab305fd5c864cdbcb10fc04972f9ae47dbc69caa9e8c640de2c5

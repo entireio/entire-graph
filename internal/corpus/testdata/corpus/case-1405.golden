@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=7 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/a.ts" TypeScript
+file "src/b.ts" TypeScript
+file "src/c.ts" TypeScript
+file "src/d.ts" TypeScript
+symbol TypeScript:src/a.ts:function:invoiceTotal 1-5 "function invoiceTotal(items: number[]): number"
+symbol TypeScript:src/a.ts:function:invoiceTax 6-8 "function invoiceTax(invoiceAmount: number): number"
+symbol TypeScript:src/a.ts:function:invoiceDiscount 9-11 "function invoiceDiscount(invoiceAmount: number, pct: number): number"
+symbol TypeScript:src/a.ts:function:invoiceRound 12-14 "function invoiceRound(invoiceAmount: number): number"
+symbol TypeScript:src/b.ts:function:sendInvoice 1-3 "function sendInvoice(to: string, body: string): string"
+symbol TypeScript:src/c.ts:function:archiveInvoice 1-3 "function archiveInvoice(id: string): boolean"
+symbol TypeScript:src/d.ts:function:unrelatedThing 1-1 "function unrelatedThing(): number"
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:invoiceDiscount exact 1 file/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:invoiceRound exact 1 file/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:invoiceTax exact 1 file/symbol
+DEFINES file:src/a.ts -> TypeScript:src/a.ts:function:invoiceTotal exact 1 file/symbol
+DEFINES file:src/b.ts -> TypeScript:src/b.ts:function:sendInvoice exact 1 file/symbol
+DEFINES file:src/c.ts -> TypeScript:src/c.ts:function:archiveInvoice exact 1 file/symbol
+DEFINES file:src/d.ts -> TypeScript:src/d.ts:function:unrelatedThing exact 1 file/symbol
+records sha256 16a3c1b3fd9ae0cffa6c59e7f7ad738d2214fe4d3e500b22d73e65dce9ec2e6b

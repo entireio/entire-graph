@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Package.swift" 155
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "Demo", targets: [.executableTarget(name: "Demo", path: "Sources/Demo")])
+
+file "Sources/Demo/Engine.swift" 554
+final class Engine {
+    static let shared = Engine()
+
+    func target() {}
+    static func staticTarget() {}
+
+    func a_unqualified()  { target() }              // A
+    func b_selfPrefix()   { Self.staticTarget() }   // B
+    func c_typeName()     { Engine.staticTarget() } // C
+}
+
+final class Caller {
+    let engine = Engine()
+
+    func d_staticProperty() { Engine.shared.target() }              // D
+    func e_storedProperty()  { engine.target() }                    // E
+    func f_localVariable()   { let e = Engine(); e.target() }       // F
+}
+
+file "Sources/Demo/main.swift" 66
+Engine.shared.target()      // G
+Engine.staticTarget()       // H
+

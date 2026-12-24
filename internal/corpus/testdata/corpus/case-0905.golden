@@ -1,0 +1,29 @@
+stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic
+file "W.java" Java
+file "a.kt" Kotlin
+symbol Java:W.java:class:W 2-6 "public class W"
+symbol Java:W.java:method:W.update#sig:aa649a6a7920a229 3-3 "void update(int a, int b)" qualified "W.update" in Java:W.java:class:W
+symbol Java:W.java:method:W.update#sig:130268f520456fd9 4-4 "void update(int a, int b, boolean c)" qualified "W.update" in Java:W.java:class:W
+symbol Java:W.java:method:W.notifyUser 5-5 "void notifyUser()" qualified "W.notifyUser" in Java:W.java:class:W
+symbol Kotlin:a.kt:class:Writer 2-10 "class Writer"
+symbol Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 3-5 "fun update(a: Int, b: Int)" qualified "Writer.update" in Kotlin:a.kt:class:Writer
+symbol Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd 6-8 "fun update(a: Int, b: Int, c: Boolean)" qualified "Writer.update" in Kotlin:a.kt:class:Writer
+symbol Kotlin:a.kt:method:Writer.notifyUser 9-9 "fun notifyUser()" qualified "Writer.notifyUser" in Kotlin:a.kt:class:Writer
+CALLS Java:W.java:method:W.update#sig:130268f520456fd9 -> Java:W.java:method:W.notifyUser exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd -> Kotlin:a.kt:method:Writer.notifyUser exact 0.92 file/symbol
+CONTAINS Java:W.java:class:W -> Java:W.java:method:W.notifyUser exact 1 file/symbol
+CONTAINS Java:W.java:class:W -> Java:W.java:method:W.update#sig:130268f520456fd9 exact 1 file/symbol
+CONTAINS Java:W.java:class:W -> Java:W.java:method:W.update#sig:aa649a6a7920a229 exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Writer -> Kotlin:a.kt:method:Writer.notifyUser exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Writer -> Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Writer -> Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 exact 1 file/symbol
+DEFINES file:W.java -> Java:W.java:class:W exact 1 file/symbol
+DEFINES file:W.java -> Java:W.java:method:W.notifyUser exact 1 file/symbol
+DEFINES file:W.java -> Java:W.java:method:W.update#sig:130268f520456fd9 exact 1 file/symbol
+DEFINES file:W.java -> Java:W.java:method:W.update#sig:aa649a6a7920a229 exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Writer exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.notifyUser exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 exact 1 file/symbol
+records sha256 620c65ae716a0c8518df651052938cc39df031083e68938cbd98924b1e365e55

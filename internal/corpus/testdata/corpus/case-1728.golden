@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Go=semantic Python=semantic TypeScript=semantic
+file "util.go" Go
+file "util.py" Python
+file "util.ts" TypeScript
+symbol Go:util.go:function:GoOnly 3-3 "func GoOnly() int"
+symbol Python:util.py:function:py_only 1-2 "def py_only()"
+symbol TypeScript:util.ts:function:tsOnly 1-1 "function tsOnly(): number"
+DEFINES file:util.go -> Go:util.go:function:GoOnly exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:function:py_only exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:tsOnly exact 1 file/symbol
+records sha256 c437d215823f766d22aa37aacb63484ae2079e443d3d42c5d7811d7202e538db

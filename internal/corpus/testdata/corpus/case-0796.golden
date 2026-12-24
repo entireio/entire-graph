@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "frm.py" Python
+file "main.py" Python
+file "pkg/__init__.py" Python
+file "pkg/core.py" Python
+external external:import:json import "json"
+external external:symbol:pkg.helper symbol "pkg.helper"
+symbol Python:frm.py:function:go2 3-4 "def go2()"
+symbol Python:main.py:function:go 3-4 "def go()"
+symbol Python:pkg/core.py:function:helper 1-2 "def helper()"
+CALLS Python:frm.py:function:go2 -> external:symbol:pkg.helper import_external 0.78 external/external
+CALLS Python:main.py:function:go -> external:symbol:pkg.helper import_external 0.78 external/external
+DEFINES file:frm.py -> Python:frm.py:function:go2 exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+DEFINES file:pkg/core.py -> Python:pkg/core.py:function:helper exact 1 file/symbol
+IMPORTS file:frm.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:main.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/__init__.py -> external:import:json name_only 0.8 external/external
+IMPORTS file:pkg/__init__.py -> file:pkg/core.py import_resolved 0.95 module/file
+records sha256 5278b9026b716d261810abeb845392da2cedd577c2dd02a26b2c00ad34aff4cb

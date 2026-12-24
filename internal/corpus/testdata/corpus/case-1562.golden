@@ -1,0 +1,33 @@
+stats files=1 parsed=1 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "poc.php" PHP
+symbol PHP:poc.php:interface:Runnable 2-2 "interface Runnable"
+symbol PHP:poc.php:method:Runnable.run 2-2 "public function run(): int" qualified "Runnable.run" in PHP:poc.php:interface:Runnable
+symbol PHP:poc.php:class:Base 3-3 "class Base"
+symbol PHP:poc.php:class:Named 4-6 "class Named extends Base implements Runnable"
+symbol PHP:poc.php:method:Named.run 5-5 "public function run(): int" qualified "Named.run" in PHP:poc.php:class:Named
+symbol PHP:poc.php:function:make 7-10 "function make(): Runnable"
+symbol PHP:poc.php:method:other 8-8 "public function other(): int" in PHP:poc.php:function:make
+symbol PHP:poc.php:method:run 8-8 "public function run(): int" in PHP:poc.php:function:make
+CALLS PHP:poc.php:method:other -> PHP:poc.php:method:run type_inferred 0.9 file/symbol
+CONSTRUCTS PHP:poc.php:function:make -> PHP:poc.php:class:Named exact 0.92 file/symbol
+CONTAINS PHP:poc.php:class:Named -> PHP:poc.php:method:Named.run exact 1 file/symbol
+CONTAINS PHP:poc.php:function:make -> PHP:poc.php:method:other exact 1 file/symbol
+CONTAINS PHP:poc.php:function:make -> PHP:poc.php:method:run exact 1 file/symbol
+CONTAINS PHP:poc.php:interface:Runnable -> PHP:poc.php:method:Runnable.run exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:class:Base exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:class:Named exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:function:make exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:interface:Runnable exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:method:Named.run exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:method:Runnable.run exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:method:other exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:method:run exact 1 file/symbol
+EXTENDS PHP:poc.php:class:Named -> PHP:poc.php:class:Base exact 0.9 file/symbol
+IMPLEMENTS PHP:poc.php:class:Named -> PHP:poc.php:interface:Runnable exact 0.9 file/symbol
+INHERITS PHP:poc.php:class:Named -> PHP:poc.php:class:Base exact 0.9 file/symbol
+OVERRIDES PHP:poc.php:method:Named.run -> PHP:poc.php:method:Runnable.run exact 0.85 module/symbol
+RETURNS_TYPE PHP:poc.php:function:make -> PHP:poc.php:interface:Runnable import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:poc.php:method:other -> PHP:poc.php:method:run pattern 1 workspace/symbol
+USES_TYPE PHP:poc.php:function:make -> PHP:poc.php:interface:Runnable import_resolved 0.85 module/symbol
+records sha256 0224930b0ddb595d77715f6126b5d605fba86e2c5bed306e6c6f078d7b27aee8

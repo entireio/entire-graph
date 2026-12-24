@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages Svelte=semantic TypeScript=semantic
+file "App.svelte" Svelte
+file "util.ts" TypeScript
+symbol Svelte:App.svelte:component:App 1-6 "Svelte component App"
+symbol Svelte:App.svelte:function:greet 3-3 "function greet(name: string)" in Svelte:App.svelte:component:App
+symbol TypeScript:util.ts:function:helper 1-1 "function helper(s: string)"
+CALLS Svelte:App.svelte:function:greet -> TypeScript:util.ts:function:helper import_resolved 0.86 module/symbol
+CONTAINS Svelte:App.svelte:component:App -> Svelte:App.svelte:function:greet exact 1 file/symbol
+DATA_FLOWS Svelte:App.svelte:function:greet -> TypeScript:util.ts:function:helper import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:util.ts:function:helper -> Svelte:App.svelte:function:greet import_resolved 0.75 module/symbol
+DEFINES file:App.svelte -> Svelte:App.svelte:component:App exact 1 file/symbol
+DEFINES file:App.svelte -> Svelte:App.svelte:function:greet exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:helper exact 1 file/symbol
+IMPORTS file:App.svelte -> file:util.ts import_resolved 0.95 module/file
+records sha256 c3b9cccae916c802e544a30a206d728bcb695a40067c30b4de48645e9a2baa8e

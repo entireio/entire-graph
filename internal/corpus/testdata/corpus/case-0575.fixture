@@ -1,0 +1,44 @@
+fixture-archive v1
+file "a.cpp" 649
+int NewLRUCache(int n);
+int make();
+void log_err();
+struct Helper {
+    int build();
+};
+class TableCache {
+public:
+    TableCache(int entries);
+    TableCache(int a, int b);
+    void body_ctl();
+    int cache_;
+};
+TableCache::TableCache(int entries)
+    : cache_(NewLRUCache(entries)) {
+}
+TableCache::TableCache(int a, int b) try
+    : cache_(make()) {
+} catch (...) {
+    log_err();
+}
+void TableCache::body_ctl() {
+    NewLRUCache(1);
+}
+class InClass {
+public:
+    InClass(Helper& h) : v(h.build()) {
+    }
+    int v;
+};
+int NewLRUCache(int n) {
+    return n;
+}
+int make() {
+    return 1;
+}
+void log_err() {
+}
+int Helper::build() {
+    return 1;
+}
+

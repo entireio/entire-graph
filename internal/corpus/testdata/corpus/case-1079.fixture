@@ -1,0 +1,31 @@
+fixture-archive v1
+file "Cargo.toml" 50
+[package]
+name = "baba-actions"
+version = "0.1.0"
+
+file "src/bin/b.rs" 73
+use baba_actions::dev::{self, SystemRunner};
+fn main() { dev::start(); }
+
+file "src/c.rs" 99
+use crate::util;
+use crate::dev::*;
+use serde::de::{self};
+pub fn c() { util::helper(); start(); }
+
+file "src/de.rs" 21
+pub fn local_de() {}
+
+file "src/dev.rs" 43
+pub struct SystemRunner;
+pub fn start() {}
+
+file "src/lib.rs" 39
+pub mod dev;
+pub mod util;
+pub mod de;
+
+file "src/util.rs" 19
+pub fn helper() {}
+

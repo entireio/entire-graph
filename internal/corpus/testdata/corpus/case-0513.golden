@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=4 relations=11 partial_failures=2 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "a.hpp"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 14 near \"uint64_t\"; error ERROR at line 3 column 18 near \"int\""
+failure E_PARSE_ERROR "b.cpp"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 14 near \"uint64_t\""
+file "a.hpp" C++
+file "b.cpp" C++
+file "b_control.cpp" C++
+external external:import:cstdint import "cstdint"
+symbol C++:b.cpp:function:compute2 2-2 "MYLIB_EXPORT uint64_t compute2(int x)"
+symbol C++:b.cpp:function:caller 3-3 "uint64_t caller()"
+symbol C++:b_control.cpp:function:compute3 2-2 "uint64_t compute3(int x)"
+symbol C++:b_control.cpp:function:caller3 3-3 "uint64_t caller3()"
+CALLS C++:b.cpp:function:caller -> C++:b.cpp:function:compute2 exact 0.92 file/symbol
+CALLS C++:b_control.cpp:function:caller3 -> C++:b_control.cpp:function:compute3 exact 0.92 file/symbol
+DATA_FLOWS C++:b.cpp:function:compute2 -> C++:b.cpp:function:caller exact 0.75 file/symbol
+DATA_FLOWS C++:b_control.cpp:function:compute3 -> C++:b_control.cpp:function:caller3 exact 0.75 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:caller exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:compute2 exact 1 file/symbol
+DEFINES file:b_control.cpp -> C++:b_control.cpp:function:caller3 exact 1 file/symbol
+DEFINES file:b_control.cpp -> C++:b_control.cpp:function:compute3 exact 1 file/symbol
+IMPORTS file:a.hpp -> external:import:cstdint name_only 0.8 external/external
+IMPORTS file:b.cpp -> external:import:cstdint name_only 0.8 external/external
+IMPORTS file:b_control.cpp -> external:import:cstdint name_only 0.8 external/external
+records sha256 5c359f6b7c33867b9648cbabdbd7f1c3789a6c2d53d5b3a71ac7cf3f93127afb

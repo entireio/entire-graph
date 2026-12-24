@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=4 relations=12 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Foo.swift" Swift
+file "Use.swift" Swift
+symbol Swift:Foo.swift:class:Foo 1-4 "class Foo"
+symbol Swift:Foo.swift:method:Foo.make 2-2 "static func make() -> Foo" qualified "Foo.make" in Swift:Foo.swift:class:Foo
+symbol Swift:Foo.swift:method:Foo.run 3-3 "func run()" qualified "Foo.run" in Swift:Foo.swift:class:Foo
+symbol Swift:Use.swift:function:useIt 1-6 "func useIt()"
+CALLS Swift:Use.swift:function:useIt -> Swift:Foo.swift:method:Foo.make name_only 0.66 module/symbol
+CALLS Swift:Use.swift:function:useIt -> Swift:Foo.swift:method:Foo.run type_inferred 0.85 module/symbol
+CONSTRUCTS Swift:Foo.swift:method:Foo.make -> Swift:Foo.swift:class:Foo exact 0.92 file/symbol
+CONSTRUCTS Swift:Use.swift:function:useIt -> Swift:Foo.swift:class:Foo name_only 0.68 workspace/symbol
+CONTAINS Swift:Foo.swift:class:Foo -> Swift:Foo.swift:method:Foo.make exact 1 file/symbol
+CONTAINS Swift:Foo.swift:class:Foo -> Swift:Foo.swift:method:Foo.run exact 1 file/symbol
+DATA_FLOWS Swift:Foo.swift:class:Foo -> Swift:Foo.swift:method:Foo.make exact 0.75 file/symbol
+DEFINES file:Foo.swift -> Swift:Foo.swift:class:Foo exact 1 file/symbol
+DEFINES file:Foo.swift -> Swift:Foo.swift:method:Foo.make exact 1 file/symbol
+DEFINES file:Foo.swift -> Swift:Foo.swift:method:Foo.run exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:function:useIt exact 1 file/symbol
+USES_TYPE Swift:Foo.swift:method:Foo.make -> Swift:Foo.swift:class:Foo exact 0.85 file/symbol
+records sha256 7f92e764bfd3572496f3924d06aae7767366786beace09859a2e385314cbf0dd

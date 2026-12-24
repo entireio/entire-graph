@@ -1,0 +1,28 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/a.py" 148
+from __future__ import annotations
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from pkg.b import B
+
+def use(x: "B") -> int:
+    return 1
+
+file "pkg/b.py" 74
+from pkg.a import use
+
+class B:
+    def m(self):
+        return use(self)
+
+file "shape.ts" 84
+export interface Shape { r: number }
+export function area(s: Shape) { return s.r; }
+
+file "t.ts" 118
+import type { Shape } from "./shape";
+import { area } from "./shape";
+export function f(s: Shape) { return area(s); }
+

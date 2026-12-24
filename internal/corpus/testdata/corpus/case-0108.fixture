@@ -1,0 +1,6 @@
+fixture-archive v1
+file "a.cpp" 103
+struct Point { int x; int y; };
+struct Rect { Point origin; int w; };
+int area(Rect r) { return r.w; }
+

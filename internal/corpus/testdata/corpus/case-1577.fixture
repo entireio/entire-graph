@@ -1,0 +1,23 @@
+fixture-archive v1
+file "src/Entity.java" 34
+package p;
+public class Entity {}
+
+file "src/MyAnno.java" 67
+package p;
+public @interface MyAnno { String value() default ""; }
+
+file "src/Person.java" 176
+package p;
+import javax.persistence.Entity;
+
+@MyAnno
+@Entity
+public class Person {
+    @MyAnno(value = "x")
+    public int id() { return 1; }
+
+    @MyAnno
+    private int f;
+}
+

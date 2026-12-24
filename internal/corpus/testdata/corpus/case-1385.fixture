@@ -1,0 +1,26 @@
+fixture-archive v1
+file "base.php" 241
+<?php
+namespace App;
+class Animal { public function breathe(): string { return "x"; } }
+class Dog extends Animal {
+    public function live(): string { return $this->breathe(); }
+}
+function outside(Person $p): string { return $p->greet(); }
+
+file "c.php" 178
+<?php
+namespace App;
+class Person {
+    use Greets;
+    public function hello(): string { return $this->greet(); }
+    public function own(): string { return $this->hello(); }
+}
+
+file "t.php" 91
+<?php
+namespace App;
+trait Greets {
+    public function greet(): string { return "hi"; }
+}
+

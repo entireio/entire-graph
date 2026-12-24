@@ -1,0 +1,18 @@
+fixture-archive v1
+file ".graphignore" 13
+netlify/gen/
+
+file "netlify/gen/a.js" 36
+export function run() { return 1; }
+
+file "netlify/gen/b.js" 69
+import { run } from "./a.js";
+export function go() { return run(); }
+
+file "src/a.js" 36
+export function run() { return 1; }
+
+file "src/b.js" 69
+import { run } from "./a.js";
+export function go() { return run(); }
+

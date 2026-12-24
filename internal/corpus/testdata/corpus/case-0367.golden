@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "one.ex" Elixir
+external external:import:ChatServer.Channels import "ChatServer.Channels"
+symbol Elixir:one.ex:module:ChatServer.Channels 1-5 "defmodule ChatServer.Channels" qualified "ChatServer.Channels"
+symbol Elixir:one.ex:method:ChatServer.Channels.create_channel 2-4 "def create_channel(attrs)" qualified "ChatServer.Channels.create_channel" in Elixir:one.ex:module:ChatServer.Channels
+symbol Elixir:one.ex:module:ChatServer.Api 7-17 "defmodule ChatServer.Api" qualified "ChatServer.Api"
+symbol Elixir:one.ex:method:ChatServer.Api.full 10-12 "def full(attrs)" qualified "ChatServer.Api.full" in Elixir:one.ex:module:ChatServer.Api
+symbol Elixir:one.ex:method:ChatServer.Api.aliased 14-16 "def aliased(attrs)" qualified "ChatServer.Api.aliased" in Elixir:one.ex:module:ChatServer.Api
+CALLS Elixir:one.ex:method:ChatServer.Api.aliased -> Elixir:one.ex:method:ChatServer.Channels.create_channel exact 0.92 file/symbol
+CALLS Elixir:one.ex:method:ChatServer.Api.full -> Elixir:one.ex:method:ChatServer.Channels.create_channel exact 0.92 file/symbol
+CONTAINS Elixir:one.ex:module:ChatServer.Api -> Elixir:one.ex:method:ChatServer.Api.aliased exact 1 file/symbol
+CONTAINS Elixir:one.ex:module:ChatServer.Api -> Elixir:one.ex:method:ChatServer.Api.full exact 1 file/symbol
+CONTAINS Elixir:one.ex:module:ChatServer.Channels -> Elixir:one.ex:method:ChatServer.Channels.create_channel exact 1 file/symbol
+DATA_FLOWS Elixir:one.ex:method:ChatServer.Api.aliased -> Elixir:one.ex:method:ChatServer.Channels.create_channel exact 0.7 file/symbol
+DATA_FLOWS Elixir:one.ex:method:ChatServer.Api.full -> Elixir:one.ex:method:ChatServer.Channels.create_channel exact 0.7 file/symbol
+DEFINES file:one.ex -> Elixir:one.ex:method:ChatServer.Api.aliased exact 1 file/symbol
+DEFINES file:one.ex -> Elixir:one.ex:method:ChatServer.Api.full exact 1 file/symbol
+DEFINES file:one.ex -> Elixir:one.ex:method:ChatServer.Channels.create_channel exact 1 file/symbol
+DEFINES file:one.ex -> Elixir:one.ex:module:ChatServer.Api exact 1 file/symbol
+DEFINES file:one.ex -> Elixir:one.ex:module:ChatServer.Channels exact 1 file/symbol
+IMPORTS file:one.ex -> external:import:ChatServer.Channels name_only 0.8 external/external
+records sha256 175fc455e522cc7b89c4245f9b1f602303ed42d317240aaa1d0e5e4f81f01557

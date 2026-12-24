@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.cpp" 162
+void a(); void b();
+class Foo {
+public:
+  Foo() { a(); }
+  ~Foo() { b(); }
+  void find_() { a(); }
+  void find() { b(); }
+  void caller() { find(); find_(); }
+};
+

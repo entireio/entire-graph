@@ -1,0 +1,31 @@
+fixture-archive v1
+file "n.r" 276
+leaf <- function(x) x
+outer_fn <- function(v) {
+  inner_fn <- function(q) {
+    leaf(q)
+  }
+  inner_fn(v)
+}
+function(w) leaf(w) -> right_fn
+function(w) leaf(w) ->> right2_fn
+obj <- list()
+obj$method <- function(x) leaf(x)
+setGeneric("gen", function(x) standardGeneric("gen"))
+
+file "pyscript" 44
+#!/usr/bin/env python3
+def pyfn():
+    pass
+
+file "rscript" 56
+#!/usr/bin/env Rscript
+script_fn <- function(x) {
+  x
+}
+
+file "shscript" 37
+#!/bin/bash
+shfn() { echo hi; }
+shfn
+

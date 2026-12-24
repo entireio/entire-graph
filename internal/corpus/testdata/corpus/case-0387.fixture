@@ -1,0 +1,38 @@
+fixture-archive v1
+file "src/towmo/__init__.py" 0
+
+file "src/towmo/core/__init__.py" 0
+
+file "src/towmo/core/helper.py" 23
+def do():
+    return 1
+
+file "src/towmo/core/inside.py" 124
+from towmo.core import helper
+from towmo.core.helper import do
+
+
+def a():
+    return helper.do()
+
+
+def b():
+    return do()
+
+file "tests/test_x.py" 200
+from towmo.core import helper
+from towmo.core.helper import do
+import towmo.core.helper as hh
+
+
+def test_a():
+    return helper.do()
+
+
+def test_b():
+    return do()
+
+
+def test_c():
+    return hh.do()
+

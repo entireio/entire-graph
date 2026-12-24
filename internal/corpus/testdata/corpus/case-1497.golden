@@ -1,0 +1,48 @@
+stats files=2 parsed=2 symbols=11 relations=32 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "repo.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:repo.ts:interface:Repo 1-1 "interface Repo"
+symbol TypeScript:repo.ts:class:SqlRepo 2-4 "class SqlRepo implements Repo"
+symbol TypeScript:repo.ts:method:SqlRepo.find 3-3 "find(id: number): string" qualified "SqlRepo.find" in TypeScript:repo.ts:class:SqlRepo
+symbol TypeScript:repo.ts:class:Base 5-5 "abstract class Base"
+symbol TypeScript:repo.ts:method:Base.load 5-5 "abstract load(): string" qualified "Base.load" in TypeScript:repo.ts:class:Base
+symbol TypeScript:repo.ts:method:Base.run 5-5 "run(): string" qualified "Base.run" in TypeScript:repo.ts:class:Base
+symbol TypeScript:repo.ts:class:Impl 6-6 "class Impl extends Base"
+symbol TypeScript:repo.ts:method:Impl.load 6-6 "load(): string" qualified "Impl.load" in TypeScript:repo.ts:class:Impl
+symbol TypeScript:svc.ts:class:Svc 2-5 "class Svc"
+symbol TypeScript:svc.ts:method:Svc.constructor 3-3 "constructor(private repo: Repo, private base: Base)" qualified "Svc.constructor" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.get 4-4 "get(): string" qualified "Svc.get" in TypeScript:svc.ts:class:Svc
+CALLS TypeScript:repo.ts:method:Base.run -> TypeScript:repo.ts:method:Base.load type_inferred 0.9 file/symbol
+CALLS TypeScript:repo.ts:method:Base.run -> TypeScript:repo.ts:method:Impl.load type_inferred 0.72 file/symbol
+CALLS TypeScript:svc.ts:method:Svc.get -> TypeScript:repo.ts:method:Base.load type_inferred 0.8 module/symbol
+CALLS TypeScript:svc.ts:method:Svc.get -> TypeScript:repo.ts:method:Impl.load type_inferred 0.72 module/symbol
+CALLS TypeScript:svc.ts:method:Svc.get -> TypeScript:repo.ts:method:SqlRepo.find type_inferred 0.72 module/symbol
+CONTAINS TypeScript:repo.ts:class:Base -> TypeScript:repo.ts:method:Base.load exact 1 file/symbol
+CONTAINS TypeScript:repo.ts:class:Base -> TypeScript:repo.ts:method:Base.run exact 1 file/symbol
+CONTAINS TypeScript:repo.ts:class:Impl -> TypeScript:repo.ts:method:Impl.load exact 1 file/symbol
+CONTAINS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:method:SqlRepo.find exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.constructor exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.get exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Base exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Impl exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:SqlRepo exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:interface:Repo exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Base.load exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Base.run exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Impl.load exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:SqlRepo.find exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Svc exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.constructor exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.get exact 1 file/symbol
+EXTENDS TypeScript:repo.ts:class:Impl -> TypeScript:repo.ts:class:Base exact 0.9 file/symbol
+IMPLEMENTS TypeScript:repo.ts:class:SqlRepo -> TypeScript:repo.ts:interface:Repo exact 0.9 file/symbol
+IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95 module/file
+INHERITS TypeScript:repo.ts:class:Impl -> TypeScript:repo.ts:class:Base exact 0.9 file/symbol
+OVERRIDES TypeScript:repo.ts:method:Impl.load -> TypeScript:repo.ts:method:Base.load exact 0.85 module/symbol
+PARAM_TYPE TypeScript:svc.ts:method:Svc.constructor -> TypeScript:repo.ts:class:Base import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:svc.ts:method:Svc.constructor -> TypeScript:repo.ts:interface:Repo import_resolved 0.85 module/symbol
+SIMILAR_TO TypeScript:repo.ts:method:Base.load -> TypeScript:repo.ts:method:Base.run pattern 1 workspace/symbol
+USES_TYPE TypeScript:svc.ts:method:Svc.constructor -> TypeScript:repo.ts:class:Base import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:svc.ts:method:Svc.constructor -> TypeScript:repo.ts:interface:Repo import_resolved 0.85 module/symbol
+records sha256 8f4df4c6ee75c2834855ff35087e7297d21234442145434c04bcafe60a47f251

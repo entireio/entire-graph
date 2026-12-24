@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages C=semantic
+file "include/api.h" C
+symbol C:include/api.h:struct:api_params 1-1 "struct api_params"
+symbol C:include/api.h:field:api_params.n 1-1 "n int" qualified "api_params.n" in C:include/api.h:struct:api_params
+CONTAINS C:include/api.h:struct:api_params -> C:include/api.h:field:api_params.n exact 1 file/symbol
+DEFINES file:include/api.h -> C:include/api.h:field:api_params.n exact 1 file/symbol
+DEFINES file:include/api.h -> C:include/api.h:struct:api_params exact 1 file/symbol
+records sha256 156c9307b5be6318f92e48cb2ceab9f7be31ba58263516e570e0e59a3121cb5e

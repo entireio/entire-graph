@@ -1,0 +1,26 @@
+fixture-archive v1
+file "Order.cs" 154
+namespace App.Orders {
+  public enum Kind { Status, Other }
+  public class Order {
+    public int Status { get; set; }
+    public void Status2() {}
+  }
+}
+
+file "Status.cs" 74
+namespace App.Models {
+  public class Status { public void Apply() {} }
+}
+
+file "Use.cs" 145
+using App.Models;
+namespace App.Use {
+  public class Runner {
+    public void Go() {
+      Status s = new Status();
+      s.Apply();
+    }
+  }
+}
+

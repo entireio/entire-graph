@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Limit 1-1 "pub struct Limit"
+symbol Rust:src/lib.rs:struct:Graph 2-2 "pub struct Graph"
+symbol Rust:src/lib.rs:function:uses 7-7 "pub fn uses() -> u32"
+symbol Rust:src/lib.rs:function:parse 10-10 "pub fn parse() -> Res<u8>"
+CONSTRUCTS file:src/lib.rs -> Rust:src/lib.rs:struct:Limit exact 0.8 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:parse exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:uses exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Graph exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Limit exact 1 file/symbol
+records sha256 d502f94689890510f379668f26e20b698fe229ef4fc3977b1097a60af86153ff

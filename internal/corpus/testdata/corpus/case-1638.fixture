@@ -1,0 +1,13 @@
+fixture-archive v1
+file "m.py" 125
+class 用户:
+    pass
+class 订单:
+    pass
+class Заказ:
+    pass
+class URLСервис:
+    pass
+class URL:
+    pass
+

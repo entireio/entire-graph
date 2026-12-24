@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:野 1-2 "def 野()"
+symbol Python:a.py:function:caller 4-5 "def caller()"
+DEFINES file:a.py -> Python:a.py:function:caller exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:野 exact 1 file/symbol
+records sha256 4b7f3898d1a0bce51a13d9604ffff841c08be9f3097585a8c3d3c30c466b4b80

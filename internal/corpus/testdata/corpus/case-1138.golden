@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:function:api.g 14-16 "CREATE FUNCTION api.g() RETURNS int" qualified "api.g"
+DEFINES file:s.sql -> SQL:s.sql:function:api.g exact 1 file/symbol
+records sha256 0c425e98ff5edb3355eba998d9b33441d4a93c9c49ee749ee3cff8f9a656fd32

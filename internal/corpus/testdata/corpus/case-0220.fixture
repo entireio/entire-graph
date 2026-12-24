@@ -1,0 +1,28 @@
+fixture-archive v1
+file "a.php" 158
+<?php
+namespace App\Use1;
+use function App\Helpers\{slug as s, title};
+use const App\Helpers\{LIMIT};
+function main(): string { return s('a') . title('b'); }
+
+file "b.php" 186
+<?php
+namespace App\Use2;
+use function App\Helpers\slug as s2;
+use function App\Helpers\slug;
+function main2(): string { return s2('a'); }
+function main3(): string { return slug('a'); }
+
+file "helpers.php" 143
+<?php
+namespace App\Helpers;
+const LIMIT = 5;
+function slug(string $s): string { return $s; }
+function title(string $s): string { return $s; }
+
+file "other.php" 75
+<?php
+namespace App\Other;
+function slug(string $s): string { return $s; }
+

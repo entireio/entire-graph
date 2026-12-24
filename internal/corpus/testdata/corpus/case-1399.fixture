@@ -1,0 +1,32 @@
+fixture-archive v1
+file "src/other.ts" 66
+export class Other {
+  build(id: string): string { return id; }
+}
+
+file "src/service.ts" 86
+export class WidgetService {
+  build(id: string): string { return `widget:${id}`; }
+}
+
+file "src/via-field.ts" 229
+import { WidgetService } from "./service.js";
+export class ViaField {
+  private readonly widgets: WidgetService;
+  constructor(w: WidgetService) { this.widgets = w; }
+  runViaField(): string { return this.widgets.build("b"); }
+}
+
+file "src/via-local.ts" 142
+import { WidgetService } from "./service.js";
+export class ViaLocal {
+  runViaLocalParam(w: WidgetService): string { return w.build("c"); }
+}
+
+file "src/via-param.ts" 190
+import { WidgetService } from "./service.js";
+export class ViaParam {
+  constructor(private readonly widgets: WidgetService) {}
+  runViaParam(): string { return this.widgets.build("a"); }
+}
+

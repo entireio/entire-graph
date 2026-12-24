@@ -1,0 +1,16 @@
+fixture-archive v1
+file "Repro.kt" 207
+package p
+annotation class Mark
+class Repro {
+    @Volatile
+    var counter = 0
+    @Mark val id = 1
+    @field:Mark var z = 2
+    fun ping() { }
+}
+class Ctl {
+    @Mark val id: Int = 1
+    fun ping() { }
+}
+

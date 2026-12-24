@@ -1,0 +1,31 @@
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Status.kt" Kotlin
+file "use.kt" Kotlin
+symbol Kotlin:Status.kt:enum:Status 2-5 "enum class Status { OK, FAIL; fun log() {} }"
+symbol Kotlin:Status.kt:field:Status.FAIL 3-3 "FAIL" qualified "Status.FAIL" in Kotlin:Status.kt:enum:Status
+symbol Kotlin:Status.kt:field:Status.OK 3-3 "OK" qualified "Status.OK" in Kotlin:Status.kt:enum:Status
+symbol Kotlin:Status.kt:method:Status.log 4-4 "fun log()" qualified "Status.log" in Kotlin:Status.kt:enum:Status
+symbol Kotlin:use.kt:class:U 3-7 "class U"
+symbol Kotlin:use.kt:method:U.one 4-4 "fun one()" qualified "U.one" in Kotlin:use.kt:class:U
+symbol Kotlin:use.kt:method:U.two 5-5 "fun two()" qualified "U.two" in Kotlin:use.kt:class:U
+symbol Kotlin:use.kt:method:U.ctl 6-6 "fun ctl(s: Status)" qualified "U.ctl" in Kotlin:use.kt:class:U
+CALLS Kotlin:use.kt:method:U.ctl -> Kotlin:Status.kt:method:Status.log type_inferred 0.83 module/symbol
+CONTAINS Kotlin:Status.kt:enum:Status -> Kotlin:Status.kt:field:Status.FAIL exact 1 file/symbol
+CONTAINS Kotlin:Status.kt:enum:Status -> Kotlin:Status.kt:field:Status.OK exact 1 file/symbol
+CONTAINS Kotlin:Status.kt:enum:Status -> Kotlin:Status.kt:method:Status.log exact 1 file/symbol
+CONTAINS Kotlin:use.kt:class:U -> Kotlin:use.kt:method:U.ctl exact 1 file/symbol
+CONTAINS Kotlin:use.kt:class:U -> Kotlin:use.kt:method:U.one exact 1 file/symbol
+CONTAINS Kotlin:use.kt:class:U -> Kotlin:use.kt:method:U.two exact 1 file/symbol
+DEFINES file:Status.kt -> Kotlin:Status.kt:enum:Status exact 1 file/symbol
+DEFINES file:Status.kt -> Kotlin:Status.kt:field:Status.FAIL exact 1 file/symbol
+DEFINES file:Status.kt -> Kotlin:Status.kt:field:Status.OK exact 1 file/symbol
+DEFINES file:Status.kt -> Kotlin:Status.kt:method:Status.log exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:class:U exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:method:U.ctl exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:method:U.one exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:method:U.two exact 1 file/symbol
+IMPORTS file:use.kt -> file:Status.kt import_resolved 0.9 module/file
+PARAM_TYPE Kotlin:use.kt:method:U.ctl -> Kotlin:Status.kt:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:use.kt:method:U.ctl -> Kotlin:Status.kt:enum:Status import_resolved 0.85 module/symbol
+records sha256 d178d32557700e8cbb635372403d00c711a42092e0229f024697911e08538505

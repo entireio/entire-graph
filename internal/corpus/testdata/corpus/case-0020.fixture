@@ -1,0 +1,9 @@
+fixture-archive v1
+file "A.kt" 28
+open class A { fun m() {} }
+
+file "a.java" 133
+interface P { void p(); }
+class A { void m() {} }
+class B extends A implements P { public void p() {} void n() { int q = 1; m(); } }
+

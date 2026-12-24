@@ -1,0 +1,21 @@
+fixture-archive v1
+file "*bold*_<b>.py" 25
+def star():
+    return 1
+
+file "auth.py" 152
+class DigestAuth:
+    def sign(self):
+        return helper()
+
+class BasicAuth:
+    def sign(self):
+        return helper()
+
+def helper():
+    return 1
+
+file "od|d/we`ird [x](y).py" 26
+def piped():
+    return 1
+

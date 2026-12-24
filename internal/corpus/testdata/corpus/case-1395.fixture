@@ -1,0 +1,38 @@
+fixture-archive v1
+file "body.h" 60
+#pragma once
+class Body {
+public:
+  virtual void tick();
+};
+
+file "game.cpp" 149
+#include "physics.h"
+void loop(Physics* p, Physics& r) {
+  Physics::step(16);
+  p->integrate();
+  r.solve();
+  Physics local;
+  local.integrate();
+}
+
+file "physics.cpp" 125
+#include "physics.h"
+void Physics::step(int dt) {
+}
+void Physics::integrate() {
+  this->solve();
+}
+void Physics::solve() {
+}
+
+file "physics.h" 136
+#pragma once
+#include "body.h"
+class Physics : public Body {
+public:
+  static void step(int dt);
+  void integrate();
+  void solve();
+};
+

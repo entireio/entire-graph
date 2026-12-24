@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Java=semantic
+file "App.java" Java
+file "Greeter.java" Java
+symbol Java:App.java:class:App 1-12 "public final class App"
+symbol Java:App.java:method:App.make 2-6 "public Greeter make()" qualified "App.make" in Java:App.java:class:App
+symbol Java:App.java:method:App.greet#sig:86797157922d6768 4-4 "@Override public String greet(String n)" qualified "App.greet" in Java:App.java:class:App
+symbol Java:App.java:method:App.use 7-10 "public String use()" qualified "App.use" in Java:App.java:class:App
+symbol Java:App.java:method:App.greet#sig:39407724cf0f5b60 11-11 "public String greet(String n)" qualified "App.greet" in Java:App.java:class:App
+symbol Java:Greeter.java:interface:Greeter 1-3 "public interface Greeter"
+symbol Java:Greeter.java:method:Greeter.greet 2-2 "String greet(String n)" qualified "Greeter.greet" in Java:Greeter.java:interface:Greeter
+CALLS Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:86797157922d6768 name_only 0.62 file/symbol
+CALLS Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:86797157922d6768 type_inferred 0.9 file/symbol
+CONSTRUCTS Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.68 workspace/symbol
+CONSTRUCTS Java:App.java:method:App.use -> Java:App.java:class:App exact 0.92 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.greet#sig:39407724cf0f5b60 exact 1 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.greet#sig:86797157922d6768 exact 1 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.make exact 1 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.use exact 1 file/symbol
+CONTAINS Java:Greeter.java:interface:Greeter -> Java:Greeter.java:method:Greeter.greet exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:class:App exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.greet#sig:39407724cf0f5b60 exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.greet#sig:86797157922d6768 exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.make exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.use exact 1 file/symbol
+DEFINES file:Greeter.java -> Java:Greeter.java:interface:Greeter exact 1 file/symbol
+DEFINES file:Greeter.java -> Java:Greeter.java:method:Greeter.greet exact 1 file/symbol
+RETURNS_TYPE Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.75 module/symbol
+USES_TYPE Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.75 module/symbol
+records sha256 14ec5445db3855ffa5f0135135643d82bda40719d6160f974ead2d5114b07b8b

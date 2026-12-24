@@ -1,0 +1,71 @@
+fixture-archive v1
+file "docs/handbook.md" 5235
+# Operating Handbook
+
+Intro paragraph.
+
+## Authentication principle
+
+Tokens must be rotated every ninety days and never logged. Detail line 0 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 1 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 2 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 3 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 4 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 5 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 6 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 7 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 8 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 9 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 10 about authentication principle.
+Tokens must be rotated every ninety days and never logged. Detail line 11 about authentication principle.
+
+## Rollback procedure
+
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 0 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 1 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 2 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 3 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 4 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 5 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 6 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 7 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 8 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 9 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 10 about rollback procedure.
+Stop the canary, restore the previous image tag, then replay the queue. Detail line 11 about rollback procedure.
+
+## Caching policy
+
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 0 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 1 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 2 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 3 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 4 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 5 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 6 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 7 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 8 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 9 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 10 about caching policy.
+Entries expire after ten minutes unless pinned by the scheduler. Detail line 11 about caching policy.
+
+## Incident escalation
+
+Page the on-call engineer and open a bridge within five minutes. Detail line 0 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 1 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 2 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 3 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 4 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 5 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 6 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 7 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 8 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 9 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 10 about incident escalation.
+Page the on-call engineer and open a bridge within five minutes. Detail line 11 about incident escalation.
+
+
+file "src/a.py" 34
+def rotate_tokens():
+    return 1
+

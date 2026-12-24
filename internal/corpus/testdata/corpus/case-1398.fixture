@@ -1,0 +1,16 @@
+fixture-archive v1
+file "sub-src/index.ts" 56
+export function insideSubmodule(): number { return 1; }
+
+file "super/.gitmodules" 76
+[submodule "path/to/submodule"]
+	path = path/to/submodule
+	url = ../sub-src
+
+file "super/main.ts" 126
+import { insideSubmodule } from "./path/to/submodule/index";
+export function parentFn(): number { return insideSubmodule(); }
+
+file "super/path/to/submodule/index.ts" 56
+export function insideSubmodule(): number { return 1; }
+

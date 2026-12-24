@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:enum:Kind 1-1 "enum Kind"
+symbol Swift:a.swift:field:Kind.a 1-1 "a" qualified "Kind.a" in Swift:a.swift:enum:Kind
+symbol Swift:a.swift:field:Kind.b 1-1 "b" qualified "Kind.b" in Swift:a.swift:enum:Kind
+symbol Swift:a.swift:function:label 2-9 "func label(kind: Kind, pfx: String) -> String"
+symbol Swift:a.swift:function:after 10-10 "func after()"
+CONTAINS Swift:a.swift:enum:Kind -> Swift:a.swift:field:Kind.a exact 1 file/symbol
+CONTAINS Swift:a.swift:enum:Kind -> Swift:a.swift:field:Kind.b exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:enum:Kind exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Kind.a exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Kind.b exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:after exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:label exact 1 file/symbol
+PARAM_TYPE Swift:a.swift:function:label -> Swift:a.swift:enum:Kind exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:label -> Swift:a.swift:enum:Kind exact 0.85 file/symbol
+records sha256 0c37b1d050d1bb57f31f2db1c3886f49bdc29f058aa12d32848a031dd379283a

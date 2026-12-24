@@ -1,0 +1,22 @@
+fixture-archive v1
+file "a -> b.ts" 54
+export function arrow() {}
+export function added() {}
+
+file "données.ts" 32
+export function renamedUni() {}
+
+file "main.ts" 109
+import { uni } from "./日本語";
+import { arrow } from "./a -> b";
+export function m() { uni(); arrow(); }
+
+file "plain.ts" 27
+export function plain() {}
+
+file "wörk -> tree.ts" 24
+export function wt() {}
+
+file "新しい.ts" 25
+export function uni() {}
+

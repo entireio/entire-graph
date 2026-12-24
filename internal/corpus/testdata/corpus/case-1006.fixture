@@ -1,0 +1,14 @@
+fixture-archive v1
+file "m.py" 121
+class A:
+    pass
+
+class B:
+    pass
+
+def f(x: list[A]) -> dict[str, B]:
+    return {}
+
+def g(x: A) -> B:
+    return B()
+

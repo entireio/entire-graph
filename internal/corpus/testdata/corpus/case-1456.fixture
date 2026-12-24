@@ -1,0 +1,27 @@
+fixture-archive v1
+file "src/domain/index.ts" 65
+export { computeScore } from "./score";
+export * from "./other";
+
+file "src/domain/other.ts" 51
+export function otherThing(): number { return 1; }
+
+file "src/domain/score.ts" 66
+export function computeScore(x: number): number { return x * 2; }
+
+file "src/entry.ts" 91
+import { rank } from "./services/ranking";
+export function main() { return rank([1, 2]); }
+
+file "src/services/ranking.ts" 156
+import { computeScore, otherThing } from "../domain";
+export function rank(xs: number[]): number[] { otherThing(); return xs.map((x) => computeScore(x)); }
+
+file "tests/ranking.test.ts" 105
+import { rank } from "../src/services/ranking";
+test("rank", () => { expect(rank([1])).toEqual([2]); });
+
+file "tests/score.test.ts" 111
+import { computeScore } from "../src/domain/score";
+test("score", () => { expect(computeScore(1)).toBe(2); });
+

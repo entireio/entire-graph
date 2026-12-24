@@ -1,0 +1,22 @@
+fixture-archive v1
+file "w.cpp" 145
+#include "w.h"
+// Implementation of the Widget class
+int Widget::run() {
+    return free_fn(1);
+}
+MYLIB_API int free_fn(int a) {
+    return a;
+}
+
+file "w.h" 158
+#define MYLIB_API __declspec(dllexport)
+class MYLIB_API Widget {
+public:
+    int run();
+};
+MYLIB_API int free_fn(int a);
+struct MYLIB_API Pod {
+    int x;
+};
+

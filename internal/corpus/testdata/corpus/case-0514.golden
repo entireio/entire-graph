@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=1 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "a.hpp"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 5 near \"void\"; error ERROR at line 4 column 2 near \";\"; error ERROR at line 5 column 34 near \";\""
+file "a.hpp" C++
+symbol C++:a.hpp:function:Exported 1-4 "class MYLIB_API Exported"
+symbol C++:a.hpp:class:MYLIB_API 1-1 "class MYLIB_API" in C++:a.hpp:function:Exported
+symbol C++:a.hpp:function:S2 5-5 "struct MYLIB_EXPORT S2"
+CONTAINS C++:a.hpp:function:Exported -> C++:a.hpp:class:MYLIB_API exact 1 file/symbol
+DEFINES file:a.hpp -> C++:a.hpp:class:MYLIB_API exact 1 file/symbol
+DEFINES file:a.hpp -> C++:a.hpp:function:Exported exact 1 file/symbol
+DEFINES file:a.hpp -> C++:a.hpp:function:S2 exact 1 file/symbol
+USES_TYPE C++:a.hpp:function:Exported -> C++:a.hpp:class:MYLIB_API exact 0.85 file/symbol
+records sha256 474a389b8efa85e823b6bff50386c776469a7c54d007e3c7831769c400f80ce4

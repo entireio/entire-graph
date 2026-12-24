@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "z.py" Python
+symbol Python:z.py:function:zebra_fn 1-2 "def zebra_fn()"
+DEFINES file:z.py -> Python:z.py:function:zebra_fn exact 1 file/symbol
+records sha256 f988952314b946581e9f1b51858dbd9067c7c9dbaa51226196a5387778d68cd3

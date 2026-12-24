@@ -1,0 +1,98 @@
+stats files=5 parsed=5 symbols=26 relations=64 partial_failures=0 completeness=ok
+languages Java=semantic JavaScript=semantic Kotlin=semantic Python=semantic TypeScript=semantic
+file "J.java" Java
+file "a.ts" TypeScript
+file "b.py" Python
+file "c.js" JavaScript
+file "k.kt" Kotlin
+symbol Java:J.java:class:JBase 1-1 "class JBase"
+symbol Java:J.java:method:JBase.start 1-1 "int start()" qualified "JBase.start" in Java:J.java:class:JBase
+symbol Java:J.java:class:JChild 2-2 "class JChild extends JBase"
+symbol Java:J.java:method:JChild.start 2-2 "int start()" qualified "JChild.start" in Java:J.java:class:JChild
+symbol TypeScript:a.ts:class:Base 1-1 "class Base"
+symbol TypeScript:a.ts:method:Base.init 1-1 "init(): number" qualified "Base.init" in TypeScript:a.ts:class:Base
+symbol TypeScript:a.ts:method:Base.plain 1-1 "plain(): number" qualified "Base.plain" in TypeScript:a.ts:class:Base
+symbol TypeScript:a.ts:class:Child 2-2 "class Child extends Base"
+symbol TypeScript:a.ts:method:Child.init 2-2 "init(): number" qualified "Child.init" in TypeScript:a.ts:class:Child
+symbol TypeScript:a.ts:method:Child.other 2-2 "other(): number" qualified "Child.other" in TypeScript:a.ts:class:Child
+symbol Python:b.py:class:PBase 1-5 "class PBase"
+symbol Python:b.py:method:PBase.__init__ 2-3 "def __init__(self)" qualified "PBase.__init__" in Python:b.py:class:PBase
+symbol Python:b.py:method:PBase.setup 4-5 "def setup(self)" qualified "PBase.setup" in Python:b.py:class:PBase
+symbol Python:b.py:class:PChild 7-11 "class PChild(PBase)"
+symbol Python:b.py:method:PChild.__init__ 8-9 "def __init__(self)" qualified "PChild.__init__" in Python:b.py:class:PChild
+symbol Python:b.py:method:PChild.setup 10-11 "def setup(self)" qualified "PChild.setup" in Python:b.py:class:PChild
+symbol Python:b.py:class:PChild2 13-15 "class PChild2(PBase)"
+symbol Python:b.py:method:PChild2.setup 14-15 "def setup(self)" qualified "PChild2.setup" in Python:b.py:class:PChild2
+symbol JavaScript:c.js:class:XBase 1-1 "class XBase"
+symbol JavaScript:c.js:method:XBase.run 1-1 "run()" qualified "XBase.run" in JavaScript:c.js:class:XBase
+symbol JavaScript:c.js:class:XChild 2-2 "class XChild extends XBase"
+symbol JavaScript:c.js:method:XChild.run 2-2 "run()" qualified "XChild.run" in JavaScript:c.js:class:XChild
+symbol Kotlin:k.kt:class:KBase 1-1 "open class KBase"
+symbol Kotlin:k.kt:method:KBase.begin 1-1 "open fun begin(): Int" qualified "KBase.begin" in Kotlin:k.kt:class:KBase
+symbol Kotlin:k.kt:class:KChild 2-2 "class KChild : KBase()"
+symbol Kotlin:k.kt:method:KChild.begin 2-2 "override fun begin(): Int" qualified "KChild.begin" in Kotlin:k.kt:class:KChild
+CALLS Kotlin:k.kt:method:KChild.begin -> Kotlin:k.kt:method:KBase.begin type_inferred 0.88 file/symbol
+CALLS TypeScript:a.ts:method:Child.other -> TypeScript:a.ts:method:Base.plain type_inferred 0.82 file/symbol
+CONTAINS Java:J.java:class:JBase -> Java:J.java:method:JBase.start exact 1 file/symbol
+CONTAINS Java:J.java:class:JChild -> Java:J.java:method:JChild.start exact 1 file/symbol
+CONTAINS JavaScript:c.js:class:XBase -> JavaScript:c.js:method:XBase.run exact 1 file/symbol
+CONTAINS JavaScript:c.js:class:XChild -> JavaScript:c.js:method:XChild.run exact 1 file/symbol
+CONTAINS Kotlin:k.kt:class:KBase -> Kotlin:k.kt:method:KBase.begin exact 1 file/symbol
+CONTAINS Kotlin:k.kt:class:KChild -> Kotlin:k.kt:method:KChild.begin exact 1 file/symbol
+CONTAINS Python:b.py:class:PBase -> Python:b.py:method:PBase.__init__ exact 1 file/symbol
+CONTAINS Python:b.py:class:PBase -> Python:b.py:method:PBase.setup exact 1 file/symbol
+CONTAINS Python:b.py:class:PChild2 -> Python:b.py:method:PChild2.setup exact 1 file/symbol
+CONTAINS Python:b.py:class:PChild -> Python:b.py:method:PChild.__init__ exact 1 file/symbol
+CONTAINS Python:b.py:class:PChild -> Python:b.py:method:PChild.setup exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Base -> TypeScript:a.ts:method:Base.init exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Base -> TypeScript:a.ts:method:Base.plain exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Child -> TypeScript:a.ts:method:Child.init exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Child -> TypeScript:a.ts:method:Child.other exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:JBase exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:JChild exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:method:JBase.start exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:method:JChild.start exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Base exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Child exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Base.init exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Base.plain exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Child.init exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Child.other exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:class:PBase exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:class:PChild exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:class:PChild2 exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:PBase.__init__ exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:PBase.setup exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:PChild.__init__ exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:PChild.setup exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:PChild2.setup exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:class:XBase exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:class:XChild exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:method:XBase.run exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:method:XChild.run exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:class:KBase exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:class:KChild exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:method:KBase.begin exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:method:KChild.begin exact 1 file/symbol
+EXTENDS Java:J.java:class:JChild -> Java:J.java:class:JBase exact 0.9 file/symbol
+EXTENDS JavaScript:c.js:class:XChild -> JavaScript:c.js:class:XBase exact 0.9 file/symbol
+EXTENDS Kotlin:k.kt:class:KChild -> Kotlin:k.kt:class:KBase exact 0.9 file/symbol
+EXTENDS Python:b.py:class:PChild2 -> Python:b.py:class:PBase exact 0.9 file/symbol
+EXTENDS Python:b.py:class:PChild -> Python:b.py:class:PBase exact 0.9 file/symbol
+EXTENDS TypeScript:a.ts:class:Child -> TypeScript:a.ts:class:Base exact 0.9 file/symbol
+INHERITS Java:J.java:class:JChild -> Java:J.java:class:JBase exact 0.9 file/symbol
+INHERITS JavaScript:c.js:class:XChild -> JavaScript:c.js:class:XBase exact 0.9 file/symbol
+INHERITS Kotlin:k.kt:class:KChild -> Kotlin:k.kt:class:KBase exact 0.9 file/symbol
+INHERITS Python:b.py:class:PChild2 -> Python:b.py:class:PBase exact 0.9 file/symbol
+INHERITS Python:b.py:class:PChild -> Python:b.py:class:PBase exact 0.9 file/symbol
+INHERITS TypeScript:a.ts:class:Child -> TypeScript:a.ts:class:Base exact 0.9 file/symbol
+OVERRIDES Java:J.java:method:JChild.start -> Java:J.java:method:JBase.start exact 0.85 module/symbol
+OVERRIDES JavaScript:c.js:method:XChild.run -> JavaScript:c.js:method:XBase.run exact 0.85 module/symbol
+OVERRIDES Kotlin:k.kt:method:KChild.begin -> Kotlin:k.kt:method:KBase.begin exact 0.85 module/symbol
+OVERRIDES Python:b.py:method:PChild.__init__ -> Python:b.py:method:PBase.__init__ exact 0.85 module/symbol
+OVERRIDES Python:b.py:method:PChild.setup -> Python:b.py:method:PBase.setup exact 0.85 module/symbol
+OVERRIDES Python:b.py:method:PChild2.setup -> Python:b.py:method:PBase.setup exact 0.85 module/symbol
+OVERRIDES TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Base.init exact 0.85 module/symbol
+SIMILAR_TO TypeScript:a.ts:method:Base.init -> TypeScript:a.ts:method:Base.plain pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:a.ts:method:Child.init -> TypeScript:a.ts:method:Child.other pattern 1 workspace/symbol
+records sha256 4bd89b354ab210e8526bd02d8977c1f9bd9e65601c6b764c4da8fd66234dd56c

@@ -1,0 +1,19 @@
+fixture-archive v1
+file "lib/index.ts" 34
+export /* barrel */ * from './z';
+
+file "lib/z.ts" 68
+export function x() { return 1; }
+export function y() { return 1; }
+
+file "lib2/index.ts" 38
+export { q } /* from z */ from './z';
+
+file "lib2/z.ts" 34
+export function q() { return 1; }
+
+file "main.ts" 99
+import { x } from './lib';
+import { q } from './lib2';
+export function run() { return x() + q(); }
+

@@ -1,0 +1,16 @@
+fixture-archive v1
+file "App.java" 282
+public class App {
+    Greeter make() {
+        return new Greeter() {
+            public String greet() { return "anon"; }
+        };
+    }
+    String greet() { return "real"; }
+    String use() { return this.greet(); }
+    static class Nested { String greet() { return "n"; } }
+}
+
+file "Greeter.java" 45
+public interface Greeter { String greet(); }
+

@@ -1,0 +1,23 @@
+fixture-archive v1
+file "alias.py" 49
+import pkg as p
+
+def go2():
+    return p.setup()
+
+file "main.py" 45
+import pkg
+
+def go():
+    return pkg.setup()
+
+file "neg.py" 51
+import pkg
+
+def go3(init):
+    return init.setup()
+
+file "pkg/__init__.py" 26
+def setup():
+    return 1
+

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.js" 135
+function helper() { return 1; }
+module.exports = { m() { return helper(); }, n: () => helper(), o: function () { return helper(); } };
+
+file "b.js" 109
+const api = require("./a");
+function use() { return api.m() + api.n() + api.o(); }
+module.exports = { use };
+

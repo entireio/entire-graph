@@ -1,0 +1,21 @@
+fixture-archive v1
+file "form.py" 132
+from mainmodule import mm, MainModule
+
+def click():
+    mm.server_report("x")
+
+def control(m: MainModule):
+    m.server_report("y")
+
+file "mainmodule.py" 149
+class MainModule:
+    def server_report(self, s):
+        return s
+
+class Other:
+    def server_report(self, s):
+        return s
+
+mm = MainModule()
+

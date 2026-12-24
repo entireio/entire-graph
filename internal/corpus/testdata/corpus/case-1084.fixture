@@ -1,0 +1,23 @@
+fixture-archive v1
+file "frontier_cache.py" 71
+class FrontierCache:
+    def invalidate(self, key):
+        return key
+
+file "misc.py" 30
+def unrelated():
+    return 1
+
+file "pension.py" 301
+def how_much_pension(the_value):
+    """How much less pension does the member get."""
+    return the_value
+
+def working_order(does):
+    """Working order of the work items; how does work get done."""
+    return does
+
+def does_correcting_gold(work):
+    """Does correcting the work."""
+    return work
+

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "main.py" 69
+from док.модуль import privet
+def go():
+    return privet()
+
+file "док/модуль.py" 27
+def privet():
+    return 1
+

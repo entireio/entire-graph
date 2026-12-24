@@ -1,0 +1,43 @@
+fixture-archive v1
+file "fallback/common/foo.ts" 38
+export function foo() { return "f"; }
+
+file "fallback/other.ts" 40
+export function other() { return "o"; }
+
+file "features/c/documentv2/src/index.ts" 38
+export function docv2() { return 2; }
+
+file "features/c/src/interfaces.ts" 38
+export function iface() { return 3; }
+
+file "preferred/foo.ts" 38
+export function foo() { return "p"; }
+
+file "src/config/index.ts" 36
+export function cfg() { return 0; }
+
+file "src/lib/types/type-helpers.ts" 47
+export function helper(): number { return 1; }
+
+file "src/routes/c.ts" 128
+import { docv2 } from "@c/documentv2";
+import { iface } from "@c/interfaces";
+export function c() { return docv2() + iface(); }
+
+file "src/routes/d.ts" 117
+import { foo } from "@/common/foo";
+import { other } from "@/other";
+export function d() { return foo() + other(); }
+
+file "src/routes/e.ts" 65
+import { cfg } from "app";
+export function e() { return cfg(); }
+
+file "src/routes/page.ts" 90
+import { helper } from "$types/type-helpers";
+export function page() { return helper(); }
+
+file "tsconfig.json" 225
+{"compilerOptions":{"baseUrl":".","paths":{"$types/*":["missing/*","src/lib/types/*"],"@c/*":["features/c/*/src/index.ts","features/c/src/*"],"@/common/*":["preferred/*"],"@/*":["fallback/*"],"app":["src/config/index.ts"]}}}
+

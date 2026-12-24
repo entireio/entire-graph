@@ -1,0 +1,6 @@
+fixture-archive v1
+file "t.dart" 48
+class A {}
+typedef Identity<T> = T;
+void f() {}
+

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "form.go" 104
+package app
+
+func Click() { MM.ServerReport("x") }
+
+func Control(m *MainModule) { m.ServerReport("y") }
+
+file "go.mod" 26
+module ex.com/app
+go 1.21
+
+file "main_module.go" 170
+package app
+
+type MainModule struct{}
+
+func (m *MainModule) ServerReport(s string) {}
+
+type Other struct{}
+
+func (o *Other) ServerReport(s string) {}
+
+var MM *MainModule
+

@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "port.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:port.ts:type:Port 1-1 "type Port = { read(): number; write: (n: number) => void; opt?: () => void; size: number }"
+symbol TypeScript:port.ts:field:Port.opt 1-1 "opt : () => void" qualified "Port.opt" in TypeScript:port.ts:type:Port
+symbol TypeScript:port.ts:field:Port.size 1-1 "size : number" qualified "Port.size" in TypeScript:port.ts:type:Port
+symbol TypeScript:port.ts:field:Port.write 1-1 "write : (n: number) => void" qualified "Port.write" in TypeScript:port.ts:type:Port
+symbol TypeScript:port.ts:type:RPort 2-2 "type RPort = Readonly<{ peek(): number }>"
+symbol TypeScript:use.ts:function:u 2-2 "function u(p: Port, r: RPort)"
+CONTAINS TypeScript:port.ts:type:Port -> TypeScript:port.ts:field:Port.opt exact 1 file/symbol
+CONTAINS TypeScript:port.ts:type:Port -> TypeScript:port.ts:field:Port.size exact 1 file/symbol
+CONTAINS TypeScript:port.ts:type:Port -> TypeScript:port.ts:field:Port.write exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:field:Port.opt exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:field:Port.size exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:field:Port.write exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:type:Port exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:type:RPort exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:u exact 1 file/symbol
+IMPORTS file:use.ts -> file:port.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:u -> TypeScript:port.ts:type:Port import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:u -> TypeScript:port.ts:type:RPort import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:u -> TypeScript:port.ts:type:Port import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:u -> TypeScript:port.ts:type:RPort import_resolved 0.85 module/symbol
+records sha256 3b69da48454b360a25341aa80eb368f928c1c965d889590b746fbefadf19cf3e

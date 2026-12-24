@@ -1,0 +1,50 @@
+stats files=5 parsed=5 symbols=17 relations=25 partial_failures=0 completeness=ok
+languages HTML=inventory-only Python=semantic
+file "a/x.py" Python
+file "a_x.py" Python
+file "b/x.py" Python
+file "portal.html" HTML
+file "portal.py" Python
+symbol Python:a/x.py:function:f 1-2 "def f()"
+symbol Python:a/x.py:class:Portal 3-5 "class Portal"
+symbol Python:a/x.py:method:Portal.bar 4-4 "def bar(self)" qualified "Portal.bar" in Python:a/x.py:class:Portal
+symbol Python:a/x.py:method:Portal._bar 5-5 "def _bar(self)" qualified "Portal._bar" in Python:a/x.py:class:Portal
+symbol Python:a_x.py:function:f 1-2 "def f()"
+symbol Python:a_x.py:class:Portal 3-5 "class Portal"
+symbol Python:a_x.py:method:Portal.bar 4-4 "def bar(self)" qualified "Portal.bar" in Python:a_x.py:class:Portal
+symbol Python:a_x.py:method:Portal._bar 5-5 "def _bar(self)" qualified "Portal._bar" in Python:a_x.py:class:Portal
+symbol Python:b/x.py:function:f 1-2 "def f()"
+symbol Python:b/x.py:class:Portal 3-5 "class Portal"
+symbol Python:b/x.py:method:Portal.bar 4-4 "def bar(self)" qualified "Portal.bar" in Python:b/x.py:class:Portal
+symbol Python:b/x.py:method:Portal._bar 5-5 "def _bar(self)" qualified "Portal._bar" in Python:b/x.py:class:Portal
+symbol HTML:portal.html:document:portal 1-2 "html document portal"
+symbol Python:portal.py:function:f 1-2 "def f()"
+symbol Python:portal.py:class:Portal 3-5 "class Portal"
+symbol Python:portal.py:method:Portal.bar 4-4 "def bar(self)" qualified "Portal.bar" in Python:portal.py:class:Portal
+symbol Python:portal.py:method:Portal._bar 5-5 "def _bar(self)" qualified "Portal._bar" in Python:portal.py:class:Portal
+CONTAINS Python:a/x.py:class:Portal -> Python:a/x.py:method:Portal._bar exact 1 file/symbol
+CONTAINS Python:a/x.py:class:Portal -> Python:a/x.py:method:Portal.bar exact 1 file/symbol
+CONTAINS Python:a_x.py:class:Portal -> Python:a_x.py:method:Portal._bar exact 1 file/symbol
+CONTAINS Python:a_x.py:class:Portal -> Python:a_x.py:method:Portal.bar exact 1 file/symbol
+CONTAINS Python:b/x.py:class:Portal -> Python:b/x.py:method:Portal._bar exact 1 file/symbol
+CONTAINS Python:b/x.py:class:Portal -> Python:b/x.py:method:Portal.bar exact 1 file/symbol
+CONTAINS Python:portal.py:class:Portal -> Python:portal.py:method:Portal._bar exact 1 file/symbol
+CONTAINS Python:portal.py:class:Portal -> Python:portal.py:method:Portal.bar exact 1 file/symbol
+DEFINES file:a/x.py -> Python:a/x.py:class:Portal exact 1 file/symbol
+DEFINES file:a/x.py -> Python:a/x.py:function:f exact 1 file/symbol
+DEFINES file:a/x.py -> Python:a/x.py:method:Portal._bar exact 1 file/symbol
+DEFINES file:a/x.py -> Python:a/x.py:method:Portal.bar exact 1 file/symbol
+DEFINES file:a_x.py -> Python:a_x.py:class:Portal exact 1 file/symbol
+DEFINES file:a_x.py -> Python:a_x.py:function:f exact 1 file/symbol
+DEFINES file:a_x.py -> Python:a_x.py:method:Portal._bar exact 1 file/symbol
+DEFINES file:a_x.py -> Python:a_x.py:method:Portal.bar exact 1 file/symbol
+DEFINES file:b/x.py -> Python:b/x.py:class:Portal exact 1 file/symbol
+DEFINES file:b/x.py -> Python:b/x.py:function:f exact 1 file/symbol
+DEFINES file:b/x.py -> Python:b/x.py:method:Portal._bar exact 1 file/symbol
+DEFINES file:b/x.py -> Python:b/x.py:method:Portal.bar exact 1 file/symbol
+DEFINES file:portal.html -> HTML:portal.html:document:portal exact 1 file/symbol
+DEFINES file:portal.py -> Python:portal.py:class:Portal exact 1 file/symbol
+DEFINES file:portal.py -> Python:portal.py:function:f exact 1 file/symbol
+DEFINES file:portal.py -> Python:portal.py:method:Portal._bar exact 1 file/symbol
+DEFINES file:portal.py -> Python:portal.py:method:Portal.bar exact 1 file/symbol
+records sha256 b1d71f9e1bfc4604068286df2b6e1047438cadad76f99269994a28a8750f722a

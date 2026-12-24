@@ -1,0 +1,43 @@
+stats files=12 parsed=12 symbols=14 relations=14 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/bodyonly.ts" TypeScript
+file "src/control.ts" TypeScript
+file "src/f1.ts" TypeScript
+file "src/f2.ts" TypeScript
+file "src/f3.ts" TypeScript
+file "src/f4.ts" TypeScript
+file "src/f5.ts" TypeScript
+file "src/f6.ts" TypeScript
+file "src/single.ts" TypeScript
+file "src/single2.ts" TypeScript
+file "src/single3.ts" TypeScript
+file "src/split.ts" TypeScript
+symbol TypeScript:src/bodyonly.ts:function:handler 1-5 "function handler(x: number): number"
+symbol TypeScript:src/control.ts:function:oneShot 1-4 "function oneShot(a: string): string"
+symbol TypeScript:src/f1.ts:function:filler1 1-1 "function filler1(): number"
+symbol TypeScript:src/f2.ts:function:filler2 1-1 "function filler2(): number"
+symbol TypeScript:src/f3.ts:function:filler3 1-1 "function filler3(): number"
+symbol TypeScript:src/f4.ts:function:filler4 1-1 "function filler4(): number"
+symbol TypeScript:src/f5.ts:function:filler5 1-1 "function filler5(): number"
+symbol TypeScript:src/f6.ts:function:filler6 1-1 "function filler6(): number"
+symbol TypeScript:src/single.ts:function:ledgerLedgerSummary 1-4 "function ledgerLedgerSummary(ledger: number[]): number"
+symbol TypeScript:src/single2.ts:function:csvCsvHeader 1-4 "function csvCsvHeader(csv: string): string"
+symbol TypeScript:src/single3.ts:function:nightlyNightlyBanner 1-4 "function nightlyNightlyBanner(nightly: string): string"
+symbol TypeScript:src/split.ts:function:reconcileLedger 1-3 "function reconcileLedger(rows: number[]): number"
+symbol TypeScript:src/split.ts:function:writeCsv 4-6 "function writeCsv(lines: string[]): string"
+symbol TypeScript:src/split.ts:function:scheduleNightly 7-9 "function scheduleNightly(job: string): string"
+DEFINES file:src/bodyonly.ts -> TypeScript:src/bodyonly.ts:function:handler exact 1 file/symbol
+DEFINES file:src/control.ts -> TypeScript:src/control.ts:function:oneShot exact 1 file/symbol
+DEFINES file:src/f1.ts -> TypeScript:src/f1.ts:function:filler1 exact 1 file/symbol
+DEFINES file:src/f2.ts -> TypeScript:src/f2.ts:function:filler2 exact 1 file/symbol
+DEFINES file:src/f3.ts -> TypeScript:src/f3.ts:function:filler3 exact 1 file/symbol
+DEFINES file:src/f4.ts -> TypeScript:src/f4.ts:function:filler4 exact 1 file/symbol
+DEFINES file:src/f5.ts -> TypeScript:src/f5.ts:function:filler5 exact 1 file/symbol
+DEFINES file:src/f6.ts -> TypeScript:src/f6.ts:function:filler6 exact 1 file/symbol
+DEFINES file:src/single.ts -> TypeScript:src/single.ts:function:ledgerLedgerSummary exact 1 file/symbol
+DEFINES file:src/single2.ts -> TypeScript:src/single2.ts:function:csvCsvHeader exact 1 file/symbol
+DEFINES file:src/single3.ts -> TypeScript:src/single3.ts:function:nightlyNightlyBanner exact 1 file/symbol
+DEFINES file:src/split.ts -> TypeScript:src/split.ts:function:reconcileLedger exact 1 file/symbol
+DEFINES file:src/split.ts -> TypeScript:src/split.ts:function:scheduleNightly exact 1 file/symbol
+DEFINES file:src/split.ts -> TypeScript:src/split.ts:function:writeCsv exact 1 file/symbol
+records sha256 48061c5ddcad7449b145c95d6793677f3ae44af325c22fc98f166bf2937ff362

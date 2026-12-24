@@ -1,0 +1,15 @@
+fixture-archive v1
+file "composer.json" 40
+{"autoload":{"psr-4":{"App\\":"src/"}}}
+
+file "src/Http/Ctl.php" 124
+<?php
+namespace App\Http;
+use App\Models\User;
+class Ctl { public function show() { $u = new User(); return $u->name(); } }
+
+file "src/Models/User.php" 82
+<?php
+namespace App\Models;
+class User { public function name() { return "x"; } }
+

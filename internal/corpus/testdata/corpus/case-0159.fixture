@@ -1,0 +1,29 @@
+fixture-archive v1
+file "a.go" 76
+package a
+func 世界() int { return 1 }
+func Run() int { return 世界() }
+
+file "a.js" 80
+export function café() { return 1; }
+export function run() { return café(); }
+
+file "doc/modul.py" 175
+def привет():
+    return 1
+
+def вызов():
+    return привет()
+
+class Größe:
+    def länge(self):
+        return 1
+
+def use():
+    return Größe().länge()
+
+file "main.py" 71
+from doc.modul import привет
+def go():
+    return привет()
+

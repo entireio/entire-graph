@@ -1,0 +1,40 @@
+stats files=2 parsed=2 symbols=14 relations=21 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "src/app/core.clj" Clojure
+file "src/app/util.clj" Clojure
+symbol Clojure:src/app/core.clj:function:local-fn 7-7 "(defn local-fn [x]"
+symbol Clojure:src/app/core.clj:function:run 9-10 "(defn run [x]"
+symbol Clojure:src/app/core.clj:function:run2 12-13 "(defn run2 [x]"
+symbol Clojure:src/app/core.clj:function:shadow 15-16 "(defn shadow [helper]"
+symbol Clojure:src/app/core.clj:function:let-shadow 18-20 "(defn let-shadow []"
+symbol Clojure:src/app/core.clj:function:discarded 26-28 "(defn discarded []"
+symbol Clojure:src/app/core.clj:function:ctor 30-30 "(defn ctor []"
+symbol Clojure:src/app/util.clj:function:helper 3-3 "(defn helper [x]"
+symbol Clojure:src/app/util.clj:function:other-helper 5-5 "(defn other-helper [x]"
+symbol Clojure:src/app/util.clj:function:unless 7-7 "(defmacro unless [c & body]"
+symbol Clojure:src/app/util.clj:interface:Shape 9-11 "(defprotocol Shape"
+symbol Clojure:src/app/util.clj:class:Circle 13-16 "(defrecord Circle [r]"
+symbol Clojure:src/app/util.clj:function:render#sig:c6e0acb21bed12a7 18-18 "(defmulti render"
+symbol Clojure:src/app/util.clj:function:render#sig:a373268b4fb60803 19-19 "(defmethod render"
+CALLS Clojure:src/app/core.clj:function:let-shadow -> Clojure:src/app/core.clj:function:local-fn exact 0.92 file/symbol
+CALLS Clojure:src/app/core.clj:function:run2 -> Clojure:src/app/util.clj:function:other-helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/core.clj:function:local-fn exact 0.92 file/symbol
+CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/core.clj:function:shadow -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/util.clj:function:render#sig:a373268b4fb60803 -> Clojure:src/app/util.clj:function:helper exact 0.92 file/symbol
+CALLS file:src/app/core.clj -> Clojure:src/app/core.clj:function:run exact 0.8 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:ctor exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:discarded exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:let-shadow exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:local-fn exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:run exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:run2 exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:shadow exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:class:Circle exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:helper exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:other-helper exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:render#sig:a373268b4fb60803 exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:render#sig:c6e0acb21bed12a7 exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:unless exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:interface:Shape exact 1 file/symbol
+records sha256 6c169c7e07bec53b38dc2a750daf15de8d17b4d834ab1e99a203a02d751f5c43

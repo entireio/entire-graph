@@ -1,0 +1,46 @@
+fixture-archive v1
+file "T.kt" 586
+package app
+
+interface Shape {
+    fun area(): Double
+}
+
+open class Base(val name: String)
+
+open class Plain
+
+class A : Shape {
+    override fun area(): Double {
+        return 1.0
+    }
+}
+
+class B : Base("b")
+
+class C(val r: Double) : Base("c"), Shape {
+    override fun area(): Double {
+        return r
+    }
+}
+
+class D : Plain()
+
+object Registry : Shape {
+    override fun area(): Double {
+        return 0.0
+    }
+    fun register(): Int {
+        return 1
+    }
+}
+
+val TOP: Int = 3
+
+class E {
+    constructor(x: Int)
+    fun go(): Int {
+        return Registry.register()
+    }
+}
+

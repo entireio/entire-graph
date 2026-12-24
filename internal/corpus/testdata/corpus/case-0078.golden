@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=11 relations=13 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "c.clj" Clojure
+symbol Clojure:c.clj:function:target 2-2 "(defn target [x]"
+symbol Clojure:c.clj:function:real-call 3-3 "(defn real-call [x]"
+symbol Clojure:c.clj:function:quoted 4-4 "(defn quoted [x]"
+symbol Clojure:c.clj:function:in-comment 5-5 "(defn in-comment [x]"
+symbol Clojure:c.clj:function:discarded 6-6 "(defn discarded [x]"
+symbol Clojure:c.clj:function:none 7-7 "(defn none [x]"
+symbol Clojure:c.clj:interface:P 8-8 "(defprotocol P"
+symbol Clojure:c.clj:class:R 9-9 "(defrecord R [a]"
+symbol Clojure:c.clj:class:T 10-10 "(deftype T [a]"
+symbol Clojure:c.clj:function:ctor 11-11 "(defn ctor []"
+symbol Clojure:c.clj:function:ctor2 12-12 "(defn ctor2 []"
+CALLS Clojure:c.clj:function:real-call -> Clojure:c.clj:function:target exact 0.92 file/symbol
+CONSTRUCTS Clojure:c.clj:function:ctor2 -> Clojure:c.clj:class:R exact 0.92 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:class:R exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:class:T exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:ctor exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:ctor2 exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:discarded exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:in-comment exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:none exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:quoted exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:real-call exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:function:target exact 1 file/symbol
+DEFINES file:c.clj -> Clojure:c.clj:interface:P exact 1 file/symbol
+records sha256 9b70fb445b8f6f8384201f9a849525b0fdb0ac7a7827a457097bc2efd43c2f91

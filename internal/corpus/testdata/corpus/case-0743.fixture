@@ -1,0 +1,22 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/p.go" 204
+package p
+
+type MyInt int
+type MyFloat float64
+type Number interface {
+	MyInt | MyFloat
+}
+type Reader interface{ Read() int }
+type RL interface {
+	Reader
+	Log()
+}
+type Base struct{}
+type D struct{ Base }
+

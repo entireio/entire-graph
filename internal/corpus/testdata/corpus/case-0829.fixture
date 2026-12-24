@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Ctl.java" 122
+package p;
+public class Ctl {
+    double scale() { return 1.0; }
+    public double surfaceGravity() { return scale(); }
+}
+
+file "Planet.java" 235
+package p;
+public enum Planet {
+    EARTH(5.9), MARS(6.4);
+    private final double mass;
+    Planet(double mass) { this.mass = mass; }
+    public double surfaceGravity() { return scale() * mass; }
+    double scale() { return 6.6; }
+}
+

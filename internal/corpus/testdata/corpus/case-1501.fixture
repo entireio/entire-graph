@@ -1,0 +1,31 @@
+fixture-archive v1
+file "main/lib/mysrc/z.py" 56
+def f1():
+    return 99
+def only_lib():
+    return f1()
+
+file "main/src/m1.py" 23
+def f1():
+    return 1
+
+file "main/src/m2.py" 23
+def f2():
+    return 2
+
+file "main/src/m3.py" 23
+def f3():
+    return 3
+
+file "wt/src/m1.py" 24
+def f1():
+    return 11
+
+file "wt/src/m2.py" 23
+def f2():
+    return 2
+
+file "wt/src/m3.py" 23
+def f3():
+    return 3
+

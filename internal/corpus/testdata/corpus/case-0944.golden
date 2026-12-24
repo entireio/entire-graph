@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=6 relations=9 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "schema.sql"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 35 near \"(((\"; error ERROR at line 4 column 67 near \"=b.user_id)\"; error ERROR at line 4 column 100 near \"=b.id)\""
+file "schema.sql" SQL
+symbol SQL:schema.sql:table:users 1-1 "CREATE TABLE users (id int primary key)"
+symbol SQL:schema.sql:table:orders 2-2 "CREATE TABLE orders (id int primary key, user_id int)"
+symbol SQL:schema.sql:function:public.levenshtein 3-3 "CREATE FUNCTION \"public\".\"levenshtein\"() RETURNS void AS $gfx$ levenshtein $gfx$ LANGUAGE c" qualified "public.levenshtein"
+symbol SQL:schema.sql:view:v 4-4 "CREATE VIEW v AS SELECT a.id FROM (((users a JOIN orders b ON a.id=b.user_id) JOIN orders c ON c.id=b.id) JOIN orders d ON (d.id=c.id)"
+symbol SQL:schema.sql:table:after_bad 5-5 "CREATE TABLE after_bad (id int)"
+symbol SQL:schema.sql:function:tail_fn 7-7 "CREATE FUNCTION tail_fn() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql"
+DEFINES file:schema.sql -> SQL:schema.sql:function:public.levenshtein exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:function:tail_fn exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:after_bad exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:orders exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:users exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:v exact 1 file/symbol
+USES_TYPE SQL:schema.sql:table:orders -> SQL:schema.sql:table:users name_only 0.8 file/symbol
+USES_TYPE SQL:schema.sql:view:v -> SQL:schema.sql:table:orders name_only 0.8 file/symbol
+USES_TYPE SQL:schema.sql:view:v -> SQL:schema.sql:table:users name_only 0.8 file/symbol
+records sha256 2bab66ddcdf3d6b03b84a18f0b7b43d6b5d45eb46494398fb0a828d3de15fb3b

@@ -1,0 +1,8 @@
+fixture-archive v1
+file "my repo with space/src/a.py" 60
+def helper():
+    return 1
+
+def main():
+    return helper()
+

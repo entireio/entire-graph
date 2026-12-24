@@ -1,0 +1,10 @@
+stats files=3 parsed=3 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Bash=semantic Python=semantic
+file "runner.sh" Bash
+file "scripts/stage_one.py" Python
+file "scripts/stage_two.py" Python
+symbol Python:scripts/stage_one.py:function:main 1-2 "def main()"
+symbol Python:scripts/stage_two.py:function:main 1-2 "def main()"
+DEFINES file:scripts/stage_one.py -> Python:scripts/stage_one.py:function:main exact 1 file/symbol
+DEFINES file:scripts/stage_two.py -> Python:scripts/stage_two.py:function:main exact 1 file/symbol
+records sha256 a0403712214ce861f19d30c4d305c711235775b9a16e232e8f2656b19fb3a0fe

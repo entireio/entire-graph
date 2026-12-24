@@ -1,0 +1,16 @@
+fixture-archive v1
+file "ann.ts" 211
+type Env = { a: string };
+export const handler = async (c: import("hono").Context<Env>) => { return first(); };
+export function first(): number { return 1; }
+export function second(): number { return first(); }
+
+file "q.ts" 307
+declare function sql<T>(s: TemplateStringsArray, ...v: unknown[]): T;
+export function before(): number { return 1; }
+export async function load(id: string) {
+  const rows = await sql<{ id: string }[]>`select id from t where id = ${id}`;
+  return rows;
+}
+export function after(): number { return before(); }
+

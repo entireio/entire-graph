@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "outer/pkg/a.py" Python
+file "outer/sub/b.py" Python
+file "outer/sub/inner/c.py" Python
+external external:import:pkg.a import "pkg.a"
+symbol Python:outer/pkg/a.py:function:outer_fn 1-2 "def outer_fn()"
+symbol Python:outer/sub/b.py:function:sub_fn 2-3 "def sub_fn()"
+symbol Python:outer/sub/inner/c.py:function:inner_fn 1-2 "def inner_fn()"
+CALLS Python:outer/sub/b.py:function:sub_fn -> Python:outer/pkg/a.py:function:outer_fn import_resolved 0.86 module/symbol
+DATA_FLOWS Python:outer/pkg/a.py:function:outer_fn -> Python:outer/sub/b.py:function:sub_fn import_resolved 0.75 module/symbol
+DEFINES file:outer/pkg/a.py -> Python:outer/pkg/a.py:function:outer_fn exact 1 file/symbol
+DEFINES file:outer/sub/b.py -> Python:outer/sub/b.py:function:sub_fn exact 1 file/symbol
+DEFINES file:outer/sub/inner/c.py -> Python:outer/sub/inner/c.py:function:inner_fn exact 1 file/symbol
+IMPORTS file:outer/sub/b.py -> external:import:pkg.a name_only 0.8 external/external
+records sha256 389c9fa81f64ca4682e547c38c2a8724db2bdc7163d656c17726bf472376de9e

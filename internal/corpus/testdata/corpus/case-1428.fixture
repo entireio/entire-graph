@@ -1,0 +1,32 @@
+fixture-archive v1
+file "src/lib.py" 44
+def greet(name):
+    return "hello " + name
+
+file "src/lib.ts" 68
+export function greetTs(name: string) {
+  return "hello " + name;
+}
+
+file "src/use.py" 139
+from lib import greet
+
+def twice():
+    a = greet("world")
+    b = greet("again")
+    return a + b
+
+def once():
+    return greet("single")
+
+file "src/use.ts" 196
+import { greetTs } from "./lib";
+export function twiceTs() {
+  const a = greetTs("world");
+  const b = greetTs("again");
+  return a + b;
+}
+export function onceTs() {
+  return greetTs("single");
+}
+

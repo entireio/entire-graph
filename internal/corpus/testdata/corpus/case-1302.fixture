@@ -1,0 +1,19 @@
+fixture-archive v1
+file "models.py" 60
+class Invoices:
+    pass
+
+def compute_total():
+    return 1
+
+file "tables.sql" 49
+CREATE TABLE dbo.Customers (id INT PRIMARY KEY);
+
+file "views.sql" 191
+CREATE VIEW dbo.Recent AS SELECT * FROM Invoices;
+CREATE VIEW dbo.ActiveCustomers AS SELECT * FROM dbo.Customers;
+CREATE FUNCTION dbo.calc() RETURNS INT AS BEGIN RETURN compute_total(); END;
+
+file "web.js" 43
+function run() { return compute_total(); }
+

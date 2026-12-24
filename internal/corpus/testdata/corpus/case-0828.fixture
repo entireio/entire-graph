@@ -1,0 +1,14 @@
+fixture-archive v1
+file "auth.ts" 79
+import { NextAuth } from './na';
+export const { auth, signIn } = NextAuth({});
+
+file "na.ts" 52
+export function NextAuth(c: any): any { return c; }
+
+file "page.ts" 75
+import { auth } from './auth';
+export function page() {
+  return auth();
+}
+

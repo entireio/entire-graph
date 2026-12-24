@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+symbol TypeScript:a.ts:function:classifyProperty 1-1 "function classifyProperty(x: number): number"
+symbol TypeScript:a.ts:function:classifyPropertySafe 2-2 "function classifyPropertySafe(x: number): number"
+symbol TypeScript:a.ts:function:main 3-3 "function main()"
+CALLS TypeScript:a.ts:function:classifyPropertySafe -> TypeScript:a.ts:function:classifyProperty exact 0.92 file/symbol
+CALLS TypeScript:a.ts:function:main -> TypeScript:a.ts:function:classifyPropertySafe exact 0.92 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:classifyPropertySafe -> TypeScript:a.ts:function:classifyProperty exact 0.7 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:classifyPropertySafe -> TypeScript:a.ts:function:main exact 0.75 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:classifyProperty -> TypeScript:a.ts:function:classifyPropertySafe exact 0.75 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:classifyProperty exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:classifyPropertySafe exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:main exact 1 file/symbol
+records sha256 d87995c5cbeeb724fad58e677bca87f1cbaca123d4ee61d780be9588cd8ad3b2

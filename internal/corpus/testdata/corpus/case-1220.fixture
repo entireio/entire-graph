@@ -1,0 +1,14 @@
+fixture-archive v1
+file "api.d.ts" 79
+export declare function fetchIt(): number;
+export interface Opts { a: number }
+
+file "main.ts" 140
+import { fetchIt, Opts } from './api';
+import { mk, Shape } from './types';
+export function run(o: Opts): Shape { fetchIt(); return mk(); }
+
+file "types/index.d.ts" 74
+export interface Shape { w: number }
+export declare function mk(): Shape;
+

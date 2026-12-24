@@ -1,0 +1,33 @@
+stats files=5 parsed=5 symbols=9 relations=16 partial_failures=0 completeness=ok
+languages Bash=semantic JavaScript=semantic Python=semantic Ruby=semantic
+file "ctl.sh" Bash
+file "devctl" Bash
+file "manage" Python
+file "rb" Ruby
+file "tool" JavaScript
+symbol Bash:ctl.sh:function:start_c 2-4 "start_c()"
+symbol Bash:ctl.sh:function:main_c 5-7 "main_c()"
+symbol Bash:devctl:function:start_all 2-4 "start_all()"
+symbol Bash:devctl:function:main 5-7 "main()"
+symbol Python:manage:function:run 2-3 "def run()"
+symbol Python:manage:function:helper 4-5 "def helper()"
+symbol Ruby:rb:function:hello 2-4 "def hello"
+symbol JavaScript:tool:function:go 2-2 "function go()"
+symbol JavaScript:tool:function:stop 3-3 "function stop()"
+CALLS Bash:ctl.sh:function:main_c -> Bash:ctl.sh:function:start_c exact 0.92 file/symbol
+CALLS Bash:devctl:function:main -> Bash:devctl:function:start_all exact 0.92 file/symbol
+CALLS JavaScript:tool:function:go -> JavaScript:tool:function:stop exact 0.92 file/symbol
+CALLS Python:manage:function:run -> Python:manage:function:helper exact 0.92 file/symbol
+CALLS file:devctl -> Bash:devctl:function:main exact 0.92 file/symbol
+DATA_FLOWS JavaScript:tool:function:stop -> JavaScript:tool:function:go exact 0.75 file/symbol
+DATA_FLOWS Python:manage:function:helper -> Python:manage:function:run exact 0.75 file/symbol
+DEFINES file:ctl.sh -> Bash:ctl.sh:function:main_c exact 1 file/symbol
+DEFINES file:ctl.sh -> Bash:ctl.sh:function:start_c exact 1 file/symbol
+DEFINES file:devctl -> Bash:devctl:function:main exact 1 file/symbol
+DEFINES file:devctl -> Bash:devctl:function:start_all exact 1 file/symbol
+DEFINES file:manage -> Python:manage:function:helper exact 1 file/symbol
+DEFINES file:manage -> Python:manage:function:run exact 1 file/symbol
+DEFINES file:rb -> Ruby:rb:function:hello exact 1 file/symbol
+DEFINES file:tool -> JavaScript:tool:function:go exact 1 file/symbol
+DEFINES file:tool -> JavaScript:tool:function:stop exact 1 file/symbol
+records sha256 a80be35e9b30e983d6a530ab46a21fdc9bf08d85b8c471c42378366466900e03

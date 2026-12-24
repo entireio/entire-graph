@@ -1,0 +1,29 @@
+stats files=2 parsed=2 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Child.cs" C#
+file "Outer.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:Child.cs:class:Child 3-5 "public class Child : Outer.BaseThing, Outer.IBatchable<Dictionary<string, object>>, ISchedulable"
+symbol C#:Child.cs:method:Child.CommaGeneric 4-4 "public Dictionary<string, object> CommaGeneric()" qualified "Child.CommaGeneric" in C#:Child.cs:class:Child
+symbol C#:Child.cs:class:Plain 6-6 "public class Plain : Child, ISchedulable"
+symbol C#:Outer.cs:class:BaseThing 2-2 "public class BaseThing"
+symbol C#:Outer.cs:interface:IBatchable 2-2 "public interface IBatchable<T>"
+symbol C#:Outer.cs:class:Outer 2-2 "public class Outer"
+symbol C#:Outer.cs:interface:ISchedulable 3-3 "public interface ISchedulable"
+CONTAINS C#:Child.cs:class:Child -> C#:Child.cs:method:Child.CommaGeneric exact 1 file/symbol
+DEFINES file:Child.cs -> C#:Child.cs:class:Child exact 1 file/symbol
+DEFINES file:Child.cs -> C#:Child.cs:class:Plain exact 1 file/symbol
+DEFINES file:Child.cs -> C#:Child.cs:method:Child.CommaGeneric exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:class:BaseThing exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:class:Outer exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:interface:IBatchable exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:interface:ISchedulable exact 1 file/symbol
+EXTENDS C#:Child.cs:class:Child -> C#:Outer.cs:class:BaseThing name_only 0.7 module/symbol
+EXTENDS C#:Child.cs:class:Plain -> C#:Child.cs:class:Child exact 0.7 file/symbol
+IMPLEMENTS C#:Child.cs:class:Child -> C#:Outer.cs:interface:IBatchable name_only 0.7 module/symbol
+IMPLEMENTS C#:Child.cs:class:Child -> C#:Outer.cs:interface:ISchedulable name_only 0.7 module/symbol
+IMPLEMENTS C#:Child.cs:class:Plain -> C#:Outer.cs:interface:ISchedulable name_only 0.7 module/symbol
+IMPORTS file:Child.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+INHERITS C#:Child.cs:class:Child -> C#:Outer.cs:class:BaseThing name_only 0.7 module/symbol
+INHERITS C#:Child.cs:class:Plain -> C#:Child.cs:class:Child exact 0.7 file/symbol
+records sha256 0509ee58df45228444dfda3d8c7e5b96f5e282900707a8467f6de54e4a748822

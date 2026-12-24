@@ -1,0 +1,17 @@
+fixture-archive v1
+file "m.lua" 234
+local M = {}
+local function helper(x)
+  return x + 1
+end
+local assigned = function(x)
+  return helper(x)
+end
+M.field = function(x)
+  return helper(x)
+end
+function M.caller(x)
+  return assigned(x) + M.field(x) + helper(x)
+end
+return M
+

@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=8 relations=12 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "s.sh" Bash
+symbol Bash:s.sh:function:helper 2-2 "helper()"
+symbol Bash:s.sh:function:argfn 3-3 "argfn()"
+symbol Bash:s.sh:function:testfn 4-4 "testfn()"
+symbol Bash:s.sh:function:plain 5-5 "plain()"
+symbol Bash:s.sh:function:a 6-6 "a()"
+symbol Bash:s.sh:function:b 7-7 "b()"
+symbol Bash:s.sh:function:c 8-8 "c()"
+symbol Bash:s.sh:function:d 9-9 "d()"
+CALLS Bash:s.sh:function:a -> Bash:s.sh:function:helper exact 0.92 file/symbol
+CALLS Bash:s.sh:function:b -> Bash:s.sh:function:argfn exact 0.92 file/symbol
+CALLS Bash:s.sh:function:c -> Bash:s.sh:function:testfn exact 0.92 file/symbol
+CALLS Bash:s.sh:function:d -> Bash:s.sh:function:plain exact 0.92 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:a exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:argfn exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:b exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:c exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:d exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:helper exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:plain exact 1 file/symbol
+DEFINES file:s.sh -> Bash:s.sh:function:testfn exact 1 file/symbol
+records sha256 925800da66ef1c4a4ee84e220fead1de54b718d0af3e9ff8325dc0652226afb0

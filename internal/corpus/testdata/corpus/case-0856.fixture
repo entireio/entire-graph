@@ -1,0 +1,23 @@
+fixture-archive v1
+file "Boss.java" 151
+package p;
+public class Boss {
+    private Worker worker;
+    public void go() { this.worker.run(); }
+    public void ctl(RealWorker r) { r.run(); }
+}
+
+file "Boss2.java" 82
+package p;
+public class Boss2 {
+    public void viaParam(Worker w) { w.run(); }
+}
+
+file "RealWorker.java" 78
+package p;
+public class RealWorker implements Worker { public void run() {} }
+
+file "Worker.java" 51
+package p;
+public interface Worker { void run(); }
+

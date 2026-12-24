@@ -1,0 +1,43 @@
+stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic
+file "a.c" C
+file "b.cpp" C++
+file "c.c" C
+external external:import:vector import "vector"
+symbol C:a.c:macro:FOR_EACH_ITEM 1-1 "#define FOR_EACH_ITEM(it) for (int it = 0; it < 3; it++)"
+symbol C:a.c:function:work 2-2 "void work(int x)"
+symbol C:a.c:function:log_done 3-3 "void log_done(void)"
+symbol C:a.c:function:process_all 4-7 "void process_all(void)"
+symbol C:a.c:function:it 5-5 "FOR_EACH_ITEM(it)" in C:a.c:function:process_all
+symbol C++:b.cpp:function:work2 2-2 "void work2(int x)"
+symbol C++:b.cpp:function:done2 3-3 "void done2()"
+symbol C++:b.cpp:function:process2 4-7 "void process2(std::vector<int>& v)"
+symbol C++:b.cpp:function:BOOST_FOREACH 5-5 "BOOST_FOREACH(int x, v)" in C++:b.cpp:function:process2
+symbol C:c.c:function:work3 1-1 "void work3(int x)"
+symbol C:c.c:function:done3 2-2 "void done3(void)"
+symbol C:c.c:function:ctl 3-6 "void ctl(void)"
+CALLS C++:b.cpp:function:BOOST_FOREACH -> C++:b.cpp:function:work2 exact 0.92 file/symbol
+CALLS C++:b.cpp:function:process2 -> C++:b.cpp:function:done2 exact 0.92 file/symbol
+CALLS C++:b.cpp:function:process2 -> C++:b.cpp:function:work2 exact 0.92 file/symbol
+CALLS C:a.c:function:it -> C:a.c:function:work exact 0.92 file/symbol
+CALLS C:a.c:function:process_all -> C:a.c:function:log_done exact 0.92 file/symbol
+CALLS C:a.c:function:process_all -> C:a.c:function:work exact 0.92 file/symbol
+CALLS C:c.c:function:ctl -> C:c.c:function:done3 exact 0.92 file/symbol
+CALLS C:c.c:function:ctl -> C:c.c:function:work3 exact 0.92 file/symbol
+CONTAINS C++:b.cpp:function:process2 -> C++:b.cpp:function:BOOST_FOREACH exact 1 file/symbol
+CONTAINS C:a.c:function:process_all -> C:a.c:function:it exact 1 file/symbol
+DATA_FLOWS C:a.c:function:it -> C:a.c:function:work exact 0.7 file/symbol
+DEFINES file:a.c -> C:a.c:function:it exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:log_done exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:process_all exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:work exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:macro:FOR_EACH_ITEM exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:BOOST_FOREACH exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:done2 exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:process2 exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:work2 exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:ctl exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:done3 exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:work3 exact 1 file/symbol
+IMPORTS file:b.cpp -> external:import:vector name_only 0.8 external/external
+records sha256 7e4c243e74d230de36f0efe62148b6a155eed08bb322ce2912e7c07b79391684

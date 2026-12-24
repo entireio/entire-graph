@@ -1,0 +1,29 @@
+stats files=1 parsed=1 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "i.ts" TypeScript
+symbol TypeScript:i.ts:interface:Drawable 1-1 "interface Drawable"
+symbol TypeScript:i.ts:field:Drawable.size 1-1 "size : number" qualified "Drawable.size" in TypeScript:i.ts:interface:Drawable
+symbol TypeScript:i.ts:class:Circle 2-2 "class Circle implements Drawable"
+symbol TypeScript:i.ts:method:Circle.draw 2-2 "draw()" qualified "Circle.draw" in TypeScript:i.ts:class:Circle
+symbol TypeScript:i.ts:field:Circle.size 2-2 "size" qualified "Circle.size" in TypeScript:i.ts:class:Circle
+symbol TypeScript:i.ts:function:paint 3-3 "function paint(d: Drawable)"
+symbol TypeScript:i.ts:function:ctl 4-4 "function ctl(c: Circle)"
+CALLS TypeScript:i.ts:function:ctl -> TypeScript:i.ts:method:Circle.draw type_inferred 0.83 file/symbol
+CALLS TypeScript:i.ts:function:paint -> TypeScript:i.ts:method:Circle.draw type_inferred 0.72 file/symbol
+CONTAINS TypeScript:i.ts:class:Circle -> TypeScript:i.ts:field:Circle.size exact 1 file/symbol
+CONTAINS TypeScript:i.ts:class:Circle -> TypeScript:i.ts:method:Circle.draw exact 1 file/symbol
+CONTAINS TypeScript:i.ts:interface:Drawable -> TypeScript:i.ts:field:Drawable.size exact 1 file/symbol
+DEFINES file:i.ts -> TypeScript:i.ts:class:Circle exact 1 file/symbol
+DEFINES file:i.ts -> TypeScript:i.ts:field:Circle.size exact 1 file/symbol
+DEFINES file:i.ts -> TypeScript:i.ts:field:Drawable.size exact 1 file/symbol
+DEFINES file:i.ts -> TypeScript:i.ts:function:ctl exact 1 file/symbol
+DEFINES file:i.ts -> TypeScript:i.ts:function:paint exact 1 file/symbol
+DEFINES file:i.ts -> TypeScript:i.ts:interface:Drawable exact 1 file/symbol
+DEFINES file:i.ts -> TypeScript:i.ts:method:Circle.draw exact 1 file/symbol
+IMPLEMENTS TypeScript:i.ts:class:Circle -> TypeScript:i.ts:interface:Drawable exact 0.9 file/symbol
+PARAM_TYPE TypeScript:i.ts:function:ctl -> TypeScript:i.ts:class:Circle exact 0.85 file/symbol
+PARAM_TYPE TypeScript:i.ts:function:paint -> TypeScript:i.ts:interface:Drawable exact 0.85 file/symbol
+READS_FIELD TypeScript:i.ts:function:paint -> TypeScript:i.ts:field:Drawable.size type_inferred 0.83 file/symbol
+USES_TYPE TypeScript:i.ts:function:ctl -> TypeScript:i.ts:class:Circle exact 0.85 file/symbol
+USES_TYPE TypeScript:i.ts:function:paint -> TypeScript:i.ts:interface:Drawable exact 0.85 file/symbol
+records sha256 0f6d0c003ad1a7ae9ab052837bedb7791c624bd24c138229fc8d8f53385c8747

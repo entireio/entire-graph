@@ -1,0 +1,24 @@
+fixture-archive v1
+file "C.svelte" 109
+<script lang="ts">
+  let n = 0;
+  function bump() { n += 1; }
+</script>
+<button on:click={bump}>{n}</button>
+
+file "V.vue" 92
+<script setup lang="ts">
+function vfn() { return 1; }
+</script>
+<template><div/></template>
+
+file "index.astro" 155
+---
+import Layout from "./Layout.astro";
+function fm() { return 1; }
+---
+<Layout><p>{fm()}</p></Layout>
+<script>
+function client() { return 2; }
+</script>
+

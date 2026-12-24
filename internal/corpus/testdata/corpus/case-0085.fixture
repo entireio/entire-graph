@@ -1,0 +1,5 @@
+fixture-archive v1
+file "a.dart" 75
+List<int> pair() => [1, 2];
+int g() { var (a, b) = (1, 2); return a + b; }
+

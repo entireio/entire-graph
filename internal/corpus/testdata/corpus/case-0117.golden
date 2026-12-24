@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=6 relations=17 partial_failures=0 completeness=ok
+languages Python=semantic
+file "form.py" Python
+file "mainmodule.py" Python
+external external:import:mainmodule.MainModule import "mainmodule.MainModule"
+external external:import:mainmodule.mm import "mainmodule.mm"
+symbol Python:form.py:function:click 3-4 "def click()"
+symbol Python:form.py:function:control 6-7 "def control(m: MainModule)"
+symbol Python:mainmodule.py:class:MainModule 1-3 "class MainModule"
+symbol Python:mainmodule.py:method:MainModule.server_report 2-3 "def server_report(self, s)" qualified "MainModule.server_report" in Python:mainmodule.py:class:MainModule
+symbol Python:mainmodule.py:class:Other 5-7 "class Other"
+symbol Python:mainmodule.py:method:Other.server_report 6-7 "def server_report(self, s)" qualified "Other.server_report" in Python:mainmodule.py:class:Other
+CALLS Python:form.py:function:click -> Python:mainmodule.py:method:MainModule.server_report type_inferred 0.81 module/symbol
+CALLS Python:form.py:function:control -> Python:mainmodule.py:method:MainModule.server_report type_inferred 0.83 module/symbol
+CONSTRUCTS file:mainmodule.py -> Python:mainmodule.py:class:MainModule exact 0.8 file/symbol
+CONTAINS Python:mainmodule.py:class:MainModule -> Python:mainmodule.py:method:MainModule.server_report exact 1 file/symbol
+CONTAINS Python:mainmodule.py:class:Other -> Python:mainmodule.py:method:Other.server_report exact 1 file/symbol
+DEFINES file:form.py -> Python:form.py:function:click exact 1 file/symbol
+DEFINES file:form.py -> Python:form.py:function:control exact 1 file/symbol
+DEFINES file:mainmodule.py -> Python:mainmodule.py:class:MainModule exact 1 file/symbol
+DEFINES file:mainmodule.py -> Python:mainmodule.py:class:Other exact 1 file/symbol
+DEFINES file:mainmodule.py -> Python:mainmodule.py:method:MainModule.server_report exact 1 file/symbol
+DEFINES file:mainmodule.py -> Python:mainmodule.py:method:Other.server_report exact 1 file/symbol
+IMPORTS file:form.py -> external:import:mainmodule.MainModule name_only 0.8 external/external
+IMPORTS file:form.py -> external:import:mainmodule.mm name_only 0.8 external/external
+IMPORTS file:form.py -> file:mainmodule.py import_resolved 0.88 module/file
+PARAM_TYPE Python:form.py:function:control -> Python:mainmodule.py:class:MainModule import_resolved 0.85 module/symbol
+SIMILAR_TO Python:mainmodule.py:method:MainModule.server_report -> Python:mainmodule.py:method:Other.server_report pattern 1 workspace/symbol
+USES_TYPE Python:form.py:function:control -> Python:mainmodule.py:class:MainModule import_resolved 0.85 module/symbol
+records sha256 1b7306989b57c09d1a44d3a7b81e6d3da8f96cca223d5ed263f105ee1b7f6dce

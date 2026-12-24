@@ -1,0 +1,9 @@
+fixture-archive v1
+file "main.ts" 87
+import * as ops from './ops'
+export function bad() { return (ops as any).privateFn() }
+
+file "ops.ts" 83
+export function submit(n: number) { return n; }
+function privateFn() { return 0; }
+

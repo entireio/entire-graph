@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "billing/session.py" Python
+symbol Python:billing/session.py:function:get_authenticated 1-3 "def get_authenticated(user)"
+symbol Python:billing/session.py:function:zz_compute 6-8 "def zz_compute(amount: Decimal, currency_code: str) -> Invoice"
+symbol Python:billing/session.py:function:parseHTTPResponseBody 11-12 "def parseHTTPResponseBody(x)"
+DEFINES file:billing/session.py -> Python:billing/session.py:function:get_authenticated exact 1 file/symbol
+DEFINES file:billing/session.py -> Python:billing/session.py:function:parseHTTPResponseBody exact 1 file/symbol
+DEFINES file:billing/session.py -> Python:billing/session.py:function:zz_compute exact 1 file/symbol
+records sha256 84f2b76ae4d2bdd229948363c83a9f5c6e7e7591f0dcabb47ea986e10d0c4ce4

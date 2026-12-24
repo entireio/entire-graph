@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "db.py" Python
+symbol Python:db.py:class:Db 1-9 "class Db"
+symbol Python:db.py:method:Db._get_connection 2-3 "def _get_connection(self)" qualified "Db._get_connection" in Python:db.py:class:Db
+symbol Python:db.py:method:Db.get_connection 5-6 "def get_connection(self)" qualified "Db.get_connection" in Python:db.py:class:Db
+symbol Python:db.py:method:Db.use 8-9 "def use(self)" qualified "Db.use" in Python:db.py:class:Db
+symbol Python:db.py:function:_load 11-12 "def _load()"
+symbol Python:db.py:function:load 14-15 "def load()"
+CALLS Python:db.py:function:load -> Python:db.py:function:_load exact 0.92 file/symbol
+CALLS Python:db.py:method:Db.get_connection -> Python:db.py:method:Db._get_connection type_inferred 0.9 file/symbol
+CALLS Python:db.py:method:Db.use -> Python:db.py:method:Db.get_connection type_inferred 0.9 file/symbol
+CONTAINS Python:db.py:class:Db -> Python:db.py:method:Db._get_connection exact 1 file/symbol
+CONTAINS Python:db.py:class:Db -> Python:db.py:method:Db.get_connection exact 1 file/symbol
+CONTAINS Python:db.py:class:Db -> Python:db.py:method:Db.use exact 1 file/symbol
+DATA_FLOWS Python:db.py:function:_load -> Python:db.py:function:load exact 0.75 file/symbol
+DEFINES file:db.py -> Python:db.py:class:Db exact 1 file/symbol
+DEFINES file:db.py -> Python:db.py:function:_load exact 1 file/symbol
+DEFINES file:db.py -> Python:db.py:function:load exact 1 file/symbol
+DEFINES file:db.py -> Python:db.py:method:Db._get_connection exact 1 file/symbol
+DEFINES file:db.py -> Python:db.py:method:Db.get_connection exact 1 file/symbol
+DEFINES file:db.py -> Python:db.py:method:Db.use exact 1 file/symbol
+records sha256 71694bbb838d2f6685281a60c57b467fcaad83819c9ee06679a5b9c2a45ea145

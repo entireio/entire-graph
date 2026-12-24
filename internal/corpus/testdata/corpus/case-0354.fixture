@@ -1,0 +1,31 @@
+fixture-archive v1
+file "cm.yaml" 79
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-config
+data:
+  KEY: value
+
+file "deploy.yaml" 266
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  template:
+    spec:
+      serviceAccountName: web-sa
+      containers:
+        - name: web
+          image: nginx:1.27
+          envFrom:
+            - configMapRef:
+                name: web-config
+
+file "sa.yaml" 61
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: web-sa
+

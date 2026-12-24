@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "ext.dart" Dart
+symbol Dart:ext.dart:class:Id 1-3 "extension type Id(int value)"
+symbol Dart:ext.dart:method:Id.doubled 2-2 "int doubled()" qualified "Id.doubled" in Dart:ext.dart:class:Id
+symbol Dart:ext.dart:function:after 5-5 "int after()"
+CONTAINS Dart:ext.dart:class:Id -> Dart:ext.dart:method:Id.doubled exact 1 file/symbol
+DEFINES file:ext.dart -> Dart:ext.dart:class:Id exact 1 file/symbol
+DEFINES file:ext.dart -> Dart:ext.dart:function:after exact 1 file/symbol
+DEFINES file:ext.dart -> Dart:ext.dart:method:Id.doubled exact 1 file/symbol
+records sha256 5061bd82449d3cfe4f9abee5048430212e6be8358080a5aaa70136ce3453b468

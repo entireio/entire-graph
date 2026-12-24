@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file ".scripts/hidden.py" Python
+file "a.py" Python
+symbol Python:.scripts/hidden.py:function:hidden_fn 1-2 "def hidden_fn()"
+symbol Python:a.py:function:shown 1-2 "def shown()"
+DEFINES file:.scripts/hidden.py -> Python:.scripts/hidden.py:function:hidden_fn exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:shown exact 1 file/symbol
+records sha256 7b4c291985113e04e90dd40f7a7bcd549ffdd74c0bbd8ecc87e4e8f665674ddf

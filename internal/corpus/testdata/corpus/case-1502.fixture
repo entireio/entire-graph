@@ -1,0 +1,40 @@
+fixture-archive v1
+file "kt/Gear.kt" 64
+package app
+open class Gear {
+  fun turn() {}
+}
+fun helper() {}
+
+file "kt/Kid.kt" 136
+package app.use
+import app.Gear
+import app.helper
+class Kid : Gear() {
+  fun run() {
+    helper()
+    val x = Gear()
+    x.turn()
+  }
+}
+
+file "lib/main.dart" 161
+import 'package:app/src/gear.dart';
+import 'src/gear.dart' as g;
+class Kid extends Gear {
+  void run() {
+    helper();
+    final x = Gear();
+    x.turn();
+  }
+}
+
+file "lib/src/gear.dart" 49
+class Gear {
+  void turn() {}
+}
+void helper() {}
+
+file "pubspec.yaml" 10
+name: app
+

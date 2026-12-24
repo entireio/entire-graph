@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=5 relations=6 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only TypeScript=semantic
+file ".gitignore" Git Ignore
+file "server/keep.ts" TypeScript
+file "server/plan.ts" TypeScript
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol TypeScript:server/keep.ts:function:keep 1-1 "function keep(): number"
+symbol TypeScript:server/plan.ts:type:PlanScene 1-1 "type PlanScene = { id: string }"
+symbol TypeScript:server/plan.ts:field:PlanScene.id 1-1 "id : string" qualified "PlanScene.id" in TypeScript:server/plan.ts:type:PlanScene
+symbol TypeScript:server/plan.ts:function:planOnly 2-2 "function planOnly(): number"
+CONTAINS TypeScript:server/plan.ts:type:PlanScene -> TypeScript:server/plan.ts:field:PlanScene.id exact 1 file/symbol
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:server/keep.ts -> TypeScript:server/keep.ts:function:keep exact 1 file/symbol
+DEFINES file:server/plan.ts -> TypeScript:server/plan.ts:field:PlanScene.id exact 1 file/symbol
+DEFINES file:server/plan.ts -> TypeScript:server/plan.ts:function:planOnly exact 1 file/symbol
+DEFINES file:server/plan.ts -> TypeScript:server/plan.ts:type:PlanScene exact 1 file/symbol
+records sha256 4e7a90f2df0c2c5ef8b65eb0f290c48d036b0a56f5beef133c6c61ec277a1e49

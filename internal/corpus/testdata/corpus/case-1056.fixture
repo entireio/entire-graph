@@ -1,0 +1,20 @@
+fixture-archive v1
+file "package.json" 59
+{"name":"root","private":true,"workspaces":["packages/*"]}
+
+file "packages/app/package.json" 64
+{"name":"@acme/app","dependencies":{"@acme/lib":"workspace:*"}}
+
+file "packages/app/src/a.ts" 77
+import { libFn } from "@acme/lib";
+export function run() { return libFn(); }
+
+file "packages/lib/dist/index.js" 38
+export function libFn() { return 1; }
+
+file "packages/lib/package.json" 74
+{"name":"@acme/lib","main":"./dist/index.js","types":"./dist/index.d.ts"}
+
+file "packages/lib/src/index.ts" 46
+export function libFn(): number { return 1; }
+

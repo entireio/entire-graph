@@ -1,0 +1,15 @@
+fixture-archive v1
+file "M.swift" 199
+struct Engine {
+    let hp: Int
+    init(hp: Int) { self.hp = hp }
+    func start() {}
+}
+func helper() {}
+func build() -> Engine {
+    helper()
+    let e = Engine(hp: 3)
+    e.start()
+    return e
+}
+

@@ -1,0 +1,27 @@
+fixture-archive v1
+file "java/JBar.java" 183
+class JBar {
+    private final JFooService fooService;
+    JBar(JFooService fooService) { this.fooService = fooService; }
+    void trigger() {
+        fooService.jhandle(42);
+    }
+}
+
+file "java/JFooService.java" 60
+class JFooService {
+    void jhandle(int x) { /* ... */ }
+}
+
+file "kt/Bar.kt" 106
+class Bar(private val fooService: FooService) {
+    fun trigger() {
+        fooService.handle(42)
+    }
+}
+
+file "kt/FooService.kt" 58
+class FooService {
+    fun handle(x: Int) { /* ... */ }
+}
+

@@ -1,0 +1,23 @@
+fixture-archive v1
+file "crlf/A.cs" 198 base64
+bmFtZXNwYWNlIERlbW8gew0KICBwdWJsaWMgY2xhc3MgVSB7DQogICAgcHVibGljIHZvaWQgR28o
+aW50IGEpDQogICAgew0KICAgICAgTGVhZigpOw0KICAgIH0NCiAgICBwdWJsaWMgdm9pZCBHbyhp
+bnQgYSwNCiAgICAgIGludCBiKQ0KICAgIHsNCiAgICAgIExlYWYoKTsNCiAgICB9DQogICAgdm9p
+ZCBMZWFmKCkgew0KICAgIH0NCiAgfQ0KfQ0K
+file "lf/A.cs" 183
+namespace Demo {
+  public class U {
+    public void Go(int a)
+    {
+      Leaf();
+    }
+    public void Go(int a,
+      int b)
+    {
+      Leaf();
+    }
+    void Leaf() {
+    }
+  }
+}
+

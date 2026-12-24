@@ -1,0 +1,21 @@
+fixture-archive v1
+file "g.go" 125
+package g
+type Reader interface{ Read() }
+type impl struct{}
+func (i impl) Read() {}
+func Exported() {}
+func unexported() {}
+
+file "m.ts" 290
+export interface IRec { id: string }
+export abstract class Client {
+  public async insert(r: IRec): Promise<void> {}
+  private static make(): void {}
+  protected readonly x = 1;
+}
+class Hidden {}
+export const arrow = async () => 1;
+export enum E1 { A, B }
+export type T1 = string | number;
+
