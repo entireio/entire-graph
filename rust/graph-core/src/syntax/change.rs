@@ -951,6 +951,31 @@ fn function_macros(src: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
+// Names of the `macro_rules!` macros in a Rust file whose definition (the
+// text up to the next `macro_rules!`) uses `stringify!`.
+fn stringifying_macro_rules(src: &[u8]) -> Vec<Vec<u8>> {
+    const MARK: &[u8] = b"macro_rules!";
+    let starts: Vec<usize> = src
+        .windows(MARK.len())
+        .enumerate()
+        .filter(|(_, w)| *w == MARK)
+        .map(|(i, _)| i)
+        .collect();
+    let mut out = Vec::new();
+    for (k, &start) in starts.iter().enumerate() {
+        let end = starts.get(k + 1).copied().unwrap_or(src.len());
+        let rest = src[start + MARK.len()..end].trim_ascii_start();
+        let len = rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        if len > 0 && rest.windows(10).any(|w| w == b"stringify!") {
+            out.push(rest[..len].to_vec());
+        }
+    }
+    out
+}
+
 // The source after leading whitespace and comments; None inside an
 // unclosed block comment.
 fn skip_go_comments(mut rest: &[u8]) -> Option<&[u8]> {
@@ -1120,6 +1145,10 @@ impl Walk<'_> {
                 self.c_arguments(n, window);
                 continue;
             }
+            if ty == b"token_tree" && self.language == "Rust" && self.may_stringify_tokens(n) {
+                self.c_arguments(n, window);
+                continue;
+            }
             let children = n.all_children();
             if children.is_empty() || is_atomic(ty) {
                 let text = &self.src[start.max(window.start)..end.min(window.end)];
@@ -1192,6 +1221,26 @@ impl Walk<'_> {
         known(text) || (!declared && macro_like(text))
     }
 
+    // Whether a Rust macro invocation's token tree may be stringified:
+    // `stringify!`, `assert!` and other names spelled like stringifying
+    // macros, and `macro_rules!` macros of this file that use `stringify!`.
+    fn may_stringify_tokens(&self, tree: Node) -> bool {
+        let Some(call) = tree.parent().filter(|p| p.ty() == b"macro_invocation") else {
+            return false;
+        };
+        let Some(name) = call.field(b"macro") else {
+            return false;
+        };
+        let text = trim(name.text(self.src));
+        let word = text
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count();
+        let name = &text[text.len() - word..];
+        word > 0 && (self.macros.iter().any(|m| m == name) || macro_like(name))
+    }
+
     // The arguments of a possible macro call: a macro may stringify them, and
     // stringification keeps whether tokens were separated (collapsing runs
     // and trimming each argument's ends), so whitespace or a comment between
@@ -1220,7 +1269,11 @@ impl Walk<'_> {
             }
             let children = n.all_children();
             if children.is_empty() || is_atomic(n.ty()) {
-                let edge = top && matches!(n.text(self.src), b"(" | b")" | b",");
+                let edge = top
+                    && matches!(
+                        n.text(self.src),
+                        b"(" | b")" | b"[" | b"]" | b"{" | b"}" | b","
+                    );
                 leaves.push((clipped, edge));
             } else {
                 let direct = n.id == list.id;
@@ -1401,10 +1454,10 @@ fn tree_keys(
         skip: Vec::new(),
         nested: Vec::new(),
         out: Vec::new(),
-        macros: if matches!(language, "C" | "C++" | "Objective-C") {
-            function_macros(src)
-        } else {
-            Vec::new()
+        macros: match language {
+            "C" | "C++" | "Objective-C" => function_macros(src),
+            "Rust" => stringifying_macro_rules(src),
+            _ => Vec::new(),
         },
         functions: if matches!(language, "C" | "C++" | "Objective-C") {
             declared_functions(root, src, entities)

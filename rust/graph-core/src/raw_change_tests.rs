@@ -1430,6 +1430,21 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
             "{expression}"
         );
     }
+    // Rust macros that may stringify their tokens keep spacing; others do not.
+    for body in ["stringify!(a + b)", "assert!(a + b == 2)", "show!(a + b)"] {
+        let src = format!("macro_rules! show {{ ($e:expr) => {{ stringify!($e) }} }}\nfn f(a: i32, b: i32) -> &'static str {{\n    {body};\n    \"\"\n}}\n");
+        assert!(
+            reported("Rust", "lib.rs", &src, &src.replacen("a + b", "a+b", 1)),
+            "{body}"
+        );
+    }
+    let println = "fn f(a: i32, b: i32) {\n    println!(\"{}\", a + b);\n}\n";
+    let replies = parse(
+        "Rust",
+        "lib.rs",
+        &[println.to_owned(), println.replacen("a + b", "a+b", 1)],
+    );
+    assert_eq!(replies[0].module, replies[1].module);
     // A known macro after `::` is still expanded.
     let qualified = "#define S(x) g(#x)\nnamespace ns { const char *g(const char *s) { return s; } }\nconst char *f(int a, int b) {\n    return ns::S(a + b);\n}\n";
     assert!(reported(
