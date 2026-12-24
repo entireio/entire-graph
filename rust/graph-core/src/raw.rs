@@ -84,10 +84,12 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let content = field(&mut input, 4 << 20)?;
         let lower = path.to_ascii_lowercase();
-        let language = if (language == "V" && lower.ends_with(".v"))
+        let language = if let Some(refined) =
+            crate::inventory::shared_extension_language(&path, &language, &content)
+        {
+            refined.to_owned()
+        } else if (language == "V" && lower.ends_with(".v"))
             || (language == "Puppet" && lower.ends_with(".pp"))
-            || (language == "Objective-C" && lower.ends_with(".m"))
-            || (language == "F#" && lower.ends_with(".fs"))
         {
             crate::inventory::classify_content(&path, &language, &content).to_owned()
         } else {

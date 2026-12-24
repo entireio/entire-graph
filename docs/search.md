@@ -20,6 +20,14 @@ candidates. Each result carries a `signals` array naming why it ranked (for
 example `path`, `body`, `symbol-name`, `graph:callers`, `complete-symbol`), so
 a surprising hit can be audited instead of trusted.
 
+Generated files carry the `generated-prior` signal and are placed in the
+`docs-and-fixtures` section rather than the primary ranking, unless the query
+asks for generated code (for example `generated`, `codegen` or `bundle`).
+They are recognised by path: `generated/`, `gen/`, `dist/` and `build/` trees,
+amalgamations, lock files and minified files, and generator output names such
+as `*.g.dart`, `*.freezed.dart`, `*.pb.go`, `*_pb2.py`, `*.Designer.cs`,
+`*.g.cs`, `bundle.js`, `*.bundle.js` and `*.chunk.js`.
+
 Results are byte-budgeted to drop into an agent's context: top hits carry full
 snippets, later hits shrink to locators, and `--max-context-bytes` bounds the
 total (`0` removes the bound). `--top-k` caps normal results, including automatic

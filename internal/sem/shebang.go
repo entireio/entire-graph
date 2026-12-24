@@ -26,6 +26,8 @@ var shebangInterpreterExtensions = map[string]string{
 	"ruby":   ".rb",
 	"node":   ".js",
 	"nodejs": ".js",
+
+	"rscript": ".r",
 }
 
 // languageForShebang routes a file with no extension (or no recognized

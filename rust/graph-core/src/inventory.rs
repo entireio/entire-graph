@@ -240,6 +240,7 @@ fn shebang(src: &[u8]) -> Option<&'static str> {
         "perl" => Some("Perl"),
         "ruby" => Some("Ruby"),
         "node" | "nodejs" => Some("JavaScript"),
+        "rscript" => Some("R"),
         _ => None,
     }
 }
@@ -539,6 +540,15 @@ pub(crate) fn verilog_source(data: &[u8]) -> bool {
     // Keep unterminated modules for HDL diagnostics unless an ambiguous
     // header was followed by a V declaration. A paired terminator wins above.
     matches!(state, State::Body) && !matches!(v_decl, VDecl::Found)
+}
+
+// The language a shared extension's content selects, if not the extension's own.
+pub(crate) fn shared_extension_language(
+    path: &str,
+    language: &str,
+    data: &[u8],
+) -> Option<&'static str> {
+    shared::classify(path, language, data)
 }
 
 pub(crate) fn classify_content<'a>(path: &str, language: &'a str, data: &[u8]) -> &'a str {
@@ -1163,6 +1173,84 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn listed_extensions_filenames_and_shebangs_map_to_their_language() {
+        for (path, source, language) in [
+            (
+                "Jenkinsfile",
+                "pipeline {\n  agent any\n  stages {\n    stage('Build') {\n      steps { sh 'make' }\n    }\n  }\n}\n",
+                "Groovy",
+            ),
+            ("ci/deploy.jenkinsfile", "node {\n  stage('Deploy') { echo 'go' }\n}\n", "Groovy"),
+            ("Code.gs", "function onOpen() {\n  SpreadsheetApp.getUi();\n}\n", "JavaScript"),
+            ("shader.gs", "#version 330\nvoid main() {}\n", "GLSL"),
+            (
+                "rtl/counter.vhd",
+                "library ieee;\nentity counter is\n  port (clk : in bit);\nend counter;\n",
+                "VHDL",
+            ),
+            ("Main.lhs", "Prose.\n\n> module Main where\n> main = putStrLn \"hi\"\n", "Literate Haskell"),
+            ("db/billing.pks", "CREATE OR REPLACE PACKAGE billing AS\n  PROCEDURE charge;\nEND billing;\n/\n", "PLSQL"),
+            ("db/billing.pkb", "CREATE OR REPLACE PACKAGE BODY billing AS\nEND billing;\n/\n", "PLSQL"),
+            ("recipes/demo_1.0.bb", "SUMMARY = \"demo\"\nLICENSE = \"MIT\"\n", "BitBake"),
+            ("bb/tasks.bb", "(ns tasks)\n(defn run [] (println 1))\n", "Clojure"),
+            ("report.qmd", "---\ntitle: Report\n---\n\n# Intro\n\nText.\n", "Markdown"),
+            ("views/page.phtml", "<?php\nfunction render($x) { return $x; }\n?>\n<div><?= render(1) ?></div>\n", "PHP"),
+            ("bin/analyze", "#!/usr/bin/env Rscript\nsquare <- function(x) x * x\n", "R"),
+            ("bin/report", "#!/usr/local/bin/Rscript --vanilla\nprint(1)\n", "R"),
+        ] {
+            let inv = fixture(path, source);
+            assert_eq!(inv.files.len(), 1, "{path}");
+            assert_eq!(inv.files[0].language, language, "{path}");
+            assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+        }
+        // Controls: extensions main already read keep their language.
+        for (path, source, language) in [
+            ("a.js", "function f() {}\n", "JavaScript"),
+            ("a.hs", "module A where\nf = 1\n", "Haskell"),
+            ("a.php", "<?php function f() {}\n", "PHP"),
+            ("a.sql", "SELECT 1;\n", "SQL"),
+            ("a.vhdl", "entity e is\nend e;\n", "VHDL"),
+            ("a.mdx", "# T\n", "Markdown"),
+            ("build.groovy", "def f() { 1 }\n", "Groovy"),
+            ("bin/tool", "#!/usr/bin/env python3\nprint(1)\n", "Python"),
+        ] {
+            assert_eq!(fixture(path, source).files[0].language, language, "{path}");
+        }
+        // Names that only contain a listed word are not matched.
+        for path in [
+            "Jenkinsfile.txt.bak",
+            "notes.jenkins",
+            "a.lhs.orig",
+            "bin/r-like",
+        ] {
+            assert!(fixture(path, "R\n").files.is_empty(), "{path}");
+        }
+        // A Virtual Hard Disk image shares the .vhd extension.
+        let mut image = b"conectix".to_vec();
+        image.extend([0u8; 64]);
+        let inv = Inventory {
+            full: true,
+            key: "fixture".into(),
+            ..Default::default()
+        };
+        let mut inv = inv;
+        include(
+            &mut inv,
+            "disk.vhd",
+            Contents {
+                size: image.len(),
+                data: image,
+                digest: None,
+            },
+        );
+        assert!(
+            inv.files.is_empty(),
+            "{:?}",
+            inv.files.iter().map(|f| &f.language).collect::<Vec<_>>()
+        );
     }
 
     #[test]

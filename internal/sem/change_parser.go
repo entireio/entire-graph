@@ -157,7 +157,7 @@ type changeParseResponse struct {
 	Failures, Warnings []struct{ Code, Detail string }
 }
 
-// The companion can refine shared .v, .pp, .m and .fs suffixes after reading the source.
+// The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source.
 func rustRefinedLanguage(path, requested, replied string) bool {
 	if replied == requested {
 		return true
@@ -172,6 +172,10 @@ func rustRefinedLanguage(path, requested, replied string) bool {
 		return ext == ".m" && replied == "MATLAB"
 	case "F#":
 		return ext == ".fs" && (replied == "GLSL" || replied == "Forth")
+	case "JavaScript":
+		return ext == ".gs" && (replied == "GLSL" || replied == "Gosu" || replied == "Genie")
+	case "BitBake":
+		return ext == ".bb" && replied == "Clojure"
 	default:
 		return false
 	}

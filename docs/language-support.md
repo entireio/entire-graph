@@ -249,8 +249,8 @@ The Go inventory emits ASCII heading names with one-line spans. The Rust
 engine retains Unicode and dots, follows CommonMark fence boundaries,
 and includes the full section and nested headings in each span. These
 differences can change Markdown `compound-v1` IDs, body hashes and `def`
-output for the same source. Rust also accepts `.mdx` alongside `.md` and
-`.markdown`.
+output for the same source. Rust also accepts `.mdx` and Quarto's `.qmd`
+alongside `.md` and `.markdown`.
 
 The full profile emits `X-ENTIRE:REFERENCES` from
 the innermost section to a linked heading or, for a link without a fragment,
@@ -421,14 +421,28 @@ The Rust engine records the module declaration in each `go.mod` file as
 a Go Module symbol. It does not extract dependencies from the manifest.
 The Go engine uses these files only to resolve imports.
 
-The Rust engine reads the source of two shared extensions before choosing
-the language. A `.m` file is MATLAB when it has MATLAB markers, such as a
+The Rust engine also reads `Jenkinsfile` (and `*.jenkinsfile`) as Groovy,
+Google Apps Script `.gs` as JavaScript, `.phtml` as PHP, extensionless files
+with an `Rscript` shebang as R, and inventories `.vhd` as VHDL, `.lhs` as
+Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake. The legacy
+Go engine keeps its own routing for these names, except the shared shebang
+table, which routes `Rscript` to R on both engines.
+
+The Rust engine reads the source of shared extensions before choosing the
+language. Markers count only outside the other language's comments and
+strings. A `.m` file is MATLAB when it has MATLAB markers, such as a
 `function` or `classdef` line or a `%` comment, and no C preprocessor line,
 Objective-C directive or C comment; otherwise it is Objective-C. A `.fs` file
 is GLSL when it has a `#version` line. Without one, any F# declaration keeps
 it F#, and only GLSL markers or Forth colon definitions, backslash comments or
-stack comments select GLSL or Forth. MATLAB, GLSL and Forth files selected this
-way are inventoried without parse failures. The legacy Go engine keeps the
+stack comments select GLSL or Forth. A `.gs` file is GLSL with a `#version`
+line or GLSL declarations, Genie with an `[indent=N]` line or an `init` block,
+Gosu with a `uses` or `package` line, and JavaScript otherwise. A `.bb` file
+is a Babashka script, read as Clojure, when its shebang names `bb` or its first
+line opens a form; otherwise it is BitBake. A `.vhd` file holding a NUL byte in
+its first 8,000 bytes is a Virtual Hard Disk image: it is listed under skipped
+paths, not as VHDL. MATLAB, GLSL, Forth, Genie and Gosu files selected this way
+are inventoried without parse failures. The legacy Go engine keeps the
 extension's language.
 
 - ABAP
@@ -446,6 +460,7 @@ extension's language.
 - Ballerina
 - BibTeX
 - Bicep
+- BitBake
 - Boo
 - Brainfuck
 - Bundler
@@ -476,8 +491,10 @@ extension's language.
 - GDB
 - GLSL
 - GameMaker Language
+- Genie
 - Git Ignore
 - Gnuplot
+- Gosu
 - Go Module
 - GraphQL
 - HTML
@@ -498,6 +515,7 @@ extension's language.
 - Lean
 - Less
 - Lisp
+- Literate Haskell
 - LiveScript
 - M4
 - MATLAB
@@ -513,6 +531,7 @@ extension's language.
 - Nu
 - Objective-C++
 - OpenSCAD
+- PLSQL
 - Patch
 - Pico-8
 - Pip Requirements

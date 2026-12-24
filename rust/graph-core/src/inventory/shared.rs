@@ -18,6 +18,12 @@ pub(super) fn classify(path: &str, language: &str, data: &[u8]) -> Option<&'stat
             matlab(&String::from_utf8_lossy(data)).then_some("MATLAB")
         }
         "F#" if ext.eq_ignore_ascii_case("fs") => fs_alternative(&String::from_utf8_lossy(data)),
+        "JavaScript" if ext.eq_ignore_ascii_case("gs") => {
+            gs_alternative(&String::from_utf8_lossy(data))
+        }
+        "BitBake" if ext.eq_ignore_ascii_case("bb") => {
+            babashka(&String::from_utf8_lossy(data)).then_some("Clojure")
+        }
         _ => None,
     }
 }
@@ -87,6 +93,56 @@ fn fs_alternative(text: &str) -> Option<&'static str> {
     forth.is_match(&code).then_some("Forth")
 }
 
+fn js_literals(text: &str) -> String {
+    blank(
+        text,
+        re!(r#"(?s)/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`"#),
+    )
+}
+
+// `.gs` is Google Apps Script unless markers outside comments and strings
+// name GLSL, Genie or Gosu. JavaScript cannot follow `void main()` with a
+// block, and has no `uses` or `package` statement.
+fn gs_alternative(text: &str) -> Option<&'static str> {
+    if re!(r"\A(?:\s|//[^\n]*(?:\n|\z)|/\*(?s:.*?)\*/)*#[ \t]*version\b")
+        .is_match(text.trim_start_matches('\u{feff}'))
+    {
+        return Some("GLSL");
+    }
+    let code = js_literals(text);
+    if re!(
+        r"(?m)^[ \t]*(?:(?:precision|uniform|varying|attribute)[ \t]+[A-Za-z_]|void[ \t]+main[ \t]*\([ \t]*(?:void)?[ \t]*\)[ \t]*\{)|\bgl_(?:FragColor|FragCoord|Position|FragData)\b"
+    )
+    .is_match(&code)
+    {
+        return Some("GLSL");
+    }
+    if re!(r"(?m)^[ \t]*\[indent=\d+\]|^init[ \t]*\r?$").is_match(&code) {
+        return Some("Genie");
+    }
+    re!(r"(?m)^[ \t]*(?:uses[ \t]+[A-Za-z_][\w.]*(?:\.\*)?|package[ \t]+[A-Za-z_][\w.]*)[ \t]*;?[ \t]*\r?$")
+        .is_match(&code)
+        .then_some("Gosu")
+}
+
+// A Babashka script names `bb` in its shebang or opens with a form; a
+// BitBake recipe's first line is an assignment, a directive or a `#` comment.
+fn babashka(text: &str) -> bool {
+    let mut lines = text.trim_start_matches('\u{feff}').lines().map(str::trim);
+    let mut first = lines.next();
+    if let Some(line) = first.filter(|line| line.starts_with("#!")) {
+        if re!(r"^#!\S*(?:/|[ \t]+)(?:bb|clojure)(?:[ \t]|$)").is_match(line) {
+            return true;
+        }
+        first = lines.next();
+    }
+    std::iter::once(first)
+        .flatten()
+        .chain(lines)
+        .find(|line| !line.is_empty() && !line.starts_with(';'))
+        .is_some_and(|line| line.starts_with('('))
+}
+
 #[cfg(test)]
 mod tests {
     use super::classify;
@@ -132,6 +188,55 @@ mod tests {
         assert_eq!(classify("a.mm", "Objective-C++", matlab), None);
         assert_eq!(classify("a.m", "MATLAB", matlab), None);
         assert_eq!(classify("noext", "Objective-C", matlab), None);
+    }
+
+    #[test]
+    fn gs_files_split_apps_script_from_glsl_genie_and_gosu() {
+        for (source, want) in [
+            ("function onOpen() {\n  SpreadsheetApp.getUi();\n}\n", None),
+            ("const sheet = SpreadsheetApp.getActive();\n", None),
+            ("#version 330\nvoid main() {}\n", Some("GLSL")),
+            ("uniform float t;\nvoid main() { gl_FragColor = vec4(t); }\n", Some("GLSL")),
+            ("[indent=4]\ninit\n    print \"hi\"\n", Some("Genie")),
+            ("uses java.util.List\nclass A {}\n", Some("Gosu")),
+            ("package acme.billing\nclass A {}\n", Some("Gosu")),
+            // Markers quoted by Apps Script comments or strings do not decide.
+            ("// uniform float t;\n/* package x\n[indent=4] */\nfunction f() { return 'gl_FragColor'; }\n", None),
+            ("var shader = `\n#version 330\nuniform float t;\nvoid main() {}\n`;\n", None),
+            ("var a = \"uses java.util\";\n", None),
+        ] {
+            assert_eq!(classify("Code.gs", "JavaScript", source.as_bytes()), want, "{source:?}");
+        }
+        let glsl = b"#version 330\nvoid main() {}\n";
+        assert_eq!(classify("a.js", "JavaScript", glsl), None);
+    }
+
+    #[test]
+    fn bb_files_split_bitbake_from_babashka() {
+        for (source, want) in [
+            (
+                "SUMMARY = \"demo\"\nLICENSE = \"MIT\"\ninherit autotools\n",
+                None,
+            ),
+            ("# (c) 2024 Example\nSUMMARY = \"demo\"\n", None),
+            ("do_install() {\n    install -d ${D}${bindir}\n}\n", None),
+            ("(ns tasks)\n(defn run [] (println 1))\n", Some("Clojure")),
+            (
+                ";; a script\n\n(require '[babashka.fs :as fs])\n",
+                Some("Clojure"),
+            ),
+            ("#!/usr/bin/env bb\n(println 1)\n", Some("Clojure")),
+            ("#!/usr/bin/env bb\n; only a comment\n", Some("Clojure")),
+            // A parenthesis inside a BitBake value or comment does not decide.
+            ("DESCRIPTION = \"(core) tools\"\n(\n", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                classify("demo_1.0.bb", "BitBake", source.as_bytes()),
+                want,
+                "{source:?}"
+            );
+        }
     }
 
     #[test]

@@ -7351,6 +7351,13 @@ func searchDocumentationArtifactPath(lower string) bool {
 	return searchDocumentationClassPath(lower, filepath.Base(lower), dirs)
 }
 
+var searchGeneratedSuffixes = []string{
+	".g.dart", ".freezed.dart", ".gr.dart", ".mocks.dart",
+	".pb.go", ".pb.gw.go", "_pb2.py", "_pb2_grpc.py", ".pb.cc", ".pb.h",
+	".designer.cs", ".g.cs", ".g.i.cs",
+	".bundle.js", ".bundle.mjs", ".chunk.js", ".min.mjs", ".min.cjs", ".min.css",
+}
+
 func searchGeneratedArtifactPath(lower string) bool {
 	base := filepath.Base(lower)
 	// Amalgamated / single-header / concatenated build artifacts: a generated COPY of
@@ -7362,6 +7369,16 @@ func searchGeneratedArtifactPath(lower string) bool {
 		strings.Contains(lower, "amalgamat") || strings.Contains(lower, "/onefile/") ||
 		strings.Contains(lower, "/amalgamation/") {
 		return true
+	}
+	// Code generators name their output by a fixed suffix, such as Dart's
+	// build_runner `.g.dart` or a bundler's `.bundle.js`.
+	if base == "bundle.js" {
+		return true
+	}
+	for _, suffix := range searchGeneratedSuffixes {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
 	}
 	return strings.Contains(lower, "/generated/") || strings.Contains(lower, "/dist/") ||
 		strings.Contains(lower, "/build/") || strings.Contains(lower, "/gen/") ||
