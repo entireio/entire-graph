@@ -65,7 +65,16 @@ const (
 	// unbound bare calls resolve only to names in scope (Python star imports
 	// honour __all__ and private names; Go builtins, parameters and locals
 	// never bind elsewhere) and one-line members do not call each other.
-	// Revision 38 is on main; 39 and 40 are held by other open changes.
+	// Revisions 38 and 42 are on main; 39 and 40 are held by other open
+	// changes. 41 differs from every revision a released build has used.
+	//
+	// Revision 42: Kotlin declarations that the grammar read as annotated
+	// expressions (stacked annotations, or one annotation in some contexts)
+	// are recovered, so their classes reappear and their former free
+	// functions become methods. PHP enums that declare a constant parse,
+	// keeping the enum's later members and publishing the constant as a
+	// variable. Unchanged source yields different symbols and IDs, so cached
+	// snapshots and records must not be served.
 	//
 	// Revision 38 invalidates cached Rust snapshots that list a MATLAB .m file
 	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
