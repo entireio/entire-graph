@@ -1,13 +1,14 @@
 # RFD 0006 — Measured reference positions for SCIP
 
-Proposed for discussion · Opened 2026-08-27 · Revised 2026-12-23
+Proposed for discussion · Opened 2026-08-27 · Revised 2026-12-24
 
 ## Recommendation
 
-**Choose Option D. Plan 4–7 weeks for direct calls across all shared
-scanner paths, starting with Go and Rust.** Collect positions only for
-full SCIP exports. Decide separately whether agent commands should use
-these ranges after measuring the cost and the improvement in navigation.
+**Keep Option D confined to full Rust-backed SCIP exports.** Phase 1
+measures direct calls across the shared scanner paths. [Phase 2](#phase-2--receivers-indirect-calls-and-specialist-scanners)
+adds more reference families. The [agent experiment](../../bench/scip/agent_sites.md)
+improved navigation on a labeled fixture but did not establish an
+end-to-end latency or storage benefit. Keep current agent behavior.
 
 A graph edge answers “which symbols call this function?” A SCIP occurrence
 also answers “which identifier is under the cursor?” In the baseline export,
@@ -35,8 +36,8 @@ all 1,718 documents, including 26,636 definitions and 213 implementation
 relationships. Both runs reported the same seven partial parse failures.
 Native NDJSON and compact NDJSON each matched the baseline byte for byte.
 
-The export skips references without a measured token, including imports
-and type uses. The omission note counted 44,709 relations with a target
+The Phase 1 export skipped references without a measured token, including
+imports and type uses. The omission note counted 44,709 relations with a target
 but no usable site and 735 without a target. Separately, it reported 418
 omitted sites, 10 duplicates and no truncation at the 4,096-site limit
 per source, target and relation type. The relation counts cannot tell us
@@ -47,6 +48,42 @@ all 31 language modes. Each produced two expected identifier ranges for
 one native call edge and ignored a matching spelling in a comment. These
 62 occurrences exercise specific examples. Scope checks vary by language,
 and a measured position does not increase confidence in the resolved target.
+
+### Phase 1 agent performance on large repositories
+
+**No agent regression reproduced with collection off.** On 24 December
+2026 we compared the pre-Phase 1 Go host and Rust engine at `99c926c124d4`
+with the frozen Phase 1 build for `67838a3c53cc`. All 254 pairs (508 CLI
+invocations) matched on JSON after removing timing fields. Every cold
+index pair matched on cache and SQLite store bytes. These measurements
+cover full-profile agent commands only. They do not test the default
+`fast` query profile, SCIP export cost, later phases or agent opt-in.
+
+Median seconds, reference → Phase 1, on three pinned one-commit checkouts.
+The first two columns of timings use four pairs per project. Worktree
+columns use two pairs for Django and TiDB and four for Prometheus.
+
+| Project | Indexed files | Cold index | Warm HEAD query | Clean worktree | Edited worktree |
+|---|---:|---:|---:|---:|---:|
+| Django | 3,500 | 30.03 → 26.11 | 3.77 → 2.97 | 73.13 → 68.53 | 74.27 → 58.42 |
+| TiDB | 5,692 | 63.64 → 64.93 | 9.47 → 7.97 | 48.63 → 54.90 | 39.56 → 35.39 |
+| Prometheus | 1,489 | 13.59 → 13.81 | 2.55 → 2.86 | 9.31 → 9.00 | 9.44 → 9.82 |
+
+**A clean checkout did not guarantee cache reuse.** Both builds selected
+384 files for an uncached worktree snapshot on all three projects under
+their normal ignore policies. Only a separate two-pair Prometheus test
+with narrower inputs demonstrated a verified hit and a one-file edit
+overlay. This existing fallback accounted for much of the user-visible
+delay. Its cause was not isolated.
+
+The small samples and changing machine load make the apparent gains
+and losses unreliable. The TiDB clean-query increase of 12.9% fell to
+−0.6% in 20 additional pairs (34.82 → 34.62 seconds). The initial p95
+flags for Django impact, TiDB context and Prometheus edited queries all
+cleared on 20-pair repeats. The [large-repository results and reproduction
+instructions](../../bench/scip/large.md) include CPU time, peak RSS, response
+sizes, coverage limits and the modified-policy measurements. Rerun the
+[performance gates](#performance-gates) on each new candidate.
 
 ## Baseline before Phase 1
 
@@ -194,25 +231,82 @@ gates below before shipping.
 
 ### Phase 2 — Receivers, indirect calls and specialist scanners
 
-Start with Go receivers and imports. Go supplies 36,853 of the 43,970
-positioned call entries here, including 13,487 imported external calls.
-Then cover JS/TS callbacks, Python attribute calls, constructors and
-async calls. Treat interface dispatch and qualified imports as separate
-fixtures. A precise token does not raise confidence in an inferred target.
+Full Rust-backed SCIP export now measures additional forms where the
+resolver can associate an identifier with a target. The
+[reference contract](../snapshot-format.md#reference-positions) lists the
+supported forms and the omission counters.
 
-Measure correct, misplaced and missing sites per family against labeled
-examples. Preserve already located render and template sites when merging
-with script calls. Scope the separate Julia, Erlang, Haskell and OCaml
-scanners independently, along with fields, type uses and hierarchy
-references. Estimate this work from the gaps measured at the end of
-phase 1 and the priorities of consumer repositories.
+- Go receiver and interface calls, qualified imports, and function and
+  method values can carry positions. One interface call can still have
+  several plausible targets at the same location.
+- Additional call forms include JavaScript and TypeScript callbacks,
+  namespace and awaited calls, Python attributes, Python and TypeScript
+  constructors, Julia and Erlang calls, and Haskell and OCaml applications.
+- JSX and template identifiers can coexist with script calls on a single
+  relation. Coincident synchronous and asynchronous projections collapse
+  when document, range, target and role agree.
+- Go and C field accesses can distinguish reads and writes. Explicit
+  hierarchy references and simple signature types are covered for selected
+  languages. Arbitrary type expressions and import declarations remain
+  outside the coverage guaranteed by these examples.
+
+The [decoded Phase 2 fixtures](../../internal/cli/scip_families_test.go)
+matched all 100 labeled references, with zero missing or misplaced. The
+set includes 54 call, value and template examples, two calls through a
+committed symlink, ten field accesses, 26 hierarchy or signature sites
+and eight calls around shadowed names in Rust, Svelte and Vue.
+`TestSCIPNestedBindings` also checks that three ambiguous TypeScript
+receiver calls are omitted. These checks supplement the 62 Phase 1
+direct-call labels. Repository-wide recall remains unknown. A precise
+position does not establish that the resolver chose the right target.
+
+On the repository at `87b41c928`, the Phase 2 release build (Rust SHA-256
+prefix `4cfa9c73313c`) emitted 78,963 references versus 64,134 in the
+unmodified export. All reference ranges were in bounds on a single line
+at UTF-8 byte boundaries, with no duplicate occurrences. After removing
+references, decoded SCIP matched across 1,733 documents, including 27,040
+definitions and 215 implementation relationships. Native NDJSON
+(80,049,582 bytes) and compact NDJSON (18,661,429 bytes) each matched
+the baseline byte for byte.
+
+The omission note reported 10,378 relations with a target but no
+measured identifier, including
+1,769 of 45,172 calls and 5,573 imports. Another 753 lacked a target.
+It counted 560 omitted sites, 5,173 duplicate sites and zero truncated
+sites. A relation can represent several calls, so counting relations
+without positions cannot tell us how many individual tokens were missed.
+
+In a [separate full SCIP export test](../../bench/scip/profile.md), a
+single Go file with 32,768 calls on one edge took 913 → 1,024 ms at
+the median over four pairs. The export kept the first 4,096 positions
+and reported 28,672 truncated. The Rust response grew by 63,560 bytes
+and median companion peak RSS rose from 61.4 to 66.3 MiB. The per-edge
+cap does not bound memory across many distinct edges. These measurements
+apply only to export.
 
 ### Phase 3 — Decide whether agents benefit
 
-**This phase is optional.** The default agent paths in phases 1 and 2 keep
-the current records, cache keys, output budgets and query behavior. An
-export-only feature still changes shared code, so verify that disabled
-collection adds no per-site allocation, extra scan or persistent data.
+**Keep current agent behavior.** The [annotation experiment](../../bench/scip/agent_sites.md)
+compared 66 fixed Go callers in 24 fresh processes using the initial
+Phase 2 companion. Both measured prototypes recovered all 514 labeled
+tokens and 66 correct first lines. Current recovery chose 65 correct
+first lines and reported 259 sites by counting matching lines, missing
+same-line repeats and including one shadowed call.
+
+| Median annotation time | Current | On demand | Stored positions |
+|---|---:|---:|---:|
+| Incoming neighbors | 2.01 ms | 97.22 ms | 3.02 ms |
+| Impact | 2.14 ms | 97.19 ms | 0.67 ms |
+
+These timers exclude graph lookup and rendering. On demand used a fresh
+single-file SCIP export. The separate SQLite prototype took 98.71 ms
+to build including collection and occupied 16,384 bytes. The faster
+impact annotation does not establish an end-to-end win. Neither prototype
+changes production records, caches or output budgets. Reconsider opt-in
+only after agreeing on latency, memory and storage limits and testing
+integrated lookup, upgrade and rebuild costs on real repositories.
+
+#### Constraints for a future agent experiment
 
 Today [incoming neighbors](../../internal/cli/neighbors.go) and
 [impact callers](../../internal/cli/impact.go) take the first ordinary

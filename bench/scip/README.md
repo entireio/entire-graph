@@ -4,6 +4,12 @@
 full SCIP exports. This local screen compares ordinary agent commands with collection off
 and reports the SCIP export separately.
 
+The results below describe Phase 1. Related measurements cover
+[254 pairs on Django, TiDB and Prometheus](large.md), the
+[Phase 2 full SCIP export cost](profile.md) and the
+[Phase 3 annotation experiment](agent_sites.md). The annotation timings
+exclude graph lookup and rendering.
+
 ## Reproduce
 
 Use Linux or macOS, Python 3.9+, Git and a checkout containing `99c926c124d4`.
@@ -192,5 +198,8 @@ In the four separate medium export pairs, median sampled peaks were
 109.4 → 110.6 MiB for the largest simultaneous sum. The companion was
 visible in 16–17 samples per run. The longest gap was 184 ms. Its median
 first and last sightings were 280 and 2,353 ms for the reference, 278 and
-2,459 ms for the candidate. These observations leave phase timings, pipe
-bytes and large-file peak memory unverified.
+2,459 ms for the candidate. This sampling pass cannot isolate stage
+timings or pipe bytes. The [separate Phase 2 profile](profile.md)
+measures both and reports memory on a file with 32,768 calls on one
+edge. The 4,096-site cap applies per edge, so that test cannot bound
+peak memory across an entire repository.

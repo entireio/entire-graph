@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from compare import build_order, check_result, compare, response_hash, schedule, summary
+import large
 from sample_memory import memory
 
 
@@ -13,6 +14,25 @@ def sample(build, **changes):
 
 
 class PerformanceScreen(unittest.TestCase):
+    def test_large_screen_schedule_and_clean_fallback(self):
+        pairs = [(project, batch, i, name) for project, batch, i, focus in large.rounds()
+                 for name in focus]
+        self.assertEqual(len(pairs), 254)
+        self.assertEqual(len(set(pairs)), 254)
+        self.assertEqual(sum(batch == "screen" for _, batch, _, _ in pairs), 88)
+        self.assertFalse(any(name == "scip" for _, _, _, name in pairs))
+        smoke = list(large.rounds(smoke=True))
+        self.assertEqual(smoke, [("prometheus", "screen", i, large.HEAD + large.WORKTREE)
+                                 for i in (0, 1)])
+        doc = dict(commit="pin", tree="tree", profile="full", stats={"index_cache_hit": False},
+                   warnings=[{"code": "W_WORKTREE_SNAPSHOT"}], partial_failures=[{"code": "E_PARSE_ERROR"}],
+                   results=[{"file_path": "x.go", "snippet": "old"}])
+        args = (doc, "before", "pin", "tree", "x.go", "new")
+        self.assertFalse(large.diagnostics("verified_query", *args)["hit"])
+        for name in ("edited_query", "warm_query"):
+            with self.assertRaises(ValueError):
+                large.diagnostics(name, *args)
+
     @patch("sample_memory.subprocess.check_output")
     def test_sample_only_host_and_its_companion(self, ps):
         ps.return_value = (b" 42 1 5000 /bin/entire-graph\n"

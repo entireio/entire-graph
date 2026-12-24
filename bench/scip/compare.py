@@ -118,8 +118,8 @@ def response_hash(doc):
     return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
 
 
-def measure(repo, env, build, cache, name, label):
-    command = [build / "entire-graph", *COMMANDS[name], "--repo", "."]
+def measure(repo, env, build, cache, name, label, *, arguments=None, inspect=check_result):
+    command = [build / "entire-graph", *(arguments or COMMANDS[name]), "--repo", "."]
     if name != "scip":
         command.extend(["--cache-dir", cache])
         if name != "warm_context":
@@ -139,11 +139,13 @@ def measure(repo, env, build, cache, name, label):
         out.seek(0)
         data = out.read()
         doc = json.loads(err.read() if name == "scip" else data)
-    check_result(name, doc, label)
+    diagnostics = inspect(name, doc, label)
     row = dict(name=name, wall_ms=round(elapsed, 3), response_bytes=len(data),
                cpu_ms=round(1000 * (usage.ru_utime + usage.ru_stime), 3),
                load_1m=round(os.getloadavg()[0], 2),
                rss_bytes=usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024))
+    if diagnostics:
+        row["diagnostics"] = diagnostics
     if name == "scip":
         row.update(references=doc["emitted_references"], definitions=doc["emitted_definitions"])
     else:
