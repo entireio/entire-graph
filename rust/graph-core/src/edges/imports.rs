@@ -889,7 +889,7 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
     // the mask, at the same offsets: an include keyword there is text.
     let masked = php_code(content);
     // The operand is the whole path: a following `.` would concatenate.
-    re!(r#"(?im)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")[ \t]*\)?[ \t]*(?:[;,\])]|\?>|\bor\b|\band\b|\bxor\b|\|\||&&|\r?$)"#)
+    re!(r#"(?i)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")"#)
         .captures_iter(content)
         .filter_map(|c| {
             // Only a statement position: not a method, a comment or a string.
@@ -915,6 +915,13 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
                         .any(|k| word.eq_ignore_ascii_case(k)))
             };
             if !statement(masked.get(..start)?) {
+                return None;
+            }
+            // What follows the literal, comments blanked: a `.` (after an
+            // optional closing parenthesis) continues the path expression.
+            let tail = masked.get(c.get(0)?.end()..)?.trim_start();
+            let tail = tail.strip_prefix(')').map_or(tail, str::trim_start);
+            if tail.starts_with('.') {
                 return None;
             }
             let path = c.get(2).or_else(|| c.get(3))?.as_str().trim();

@@ -1077,3 +1077,57 @@ namespace Acme.App {
     let rows = snapshot(&[("A.cs", user), ("B.cs", CSHARP_UTIL)], true);
     absent(&rows, "CONSTRUCTS", "method:User.Run", "B.cs:class:Widget");
 }
+
+#[test]
+fn a_php_include_followed_by_a_comment() {
+    let index = "<?php\ninclude 'lib.php' /* bootstrap */;\nrequire 'more.php' // why\n;\nrequire 'part' /* x */ . '.php';";
+    let files = [
+        ("index.php", index),
+        ("lib.php", "<?php\nreturn 1;"),
+        ("more.php", "<?php\nreturn 1;"),
+        ("part", "x"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "index.php"),
+        ["file:lib.php", "file:more.php"]
+    );
+}
+
+#[test]
+fn a_csharp_alias_holds_beside_an_unrelated_namesake_and_yields_to_a_partial_nested_type() {
+    let user = "using W = Acme.Util.Widget;
+namespace Acme.App {
+  public partial class User {
+    public void Run() { var w = new W(); }
+  }
+  public class Other { class W {} }
+}";
+    let part = "namespace Acme.App { public partial class User { } }";
+    let nested_part = "namespace Acme.App { public partial class Owner { class W {} } }";
+    let owner = "using W = Acme.Util.Widget;
+namespace Acme.App {
+  public partial class Owner {
+    public void Make() { var w = new W(); }
+  }
+}";
+    let rows = snapshot(
+        &[
+            ("A.cs", user),
+            ("B.cs", CSHARP_UTIL),
+            ("P.cs", part),
+            ("N.cs", nested_part),
+            ("O.cs", owner),
+        ],
+        true,
+    );
+    // Other.W does not enclose Run, so the alias still applies there.
+    resolved(&rows, "CONSTRUCTS", "method:User.Run", "B.cs:class:Widget");
+    // Owner.W, declared in another part of Owner, hides the alias in Make.
+    absent(
+        &rows,
+        "CONSTRUCTS",
+        "method:Owner.Make",
+        "B.cs:class:Widget",
+    );
+}

@@ -9,6 +9,8 @@ pub(super) struct Index<'a> {
     names: HashMap<&'a str, String>,
     php_types: HashMap<String, Vec<&'a Symbol>>,
     python: HashMap<&'a str, PythonModule<'a>>,
+    // Full paths of C# types, for nested types that hide a using alias.
+    csharp_types: HashSet<String>,
 }
 
 struct PythonModule<'a> {
@@ -489,10 +491,16 @@ impl<'a> Index<'a> {
     }
 
     // The type or namespace a C# using alias names at this offset.
-    // A type of the same name declared in this file (for example a nested
-    // class) is found before the alias.
     pub(super) fn csharp_alias(&self, file: &File, at: usize, name: &str) -> Option<&str> {
-        if file.symbols.iter().any(|s| is_type(s) && s.name == name) {
+        // A type nested in an enclosing type, in any of its partial parts,
+        // is found before the alias.
+        let nested = file
+            .symbols
+            .iter()
+            .filter(|s| is_type(s) && s.source_start_byte <= at && at < s.source_end_byte)
+            .filter_map(|s| self.names.get(s.id.as_str()))
+            .any(|owner| self.csharp_types.contains(&format!("{owner}.{name}")));
+        if nested {
             return None;
         }
         self.csharp_scopes(&file.path, at)
@@ -618,6 +626,9 @@ impl<'a> Index<'a> {
             for scope in this.scopes.get_mut(path).unwrap() {
                 scope.resolve_usings(&namespaces, &types);
             }
+        }
+        if csharp {
+            this.csharp_types = this.names.values().cloned().collect();
         }
         this
     }
