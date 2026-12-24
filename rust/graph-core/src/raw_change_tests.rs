@@ -1335,7 +1335,7 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         &apex.replacen("+ 2", "+ 3", 1)
     ));
     // Spacing in an ordinary C call is not a change; in a possible macro it is.
-    let c = "#define S(x) #x\nint f(int a, int b) {\n    g(a+b, a);\n    return LOG( a ,b );\n}\n";
+    let c = "#define S(x) #x\nint g(int a, int b) { return a; }\nint f(int a, int b) {\n    g(a+b, a);\n    return LOG( a ,b );\n}\n";
     let replies = parse(
         "C",
         "a.c",
@@ -1378,7 +1378,8 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     ] {
         assert!(reported("Groovy", "a.groovy", groovy, &groovy.replacen("old", "new", 1)), "{groovy}");
     }
-    // A comment in a Groovy interpolation hole may hold a brace.
+    // A comment in a Groovy interpolation hole (here holding a brace) gives
+    // the file no keys, so the edit is still reported.
     let groovy =
         "class C {\n    def m() {\n        return \"${ /* } */ \" // old \" }\"\n    }\n}\n";
     assert!(reported(
@@ -1395,6 +1396,19 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         svelte,
         &svelte.replacen("old", "new", 1)
     ));
+    // A comment in a DreamMaker embedded expression may hold the closing `]`.
+    let dm = "/proc/f()\n\treturn \"[g(1) /* ] */] // old\"\n";
+    assert!(reported(
+        "DreamMaker",
+        "a.dm",
+        dm,
+        &dm.replacen("old", "new", 1)
+    ));
+    let keyed = try_parse("DreamMaker", "a.dm", &[dm.to_owned()]);
+    assert!(keyed[0].is_some(), "DreamMaker hole comment keeps keys");
+    // A header may define a lowercase macro: an unknown callee keeps spacing.
+    let c = "const char *f(void) {\n    return stringify(a + b);\n}\n";
+    assert!(reported("C", "a.c", c, &c.replacen("a + b", "a+b", 1)));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

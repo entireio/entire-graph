@@ -801,6 +801,8 @@ struct Walk<'a> {
     out: Vec<u8>,
     // Names a C-family file defines as function-like macros.
     macros: Vec<Vec<u8>>,
+    // Names a C-family file defines or declares as functions.
+    functions: Vec<Vec<u8>>,
 }
 
 impl Walk<'_> {
@@ -918,8 +920,10 @@ impl Walk<'_> {
     }
 
     // Whether a C-family argument list belongs to a call whose callee may be
-    // a function-like macro: one the file defines, an all-caps name, or a
-    // standard stringifying macro (`assert`).
+    // a function-like macro. Only a plain name can be one (`a.f()`,
+    // `p->f()` and `ns::f()` cannot), and a header the file includes may
+    // define any name, so a plain name counts unless the file defines or
+    // declares it as a function and never as a macro.
     fn may_be_macro_call(&self, list: Node) -> bool {
         let Some(call) = list.parent() else {
             return false;
@@ -927,14 +931,11 @@ impl Walk<'_> {
         let Some(callee) = call.field(b"function") else {
             return false;
         };
+        if callee.ty() != b"identifier" {
+            return false;
+        }
         let name = trim(callee.text(self.src));
-        let caps = name.iter().any(u8::is_ascii_uppercase)
-            && name
-                .iter()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_');
-        caps || name == b"assert"
-            || name == b"static_assert"
-            || self.macros.iter().any(|m| m == name)
+        self.macros.iter().any(|m| m == name) || !self.functions.iter().any(|f| f == name)
     }
 
     // The arguments of a possible macro call: a macro may stringify them, and
@@ -1151,6 +1152,14 @@ fn tree_keys(
         } else {
             Vec::new()
         },
+        functions: entities
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "function" | "method"))
+            .map(|e| {
+                let short = e.name.rsplit(['.', ':']).next().unwrap_or(&e.name);
+                short.as_bytes().to_vec()
+            })
+            .collect(),
     };
     let whole = 0..src.len();
     walk.node(root, &whole);
