@@ -352,3 +352,22 @@ func TestQuotedRewritesNameOnlyShownFiles(t *testing.T) {
 		t.Errorf("a cut before the rewrite names %v", got)
 	}
 }
+
+// TestRedactSearchWindowsMasksABudgetCutLine: a line the search cut to its
+// byte budget ("... middle ...") no longer equals the file's line and may
+// have lost its closing quote; the parts of it inside the file's rewritten
+// ranges are still masked.
+func TestRedactSearchWindowsMasksABudgetCutLine(t *testing.T) {
+	value := "budget" + "PASS77" + strings.Repeat("x", 30)
+	line := `def connect(host="db.example.invalid", password="` + value + `", retries=3, timeout=30, mode="fast"):`
+	read := func(string) ([]string, bool) { return []string{line, "    pass"}, true }
+	cut := "... " + line[20:strings.Index(line, value)+12] + " ..."
+	response := sem.SearchResponse{Results: []sem.SearchResult{{FilePath: "app.py", SnippetStartLine: 1, Snippet: cut}}}
+	got := redactSearchWindows(response, read).Results[0].Snippet
+	if strings.Contains(got, value[:12]) {
+		t.Fatalf("the cut line still shows the value's start: %q", got)
+	}
+	if !strings.HasPrefix(got, "... ") || !strings.HasSuffix(got, " ...") || !strings.Contains(got, `.example.invalid", password="`) {
+		t.Errorf("the cut line lost its readable parts or elision: %q", got)
+	}
+}

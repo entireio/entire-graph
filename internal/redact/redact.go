@@ -188,10 +188,24 @@ func providerToken(text string) bool {
 // every newline, so line numbers stay true. A credential-shaped token outside
 // any literal is masked as well.
 func Source(text string) (string, bool) {
+	out, changed, _ := source(text)
+	return out, changed
+}
+
+// SourceSpans returns the byte ranges of text that Source rewrites, in
+// order, so a caller holding only a slice of a line (a window cut to a byte
+// budget) can mask exactly the part of it that falls in a rewritten range.
+func SourceSpans(text string) [][2]int {
+	_, _, spans := source(text)
+	return spans
+}
+
+func source(text string) (string, bool, [][2]int) {
 	if !strings.ContainsAny(text, "\"'`<@:=") && !providerToken(text) {
-		return text, false
+		return text, false, nil
 	}
 	var out strings.Builder
+	var spans [][2]int
 	changed := false
 	start, lineStart := 0, 0
 	state := &scanState{text: text, unclosed: map[string]bool{}}
@@ -209,6 +223,7 @@ func Source(text string) (string, bool) {
 			if masked, bodyChanged := Source(text[i+1 : closing]); bodyChanged {
 				out.WriteString(text[start : i+1])
 				out.WriteString(masked)
+				spans = append(spans, [2]int{i + 1, closing})
 				start = closing
 				changed = true
 			}
@@ -223,6 +238,7 @@ func Source(text string) (string, bool) {
 			if from, to, ok := bareSecret(text, lineStart, i, end); ok {
 				out.WriteString(text[start:from])
 				out.WriteString(mask(text[from:to]))
+				spans = append(spans, [2]int{from, to})
 				start = to
 				changed = true
 				state.track(i, to)
@@ -259,6 +275,7 @@ func Source(text string) (string, bool) {
 		for _, piece := range maskRun(text, before, state.enclosingNamed() || state.carry, pieces) {
 			out.WriteString(text[start:piece.from])
 			out.WriteString(piece.masked)
+			spans = append(spans, [2]int{piece.from, piece.to})
 			start = piece.to
 			changed = true
 		}
@@ -268,10 +285,10 @@ func Source(text string) (string, bool) {
 		i = next - 1
 	}
 	if !changed {
-		return text, false
+		return text, false, nil
 	}
 	out.WriteString(text[start:])
-	return out.String(), true
+	return out.String(), true, spans
 }
 
 // tokenEnd returns the end of the bare token starting at i, or i when i

@@ -177,7 +177,12 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 	if read == nil {
 		return response
 	}
-	type file struct{ raw, redacted []string }
+	// spans are, per line, the line-relative byte ranges the file's redaction
+	// rewrites, for a window line cut to a byte budget.
+	type file struct {
+		raw, redacted []string
+		spans         [][][2]int
+	}
 	files := map[string]*file{}
 	load := func(path string) *file {
 		f, ok := files[path]
@@ -186,6 +191,7 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			if raw, ok := read(path); ok && path != "" {
 				f.raw = raw
 				f.redacted = redactSourceLines(raw)
+				f.spans = lineSpans(raw, redact.SourceSpans(strings.Join(raw, "\n")))
 			}
 			files[path] = f
 		}
@@ -208,6 +214,12 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			}
 			if line == f.raw[number-1] && f.redacted[number-1] != line {
 				lines[index] = f.redacted[number-1]
+				changed = true
+			} else if masked, ok := maskFragment(line, f.raw[number-1], f.spans[number-1]); ok {
+				// A line the search cut to its byte budget ("... middle ...")
+				// is a fragment of the file's line: the parts of it that fall
+				// in a rewritten range are masked, closing quote or not.
+				lines[index] = masked
 				changed = true
 			}
 		}
@@ -290,4 +302,73 @@ func openSearchSourceReader(ctx context.Context, response sem.SearchResponse, wo
 			_ = closeReader()
 		}
 	}
+}
+
+// lineSpans splits ranges over lines joined by "\n" into line-relative
+// ranges per line.
+func lineSpans(lines []string, spans [][2]int) [][][2]int {
+	out := make([][][2]int, len(lines))
+	starts := make([]int, len(lines))
+	for index, offset := 1, 0; index < len(lines); index++ {
+		offset += len(lines[index-1]) + 1
+		starts[index] = offset
+	}
+	first := 0
+	for _, span := range spans {
+		for first+1 < len(lines) && starts[first+1] <= span[0] {
+			first++
+		}
+		for line := first; line < len(lines) && starts[line] < span[1]; line++ {
+			from := max(span[0], starts[line]) - starts[line]
+			to := min(span[1], starts[line]+len(lines[line])) - starts[line]
+			if to > from {
+				out[line] = append(out[line], [2]int{from, to})
+			}
+		}
+	}
+	return out
+}
+
+// maskFragment masks the parts of a window line that is a fragment of raw
+// (optionally between "... " and " ..." elision marks) falling in spans.
+func maskFragment(window, raw string, spans [][2]int) (string, bool) {
+	if len(spans) == 0 || window == raw {
+		return window, false
+	}
+	lead, body, tail := "", window, ""
+	if rest, ok := strings.CutPrefix(body, "... "); ok {
+		lead, body = "... ", rest
+	}
+	if rest, ok := strings.CutSuffix(body, " ..."); ok {
+		body, tail = rest, " ..."
+	}
+	offset := strings.Index(raw, body)
+	if body == "" || offset < 0 {
+		return window, false
+	}
+	var out strings.Builder
+	at := offset
+	changed := false
+	for _, span := range spans {
+		from, to := max(span[0], offset), min(span[1], offset+len(body))
+		if to <= from || from < at {
+			continue
+		}
+		out.WriteString(raw[at:from])
+		out.WriteString(maskBytes(raw[from:to]))
+		at, changed = to, true
+	}
+	if !changed {
+		return window, false
+	}
+	out.WriteString(raw[at : offset+len(body)])
+	return lead + out.String() + tail, true
+}
+
+// maskBytes is redact's masking for a cut piece of a value.
+func maskBytes(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return value
+	}
+	return maskValue(value)
 }
