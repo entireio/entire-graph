@@ -22,20 +22,46 @@ pub(super) fn classify(path: &str, language: &str, data: &[u8]) -> Option<&'stat
     }
 }
 
+// Blanks the spans a pattern matches, keeping their line breaks so that
+// line-anchored markers keep their positions.
+fn blank(text: &str, pattern: &Regex) -> String {
+    pattern
+        .replace_all(text, |m: &regex::Captures| {
+            m[0].chars().filter(|c| *c == '\n').collect::<String>()
+        })
+        .into_owned()
+}
+
+// C comments, and the strings and comments of F#, which can quote markers.
+fn c_comments(text: &str) -> String {
+    blank(text, re!(r"(?s)/\*.*?\*/|//[^\n]*"))
+}
+
+fn fsharp_literals(text: &str) -> String {
+    blank(
+        text,
+        re!(r#"(?s)/\*.*?\*/|//[^\n]*|\(\*.*?\*\)|""".*?"""|"(?:[^"\\\n]|\\.)*""#),
+    )
+}
+
 // A C preprocessor line, an Objective-C directive or a C comment keeps the
-// file Objective-C. Octave's `#` comments name no directive.
+// file Objective-C. Octave's `#` comments name no directive. MATLAB markers
+// inside a C block comment, and C markers inside a MATLAB `%{ ... %}` block,
+// do not count.
 fn matlab(text: &str) -> bool {
     let c_family = re!(
         r"(?m)^[ \t]*(?:#[ \t]*(?:import|include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma)\b|@(?:interface|implementation|protocol|class|end|import|property|synthesize)\b|//|/\*)"
     );
     let matlab =
         re!(r"(?m)^[ \t]*(?:%|function(?:[ \t]+[A-Za-z_\[]|[ \t]*\[)|classdef[ \t]+[A-Za-z_(])");
-    matlab.is_match(text) && !c_family.is_match(text)
+    let block = re!(r"(?ms)^[ \t]*%\{[ \t]*\r?$.*?^[ \t]*%\}[ \t]*\r?$");
+    matlab.is_match(&blank(text, re!(r"(?s)/\*.*?\*/"))) && !c_family.is_match(&blank(text, block))
 }
 
 // GLSL allows only comments before `#version`, so a version line inside an
-// F# string or comment does not count. Otherwise any F# declaration keeps
-// the default, and GLSL or Forth needs a marker of its own.
+// F# string or comment does not count. Otherwise any F# declaration outside
+// a C comment keeps the default, and GLSL or Forth needs a marker of its own
+// outside comments and F# strings.
 fn fs_alternative(text: &str) -> Option<&'static str> {
     if re!(r"\A(?:\s|//[^\n]*(?:\n|\z)|/\*(?s:.*?)\*/)*#[ \t]*version\b")
         .is_match(text.trim_start_matches('\u{feff}'))
@@ -45,19 +71,20 @@ fn fs_alternative(text: &str) -> Option<&'static str> {
     let fsharp = re!(
         r"(?m)^[ \t]*(?:(?:module|namespace)[ \t]+[A-Za-z_]|open[ \t]+[A-Za-z_]|let[ \t]+(?:rec[ \t]+|mutable[ \t]+|inline[ \t]+|private[ \t]+)*[A-Za-z_(]|type[ \t]+[A-Za-z_][^\n]*[=(]|\[<|\(\*|#(?:light|nowarn|r|load|I)\b)"
     );
-    if fsharp.is_match(text) {
+    if fsharp.is_match(&c_comments(text)) {
         return None;
     }
+    let code = fsharp_literals(text);
     let glsl = re!(
         r"(?m)^[ \t]*(?:(?:precision|uniform|varying|attribute)[ \t]+[A-Za-z_]|layout[ \t]*\(|void[ \t]+main[ \t]*\()|\bgl_(?:FragColor|FragCoord|Position|FragData)\b"
     );
-    if glsl.is_match(text) {
+    if glsl.is_match(&code) {
         return Some("GLSL");
     }
     // A colon definition at the margin, a backslash comment or a stack
     // comment such as `( n -- n )`.
     let forth = re!(r"(?m)^(?::[ \t]+\S|\\(?:[ \t]|$)|[ \t]*\([ \t][^)\n]*--[^)\n]*\))");
-    forth.is_match(text).then_some("Forth")
+    forth.is_match(&code).then_some("Forth")
 }
 
 #[cfg(test)]
@@ -86,6 +113,10 @@ mod tests {
             ("// function y = f(x)\nint f(int x) { return x; }\n", None),
             ("#include \"a.h\"\nfunction f;\n", None),
             ("int function = 3;\n", None),
+            // A MATLAB marker inside a C block comment that opens mid-line.
+            ("int x; /* usage:\nfunction y = f(x)\n% returns y\n*/\nint f(int x) { return x; }\n", None),
+            // A C marker inside a MATLAB block comment.
+            ("%{\n#include \"mex.h\"\n// C side\n%}\nfunction y = f(x)\n  y = x;\nend\n", Some("MATLAB")),
             ("", None),
         ] {
             assert_eq!(
@@ -136,6 +167,13 @@ mod tests {
             // A line comment is whole: a version line quoted in it does not count.
             ("// Every shader starts with #version 330 core.\nmodule Game.Shaders\nlet compile (src: string) = src.Length\n", None),
             ("// #version 1.2\nnamespace Lib\ntype T = A | B\n", None),
+            // A version line inside a block comment does not count.
+            ("/* port of a shader with #version 330 */\nlet x = 1\n", None),
+            // GLSL or Forth markers in F# strings and comments do not decide.
+            ("printfn \"\"\"\n: not forth\nuniform float t;\n\"\"\"\n", None),
+            ("printfn \"gl_FragColor\" // gl_Position\n", None),
+            // An F# word in a GLSL comment does not keep the file F#.
+            ("/*\n let the light fall off\n*/\nuniform float t;\nvoid main() {}\n", Some("GLSL")),
             // GLSL comments may precede the version line.
             (
                 "// License\n/* MIT\n * text */\n\n#version 450\nvoid main() {}\n",
