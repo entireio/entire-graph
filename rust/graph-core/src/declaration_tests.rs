@@ -453,6 +453,42 @@ fn attributes_are_not_declarations() {
 }
 
 #[test]
+fn c_attribute_masking_ignores_literals_and_stays_linear() {
+    // A "[[" and "]]" in strings must not swallow the function between.
+    let source = "const char *opening = \"[[\";\nint between(int a,\n            int b) { return a + b; }\nconst char *closing = \"]]\";\n";
+    let mut fast = Inventory {
+        key: "repo".into(),
+        ..Default::default()
+    };
+    fast.files.push(File {
+        id: "repo:file:s.c".into(),
+        path: "s.c".into(),
+        language: "C".into(),
+        content: source.as_bytes().to_vec(),
+        ..Default::default()
+    });
+    // Unclosed openers stop at their statement instead of rescanning the file.
+    let unclosed = "[[ ".repeat(200_000) + "\nint after(void) { return 1; }\n";
+    fast.files.push(File {
+        id: "repo:file:u.c".into(),
+        path: "u.c".into(),
+        language: "C".into(),
+        content: unclosed.into_bytes(),
+        ..Default::default()
+    });
+    populate_with_options(&mut fast, 1, false);
+    let names = |i: usize| {
+        fast.files[i]
+            .symbols
+            .iter()
+            .map(|s| s.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(names(0).contains(&"between".to_owned()), "{:?}", names(0));
+    assert!(names(1).contains(&"after".to_owned()), "{:?}", names(1));
+}
+
+#[test]
 fn swift_locals_are_not_fields() {
     declarations("Swift", "S.swift",
         "struct P {\n  var x: Int\n  let y = 1\n  static let z = 2\n  var c: Int { let t = 1; return t + x }\n  func f() -> Int {\n    let local = 3\n    guard let g = Optional(1) else { return 0 }\n    if let h = Optional(2) { _ = h }\n    for i in 0..<2 { let inner = i; _ = inner }\n    switch x { case let s: _ = s }\n    let closure = { () -> Int in let cl = 1; return cl }\n    return local + g + closure()\n  }\n}\nenum E { case a; static let shared = 1 }\nclass K { var k = 0; init() { let tmp = 1; k = tmp } }\n",

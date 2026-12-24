@@ -1064,6 +1064,10 @@ async function shadow(work){ work() }"#,
             ("pyall/allpkg/helpers.py", "def assist():\n    return 3\ndef _privateHelper():\n    return 4"),
             ("pyall/allpkg/dyn.py", "__all__ = names()\ndef dynPublic():\n    return 5\ndef _dynPrivate():\n    return 6"),
             ("pyall/app.py", "from allpkg import *\ndef allMain():\n    compute()\n    assist()\n    dynPublic()\n    hiddenAll()\n    _dynPrivate()\n    return _privateHelper()"),
+            ("pyall/commented.py", "__all__ = [\n    \"_listedPrivate\",  # kept on purpose\n]\ndef _listedPrivate():\n    return 7"),
+            ("pyall/usecomment.py", "from commented import *\ndef commentMain():\n    return _listedPrivate()"),
+            ("jss/a.js", "class Holder { static { var helperSB = 1; } }\nfunction runSB() { return helperSB(); }"),
+            ("jss/b.js", "function helperSB() { return 2; }"),
             ("jsp/g.js", "function jcb() { return 1; }"),
             ("jsp/use.js", "function runParam(jcb) { return jcb(); }\nfunction runCatch() { try {} catch (jcb) { jcb(); } }\nfunction runArrow() { return [1].map((jcb) => jcb()); }\nfunction ctlParam() { return jcb(); }"),
             ("pyc/a.py", "from b import *\ndef cycCaller():\n    return cycTarget()"),
@@ -1264,6 +1268,13 @@ async function shadow(work){ work() }"#,
                     "allpkg/dyn.py:function:dynPublic",
                 ),
                 ("use.js:function:ctlParam", "jsp/g.js:function:jcb"),
+                // A commented literal __all__ still lists its private name.
+                (
+                    "usecomment.py:function:commentMain",
+                    "commented.py:function:_listedPrivate",
+                ),
+                // A var in a class static block does not shadow the global.
+                ("a.js:function:runSB", "jss/b.js:function:helperSB"),
                 // A star-import cycle terminates and still resolves.
                 ("a.py:function:cycCaller", "pyc/b.py:function:cycTarget"),
                 // A file that declares its own require is not CommonJS.
@@ -1300,7 +1311,7 @@ async function shadow(work){ work() }"#,
     fn go_bare_calls_reach_only_names_in_scope() {
         let a = r#"package a
 
-import . "ex/d"
+import (. "ex/d")
 
 type T struct{ m interface{ Read() int } }
 
@@ -1360,7 +1371,7 @@ func Select(ch chan func() int) int {
 	}
 }
 
-func UsesDot() int { return Dotted() }
+func UsesDot() int { return Dotted() + hiddenDot() }
 
 func Ctl() int { return Helper() }
 "#;
@@ -1372,7 +1383,10 @@ func Ctl() int { return Helper() }
                 "package a\n\nfunc Helper() int { return 1 }\nfunc later() int { return 2 }\nfunc Read() int { return 3 }\nfunc cb() int { return 4 }\nfunc res() int { return 5 }\nfunc loc() int { return 6 }\nfunc rng() int { return 7 }\nfunc clo() int { return 8 }\nfunc recv() int { return 9 }\n",
             ),
             ("b/b.go", concat!("package b\n\n", "func append() int { return 0 }\nfunc cap() int { return 0 }\nfunc clear() int { return 0 }\nfunc close() int { return 0 }\nfunc complex() int { return 0 }\nfunc copy() int { return 0 }\nfunc delete() int { return 0 }\nfunc imag() int { return 0 }\nfunc len() int { return 0 }\nfunc make() int { return 0 }\nfunc max() int { return 0 }\nfunc min() int { return 0 }\nfunc new() int { return 0 }\nfunc panic() int { return 0 }\nfunc print() int { return 0 }\nfunc println() int { return 0 }\nfunc real() int { return 0 }\nfunc recover() int { return 0 }\nfunc cb() int { return 0 }\nfunc res() int { return 0 }\nfunc loc() int { return 0 }\nfunc rng() int { return 0 }\nfunc clo() int { return 0 }\nfunc later() int { return 0 }\nfunc recv() int { return 0 }\nfunc Read() int { return 0 }\n")),
-            ("d/d.go", "package d\n\nfunc Dotted() int { return 1 }\n"),
+            (
+                "d/d.go",
+                "package d\n\nfunc Dotted() int { return 1 }\nfunc hiddenDot() int { return 2 }\n",
+            ),
         ];
         for full in [false, true] {
             let rows = snapshot(&files, full);
@@ -1434,6 +1448,11 @@ func Ctl() int { return Helper() }
                 );
                 assert!(
                     calls("a/a.go:function:UsesDot", "d/d.go:function:Dotted"),
+                    "{rows:?}"
+                );
+                // An unexported name never enters scope through a dot import.
+                assert!(
+                    !calls("a/a.go:function:UsesDot", "d/d.go:function:hiddenDot"),
                     "{rows:?}"
                 );
                 assert!(

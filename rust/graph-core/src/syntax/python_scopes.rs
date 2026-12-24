@@ -99,6 +99,7 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
         let names: Option<Vec<String>> = items.and_then(|items| {
             items
                 .into_iter()
+                .filter(|item| item.ty() != b"comment")
                 .map(|item| {
                     let parts = item.children();
                     (item.ty() == b"string"

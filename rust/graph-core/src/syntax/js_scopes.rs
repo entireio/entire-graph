@@ -1607,6 +1607,7 @@ impl Scan {
                     | b"generator_function"
                     | b"arrow_function"
                     | b"method_definition"
+                    | b"class_static_block"
             );
             let own_function = if callable {
                 range.clone()

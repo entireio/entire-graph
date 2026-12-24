@@ -46,6 +46,48 @@ func Audit() string { return helper() }
 	return repo
 }
 
+// selectiveDecoyFixture is selectiveFilterFixture's shape with a decoy the
+// selection-only resolver can legitimately reach: alpha dot-imports beta, so
+// beta's exported Helper is in scope, but alpha's own Helper shadows it.
+func selectiveDecoyFixture(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "go.mod", "module example\n\ngo 1.22\n")
+	write(t, repo, "alpha/run.go", `package alpha
+
+import (
+	"fmt"
+
+	. "example/beta"
+)
+
+// Run frobnicates the ledger by delegating to the package helper.
+func Run() string {
+	fmt.Println("run")
+	return Helper() + Format()
+}
+`)
+	write(t, repo, "alpha/helper.go", `package alpha
+
+func Helper() string { return "alpha" }
+`)
+	write(t, repo, "alpha/format.go", `package alpha
+
+// Format renders the ledger entry for Run.
+func Format() string { return "ledger" }
+`)
+	write(t, repo, "beta/helper.go", `package beta
+
+func Helper() string { return "beta" }
+`)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "initial")
+	return repo
+}
+
 func relationKey(relation RelationRecord) string {
 	return relation.Type + "|" + relation.FromID + "|" + relation.ToID
 }
@@ -60,12 +102,13 @@ func relationKey(relation RelationRecord) string {
 //   - only the documented classes are DROPPED: edges a selection-only resolver
 //     had to externalize or guess, never an exact edge between selected symbols.
 //
-// And it holds that neither view links alpha.Run's helper() call to beta's
-// same-named decoy: the complete graph resolves it to alpha's own helper, and
-// a selection-only build that cannot see that helper still has no way to
-// reach beta's, which lives in a package alpha never imports.
+// And it holds the reason the filter is not merely cheaper: alpha dot-imports
+// beta, so the direct build, which cannot see alpha's own Helper, resolves
+// alpha.Run's Helper() call to beta's exported decoy; the complete graph had
+// resolved it to alpha's Helper, which shadows the dot import, so the derived
+// view carries no edge to the decoy.
 func TestSelectiveDerivationFiltersCompleteGraph(t *testing.T) {
-	repo := selectiveFilterFixture(t)
+	repo := selectiveDecoyFixture(t)
 	full, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Profile: ProfileFull})
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +136,7 @@ func TestSelectiveDerivationFiltersCompleteGraph(t *testing.T) {
 	for _, symbol := range full.Symbols {
 		symbolIDs[symbol.FilePath+"#"+symbol.Name] = symbol.ID
 	}
-	run, alphaHelper, betaHelper, format := symbolIDs["alpha/run.go#Run"], symbolIDs["alpha/helper.go#helper"], symbolIDs["beta/helper.go#helper"], symbolIDs["alpha/format.go#Format"]
+	run, alphaHelper, betaHelper, format := symbolIDs["alpha/run.go#Run"], symbolIDs["alpha/helper.go#Helper"], symbolIDs["beta/helper.go#Helper"], symbolIDs["alpha/format.go#Format"]
 	if run == "" || alphaHelper == "" || betaHelper == "" || format == "" {
 		t.Fatalf("fixture symbols missing: %v", symbolIDs)
 	}
@@ -110,11 +153,8 @@ func TestSelectiveDerivationFiltersCompleteGraph(t *testing.T) {
 	if !callsTo(full, run, alphaHelper) || callsTo(full, run, betaHelper) {
 		t.Fatalf("premise lost: complete graph no longer resolves Run -> alpha.helper exactly: %v", full.Relations)
 	}
-	// Go resolves a bare call only to names in scope, so even a build that
-	// cannot see alpha/helper.go must not guess beta's helper from a package
-	// alpha never imports (trail #3459). Neither view may carry that edge.
-	if callsTo(direct, run, betaHelper) {
-		t.Fatalf("a selection-only build guessed beta.helper from an unimported package: %v", direct.Relations)
+	if !callsTo(direct, run, betaHelper) {
+		t.Fatalf("premise lost: a selection-only build no longer reaches beta.Helper through the dot import; this test no longer discriminates filter from re-extraction: %v", direct.Relations)
 	}
 	if callsTo(derived, run, betaHelper) {
 		t.Fatal("derived view re-resolved the call against the selection and kept the decoy edge Run -> beta.helper")

@@ -453,7 +453,9 @@ unsafe extern "C" fn rust_free_c(p: *mut u8, size: usize) {
 pub fn extract(src: &[u8]) -> Vec<crate::model::Entity> {
     // Attributes are not declarations: blank them so neither an attribute
     // name nor its argument is read as a declared name.
-    let entities = declarations(&blank_attributes(src), &Stop);
+    // Strings and comments are stripped first, so a "[[" in a literal
+    // cannot open an attribute span.
+    let entities = declarations(&blank_attributes(&strip(src)), &Stop);
     let originals: Vec<_> = src.split(|&c| c == b'\n').collect();
     entities
         .into_iter()
@@ -502,8 +504,13 @@ fn blank_attributes(src: &[u8]) -> Vec<u8> {
             if src.get(j) != Some(&left) {
                 return None;
             }
+            // An attribute never spans a statement or a block, and a span is
+            // short: stopping there keeps the scan linear in the file size.
             let mut depth = 0;
-            for (k, &b) in src.iter().enumerate().skip(j) {
+            for (k, &b) in src.iter().enumerate().skip(j).take(4096) {
+                if matches!(b, b';' | b'{' | b'}') {
+                    return None;
+                }
                 if b == left {
                     depth += 1;
                 } else if b == right {
