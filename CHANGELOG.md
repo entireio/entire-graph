@@ -14,6 +14,22 @@ auto-generated notes on
 
 ### Added
 
+- Exit codes say whether a lookup found anything. `query`, `def`,
+  `neighbors` and `impact` exit 2 when nothing matches exactly and 3 when a
+  name matches more than one definition. The answer is still printed in every
+  format, and stderr gets a one-line reason. `index --strict` and
+  `health --strict` exit 4 when any file failed to analyze or health is not
+  `ok`; the partial graph is still cached and reported. Errors stay at 1.
+
+- Flags accept `--flag=value`. A flag that takes one value is an error when
+  given twice instead of silently keeping the last one. `query` takes its
+  positional query anywhere among the flags. `--format json` works on every
+  command with JSON output, and `--json` is accepted as its alias, including
+  on `query` and `neighbors`.
+
+- Outside a Git repository, or where HEAD has no commit yet, commands say so and
+  name `--repo` instead of printing a raw Git command line.
+
 - `impact --depth N` for N above two and `impact --depth all` trace incoming
   dependencies and show paths to covering tests. Depths one and two keep
   the existing overview. Use `--max-nodes`, `--max-edges`, `--max-paths` and

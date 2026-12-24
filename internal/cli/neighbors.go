@@ -213,14 +213,18 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(response)
+		err = encoder.Encode(response)
 	case "agent":
-		return writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
+		err = writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
 	case "text":
-		return writeAgentNeighbors(opts.Stdout, response)
+		err = writeAgentNeighbors(opts.Stdout, response)
 	default:
 		return fmt.Errorf("neighbors --format must be json, text, or agent, got %q", flags.Format)
 	}
+	if err != nil {
+		return err
+	}
+	return symbolLookupOutcome("neighbors", response.Query, response.FocusMatchesTotal, response.FuzzyMatch)
 }
 
 func parseNeighborFlags(args []string) (neighborFlags, error) {
