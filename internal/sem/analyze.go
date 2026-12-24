@@ -1397,6 +1397,11 @@ func repoRelativePolicyFiles(repo string, files []string) []string {
 		if !filepath.IsAbs(file) {
 			file = filepath.Join(repo, file)
 		}
+		// --repo may itself be relative; an absolute path keeps the loader from
+		// joining its own directory in front of it a second time.
+		if absolute, err := filepath.Abs(file); err == nil {
+			file = absolute
+		}
 		resolved = append(resolved, file)
 	}
 	return resolved
@@ -1459,7 +1464,9 @@ func (p diffIndexPolicy) indexed(rel string) bool {
 		return true
 	}
 	rel = filepath.ToSlash(rel)
-	if vendoredPath(rel, p.vendorRules) {
+	// The caller's --ignore-file and --include-file rules can spare a vendored
+	// path as well as the committed .gitignore files can, as in openSource.
+	if vendoredPath(rel, anyReincludes{p.vendorRules, p.ignores}) {
 		return false
 	}
 	return !p.ignores.Ignored(rel, false)
@@ -1709,12 +1716,20 @@ func newDiffIndexPolicies(
 	// return an empty result with its budget warnings whatever the policy says.
 	// Listing whole trees to build one would only make the command overshoot the
 	// budget it promised the caller.
-	if !rootRelative || overBudget() {
-		return diffIndexPolicy{}, diffIndexPolicy{}, nil
-	}
+	//
+	// The caller's policy files are read first all the same, so a missing one
+	// fails closed on every range, as it does for the snapshot family.
 	ignores, err := loadExplicitIgnoreMatcher(repo, ignoreFiles, includeFiles)
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
+	}
+	if !rootRelative && len(ignoreFiles)+len(includeFiles) > 0 {
+		// Subtree names (HEAD:sub) are in no namespace the policy describes, so
+		// it cannot be applied; refusing beats silently ignoring the caller.
+		return diffIndexPolicy{}, diffIndexPolicy{}, errors.New("--ignore-file and --include-file apply to repository-root paths; this range compares subtrees, so the policy cannot be applied")
+	}
+	if !rootRelative || overBudget() {
+		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
 	// ignoreMatcher{} re-includes nothing, which is the correct starting rule set
 	// for a range that touches no vendorable path and the exact set the probe

@@ -21159,11 +21159,12 @@ func worktreeSourceListingWithLister(
 		}
 		// Explicit ignore/include rules still arbitrate: an include file may have
 		// pulled this path back in, and its own rules may then exclude part of
-		// what it re-included. That verdict is taken BELOW, against finalIgnores
-		// and after the ledger has counted the candidate — dropping the path here
-		// would hide from the disclosure the very exclusion it exists to report,
-		// and would take the verdict from the matcher that still carries the
-		// checkout's own .git/info/exclude.
+		// what it re-included. That verdict is taken BELOW, after the ledger has
+		// counted the candidate: against listedIgnores for a path Git listed, and
+		// against finalIgnores only for one an include file reopened. Dropping
+		// the path here would hide from the disclosure the very exclusion it
+		// exists to report, and would take the verdict from the matcher that
+		// still carries the checkout's own .git/info/exclude.
 		//
 		// Git lists index entries for files staged as deleted and can list a
 		// symlink; the snapshot reads neither. Eligibility is decided BEFORE the
