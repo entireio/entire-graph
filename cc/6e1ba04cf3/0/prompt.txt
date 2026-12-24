@@ -1,0 +1,50 @@
+<task-notification>
+<task-id>bs4mvdht8</task-id>
+<summary>Monitor event: "review agents reported on trail 3533"</summary>
+<event>agents reported: 0 8</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bs4mvdht8</task-id>
+<summary>Monitor event: "review agents reported on trail 3533"</summary>
+<event>agents reported: 2 8</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bs4mvdht8</task-id>
+<summary>Monitor event: "review agents reported on trail 3533"</summary>
+<event>agents reported: 4 8</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bs4mvdht8</task-id>
+<summary>Monitor event: "review agents reported on trail 3533"</summary>
+<event>agents reported: 6 8</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bs4mvdht8</task-id>
+<summary>Monitor event: "review agents reported on trail 3533"</summary>
+<event>agents reported: 7 8</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bs4mvdht8</task-id>
+<summary>Monitor event: "review agents reported on trail 3533"</summary>
+<event>[Monitor expired after 10m with 5 events delivered. Re-arm it if you still need the watch.]</event>
+</task-notification>
