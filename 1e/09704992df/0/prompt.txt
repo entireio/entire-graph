@@ -1,0 +1,86 @@
+Trail #3487 (pushed head 050e0125, local 2037fea2a). You were right to stop. The orchestrator assigns:
+- `IdentityRevision` **51** in place of 45 (`main` is 46; 47 to 50 are promised to trails that merge before you; never go backwards; note in the provider comment that development builds of this branch wrote caches under 45).
+- search store version **`search-store-sqlite-v9`** (`main` has v8; no other open trail has asked for a store version; if `main` shows v9 or later when you merge, stop and ask again).
+`origin/main` is now 4ebf90b9 or later and includes #3475, the fixture corpus (1,800+ fixtures replayed as a REQUIRED check on every platform). Merge `origin/main` (merge commit, rerere off; never rebase or force-push), set both numbers everywhere they live (Go provider and comment, the Rust stream header constant, the identity test, the store version and its tests, the description), regenerate every golden through its generator with ALL owning tests, then regenerate the corpus goldens on the Git path with `-update` and REVIEW that diff before committing: summarise the changes by cause with counts, confirm each is the intended improvement of this trail (non-ASCII names, mangled IDs replaced) and none is a regression, and remove every `.gap` note this trail fixes (`TestGapNotesStillHold` must pass honestly). Push your local fix with it, correct the description to NFD, and resolve the revision and store findings naming the commit.
+Stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict. If another trail merges and you conflict on the revision line again, merge again and keep 51.
+Report (at most 15 lines): RESULT: GREEN or NOT-GREEN (why); head; corpus golden changes by cause with counts; gap notes removed; findings; the three gating agent rows; `entire trail sessions 3487`.
+
+---
+
+<task-notification>
+<task-id>bt7pig5pm</task-id>
+<tool-use-id>toolu_01MDWELeRjgod3QS8MNadXaM</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bt7pig5pm.output</output-file>
+<status>completed</status>
+<summary>Background command "Regenerate stream and corpus goldens" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bm97n0275</task-id>
+<tool-use-id>toolu_01Fbqfp5HSD9vV1dMqkoQCwB</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bm97n0275.output</output-file>
+<status>failed</status>
+<summary>Background command "Regenerate corpus goldens per shard" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bw5onxwpk</task-id>
+<tool-use-id>toolu_01RVAEyMMPT4rmPEH8SYZsLy</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bw5onxwpk.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun remaining corpus shards" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bn3qx4ocz</task-id>
+<tool-use-id>toolu_016F4ZtwxkdTkX9wUnmtBCLe</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bn3qx4ocz.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b41aq96uo</task-id>
+<tool-use-id>toolu_012dG3SawAnxrXo8QYG66Bhi</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b41aq96uo.output</output-file>
+<status>completed</status>
+<summary>Background command "Build, Rust tests, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>btxlovdgf</task-id>
+<tool-use-id>toolu_01UgiqABixb7saDSGKjGEq4z</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/btxlovdgf.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for replay results" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bp7rr0fcp</task-id>
+<tool-use-id>toolu_01VeyHt4fzbnTraG6KcAgdNH</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bp7rr0fcp.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bya8ba7eb</task-id>
+<tool-use-id>toolu_013fE7tqUQGpwMrHsf7avmQ8</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bya8ba7eb.output</output-file>
+<status>completed</status>
+<summary>Background command "Build, Rust tests, corpus and golden replay" completed (exit code 0)</summary>
+</task-notification>
