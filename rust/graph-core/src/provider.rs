@@ -127,21 +127,41 @@ pub(crate) fn run() -> io::Result<()> {
         if src.id.is_empty() {
             inv.manifests.insert(src.path, content);
         } else {
+            // Cached declarations were parsed from the same decoding, so
+            // their byte offsets still match the decoded source.
+            let mut failures = Vec::new();
+            if !src.skip {
+                match crate::encoding::decode(&content) {
+                    Ok(None) => {}
+                    Ok(Some(text)) => content = text,
+                    Err(problem) if problem.marked => {
+                        failures.push(crate::encoding::diagnostic(&src.path, problem))
+                    }
+                    Err(problem) => inv
+                        .warnings
+                        .push(crate::encoding::diagnostic(&src.path, problem)),
+                }
+            }
+            let undecodable = !failures.is_empty();
             let mut symbols = Vec::new();
             if let Some(count) = src.cached {
-                cached.push(inv.files.len());
+                if !undecodable {
+                    cached.push(inv.files.len());
+                }
                 for _ in 0..count {
                     line.clear();
                     input.read_line(&mut line)?;
                     let row: Cached = serde_json::from_str(&line)?;
-                    symbols.push(row.restore());
+                    if !undecodable {
+                        symbols.push(row.restore());
+                    }
                 }
             }
             // Preserve frame order through the file response. An unclassified
             // ambiguous extension has no public file or resolver entry.
             // For skipped .inc files the host sends the minified source or
             // the bounded prefix retained when streaming an oversized blob.
-            let unclassified = if src.cached.is_some() {
+            let unclassified = if src.cached.is_some() || undecodable {
                 false
             } else if src.language == "Pascal" {
                 crate::pascal::unrelated_include(&src.path, &content)
@@ -170,8 +190,9 @@ pub(crate) fn run() -> io::Result<()> {
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: unclassified || (src.skip && src.cached.is_none()),
-                cached: src.cached.is_some(),
+                skip: unclassified || undecodable || (src.skip && src.cached.is_none()),
+                cached: src.cached.is_some() && !undecodable,
+                failures,
                 ..Default::default()
             });
         }

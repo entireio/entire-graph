@@ -1145,16 +1145,30 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 		args = append(args, "-i", "-F", "-l")
 	}
 	args = append(args, extra...)
+	// Windows passes arguments as UTF-16, so a pattern that is not UTF-8
+	// (such as a byte-order mark) would reach Git as U+FFFD. Such patterns
+	// go to Git on stdin, byte for byte, one per line.
+	var stdinPatterns []string
 	patternCount := 0
 	for _, pattern := range patterns {
 		if pattern == "" {
 			continue
 		}
-		args = append(args, "-e", pattern)
+		if !utf8.ValidString(pattern) {
+			if strings.ContainsAny(pattern, "\n") {
+				return nil, fmt.Errorf("git grep pattern %q spans lines", pattern)
+			}
+			stdinPatterns = append(stdinPatterns, pattern)
+		} else {
+			args = append(args, "-e", pattern)
+		}
 		patternCount++
 	}
 	if patternCount == 0 {
 		return []string{}, nil
+	}
+	if len(stdinPatterns) > 0 {
+		args = append(args, "-f", "-")
 	}
 	// An empty treeish means the working tree: Git is given no revision at all, and the paths it
 	// prints then carry no `<treeish>:` display prefix.
@@ -1167,6 +1181,9 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	}
 	args = append(args, grepExcludePathspecs(exclude)...)
 	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
+	if len(stdinPatterns) > 0 {
+		cmd.Stdin = strings.NewReader(strings.Join(stdinPatterns, "\n") + "\n")
+	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
