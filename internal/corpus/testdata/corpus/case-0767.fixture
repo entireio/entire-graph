@@ -1,0 +1,29 @@
+fixture-archive v1
+file "cmd/m.go" 259
+package cmd
+
+import "example.com/m/dbimpl"
+
+var resourceDBProvider = func(name string) string {
+	return dbimpl.ProvideResourceDB(name)
+}
+
+var registry = newRegistry()
+
+func newRegistry() int { return 1 }
+
+func Local() int {
+	var x = newRegistry()
+	return x
+}
+
+file "dbimpl/d.go" 75
+package dbimpl
+
+func ProvideResourceDB(name string) string { return name }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+

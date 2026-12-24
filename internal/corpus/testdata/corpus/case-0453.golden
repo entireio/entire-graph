@@ -1,0 +1,55 @@
+stats files=4 parsed=4 symbols=13 relations=35 partial_failures=0 completeness=ok
+languages Java=semantic TypeScript=semantic
+file "Base.java" Java
+file "Caller.java" Java
+file "Sub.java" Java
+file "shapes.ts" TypeScript
+symbol Java:Base.java:class:Base 1-4 "public abstract class Base"
+symbol Java:Base.java:method:Base.run 2-2 "public abstract int run()" qualified "Base.run" in Java:Base.java:class:Base
+symbol Java:Base.java:method:Base.helper 3-3 "public int helper()" qualified "Base.helper" in Java:Base.java:class:Base
+symbol Java:Caller.java:class:Caller 1-4 "public class Caller"
+symbol Java:Caller.java:method:Caller.drive 2-2 "public int drive(Base b)" qualified "Caller.drive" in Java:Caller.java:class:Caller
+symbol Java:Caller.java:method:Caller.direct 3-3 "public int direct(Sub s)" qualified "Caller.direct" in Java:Caller.java:class:Caller
+symbol Java:Sub.java:class:Sub 1-4 "public class Sub extends Base"
+symbol Java:Sub.java:method:Sub.run 2-3 "@Override public int run()" qualified "Sub.run" in Java:Sub.java:class:Sub
+symbol TypeScript:shapes.ts:class:Shape 1-1 "class Shape"
+symbol TypeScript:shapes.ts:method:Shape.area 1-1 "area(): number" qualified "Shape.area" in TypeScript:shapes.ts:class:Shape
+symbol TypeScript:shapes.ts:class:Circle 2-2 "class Circle extends Shape"
+symbol TypeScript:shapes.ts:method:Circle.area 2-2 "area(): number" qualified "Circle.area" in TypeScript:shapes.ts:class:Circle
+symbol TypeScript:shapes.ts:function:total 3-3 "function total(s: Shape): number"
+CALLS Java:Caller.java:method:Caller.direct -> Java:Base.java:method:Base.helper type_inferred 0.82 module/symbol
+CALLS Java:Caller.java:method:Caller.drive -> Java:Base.java:method:Base.run type_inferred 0.83 module/symbol
+CALLS TypeScript:shapes.ts:function:total -> TypeScript:shapes.ts:method:Shape.area type_inferred 0.83 file/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.helper exact 1 file/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.run exact 1 file/symbol
+CONTAINS Java:Caller.java:class:Caller -> Java:Caller.java:method:Caller.direct exact 1 file/symbol
+CONTAINS Java:Caller.java:class:Caller -> Java:Caller.java:method:Caller.drive exact 1 file/symbol
+CONTAINS Java:Sub.java:class:Sub -> Java:Sub.java:method:Sub.run exact 1 file/symbol
+CONTAINS TypeScript:shapes.ts:class:Circle -> TypeScript:shapes.ts:method:Circle.area exact 1 file/symbol
+CONTAINS TypeScript:shapes.ts:class:Shape -> TypeScript:shapes.ts:method:Shape.area exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.helper exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.run exact 1 file/symbol
+DEFINES file:Caller.java -> Java:Caller.java:class:Caller exact 1 file/symbol
+DEFINES file:Caller.java -> Java:Caller.java:method:Caller.direct exact 1 file/symbol
+DEFINES file:Caller.java -> Java:Caller.java:method:Caller.drive exact 1 file/symbol
+DEFINES file:Sub.java -> Java:Sub.java:class:Sub exact 1 file/symbol
+DEFINES file:Sub.java -> Java:Sub.java:method:Sub.run exact 1 file/symbol
+DEFINES file:shapes.ts -> TypeScript:shapes.ts:class:Circle exact 1 file/symbol
+DEFINES file:shapes.ts -> TypeScript:shapes.ts:class:Shape exact 1 file/symbol
+DEFINES file:shapes.ts -> TypeScript:shapes.ts:function:total exact 1 file/symbol
+DEFINES file:shapes.ts -> TypeScript:shapes.ts:method:Circle.area exact 1 file/symbol
+DEFINES file:shapes.ts -> TypeScript:shapes.ts:method:Shape.area exact 1 file/symbol
+EXTENDS Java:Sub.java:class:Sub -> Java:Base.java:class:Base name_only 0.85 module/symbol
+EXTENDS TypeScript:shapes.ts:class:Circle -> TypeScript:shapes.ts:class:Shape exact 0.9 file/symbol
+INHERITS Java:Sub.java:class:Sub -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS TypeScript:shapes.ts:class:Circle -> TypeScript:shapes.ts:class:Shape exact 0.9 file/symbol
+OVERRIDES Java:Sub.java:method:Sub.run -> Java:Base.java:method:Base.run exact 0.85 module/symbol
+OVERRIDES TypeScript:shapes.ts:method:Circle.area -> TypeScript:shapes.ts:method:Shape.area exact 0.85 module/symbol
+PARAM_TYPE Java:Caller.java:method:Caller.direct -> Java:Sub.java:class:Sub name_only 0.75 module/symbol
+PARAM_TYPE Java:Caller.java:method:Caller.drive -> Java:Base.java:class:Base name_only 0.75 module/symbol
+PARAM_TYPE TypeScript:shapes.ts:function:total -> TypeScript:shapes.ts:class:Shape exact 0.85 file/symbol
+USES_TYPE Java:Caller.java:method:Caller.direct -> Java:Sub.java:class:Sub name_only 0.75 module/symbol
+USES_TYPE Java:Caller.java:method:Caller.drive -> Java:Base.java:class:Base name_only 0.75 module/symbol
+USES_TYPE TypeScript:shapes.ts:function:total -> TypeScript:shapes.ts:class:Shape exact 0.85 file/symbol
+records sha256 102e4b7ec5a0abe861f01ad3142231956db120e2d1a8ba735aca04882471fc3d

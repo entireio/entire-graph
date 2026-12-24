@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=8 relations=25 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "a.dart" Dart
+symbol Dart:a.dart:class:Item 1-7 "class Item"
+symbol Dart:a.dart:method:Item.Item 3-3 "Item(this.sku)" qualified "Item.Item" in Dart:a.dart:class:Item
+symbol Dart:a.dart:method:Item.empty 4-4 "factory Item.empty()" qualified "Item.empty" in Dart:a.dart:class:Item
+symbol Dart:a.dart:method:Item.label 6-6 "String get label" qualified "Item.label" in Dart:a.dart:class:Item
+symbol Dart:a.dart:class:Order 8-13 "class Order"
+symbol Dart:a.dart:method:Order.first 10-10 "Item first()" qualified "Order.first" in Dart:a.dart:class:Order
+symbol Dart:a.dart:method:Order.second 11-11 "Item second()" qualified "Order.second" in Dart:a.dart:class:Order
+symbol Dart:a.dart:method:Order.third 12-12 "String third(Item i)" qualified "Order.third" in Dart:a.dart:class:Order
+CALLS Dart:a.dart:method:Order.first -> Dart:a.dart:method:Item.empty exact 0.92 file/symbol
+CONSTRUCTS Dart:a.dart:method:Item.empty -> Dart:a.dart:class:Item exact 0.92 file/symbol
+CONSTRUCTS Dart:a.dart:method:Order.second -> Dart:a.dart:class:Item exact 0.92 file/symbol
+CONTAINS Dart:a.dart:class:Item -> Dart:a.dart:method:Item.Item exact 1 file/symbol
+CONTAINS Dart:a.dart:class:Item -> Dart:a.dart:method:Item.empty exact 1 file/symbol
+CONTAINS Dart:a.dart:class:Item -> Dart:a.dart:method:Item.label exact 1 file/symbol
+CONTAINS Dart:a.dart:class:Order -> Dart:a.dart:method:Order.first exact 1 file/symbol
+CONTAINS Dart:a.dart:class:Order -> Dart:a.dart:method:Order.second exact 1 file/symbol
+CONTAINS Dart:a.dart:class:Order -> Dart:a.dart:method:Order.third exact 1 file/symbol
+DATA_FLOWS Dart:a.dart:method:Item.Item -> Dart:a.dart:method:Order.second name_only 0.62 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:class:Item exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:class:Order exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Item.Item exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Item.empty exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Item.label exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Order.first exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Order.second exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:method:Order.third exact 1 file/symbol
+PARAM_TYPE Dart:a.dart:method:Order.third -> Dart:a.dart:class:Item exact 0.85 file/symbol
+RETURNS_TYPE Dart:a.dart:method:Order.first -> Dart:a.dart:class:Item exact 0.85 file/symbol
+RETURNS_TYPE Dart:a.dart:method:Order.second -> Dart:a.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:a.dart:method:Item.empty -> Dart:a.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:a.dart:method:Order.first -> Dart:a.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:a.dart:method:Order.second -> Dart:a.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:a.dart:method:Order.third -> Dart:a.dart:class:Item exact 0.85 file/symbol
+records sha256 26ca7b086da2cb15c252254bbb6157f8df3fbba0c6481004ff712f56acf224db

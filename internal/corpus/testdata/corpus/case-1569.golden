@@ -1,0 +1,29 @@
+stats files=4 parsed=4 symbols=7 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+file "t.py" Python
+file "use.py" Python
+external external:import:fastapi import "fastapi"
+external external:import:fastapi.StreamingResponse import "fastapi.StreamingResponse"
+external external:symbol:fastapi.StreamingResponse symbol "fastapi.StreamingResponse"
+symbol Python:a.py:class:Config 1-2 "class Config"
+symbol Python:b.py:class:Config 1-2 "class Config"
+symbol Python:t.py:class:StreamingResponse 1-2 "class StreamingResponse"
+symbol Python:t.py:class:Local 4-5 "class Local"
+symbol Python:t.py:function:same 7-8 "def same()"
+symbol Python:use.py:function:amb 3-4 "def amb()"
+symbol Python:use.py:function:ext 6-7 "def ext()"
+CALLS Python:use.py:function:ext -> external:symbol:fastapi.StreamingResponse import_external 0.78 external/external
+CONSTRUCTS Python:t.py:function:same -> Python:t.py:class:Local exact 0.92 file/symbol
+DATA_FLOWS Python:t.py:class:Local -> Python:t.py:function:same exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Config exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:class:Config exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:class:Local exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:class:StreamingResponse exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:same exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:amb exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:ext exact 1 file/symbol
+IMPORTS file:use.py -> external:import:fastapi name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:fastapi.StreamingResponse name_only 0.8 external/external
+records sha256 1507181c606c4d15b3374a1f14c5bb95083f983d21eece386eabc68b08bc9f2a

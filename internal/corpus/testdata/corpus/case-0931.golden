@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "foo.lua" Lua
+symbol Lua:foo.lua:function:Foo.bar 1-2 "function Foo.bar()" qualified "Foo.bar"
+symbol Lua:foo.lua:function:Foo._bar 2-3 "function Foo._bar()" qualified "Foo._bar"
+symbol Lua:foo.lua:function:Foo.helper 3-4 "function Foo.helper() end" qualified "Foo.helper"
+symbol Lua:foo.lua:function:Foo.other 4-5 "function Foo.other() end" qualified "Foo.other"
+CALLS Lua:foo.lua:function:Foo._bar -> Lua:foo.lua:function:Foo.other exact 0.92 file/symbol
+CALLS Lua:foo.lua:function:Foo.bar -> Lua:foo.lua:function:Foo.helper exact 0.92 file/symbol
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo._bar exact 1 file/symbol
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.bar exact 1 file/symbol
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.helper exact 1 file/symbol
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.other exact 1 file/symbol
+records sha256 4349982d6b4b439b354eb8514f4b5490d239aef247ca701a742977a9e82c4096

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "c.ts" 173
+export class Ctx {
+  #run() {}
+  run() { this.#run(); }
+  #only() {}
+  go() { this.#only(); }
+}
+export class Base { only() {} }
+export class Sub extends Base { #only() {} }
+
+file "use.ts" 89
+import { Ctx, Sub } from './c';
+export function u(c: Ctx, s: Sub) { c.run(); s.only(); }
+

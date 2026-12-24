@@ -1,0 +1,16 @@
+fixture-archive v1
+file "app/javascript/mods/Widget.js" 39
+export function widget() { return 1; }
+
+file "app/javascript/mods/rel.js" 36
+export function rel() { return 1; }
+
+file "app/javascript/packs/dashboard.js" 167
+import { widget } from 'mods/Widget.js';
+import { widget as w2 } from 'mods/Widget';
+import { rel } from '../mods/rel.js';
+export function dash() { widget(); rel(); }
+
+file "jsconfig.json" 51
+{"compilerOptions": {"baseUrl": "app/javascript"}}
+

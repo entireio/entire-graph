@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "preferred/foo.ts" TypeScript
+file "src/d.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:preferred/foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:src/d.ts:function:d 2-2 "function d()"
+CALLS TypeScript:src/d.ts:function:d -> TypeScript:preferred/foo.ts:function:foo import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:preferred/foo.ts:function:foo -> TypeScript:src/d.ts:function:d import_resolved 0.75 module/symbol
+DEFINES file:preferred/foo.ts -> TypeScript:preferred/foo.ts:function:foo exact 1 file/symbol
+DEFINES file:src/d.ts -> TypeScript:src/d.ts:function:d exact 1 file/symbol
+IMPORTS file:src/d.ts -> file:preferred/foo.ts import_resolved 0.9 module/file
+records sha256 2a49f56caf65bcecb89310be337df8978b2a79e8920ba7dcab77456a19fa9036

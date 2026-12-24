@@ -1,0 +1,14 @@
+fixture-archive v1
+file "Form1.Designer.cs" 67
+namespace F { public partial class Form1 { public void B() { } } }
+
+file "Form1.cs" 136
+namespace F { public partial class Form1 { public int Fact(int n) { return n <= 1 ? 1 : n * Fact(n - 1); } public void A() { B(); } } }
+
+file "r.py" 57
+def fact(n):
+    return 1 if n <= 1 else n * fact(n - 1)
+
+file "r.ts" 83
+export function tfact(n: number): number { return n <= 1 ? 1 : n * tfact(n - 1); }
+

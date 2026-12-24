@@ -1,0 +1,19 @@
+fixture-archive v1
+file "child/c.py" 29
+def child_fn():
+    return 1
+
+file "parent/.gitmodules" 46
+[submodule "lib"]
+	path = lib
+	url = ../child
+
+file "parent/lib/c.py" 29
+def child_fn():
+    return 1
+
+file "parent/p.py" 66
+from lib.c import child_fn
+def parent_fn():
+    return child_fn()
+

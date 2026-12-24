@@ -1,0 +1,11 @@
+fixture-archive v1
+file "n.ts" 149
+export function outer() {
+  function inner() {}
+  const arrow = () => {};
+  inner();
+  arrow();
+}
+function top() {}
+export function ctl() { top(); }
+

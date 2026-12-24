@@ -1,0 +1,25 @@
+fixture-archive v1
+file "aliased.py" 62
+from ws import Workspace as WS
+
+
+def aliased():
+    WS.open()
+
+file "control.py" 63
+from ws import Workspace
+
+
+def control():
+    Workspace.open()
+
+file "ws.py" 119
+class Workspace:
+    @classmethod
+    def open(cls):
+        return None
+
+class Door:
+    def open(self):
+        pass
+

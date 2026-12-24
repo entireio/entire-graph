@@ -1,0 +1,21 @@
+fixture-archive v1
+file "repo-feature/Core/IThing.cs" 61
+namespace Acme.Core;
+public interface IThing { void Run(); }
+
+file "repo-feature/Infra/Thing.cs" 151
+using Acme.Core;
+namespace Acme.Infra;
+public class Thing : IThing { public void Run() {} }
+public class Use { public void Go(IThing t) { t.Run(); } }
+
+file "repo/Core/IThing.cs" 61
+namespace Acme.Core;
+public interface IThing { void Run(); }
+
+file "repo/Infra/Thing.cs" 151
+using Acme.Core;
+namespace Acme.Infra;
+public class Thing : IThing { public void Run() {} }
+public class Use { public void Go(IThing t) { t.Run(); } }
+

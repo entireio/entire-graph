@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "wrappers.py" Python
+external external:import:werkzeug.wrappers import "werkzeug.wrappers"
+external external:type:RequestBase type "RequestBase"
+symbol Python:wrappers.py:class:Request 4-5 "class Request(RequestBase)"
+symbol Python:wrappers.py:function:mk 7-8 "def mk()"
+DEFINES file:wrappers.py -> Python:wrappers.py:class:Request exact 1 file/symbol
+DEFINES file:wrappers.py -> Python:wrappers.py:function:mk exact 1 file/symbol
+EXTENDS Python:wrappers.py:class:Request -> external:type:RequestBase name_only 0.8 external/external
+IMPORTS file:wrappers.py -> external:import:werkzeug.wrappers name_only 0.8 external/external
+INHERITS Python:wrappers.py:class:Request -> external:type:RequestBase name_only 0.8 external/external
+records sha256 4c624a329a118a40a53ba70f149032f0d37b70a478f2c4d1f2ce06455a33ce35

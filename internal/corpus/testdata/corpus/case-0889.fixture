@@ -1,0 +1,20 @@
+fixture-archive v1
+file "app/controller.js" 351
+import { item, entry, value } from '../web/helpers.js';
+export function remove(item) {
+  setTimeout(function () { item(); register(item); });
+}
+export function each(list) {
+  list.forEach((entry) => { run(() => { entry(); }); });
+}
+export function control() {
+  setTimeout(function () { value(); });
+}
+function register(x) {}
+function run(f) { f(); }
+
+file "web/helpers.js" 113
+export function item() { return 1; }
+export function entry() { return 2; }
+export function value() { return 3; }
+

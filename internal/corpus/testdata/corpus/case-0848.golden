@@ -1,0 +1,28 @@
+stats files=4 parsed=4 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "AssetGenerator.js" JavaScript
+file "Esm.ts" TypeScript
+file "EsmBase.ts" TypeScript
+file "Generator.js" JavaScript
+external external:type:Base type "Base"
+symbol JavaScript:AssetGenerator.js:class:AssetGenerator 2-4 "class AssetGenerator extends Generator"
+symbol JavaScript:AssetGenerator.js:method:AssetGenerator.go 3-3 "go()" qualified "AssetGenerator.go" in JavaScript:AssetGenerator.js:class:AssetGenerator
+symbol TypeScript:Esm.ts:class:Esm 2-2 "class Esm extends Base"
+symbol TypeScript:EsmBase.ts:class:EsmBase 1-1 "class EsmBase"
+symbol JavaScript:Generator.js:class:Generator 1-3 "class Generator"
+symbol JavaScript:Generator.js:method:Generator.generate 2-2 "generate()" qualified "Generator.generate" in JavaScript:Generator.js:class:Generator
+CONTAINS JavaScript:AssetGenerator.js:class:AssetGenerator -> JavaScript:AssetGenerator.js:method:AssetGenerator.go exact 1 file/symbol
+CONTAINS JavaScript:Generator.js:class:Generator -> JavaScript:Generator.js:method:Generator.generate exact 1 file/symbol
+DEFINES file:AssetGenerator.js -> JavaScript:AssetGenerator.js:class:AssetGenerator exact 1 file/symbol
+DEFINES file:AssetGenerator.js -> JavaScript:AssetGenerator.js:method:AssetGenerator.go exact 1 file/symbol
+DEFINES file:Esm.ts -> TypeScript:Esm.ts:class:Esm exact 1 file/symbol
+DEFINES file:EsmBase.ts -> TypeScript:EsmBase.ts:class:EsmBase exact 1 file/symbol
+DEFINES file:Generator.js -> JavaScript:Generator.js:class:Generator exact 1 file/symbol
+DEFINES file:Generator.js -> JavaScript:Generator.js:method:Generator.generate exact 1 file/symbol
+EXTENDS JavaScript:AssetGenerator.js:class:AssetGenerator -> JavaScript:Generator.js:class:Generator name_only 0.85 module/symbol
+EXTENDS TypeScript:Esm.ts:class:Esm -> external:type:Base name_only 0.8 external/external
+IMPORTS file:AssetGenerator.js -> file:Generator.js import_resolved 0.95 module/file
+IMPORTS file:Esm.ts -> file:EsmBase.ts import_resolved 0.95 module/file
+INHERITS JavaScript:AssetGenerator.js:class:AssetGenerator -> JavaScript:Generator.js:class:Generator name_only 0.85 module/symbol
+INHERITS TypeScript:Esm.ts:class:Esm -> external:type:Base name_only 0.8 external/external
+records sha256 39f2eb265a63999094d11e23b066e3073f79a2eb86686e5b3cf0062d648ac2fe

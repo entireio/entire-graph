@@ -1,0 +1,20 @@
+fixture-archive v1
+file "a.zig" 288
+fn helper(x: i32) i32 {
+    return x + 1;
+}
+const Point = struct {
+    const Inner = struct {
+        pub fn deep() i32 {
+            return helper(2);
+        }
+    };
+};
+pub fn viaFn() i32 {
+    return Point.Inner.deep();
+}
+test "plain" {
+    _ = Point.Inner.deep();
+    _ = viaFn();
+}
+

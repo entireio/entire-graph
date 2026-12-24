@@ -1,0 +1,9 @@
+fixture-archive v1
+file "bad1.py" 19
+def (((:
+  @@@ ???
+
+file "bad2.go" 26
+class {{{ ;;; 
+ func ( = 
+

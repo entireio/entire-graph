@@ -1,0 +1,12 @@
+fixture-archive v1
+file "Reload.h" 49
+@protocol Reload <NSObject>
+- (void)reload;
+@end
+
+file "Use.m" 76
+#import "Reload.h"
+@implementation Use
+- (void)go { [Reload reload]; }
+@end
+

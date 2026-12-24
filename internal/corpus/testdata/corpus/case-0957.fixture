@@ -1,0 +1,23 @@
+fixture-archive v1
+file "Company/Apps/Team/__init__.py" 0
+
+file "Company/Apps/Team/core.py" 24
+def xyz():
+    return 1
+
+file "Company/Apps/Team/jobs/__init__.py" 0
+
+file "Company/Apps/Team/jobs/run.py" 126
+from Company.Apps.Team.core import xyz
+from ..core import xyz as rel
+
+def go():
+    return xyz()
+
+def go2():
+    return rel()
+
+file "Company/Apps/__init__.py" 0
+
+file "Company/__init__.py" 0
+

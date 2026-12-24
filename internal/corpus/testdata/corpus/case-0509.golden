@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:function:a 1-1 "void a()"
+symbol C++:a.cpp:function:b 2-2 "void b()"
+symbol C++:a.cpp:class:Foo 3-7 "class Foo"
+symbol C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 5-5 "Foo()" qualified "Foo.Foo" in C++:a.cpp:class:Foo
+symbol C++:a.cpp:method:Foo.Foo#sig:a003019954ff8360 6-6 "~Foo()" qualified "Foo.Foo" in C++:a.cpp:class:Foo
+CALLS C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 -> C++:a.cpp:function:a exact 0.92 file/symbol
+CALLS C++:a.cpp:method:Foo.Foo#sig:a003019954ff8360 -> C++:a.cpp:function:b exact 0.92 file/symbol
+CONTAINS C++:a.cpp:class:Foo -> C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 exact 1 file/symbol
+CONTAINS C++:a.cpp:class:Foo -> C++:a.cpp:method:Foo.Foo#sig:a003019954ff8360 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Foo exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:a exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:b exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Foo.Foo#sig:a003019954ff8360 exact 1 file/symbol
+records sha256 bbde10e37ecf37c5e1dafd65cf645029f2ac4618b116e30f6902444331f789cb

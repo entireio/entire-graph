@@ -1,0 +1,18 @@
+fixture-archive v1
+file "c.sql" 537
+-- CREATE TABLE ghost (id INTEGER REFERENCES users(id));
+/* CREATE FUNCTION phantom() RETURNS void AS $$ SELECT 1; $$ LANGUAGE sql; */
+CREATE TABLE users (id INTEGER PRIMARY KEY);
+CREATE TABLE notes (
+    id INTEGER PRIMARY KEY,
+    body TEXT DEFAULT 'REFERENCES users(id) CREATE TABLE fake (x INT)',
+    "references users" INTEGER
+);
+CREATE FUNCTION helper() RETURNS INTEGER AS $$ SELECT 1; $$ LANGUAGE sql;
+CREATE FUNCTION main_fn() RETURNS INTEGER AS $$
+BEGIN
+    -- helper();
+    RETURN length('helper()');
+END;
+$$ LANGUAGE plpgsql;
+

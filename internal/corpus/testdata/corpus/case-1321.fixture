@@ -1,0 +1,14 @@
+fixture-archive v1
+file "other/far.js" 41
+export function far(){ return helper() }
+
+file "src/a/user.js" 77
+import { helper } from "./util.js"
+export function useA(){ return helper() }
+
+file "src/a/util.js" 37
+export function helper(){ return 1 }
+
+file "src/b/util.js" 37
+export function helper(){ return 2 }
+

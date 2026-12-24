@@ -1,0 +1,30 @@
+fixture-archive v1
+file "cuda.cu" 114
+__global__ void saxpy(int n, float a, float *x, float *y) { }
+void launch() { saxpy<<<1, 256>>>(1, 2.0f, 0, 0); }
+
+file "cudaq.cpp" 251
+#define __global__
+#define __device__
+__device__ float sq(float x) { return x * x; }
+__global__ void saxpy2(int n, float a, float *x, float *y) { sq(a); }
+void launch2() { saxpy2<<<1, 256>>>(1, 2.0f, 0, 0); }
+void launch3() { saxpy2(1, 2.0f, 0, 0); }
+
+file "k.cpp" 253
+#define AFFINE_KERNEL(NAME, TYPE) \
+    void NAME##_##TYPE() {}
+
+AFFINE_KERNEL(foo, float);
+
+#define DEFINE_HANDLER(NAME) void handle_##NAME() { }
+DEFINE_HANDLER(open)
+
+void plain() {}
+
+void caller() {
+    plain();
+    foo_float();
+    handle_open();
+}
+

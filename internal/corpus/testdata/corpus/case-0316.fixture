@@ -1,0 +1,30 @@
+fixture-archive v1
+file "package.json" 59
+{"name":"root","private":true,"workspaces":["packages/*"]}
+
+file "packages/app/package.json" 82
+{"name":"@acme/app","version":"1.0.0","dependencies":{"@acme/lib":"workspace:*"}}
+
+file "packages/app/src/main.ts" 127
+import { root } from "@acme/lib";
+import { mock } from "@acme/lib/testing";
+export function main() { return root() + mock(); }
+
+file "packages/lib/dist/index.d.ts" 40
+export declare function root(): number;
+
+file "packages/lib/dist/index.js" 37
+export function root() { return 0; }
+
+file "packages/lib/dist/testing/index.js" 37
+export function mock() { return 0; }
+
+file "packages/lib/package.json" 222
+{"name":"@acme/lib","version":"1.0.0","main":"./dist/index.js","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.js"},"./testing":{"types":"./dist/testing/index.d.ts","import":"./dist/testing/index.js"}}}
+
+file "packages/lib/src/index.ts" 37
+export function root() { return 0; }
+
+file "packages/lib/src/testing/index.ts" 37
+export function mock() { return 0; }
+

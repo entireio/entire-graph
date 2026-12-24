@@ -1,0 +1,36 @@
+fixture-archive v1
+file ".gitignore" 14
+.build/
+dist/
+
+file "package.json" 59
+{"name":"root","private":true,"workspaces":["packages/*"]}
+
+file "packages/app/package.json" 90
+{"name":"app","dependencies":{"@scope/lib-a":"workspace:*","@scope/lib-c":"workspace:*"}}
+
+file "packages/app/src/main.ts" 189
+import { rootFn } from '@scope/lib-a';
+import { subFn } from '@scope/lib-a/sub';
+import { ctlFn } from '@scope/lib-c';
+export function go(): number { return rootFn() + subFn() + ctlFn(); }
+
+file "packages/lib-a/package.json" 103
+{"name":"@scope/lib-a","exports":{".":{"import":"./.build/src/index.js"},"./sub":"./dist/src/sub.js"}}
+
+file "packages/lib-a/src/index.ts" 47
+export function rootFn(): number { return 1; }
+
+file "packages/lib-a/src/sub.ts" 46
+export function subFn(): number { return 2; }
+
+file "packages/lib-c/package.json" 58
+{"name":"@scope/lib-c","exports":{".":"./dist/index.js"}}
+
+file "packages/lib-c/src/index.ts" 46
+export function ctlFn(): number { return 3; }
+
+file "pnpm-workspace.yaml" 27
+packages:
+  - "packages/*"
+

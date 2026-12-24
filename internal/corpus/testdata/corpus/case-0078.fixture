@@ -1,0 +1,15 @@
+fixture-archive v1
+file "c.clj" 337
+(ns c)
+(defn target [x] x)
+(defn real-call [x] (target x))
+(defn quoted [x] '(target 1))
+(defn in-comment [x] (comment (target 2)) x)
+(defn discarded [x] #_(target 3) x)
+(defn none [x] x)
+(defprotocol P (pm [this]))
+(defrecord R [a] P (pm [this] (target a)))
+(deftype T [a] P (pm [this] a))
+(defn ctor [] (->R 1))
+(defn ctor2 [] (R. 1))
+

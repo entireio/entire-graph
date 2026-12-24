@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=9 relations=24 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Ext.cs" C#
+file "Svc.cs" C#
+symbol C#:Ext.cs:class:StringExtensions 2-5 "public static class StringExtensions"
+symbol C#:Ext.cs:method:StringExtensions.Mask 3-3 "public static string Mask(this string v)" qualified "StringExtensions.Mask" in C#:Ext.cs:class:StringExtensions
+symbol C#:Ext.cs:method:StringExtensions.Shine 4-4 "public static void Shine(this Widget w)" qualified "StringExtensions.Shine" in C#:Ext.cs:class:StringExtensions
+symbol C#:Ext.cs:class:Widget 6-6 "public class Widget"
+symbol C#:Svc.cs:class:Svc 3-8 "public class Svc"
+symbol C#:Svc.cs:method:Svc.A 4-4 "public string A(string value)" qualified "Svc.A" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.B 5-5 "public string B(int v)" qualified "Svc.B" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.C 6-6 "public void C(Widget w)" qualified "Svc.C" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.D 7-7 "public string D(string value)" qualified "Svc.D" in C#:Svc.cs:class:Svc
+CALLS C#:Svc.cs:method:Svc.A -> C#:Ext.cs:method:StringExtensions.Mask name_only 0.7 module/symbol
+CALLS C#:Svc.cs:method:Svc.C -> C#:Ext.cs:method:StringExtensions.Shine name_only 0.7 module/symbol
+CALLS C#:Svc.cs:method:Svc.D -> C#:Ext.cs:method:StringExtensions.Mask type_inferred 0.82 module/symbol
+CONTAINS C#:Ext.cs:class:StringExtensions -> C#:Ext.cs:method:StringExtensions.Mask exact 1 file/symbol
+CONTAINS C#:Ext.cs:class:StringExtensions -> C#:Ext.cs:method:StringExtensions.Shine exact 1 file/symbol
+CONTAINS C#:Ext.cs:class:Widget -> C#:Ext.cs:method:StringExtensions.Shine exact 0.9 extension/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.A exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.B exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.C exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.D exact 1 file/symbol
+DEFINES file:Ext.cs -> C#:Ext.cs:class:StringExtensions exact 1 file/symbol
+DEFINES file:Ext.cs -> C#:Ext.cs:class:Widget exact 1 file/symbol
+DEFINES file:Ext.cs -> C#:Ext.cs:method:StringExtensions.Mask exact 1 file/symbol
+DEFINES file:Ext.cs -> C#:Ext.cs:method:StringExtensions.Shine exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:class:Svc exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.A exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.B exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.C exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.D exact 1 file/symbol
+IMPORTS file:Svc.cs -> file:Ext.cs import_resolved 0.86 module/file
+PARAM_TYPE C#:Ext.cs:method:StringExtensions.Shine -> C#:Ext.cs:class:Widget import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Svc.cs:method:Svc.C -> C#:Ext.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:Ext.cs:method:StringExtensions.Shine -> C#:Ext.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:Svc.cs:method:Svc.C -> C#:Ext.cs:class:Widget import_resolved 0.85 module/symbol
+records sha256 fb2466ea73a646f4a2b52e6da9bad93023ce432d009738a9dc7358287044ebc1

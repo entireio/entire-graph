@@ -1,0 +1,31 @@
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "conn.ts" TypeScript
+file "room.ts" TypeScript
+symbol TypeScript:conn.ts:class:Conn 2-6 "class Conn"
+symbol TypeScript:conn.ts:method:Conn.constructor 3-3 "constructor(private host: GameRoom)" qualified "Conn.constructor" in TypeScript:conn.ts:class:Conn
+symbol TypeScript:conn.ts:method:Conn.disconnect 4-4 "disconnect()" qualified "Conn.disconnect" in TypeScript:conn.ts:class:Conn
+symbol TypeScript:conn.ts:method:Conn.direct 5-5 "direct()" qualified "Conn.direct" in TypeScript:conn.ts:class:Conn
+symbol TypeScript:room.ts:class:GameRoom 1-1 "class GameRoom"
+symbol TypeScript:room.ts:method:GameRoom.endGame 1-1 "endGame()" qualified "GameRoom.endGame" in TypeScript:room.ts:class:GameRoom
+symbol TypeScript:room.ts:class:Host 2-2 "class Host"
+symbol TypeScript:room.ts:method:Host.endGame 2-2 "static endGame()" qualified "Host.endGame" in TypeScript:room.ts:class:Host
+CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:Host.endGame type_inferred 0.82 module/symbol
+CALLS TypeScript:conn.ts:method:Conn.disconnect -> TypeScript:room.ts:method:GameRoom.endGame type_inferred 0.8 module/symbol
+CONTAINS TypeScript:conn.ts:class:Conn -> TypeScript:conn.ts:method:Conn.constructor exact 1 file/symbol
+CONTAINS TypeScript:conn.ts:class:Conn -> TypeScript:conn.ts:method:Conn.direct exact 1 file/symbol
+CONTAINS TypeScript:conn.ts:class:Conn -> TypeScript:conn.ts:method:Conn.disconnect exact 1 file/symbol
+CONTAINS TypeScript:room.ts:class:GameRoom -> TypeScript:room.ts:method:GameRoom.endGame exact 1 file/symbol
+CONTAINS TypeScript:room.ts:class:Host -> TypeScript:room.ts:method:Host.endGame exact 1 file/symbol
+DEFINES file:conn.ts -> TypeScript:conn.ts:class:Conn exact 1 file/symbol
+DEFINES file:conn.ts -> TypeScript:conn.ts:method:Conn.constructor exact 1 file/symbol
+DEFINES file:conn.ts -> TypeScript:conn.ts:method:Conn.direct exact 1 file/symbol
+DEFINES file:conn.ts -> TypeScript:conn.ts:method:Conn.disconnect exact 1 file/symbol
+DEFINES file:room.ts -> TypeScript:room.ts:class:GameRoom exact 1 file/symbol
+DEFINES file:room.ts -> TypeScript:room.ts:class:Host exact 1 file/symbol
+DEFINES file:room.ts -> TypeScript:room.ts:method:GameRoom.endGame exact 1 file/symbol
+DEFINES file:room.ts -> TypeScript:room.ts:method:Host.endGame exact 1 file/symbol
+IMPORTS file:conn.ts -> file:room.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:GameRoom import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:conn.ts:method:Conn.constructor -> TypeScript:room.ts:class:GameRoom import_resolved 0.85 module/symbol
+records sha256 6c248424584f2025beb76552bc2a3106aac8fd1e53f00aa3bc1bda75e8252adb

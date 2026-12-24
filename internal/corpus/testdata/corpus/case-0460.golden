@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "k.sh" Bash
+symbol Bash:k.sh:function:ok 2-2 "ok()"
+symbol Bash:k.sh:function:first 3-3 "first()"
+symbol Bash:k.sh:function:main 4-10 "main()"
+CALLS Bash:k.sh:function:main -> Bash:k.sh:function:first exact 0.92 file/symbol
+CALLS Bash:k.sh:function:main -> Bash:k.sh:function:ok exact 0.92 file/symbol
+DEFINES file:k.sh -> Bash:k.sh:function:first exact 1 file/symbol
+DEFINES file:k.sh -> Bash:k.sh:function:main exact 1 file/symbol
+DEFINES file:k.sh -> Bash:k.sh:function:ok exact 1 file/symbol
+records sha256 68afb561a6053c35eb3ab5d4aa772a2be2751a2d5bbf882ddc469997b00202ef

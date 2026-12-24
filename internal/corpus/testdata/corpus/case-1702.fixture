@@ -1,0 +1,22 @@
+fixture-archive v1
+file "src/prod.ts" 82
+import { service } from "./service";
+export function prod() { return service(); }
+
+file "src/service.test.ts" 116
+import { service } from "./service";
+test("x", () => { service(); });
+export function helperInTest() { service(); }
+
+file "src/service.ts" 40
+export function service() { return 1; }
+
+file "src/testing.ts" 85
+import { service } from "./service";
+export function testing() { return service(); }
+
+file "tests/test_a.py" 40
+from x import y
+def test_it():
+    pass
+

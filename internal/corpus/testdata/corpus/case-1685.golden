@@ -1,0 +1,31 @@
+stats files=4 parsed=4 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages Java=semantic
+file "com/acme/Ext.java" Java
+file "com/acme/Main.java" Java
+file "com/acme/util/Other.java" Java
+file "com/acme/util/Strings.java" Java
+external external:import:com.google.common.base.Strings import "com.google.common.base.Strings"
+symbol Java:com/acme/Ext.java:class:Ext 3-5 "public class Ext"
+symbol Java:com/acme/Ext.java:method:Ext.go 4-4 "String go(String s)" qualified "Ext.go" in Java:com/acme/Ext.java:class:Ext
+symbol Java:com/acme/Main.java:class:Main 3-5 "public class Main"
+symbol Java:com/acme/Main.java:method:Main.run 4-4 "String run(String s)" qualified "Main.run" in Java:com/acme/Main.java:class:Main
+symbol Java:com/acme/util/Other.java:class:Other 2-4 "public final class Other"
+symbol Java:com/acme/util/Other.java:method:Other.trim 3-3 "public static String trim(String s)" qualified "Other.trim" in Java:com/acme/util/Other.java:class:Other
+symbol Java:com/acme/util/Strings.java:class:Strings 2-4 "public final class Strings"
+symbol Java:com/acme/util/Strings.java:method:Strings.trim 3-3 "public static String trim(String s)" qualified "Strings.trim" in Java:com/acme/util/Strings.java:class:Strings
+CALLS Java:com/acme/Main.java:method:Main.run -> Java:com/acme/util/Strings.java:method:Strings.trim type_inferred 0.82 module/symbol
+CONTAINS Java:com/acme/Ext.java:class:Ext -> Java:com/acme/Ext.java:method:Ext.go exact 1 file/symbol
+CONTAINS Java:com/acme/Main.java:class:Main -> Java:com/acme/Main.java:method:Main.run exact 1 file/symbol
+CONTAINS Java:com/acme/util/Other.java:class:Other -> Java:com/acme/util/Other.java:method:Other.trim exact 1 file/symbol
+CONTAINS Java:com/acme/util/Strings.java:class:Strings -> Java:com/acme/util/Strings.java:method:Strings.trim exact 1 file/symbol
+DEFINES file:com/acme/Ext.java -> Java:com/acme/Ext.java:class:Ext exact 1 file/symbol
+DEFINES file:com/acme/Ext.java -> Java:com/acme/Ext.java:method:Ext.go exact 1 file/symbol
+DEFINES file:com/acme/Main.java -> Java:com/acme/Main.java:class:Main exact 1 file/symbol
+DEFINES file:com/acme/Main.java -> Java:com/acme/Main.java:method:Main.run exact 1 file/symbol
+DEFINES file:com/acme/util/Other.java -> Java:com/acme/util/Other.java:class:Other exact 1 file/symbol
+DEFINES file:com/acme/util/Other.java -> Java:com/acme/util/Other.java:method:Other.trim exact 1 file/symbol
+DEFINES file:com/acme/util/Strings.java -> Java:com/acme/util/Strings.java:class:Strings exact 1 file/symbol
+DEFINES file:com/acme/util/Strings.java -> Java:com/acme/util/Strings.java:method:Strings.trim exact 1 file/symbol
+IMPORTS file:com/acme/Ext.java -> external:import:com.google.common.base.Strings name_only 0.8 external/external
+IMPORTS file:com/acme/Main.java -> file:com/acme/util/Strings.java import_resolved 0.9 module/file
+records sha256 dafa5a853315e189f39bcb27d54cc04338103965d96b07330461a9b516efad31

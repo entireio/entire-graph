@@ -1,0 +1,13 @@
+fixture-archive v1
+file "c.hpp" 104
+#define RUN_ONCE(x) /* run it */ do { \
+    x; \
+  } while (0)
+inline int real_function() { return 1; }
+
+file "c_control.hpp" 91
+#define RUN_ONCE(x) do { \
+    x; \
+  } while (0)
+inline int real_function() { return 1; }
+

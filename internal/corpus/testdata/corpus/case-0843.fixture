@@ -1,0 +1,15 @@
+fixture-archive v1
+file "info.ts" 376
+export class ExportsInfo {
+  leafPub() { return 1; }
+  leafPriv() { return 2; }
+  leafHash() { return 3; }
+  updateHash() { return this.leafPub(); }
+  _updateHash() { return this.leafPriv(); }
+  close() { return this.leafPub(); }
+  #close() { return this.leafHash(); }
+  set() { return 1; }
+  $set() { return 2; }
+  run() { this._updateHash(); this.#close(); this.$set(); }
+}
+

@@ -1,0 +1,28 @@
+fixture-archive v1
+file "src/home.ts" 222
+import { AuthService, formatName } from "./service";
+
+export class Home {
+  auth: AuthService = new AuthService();
+
+  title(): string { return formatName(" home "); }
+
+  ready(): boolean { return this.auth.signedIn(); }
+}
+
+file "src/service.test.ts" 286
+import { formatName } from "./service";
+
+describe("formatName", () => {
+  it("trims", () => { expect(formatName(" a ")).toBe("a"); });
+  it("keeps inner spaces", () => { expect(formatName(" a b ")).toBe("a b"); });
+  it("handles empty", () => { expect(formatName("")).toBe(""); });
+});
+
+file "src/service.ts" 142
+export class AuthService {
+  signedIn(): boolean { return true; }
+}
+
+export function formatName(name: string): string { return name.trim(); }
+

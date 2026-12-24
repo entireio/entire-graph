@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.c" 186
+void Error_Handler(void) {}
+void live(void) {}
+void dead(void) {}
+void low_level_init(void) {
+  live();
+  return;
+  Error_Handler();
+}
+void ctrl(void) {
+  live();
+  if (0) { dead(); }
+}
+

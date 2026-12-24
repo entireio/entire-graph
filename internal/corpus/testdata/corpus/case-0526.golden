@@ -1,0 +1,40 @@
+stats files=1 parsed=1 symbols=10 relations=26 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:Base 1-1 "public class Base"
+symbol C#:A.cs:method:Base.Get 1-1 "protected T Get<T>(string k)" qualified "Base.Get" in C#:A.cs:class:Base
+symbol C#:A.cs:method:Base.Plain 1-1 "protected int Plain(string k)" qualified "Base.Plain" in C#:A.cs:class:Base
+symbol C#:A.cs:class:Cfg 2-9 "public class Cfg : Base"
+symbol C#:A.cs:method:Cfg.Make 3-3 "T Make<T>()" qualified "Cfg.Make" in C#:A.cs:class:Cfg
+symbol C#:A.cs:method:Cfg.Make2 4-4 "int Make2()" qualified "Cfg.Make2" in C#:A.cs:class:Cfg
+symbol C#:A.cs:method:Cfg.A 5-5 "public void A()" qualified "Cfg.A" in C#:A.cs:class:Cfg
+symbol C#:A.cs:method:Cfg.B 6-6 "public void B()" qualified "Cfg.B" in C#:A.cs:class:Cfg
+symbol C#:A.cs:method:Cfg.C 7-7 "public void C()" qualified "Cfg.C" in C#:A.cs:class:Cfg
+symbol C#:A.cs:method:Cfg.D 8-8 "public void D()" qualified "Cfg.D" in C#:A.cs:class:Cfg
+CALLS C#:A.cs:method:Cfg.A -> C#:A.cs:method:Base.Get exact 0.92 file/symbol
+CALLS C#:A.cs:method:Cfg.B -> C#:A.cs:method:Base.Get type_inferred 0.82 file/symbol
+CALLS C#:A.cs:method:Cfg.C -> C#:A.cs:method:Cfg.Make exact 0.92 file/symbol
+CALLS C#:A.cs:method:Cfg.D -> C#:A.cs:method:Base.Plain exact 0.92 file/symbol
+CALLS C#:A.cs:method:Cfg.D -> C#:A.cs:method:Cfg.Make2 exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:Base -> C#:A.cs:method:Base.Get exact 1 file/symbol
+CONTAINS C#:A.cs:class:Base -> C#:A.cs:method:Base.Plain exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cfg -> C#:A.cs:method:Cfg.A exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cfg -> C#:A.cs:method:Cfg.B exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cfg -> C#:A.cs:method:Cfg.C exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cfg -> C#:A.cs:method:Cfg.D exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cfg -> C#:A.cs:method:Cfg.Make exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cfg -> C#:A.cs:method:Cfg.Make2 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Base exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Cfg exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Base.Get exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Base.Plain exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cfg.A exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cfg.B exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cfg.C exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cfg.D exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cfg.Make exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cfg.Make2 exact 1 file/symbol
+EXTENDS C#:A.cs:class:Cfg -> C#:A.cs:class:Base exact 0.7 file/symbol
+INHERITS C#:A.cs:class:Cfg -> C#:A.cs:class:Base exact 0.7 file/symbol
+SIMILAR_TO C#:A.cs:method:Base.Get -> C#:A.cs:method:Base.Plain pattern 1 workspace/symbol
+records sha256 76316f00146845ee2337c4927d9e85218f139056b04832386a5ed4e4bec685c3

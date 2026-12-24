@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:trait:Lonely 1-4 "pub trait Lonely"
+symbol Rust:src/lib.rs:method:Lonely.only_signature 2-2 "fn only_signature(&self) -> u8" qualified "Lonely.only_signature" in Rust:src/lib.rs:trait:Lonely
+symbol Rust:src/lib.rs:method:Lonely.with_default 3-3 "fn with_default(&self) -> u8" qualified "Lonely.with_default" in Rust:src/lib.rs:trait:Lonely
+symbol Rust:src/lib.rs:trait:Greeter 5-5 "pub trait Greeter"
+symbol Rust:src/lib.rs:method:Greeter.greet 5-5 "fn greet(&self) -> String" qualified "Greeter.greet" in Rust:src/lib.rs:trait:Greeter
+symbol Rust:src/lib.rs:struct:Alice 6-6 "pub struct Alice"
+symbol Rust:src/lib.rs:method:Alice.greet 7-7 "fn greet(&self) -> String" qualified "Alice.greet" in Rust:src/lib.rs:struct:Alice
+CONTAINS Rust:src/lib.rs:struct:Alice -> Rust:src/lib.rs:method:Alice.greet exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Greeter -> Rust:src/lib.rs:method:Greeter.greet exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Lonely -> Rust:src/lib.rs:method:Lonely.only_signature exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Lonely -> Rust:src/lib.rs:method:Lonely.with_default exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Alice.greet exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Greeter.greet exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Lonely.only_signature exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Lonely.with_default exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Alice exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Greeter exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Lonely exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Alice -> Rust:src/lib.rs:trait:Greeter exact 0.9 file/symbol
+OVERRIDES Rust:src/lib.rs:method:Alice.greet -> Rust:src/lib.rs:method:Greeter.greet exact 0.85 module/symbol
+records sha256 34da7a7039b9822f1163957d32ec12c71e50cb994bc682e1d431d58347bc3862

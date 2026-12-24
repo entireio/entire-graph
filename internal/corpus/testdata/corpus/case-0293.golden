@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "app.ts" TypeScript
+file "notif.ts" TypeScript
+external external:import:expo-notifications import "expo-notifications"
+external external:symbol:expo-notifications.scheduleNotificationAsync symbol "expo-notifications.scheduleNotificationAsync"
+symbol TypeScript:app.ts:function:go 2-2 "function go()"
+symbol TypeScript:notif.ts:class:Notifications 1-3 "class Notifications"
+symbol TypeScript:notif.ts:method:Notifications.scheduleNotificationAsync 2-2 "static scheduleNotificationAsync()" qualified "Notifications.scheduleNotificationAsync" in TypeScript:notif.ts:class:Notifications
+CALLS TypeScript:app.ts:function:go -> external:symbol:expo-notifications.scheduleNotificationAsync import_external 0.78 external/external
+CONTAINS TypeScript:notif.ts:class:Notifications -> TypeScript:notif.ts:method:Notifications.scheduleNotificationAsync exact 1 file/symbol
+DEFINES file:app.ts -> TypeScript:app.ts:function:go exact 1 file/symbol
+DEFINES file:notif.ts -> TypeScript:notif.ts:class:Notifications exact 1 file/symbol
+DEFINES file:notif.ts -> TypeScript:notif.ts:method:Notifications.scheduleNotificationAsync exact 1 file/symbol
+IMPORTS file:app.ts -> external:import:expo-notifications name_only 0.8 external/external
+records sha256 02c00b91c31737e9e37cf9f8725cb27b4ee4f45833588f26c55bb579bc72a263

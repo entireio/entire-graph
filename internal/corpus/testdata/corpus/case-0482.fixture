@@ -1,0 +1,13 @@
+fixture-archive v1
+file ".graphignore" 8
+link.py
+
+file "b.py" 27
+def target():
+    return 1
+
+file "c.py" 52
+from b import target
+def use():
+    return target()
+

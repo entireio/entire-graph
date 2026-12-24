@@ -1,0 +1,39 @@
+fixture-archive v1
+file "Outer.cs" 107
+public class OuterCs {
+    void A() { B(); }
+    void B() {}
+    class Inner {
+        void B() {}
+    }
+}
+
+file "Outer.java" 112
+public class Outer {
+    void a() { b(); }
+    void b() {}
+    static class Inner {
+        void b() {}
+    }
+}
+
+file "Outer.scala" 108
+class OuterSc {
+  def a(): Unit = { b() }
+  def b(): Unit = {}
+  class Inner {
+    def b(): Unit = {}
+  }
+}
+
+file "outer.cpp" 123
+class OuterCpp {
+public:
+    void a() { b(); }
+    void b() {}
+    class Inner {
+    public:
+        void b() {}
+    };
+};
+

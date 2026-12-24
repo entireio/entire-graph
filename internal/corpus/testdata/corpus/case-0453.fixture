@@ -1,0 +1,24 @@
+fixture-archive v1
+file "Base.java" 100
+public abstract class Base {
+    public abstract int run();
+    public int helper() { return 1; }
+}
+
+file "Caller.java" 125
+public class Caller {
+    public int drive(Base b) { return b.run(); }
+    public int direct(Sub s) { return s.helper(); }
+}
+
+file "Sub.java" 83
+public class Sub extends Base {
+    @Override
+    public int run() { return 2; }
+}
+
+file "shapes.ts" 180
+export class Shape { area(): number { return 0; } }
+export class Circle extends Shape { area(): number { return 3; } }
+export function total(s: Shape): number { return s.area(); }
+

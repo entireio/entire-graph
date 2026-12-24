@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=10 relations=24 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "main.ts" TypeScript
+symbol TypeScript:main.ts:class:Animal 1-1 "class Animal"
+symbol TypeScript:main.ts:method:Animal.speak 1-1 "speak()" qualified "Animal.speak" in TypeScript:main.ts:class:Animal
+symbol TypeScript:main.ts:type:Ctor 2-2 "type Ctor = new (...a: any[]) => {}"
+symbol TypeScript:main.ts:function:Walker 3-5 "function Walker<T extends Ctor>(Base: T)"
+symbol TypeScript:main.ts:class:Walker 4-4 "class extends Base" in TypeScript:main.ts:function:Walker
+symbol TypeScript:main.ts:method:Walker.walk 4-4 "walk()" qualified "Walker.walk" in TypeScript:main.ts:class:Walker
+symbol TypeScript:main.ts:class:Dog 6-8 "class Dog extends Walker(Animal)"
+symbol TypeScript:main.ts:method:Dog.go 7-7 "go()" qualified "Dog.go" in TypeScript:main.ts:class:Dog
+symbol TypeScript:main.ts:class:Cat 9-11 "class Cat extends Animal"
+symbol TypeScript:main.ts:method:Cat.go 10-10 "go()" qualified "Cat.go" in TypeScript:main.ts:class:Cat
+CALLS TypeScript:main.ts:method:Cat.go -> TypeScript:main.ts:method:Animal.speak type_inferred 0.82 file/symbol
+CALLS TypeScript:main.ts:method:Dog.go -> TypeScript:main.ts:method:Walker.walk type_inferred 0.82 file/symbol
+CONTAINS TypeScript:main.ts:class:Animal -> TypeScript:main.ts:method:Animal.speak exact 1 file/symbol
+CONTAINS TypeScript:main.ts:class:Cat -> TypeScript:main.ts:method:Cat.go exact 1 file/symbol
+CONTAINS TypeScript:main.ts:class:Dog -> TypeScript:main.ts:method:Dog.go exact 1 file/symbol
+CONTAINS TypeScript:main.ts:class:Walker -> TypeScript:main.ts:method:Walker.walk exact 1 file/symbol
+CONTAINS TypeScript:main.ts:function:Walker -> TypeScript:main.ts:class:Walker exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Animal exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Cat exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Dog exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Walker exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:Walker exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Animal.speak exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Cat.go exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Dog.go exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Walker.walk exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:type:Ctor exact 1 file/symbol
+EXTENDS TypeScript:main.ts:class:Cat -> TypeScript:main.ts:class:Animal exact 0.9 file/symbol
+EXTENDS TypeScript:main.ts:class:Dog -> TypeScript:main.ts:class:Animal exact 0.9 file/symbol
+EXTENDS TypeScript:main.ts:class:Dog -> TypeScript:main.ts:class:Walker exact 0.9 file/symbol
+INHERITS TypeScript:main.ts:class:Cat -> TypeScript:main.ts:class:Animal exact 0.9 file/symbol
+INHERITS TypeScript:main.ts:class:Dog -> TypeScript:main.ts:class:Animal exact 0.9 file/symbol
+INHERITS TypeScript:main.ts:class:Dog -> TypeScript:main.ts:class:Walker exact 0.9 file/symbol
+USES_TYPE TypeScript:main.ts:function:Walker -> TypeScript:main.ts:type:Ctor exact 0.85 file/symbol
+records sha256 9879c65095b8020c471be5378012e25e1d381e8bb6f72948ba321140eb79a806

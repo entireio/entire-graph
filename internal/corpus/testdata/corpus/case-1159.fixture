@@ -1,0 +1,23 @@
+fixture-archive v1
+file "dep.ts" 123
+export class Broadcaster { broadcast() {} }
+export class Lib { clear() {} }
+export interface LoggerService { log(): void }
+
+file "runner.ts" 599
+import { Broadcaster, Lib, LoggerService } from './dep';
+export class Base {
+  lib: Lib;
+  constructor(protected elements: Lib) {}
+}
+export class Runner extends Base {
+  broadcaster;
+  constructor(b: Broadcaster, e: Lib) { super(e); this.broadcaster = new Broadcaster(); }
+  get localInstance(): LoggerService { return null as any; }
+  a() { this.broadcaster.broadcast(); }
+  b() { this.localInstance.log(); }
+  c() { this.lib.clear(); }
+  d() { const { lib } = this; lib.clear(); }
+}
+export class Other { broadcaster: Lib; x() { const broadcaster = { broadcast() {} }; broadcaster.broadcast(); } }
+

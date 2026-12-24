@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a.ts" 62
+import next from 'next';
+export function a() { return next; }
+
+file "b.ts" 111
+import Image from 'next/image';
+import sub from '@scope/pkg/sub';
+export function b() { return [Image, sub]; }
+
+file "package.json" 84
+{"name":"x","dependencies":{"next":"14.0.0","react":"18.0.0","@scope/pkg":"1.0.0"}}
+
+file "tsconfig.json" 80
+{"compilerOptions":{"lib":["dom","esnext"]},"exclude":["node_modules",".next"]}
+

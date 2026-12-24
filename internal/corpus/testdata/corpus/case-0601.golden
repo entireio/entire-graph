@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file ".github/scripts/release.py" Python
+file "app.py" Python
+symbol Python:.github/scripts/release.py:function:rel 1-2 "def rel()"
+symbol Python:app.py:function:app 1-2 "def app()"
+DEFINES file:.github/scripts/release.py -> Python:.github/scripts/release.py:function:rel exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+records sha256 468985106722d2479d58d848d7453b95fcd1b79cca563602b8ba966e67978618

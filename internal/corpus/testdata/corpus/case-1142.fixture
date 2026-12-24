@@ -1,0 +1,8 @@
+fixture-archive v1
+file "ok.ts" 25
+export function fine(){}
+
+file "renamed.py" 24
+def only_fn():
+    pass
+

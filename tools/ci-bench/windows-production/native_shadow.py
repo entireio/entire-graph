@@ -22,6 +22,9 @@ COMMON = {
         "TestPathComponentsKeepsDotDot",
         "TestNormalizeSymbolRefFileRefusesUnconfirmedCaseFoldedRoot",
     },
+    "internal/corpus": {
+        "TestArchiveRoundTripIsByteExact",
+    },
     "internal/gitutil": {
         "TestChangedFilesHandlesNewlinesAndTabsInPaths",
         "TestGrepPreservesUnicodePathspecs",
@@ -127,7 +130,7 @@ def run(bundle, core, output, target, sha):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", required=True, choices=sorted(targets.TARGETS))
+    parser.add_argument("--target", required=True, choices=sorted(NATIVE))
     root = Path(os.environ["RUNNER_TEMP"])
     raise SystemExit(run(root / "bundle", root / "core", root / "shadow",
                          targets.resolve(parser.parse_args().target), os.environ["GITHUB_SHA"]))

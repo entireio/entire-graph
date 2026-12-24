@@ -1,0 +1,7 @@
+fixture-archive v1
+file "e.cpp" 119
+struct Point { int x; };
+enum class Color { Red, Green, Blue };
+enum Old { X, Y };
+Color pick() { return Color::Red; }
+

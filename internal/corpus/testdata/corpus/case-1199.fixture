@@ -1,0 +1,5 @@
+fixture-archive v1
+file "real/r.py" 28
+def real_fn():
+    return 1
+

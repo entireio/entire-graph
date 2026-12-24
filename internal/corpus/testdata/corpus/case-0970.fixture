@@ -1,0 +1,23 @@
+fixture-archive v1
+file "a.py" 215
+from client import Client, Other
+
+def rebound(c: Client):
+    c = Other()
+    return c.send()
+
+def rebound2(c: Client):
+    c = make()
+    return c.send()
+
+def lam(c: Client):
+    return map(lambda c: c.send(), [])
+
+file "client.py" 101
+class Client:
+    def send(self):
+        return 1
+class Other:
+    def send(self):
+        return 2
+

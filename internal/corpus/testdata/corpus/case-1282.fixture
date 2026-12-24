@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Helper.cpp" 120
+#include "Helper.h"
+AHelper* AHelper::FindNearest(int World)
+{
+    return nullptr;
+}
+int AHelper::Count() { return 1; }
+
+file "Helper.h" 101
+#pragma once
+class AHelper
+{
+public:
+    static AHelper* FindNearest(int World);
+    int Count();
+};
+
+file "User.cpp" 84
+#include "Helper.h"
+void UseIt(int W)
+{
+    AHelper* H = AHelper::FindNearest(W);
+}
+

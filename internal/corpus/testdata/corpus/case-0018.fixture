@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.swift" 401
+protocol Shape { func area() -> Double }
+class Base { func m() {} }
+class Kid: Base, Shape {
+    var count = 0
+    init() {}
+    func area() -> Double { return 1 }
+    func work() {
+        let q = Kid()
+        var total = 0
+        q.m()
+    }
+}
+struct Sq: Shape { func area() -> Double { return 2 } }
+extension Sq { func extra() {} }
+enum Dir: Shape { case up; func area() -> Double { return 3 } }
+

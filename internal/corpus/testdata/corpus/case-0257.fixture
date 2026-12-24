@@ -1,0 +1,12 @@
+fixture-archive v1
+file "Repo.scala" 180
+class HttpClient {
+  def get(): Int = 1
+}
+
+class Repo {
+  type Alias = Map[String, HttpClient]
+  val direct: HttpClient = new HttpClient()
+  def m(c: HttpClient): HttpClient = c
+}
+

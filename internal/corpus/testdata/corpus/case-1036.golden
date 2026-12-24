@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/mods/widget.ts" TypeScript
+file "src/packs/dash.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/mods/widget.ts:function:widget 1-1 "function widget()"
+symbol TypeScript:src/packs/dash.ts:function:dash 2-2 "function dash()"
+CALLS TypeScript:src/packs/dash.ts:function:dash -> TypeScript:src/mods/widget.ts:function:widget import_resolved 0.86 module/symbol
+DEFINES file:src/mods/widget.ts -> TypeScript:src/mods/widget.ts:function:widget exact 1 file/symbol
+DEFINES file:src/packs/dash.ts -> TypeScript:src/packs/dash.ts:function:dash exact 1 file/symbol
+IMPORTS file:src/packs/dash.ts -> file:src/mods/widget.ts import_resolved 0.88 module/file
+records sha256 56a13b97b4a385bad160518bd32f21ac4bed609fe066a54fccac2e6b36fb728f

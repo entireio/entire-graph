@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+file "c.py" Python
+symbol Python:a.py:function:log 1-2 "def log(msg)"
+symbol Python:b.py:function:log 1-2 "def log(msg)"
+symbol Python:c.py:function:run 1-2 "def run()"
+DEFINES file:a.py -> Python:a.py:function:log exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:log exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:run exact 1 file/symbol
+SIMILAR_TO Python:a.py:function:log -> Python:b.py:function:log pattern 1 workspace/symbol
+records sha256 20561702db61da9e8897d3385fa46ab759a16744d90ec2e1e5dda21d41ad49dc

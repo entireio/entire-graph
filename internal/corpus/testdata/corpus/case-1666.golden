@@ -1,0 +1,31 @@
+stats files=6 parsed=6 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "alt.go" Go
+file "go.mod" Go Module
+file "main.go" Go
+file "pkg/other/other.go" Go
+file "pkg/util/format.go" Go
+file "pkg/util/helper.go" Go
+external external:import:fmt import "fmt"
+external external:symbol:fmt.Println symbol "fmt.Println"
+symbol Go:alt.go:function:alt 5-7 "func alt() string"
+symbol Go Module:go.mod:module:example.com/app 1-1 "module example.com/app"
+symbol Go:main.go:function:run 9-11 "func run()"
+symbol Go:pkg/other/other.go:function:Helper 3-3 "func Helper() int"
+symbol Go:pkg/other/other.go:function:Format 5-5 "func Format() string"
+symbol Go:pkg/util/format.go:function:Format 3-3 "func Format() string"
+symbol Go:pkg/util/helper.go:function:Helper 3-3 "func Helper() int"
+CALLS Go:alt.go:function:alt -> Go:pkg/util/format.go:function:Format import_resolved 0.84 module/symbol
+CALLS Go:main.go:function:run -> external:symbol:fmt.Println import_external 0.78 external/external
+CALLS Go:main.go:function:run -> Go:pkg/util/helper.go:function:Helper import_resolved 0.84 module/symbol
+DEFINES file:alt.go -> Go:alt.go:function:alt exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
+DEFINES file:main.go -> Go:main.go:function:run exact 1 file/symbol
+DEFINES file:pkg/other/other.go -> Go:pkg/other/other.go:function:Format exact 1 file/symbol
+DEFINES file:pkg/other/other.go -> Go:pkg/other/other.go:function:Helper exact 1 file/symbol
+DEFINES file:pkg/util/format.go -> Go:pkg/util/format.go:function:Format exact 1 file/symbol
+DEFINES file:pkg/util/helper.go -> Go:pkg/util/helper.go:function:Helper exact 1 file/symbol
+IMPORTS file:alt.go -> file:pkg/util/format.go import_resolved 0.93 module/file
+IMPORTS file:main.go -> external:import:fmt name_only 0.8 external/external
+IMPORTS file:main.go -> file:pkg/util/format.go import_resolved 0.93 module/file
+records sha256 e0e3ca5268e67fa69a39fd0a57cf479cbbbfe5265d464d6b5deb31cd3882ca21

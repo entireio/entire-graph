@@ -1,0 +1,34 @@
+fixture-archive v1
+file "types.php" 317
+<?php
+namespace App;
+class ParamT {}
+class RetT {}
+class PropT {}
+class UnionA {}
+class UnionB {}
+class NewT {}
+class InstT {}
+class ConstT { const LIMIT = 3; }
+class ClassRefT {}
+class StaticT { public static function make() {} public static $count = 0; }
+class CatchT extends \Exception {}
+enum Status { case On; }
+
+file "user.php" 569
+<?php
+namespace App;
+class User {
+    private PropT $prop;
+    public function p(ParamT $a) {}
+    public function r(): RetT { return null; }
+    public function u(UnionA|UnionB $x) {}
+    public function n() { return new NewT(); }
+    public function i($x) { return $x instanceof InstT; }
+    public function c() { return ConstT::LIMIT; }
+    public function k() { return ClassRefT::class; }
+    public function s() { StaticT::make(); return StaticT::$count; }
+    public function t() { try { } catch (CatchT $e) { } }
+    public function e() { return Status::On; }
+}
+

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "app/mods/widget.js" 39
+export function widget() { return 1; }
+
+file "app/packs/dash.js" 73
+import { widget } from '@m/widget';
+export function dash() { widget(); }
+
+file "jsconfig.json" 73
+{"compilerOptions": {"baseUrl": ".", "paths": {"@m/*": ["app/mods/*"]}}}
+

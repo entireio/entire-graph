@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=10 relations=19 partial_failures=0 completeness=ok
+languages YAML=semantic
+file "chart/values.yaml" YAML
+file "ci.yml" YAML
+file "deployment.yaml" YAML
+external external:config:kubernetes/apiVersion config "kubernetes/apiVersion"
+external external:config:kubernetes/deployment.web config "kubernetes/deployment.web"
+external external:config:kubernetes/kind config "kubernetes/kind"
+external external:config:kubernetes/metadata config "kubernetes/metadata"
+external external:config:kubernetes/spec config "kubernetes/spec"
+symbol YAML:chart/values.yaml:section:replicaCount 1-1 "section replicaCount"
+symbol YAML:chart/values.yaml:section:image 2-4 "section image"
+symbol YAML:chart/values.yaml:section:service 5-7 "section service"
+symbol YAML:ci.yml:section:on 2-2 "section on"
+symbol YAML:ci.yml:job:jobs.build 4-8 "job jobs.build" qualified "jobs.build"
+symbol YAML:deployment.yaml:resource:Deployment.web 1-7 "kubernetes resource Deployment.web" qualified "Deployment.web"
+symbol YAML:deployment.yaml:section:apiVersion 1-1 "section apiVersion" in YAML:deployment.yaml:resource:Deployment.web
+symbol YAML:deployment.yaml:section:kind 2-2 "section kind" in YAML:deployment.yaml:resource:Deployment.web
+symbol YAML:deployment.yaml:section:metadata 3-4 "section metadata" in YAML:deployment.yaml:resource:Deployment.web
+symbol YAML:deployment.yaml:section:spec 5-7 "section spec" in YAML:deployment.yaml:resource:Deployment.web
+CONFIGURES YAML:deployment.yaml:resource:Deployment.web -> external:config:kubernetes/deployment.web pattern 0.9 external/config
+CONFIGURES YAML:deployment.yaml:section:apiVersion -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:deployment.yaml:section:kind -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:deployment.yaml:section:metadata -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:deployment.yaml:section:spec -> external:config:kubernetes/spec pattern 0.75 external/config
+CONTAINS YAML:deployment.yaml:resource:Deployment.web -> YAML:deployment.yaml:section:apiVersion exact 1 file/symbol
+CONTAINS YAML:deployment.yaml:resource:Deployment.web -> YAML:deployment.yaml:section:kind exact 1 file/symbol
+CONTAINS YAML:deployment.yaml:resource:Deployment.web -> YAML:deployment.yaml:section:metadata exact 1 file/symbol
+CONTAINS YAML:deployment.yaml:resource:Deployment.web -> YAML:deployment.yaml:section:spec exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:image exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:replicaCount exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:service exact 1 file/symbol
+DEFINES file:ci.yml -> YAML:ci.yml:job:jobs.build exact 1 file/symbol
+DEFINES file:ci.yml -> YAML:ci.yml:section:on exact 1 file/symbol
+DEFINES file:deployment.yaml -> YAML:deployment.yaml:resource:Deployment.web exact 1 file/symbol
+DEFINES file:deployment.yaml -> YAML:deployment.yaml:section:apiVersion exact 1 file/symbol
+DEFINES file:deployment.yaml -> YAML:deployment.yaml:section:kind exact 1 file/symbol
+DEFINES file:deployment.yaml -> YAML:deployment.yaml:section:metadata exact 1 file/symbol
+DEFINES file:deployment.yaml -> YAML:deployment.yaml:section:spec exact 1 file/symbol
+records sha256 35be3871c75e72a54fd9fa729f2df5990f72ccb178fb4e5f17353976f2ade82d

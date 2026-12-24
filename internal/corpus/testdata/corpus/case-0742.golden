@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "rec.py" Python
+symbol Python:rec.py:function:fact 1-2 "def fact(n)"
+DEFINES file:rec.py -> Python:rec.py:function:fact exact 1 file/symbol
+records sha256 7230bb0ad8e607cdd6535405f95d720d4fe0ef1570b88a027047ac11347f7f44

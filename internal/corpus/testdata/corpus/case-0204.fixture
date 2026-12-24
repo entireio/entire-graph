@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.php" 289
+<?php
+class TimeConstant {
+    const HOUR_IN_SECONDS = 3600;
+    const DAY_IN_SECONDS = 86400;
+}
+enum Status { case Active; case Inactive; }
+class CacheService {
+    public function ttl(): int { return TimeConstant::HOUR_IN_SECONDS; }
+    public function st() { return Status::Active; }
+}
+

@@ -1,0 +1,46 @@
+stats files=4 parsed=4 symbols=13 relations=26 partial_failures=0 completeness=ok
+languages Java=semantic
+file "com/acme/Box.java" Java
+file "com/acme/File.java" Java
+file "com/acme/Nested.java" Java
+file "com/acme/Use.java" Java
+symbol Java:com/acme/Box.java:class:Box 2-3 "public class Box<T>"
+symbol Java:com/acme/File.java:class:File 2-3 "public class File"
+symbol Java:com/acme/Nested.java:class:Nested 2-14 "public class Nested"
+symbol Java:com/acme/Nested.java:class:Alpha 3-6 "static class Alpha" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526 4-5 "static class Builder" in Java:com/acme/Nested.java:class:Alpha
+symbol Java:com/acme/Nested.java:class:Beta 7-10 "static class Beta" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 8-9 "static class Builder" in Java:com/acme/Nested.java:class:Beta
+symbol Java:com/acme/Nested.java:method:Nested.mk 11-13 "Object mk()" qualified "Nested.mk" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Use.java:class:Use 2-15 "public class Use"
+symbol Java:com/acme/Use.java:method:Use.raw 3-5 "Object raw()" qualified "Use.raw" in Java:com/acme/Use.java:class:Use
+symbol Java:com/acme/Use.java:method:Use.explicit 6-8 "Object explicit()" qualified "Use.explicit" in Java:com/acme/Use.java:class:Use
+symbol Java:com/acme/Use.java:method:Use.diamond 9-11 "Object diamond()" qualified "Use.diamond" in Java:com/acme/Use.java:class:Use
+symbol Java:com/acme/Use.java:method:Use.qualified 12-14 "Object qualified()" qualified "Use.qualified" in Java:com/acme/Use.java:class:Use
+CONSTRUCTS Java:com/acme/Nested.java:method:Nested.mk -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 import_resolved 0.86 module/symbol
+CONSTRUCTS Java:com/acme/Use.java:method:Use.diamond -> Java:com/acme/Box.java:class:Box import_resolved 0.86 module/symbol
+CONSTRUCTS Java:com/acme/Use.java:method:Use.explicit -> Java:com/acme/Box.java:class:Box import_resolved 0.86 module/symbol
+CONSTRUCTS Java:com/acme/Use.java:method:Use.raw -> Java:com/acme/Box.java:class:Box import_resolved 0.86 module/symbol
+CONTAINS Java:com/acme/Nested.java:class:Alpha -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Beta -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Alpha exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Beta exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:method:Nested.mk exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.diamond exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.explicit exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.qualified exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.raw exact 1 file/symbol
+DEFINES file:com/acme/Box.java -> Java:com/acme/Box.java:class:Box exact 1 file/symbol
+DEFINES file:com/acme/File.java -> Java:com/acme/File.java:class:File exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Alpha exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Beta exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Nested exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:method:Nested.mk exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:class:Use exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.diamond exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.explicit exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.qualified exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.raw exact 1 file/symbol
+records sha256 79a51ea463e8c4d491948ce1348941a0f9a14894f5d9484cb753b0a22c7dcec5

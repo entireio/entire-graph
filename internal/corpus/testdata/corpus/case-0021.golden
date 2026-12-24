@@ -1,0 +1,30 @@
+stats files=4 parsed=4 symbols=7 relations=13 partial_failures=3 completeness=unsafe
+languages Go=semantic JavaScript=semantic Python=semantic
+failure E_PARSE_DEPTH_EXCEEDED "deep.go"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted"
+failure E_PARSE_DEPTH_EXCEEDED "deep.js"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted; also: AST nesting exceeded the 5000-level walk limit during relation construction"
+failure E_PARSE_DEPTH_EXCEEDED "deep.py"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted"
+file "deep.go" Go
+file "deep.js" JavaScript
+file "deep.py" Python
+file "ok.py" Python
+symbol Go:deep.go:function:Deep 2-40002 "func Deep() int"
+symbol Go:deep.go:function:After 40003-40003 "func After() int"
+symbol JavaScript:deep.js:function:deepjs 1-40003 "function deepjs()"
+symbol JavaScript:deep.js:function:afterjs 40004-40004 "function afterjs()"
+symbol Python:deep.py:function:deep 1-40004 "def deep()"
+symbol Python:deep.py:function:after 40006-40007 "def after()"
+symbol Python:ok.py:function:fine 1-2 "def fine()"
+CALLS Go:deep.go:function:After -> Go:deep.go:function:Deep exact 0.92 file/symbol
+CALLS JavaScript:deep.js:function:afterjs -> JavaScript:deep.js:function:deepjs exact 0.92 file/symbol
+CALLS Python:deep.py:function:after -> Python:deep.py:function:deep exact 0.92 file/symbol
+DATA_FLOWS Go:deep.go:function:Deep -> Go:deep.go:function:After exact 0.75 file/symbol
+DATA_FLOWS JavaScript:deep.js:function:deepjs -> JavaScript:deep.js:function:afterjs exact 0.75 file/symbol
+DATA_FLOWS Python:deep.py:function:deep -> Python:deep.py:function:after exact 0.75 file/symbol
+DEFINES file:deep.go -> Go:deep.go:function:After exact 1 file/symbol
+DEFINES file:deep.go -> Go:deep.go:function:Deep exact 1 file/symbol
+DEFINES file:deep.js -> JavaScript:deep.js:function:afterjs exact 1 file/symbol
+DEFINES file:deep.js -> JavaScript:deep.js:function:deepjs exact 1 file/symbol
+DEFINES file:deep.py -> Python:deep.py:function:after exact 1 file/symbol
+DEFINES file:deep.py -> Python:deep.py:function:deep exact 1 file/symbol
+DEFINES file:ok.py -> Python:ok.py:function:fine exact 1 file/symbol
+records sha256 0d01fcfb411d645541925b7da32211e019834c4c106379bb7e061c8477163e3d

@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages PowerShell=semantic Python=semantic
+file "a.py" Python
+file "mod.ps1" PowerShell
+symbol Python:a.py:function:py_one 1-2 "def py_one()"
+symbol PowerShell:mod.ps1:function:Get-Widget 1-4 "function Get-Widget"
+symbol PowerShell:mod.ps1:function:Invoke-Frob 5-5 "function Invoke-Frob"
+CALLS PowerShell:mod.ps1:function:Get-Widget -> PowerShell:mod.ps1:function:Invoke-Frob exact 0.95 file/symbol
+DEFINES file:a.py -> Python:a.py:function:py_one exact 1 file/symbol
+DEFINES file:mod.ps1 -> PowerShell:mod.ps1:function:Get-Widget exact 1 file/symbol
+DEFINES file:mod.ps1 -> PowerShell:mod.ps1:function:Invoke-Frob exact 1 file/symbol
+records sha256 4953252d9643089c5c9ae7f863e44583d5739f94eeb37569ffb27e8fc34380fb

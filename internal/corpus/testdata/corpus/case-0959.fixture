@@ -1,0 +1,13 @@
+fixture-archive v1
+file "src/a.ts" 59
+export class AlphaClient { nonce(): number { return 1; } }
+
+file "src/b.ts" 58
+export class BetaClient { nonce(): number { return 2; } }
+
+file "src/run.ts" 206
+import { BetaClient } from "./b";
+export function run() { const c = new BetaClient(); return c.nonce(); }
+export function no_such_symbol_helper() { return format(); }
+export function format() { return 1; }
+

@@ -1,0 +1,22 @@
+fixture-archive v1
+file "hard/__init__.py" 0
+
+file "hard/conditional.py" 96
+def function_local_import(n):
+    from hard.shadowed import process
+    return process([0] * n)
+
+file "hard/shadow_other.py" 76
+def process(xs):
+    return xs
+
+def other_caller():
+    return process([2])
+
+file "hard/shadowed.py" 70
+def process(xs):
+    return xs
+
+def caller():
+    return process([1])
+

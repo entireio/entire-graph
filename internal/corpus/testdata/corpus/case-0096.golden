@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=6 relations=17 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+file "Z.cs" C#
+symbol C#:A.cs:class:Cart 2-5 "public class Cart"
+symbol C#:A.cs:method:Cart.Add 3-3 "public void Add()" qualified "Cart.Add" in C#:A.cs:class:Cart
+symbol C#:A.cs:method:Cart.Recount 4-4 "public void Recount()" qualified "Cart.Recount" in C#:A.cs:class:Cart
+symbol C#:Z.cs:class:User 2-5 "public class User"
+symbol C#:Z.cs:method:User.Run 3-3 "public void Run()" qualified "User.Run" in C#:Z.cs:class:User
+symbol C#:Z.cs:method:User.Make 4-4 "public Cart Make(Cart x)" qualified "User.Make" in C#:Z.cs:class:User
+CALLS C#:A.cs:method:Cart.Add -> C#:A.cs:method:Cart.Recount exact 0.92 file/symbol
+CALLS C#:Z.cs:method:User.Run -> C#:A.cs:method:Cart.Add type_inferred 0.85 module/symbol
+CALLS C#:Z.cs:method:User.Run -> C#:A.cs:method:Cart.Recount type_inferred 0.85 module/symbol
+CONSTRUCTS C#:Z.cs:method:User.Run -> C#:A.cs:class:Cart import_resolved 0.86 module/symbol
+CONTAINS C#:A.cs:class:Cart -> C#:A.cs:method:Cart.Add exact 1 file/symbol
+CONTAINS C#:A.cs:class:Cart -> C#:A.cs:method:Cart.Recount exact 1 file/symbol
+CONTAINS C#:Z.cs:class:User -> C#:Z.cs:method:User.Make exact 1 file/symbol
+CONTAINS C#:Z.cs:class:User -> C#:Z.cs:method:User.Run exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Cart exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cart.Add exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Cart.Recount exact 1 file/symbol
+DEFINES file:Z.cs -> C#:Z.cs:class:User exact 1 file/symbol
+DEFINES file:Z.cs -> C#:Z.cs:method:User.Make exact 1 file/symbol
+DEFINES file:Z.cs -> C#:Z.cs:method:User.Run exact 1 file/symbol
+PARAM_TYPE C#:Z.cs:method:User.Make -> C#:A.cs:class:Cart import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Z.cs:method:User.Make -> C#:A.cs:class:Cart import_resolved 0.85 module/symbol
+USES_TYPE C#:Z.cs:method:User.Make -> C#:A.cs:class:Cart import_resolved 0.85 module/symbol
+records sha256 5045b2bf13186cd6b2a4983744ae02118857f4cdeb7cfe7e8d62087bdf295084

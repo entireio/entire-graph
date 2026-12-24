@@ -1,0 +1,13 @@
+fixture-archive v1
+file "p.jl" 134
+abstract type Shape{T} end
+struct Box{T}
+    v::T
+end
+struct Sq{T} <: Shape{T}
+    s::T
+end
+struct Plain <: Shape{Int}
+    s::Int
+end
+

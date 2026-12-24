@@ -1,0 +1,38 @@
+stats files=8 parsed=8 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m1.py" Python
+file "m2.py" Python
+file "m3.py" Python
+file "pk2/__init__.py" Python
+file "pk2/sub.py" Python
+file "pkg/__init__.py" Python
+file "pkg/sub.py" Python
+file "util.py" Python
+symbol Python:m1.py:function:a 5-6 "def a()"
+symbol Python:m1.py:function:b 8-9 "def b()"
+symbol Python:m1.py:function:c 11-12 "def c()"
+symbol Python:m2.py:function:d 3-4 "def d()"
+symbol Python:m3.py:function:e 3-5 "def e()"
+symbol Python:pk2/__init__.py:function:sub 1-2 "def sub()"
+symbol Python:pk2/sub.py:function:f 1-2 "def f()"
+symbol Python:pkg/sub.py:function:f 1-2 "def f()"
+symbol Python:util.py:function:resolve_plan 1-2 "def resolve_plan()"
+CALLS Python:m1.py:function:a -> Python:pkg/sub.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:m1.py:function:b -> Python:pkg/sub.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:m1.py:function:c -> Python:pkg/sub.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:m2.py:function:d -> Python:pk2/__init__.py:function:sub import_resolved 0.86 module/symbol
+DATA_FLOWS Python:pk2/__init__.py:function:sub -> Python:m2.py:function:d import_resolved 0.75 module/symbol
+DEFINES file:m1.py -> Python:m1.py:function:a exact 1 file/symbol
+DEFINES file:m1.py -> Python:m1.py:function:b exact 1 file/symbol
+DEFINES file:m1.py -> Python:m1.py:function:c exact 1 file/symbol
+DEFINES file:m2.py -> Python:m2.py:function:d exact 1 file/symbol
+DEFINES file:m3.py -> Python:m3.py:function:e exact 1 file/symbol
+DEFINES file:pk2/__init__.py -> Python:pk2/__init__.py:function:sub exact 1 file/symbol
+DEFINES file:pk2/sub.py -> Python:pk2/sub.py:function:f exact 1 file/symbol
+DEFINES file:pkg/sub.py -> Python:pkg/sub.py:function:f exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:function:resolve_plan exact 1 file/symbol
+IMPORTS file:m1.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:m1.py -> file:pkg/sub.py import_resolved 0.88 module/file
+IMPORTS file:m2.py -> file:pk2/__init__.py import_resolved 0.88 module/file
+IMPORTS file:m3.py -> file:util.py import_resolved 0.88 module/file
+records sha256 ed383551e3a9d3d797367a56eab99f5243135112117c1498f70e5ecb58bc1367

@@ -1,0 +1,50 @@
+fixture-archive v1
+file "app.py" 229
+from lib import f, Widget, public_g
+import lib
+
+
+def use_f():
+    return f()
+
+
+def use_w():
+    return Widget()
+
+
+def use_g():
+    return public_g()
+
+
+def use_mod():
+    return lib.f()
+
+
+def typed(w: Widget):
+    return w.spin()
+
+file "lib/__init__.py" 60
+from .impl import f, Widget
+from .impl import g as public_g
+
+file "lib/impl.py" 99
+def f():
+    return 1
+
+
+def g():
+    return 2
+
+
+class Widget:
+    def spin(self):
+        return 3
+
+file "other/impl2.py" 47
+def f():
+    return 9
+
+
+class Widget:
+    pass
+

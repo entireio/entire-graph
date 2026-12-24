@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Visual Basic .NET=semantic
+file "h.vb" Visual Basic .NET
+symbol Visual Basic .NET:h.vb:document:h 1-12 "visual basic .net document h"
+symbol Visual Basic .NET:h.vb:namespace:Demo 1-11 "Namespace Demo" in Visual Basic .NET:h.vb:document:h
+symbol Visual Basic .NET:h.vb:module:Demo.Helpers 2-5 "Public Module Helpers" qualified "Demo.Helpers" in Visual Basic .NET:h.vb:namespace:Demo
+symbol Visual Basic .NET:h.vb:method:Demo.Helpers.Log 3-4 "Public Sub Log()" qualified "Demo.Helpers.Log" in Visual Basic .NET:h.vb:module:Demo.Helpers
+symbol Visual Basic .NET:h.vb:class:Demo.Service 6-10 "Public Class Service" qualified "Demo.Service" in Visual Basic .NET:h.vb:namespace:Demo
+symbol Visual Basic .NET:h.vb:method:Demo.Service.Run 7-9 "Public Sub Run()" qualified "Demo.Service.Run" in Visual Basic .NET:h.vb:class:Demo.Service
+CALLS Visual Basic .NET:h.vb:method:Demo.Service.Run -> Visual Basic .NET:h.vb:method:Demo.Helpers.Log exact 0.9 module/symbol
+CONTAINS Visual Basic .NET:h.vb:class:Demo.Service -> Visual Basic .NET:h.vb:method:Demo.Service.Run exact 1 file/symbol
+CONTAINS Visual Basic .NET:h.vb:document:h -> Visual Basic .NET:h.vb:namespace:Demo exact 1 file/symbol
+CONTAINS Visual Basic .NET:h.vb:module:Demo.Helpers -> Visual Basic .NET:h.vb:method:Demo.Helpers.Log exact 1 file/symbol
+CONTAINS Visual Basic .NET:h.vb:namespace:Demo -> Visual Basic .NET:h.vb:class:Demo.Service exact 1 file/symbol
+CONTAINS Visual Basic .NET:h.vb:namespace:Demo -> Visual Basic .NET:h.vb:module:Demo.Helpers exact 1 file/symbol
+DEFINES file:h.vb -> Visual Basic .NET:h.vb:class:Demo.Service exact 1 file/symbol
+DEFINES file:h.vb -> Visual Basic .NET:h.vb:document:h exact 1 file/symbol
+DEFINES file:h.vb -> Visual Basic .NET:h.vb:method:Demo.Helpers.Log exact 1 file/symbol
+DEFINES file:h.vb -> Visual Basic .NET:h.vb:method:Demo.Service.Run exact 1 file/symbol
+DEFINES file:h.vb -> Visual Basic .NET:h.vb:module:Demo.Helpers exact 1 file/symbol
+DEFINES file:h.vb -> Visual Basic .NET:h.vb:namespace:Demo exact 1 file/symbol
+records sha256 257f88d9c5aaa55e07aab8e3662ed5cae7fac092bbda383b104bdf597efef7fc

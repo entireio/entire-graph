@@ -1,0 +1,16 @@
+fixture-archive v1
+file "A.cs" 479
+namespace N1 { public class OrderPlaced { public long Id { get; set; } } public class Cache {} }
+namespace N2 { public class Cache {} }
+namespace N3 {
+  using N1;
+  public class Gen<T> {}
+  public class Publisher {
+    public void Publish(long id) { Send(new OrderPlaced { Id = id }); }
+    private void Send(object payload) { }
+    public void G() { var g = new Gen<string>(); }
+    public void Q() { var c = new N2.Cache(); }
+    public void A() { var c = new Cache(); }
+  }
+}
+

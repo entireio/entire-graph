@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=8 relations=11 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "schema.ts" TypeScript
+external external:graphql:query users graphql "query users"
+symbol TypeScript:schema.ts:variable:SeatInput 1-1 "SeatInput = { parse(x: unknown) { return x; } }"
+symbol TypeScript:schema.ts:method:parse#sig:93e4f5034d381988 1-1 "parse(x: unknown)"
+symbol TypeScript:schema.ts:variable:Thing 2-2 "Thing = { parse(x: unknown) { return x; }, run() { return 1; } }"
+symbol TypeScript:schema.ts:method:parse#sig:93e4f5034d381988#2 2-2 "parse(x: unknown)"
+symbol TypeScript:schema.ts:method:run 2-2 "run()"
+symbol TypeScript:schema.ts:variable:Query 3-3 "Query = { users() { return []; } }"
+symbol TypeScript:schema.ts:graphql_resolver:Query.users 3-3 "GraphQL resolver query users" qualified "Query.users" in TypeScript:schema.ts:variable:Query
+symbol TypeScript:schema.ts:method:users 3-3 "users()"
+CONTAINS TypeScript:schema.ts:variable:Query -> TypeScript:schema.ts:graphql_resolver:Query.users exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:graphql_resolver:Query.users exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:method:parse#sig:93e4f5034d381988 exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:method:parse#sig:93e4f5034d381988#2 exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:method:run exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:method:users exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:variable:Query exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:variable:SeatInput exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:variable:Thing exact 1 file/symbol
+HANDLES_GRAPHQL TypeScript:schema.ts:graphql_resolver:Query.users -> external:graphql:query users pattern 0.85 external/graphql
+SIMILAR_TO TypeScript:schema.ts:method:parse#sig:93e4f5034d381988#2 -> TypeScript:schema.ts:method:run pattern 1 workspace/symbol
+records sha256 8a7ae1bda6f3f4f5668bfd29eebc8622dab35c749e28c40c1c79cf538c0f7736

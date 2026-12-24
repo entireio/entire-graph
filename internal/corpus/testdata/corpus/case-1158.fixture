@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a/context.ts" 35
+export class Context { text() {} }
+
+file "b/context.ts" 42
+export interface Context { text(): void }
+
+file "use.ts" 89
+import { Context } from './z/context';
+export function handler(c: Context) { c.text(); }
+
+file "z/context.ts" 35
+export class Context { text() {} }
+

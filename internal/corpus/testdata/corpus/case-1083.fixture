@@ -1,0 +1,23 @@
+fixture-archive v1
+file "src/a.rs" 177
+use crate::util::Boxed;
+pub fn a1() { Boxed::make(); }
+pub fn a2() { crate::util::Boxed::make(); }
+pub fn a3() { Helper::helper(); }
+pub fn a4() { std::vec::Vec::<u8>::new(); }
+
+file "src/lib.rs" 40
+pub mod util;
+pub mod other;
+pub mod a;
+
+file "src/other.rs" 66
+pub struct Other;
+impl Other { pub fn make() -> Other { Other } }
+
+file "src/util.rs" 120
+pub struct Boxed;
+impl Boxed { pub fn make() -> Boxed { Boxed } }
+pub struct Helper;
+impl Helper { pub fn helper() {} }
+

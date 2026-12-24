@@ -1,0 +1,15 @@
+fixture-archive v1
+file "str.dart" 145
+const fixture = '''
+class Phantom {
+  void ghost() {}
+}
+''';
+
+class Real {
+  void build({
+    required String id,
+    int retries = 3,
+  }) {}
+}
+

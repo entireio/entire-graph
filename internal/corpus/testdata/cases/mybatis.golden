@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Java=semantic XML=inventory-only
+file "UserMapper.java" Java
+file "UserMapper.xml" XML
+external external:config:xml/mapper config "xml/mapper"
+external external:config:xml/select config "xml/select"
+symbol Java:UserMapper.java:interface:UserMapper 2-2 "public interface UserMapper"
+symbol Java:UserMapper.java:method:UserMapper.findById 2-2 "User findById(int id)" qualified "UserMapper.findById" in Java:UserMapper.java:interface:UserMapper
+symbol XML:UserMapper.xml:element:mapper 2-2 "xml element mapper"
+symbol XML:UserMapper.xml:element:select 3-3 "xml element select"
+CONFIGURES XML:UserMapper.xml:element:mapper -> external:config:xml/mapper pattern 0.65 external/config
+CONFIGURES XML:UserMapper.xml:element:select -> external:config:xml/select pattern 0.65 external/config
+CONTAINS Java:UserMapper.java:interface:UserMapper -> Java:UserMapper.java:method:UserMapper.findById exact 1 file/symbol
+DEFINES file:UserMapper.java -> Java:UserMapper.java:interface:UserMapper exact 1 file/symbol
+DEFINES file:UserMapper.java -> Java:UserMapper.java:method:UserMapper.findById exact 1 file/symbol
+DEFINES file:UserMapper.xml -> XML:UserMapper.xml:element:mapper exact 1 file/symbol
+DEFINES file:UserMapper.xml -> XML:UserMapper.xml:element:select exact 1 file/symbol
+records sha256 bab494d2c601d467e1c1e1c00ce382109295649c232116061c75db39d5cf49e2

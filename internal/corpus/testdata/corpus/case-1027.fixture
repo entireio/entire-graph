@@ -1,0 +1,16 @@
+fixture-archive v1
+file "animal.rb" 41
+class Animal
+  def speak
+    1
+  end
+end
+
+file "dog.rb" 76
+require_relative 'animal'
+class Dog < Animal
+  def bark
+    speak
+  end
+end
+

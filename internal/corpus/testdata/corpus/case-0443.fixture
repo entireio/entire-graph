@@ -1,0 +1,13 @@
+fixture-archive v1
+file "Confirmé.md" 12
+# Confirmé
+
+file "Expérience.py" 26
+def total():
+    return 1
+
+file "use.py" 59
+from Expérience import total
+def go():
+    return total()
+

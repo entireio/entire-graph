@@ -1,0 +1,31 @@
+stats files=3 parsed=3 symbols=9 relations=15 partial_failures=1 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "kernel.cu"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 12 near \"float\"; error ERROR at line 3 column 12 near \"void\"; missing identifier at line 4 column 46 near \"void launch(float* d, int n) { squareKernel<<<1, 1>>>(d, n); }\""
+file "ctl.cpp" C++
+file "kernel.cu" C++
+file "kernel.cuh" C++
+symbol C++:ctl.cpp:struct:Params2 1-1 "struct Params2"
+symbol C++:ctl.cpp:field:Params2.n 1-1 "n int" qualified "Params2.n" in C++:ctl.cpp:struct:Params2
+symbol C++:ctl.cpp:function:square2 2-2 "float square2(float x)"
+symbol C++:ctl.cpp:function:launch2 3-3 "void launch2(float* d)"
+symbol C++:kernel.cu:function:square 2-2 "__device__ float square(float x)"
+symbol C++:kernel.cu:function:squareKernel 3-3 "__global__ void squareKernel(float* d, int n)"
+symbol C++:kernel.cu:function:launch 4-4 "void launch(float* d, int n)"
+symbol C++:kernel.cuh:struct:Params 1-1 "struct Params"
+symbol C++:kernel.cuh:field:Params.n 1-1 "n int" qualified "Params.n" in C++:kernel.cuh:struct:Params
+CALLS C++:ctl.cpp:function:launch2 -> C++:ctl.cpp:function:square2 exact 0.92 file/symbol
+CALLS C++:kernel.cu:function:squareKernel -> C++:kernel.cu:function:square exact 0.92 file/symbol
+CALLS file:kernel.cuh -> C++:kernel.cu:function:launch name_only 0.68 workspace/symbol
+CONTAINS C++:ctl.cpp:struct:Params2 -> C++:ctl.cpp:field:Params2.n exact 1 file/symbol
+CONTAINS C++:kernel.cuh:struct:Params -> C++:kernel.cuh:field:Params.n exact 1 file/symbol
+DEFINES file:ctl.cpp -> C++:ctl.cpp:field:Params2.n exact 1 file/symbol
+DEFINES file:ctl.cpp -> C++:ctl.cpp:function:launch2 exact 1 file/symbol
+DEFINES file:ctl.cpp -> C++:ctl.cpp:function:square2 exact 1 file/symbol
+DEFINES file:ctl.cpp -> C++:ctl.cpp:struct:Params2 exact 1 file/symbol
+DEFINES file:kernel.cuh -> C++:kernel.cuh:field:Params.n exact 1 file/symbol
+DEFINES file:kernel.cuh -> C++:kernel.cuh:struct:Params exact 1 file/symbol
+DEFINES file:kernel.cu -> C++:kernel.cu:function:launch exact 1 file/symbol
+DEFINES file:kernel.cu -> C++:kernel.cu:function:square exact 1 file/symbol
+DEFINES file:kernel.cu -> C++:kernel.cu:function:squareKernel exact 1 file/symbol
+IMPORTS file:kernel.cu -> file:kernel.cuh import_resolved 0.95 module/file
+records sha256 313c3322f4ceccf0109f269dbddf3f8bfb0143485d98613311b8571212ef25b5

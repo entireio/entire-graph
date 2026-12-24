@@ -1,0 +1,35 @@
+fixture-archive v1
+file "app/app.go" 91
+package app
+
+import "github.com/acme/lib"
+
+func Run(c *lib.Client) int { return lib.Do() }
+
+file "app/ctl.go" 77
+package app
+
+import i "example.com/m/int"
+
+func Ctl() int { return i.Do2() }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "int/int.go" 42
+package int2
+
+func Do2() int { return 1 }
+
+file "vendor/github.com/acme/lib/lib.go" 62
+package lib
+
+type Client struct{}
+
+func Do() int { return 1 }
+
+file "vendor/modules.txt" 29
+# github.com/acme/lib v1.0.0
+

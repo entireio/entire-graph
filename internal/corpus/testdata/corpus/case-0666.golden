@@ -1,0 +1,20 @@
+stats files=5 parsed=5 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages C=semantic Python=semantic
+file "app/local.c" C
+file "app/local.h" C
+file "app/main.c" C
+file "app/pkg/rel.py" Python
+file "lib/foo.h" C
+external external:import:...outside import "...outside"
+symbol C:app/local.c:function:loc 2-2 "int loc()"
+symbol C:app/main.c:function:main 3-3 "int main()"
+symbol Python:app/pkg/rel.py:function:f 2-3 "def f()"
+CALLS C:app/main.c:function:main -> C:app/local.c:function:loc name_only 0.68 workspace/symbol
+DEFINES file:app/local.c -> C:app/local.c:function:loc exact 1 file/symbol
+DEFINES file:app/main.c -> C:app/main.c:function:main exact 1 file/symbol
+DEFINES file:app/pkg/rel.py -> Python:app/pkg/rel.py:function:f exact 1 file/symbol
+IMPORTS file:app/local.c -> file:app/local.h import_resolved 0.95 module/file
+IMPORTS file:app/main.c -> file:app/local.h import_resolved 0.95 module/file
+IMPORTS file:app/main.c -> file:lib/foo.h import_resolved 0.95 module/file
+IMPORTS file:app/pkg/rel.py -> external:import:...outside name_only 0.8 external/external
+records sha256 a43600216228c42d62eea0e3caf00fc14756a160ef601d6baf713c07e2f9e38d

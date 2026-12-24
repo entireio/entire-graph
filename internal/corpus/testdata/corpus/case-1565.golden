@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "m.lua" Lua
+symbol Lua:m.lua:function:helper 1-4 "local function helper(x)"
+symbol Lua:m.lua:function:M.public 7-10 "function M.public(x)" qualified "M.public"
+symbol Lua:m.lua:function:M.method 10-13 "function M:method(x)" qualified "M.method"
+symbol Lua:m.lua:function:globalfn 19-22 "function globalfn()"
+CALLS Lua:m.lua:function:M.method -> Lua:m.lua:function:M.public exact 0.92 file/symbol
+CALLS Lua:m.lua:function:globalfn -> Lua:m.lua:function:M.public exact 0.92 file/symbol
+CALLS file:m.lua -> Lua:m.lua:function:helper exact 0.8 file/symbol
+DATA_FLOWS Lua:m.lua:function:M.method -> Lua:m.lua:function:M.public exact 0.7 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:M.method exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:M.public exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:globalfn exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:helper exact 1 file/symbol
+records sha256 864b31cde572d6a735becdcd4fa04f6ef0aa7f19a02a02991f33906a428c8dcd

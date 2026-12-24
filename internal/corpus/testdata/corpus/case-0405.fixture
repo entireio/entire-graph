@@ -1,0 +1,11 @@
+fixture-archive v1
+file "etl.sql" 256
+CREATE TABLE src (id INTEGER, v INTEGER);
+CREATE TABLE tgt (id INTEGER, v INTEGER);
+INSERT INTO tgt (id, v) SELECT id, v FROM src;
+CREATE FUNCTION load() RETURNS void AS $$
+BEGIN
+    INSERT INTO tgt (id, v) SELECT id, v FROM src;
+END;
+$$ LANGUAGE plpgsql;
+

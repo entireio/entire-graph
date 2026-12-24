@@ -1,0 +1,18 @@
+fixture-archive v1
+file "docs/api.md" 6
+# API
+
+file "docs/guide.md" 86
+# Guide
+See [the api](api.md) and [code](../src/app.py). Requirement SAFE-04 applies.
+
+file "nb.ipynb" 151
+{"cells":[{"cell_type":"code","source":["def nb_func():
+","    return 1
+"],"metadata":{},"outputs":[]}],"metadata":{},"nbformat":4,"nbformat_minor":5}
+
+file "src/app.py" 90
+def stop_motor():
+    """Implements SAFE-04: motor must stop within 10ms."""
+    return 0
+

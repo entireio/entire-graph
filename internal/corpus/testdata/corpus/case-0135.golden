@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "orders.sql" SQL
+symbol SQL:orders.sql:table:orders 1-1 "CREATE TABLE orders (id int)"
+DEFINES file:orders.sql -> SQL:orders.sql:table:orders exact 1 file/symbol
+records sha256 dcd12352c1cdfed6fb86ee98b40141cdfabd9309aa3df49fc82ddaeb7f3f6f7c

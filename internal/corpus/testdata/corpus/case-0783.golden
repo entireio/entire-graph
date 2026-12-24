@@ -1,0 +1,22 @@
+stats files=4 parsed=4 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic YAML=semantic
+file ".mockery.yaml" YAML
+file "app/app.go" Go
+file "go.mod" Go Module
+file "pod/pod.go" Go
+symbol YAML:.mockery.yaml:section:packages 1-5 "section packages"
+symbol Go:app/app.go:function:Use 5-5 "func Use(m pod.Manager) int"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:pod/pod.go:type:Manager 3-3 "Manager interface{ Get() int }"
+symbol Go:pod/pod.go:method:Manager.Get 3-3 "Get() int" qualified "Manager.Get" in Go:pod/pod.go:type:Manager
+CALLS Go:app/app.go:function:Use -> Go:pod/pod.go:method:Manager.Get type_inferred 0.85 module/symbol
+CONTAINS Go:pod/pod.go:type:Manager -> Go:pod/pod.go:method:Manager.Get exact 1 file/symbol
+DEFINES file:.mockery.yaml -> YAML:.mockery.yaml:section:packages exact 1 file/symbol
+DEFINES file:app/app.go -> Go:app/app.go:function:Use exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:pod/pod.go -> Go:pod/pod.go:method:Manager.Get exact 1 file/symbol
+DEFINES file:pod/pod.go -> Go:pod/pod.go:type:Manager exact 1 file/symbol
+IMPORTS file:app/app.go -> file:pod/pod.go import_resolved 0.93 module/file
+PARAM_TYPE Go:app/app.go:function:Use -> Go:pod/pod.go:type:Manager import_resolved 0.85 module/symbol
+USES_TYPE Go:app/app.go:function:Use -> Go:pod/pod.go:type:Manager import_resolved 0.85 module/symbol
+records sha256 455d818cdc13d6336831d0146ca68edcca5700b07951ef05a7057d66b50d7651

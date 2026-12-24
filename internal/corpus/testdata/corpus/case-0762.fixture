@@ -1,0 +1,22 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/p.go" 270
+package p
+
+type T struct{}
+type Item struct{}
+
+func Map[T any, R any](xs []T, f func(T) R) []R { return nil }
+
+type Box[T any] struct{ val T }
+
+func (b *Box[T]) Get() T { return b.val }
+
+func (b *Box[T]) Put(i Item) {}
+
+func UseBox(b *Box[Item]) Item { return b.Get() }
+

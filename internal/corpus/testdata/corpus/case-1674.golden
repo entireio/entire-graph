@@ -1,0 +1,20 @@
+stats files=3 parsed=3 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/page.tsx" TypeScript
+file "src/util.ts" TypeScript
+file "test/mocks.ts" TypeScript
+external external:import:next/navigation import "next/navigation"
+external external:symbol:next/navigation.useRouter symbol "next/navigation.useRouter"
+symbol TypeScript:src/page.tsx:function:Page 3-7 "function Page()"
+symbol TypeScript:src/util.ts:function:helper 1-1 "function helper()"
+symbol TypeScript:test/mocks.ts:function:useRouter 1-1 "function useRouter()"
+symbol TypeScript:test/mocks.ts:function:helper 2-2 "function helper()"
+CALLS TypeScript:src/page.tsx:function:Page -> external:symbol:next/navigation.useRouter import_external 0.78 external/external
+CALLS TypeScript:src/page.tsx:function:Page -> TypeScript:src/util.ts:function:helper import_resolved 0.86 module/symbol
+DEFINES file:src/page.tsx -> TypeScript:src/page.tsx:function:Page exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:helper exact 1 file/symbol
+DEFINES file:test/mocks.ts -> TypeScript:test/mocks.ts:function:helper exact 1 file/symbol
+DEFINES file:test/mocks.ts -> TypeScript:test/mocks.ts:function:useRouter exact 1 file/symbol
+IMPORTS file:src/page.tsx -> external:import:next/navigation name_only 0.8 external/external
+IMPORTS file:src/page.tsx -> file:src/util.ts import_resolved 0.95 module/file
+records sha256 0bf49919c7660cdcad0e4e7241e53d05cc61de617d5daba0064fd5b9cb2ac145

@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "svc.py" Python
+file "use.py" Python
+external external:import:svc.SearchIndexService import "svc.SearchIndexService"
+symbol Python:svc.py:class:SearchIndexService 1-12 "class SearchIndexService"
+symbol Python:svc.py:method:SearchIndexService.variables_manquantes 2-4 "def variables_manquantes(cls)" qualified "SearchIndexService.variables_manquantes" in Python:svc.py:class:SearchIndexService
+symbol Python:svc.py:method:SearchIndexService.inner 6-8 "def inner(cls)" qualified "SearchIndexService.inner" in Python:svc.py:class:SearchIndexService
+symbol Python:svc.py:method:SearchIndexService.stat 10-12 "def stat()" qualified "SearchIndexService.stat" in Python:svc.py:class:SearchIndexService
+symbol Python:svc.py:function:variables_manquantes 14-15 "def variables_manquantes()"
+symbol Python:use.py:function:a 3-4 "def a()"
+symbol Python:use.py:function:b 6-7 "def b()"
+symbol Python:use.py:function:c 9-10 "def c(svc)"
+CALLS Python:use.py:function:a -> Python:svc.py:function:variables_manquantes import_resolved 0.86 module/symbol
+CALLS Python:use.py:function:a -> Python:svc.py:method:SearchIndexService.variables_manquantes type_inferred 0.82 module/symbol
+CALLS Python:use.py:function:b -> Python:svc.py:method:SearchIndexService.stat type_inferred 0.82 module/symbol
+CONTAINS Python:svc.py:class:SearchIndexService -> Python:svc.py:method:SearchIndexService.inner exact 1 file/symbol
+CONTAINS Python:svc.py:class:SearchIndexService -> Python:svc.py:method:SearchIndexService.stat exact 1 file/symbol
+CONTAINS Python:svc.py:class:SearchIndexService -> Python:svc.py:method:SearchIndexService.variables_manquantes exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:class:SearchIndexService exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:function:variables_manquantes exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:method:SearchIndexService.inner exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:method:SearchIndexService.stat exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:method:SearchIndexService.variables_manquantes exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:a exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:b exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:c exact 1 file/symbol
+IMPORTS file:use.py -> external:import:svc.SearchIndexService name_only 0.8 external/external
+IMPORTS file:use.py -> file:svc.py import_resolved 0.88 module/file
+records sha256 dda9f9c0b3561335780fcf7e2f6e055f84a4adadd2da90a8f6650b4905ab312e

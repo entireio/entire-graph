@@ -1,0 +1,31 @@
+fixture-archive v1
+file "Main.hs" 315
+module Main where
+
+import qualified Data.Map as M
+import Util.Fmt (render)
+import Types
+
+newtype Wrapper = Wrapper Int
+type Name = String
+
+class Describable a where
+  describe :: a -> String
+
+instance Describable Wrapper where
+  describe (Wrapper n) = render n
+
+main :: IO ()
+main = putStrLn (describe (Wrapper 1))
+
+file "Types.hs" 45
+module Types where
+
+data Color = Red | Green
+
+file "Util/Fmt.hs" 74
+module Util.Fmt (render) where
+
+render :: Int -> String
+render n = show n
+

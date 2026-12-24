@@ -1,0 +1,38 @@
+fixture-archive v1
+file "lib.py" 29
+def imported():
+    return 1
+
+file "m.py" 319
+def handler():
+    return "module"
+
+def cb():
+    return 2
+
+def use_lambda():
+    return (lambda handler: handler())(None)
+
+def factory(handler):
+    return handler()
+
+def factory2(handler):
+    def inner():
+        return handler()
+    return inner
+
+def kw(*, cb):
+    return cb()
+
+def control():
+    return handler()
+
+file "x.py" 103
+from lib import imported
+
+def outer(imported):
+    return imported()
+
+def ctl():
+    return imported()
+

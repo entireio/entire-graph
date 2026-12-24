@@ -1,0 +1,21 @@
+fixture-archive v1
+file "x.ts" 159
+export function helper() { return 0; }
+export function a() {
+  function helper() { return 1; }
+  return helper();
+}
+export function b() {
+  return helper();
+}
+
+file "y.ts" 151
+export function first() {
+  function run() { return 1; }
+  return run();
+}
+export function second() {
+  function run() { return 2; }
+  return run();
+}
+

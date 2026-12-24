@@ -1,0 +1,6 @@
+fixture-archive v1
+file "c.clj" 56
+(ns app.c)
+(defn local [x] (* 2 x))
+(comment (local 5))
+

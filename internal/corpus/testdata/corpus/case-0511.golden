@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cc" C++
+file "b.cc" C++
+file "c.cc" C++
+external external:import:chrono import "chrono"
+external external:import:string import "string"
+symbol C++:a.cc:type:seconds 2-2 "using seconds = int;"
+symbol C++:a.cc:class:string 3-3 "class string"
+symbol C++:a.cc:function:local 5-5 "int local()"
+symbol C++:b.cc:function:time_point 3-3 "std::chrono::seconds time_point(std::chrono::seconds d, std::string name)"
+symbol C++:c.cc:class:Mine 1-1 "class Mine"
+symbol C++:c.cc:function:mk 2-2 "Mine mk(Mine m)"
+DEFINES file:a.cc -> C++:a.cc:class:string exact 1 file/symbol
+DEFINES file:a.cc -> C++:a.cc:function:local exact 1 file/symbol
+DEFINES file:a.cc -> C++:a.cc:type:seconds exact 1 file/symbol
+DEFINES file:b.cc -> C++:b.cc:function:time_point exact 1 file/symbol
+DEFINES file:c.cc -> C++:c.cc:class:Mine exact 1 file/symbol
+DEFINES file:c.cc -> C++:c.cc:function:mk exact 1 file/symbol
+IMPORTS file:b.cc -> external:import:chrono name_only 0.8 external/external
+IMPORTS file:b.cc -> external:import:string name_only 0.8 external/external
+PARAM_TYPE C++:b.cc:function:time_point -> C++:a.cc:type:seconds name_only 0.75 module/symbol
+PARAM_TYPE C++:c.cc:function:mk -> C++:c.cc:class:Mine exact 0.85 file/symbol
+RETURNS_TYPE C++:b.cc:function:time_point -> C++:a.cc:type:seconds name_only 0.75 module/symbol
+RETURNS_TYPE C++:c.cc:function:mk -> C++:c.cc:class:Mine exact 0.85 file/symbol
+USES_TYPE C++:b.cc:function:time_point -> C++:a.cc:class:string name_only 0.75 module/symbol
+USES_TYPE C++:b.cc:function:time_point -> C++:a.cc:type:seconds name_only 0.75 module/symbol
+USES_TYPE C++:c.cc:function:mk -> C++:c.cc:class:Mine exact 0.85 file/symbol
+records sha256 1809ffc27c233c4b39441af404c518b82e9fa2c23d755bd2a5e13168fb93d430

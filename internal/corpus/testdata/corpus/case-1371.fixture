@@ -1,0 +1,29 @@
+fixture-archive v1
+file "Cargo.toml" 56
+[package]
+name = "d"
+version = "0.1.0"
+edition = "2021"
+
+file "src/billing.rs" 120
+pub fn fee() -> u32 { 1 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn t() { assert_eq!(fee(), 1); }
+}
+
+file "src/main.rs" 35
+mod billing;
+mod sub;
+fn main() {}
+
+file "src/sub/child.rs" 56
+use super::parent_fn;
+pub fn c() -> u32 { parent_fn() }
+
+file "src/sub/mod.rs" 47
+pub mod child;
+pub fn parent_fn() -> u32 { 2 }
+

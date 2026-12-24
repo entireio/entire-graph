@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.ml" 291
+let rec even n = if n = 0 then true else odd (n - 1)
+and odd n = if n = 0 then false else even (n - 1)
+
+let rec even2 n = if n = 0 then true else even (n - 1)
+
+type a = A | B
+and b = C of a
+
+type c = D
+
+module M = struct
+  let inner y = even y
+end
+
+let use z = M.inner z
+let use2 z = even z
+

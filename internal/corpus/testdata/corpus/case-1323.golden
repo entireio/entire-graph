@@ -1,0 +1,43 @@
+stats files=4 parsed=4 symbols=6 relations=25 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "db.py" Python
+file "service.py" Python
+file "tests/test_service.py" Python
+external external:import:db.db_query import "db.db_query"
+external external:import:flask import "flask"
+external external:import:flask.Flask import "flask.Flask"
+external external:import:service.find_user import "service.find_user"
+external external:route:/user/{name} route "/user/{name}"
+symbol Python:app.py:function:get_user 6-8 "def get_user(name)"
+symbol Python:app.py:function:main 10-11 "def main()"
+symbol Python:db.py:function:db_query 1-2 "def db_query(sql)"
+symbol Python:service.py:function:find_user 3-4 "def find_user(name)"
+symbol Python:service.py:function:internal_job 6-7 "def internal_job()"
+symbol Python:tests/test_service.py:function:test_find_user 3-4 "def test_find_user()"
+CALLS Python:app.py:function:get_user -> Python:service.py:function:find_user import_resolved 0.86 module/symbol
+CALLS Python:service.py:function:find_user -> Python:db.py:function:db_query import_resolved 0.86 module/symbol
+CALLS Python:service.py:function:internal_job -> Python:service.py:function:find_user exact 0.92 file/symbol
+CALLS Python:tests/test_service.py:function:test_find_user -> Python:service.py:function:find_user import_resolved 0.86 module/symbol
+CALLS file:app.py -> Python:app.py:function:main exact 0.8 file/symbol
+DATA_FLOWS Python:app.py:function:get_user -> Python:service.py:function:find_user import_resolved 0.7 module/symbol
+DATA_FLOWS Python:db.py:function:db_query -> Python:service.py:function:find_user import_resolved 0.75 module/symbol
+DATA_FLOWS Python:service.py:function:find_user -> Python:app.py:function:get_user import_resolved 0.75 module/symbol
+DATA_FLOWS Python:service.py:function:find_user -> Python:service.py:function:internal_job exact 0.75 file/symbol
+DEFINES file:app.py -> Python:app.py:function:get_user exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:main exact 1 file/symbol
+DEFINES file:db.py -> Python:db.py:function:db_query exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:function:find_user exact 1 file/symbol
+DEFINES file:service.py -> Python:service.py:function:internal_job exact 1 file/symbol
+DEFINES file:tests/test_service.py -> Python:tests/test_service.py:function:test_find_user exact 1 file/symbol
+HANDLES_ROUTE Python:app.py:function:get_user -> external:route:/user/{name} pattern 0.7 external/route
+IMPORTS file:app.py -> external:import:flask name_only 0.8 external/external
+IMPORTS file:app.py -> external:import:flask.Flask name_only 0.8 external/external
+IMPORTS file:app.py -> external:import:service.find_user name_only 0.8 external/external
+IMPORTS file:app.py -> file:service.py import_resolved 0.88 module/file
+IMPORTS file:service.py -> external:import:db.db_query name_only 0.8 external/external
+IMPORTS file:service.py -> file:db.py import_resolved 0.88 module/file
+IMPORTS file:tests/test_service.py -> external:import:service.find_user name_only 0.8 external/external
+IMPORTS file:tests/test_service.py -> file:service.py import_resolved 0.88 module/file
+TESTS Python:tests/test_service.py:function:test_find_user -> Python:service.py:function:find_user import_resolved 0.8 module/symbol
+records sha256 277c5180d4dcf3af364d8f9d82a759cdc1bb29417896493cad0462d8b073f7af

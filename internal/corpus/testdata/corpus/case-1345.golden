@@ -1,0 +1,57 @@
+stats files=1 parsed=1 symbols=17 relations=36 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "A.kt" Kotlin
+symbol Kotlin:A.kt:class:Base 3-3 "open class Base"
+symbol Kotlin:A.kt:method:Base.run 3-3 "open fun run()" qualified "Base.run" in Kotlin:A.kt:class:Base
+symbol Kotlin:A.kt:interface:Greeter 4-4 "interface Greeter"
+symbol Kotlin:A.kt:method:Greeter.greet 4-4 "fun greet()" qualified "Greeter.greet" in Kotlin:A.kt:interface:Greeter
+symbol Kotlin:A.kt:class:Plain 5-5 "class Plain : Base()"
+symbol Kotlin:A.kt:method:Plain.run 5-5 "override fun run()" qualified "Plain.run" in Kotlin:A.kt:class:Plain
+symbol Kotlin:A.kt:class:Impl 6-6 "class Impl : Greeter"
+symbol Kotlin:A.kt:method:Impl.greet 6-6 "override fun greet()" qualified "Impl.greet" in Kotlin:A.kt:class:Impl
+symbol Kotlin:A.kt:class:Annotated 7-8 "@Deprecated(\"x\") class Annotated : Base()"
+symbol Kotlin:A.kt:method:Annotated.run 8-8 "override fun run()" qualified "Annotated.run" in Kotlin:A.kt:class:Annotated
+symbol Kotlin:A.kt:class:Marked 9-10 "@AndroidEntryPoint class Marked : Base()"
+symbol Kotlin:A.kt:class:Single 11-11 "object Single"
+symbol Kotlin:A.kt:method:Single.go 11-11 "fun go()" qualified "Single.go" in Kotlin:A.kt:class:Single
+symbol Kotlin:A.kt:class:P 12-12 "data class P(val x: Int)"
+symbol Kotlin:A.kt:method:P.constructor 12-12 "(val x: Int)" qualified "P.constructor" in Kotlin:A.kt:class:P
+symbol Kotlin:A.kt:field:P.x 12-12 "x Int" qualified "P.x" in Kotlin:A.kt:class:P
+symbol Kotlin:A.kt:function:caller 13-13 "fun caller()"
+CALLS Kotlin:A.kt:function:caller -> Kotlin:A.kt:method:Single.go exact 0.82 file/symbol
+CONTAINS Kotlin:A.kt:class:Annotated -> Kotlin:A.kt:method:Annotated.run exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Base -> Kotlin:A.kt:method:Base.run exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Impl -> Kotlin:A.kt:method:Impl.greet exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Plain -> Kotlin:A.kt:method:Plain.run exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:P -> Kotlin:A.kt:field:P.x exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:P -> Kotlin:A.kt:method:P.constructor exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Single -> Kotlin:A.kt:method:Single.go exact 1 file/symbol
+CONTAINS Kotlin:A.kt:interface:Greeter -> Kotlin:A.kt:method:Greeter.greet exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Annotated exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Base exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Impl exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Marked exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:P exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Plain exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Single exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:field:P.x exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:function:caller exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:interface:Greeter exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Annotated.run exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Base.run exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Greeter.greet exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Impl.greet exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:P.constructor exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Plain.run exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Single.go exact 1 file/symbol
+EXTENDS Kotlin:A.kt:class:Annotated -> Kotlin:A.kt:class:Base exact 0.9 file/symbol
+EXTENDS Kotlin:A.kt:class:Marked -> Kotlin:A.kt:class:Base exact 0.9 file/symbol
+EXTENDS Kotlin:A.kt:class:Plain -> Kotlin:A.kt:class:Base exact 0.9 file/symbol
+IMPLEMENTS Kotlin:A.kt:class:Impl -> Kotlin:A.kt:interface:Greeter exact 0.9 file/symbol
+INHERITS Kotlin:A.kt:class:Annotated -> Kotlin:A.kt:class:Base exact 0.9 file/symbol
+INHERITS Kotlin:A.kt:class:Marked -> Kotlin:A.kt:class:Base exact 0.9 file/symbol
+INHERITS Kotlin:A.kt:class:Plain -> Kotlin:A.kt:class:Base exact 0.9 file/symbol
+OVERRIDES Kotlin:A.kt:method:Annotated.run -> Kotlin:A.kt:method:Base.run exact 0.85 module/symbol
+OVERRIDES Kotlin:A.kt:method:Impl.greet -> Kotlin:A.kt:method:Greeter.greet exact 0.85 module/symbol
+OVERRIDES Kotlin:A.kt:method:Plain.run -> Kotlin:A.kt:method:Base.run exact 0.85 module/symbol
+records sha256 2987c709ab699d66b0b2daa4c95f3b1b3e6d142a781934665de226811e2101ae

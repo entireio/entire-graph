@@ -1,0 +1,12 @@
+fixture-archive v1
+file "app.py" 24
+def run():
+    return 1
+
+file "htmlcov/coverage_html.js" 76
+function debounce(cb) { return cb; }
+function run() { return debounce(1); }
+
+file "htmlcov/index.html" 30
+<html><body>cov</body></html>
+

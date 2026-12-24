@@ -1,0 +1,25 @@
+fixture-archive v1
+file "a/dup.h" 16
+int dupa(void);
+
+file "b/dup.h" 16
+int dupb(void);
+
+file "include/proj/util.h" 28
+int util_add(int a, int b);
+
+file "other/util.c" 79
+#include "../include/proj/util.h"
+int util_add(int a, int b) { return a + b; }
+
+file "src/net/conn.c" 146
+#include <stdio.h>
+#include "conn.h"
+#include "proj/util.h"
+#include "dup.h"
+#include "missing.h"
+int conn_open(int x) { return util_add(x, 1); }
+
+file "src/net/conn.h" 22
+int conn_open(int x);
+

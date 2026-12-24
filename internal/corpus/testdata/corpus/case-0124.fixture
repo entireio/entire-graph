@@ -1,0 +1,23 @@
+fixture-archive v1
+file "my_mod_name.py" 480
+def _scan_redirects(x):
+    return x
+def __init_hub__(x):
+    return _scan_redirects(x)
+def caller_fn_1():
+    return _scan_redirects(1)
+def caller_fn_2():
+    return _scan_redirects(2)
+def caller_fn_3():
+    return _scan_redirects(3)
+def caller_fn_4():
+    return _scan_redirects(4)
+def caller_fn_5():
+    return _scan_redirects(5)
+def caller_fn_6():
+    return _scan_redirects(6)
+def caller_fn_7():
+    return _scan_redirects(7)
+def caller_fn_8():
+    return _scan_redirects(8)
+

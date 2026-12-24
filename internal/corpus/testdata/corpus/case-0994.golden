@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "widget.py" Python
+external external:import:widget.Widget import "widget.Widget"
+symbol Python:app.py:function:run 3-4 "def run()"
+symbol Python:widget.py:function:make 1-2 "def make(w: \"Widget\")"
+symbol Python:widget.py:function:make2 4-5 "def make2(w: Widget)"
+symbol Python:widget.py:class:Widget 7-9 "class Widget"
+symbol Python:widget.py:method:Widget.draw 8-9 "def draw(self)" qualified "Widget.draw" in Python:widget.py:class:Widget
+symbol Python:widget.py:class:Helper 11-13 "class Helper"
+symbol Python:widget.py:method:Helper.make 12-13 "def make(self)" qualified "Helper.make" in Python:widget.py:class:Helper
+CALLS Python:widget.py:function:make2 -> Python:widget.py:method:Widget.draw type_inferred 0.83 file/symbol
+CALLS Python:widget.py:method:Helper.make -> Python:widget.py:method:Widget.draw type_inferred 0.8 file/symbol
+CONSTRUCTS Python:app.py:function:run -> Python:widget.py:class:Widget import_resolved 0.86 module/symbol
+CONSTRUCTS Python:widget.py:method:Helper.make -> Python:widget.py:class:Widget exact 0.92 file/symbol
+CONTAINS Python:widget.py:class:Helper -> Python:widget.py:method:Helper.make exact 1 file/symbol
+CONTAINS Python:widget.py:class:Widget -> Python:widget.py:method:Widget.draw exact 1 file/symbol
+DATA_FLOWS Python:widget.py:class:Widget -> Python:app.py:function:run import_resolved 0.75 module/symbol
+DATA_FLOWS Python:widget.py:class:Widget -> Python:widget.py:method:Helper.make exact 0.75 file/symbol
+DEFINES file:app.py -> Python:app.py:function:run exact 1 file/symbol
+DEFINES file:widget.py -> Python:widget.py:class:Helper exact 1 file/symbol
+DEFINES file:widget.py -> Python:widget.py:class:Widget exact 1 file/symbol
+DEFINES file:widget.py -> Python:widget.py:function:make exact 1 file/symbol
+DEFINES file:widget.py -> Python:widget.py:function:make2 exact 1 file/symbol
+DEFINES file:widget.py -> Python:widget.py:method:Helper.make exact 1 file/symbol
+DEFINES file:widget.py -> Python:widget.py:method:Widget.draw exact 1 file/symbol
+IMPORTS file:app.py -> external:import:widget.Widget name_only 0.8 external/external
+IMPORTS file:app.py -> file:widget.py import_resolved 0.88 module/file
+PARAM_TYPE Python:widget.py:function:make2 -> Python:widget.py:class:Widget exact 0.85 file/symbol
+PARAM_TYPE Python:widget.py:function:make -> Python:widget.py:class:Widget exact 0.85 file/symbol
+USES_TYPE Python:widget.py:function:make2 -> Python:widget.py:class:Widget exact 0.85 file/symbol
+USES_TYPE Python:widget.py:function:make -> Python:widget.py:class:Widget exact 0.85 file/symbol
+records sha256 774acd092af5cf28d76a77f29dd6a68359c82318629235dec1074b3a3605c433

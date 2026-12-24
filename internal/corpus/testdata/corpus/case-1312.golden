@@ -1,0 +1,114 @@
+stats files=7 parsed=7 symbols=34 relations=70 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic Dart=semantic Go=semantic Java=semantic
+file "c/util.c" C
+file "c/util.h" C
+file "cpp/shape.cpp" C++
+file "dart/w.dart" Dart
+file "go/s.go" Go
+file "java/App.java" Java
+file "java/Circle.java" Java
+symbol C:c/util.c:function:add 3-5 "int add(int a, int b)"
+symbol C:c/util.c:function:sub 7-9 "int sub(int a, int b)"
+symbol C++:cpp/shape.cpp:class:Shape 3-6 "class Shape"
+symbol C++:cpp/shape.cpp:method:Shape.area 5-5 "virtual double area() const = 0" qualified "Shape.area" in C++:cpp/shape.cpp:class:Shape
+symbol C++:cpp/shape.cpp:class:Square 8-17 "class Square : public Shape"
+symbol C++:cpp/shape.cpp:method:Square.Square 10-10 "explicit Square(double s) : s_(s)" qualified "Square.Square" in C++:cpp/shape.cpp:class:Square
+symbol C++:cpp/shape.cpp:method:Square.area 11-13 "double area() const override" qualified "Square.area" in C++:cpp/shape.cpp:class:Square
+symbol C++:cpp/shape.cpp:field:Square.s_ 16-16 "s_ double" qualified "Square.s_" in C++:cpp/shape.cpp:class:Square
+symbol C++:cpp/shape.cpp:struct:Pt 19-21 "struct Pt"
+symbol C++:cpp/shape.cpp:field:Pt.x 20-20 "x int" qualified "Pt.x" in C++:cpp/shape.cpp:struct:Pt
+symbol C++:cpp/shape.cpp:enum:Mode 23-23 "enum class Mode"
+symbol C++:cpp/shape.cpp:function:main 27-31 "int main()"
+symbol Dart:dart/w.dart:class:Widget 1-3 "abstract class Widget"
+symbol Dart:dart/w.dart:method:Widget.build 2-2 "String build()" qualified "Widget.build" in Dart:dart/w.dart:class:Widget
+symbol Dart:dart/w.dart:trait:Loggable 5-7 "mixin Loggable"
+symbol Dart:dart/w.dart:method:Loggable.log 6-6 "void log(String m)" qualified "Loggable.log" in Dart:dart/w.dart:trait:Loggable
+symbol Dart:dart/w.dart:class:Button 9-18 "class Button extends Widget with Loggable"
+symbol Dart:dart/w.dart:method:Button.Button 11-11 "Button(this.label)" qualified "Button.Button" in Dart:dart/w.dart:class:Button
+symbol Dart:dart/w.dart:method:Button.build 14-17 "String build()" qualified "Button.build" in Dart:dart/w.dart:class:Button
+symbol Dart:dart/w.dart:type:Shout 20-22 "extension Shout on String"
+symbol Dart:dart/w.dart:method:Shout.shout 21-21 "String shout()" qualified "Shout.shout" in Dart:dart/w.dart:type:Shout
+symbol Dart:dart/w.dart:enum:Color 24-24 "enum Color"
+symbol Dart:dart/w.dart:function:run 26-29 "void run()"
+symbol Go:go/s.go:type:Store 3-5 "Store struct { n int }"
+symbol Go:go/s.go:field:Store.n 4-4 "n int" qualified "Store.n" in Go:go/s.go:type:Store
+symbol Go:go/s.go:function:NewStore 7-9 "func NewStore() *Store"
+symbol Go:go/s.go:function:Use 11-15 "func Use() int"
+symbol Java:java/App.java:class:App 1-8 "public class App"
+symbol Java:java/App.java:enum:Level 2-2 "enum Level" in Java:java/App.java:class:App
+symbol Java:java/App.java:method:App.main 4-7 "public static void main(String[] args)" qualified "App.main" in Java:java/App.java:class:App
+symbol Java:java/Circle.java:class:Circle 1-11 "public class Circle"
+symbol Java:java/Circle.java:field:Circle.r 2-2 "r double" qualified "Circle.r" in Java:java/Circle.java:class:Circle
+symbol Java:java/Circle.java:method:Circle.Circle 4-6 "public Circle(double r)" qualified "Circle.Circle" in Java:java/Circle.java:class:Circle
+symbol Java:java/Circle.java:method:Circle.area 8-10 "public double area()" qualified "Circle.area" in Java:java/Circle.java:class:Circle
+CALLS C++:cpp/shape.cpp:function:main -> C++:cpp/shape.cpp:method:Square.Square name_only 0.62 file/symbol
+CALLS C++:cpp/shape.cpp:function:main -> C++:cpp/shape.cpp:method:Square.area type_inferred 0.85 file/symbol
+CALLS Dart:dart/w.dart:function:run -> Dart:dart/w.dart:method:Button.build type_inferred 0.85 file/symbol
+CALLS Dart:dart/w.dart:method:Button.build -> Dart:dart/w.dart:method:Loggable.log exact 0.92 file/symbol
+CALLS Go:go/s.go:function:Use -> Go:go/s.go:function:NewStore exact 0.92 file/symbol
+CALLS Java:java/App.java:method:App.main -> Java:java/Circle.java:method:Circle.area type_inferred 0.85 module/symbol
+CONSTRUCTS Dart:dart/w.dart:function:run -> Dart:dart/w.dart:class:Button exact 0.92 file/symbol
+CONTAINS C++:cpp/shape.cpp:class:Shape -> C++:cpp/shape.cpp:method:Shape.area exact 1 file/symbol
+CONTAINS C++:cpp/shape.cpp:class:Square -> C++:cpp/shape.cpp:field:Square.s_ exact 1 file/symbol
+CONTAINS C++:cpp/shape.cpp:class:Square -> C++:cpp/shape.cpp:method:Square.Square exact 1 file/symbol
+CONTAINS C++:cpp/shape.cpp:class:Square -> C++:cpp/shape.cpp:method:Square.area exact 1 file/symbol
+CONTAINS C++:cpp/shape.cpp:struct:Pt -> C++:cpp/shape.cpp:field:Pt.x exact 1 file/symbol
+CONTAINS Dart:dart/w.dart:class:Button -> Dart:dart/w.dart:method:Button.Button exact 1 file/symbol
+CONTAINS Dart:dart/w.dart:class:Button -> Dart:dart/w.dart:method:Button.build exact 1 file/symbol
+CONTAINS Dart:dart/w.dart:class:Widget -> Dart:dart/w.dart:method:Widget.build exact 1 file/symbol
+CONTAINS Dart:dart/w.dart:trait:Loggable -> Dart:dart/w.dart:method:Loggable.log exact 1 file/symbol
+CONTAINS Dart:dart/w.dart:type:Shout -> Dart:dart/w.dart:method:Shout.shout exact 1 file/symbol
+CONTAINS Go:go/s.go:type:Store -> Go:go/s.go:field:Store.n exact 1 file/symbol
+CONTAINS Java:java/App.java:class:App -> Java:java/App.java:enum:Level exact 1 file/symbol
+CONTAINS Java:java/App.java:class:App -> Java:java/App.java:method:App.main exact 1 file/symbol
+CONTAINS Java:java/Circle.java:class:Circle -> Java:java/Circle.java:field:Circle.r exact 1 file/symbol
+CONTAINS Java:java/Circle.java:class:Circle -> Java:java/Circle.java:method:Circle.Circle exact 1 file/symbol
+CONTAINS Java:java/Circle.java:class:Circle -> Java:java/Circle.java:method:Circle.area exact 1 file/symbol
+DATA_FLOWS Go:go/s.go:function:NewStore -> Go:go/s.go:function:Use exact 0.75 file/symbol
+DEFINES file:c/util.c -> C:c/util.c:function:add exact 1 file/symbol
+DEFINES file:c/util.c -> C:c/util.c:function:sub exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:class:Shape exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:class:Square exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:enum:Mode exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:field:Pt.x exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:field:Square.s_ exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:function:main exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:method:Shape.area exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:method:Square.Square exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:method:Square.area exact 1 file/symbol
+DEFINES file:cpp/shape.cpp -> C++:cpp/shape.cpp:struct:Pt exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:class:Button exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:class:Widget exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:enum:Color exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:function:run exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:method:Button.Button exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:method:Button.build exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:method:Loggable.log exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:method:Shout.shout exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:method:Widget.build exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:trait:Loggable exact 1 file/symbol
+DEFINES file:dart/w.dart -> Dart:dart/w.dart:type:Shout exact 1 file/symbol
+DEFINES file:go/s.go -> Go:go/s.go:field:Store.n exact 1 file/symbol
+DEFINES file:go/s.go -> Go:go/s.go:function:NewStore exact 1 file/symbol
+DEFINES file:go/s.go -> Go:go/s.go:function:Use exact 1 file/symbol
+DEFINES file:go/s.go -> Go:go/s.go:type:Store exact 1 file/symbol
+DEFINES file:java/App.java -> Java:java/App.java:class:App exact 1 file/symbol
+DEFINES file:java/App.java -> Java:java/App.java:enum:Level exact 1 file/symbol
+DEFINES file:java/App.java -> Java:java/App.java:method:App.main exact 1 file/symbol
+DEFINES file:java/Circle.java -> Java:java/Circle.java:class:Circle exact 1 file/symbol
+DEFINES file:java/Circle.java -> Java:java/Circle.java:field:Circle.r exact 1 file/symbol
+DEFINES file:java/Circle.java -> Java:java/Circle.java:method:Circle.Circle exact 1 file/symbol
+DEFINES file:java/Circle.java -> Java:java/Circle.java:method:Circle.area exact 1 file/symbol
+EXTENDS C++:cpp/shape.cpp:class:Square -> C++:cpp/shape.cpp:class:Shape exact 0.9 file/symbol
+EXTENDS Dart:dart/w.dart:class:Button -> Dart:dart/w.dart:class:Widget exact 0.9 file/symbol
+IMPLEMENTS Dart:dart/w.dart:class:Button -> Dart:dart/w.dart:trait:Loggable exact 0.9 file/symbol
+IMPORTS file:c/util.c -> file:c/util.h import_resolved 0.95 module/file
+INHERITS C++:cpp/shape.cpp:class:Square -> C++:cpp/shape.cpp:class:Shape exact 0.9 file/symbol
+INHERITS Dart:dart/w.dart:class:Button -> Dart:dart/w.dart:class:Widget exact 0.9 file/symbol
+OVERRIDES C++:cpp/shape.cpp:method:Square.area -> C++:cpp/shape.cpp:method:Shape.area exact 0.85 module/symbol
+OVERRIDES Dart:dart/w.dart:method:Button.build -> Dart:dart/w.dart:method:Widget.build exact 0.85 module/symbol
+READS_FIELD Go:go/s.go:function:Use -> Go:go/s.go:field:Store.n type_inferred 0.85 file/symbol
+RETURNS_TYPE Go:go/s.go:function:NewStore -> Go:go/s.go:type:Store exact 0.85 file/symbol
+USES_TYPE Go:go/s.go:function:NewStore -> Go:go/s.go:type:Store exact 0.85 file/symbol
+WRITES_FIELD Java:java/Circle.java:method:Circle.Circle -> Java:java/Circle.java:field:Circle.r type_inferred 0.9 file/symbol
+records sha256 137eca5a5949e710f6399f0b6ca8de10d8ff18fa4c9f5af3a20a636d55f077a8

@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "b.py" Python
+file "pkg/__init__.py" Python
+symbol Python:b.py:function:run 3-4 "def run()"
+symbol Python:pkg/__init__.py:function:f 1-2 "def f()"
+CALLS Python:b.py:function:run -> Python:pkg/__init__.py:function:f import_resolved 0.86 module/symbol
+DEFINES file:b.py -> Python:b.py:function:run exact 1 file/symbol
+DEFINES file:pkg/__init__.py -> Python:pkg/__init__.py:function:f exact 1 file/symbol
+IMPORTS file:b.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+records sha256 70e0c8a270f8f6632a208aab569c14409ed42f3ed43d7e811dd21dfa2a6f62a1

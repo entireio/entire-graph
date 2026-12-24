@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.swift" 219
+@freestanding(expression)
+macro stringify<T>(_ value: T) -> (T, String) = #externalMacro(module: "M", type: "StringifyMacro")
+func helper() -> Int { return 1 }
+func user() {
+    let x = #stringify(helper())
+    _ = x
+}
+

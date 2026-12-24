@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "a.sh" Bash
+symbol Bash:a.sh:function:f 2-4 "f()"
+symbol Bash:a.sh:function:g 5-7 "function g"
+symbol Bash:a.sh:function:k 8-10 "function k()"
+symbol Bash:a.sh:function:m 11-14 "m()"
+symbol Bash:a.sh:function:one 15-15 "one()"
+symbol Bash:a.sh:function:two 16-16 "function two"
+CALLS Bash:a.sh:function:g -> Bash:a.sh:function:f exact 0.92 file/symbol
+CALLS Bash:a.sh:function:k -> Bash:a.sh:function:f exact 0.92 file/symbol
+CALLS Bash:a.sh:function:m -> Bash:a.sh:function:f exact 0.92 file/symbol
+CALLS Bash:a.sh:function:m -> Bash:a.sh:function:g exact 0.92 file/symbol
+CALLS Bash:a.sh:function:one -> Bash:a.sh:function:f exact 0.92 file/symbol
+CALLS Bash:a.sh:function:two -> Bash:a.sh:function:f exact 0.92 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:f exact 1 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:g exact 1 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:k exact 1 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:m exact 1 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:one exact 1 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:two exact 1 file/symbol
+records sha256 3b5668032f69a090c56ca42f032b6ccab2ebddc697d235ddd9055e4f27cf7d51

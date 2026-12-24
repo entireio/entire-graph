@@ -1,0 +1,24 @@
+fixture-archive v1
+file "src/auth.py" 214
+def validate_token(token):
+    """Validate the token signature and expiry."""
+    if not token:
+        return False
+    return check_signature(token)
+
+def check_signature(token):
+    return token.startswith("ok")
+
+file "tests/test_auth.py" 306
+from src.auth import validate_token
+
+def test_validate_token_valid():
+    # validate token validate token validate token
+    assert validate_token("ok-token")
+
+def test_validate_token_invalid():
+    assert not validate_token("bad-token")
+
+def test_validate_token_empty():
+    assert not validate_token("")
+

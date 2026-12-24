@@ -1,0 +1,60 @@
+stats files=2 parsed=2 symbols=15 relations=40 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "src/M.jl" Julia
+file "src/use.jl" Julia
+symbol Julia:src/M.jl:module:M 1-26 "module M"
+symbol Julia:src/M.jl:type:Shape 2-2 "abstract type Shape end" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:struct:Circle 3-5 "struct Circle <: Shape" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:struct:Box 6-8 "mutable struct Box{T} <: Shape" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:type:MyBits 9-9 "primitive type MyBits 8 end" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:method:M.helper 11-11 "helper(x)" qualified "M.helper" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:method:M.fit 12-14 "function fit(x)" qualified "M.fit" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:function:Base.show 15-15 "Base.show(io::IO, c::Circle)" qualified "Base.show"
+symbol Julia:src/M.jl:function:Base.size 16-18 "function Base.size(b::Box)" qualified "Base.size"
+symbol Julia:src/M.jl:method:M.area 19-19 "area(c::T) where {T<:Shape}" qualified "M.area" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:method:M.g 20-20 "g(x)" qualified "M.g" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:method:M.stub 21-21 "function stub" qualified "M.stub" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:method:M.m 22-24 "macro m(ex)" qualified "M.m" in Julia:src/M.jl:module:M
+symbol Julia:src/M.jl:method:M.bc 25-25 "bc(xs)" qualified "M.bc" in Julia:src/M.jl:module:M
+symbol Julia:src/use.jl:function:top 3-5 "function top(x)"
+CALLS Julia:src/M.jl:method:M.area -> Julia:src/M.jl:method:M.helper exact 0.92 file/symbol
+CALLS Julia:src/M.jl:method:M.fit -> Julia:src/M.jl:method:M.helper exact 0.92 file/symbol
+CALLS Julia:src/use.jl:function:top -> Julia:src/M.jl:method:M.fit name_only 0.66 module/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:method:M.area exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:method:M.bc exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:method:M.fit exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:method:M.g exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:method:M.helper exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:method:M.m exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:method:M.stub exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:struct:Box exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:struct:Circle exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:type:MyBits exact 1 file/symbol
+CONTAINS Julia:src/M.jl:module:M -> Julia:src/M.jl:type:Shape exact 1 file/symbol
+DATA_FLOWS Julia:src/M.jl:method:M.area -> Julia:src/M.jl:method:M.helper exact 0.7 file/symbol
+DATA_FLOWS Julia:src/M.jl:method:M.fit -> Julia:src/M.jl:method:M.helper exact 0.7 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:function:Base.show exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:function:Base.size exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:method:M.area exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:method:M.bc exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:method:M.fit exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:method:M.g exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:method:M.helper exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:method:M.m exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:method:M.stub exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:module:M exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:struct:Box exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:struct:Circle exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:type:MyBits exact 1 file/symbol
+DEFINES file:src/M.jl -> Julia:src/M.jl:type:Shape exact 1 file/symbol
+DEFINES file:src/use.jl -> Julia:src/use.jl:function:top exact 1 file/symbol
+EXTENDS Julia:src/M.jl:struct:Box -> Julia:src/M.jl:type:Shape exact 0.9 file/symbol
+EXTENDS Julia:src/M.jl:struct:Circle -> Julia:src/M.jl:type:Shape exact 0.9 file/symbol
+INHERITS Julia:src/M.jl:struct:Box -> Julia:src/M.jl:type:Shape exact 0.9 file/symbol
+INHERITS Julia:src/M.jl:struct:Circle -> Julia:src/M.jl:type:Shape exact 0.9 file/symbol
+PARAM_TYPE Julia:src/M.jl:function:Base.show -> Julia:src/M.jl:struct:Circle exact 0.85 file/symbol
+PARAM_TYPE Julia:src/M.jl:function:Base.size -> Julia:src/M.jl:struct:Box exact 0.85 file/symbol
+USES_TYPE Julia:src/M.jl:function:Base.show -> Julia:src/M.jl:struct:Circle exact 0.85 file/symbol
+USES_TYPE Julia:src/M.jl:function:Base.size -> Julia:src/M.jl:struct:Box exact 0.85 file/symbol
+USES_TYPE Julia:src/M.jl:method:M.area -> Julia:src/M.jl:type:Shape exact 0.85 file/symbol
+records sha256 cde066850f6b4cb3ea1225979dc42d91d79daad1d6c70a548dc4591f741d7c07

@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "v.sql"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 19 near \"FORCE EDITIONABLE\""
+file "v.sql" SQL
+symbol SQL:v.sql:table:emp 1-1 "CREATE TABLE emp (id NUMBER, name VARCHAR2(50))"
+symbol SQL:v.sql:view:emp_v 2-3 "CREATE OR REPLACE FORCE EDITIONABLE VIEW emp_v AS SELECT id, name FROM emp"
+symbol SQL:v.sql:view:emp_plain 4-4 "CREATE OR REPLACE VIEW emp_plain AS SELECT id FROM emp"
+DEFINES file:v.sql -> SQL:v.sql:table:emp exact 1 file/symbol
+DEFINES file:v.sql -> SQL:v.sql:view:emp_plain exact 1 file/symbol
+DEFINES file:v.sql -> SQL:v.sql:view:emp_v exact 1 file/symbol
+USES_TYPE SQL:v.sql:view:emp_plain -> SQL:v.sql:table:emp name_only 0.8 file/symbol
+USES_TYPE SQL:v.sql:view:emp_v -> SQL:v.sql:table:emp name_only 0.8 file/symbol
+records sha256 161150e8211565ca38d58c85e68a816b5a26320d219d4d1605ff067fe9e96530

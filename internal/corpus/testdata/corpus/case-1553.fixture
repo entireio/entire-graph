@@ -1,0 +1,11 @@
+fixture-archive v1
+file "Status.php" 273
+<?php
+enum Status: string {
+    case Active = 'active';
+    case Off = 'off';
+    public function nameFor(): string { return helper152($this->value); }
+}
+function helper152(string $v): string { return $v; }
+function topLevel(): string { return Status::Active->nameFor(); }
+

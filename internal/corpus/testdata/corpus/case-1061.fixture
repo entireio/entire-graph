@@ -1,0 +1,14 @@
+fixture-archive v1
+file "A.scala" 280
+package p
+trait Show[A] {
+  def show(a: A): String
+}
+given intShow: Show[Int] with
+  def show(a: Int): String = helper(a)
+  def helper(a: Int): String = a.toString
+object Ctl extends Show[Int] {
+  def show(a: Int): String = helper2(a)
+  def helper2(a: Int): String = a.toString
+}
+

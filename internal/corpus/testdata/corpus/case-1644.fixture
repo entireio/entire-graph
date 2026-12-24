@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.py" 28
+def base_fn():
+    return 1
+
+file "f.py" 28
+def feat_fn():
+    return 2
+
+file "l.py" 26
+def later():
+    return 4
+
+file "m.py" 30
+def main_only():
+    return 3
+

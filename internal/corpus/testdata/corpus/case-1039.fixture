@@ -1,0 +1,24 @@
+fixture-archive v1
+file "a.rb" 211
+class Rec
+  def name
+    @name
+  end
+  def name=(v)
+    @name = v
+  end
+  def go
+    name
+  end
+  def set
+    self.name = 3
+  end
+end
+class Other
+  def use(r)
+    r = Rec.new
+    r.name
+    r.name = 4
+  end
+end
+
