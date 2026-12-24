@@ -100,6 +100,10 @@ type neighborFocus struct {
 	Incoming []neighborEdge   `json:"incoming"`
 	Outgoing []neighborEdge   `json:"outgoing"`
 	Paths    []neighborPath   `json:"paths,omitempty"`
+	// IncomingTotal and OutgoingTotal count every matching edge when --limit
+	// cut the list above it; absent when the list is whole.
+	IncomingTotal int `json:"incoming_total,omitempty"`
+	OutgoingTotal int `json:"outgoing_total,omitempty"`
 }
 
 type neighborResponse struct {
@@ -143,8 +147,10 @@ type neighborResponse struct {
 	Stats                  sem.ProviderStats     `json:"stats"`
 	// SkippedMentions names skipped files that contain the asked-for name
 	// when no symbol matched; see sem.SkippedNameMentions.
-	SkippedMentions []sem.SkippedPath      `json:"skipped_mentions,omitempty"`
-	Completeness    sem.CompletenessReport `json:"completeness"`
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int                    `json:"skipped_mentions_total,omitempty"`
+	Completeness         sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	// The full lists stay untouched; this says which of them can matter here.
 	CompletenessScope completenessScope `json:"completeness_scope"`
@@ -178,7 +184,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
@@ -206,8 +212,9 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	if len(response.Matches) == 0 {
-		response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, flags.Symbol)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
 	}
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
@@ -505,10 +512,12 @@ func buildNeighborResponseFromReader(
 		if incomingTotals[focus.ID] > len(entry.Incoming) {
 			response.Truncated = true
 			response.endpointTruncated = true
+			entry.IncomingTotal = incomingTotals[focus.ID]
 		}
 		if outgoingTotals[focus.ID] > len(entry.Outgoing) {
 			response.Truncated = true
 			response.endpointTruncated = true
+			entry.OutgoingTotal = outgoingTotals[focus.ID]
 		}
 		if flags.Depth == 2 && flags.Direction == "both" {
 		paths:
@@ -545,15 +554,18 @@ func buildNeighborResponseFromReader(
 // disagree about how much this answer can be trusted.
 func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord, header *sem.SnapshotHeader) {
 	states := make([]sem.EvidenceState, 0, len(response.Matches)*2)
-	for _, match := range response.Matches {
-		for _, edge := range match.Incoming {
-			states = append(states, edge.EvidenceState)
-		}
-		for _, edge := range match.Outgoing {
-			states = append(states, edge.EvidenceState)
+	flagged := flaggedSourceFiles(header.PartialFailures)
+	for m := range response.Matches {
+		match := &response.Matches[m]
+		for _, edges := range [][]neighborEdge{match.Incoming, match.Outgoing} {
+			for i := range edges {
+				edges[i].EvidenceState = capEdgeEvidence(edges[i].EvidenceState, flagged, match.Symbol.FilePath, edges[i].Endpoint.FilePath)
+				states = append(states, edges[i].EvidenceState)
+			}
 		}
 	}
 	worst := sem.WorstEvidenceState(states...)
+	worst = sem.WorstEvidenceState(worst, completenessEvidenceCap(response.CompletenessScope))
 	for _, focus := range focuses {
 		worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(focus.Language))
 	}
@@ -565,7 +577,17 @@ func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRe
 				name = display
 			}
 		}
-		response.EvidenceNote = sem.EvidenceVerificationNote(name)
+		var flaggedAt []string
+		for _, match := range response.Matches {
+			for _, edges := range [][]neighborEdge{match.Incoming, match.Outgoing} {
+				for _, edge := range edges {
+					if edge.EvidenceState == sem.EvidenceRequiresVerification {
+						flaggedAt = append(flaggedAt, endpointLocation(edge.Endpoint, edge.CallSite))
+					}
+				}
+			}
+		}
+		response.EvidenceNote = verificationNote(name, response.CompletenessScope, flaggedAt)
 	}
 }
 
@@ -853,7 +875,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 	writeAgentNeighborCompleteness(out, response)
 	if len(response.Matches) == 0 {
 		writeNoFocusMatch(out, response.Query, response.File, response.Line)
-		writeSkippedMentions(out, response.Query, response.SkippedMentions)
+		writeSkippedMentions(out, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return nil
 	}
 	if response.EvidenceState == sem.EvidenceRequiresVerification && response.EvidenceNote != "" {
@@ -918,7 +940,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		}
 	}
 	if response.endpointTruncated {
-		fmt.Fprintln(out, "Neighbor lists truncated; increase --limit for more callers or callees.")
+		fmt.Fprintf(out, "Neighbor lists truncated (%s); increase --limit for more callers or callees.\n", neighborTruncationCounts(response))
 	}
 	return nil
 }
@@ -966,7 +988,7 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 			fmt.Sprintf("No match: %s\n", response.Query),
 		)
 		var mentions strings.Builder
-		writeSkippedMentions(&mentions, response.Query, response.SkippedMentions)
+		writeSkippedMentions(&mentions, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		appendVariant(mentions.String())
 	} else if response.DisambiguationRequired {
 		appendVariant(
@@ -1012,7 +1034,8 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 	}
 	if response.endpointTruncated {
-		appendVariant("!neighbor-list-truncated; raise --limit\n", "!neighbors-truncated\n")
+		appendVariant("!neighbor-list-truncated ("+neighborTruncationCounts(response)+"); raise --limit\n",
+			"!neighbor-list-truncated; raise --limit\n", "!neighbors-truncated\n")
 	}
 	cacheState := indexCacheState(response.IndexCacheHit)
 	latency := renderLatencyRung("I:%s/%d Q:%d T:%d\n", cacheState, response.IndexLatencyMS, response.QueryLatencyMS, response.TotalLatencyMS)
@@ -1150,8 +1173,7 @@ func writeNeighborEdgeList(out io.Writer, label string, edges []neighborEdge, bu
 			annotations = append(annotations, edge.Relation)
 		}
 		if edge.CallSite != nil && edge.CallSite.AdditionalSites > 0 {
-			annotations = append(annotations,
-				fmt.Sprintf("+%d more call site%s", edge.CallSite.AdditionalSites, pluralSuffix(edge.CallSite.AdditionalSites)))
+			annotations = append(annotations, additionalSitesLabel(edge.CallSite))
 		}
 		if edge.Resolution != "" {
 			annotations = append(annotations, edge.Resolution)
@@ -1234,4 +1256,20 @@ func endpointDisplayName(endpoint neighborEndpoint) string {
 		return endpoint.QualifiedName
 	}
 	return endpoint.Name
+}
+
+// neighborTruncationCounts says how many of each truncated list are shown:
+// "showing 5 of 12 callers of Foo, 5 of 9 callees of Foo".
+func neighborTruncationCounts(response neighborResponse) string {
+	var parts []string
+	for _, match := range response.Matches {
+		name := endpointDisplayName(match.Symbol)
+		if match.IncomingTotal > len(match.Incoming) {
+			parts = append(parts, fmt.Sprintf("%d of %d callers of %s", len(match.Incoming), match.IncomingTotal, name))
+		}
+		if match.OutgoingTotal > len(match.Outgoing) {
+			parts = append(parts, fmt.Sprintf("%d of %d callees of %s", len(match.Outgoing), match.OutgoingTotal, name))
+		}
+	}
+	return "showing " + strings.Join(parts, ", ")
 }

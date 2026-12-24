@@ -113,8 +113,8 @@ func EvidenceVerificationNote(subject string) string {
 		"this answer includes relationships the graph could not resolve with confidence "+
 			"(dynamic dispatch past its fan-out limit, reflection, generated/vendored code, or a "+
 			"language it only inventories can all hide real callers/dependents); a low or zero count "+
-			"above is NOT proof of absence -- verify %s by reading its source at the flagged "+
-			"locations, tracing it with `entire graph neighbors --symbol %s --relation CALLS "+
+			"above is NOT proof of absence -- verify %s by reading its source, "+
+			"tracing it with `entire graph neighbors --symbol %s --relation CALLS "+
 			"--direction in`, or running the tests that cover it",
 		subject, subject,
 	)

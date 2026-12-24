@@ -12,6 +12,11 @@ Pass `--repo .` (or a path) when running outside an Entire session.
 Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
+Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
+`def`, `explain`, `symbols`, `edges`, `snapshot`, `index`, `context`, `store`,
+`health`, `diff`, `commit`, `checkpoint` and `risk`) takes the same repeatable
+`--ignore-file` and `--include-file` inputs, so a command reads the index that
+was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
@@ -128,6 +133,21 @@ test code, listed under `Test helpers`, never recommended as a test to run.
 to list tests apart from production callers.
 A missing path never proves a change is safe.
 
+Under `--limit`, each `impact` section keeps direct entries before transitive
+ones, production code before tests, and resolved relations before guessed ones;
+`total` still counts every match. A `--max-context-bytes` cut ends with
+`!output-truncated: N of M lines dropped`. `neighbors` reports a limited list
+with `incoming_total` / `outgoing_total` in JSON and "showing N of M callers"
+in text. A call site with further calls to the same callee lists their lines
+(`additional_lines`, and "+2 more call sites at lines 8, 10" in text).
+
+`evidence_state` never claims more than the graph's completeness allows. When
+parse failures can affect the query's language, a `degraded` snapshot caps the
+answer at `partial` and an `unsafe` one at `requires_verification`, and an edge
+that starts or ends in a file whose parse failed is at most `partial`. The
+`evidence_note` then names the failed files and lists the flagged locations it
+asks the reader to check.
+
 Text shows covering tests first, then dependents, with one chain per row.
 `--limit` caps displayed rows per section. JSON adds `traversal.results`
 and `traversal.covering_tests` to the two-hop overview. These lists include
@@ -189,7 +209,8 @@ Stream and record formats are specified in
 | Command | What it does |
 | --- | --- |
 | `health` | Reports source indexing coverage and diagnostics for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. `--strict` exits 4 on any structural failure. |
-| `doctor` | Checks the provider environment and reports its no-egress policy. `--assert "<command line>"` validates flags without running the command. |
+| `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). `--assert "<command line>"` validates flags without running the command. |
+| `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `--dry-run` reports without removing. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
 | `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
 

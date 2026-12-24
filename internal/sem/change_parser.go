@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -161,6 +162,30 @@ type changeParseResponse struct {
 	}
 }
 
+// The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source.
+func rustRefinedLanguage(path, requested, replied string) bool {
+	if replied == requested {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch requested {
+	case "V":
+		return ext == ".v" && replied == "Verilog"
+	case "Puppet":
+		return ext == ".pp" && replied == "Pascal"
+	case "Objective-C":
+		return ext == ".m" && replied == "MATLAB"
+	case "F#":
+		return ext == ".fs" && (replied == "GLSL" || replied == "Forth")
+	case "JavaScript":
+		return ext == ".gs" && (replied == "GLSL" || replied == "Gosu" || replied == "Genie")
+	case "BitBake":
+		return ext == ".bb" && replied == "Clojure"
+	default:
+		return false
+	}
+}
+
 func (w *parsePipe) request(path, language, content string) ([]Entity, string, ParseStatus, error) {
 	// Source can contain arbitrary bytes. JSON encoding here would silently
 	// replace malformed UTF-8 before parsing and invalidate source offsets.
@@ -183,10 +208,7 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	// The companion can refine shared .v and .pp suffixes after reading the source.
-	validLanguage := reply.Language == language || (language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog") ||
-		(language == "Puppet" && strings.HasSuffix(strings.ToLower(path), ".pp") && reply.Language == "Pascal")
-	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
+	if reply.Sequence != w.sequence || !rustRefinedLanguage(path, language, reply.Language) || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}
