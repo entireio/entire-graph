@@ -265,3 +265,18 @@ fn a_local_aliasing_the_object_keeps_the_object() {
     // A value of unknown type is still not the object.
     assert_eq!(calls("Panel.unknown"), Vec::<&str>::new());
 }
+
+#[test]
+fn a_local_aliasing_a_parameter_takes_the_parameter_type() {
+    let source = "object Fallback { fun icon() = 2 }\nobject Other { fun icon() = 3 }\nclass Q {\n    fun f(Other: Fallback) { val Fallback = Other; Fallback.icon() }\n    fun g() { val Fallback = Other; Fallback.icon() }\n}\n";
+    let all = relations(&[("B.kt", source)]);
+    let calls = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(calls("Q.f"), ["CALLS Q.f -> Fallback.icon"]);
+    // Control: with no such value, the name is the object.
+    assert_eq!(calls("Q.g"), ["CALLS Q.g -> Other.icon"]);
+}

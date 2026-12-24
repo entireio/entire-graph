@@ -150,7 +150,8 @@ pub(super) fn shadows(
             });
         }
     };
-    for (_, name, ty) in signature::kotlin_parameters(signature::parameter_list(&from.signature)) {
+    let params = signature::kotlin_parameters(signature::parameter_list(&from.signature));
+    for &(_, name, ty) in &params {
         add(name, ty, 0..text.len(), Source::Parameter);
     }
     // A local is visible from the statement after its declaration to the
@@ -170,10 +171,21 @@ pub(super) fn shadows(
                         .map(|t| t[1].to_owned())
                 })
                 .or_else(|| {
-                    // An alias of an object, as in `val Fallback = Fallback`.
-                    re!(r"^\s*=\s*(?:[a-z_]\w*\.)*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$")
-                        .captures(&block[whole.end()..start])
-                        .map(|t| t[1].to_owned())
+                    // An alias. A bare name may be a parameter or another
+                    // value, whose type it copies; otherwise it names an
+                    // object, as in `val Fallback = Fallback`.
+                    let c = re!(r"^\s*=\s*((?:[a-z_]\w*\.)*)([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$")
+                        .captures(&block[whole.end()..start])?;
+                    let alias = c.get(2).unwrap().as_str();
+                    if c[1].is_empty() && !alias.contains('.') {
+                        if let Some(&(_, _, ty)) = params.iter().find(|p| p.1 == alias) {
+                            return Some(ty.to_owned());
+                        }
+                        if let Some((ty, _)) = methods.get(alias) {
+                            return Some(ty.clone());
+                        }
+                    }
+                    Some(alias.to_owned())
                 })
                 .or_else(|| {
                     methods
