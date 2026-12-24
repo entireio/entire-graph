@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ba8b4fa3e82b",
+  "strategy": "manual-commit",
+  "branch": "codex/3475-fixture-corpus",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/nightly.yml",
+    "internal/corpus/corpus_test.go",
+    "internal/corpus/harness_test.go",
+    "internal/corpus/testdata/README.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ba/8b4fa3e82b/0/metadata.json",
+      "transcript": "/ba/8b4fa3e82b/0/full.jsonl",
+      "compact_transcript": "/ba/8b4fa3e82b/0/transcript.jsonl",
+      "content_hash": "/ba/8b4fa3e82b/0/content_hash.txt",
+      "prompt": "/ba/8b4fa3e82b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 15268,
+    "cache_read_tokens": 5661436,
+    "output_tokens": 8284,
+    "api_call_count": 11
+  },
+  "redaction": {
+    "replacements": 34,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 28,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "ad998af1abcb2faac035eaa3379b4d216b62e27d"
+  ]
+}
