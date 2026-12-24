@@ -421,3 +421,44 @@ func TestProbeClaudeHookOnPathIsBoundedWhenAGrandchildHoldsThePipes(t *testing.T
 		t.Fatalf("probe = %q, want the no-directive warning", got)
 	}
 }
+
+// TestSetupLeavesReadOnlyUnchangedFilesAlone catches "openat: permission denied" on a rerun whose
+// files are all current but read-only: no write may be attempted on any file setup manages.
+func TestSetupLeavesReadOnlyUnchangedFilesAlone(t *testing.T) {
+	t.Parallel()
+	repo := realGitRepoForTest(t, t.TempDir())
+	home := tempHome(t)
+	runSetupForTest(t, home, repo, "--statusline")
+	paths := []string{
+		filepath.Join(repo, filepath.FromSlash(agentsetup.Path)),
+		filepath.Join(repo, "AGENTS.md"),
+		filepath.Join(repo, "CLAUDE.md"),
+		filepath.Join(repo, filepath.FromSlash(agentsetup.ClaudeLocalSettings)),
+		filepath.Join(repo, ".git", "info", "exclude"),
+	}
+	before := map[string]os.FileInfo{}
+	for _, path := range paths {
+		if err := os.Chmod(path, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[path] = info
+	}
+	out := runSetupForTest(t, home, repo, "--statusline")
+	if !strings.Contains(out, "already current") || strings.Contains(out, "! ") {
+		t.Errorf("a current, read-only repository must settle quietly:\n%s", out)
+	}
+	for path, info := range before {
+		now, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(info, now) || !info.ModTime().Equal(now.ModTime()) {
+			t.Errorf("%s was rewritten", path)
+		}
+	}
+}

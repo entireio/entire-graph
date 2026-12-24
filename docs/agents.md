@@ -39,8 +39,8 @@ settings file:
 `AGENTS.md` and `CLAUDE.md` must be UTF-8 text: a file with a UTF-16
 byte-order mark, a NUL byte or invalid UTF-8 is refused before anything is
 written, because appending the UTF-8 block would corrupt it. A file that
-already holds the rendered bytes is not rewritten, so a second run keeps every
-inode. A managed block that differs only by blank lines at its edges (as a
+already holds the rendered bytes is not rewritten, or even opened for writing,
+so a second run keeps every inode and succeeds on read-only files. A managed block that differs only by blank lines at its edges (as a
 Markdown formatter adds) or by CRLF line endings counts as current and is kept.
 - `.claude/settings.local.json`: a Claude Code `SubagentStart` hook running
   `entire graph hook claude-subagent-start`. In a linked worktree
@@ -48,6 +48,8 @@ Markdown formatter adds) or by CRLF line endings counts as current and is kept.
   root, so `setup` looks for and writes the hook and the status line there and
   says so; on Windows, or when the main checkout, its `.git` or its `.claude` is
   not owned by you, it uses the worktree's own file, as Claude Code does. When
+  the main checkout is your home folder, `setup` also uses the worktree's own
+  file, because it never writes into the home folder unless `--repo` names it. When
   the Entire CLI started `setup`, it also runs the registered hook command
   through `PATH` once and warns when no `entire` is found or the
   `entire graph` it reaches answers with no directive or another version's: the

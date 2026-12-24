@@ -15,9 +15,13 @@ import (
 // (https://code.claude.com/docs/en/settings). Writing the hook or the status line into the linked
 // worktree's own file would report success for a file Claude Code never reads, and a hook already
 // in the main checkout's file would go unseen.
+//
+// A main checkout that is the home folder (a dotfiles repository with linked worktrees) is the one
+// exception: setup never writes into the home folder unless --repo names it (ResolveRoot), so the
+// worktree's own file is used.
 func ClaudeLocalSettingsRoot(root string) string {
 	main, ok := linkedWorktreeMain(root)
-	if !ok || !claudeReadsMainCheckout(main) {
+	if !ok || !claudeReadsMainCheckout(main) || isHomeFolder(main) {
 		return root
 	}
 	return main

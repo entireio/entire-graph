@@ -399,3 +399,75 @@ func TestLegacyShimCommandOnlyMatchesTheShimAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallLeavesReadOnlyUnchangedFilesAlone catches a write attempted on a file setup has
+// nothing to change: read-only targets holding the rendered bytes must not fail the run, while a
+// read-only target that does need a change still fails rather than being bypassed.
+func TestInstallLeavesReadOnlyUnchangedFilesAlone(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	mkdirAllForTest(t, filepath.Join(repo, ".entire"))
+	writeFileForTest(t, filepath.Join(repo, ".entire", "graph-agent.md"), legacyRedirect)
+	if err := Install(repo, graphRender, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	names := append([]string{".entire/graph-agent.md"}, installTargetsForTest...)
+	for _, name := range names {
+		path := filepath.Join(repo, name)
+		if err := os.Chmod(path, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	}
+	before := statAllForTest(t, repo, names)
+	report, err := InstallReported(repo, graphRender)
+	if err != nil {
+		t.Fatalf("unchanged read-only files: %v", err)
+	}
+	if len(report.Changed) != 0 {
+		t.Fatalf("changed %v", report.Changed)
+	}
+	requireSameInodes(t, repo, before)
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return // the read-only bit does not stop this process from opening for writing
+	}
+	strict := func() (string, error) { return renderActivation(map[string]bool{"graph": true}, ModeStrict), nil }
+	if err := Install(repo, strict, &bytes.Buffer{}); err == nil {
+		t.Fatal("control: a read-only guide that needs a change must still fail")
+	}
+}
+
+// TestClaudeLocalSettingsRootNeverTheHomeFolder catches a linked worktree of a home-folder
+// repository sending the hook into the home folder: there the worktree's own file is used.
+func TestClaudeLocalSettingsRootNeverTheHomeFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("on Windows the worktree's own file is used anyway")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	worktree := filepath.Join(base, "linked")
+	mkdirAllForTest(t, home)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git(home, "init", "-q")
+	git(home, "commit", "-q", "--allow-empty", "-m", "init")
+	git(home, "worktree", "add", "-q", worktree)
+	if got := ClaudeLocalSettingsRoot(worktree); !sameDirForTest(got, home) {
+		t.Fatalf("control, main checkout not the home folder: %q, want %q", got, home)
+	}
+	t.Setenv("HOME", home)
+	if got := ClaudeLocalSettingsRoot(worktree); got != worktree {
+		t.Fatalf("main checkout is the home folder: %q, want the worktree %q", got, worktree)
+	}
+}

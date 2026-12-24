@@ -1861,7 +1861,14 @@ func ensureNoSharedInode(root *os.Root, name string, managed ...string) error {
 		}
 		return err
 	}
-	file, err := root.OpenFile(resolved, os.O_WRONLY, 0)
+	// Any handle can be asked about the inode. A read handle comes first: opening for writing made
+	// setup fail on a read-only target it had nothing to write to. A write-only target (mode 0200)
+	// falls back to the write handle. The write itself still opens for writing and repeats this
+	// check on that handle.
+	file, err := root.Open(resolved)
+	if errors.Is(err, fs.ErrPermission) {
+		file, err = root.OpenFile(resolved, os.O_WRONLY, 0)
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
