@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=9 relations=16 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Point.scala" Scala
+file "Show.scala" Scala
+symbol Scala:Point.scala:class:Point 2-2 "case class Point(x: Int) derives Show, Eq"
+symbol Scala:Point.scala:class:Plain 4-4 "class Plain(x: Int) extends Base"
+symbol Scala:Point.scala:method:Plain.id 4-4 "def id: Int =" qualified "Plain.id" in Scala:Point.scala:class:Plain
+symbol Scala:Show.scala:trait:Show 2-2 "trait Show[A]"
+symbol Scala:Show.scala:method:Show.show 2-2 "def show(a: A): String" qualified "Show.show" in Scala:Show.scala:trait:Show
+symbol Scala:Show.scala:trait:Eq 3-3 "trait Eq[A]"
+symbol Scala:Show.scala:method:Eq.eqv 3-3 "def eqv(a: A, b: A): Boolean" qualified "Eq.eqv" in Scala:Show.scala:trait:Eq
+symbol Scala:Show.scala:trait:Base 4-4 "trait Base"
+symbol Scala:Show.scala:method:Base.id 4-4 "def id: Int" qualified "Base.id" in Scala:Show.scala:trait:Base
+CONSTRUCTS Scala:Point.scala:method:Plain.id -> Scala:Point.scala:class:Plain exact 0.92 file/symbol
+CONTAINS Scala:Point.scala:class:Plain -> Scala:Point.scala:method:Plain.id exact 1 file/symbol
+CONTAINS Scala:Show.scala:trait:Base -> Scala:Show.scala:method:Base.id exact 1 file/symbol
+CONTAINS Scala:Show.scala:trait:Eq -> Scala:Show.scala:method:Eq.eqv exact 1 file/symbol
+CONTAINS Scala:Show.scala:trait:Show -> Scala:Show.scala:method:Show.show exact 1 file/symbol
+DEFINES file:Point.scala -> Scala:Point.scala:class:Plain exact 1 file/symbol
+DEFINES file:Point.scala -> Scala:Point.scala:class:Point exact 1 file/symbol
+DEFINES file:Point.scala -> Scala:Point.scala:method:Plain.id exact 1 file/symbol
+DEFINES file:Show.scala -> Scala:Show.scala:method:Base.id exact 1 file/symbol
+DEFINES file:Show.scala -> Scala:Show.scala:method:Eq.eqv exact 1 file/symbol
+DEFINES file:Show.scala -> Scala:Show.scala:method:Show.show exact 1 file/symbol
+DEFINES file:Show.scala -> Scala:Show.scala:trait:Base exact 1 file/symbol
+DEFINES file:Show.scala -> Scala:Show.scala:trait:Eq exact 1 file/symbol
+DEFINES file:Show.scala -> Scala:Show.scala:trait:Show exact 1 file/symbol
+IMPLEMENTS Scala:Point.scala:class:Plain -> Scala:Show.scala:trait:Base name_only 0.85 module/symbol
+OVERRIDES Scala:Point.scala:method:Plain.id -> Scala:Show.scala:method:Base.id exact 0.85 module/symbol
+records sha256 38c4a3faeeb7312d0c738ae429fd74b6effd887f2f4b547958b9f73084162c88

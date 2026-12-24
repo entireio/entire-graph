@@ -1,0 +1,28 @@
+fixture-archive v1
+file "Cargo.toml" 52
+[workspace]
+members = ["crates/core", "crates/app"]
+
+file "crates/app/Cargo.toml" 88
+[package]
+name = "myapp"
+version = "0.1.0"
+[dependencies]
+mycore = { path = "../core" }
+
+file "crates/app/src/local.rs" 17
+pub fn here() {}
+
+file "crates/app/src/main.rs" 80
+use mycore::compute;
+mod local;
+fn main() { let _ = compute(); local::here(); }
+
+file "crates/core/Cargo.toml" 44
+[package]
+name = "mycore"
+version = "0.1.0"
+
+file "crates/core/src/lib.rs" 30
+pub fn compute() -> i32 { 1 }
+

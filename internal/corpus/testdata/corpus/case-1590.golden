@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=6 relations=10 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:module:Drawable 1-3 "module Drawable"
+symbol Ruby:a.rb:method:Drawable.draw 2-2 "def draw; end" qualified "Drawable.draw" in Ruby:a.rb:module:Drawable
+symbol Ruby:a.rb:class:Base 4-6 "class Base"
+symbol Ruby:a.rb:method:Base.render 5-5 "def render; end" qualified "Base.render" in Ruby:a.rb:class:Base
+symbol Ruby:a.rb:class:Mixed 7-10 "class Mixed < Base"
+symbol Ruby:a.rb:method:Mixed.go 9-9 "def go" qualified "Mixed.go" in Ruby:a.rb:class:Mixed
+CONTAINS Ruby:a.rb:class:Base -> Ruby:a.rb:method:Base.render exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Mixed -> Ruby:a.rb:method:Mixed.go exact 1 file/symbol
+CONTAINS Ruby:a.rb:module:Drawable -> Ruby:a.rb:method:Drawable.draw exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Base exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Mixed exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Base.render exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Drawable.draw exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Mixed.go exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:module:Drawable exact 1 file/symbol
+INHERITS Ruby:a.rb:class:Mixed -> Ruby:a.rb:module:Drawable exact 0.85 file/symbol
+records sha256 44be79b5e5b2fd6f5a615787ceb3ac19434b4386cd30fcfa222109cd6ec53f9b

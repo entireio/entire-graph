@@ -1,0 +1,16 @@
+fixture-archive v1
+file "src/app.ts" 132
+import { add } from "@lib/math";
+import { sub } from "@lib/index";
+export function calc(): number { return add(1, 2) + sub(3, 1); }
+
+file "src/lib/index.ts" 30
+export { sub } from "./math";
+
+file "src/lib/math.ts" 136
+export function add(a: number, b: number): number { return a + b; }
+export function sub(a: number, b: number): number { return a - b; }
+
+file "tsconfig.json" 80
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["src/lib/*"] } } }
+

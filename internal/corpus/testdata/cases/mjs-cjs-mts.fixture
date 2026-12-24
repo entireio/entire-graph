@@ -1,0 +1,20 @@
+fixture-archive v1
+file "scripts/p.js" 48
+export function plainJs() { return mjsUser(); }
+
+file "scripts/tool.cjs" 75
+function cjsOnlySymbol() { return 2; }
+module.exports = { cjsOnlySymbol };
+
+file "scripts/tool.mjs" 46
+export function mjsOnlySymbol() { return 2; }
+
+file "src/a.ts" 46
+export function tsOne(): number { return 1; }
+
+file "src/b.mts" 85
+export const mtsSym = (): number => 1; export function mtsFn(): number { return 1; }
+
+file "src/c.cts" 46
+export function ctsFn(): number { return 1; }
+

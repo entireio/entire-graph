@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Client.kt" 209
+class Config {
+    val url: String = ""
+}
+
+class Body {
+    lateinit var cfg: Config
+
+    fun take(c: Config): Config {
+        return c
+    }
+}
+
+class Plain(config: Config) {
+    val u: String = config.url
+}
+

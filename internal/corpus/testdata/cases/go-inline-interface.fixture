@@ -1,0 +1,22 @@
+fixture-archive v1
+file "a.go" 217
+package w
+
+type Named interface {
+	Close() int
+}
+
+type Inline struct {
+	r interface{ Read() int }
+}
+
+func take(r interface{ Close() int }) int { return 0 }
+
+func Read() int  { return 1 }
+func Close() int { return 2 }
+
+file "go.mod" 30
+module example.com/w
+
+go 1.22
+

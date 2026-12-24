@@ -1,0 +1,29 @@
+fixture-archive v1
+file "app.py" 48
+from pkg import run
+
+def go():
+    return run()
+
+file "app2.py" 52
+from pkg2 import run2
+
+def go2():
+    return run2()
+
+file "pkg/__init__.py" 57
+def lazy():
+    from .helper import run
+    return run()
+
+file "pkg/helper.py" 24
+def run():
+    return 1
+
+file "pkg2/__init__.py" 25
+from .helper import run2
+
+file "pkg2/helper.py" 25
+def run2():
+    return 1
+

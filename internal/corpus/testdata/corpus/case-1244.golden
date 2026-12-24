@@ -1,0 +1,35 @@
+stats files=5 parsed=5 symbols=7 relations=20 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "consumer.ts" TypeScript
+file "direct.ts" TypeScript
+file "lib/index.ts" TypeScript
+file "lib/mod.ts" TypeScript
+file "lib/other.ts" TypeScript
+symbol TypeScript:consumer.ts:function:consume 2-5 "function consume(): number"
+symbol TypeScript:direct.ts:function:direct 2-2 "function direct(): number"
+symbol TypeScript:lib/mod.ts:function:alpha 1-1 "function alpha(): number"
+symbol TypeScript:lib/mod.ts:function:beta 2-2 "function beta(): number"
+symbol TypeScript:lib/mod.ts:class:Gamma 3-3 "class Gamma"
+symbol TypeScript:lib/mod.ts:method:Gamma.go 3-3 "go(): number" qualified "Gamma.go" in TypeScript:lib/mod.ts:class:Gamma
+symbol TypeScript:lib/other.ts:function:delta 1-1 "function delta(): number"
+CALLS TypeScript:consumer.ts:function:consume -> TypeScript:lib/mod.ts:function:alpha import_resolved 0.86 module/symbol
+CALLS TypeScript:consumer.ts:function:consume -> TypeScript:lib/mod.ts:function:beta import_resolved 0.86 module/symbol
+CALLS TypeScript:consumer.ts:function:consume -> TypeScript:lib/mod.ts:method:Gamma.go type_inferred 0.85 module/symbol
+CALLS TypeScript:consumer.ts:function:consume -> TypeScript:lib/other.ts:function:delta import_resolved 0.86 module/symbol
+CALLS TypeScript:direct.ts:function:direct -> TypeScript:lib/mod.ts:function:alpha import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:consumer.ts:function:consume -> TypeScript:lib/mod.ts:class:Gamma import_resolved 0.86 module/symbol
+CONTAINS TypeScript:lib/mod.ts:class:Gamma -> TypeScript:lib/mod.ts:method:Gamma.go exact 1 file/symbol
+DATA_FLOWS TypeScript:lib/mod.ts:function:alpha -> TypeScript:consumer.ts:function:consume import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:lib/mod.ts:function:alpha -> TypeScript:direct.ts:function:direct import_resolved 0.75 module/symbol
+DEFINES file:consumer.ts -> TypeScript:consumer.ts:function:consume exact 1 file/symbol
+DEFINES file:direct.ts -> TypeScript:direct.ts:function:direct exact 1 file/symbol
+DEFINES file:lib/mod.ts -> TypeScript:lib/mod.ts:class:Gamma exact 1 file/symbol
+DEFINES file:lib/mod.ts -> TypeScript:lib/mod.ts:function:alpha exact 1 file/symbol
+DEFINES file:lib/mod.ts -> TypeScript:lib/mod.ts:function:beta exact 1 file/symbol
+DEFINES file:lib/mod.ts -> TypeScript:lib/mod.ts:method:Gamma.go exact 1 file/symbol
+DEFINES file:lib/other.ts -> TypeScript:lib/other.ts:function:delta exact 1 file/symbol
+IMPORTS file:consumer.ts -> file:lib/index.ts import_resolved 0.95 module/file
+IMPORTS file:direct.ts -> file:lib/mod.ts import_resolved 0.95 module/file
+IMPORTS file:lib/index.ts -> file:lib/mod.ts import_resolved 0.95 module/file
+IMPORTS file:lib/index.ts -> file:lib/other.ts import_resolved 0.95 module/file
+records sha256 af1a28dd8409ea2e8466a659e79617341b247c480a6121edce57b0c8ad03f75e

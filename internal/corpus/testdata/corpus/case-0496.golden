@@ -1,0 +1,25 @@
+stats files=4 parsed=4 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages C++=semantic
+file "include/widget.h" C++
+file "src/aother.cpp" C++
+file "src/widget.cpp" C++
+file "src/widget_helper.cpp" C++
+symbol C++:include/widget.h:class:Widget 1-5 "class Widget"
+symbol C++:include/widget.h:method:Widget.render#sig:4aa902d5b492827d 3-3 "void render()" qualified "Widget.render" in C++:include/widget.h:class:Widget
+symbol C++:include/widget.h:method:Widget.helper#sig:f6822f6ea2992a9a 4-4 "void helper()" qualified "Widget.helper" in C++:include/widget.h:class:Widget
+symbol C++:src/aother.cpp:function:helper 1-1 "void helper()"
+symbol C++:src/widget.cpp:function:render 2-4 "void Widget::render()"
+symbol C++:src/widget_helper.cpp:function:helper 2-2 "void Widget::helper()"
+CONTAINS C++:include/widget.h:class:Widget -> C++:include/widget.h:method:Widget.helper#sig:f6822f6ea2992a9a exact 1 file/symbol
+CONTAINS C++:include/widget.h:class:Widget -> C++:include/widget.h:method:Widget.render#sig:4aa902d5b492827d exact 1 file/symbol
+DEFINES file:include/widget.h -> C++:include/widget.h:class:Widget exact 1 file/symbol
+DEFINES file:include/widget.h -> C++:include/widget.h:method:Widget.helper#sig:f6822f6ea2992a9a exact 1 file/symbol
+DEFINES file:include/widget.h -> C++:include/widget.h:method:Widget.render#sig:4aa902d5b492827d exact 1 file/symbol
+DEFINES file:src/aother.cpp -> C++:src/aother.cpp:function:helper exact 1 file/symbol
+DEFINES file:src/widget.cpp -> C++:src/widget.cpp:function:render exact 1 file/symbol
+DEFINES file:src/widget_helper.cpp -> C++:src/widget_helper.cpp:function:helper exact 1 file/symbol
+IMPORTS file:src/widget.cpp -> file:include/widget.h import_resolved 0.95 module/file
+IMPORTS file:src/widget_helper.cpp -> file:include/widget.h import_resolved 0.95 module/file
+USES_TYPE C++:src/widget.cpp:function:render -> C++:include/widget.h:class:Widget name_only 0.75 module/symbol
+USES_TYPE C++:src/widget_helper.cpp:function:helper -> C++:include/widget.h:class:Widget name_only 0.75 module/symbol
+records sha256 89ec1ec221c867fff80b02dae51b34b90810e73f102a46a9763999339b05e411

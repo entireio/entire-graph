@@ -1,0 +1,23 @@
+fixture-archive v1
+file "foo.ts" 36
+export function foo() { return 1; }
+
+file "main.ts" 265
+export async function loadFoo() {
+  const { foo } = await import('./foo.js');
+  return foo();
+}
+export function loadQueue() {
+  return import('./queue').then(m => m.bar());
+}
+export async function loadNs() {
+  const m = await import('./queue');
+  return m.bar();
+}
+
+file "other.ts" 37
+export function foo() { return 99; }
+
+file "queue.ts" 36
+export function bar() { return 2; }
+

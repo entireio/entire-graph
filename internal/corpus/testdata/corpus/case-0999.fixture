@@ -1,0 +1,21 @@
+fixture-archive v1
+file "core_schema.py" 58
+class IntSchema:
+    pass
+
+def int_schema():
+    return 1
+
+file "use.py" 172
+import core_schema
+import core_schema as cs
+
+def a():
+    return core_schema.int_schema()
+
+def b():
+    return cs.int_schema()
+
+def c():
+    return core_schema.IntSchema()
+

@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "local.ts" TypeScript
+file "only.ts" TypeScript
+file "t.ts" TypeScript
+external external:import:@playwright/test import "@playwright/test"
+symbol TypeScript:local.ts:class:Thing 1-1 "class Thing"
+symbol TypeScript:only.ts:function:open2 1-1 "function open2(q: import('./local').Thing)"
+symbol TypeScript:t.ts:function:open 1-1 "function open(p: import('@playwright/test').Page, q: import('./local').Thing)"
+symbol TypeScript:t.ts:type:Alias 2-2 "type Alias = import('./local').Thing"
+symbol TypeScript:t.ts:function:rt 3-3 "async function rt()"
+DEFINES file:local.ts -> TypeScript:local.ts:class:Thing exact 1 file/symbol
+DEFINES file:only.ts -> TypeScript:only.ts:function:open2 exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:open exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:rt exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:type:Alias exact 1 file/symbol
+IMPORTS file:only.ts -> file:local.ts import_resolved 0.95 module/file
+IMPORTS file:t.ts -> external:import:@playwright/test name_only 0.8 external/external
+IMPORTS file:t.ts -> file:local.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
+PARAM_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
+USES_TYPE TypeScript:only.ts:function:open2 -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
+USES_TYPE TypeScript:t.ts:function:open -> TypeScript:local.ts:class:Thing name_only 0.75 module/symbol
+records sha256 2766d28abfc4c9d80e2deb5108fe8788e933d8337bc737016ea584212c1e54fd

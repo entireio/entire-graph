@@ -1,0 +1,25 @@
+fixture-archive v1
+file "go.mod" 32
+module example.com/app
+
+go 1.22
+
+file "handler.go" 98
+package main
+
+func handle(s *Server) {
+	s.Start()
+}
+
+func shutdown(a int, s Server) {
+	s.Stop()
+}
+
+file "server.go" 92
+package main
+
+type Server struct{}
+
+func (s *Server) Start() {}
+func (s *Server) Stop()  {}
+

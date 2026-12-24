@@ -1,0 +1,12 @@
+fixture-archive v1
+file "counter.ml" 111
+let log s = print_endline s
+
+let top () =
+  log "x"
+
+class counter = object
+  method render =
+    log "hi"
+end
+

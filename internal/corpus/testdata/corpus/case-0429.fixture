@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Alias.swift" 211
+struct Payload {}
+typealias Handler = (Int) -> Void
+public typealias JSON = [String: Any]
+typealias Body = Payload
+struct Client {
+    var onDone: Handler
+    func send(_ j: JSON) -> Body { return Payload() }
+}
+
+file "Other.swift" 104
+func decode(_ j: JSON) -> Body { return Body() }
+extension Body {
+    func size() -> Int { return 0 }
+}
+

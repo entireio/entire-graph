@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+file "n.py" Python
+external external:import:m.Err import "m.Err"
+external external:import:m.helper import "m.helper"
+external external:type:Exception type "Exception"
+symbol Python:m.py:class:Err 1-2 "class Err(Exception)"
+symbol Python:m.py:method:Err.reject 2-2 "def reject(self)" qualified "Err.reject" in Python:m.py:class:Err
+symbol Python:m.py:function:helper 3-3 "def helper()"
+symbol Python:n.py:function:a 2-6 "def a()"
+symbol Python:n.py:function:b 7-8 "def b()"
+CALLS Python:n.py:function:a -> Python:m.py:function:helper import_resolved 0.86 module/symbol
+CALLS Python:n.py:function:a -> Python:m.py:method:Err.reject type_inferred 0.85 module/symbol
+CONSTRUCTS Python:n.py:function:a -> Python:m.py:class:Err import_resolved 0.86 module/symbol
+CONSTRUCTS Python:n.py:function:b -> Python:m.py:class:Err import_resolved 0.86 module/symbol
+CONTAINS Python:m.py:class:Err -> Python:m.py:method:Err.reject exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:Err exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:helper exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:method:Err.reject exact 1 file/symbol
+DEFINES file:n.py -> Python:n.py:function:a exact 1 file/symbol
+DEFINES file:n.py -> Python:n.py:function:b exact 1 file/symbol
+EXTENDS Python:m.py:class:Err -> external:type:Exception name_only 0.8 external/external
+IMPORTS file:n.py -> external:import:m.Err name_only 0.8 external/external
+IMPORTS file:n.py -> external:import:m.helper name_only 0.8 external/external
+IMPORTS file:n.py -> file:m.py import_resolved 0.88 module/file
+INHERITS Python:m.py:class:Err -> external:type:Exception name_only 0.8 external/external
+records sha256 062103046ab960d4daa410a8a5c0519686149f95b5205f330cf4396712755420

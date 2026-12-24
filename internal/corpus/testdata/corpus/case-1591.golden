@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Circle 1-14 "class Circle"
+symbol Ruby:a.rb:method:Circle.unit 6-8 "def self.unit" qualified "Circle.unit" in Ruby:a.rb:class:Circle
+symbol Ruby:a.rb:method:Circle.describe 9-13 "def describe" qualified "Circle.describe" in Ruby:a.rb:class:Circle
+symbol Ruby:a.rb:function:run 15-19 "def run"
+CALLS Ruby:a.rb:function:run -> Ruby:a.rb:method:Circle.describe type_inferred 0.85 file/symbol
+CONTAINS Ruby:a.rb:class:Circle -> Ruby:a.rb:method:Circle.describe exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Circle -> Ruby:a.rb:method:Circle.unit exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Circle exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:function:run exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Circle.describe exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Circle.unit exact 1 file/symbol
+records sha256 d62cc311ba4f13f7adccbc42c95efb374538ffdd67ba21fbea3ce4ec466885c1

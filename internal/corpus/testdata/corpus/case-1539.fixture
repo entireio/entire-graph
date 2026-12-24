@@ -1,0 +1,47 @@
+fixture-archive v1
+file "Calc.scala" 227
+package demo
+
+class Calc {
+  def add(a: Int, b: Int): Int = a + b
+  def twice(a: Int): Int = add(a, a)
+}
+
+object Main {
+  def helper(x: Int): Int = x + 1
+  def run(): Int = {
+    val c = new Calc()
+    helper(c.twice(2))
+  }
+}
+
+file "src/demo/core.clj" 223
+(ns demo.core
+  (:require [demo.util :as u]
+            [demo.util :refer [other]]))
+
+(defn local [x] (* x 2))
+
+(defn run [coll]
+  (u/helper (local 1)))
+
+(defn mapper [coll]
+  (map local coll))
+
+(defn refd [x]
+  (other x))
+
+file "src/demo/util.clj" 148
+(ns demo.util)
+
+(defn helper [x]
+  (inc x))
+
+(defn other [x]
+  (dec x))
+
+(defmacro unless [c & body]
+  `(if (not ~c) (do ~@body)))
+
+(def answer 42)
+

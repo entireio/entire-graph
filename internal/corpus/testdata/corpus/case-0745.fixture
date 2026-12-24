@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Engine.swift" 88
+class Engine {
+    func play() {}
+}
+class Data {
+    func count() -> Int { return 1 }
+}
+
+file "Use.swift" 293
+import Foundation
+struct P {
+    let engine: Engine
+    let payload: Data
+    func go() { engine.play() }
+    func size() -> Int { return payload.count() }
+    func viaParam(e: Engine) { e.play() }
+    func viaLocal() { let e = Engine(); e.play() }
+    func viaSelf() { self.engine.play() }
+}
+

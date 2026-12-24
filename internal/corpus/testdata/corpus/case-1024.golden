@@ -1,0 +1,25 @@
+stats files=3 parsed=3 symbols=7 relations=12 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "helper.rb" Ruby
+file "main.rb" Ruby
+file "worker.rb" Ruby
+symbol Ruby:helper.rb:class:Processor 1-8 "class Processor"
+symbol Ruby:helper.rb:method:Processor.run 2-4 "def run(items)" qualified "Processor.run" in Ruby:helper.rb:class:Processor
+symbol Ruby:helper.rb:method:Processor.transform 5-7 "def transform(i)" qualified "Processor.transform" in Ruby:helper.rb:class:Processor
+symbol Ruby:main.rb:function:process_all 1-4 "def process_all(items)"
+symbol Ruby:main.rb:function:unknown_recv 6-8 "def unknown_recv(x)"
+symbol Ruby:worker.rb:class:Worker 1-5 "class Worker"
+symbol Ruby:worker.rb:method:Worker.run 2-4 "def run(jobs)" qualified "Worker.run" in Ruby:worker.rb:class:Worker
+CALLS Ruby:helper.rb:method:Processor.run -> Ruby:helper.rb:method:Processor.transform exact 0.92 file/symbol
+CALLS Ruby:main.rb:function:process_all -> Ruby:helper.rb:method:Processor.run type_inferred 0.85 module/symbol
+CONTAINS Ruby:helper.rb:class:Processor -> Ruby:helper.rb:method:Processor.run exact 1 file/symbol
+CONTAINS Ruby:helper.rb:class:Processor -> Ruby:helper.rb:method:Processor.transform exact 1 file/symbol
+CONTAINS Ruby:worker.rb:class:Worker -> Ruby:worker.rb:method:Worker.run exact 1 file/symbol
+DEFINES file:helper.rb -> Ruby:helper.rb:class:Processor exact 1 file/symbol
+DEFINES file:helper.rb -> Ruby:helper.rb:method:Processor.run exact 1 file/symbol
+DEFINES file:helper.rb -> Ruby:helper.rb:method:Processor.transform exact 1 file/symbol
+DEFINES file:main.rb -> Ruby:main.rb:function:process_all exact 1 file/symbol
+DEFINES file:main.rb -> Ruby:main.rb:function:unknown_recv exact 1 file/symbol
+DEFINES file:worker.rb -> Ruby:worker.rb:class:Worker exact 1 file/symbol
+DEFINES file:worker.rb -> Ruby:worker.rb:method:Worker.run exact 1 file/symbol
+records sha256 57f4fc471c1aaabae01955f4797d493509182cb9a4e44d82e19c48dffe4e3f66

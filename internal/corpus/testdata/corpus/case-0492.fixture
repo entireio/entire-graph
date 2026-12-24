@@ -1,0 +1,16 @@
+fixture-archive v1
+file "shape.cpp" 138
+#include "shape.hpp"
+void Shape::draw() {}
+int Shape::run() { draw(); return 1; }
+int use(Shape* s) { return s->run() + (int)s->area(); }
+
+file "shape.hpp" 111
+class Shape {
+public:
+    virtual double area() = 0;
+    virtual void draw();
+    int run();
+    int count;
+};
+

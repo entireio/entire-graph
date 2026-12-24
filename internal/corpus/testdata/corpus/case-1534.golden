@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=1 completeness=unsafe
+languages Python=semantic
+failure E_PARSE_ERROR "f.py"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 1 near \"<<<<<<<\"; error ERROR at line 6 column 1 near \"=======\"; error ERROR at line 7 column 13 near \"def side_fn():\\n>>>>>>>\""
+file "f.py" Python
+symbol Python:f.py:function:base 1-1 "def base()"
+symbol Python:f.py:function:main_fn 5-5 "def main_fn()"
+CALLS file:f.py -> Python:f.py:function:base exact 0.8 file/symbol
+DEFINES file:f.py -> Python:f.py:function:base exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:function:main_fn exact 1 file/symbol
+records sha256 a26a2237d2247d444487eedfe6986e36faeff507b6cc25e914e003b8a9c5581a

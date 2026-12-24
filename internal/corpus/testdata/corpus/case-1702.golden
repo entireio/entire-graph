@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=5 relations=17 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "src/prod.ts" TypeScript
+file "src/service.test.ts" TypeScript
+file "src/service.ts" TypeScript
+file "src/testing.ts" TypeScript
+file "tests/test_a.py" Python
+external external:import:x import "x"
+external external:import:x.y import "x.y"
+symbol TypeScript:src/prod.ts:function:prod 2-2 "function prod()"
+symbol TypeScript:src/service.test.ts:function:helperInTest 3-3 "function helperInTest()"
+symbol TypeScript:src/service.ts:function:service 1-1 "function service()"
+symbol TypeScript:src/testing.ts:function:testing 2-2 "function testing()"
+symbol Python:tests/test_a.py:function:test_it 2-3 "def test_it()"
+CALLS TypeScript:src/prod.ts:function:prod -> TypeScript:src/service.ts:function:service import_resolved 0.86 module/symbol
+CALLS TypeScript:src/service.test.ts:function:helperInTest -> TypeScript:src/service.ts:function:service import_resolved 0.86 module/symbol
+CALLS TypeScript:src/testing.ts:function:testing -> TypeScript:src/service.ts:function:service import_resolved 0.86 module/symbol
+CALLS file:src/service.test.ts -> TypeScript:src/service.ts:function:service import_resolved 0.8 module/symbol
+DATA_FLOWS TypeScript:src/service.ts:function:service -> TypeScript:src/prod.ts:function:prod import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/service.ts:function:service -> TypeScript:src/testing.ts:function:testing import_resolved 0.75 module/symbol
+DEFINES file:src/prod.ts -> TypeScript:src/prod.ts:function:prod exact 1 file/symbol
+DEFINES file:src/service.test.ts -> TypeScript:src/service.test.ts:function:helperInTest exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:function:service exact 1 file/symbol
+DEFINES file:src/testing.ts -> TypeScript:src/testing.ts:function:testing exact 1 file/symbol
+DEFINES file:tests/test_a.py -> Python:tests/test_a.py:function:test_it exact 1 file/symbol
+IMPORTS file:src/prod.ts -> file:src/service.ts import_resolved 0.95 module/file
+IMPORTS file:src/service.test.ts -> file:src/service.ts import_resolved 0.95 module/file
+IMPORTS file:src/testing.ts -> file:src/service.ts import_resolved 0.95 module/file
+IMPORTS file:tests/test_a.py -> external:import:x name_only 0.8 external/external
+IMPORTS file:tests/test_a.py -> external:import:x.y name_only 0.8 external/external
+TESTS file:src/service.test.ts -> TypeScript:src/service.ts:function:service import_resolved 0.9 module/symbol
+records sha256 9fcc72ffcfcc8e12d1788300c2c566c834c65b7c1540e2e94dfe5f3acecbe36c

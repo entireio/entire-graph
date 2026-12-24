@@ -1,0 +1,18 @@
+stats files=5 parsed=5 symbols=5 relations=5 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "a.py" Python
+file "new.py" Python
+file "sub/.gitignore" Git Ignore
+file "sub/keep/k.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-3 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:a.py:function:tracked 1-2 "def tracked()"
+symbol Python:new.py:function:untracked_new 1-2 "def untracked_new()"
+symbol Git Ignore:sub/.gitignore:document:.gitignore 1-3 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:sub/keep/k.py:function:sub_kept 1-2 "def sub_kept()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:tracked exact 1 file/symbol
+DEFINES file:new.py -> Python:new.py:function:untracked_new exact 1 file/symbol
+DEFINES file:sub/.gitignore -> Git Ignore:sub/.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:sub/keep/k.py -> Python:sub/keep/k.py:function:sub_kept exact 1 file/symbol
+records sha256 f981178609513a0ae437922b1d3a3f93b53deaee83a5d8485a7bef8fc787b1c2

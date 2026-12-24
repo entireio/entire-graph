@@ -1,0 +1,19 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/mod.py" 23
+def fn():
+    return 1
+
+file "pkg/user.py" 103
+from . import mod
+from . import mod as m2
+
+
+def a():
+    return mod.fn()
+
+
+def b():
+    return m2.fn()
+

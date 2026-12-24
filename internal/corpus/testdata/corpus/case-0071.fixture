@@ -1,0 +1,21 @@
+fixture-archive v1
+file ".env" 15
+API_KEY=abc123
+
+file "api_tokens.py" 32
+def load_tokens():
+    return 1
+
+file "credentials.yaml" 18
+password: hunter2
+
+file "derive-locked-tokens.md" 53
+# Derive locked tokens
+Some doc about design tokens.
+
+file "id_rsa" 66 base64
+LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQphYmMKLS0tLS1FTkQgUlNBIFBSSVZBVEUg
+S0VZLS0tLS0K
+file "secret.pem" 2
+x
+

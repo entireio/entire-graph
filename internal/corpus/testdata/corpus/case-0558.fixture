@@ -1,0 +1,38 @@
+fixture-archive v1
+file "A.cs" 180
+public class B {}
+#if NET8
+public class A : B {
+#else
+public class A {
+#endif
+    public void One() {}
+    public void Two() { One(); }
+}
+public class After { public void Z() {} }
+
+file "R.cs" 196
+public class R {
+    #region Stuff
+    public void InRegion() {}
+    #endregion
+#pragma warning disable 123
+    public void AfterPragma() { InRegion(); }
+#nullable enable
+    public void N() {}
+}
+
+file "W.cs" 212
+public class W {
+#if NET8
+    public void Write(System.Span<char> s)
+#else
+    public void Write(string s)
+#endif
+    {
+        Helper();
+    }
+    public void Helper() {}
+    public void Later() { Helper(); }
+}
+

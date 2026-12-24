@@ -1,0 +1,17 @@
+fixture-archive v1
+file "app/Ctl.php" 71
+<?php
+namespace App;
+class Ctl { public function run() { return 1; } }
+
+file "routes/api.php" 244
+<?php
+use Illuminate\Support\Facades\Route;
+use App\Ctl;
+Route::get("/api/users", function () {
+    return helper();
+});
+Route::post("/api/ctl", [Ctl::class, "run"]);
+Route::get("/api/arrow", fn () => helper());
+function helper() { return 1; }
+

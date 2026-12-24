@@ -1,0 +1,41 @@
+fixture-archive v1
+file "caller.py" 158
+import pkg.mod as mod
+from pkg.mod import Cls
+
+
+def a():
+    return Cls.static()
+
+
+def b():
+    return mod.Cls.static()
+
+
+def c():
+    return mod.Cls.build()
+
+file "other/__init__.py" 0
+
+file "other/mod.py" 123
+class Cls:
+    @staticmethod
+    def static():
+        return 2
+
+    @classmethod
+    def build(cls):
+        return cls()
+
+file "pkg/__init__.py" 0
+
+file "pkg/mod.py" 123
+class Cls:
+    @staticmethod
+    def static():
+        return 1
+
+    @classmethod
+    def build(cls):
+        return cls()
+

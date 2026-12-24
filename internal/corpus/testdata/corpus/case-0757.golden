@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages Erlang=semantic
+file "defs.hrl" Erlang
+file "srv.erl" Erlang
+file "util.erl" Erlang
+symbol Erlang:defs.hrl:struct:person 2-2 "-record(person, {name})."
+symbol Erlang:srv.erl:module:srv 1-1 "-module(srv)."
+symbol Erlang:srv.erl:function:start 8-8 "start()"
+symbol Erlang:srv.erl:function:init 9-9 "init(_)"
+symbol Erlang:util.erl:module:util 1-1 "-module(util)."
+symbol Erlang:util.erl:function:fmt#sig:b8be7af52172d66e 3-3 "fmt(X)"
+symbol Erlang:util.erl:function:fmt#sig:a8dc23771c598547 4-4 "fmt(X, _Y)"
+CALLS Erlang:srv.erl:function:start -> Erlang:util.erl:function:fmt#sig:a8dc23771c598547 exact 0.9 module/symbol
+CALLS Erlang:srv.erl:function:start -> Erlang:util.erl:function:fmt#sig:b8be7af52172d66e exact 0.9 module/symbol
+CALLS Erlang:util.erl:function:fmt#sig:b8be7af52172d66e -> Erlang:util.erl:function:fmt#sig:a8dc23771c598547 exact 0.92 file/symbol
+DEFINES file:defs.hrl -> Erlang:defs.hrl:struct:person exact 1 file/symbol
+DEFINES file:srv.erl -> Erlang:srv.erl:function:init exact 1 file/symbol
+DEFINES file:srv.erl -> Erlang:srv.erl:function:start exact 1 file/symbol
+DEFINES file:srv.erl -> Erlang:srv.erl:module:srv exact 1 file/symbol
+DEFINES file:util.erl -> Erlang:util.erl:function:fmt#sig:a8dc23771c598547 exact 1 file/symbol
+DEFINES file:util.erl -> Erlang:util.erl:function:fmt#sig:b8be7af52172d66e exact 1 file/symbol
+DEFINES file:util.erl -> Erlang:util.erl:module:util exact 1 file/symbol
+records sha256 1e13861c30d376236d752cb8cc6b9af1e1a2f76e1add59acb6d57b943c160328

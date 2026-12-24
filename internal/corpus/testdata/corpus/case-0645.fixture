@@ -1,0 +1,11 @@
+fixture-archive v1
+file "preferred/foo.ts" 38
+export function foo() { return "p"; }
+
+file "src/d.ts" 74
+import { foo } from "@/common/foo";
+export function d() { return foo(); }
+
+file "tsconfig.json" 96
+{"compilerOptions":{"baseUrl":".","paths":{"@/common/*":["preferred/*"],"@/*":["fallback/*"]}}}
+

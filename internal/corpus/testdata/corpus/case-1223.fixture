@@ -1,0 +1,35 @@
+fixture-archive v1
+file "a/index.js" 39
+export function target() { return 2; }
+
+file "a/index.ts" 39
+export function target() { return 1; }
+
+file "a/main.ts" 77
+import { target } from './index';
+export function run() { return target(); }
+
+file "b/m.ts" 39
+export function target() { return 1; }
+
+file "b/main.ts" 76
+import { target } from './m.js';
+export function run() { return target(); }
+
+file "c/lib.ts" 39
+export function target() { return 1; }
+
+file "c/lib/index.ts" 39
+export function target() { return 2; }
+
+file "c/main.ts" 75
+import { target } from './lib';
+export function run() { return target(); }
+
+file "d/lib/index.ts" 39
+export function target() { return 2; }
+
+file "d/main.ts" 75
+import { target } from './lib';
+export function run() { return target(); }
+

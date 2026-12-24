@@ -1,0 +1,19 @@
+fixture-archive v1
+file "TOKENS.md" 9
+# Tokens
+
+file "credentials.go" 44
+package main
+
+func Creds() int { return 1 }
+
+file "secrets.py" 33
+def load_secrets():
+    return 1
+
+file "shell_tokens.dart" 21
+class ShellTokens {}
+
+file "tokens.ts" 45
+export function designTokens() { return 1; }
+

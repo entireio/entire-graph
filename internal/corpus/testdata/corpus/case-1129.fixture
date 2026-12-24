@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.swift" 133
+func helper() {}
+func other() {}
+class Foo {
+  func bar() { helper() }
+  func _bar() { other() }
+  func caller() { _bar(); bar() }
+}
+

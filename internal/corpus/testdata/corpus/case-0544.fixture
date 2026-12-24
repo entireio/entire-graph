@@ -1,0 +1,19 @@
+fixture-archive v1
+file "A1.cs" 191
+namespace Kit {
+  public partial class Engine { public void Start() { Helper(); this.Helper2(); } }
+  public partial class Outer { public partial class Inner { public void A() { B(); } } }
+}
+
+file "A2.cs" 184
+namespace Kit {
+  public partial class Engine { public void Helper() {} public void Helper2() {} }
+  public partial class Outer { public partial class Inner { public void B() {} } }
+}
+
+file "U.cs" 89
+namespace Kit { public class U { public void Go(Engine e) { e.Helper(); e.Start(); } } }
+
+file "Z.cs" 88
+namespace Zed { public class Unrelated { public void Helper() {} public void B() {} } }
+

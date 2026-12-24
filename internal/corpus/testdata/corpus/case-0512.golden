@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages C++=semantic
+file "c.hpp" C++
+file "c_control.hpp" C++
+symbol C++:c.hpp:macro:RUN_ONCE 1-1 "#define RUN_ONCE(x) /* run it */ do { \\"
+symbol C++:c.hpp:function:real_function 4-4 "inline int real_function()"
+symbol C++:c_control.hpp:macro:RUN_ONCE 1-1 "#define RUN_ONCE(x) do { \\"
+symbol C++:c_control.hpp:function:real_function 4-4 "inline int real_function()"
+DEFINES file:c.hpp -> C++:c.hpp:function:real_function exact 1 file/symbol
+DEFINES file:c.hpp -> C++:c.hpp:macro:RUN_ONCE exact 1 file/symbol
+DEFINES file:c_control.hpp -> C++:c_control.hpp:function:real_function exact 1 file/symbol
+DEFINES file:c_control.hpp -> C++:c_control.hpp:macro:RUN_ONCE exact 1 file/symbol
+records sha256 a1e9bd0dbfbad5e1253babdce1c82e43b74662e5931dc75427079f90abe0abfa

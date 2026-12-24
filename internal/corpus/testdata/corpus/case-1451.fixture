@@ -1,0 +1,27 @@
+fixture-archive v1
+file "call_alias.py" 48
+import util as u
+
+def a():
+    u.acquire_lock()
+
+file "call_direct.py" 59
+from util import acquire_lock
+
+def d():
+    acquire_lock()
+
+file "call_module.py" 46
+import util
+
+def m():
+    util.resolve_plan()
+
+file "util.py" 60
+def acquire_lock():
+    pass
+
+
+def resolve_plan():
+    pass
+

@@ -1,0 +1,6 @@
+fixture-archive v1
+file "a.zig" 125
+const Color = enum { red, green, blue };
+const Dir = enum(u8) { north = 0, south };
+const Point = struct { x: i32, y: i32 };
+

@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "fn.js" JavaScript
+external external:import:firebase-functions import "firebase-functions"
+symbol JavaScript:fn.js:function:helper 3-3 "function helper()"
+symbol JavaScript:fn.js:function:wrap 4-4 "function wrap(f)"
+symbol JavaScript:fn.js:function:ctlArrow 18-20 "ctlArrow = async () =>"
+CALLS JavaScript:fn.js:function:ctlArrow -> JavaScript:fn.js:function:helper exact 0.92 file/symbol
+CALLS file:fn.js -> JavaScript:fn.js:function:helper exact 0.8 file/symbol
+CALLS file:fn.js -> JavaScript:fn.js:function:wrap exact 0.8 file/symbol
+DEFINES file:fn.js -> JavaScript:fn.js:function:ctlArrow exact 1 file/symbol
+DEFINES file:fn.js -> JavaScript:fn.js:function:helper exact 1 file/symbol
+DEFINES file:fn.js -> JavaScript:fn.js:function:wrap exact 1 file/symbol
+IMPORTS file:fn.js -> external:import:firebase-functions name_only 0.8 external/external
+records sha256 8e03a5a15962eddf70069c2aaeed7e696f97eb48ee8b8575baf829fe2e80d299

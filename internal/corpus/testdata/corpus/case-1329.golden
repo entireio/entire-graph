@@ -1,0 +1,43 @@
+stats files=5 parsed=5 symbols=15 relations=20 partial_failures=0 completeness=ok
+languages C++=semantic
+file "cpp/f.cc" C++
+file "cpp/f.cxx" C++
+file "cpp/f.hh" C++
+file "cpp/f.hpp" C++
+file "cpp/f.hxx" C++
+symbol C++:cpp/f.cc:function:fn_cc 1-1 "int fn_cc(int a)"
+symbol C++:cpp/f.cc:class:C_cc 2-2 "class C_cc"
+symbol C++:cpp/f.cc:method:C_cc.m#sig:e90b1e5781514abb 2-2 "int m()" qualified "C_cc.m" in C++:cpp/f.cc:class:C_cc
+symbol C++:cpp/f.cxx:function:fn_cxx 1-1 "int fn_cxx(int a)"
+symbol C++:cpp/f.cxx:class:C_cxx 2-2 "class C_cxx"
+symbol C++:cpp/f.cxx:method:C_cxx.m#sig:e90b1e5781514abb 2-2 "int m()" qualified "C_cxx.m" in C++:cpp/f.cxx:class:C_cxx
+symbol C++:cpp/f.hh:function:fn_hh 1-1 "int fn_hh(int a)"
+symbol C++:cpp/f.hh:class:C_hh 2-2 "class C_hh"
+symbol C++:cpp/f.hh:method:C_hh.m#sig:e90b1e5781514abb 2-2 "int m()" qualified "C_hh.m" in C++:cpp/f.hh:class:C_hh
+symbol C++:cpp/f.hpp:function:fn_hpp 1-1 "int fn_hpp(int a)"
+symbol C++:cpp/f.hpp:class:C_hpp 2-2 "class C_hpp"
+symbol C++:cpp/f.hpp:method:C_hpp.m#sig:e90b1e5781514abb 2-2 "int m()" qualified "C_hpp.m" in C++:cpp/f.hpp:class:C_hpp
+symbol C++:cpp/f.hxx:function:fn_hxx 1-1 "int fn_hxx(int a)"
+symbol C++:cpp/f.hxx:class:C_hxx 2-2 "class C_hxx"
+symbol C++:cpp/f.hxx:method:C_hxx.m#sig:e90b1e5781514abb 2-2 "int m()" qualified "C_hxx.m" in C++:cpp/f.hxx:class:C_hxx
+CONTAINS C++:cpp/f.cc:class:C_cc -> C++:cpp/f.cc:method:C_cc.m#sig:e90b1e5781514abb exact 1 file/symbol
+CONTAINS C++:cpp/f.cxx:class:C_cxx -> C++:cpp/f.cxx:method:C_cxx.m#sig:e90b1e5781514abb exact 1 file/symbol
+CONTAINS C++:cpp/f.hh:class:C_hh -> C++:cpp/f.hh:method:C_hh.m#sig:e90b1e5781514abb exact 1 file/symbol
+CONTAINS C++:cpp/f.hpp:class:C_hpp -> C++:cpp/f.hpp:method:C_hpp.m#sig:e90b1e5781514abb exact 1 file/symbol
+CONTAINS C++:cpp/f.hxx:class:C_hxx -> C++:cpp/f.hxx:method:C_hxx.m#sig:e90b1e5781514abb exact 1 file/symbol
+DEFINES file:cpp/f.cc -> C++:cpp/f.cc:class:C_cc exact 1 file/symbol
+DEFINES file:cpp/f.cc -> C++:cpp/f.cc:function:fn_cc exact 1 file/symbol
+DEFINES file:cpp/f.cc -> C++:cpp/f.cc:method:C_cc.m#sig:e90b1e5781514abb exact 1 file/symbol
+DEFINES file:cpp/f.cxx -> C++:cpp/f.cxx:class:C_cxx exact 1 file/symbol
+DEFINES file:cpp/f.cxx -> C++:cpp/f.cxx:function:fn_cxx exact 1 file/symbol
+DEFINES file:cpp/f.cxx -> C++:cpp/f.cxx:method:C_cxx.m#sig:e90b1e5781514abb exact 1 file/symbol
+DEFINES file:cpp/f.hh -> C++:cpp/f.hh:class:C_hh exact 1 file/symbol
+DEFINES file:cpp/f.hh -> C++:cpp/f.hh:function:fn_hh exact 1 file/symbol
+DEFINES file:cpp/f.hh -> C++:cpp/f.hh:method:C_hh.m#sig:e90b1e5781514abb exact 1 file/symbol
+DEFINES file:cpp/f.hpp -> C++:cpp/f.hpp:class:C_hpp exact 1 file/symbol
+DEFINES file:cpp/f.hpp -> C++:cpp/f.hpp:function:fn_hpp exact 1 file/symbol
+DEFINES file:cpp/f.hpp -> C++:cpp/f.hpp:method:C_hpp.m#sig:e90b1e5781514abb exact 1 file/symbol
+DEFINES file:cpp/f.hxx -> C++:cpp/f.hxx:class:C_hxx exact 1 file/symbol
+DEFINES file:cpp/f.hxx -> C++:cpp/f.hxx:function:fn_hxx exact 1 file/symbol
+DEFINES file:cpp/f.hxx -> C++:cpp/f.hxx:method:C_hxx.m#sig:e90b1e5781514abb exact 1 file/symbol
+records sha256 755fbe055dac773070653c5b1b727ff1445117fbedeea370d8e28da099255c56

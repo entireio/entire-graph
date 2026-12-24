@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "outside/leak.py" Python
+file "outside/sub/mod.py" Python
+file "repo/inside.py" Python
+symbol Python:outside/leak.py:function:outside_secret 1-2 "def outside_secret()"
+symbol Python:outside/sub/mod.py:function:outside_sub 1-2 "def outside_sub()"
+symbol Python:repo/inside.py:function:inside 1-2 "def inside()"
+DEFINES file:outside/leak.py -> Python:outside/leak.py:function:outside_secret exact 1 file/symbol
+DEFINES file:outside/sub/mod.py -> Python:outside/sub/mod.py:function:outside_sub exact 1 file/symbol
+DEFINES file:repo/inside.py -> Python:repo/inside.py:function:inside exact 1 file/symbol
+records sha256 b464c06df3d4888805442ef5a7c160f0783c3fa292438455ee2b0687a98a7e36

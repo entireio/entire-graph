@@ -1,0 +1,15 @@
+fixture-archive v1
+file "inc/config.h" 25
+#pragma once
+#define X 1
+
+file "inc/string.h" 40
+#pragma once
+int my_len(const char *s);
+
+file "src/a.c" 85
+#include <string.h>
+#include <config.h>
+#include <stdio.h>
+int f(void) { return 1; }
+

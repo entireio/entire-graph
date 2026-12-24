@@ -1,0 +1,41 @@
+fixture-archive v1
+file "G.cs" 79
+namespace N { public class G { public T First<T>(T[] xs) { return xs[0]; } } }
+
+file "G.java" 143
+package p;
+import java.util.List;
+public class G {
+  public <T> T first(List<T> xs) { return xs.get(0); }
+  public T real(T x) { return x; }
+}
+
+file "T.cs" 34
+namespace N { public class T {} }
+
+file "T.java" 29
+package p;
+public class T {}
+
+file "g.go" 56
+package q
+
+func First[T any](xs []T) T { return xs[0] }
+
+file "g.rs" 56
+pub fn first<T: Clone>(xs: &[T]) -> T { xs[0].clone() }
+
+file "g.ts" 55
+export function first<T>(xs: T[]): T { return xs[0]; }
+
+file "t.go" 27
+package q
+
+type T struct{}
+
+file "t.rs" 14
+pub struct T;
+
+file "t.ts" 18
+export class T {}
+

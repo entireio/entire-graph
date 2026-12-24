@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "server.go" Go
+symbol Go Module:go.mod:module:example.com/e 1-1 "module example.com/e"
+symbol Go:server.go:type:Base 2-2 "Base struct{}"
+symbol Go:server.go:method:Base.Hello 3-3 "func (b *Base) Hello()" qualified "Base.Hello" in Go:server.go:type:Base
+symbol Go:server.go:method:Base.Own 4-4 "func (b *Base) Own()" qualified "Base.Own" in Go:server.go:type:Base
+symbol Go:server.go:type:Server 5-5 "Server struct{ Base }"
+symbol Go:server.go:method:Server.Own 6-6 "func (s *Server) Own()" qualified "Server.Own" in Go:server.go:type:Server
+symbol Go:server.go:method:Server.Start 7-7 "func (s *Server) Start()" qualified "Server.Start" in Go:server.go:type:Server
+symbol Go:server.go:function:run 8-12 "func run()"
+CALLS Go:server.go:function:run -> Go:server.go:method:Base.Hello type_inferred 0.85 file/symbol
+CALLS Go:server.go:function:run -> Go:server.go:method:Server.Own type_inferred 0.85 file/symbol
+CALLS Go:server.go:method:Server.Start -> Go:server.go:method:Base.Hello type_inferred 0.85 file/symbol
+CONTAINS Go:server.go:type:Base -> Go:server.go:method:Base.Hello exact 1 file/symbol
+CONTAINS Go:server.go:type:Base -> Go:server.go:method:Base.Own exact 1 file/symbol
+CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Own exact 1 file/symbol
+CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Start exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/e exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:function:run exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Base.Hello exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Base.Own exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Server.Own exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Server.Start exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:type:Base exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:type:Server exact 1 file/symbol
+EXTENDS Go:server.go:type:Server -> Go:server.go:type:Base exact 0.9 file/symbol
+INHERITS Go:server.go:type:Server -> Go:server.go:type:Base exact 0.9 file/symbol
+USES_TYPE Go:server.go:method:Base.Hello -> Go:server.go:type:Base exact 0.85 file/symbol
+USES_TYPE Go:server.go:method:Base.Own -> Go:server.go:type:Base exact 0.85 file/symbol
+USES_TYPE Go:server.go:method:Server.Own -> Go:server.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:server.go:method:Server.Start -> Go:server.go:type:Server exact 0.85 file/symbol
+records sha256 7011c347ee8ee6c9234ca459f929d29c8f0c7811639074e2f2754e82fe0b3b92

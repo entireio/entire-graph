@@ -1,0 +1,25 @@
+fixture-archive v1
+file "package.json" 59
+{"name":"root","private":true,"workspaces":["packages/*"]}
+
+file "packages/app/package.json" 82
+{"name":"@acme/app","version":"1.0.0","dependencies":{"@acme/lib":"workspace:*"}}
+
+file "packages/app/src/main.ts" 211
+import { root } from "@acme/lib";
+import { browserFn } from "@acme/lib/browser";
+import { listUsers } from "@acme/lib/server/queries/users";
+export function main() { return root() + browserFn() + listUsers(); }
+
+file "packages/lib/package.json" 152
+{"name":"@acme/lib","version":"1.0.0","exports":{".":"./src/index.ts","./browser":"./src/browser.ts","./server/queries/*":"./src/server/queries/*.ts"}}
+
+file "packages/lib/src/browser.ts" 42
+export function browserFn() { return 1; }
+
+file "packages/lib/src/index.ts" 37
+export function root() { return 0; }
+
+file "packages/lib/src/server/queries/users.ts" 42
+export function listUsers() { return 2; }
+

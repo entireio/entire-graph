@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.cpp" 82
+void a() {}
+void b() {}
+class Foo {
+public:
+  Foo() { a(); }
+  ~Foo() { b(); }
+};
+

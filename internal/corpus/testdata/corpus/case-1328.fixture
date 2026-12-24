@@ -1,0 +1,25 @@
+fixture-archive v1
+file "p.py" 102
+def cm():
+    x = 1
+    # trailing comment
+    return x
+
+def doc():
+    """Docstring."""
+    return 1
+
+file "w.rs" 123
+fn indent() {
+        println!("ok");
+}
+
+fn brace() {
+    println!("ok");
+}
+
+fn stmt() {
+    let a  =  1;
+    let _ = a;
+}
+

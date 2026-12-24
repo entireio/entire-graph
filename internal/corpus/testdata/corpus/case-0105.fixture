@@ -1,0 +1,15 @@
+fixture-archive v1
+file "w.dart" 303
+/// A widget that paints things.
+class Painter {
+  /// Creates a painter.
+  Painter(this.color);
+  /// Named ctor.
+  Painter.red() : color = 1;
+  Painter._internal() : color = 0;
+  final int color;
+  /// Paint it.
+  void paint() {}
+}
+void use() { var p = Painter.red(); p.paint(); Painter(2).paint(); }
+

@@ -1,0 +1,93 @@
+fixture-archive v1
+file "lib/cart.ex" 49
+defmodule Shop.Cart do
+  def total(x), do: x
+end
+
+file "lib/checkout.ex" 81
+defmodule Shop.Checkout do
+  alias Shop.Cart
+  def run(x), do: Cart.total(x)
+end
+
+file "lib/other.ex" 54
+defmodule Shop.Other do
+  def total(x), do: x + 1
+end
+
+file "misc/App.svelte" 129
+<script lang="ts">
+  function clicked() { helperSv(); }
+  function helperSv() {}
+</script>
+<button on:click={clicked}>x</button>
+
+file "misc/K.kt" 66
+class Widget(val n: Int)
+fun build(): Widget { return Widget(1) }
+
+file "misc/Page.astro" 72
+---
+function frontFn() { return 1 }
+const v = frontFn();
+---
+<p>{v}</p>
+
+file "misc/f.glsl" 79
+float helperGl(float x) { return x; }
+void main() { float y = helperGl(1.0); }
+
+file "misc/j.jl" 58
+function jhelper(x) x end
+function jmain() jhelper(1) end
+
+file "misc/s.ps1" 78
+function Get-Thing { param($x) return $x }
+function Use-Thing { Get-Thing 1 }
+
+file "misc/sh.sh" 49
+helper_sh() { echo 1; }
+main_sh() { helper_sh; }
+
+file "php/Svc.php" 131
+<?php
+namespace App;
+use App\User;
+class Svc {
+    private ?User $u;
+    public function get(User $user): User { return $user; }
+}
+
+file "php/User.php" 83
+<?php
+namespace App;
+class User { public function name(): string { return "x"; } }
+
+file "py/models.py" 129
+class Account:
+    @classmethod
+    def create(cls):
+        return cls()
+    @staticmethod
+    def check():
+        return True
+
+file "py/use.py" 87
+from models import Account
+def make():
+    Account.check()
+    return Account.create()
+
+file "ts/lib/impl.ts" 182
+export function barrelFn(): number { return 1; }
+export interface Repo { find(id: string): string; }
+export class SqlRepo implements Repo { find(id: string): string { return id; } }
+
+file "ts/lib/index.ts" 24
+export * from "./impl";
+
+file "ts/use.ts" 164
+import { barrelFn, Repo } from "./lib";
+export function useBarrel(): number { return barrelFn(); }
+export function useRepo(r: Repo): string { return r.find("a"); }
+

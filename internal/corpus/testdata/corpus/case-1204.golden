@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:struct:Box 1-3 "const Box = struct { pub fn helper(self: Box) i32 { return 1; } }"
+symbol Zig:a.zig:method:Box.helper 2-2 "pub fn helper(self: Box) i32" qualified "Box.helper" in Zig:a.zig:struct:Box
+symbol Zig:a.zig:function:helper 4-4 "fn helper() i32"
+symbol Zig:a.zig:function:caller 5-5 "fn caller() i32"
+CALLS Zig:a.zig:function:caller -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CONTAINS Zig:a.zig:struct:Box -> Zig:a.zig:method:Box.helper exact 1 file/symbol
+DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:function:caller name_only 0.62 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:caller exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:helper exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Box.helper exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:Box exact 1 file/symbol
+PARAM_TYPE Zig:a.zig:method:Box.helper -> Zig:a.zig:struct:Box exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Box.helper -> Zig:a.zig:struct:Box exact 0.85 file/symbol
+records sha256 71164e4acda76e876b76406582e233c140c5cdc4fa669034eb38e5fce857196a

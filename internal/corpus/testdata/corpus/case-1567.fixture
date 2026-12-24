@@ -1,0 +1,28 @@
+fixture-archive v1
+file ".venv/m.py" 24
+def fn_venv(): return 1
+
+file "_build/m.py" 25
+def fn_build(): return 1
+
+file "build/m.py" 25
+def fn_build(): return 1
+
+file "dist/m.py" 24
+def fn_dist(): return 1
+
+file "node_modules/m.py" 31
+def fn_nodemodules(): return 1
+
+file "out/m.py" 23
+def fn_out(): return 1
+
+file "src/m.py" 23
+def fn_src(): return 1
+
+file "target/m.py" 26
+def fn_target(): return 1
+
+file "vendor/m.py" 26
+def fn_vendor(): return 1
+

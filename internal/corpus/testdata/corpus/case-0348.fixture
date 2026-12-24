@@ -1,0 +1,11 @@
+fixture-archive v1
+file "base.ts" 46
+export class Animal { speak() { return 1; } }
+
+file "dog.ts" 69
+import { Animal } from './base';
+export class Dog extends Animal { }
+
+file "zoo.ts" 46
+export class Animal { other() { return 1; } }
+

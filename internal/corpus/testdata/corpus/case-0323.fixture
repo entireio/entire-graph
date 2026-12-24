@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.cjs" 101
+const { helper } = require("./b.cjs");
+function run() { return helper(); }
+module.exports = { run };
+
+file "b.cjs" 61
+function helper() { return 1; }
+module.exports = { helper };
+

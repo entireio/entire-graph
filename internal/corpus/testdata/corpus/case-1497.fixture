@@ -1,0 +1,16 @@
+fixture-archive v1
+file "repo.ts" 306
+export interface Repo { find(id: number): string; }
+export class SqlRepo implements Repo {
+  find(id: number): string { return 'row' + id; }
+}
+export abstract class Base { abstract load(): string; run(): string { return this.load(); } }
+export class Impl extends Base { load(): string { return 'impl'; } }
+
+file "svc.ts" 180
+import { Repo, Base } from './repo';
+export class Svc {
+  constructor(private repo: Repo, private base: Base) {}
+  get(): string { return this.repo.find(1) + this.base.load(); }
+}
+

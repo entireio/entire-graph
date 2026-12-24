@@ -1,0 +1,30 @@
+stats files=3 parsed=3 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages C++=semantic
+file "Foo.cpp" C++
+file "Foo.h" C++
+file "main.cpp" C++
+symbol C++:Foo.cpp:function:bar 5-6 "void Foo::bar()"
+symbol C++:Foo.cpp:function:baz 7-9 "int Foo::baz(int x)"
+symbol C++:Foo.cpp:function:freefn 10-10 "int freefn(int a)"
+symbol C++:Foo.h:class:Foo 2-6 "class Foo"
+symbol C++:Foo.h:method:Foo.bar#sig:1f0abb3f74f3825d 4-4 "void bar()" qualified "Foo.bar" in C++:Foo.h:class:Foo
+symbol C++:Foo.h:method:Foo.baz#sig:2775fa9d54eda86e 5-5 "int baz(int x)" qualified "Foo.baz" in C++:Foo.h:class:Foo
+symbol C++:main.cpp:function:main 2-2 "int main()"
+CALLS C++:main.cpp:function:main -> C++:Foo.cpp:function:bar type_inferred 0.85 module/symbol
+CALLS C++:main.cpp:function:main -> C++:Foo.cpp:function:freefn name_only 0.68 workspace/symbol
+CALLS file:Foo.h -> C++:Foo.cpp:function:freefn name_only 0.68 workspace/symbol
+CONTAINS C++:Foo.h:class:Foo -> C++:Foo.h:method:Foo.bar#sig:1f0abb3f74f3825d exact 1 file/symbol
+CONTAINS C++:Foo.h:class:Foo -> C++:Foo.h:method:Foo.baz#sig:2775fa9d54eda86e exact 1 file/symbol
+DATA_FLOWS C++:Foo.cpp:function:freefn -> C++:main.cpp:function:main name_only 0.68 workspace/symbol
+DEFINES file:Foo.cpp -> C++:Foo.cpp:function:bar exact 1 file/symbol
+DEFINES file:Foo.cpp -> C++:Foo.cpp:function:baz exact 1 file/symbol
+DEFINES file:Foo.cpp -> C++:Foo.cpp:function:freefn exact 1 file/symbol
+DEFINES file:Foo.h -> C++:Foo.h:class:Foo exact 1 file/symbol
+DEFINES file:Foo.h -> C++:Foo.h:method:Foo.bar#sig:1f0abb3f74f3825d exact 1 file/symbol
+DEFINES file:Foo.h -> C++:Foo.h:method:Foo.baz#sig:2775fa9d54eda86e exact 1 file/symbol
+DEFINES file:main.cpp -> C++:main.cpp:function:main exact 1 file/symbol
+IMPORTS file:Foo.cpp -> file:Foo.h import_resolved 0.95 module/file
+IMPORTS file:main.cpp -> file:Foo.h import_resolved 0.95 module/file
+USES_TYPE C++:Foo.cpp:function:bar -> C++:Foo.h:class:Foo name_only 0.75 module/symbol
+USES_TYPE C++:Foo.cpp:function:baz -> C++:Foo.h:class:Foo name_only 0.75 module/symbol
+records sha256 76acacdf4e4d8bb4be64193a9d8452fac5dda4467e1d0fb6bb9bfda1ef38df7f

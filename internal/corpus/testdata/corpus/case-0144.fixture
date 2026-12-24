@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.py" 18
+def f(): return 1
+
+file "data.json" 18
+[{"a":1},{"a":2}]
+
+file "i18n.json" 35
+{"hello":"Hallo","bye":"Tschuess"}
+

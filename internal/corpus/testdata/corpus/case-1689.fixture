@@ -1,0 +1,11 @@
+fixture-archive v1
+file "cache.ts" 130
+export class Cache {
+  static create(): Cache { return new Cache(); }
+}
+export function local(): Cache { return Cache.create(); }
+
+file "use.ts" 91
+import { Cache } from "./cache";
+export function build(): Cache { return Cache.create(); }
+

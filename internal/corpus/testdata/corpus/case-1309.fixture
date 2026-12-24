@@ -1,0 +1,11 @@
+fixture-archive v1
+file "consumer.js" 92
+import { SourceCode } from './index';
+export function create() { return new SourceCode(); }
+
+file "index.js" 39
+export { SourceCode } from './source';
+
+file "source.js" 37
+export class SourceCode { run() {} }
+

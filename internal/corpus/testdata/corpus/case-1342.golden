@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file ".venv/x/y.py" Python
+file "src/a.py" Python
+file "venv/lib/python3/site-packages/requests/api.py" Python
+symbol Python:.venv/x/y.py:function:dv 1-2 "def dv()"
+symbol Python:src/a.py:function:a 1-2 "def a()"
+symbol Python:venv/lib/python3/site-packages/requests/api.py:function:get 1-2 "def get()"
+DEFINES file:.venv/x/y.py -> Python:.venv/x/y.py:function:dv exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:a exact 1 file/symbol
+DEFINES file:venv/lib/python3/site-packages/requests/api.py -> Python:venv/lib/python3/site-packages/requests/api.py:function:get exact 1 file/symbol
+records sha256 2109fb820a9ff0d2c3e122441dd85d2b120b7770e36527041907de5c386f781d

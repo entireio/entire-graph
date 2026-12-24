@@ -1,0 +1,19 @@
+fixture-archive v1
+file "liba/include/liba/Bus.h" 49
+#pragma once
+class Bus { public: void send(); };
+
+file "libb/src/ctl.cc" 74
+#include "../../liba/include/liba/Bus.h"
+void use2() { Bus b; b.send(); }
+
+file "libb/src/user.cc" 94
+#include <liba/Bus.h>
+#include <functional>
+#include <chrono>
+void use() { Bus b; b.send(); }
+
+file "libc/include/libc/functional.h" 33
+#pragma once
+int compose(int a);
+

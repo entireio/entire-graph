@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+file "pkg/exc.py" Python
+external external:type:Exception type "Exception"
+symbol Python:pkg/a.py:function:run 2-4 "def run()"
+symbol Python:pkg/a.py:class:Sub 5-6 "class Sub(BadData)"
+symbol Python:pkg/exc.py:class:BadData 1-2 "class BadData(Exception)"
+symbol Python:pkg/exc.py:function:helper 3-4 "def helper()"
+CALLS Python:pkg/a.py:function:run -> Python:pkg/exc.py:function:helper import_resolved 0.86 module/symbol
+CONSTRUCTS Python:pkg/a.py:function:run -> Python:pkg/exc.py:class:BadData import_resolved 0.86 module/symbol
+DEFINES file:pkg/a.py -> Python:pkg/a.py:class:Sub exact 1 file/symbol
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:run exact 1 file/symbol
+DEFINES file:pkg/exc.py -> Python:pkg/exc.py:class:BadData exact 1 file/symbol
+DEFINES file:pkg/exc.py -> Python:pkg/exc.py:function:helper exact 1 file/symbol
+EXTENDS Python:pkg/a.py:class:Sub -> Python:pkg/exc.py:class:BadData name_only 0.85 module/symbol
+EXTENDS Python:pkg/exc.py:class:BadData -> external:type:Exception name_only 0.8 external/external
+IMPORTS file:pkg/a.py -> file:pkg/exc.py import_resolved 0.95 module/file
+INHERITS Python:pkg/a.py:class:Sub -> Python:pkg/exc.py:class:BadData name_only 0.85 module/symbol
+INHERITS Python:pkg/exc.py:class:BadData -> external:type:Exception name_only 0.8 external/external
+records sha256 2167e0e2241e435aa40fac7065197958d708c316ddefa11e7fd15a30b45a5d8e

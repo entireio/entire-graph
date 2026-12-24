@@ -1,0 +1,56 @@
+fixture-archive v1
+file "src/app/core.clj" 529
+(ns app.core
+  (:require [app.util :as u]
+            [app.util :refer [other-helper]]
+            [clojure.string :as str])
+  (:import [java.util Date]))
+
+(defn local-fn [x] (* 2 x))
+
+(defn run [x]
+  (u/helper (local-fn x)))
+
+(defn run2 [x]
+  (other-helper x))
+
+(defn shadow [helper]
+  (helper 1))
+
+(defn let-shadow []
+  (let [local-fn (fn [y] y)]
+    (local-fn 3)))
+
+(comment
+  (u/helper 99)
+  (local-fn 5))
+
+(defn discarded []
+  #_(local-fn 1)
+  (str/upper-case "x"))
+
+(defn ctor [] (u/->Circle 2))
+
+(deftest my-test (run 1))
+
+file "src/app/util.clj" 346
+(ns app.util)
+
+(defn helper [x] (inc x))
+
+(defn other-helper [x] (dec x))
+
+(defmacro unless [c & body] `(if (not ~c) (do ~@body)))
+
+(defprotocol Shape
+  (area [this])
+  (perimeter [this]))
+
+(defrecord Circle [r]
+  Shape
+  (area [this] (* 3 r r))
+  (perimeter [this] (helper r)))
+
+(defmulti render :kind)
+(defmethod render :circle [s] (helper 1))
+

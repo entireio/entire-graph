@@ -1,0 +1,32 @@
+fixture-archive v1
+file "a/Config.java" 164
+package a;
+public class Config {
+    public static final int MAX_RETRIES = 3;
+    public String name;
+    int self() { return this.name.length() + MAX_RETRIES; }
+}
+
+file "a/User.java" 137
+package a;
+public class User {
+    int run() { return Config.MAX_RETRIES; }
+    String inst(Config c) { c.name = "x"; return c.name; }
+}
+
+file "cfg.py" 16
+MAX_RETRIES = 3
+
+file "cfg.ts" 64
+export const MAX_RETRIES = 3;
+export class Conf { name = "a"; }
+
+file "use.py" 62
+from cfg import MAX_RETRIES
+def run():
+    return MAX_RETRIES
+
+file "use.ts" 112
+import { MAX_RETRIES, Conf } from './cfg';
+export function run(c: Conf) { return MAX_RETRIES + c.name.length; }
+

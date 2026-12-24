@@ -1,0 +1,17 @@
+fixture-archive v1
+file "services/svc/pyproject.toml" 21
+[project]
+name="svc"
+
+file "services/svc/src/app.py" 102
+from nspkg.mod import compute
+import requests
+
+def main():
+    requests.get("x")
+    return compute()
+
+file "services/svc/src/nspkg/mod.py" 28
+def compute():
+    return 1
+

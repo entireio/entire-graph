@@ -1,0 +1,57 @@
+stats files=1 parsed=1 symbols=14 relations=39 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "lib.php" PHP
+symbol PHP:lib.php:interface:Cache 3-3 "interface Cache"
+symbol PHP:lib.php:method:Cache.get 3-3 "public function get($k)" qualified "Cache.get" in PHP:lib.php:interface:Cache
+symbol PHP:lib.php:trait:Logs 4-4 "trait Logs"
+symbol PHP:lib.php:method:Logs.log 4-4 "public function log($m)" qualified "Logs.log" in PHP:lib.php:trait:Logs
+symbol PHP:lib.php:enum:Suit 5-5 "enum Suit"
+symbol PHP:lib.php:field:Suit.Hearts 5-5 "Hearts" qualified "Suit.Hearts" in PHP:lib.php:enum:Suit
+symbol PHP:lib.php:class:Base 6-6 "class Base"
+symbol PHP:lib.php:method:Base.boot 6-6 "public function boot()" qualified "Base.boot" in PHP:lib.php:class:Base
+symbol PHP:lib.php:method:Base.hidden 6-6 "protected function hidden()" qualified "Base.hidden" in PHP:lib.php:class:Base
+symbol PHP:lib.php:class:FileCache 7-11 "class FileCache extends Base implements Cache"
+symbol PHP:lib.php:method:FileCache.get 9-9 "public function get($k)" qualified "FileCache.get" in PHP:lib.php:class:FileCache
+symbol PHP:lib.php:method:FileCache.make 10-10 "public static function make()" qualified "FileCache.make" in PHP:lib.php:class:FileCache
+symbol PHP:lib.php:function:typed 12-12 "function typed(FileCache $c, ?FileCache $n)"
+symbol PHP:lib.php:function:helper_fn 15-15 "function helper_fn()"
+CALLS PHP:lib.php:function:typed -> PHP:lib.php:method:FileCache.get type_inferred 0.83 file/symbol
+CALLS PHP:lib.php:function:typed -> PHP:lib.php:method:FileCache.make type_inferred 0.82 file/symbol
+CALLS PHP:lib.php:method:FileCache.get -> PHP:lib.php:method:Base.boot type_inferred 0.85 file/symbol
+CALLS PHP:lib.php:method:FileCache.get -> PHP:lib.php:method:FileCache.make type_inferred 0.9 file/symbol
+CALLS PHP:lib.php:method:FileCache.get -> PHP:lib.php:method:Logs.log type_inferred 0.9 file/symbol
+CALLS file:lib.php -> PHP:lib.php:function:helper_fn exact 0.8 file/symbol
+CALLS file:lib.php -> PHP:lib.php:function:typed exact 0.8 file/symbol
+CONSTRUCTS PHP:lib.php:function:typed -> PHP:lib.php:class:FileCache import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:lib.php:method:FileCache.make -> PHP:lib.php:class:FileCache import_resolved 0.86 module/symbol
+CONTAINS PHP:lib.php:class:Base -> PHP:lib.php:method:Base.boot exact 1 file/symbol
+CONTAINS PHP:lib.php:class:Base -> PHP:lib.php:method:Base.hidden exact 1 file/symbol
+CONTAINS PHP:lib.php:class:FileCache -> PHP:lib.php:method:FileCache.get exact 1 file/symbol
+CONTAINS PHP:lib.php:class:FileCache -> PHP:lib.php:method:FileCache.make exact 1 file/symbol
+CONTAINS PHP:lib.php:enum:Suit -> PHP:lib.php:field:Suit.Hearts exact 1 file/symbol
+CONTAINS PHP:lib.php:interface:Cache -> PHP:lib.php:method:Cache.get exact 1 file/symbol
+CONTAINS PHP:lib.php:trait:Logs -> PHP:lib.php:method:Logs.log exact 1 file/symbol
+DATA_FLOWS PHP:lib.php:method:FileCache.get -> PHP:lib.php:method:Logs.log exact 0.7 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:class:Base exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:class:FileCache exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:enum:Suit exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:field:Suit.Hearts exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:function:helper_fn exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:function:typed exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:interface:Cache exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:Base.boot exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:Base.hidden exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:Cache.get exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:FileCache.get exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:FileCache.make exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:Logs.log exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:trait:Logs exact 1 file/symbol
+EXTENDS PHP:lib.php:class:FileCache -> PHP:lib.php:class:Base exact 0.9 file/symbol
+IMPLEMENTS PHP:lib.php:class:FileCache -> PHP:lib.php:interface:Cache exact 0.9 file/symbol
+INHERITS PHP:lib.php:class:FileCache -> PHP:lib.php:class:Base exact 0.9 file/symbol
+INHERITS PHP:lib.php:class:FileCache -> PHP:lib.php:trait:Logs exact 0.85 file/symbol
+OVERRIDES PHP:lib.php:method:FileCache.get -> PHP:lib.php:method:Cache.get exact 0.85 module/symbol
+PARAM_TYPE PHP:lib.php:function:typed -> PHP:lib.php:class:FileCache import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:lib.php:method:Base.boot -> PHP:lib.php:method:Base.hidden pattern 1 workspace/symbol
+USES_TYPE PHP:lib.php:function:typed -> PHP:lib.php:class:FileCache import_resolved 0.85 module/symbol
+records sha256 80334251071bf7e40495b344d637ee01575a9cfefb29d464baac7c6d871624ef

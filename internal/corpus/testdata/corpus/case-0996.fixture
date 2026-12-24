@@ -1,0 +1,30 @@
+fixture-archive v1
+file "sessions.py" 175
+class Session:
+    def get(self):
+        return 1
+
+def session():
+    return Session()
+
+class Foo:
+    pass
+
+class FOO:
+    pass
+
+class Pair:
+    pass
+
+class _Pair:
+    pass
+
+file "use.py" 100
+from sessions import Session, session
+
+def a():
+    return session()
+
+def b():
+    return Session()
+

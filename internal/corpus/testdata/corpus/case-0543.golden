@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages C#=semantic
+file "F.cs" C#
+file "U.cs" C#
+symbol C#:F.cs:interface:IReport 1-3 "public interface IReport"
+symbol C#:F.cs:method:IReport.Build 2-2 "void Build()" qualified "IReport.Build" in C#:F.cs:interface:IReport
+symbol C#:F.cs:class:Other 4-7 "public class Other"
+symbol C#:F.cs:method:Other.Build 5-6 "public void Build()" qualified "Other.Build" in C#:F.cs:class:Other
+symbol C#:F.cs:class:ServiceFactory 8-12 "public static class ServiceFactory"
+symbol C#:F.cs:method:ServiceFactory.Create 9-11 "public static IReport Create()" qualified "ServiceFactory.Create" in C#:F.cs:class:ServiceFactory
+symbol C#:U.cs:class:Consumer 1-13 "public class Consumer"
+symbol C#:U.cs:method:Consumer.Typed 2-5 "public void Typed()" qualified "Consumer.Typed" in C#:U.cs:class:Consumer
+symbol C#:U.cs:method:Consumer.Var 6-9 "public void Var()" qualified "Consumer.Var" in C#:U.cs:class:Consumer
+symbol C#:U.cs:method:Consumer.Param 10-12 "public void Param(IReport report)" qualified "Consumer.Param" in C#:U.cs:class:Consumer
+CALLS C#:U.cs:method:Consumer.Param -> C#:F.cs:method:IReport.Build type_inferred 0.83 module/symbol
+CALLS C#:U.cs:method:Consumer.Typed -> C#:F.cs:method:ServiceFactory.Create name_only 0.66 module/symbol
+CALLS C#:U.cs:method:Consumer.Var -> C#:F.cs:method:ServiceFactory.Create name_only 0.66 module/symbol
+CONTAINS C#:F.cs:class:Other -> C#:F.cs:method:Other.Build exact 1 file/symbol
+CONTAINS C#:F.cs:class:ServiceFactory -> C#:F.cs:method:ServiceFactory.Create exact 1 file/symbol
+CONTAINS C#:F.cs:interface:IReport -> C#:F.cs:method:IReport.Build exact 1 file/symbol
+CONTAINS C#:U.cs:class:Consumer -> C#:U.cs:method:Consumer.Param exact 1 file/symbol
+CONTAINS C#:U.cs:class:Consumer -> C#:U.cs:method:Consumer.Typed exact 1 file/symbol
+CONTAINS C#:U.cs:class:Consumer -> C#:U.cs:method:Consumer.Var exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:Other exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:ServiceFactory exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:interface:IReport exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:IReport.Build exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:Other.Build exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:ServiceFactory.Create exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:class:Consumer exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:Consumer.Param exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:Consumer.Typed exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:Consumer.Var exact 1 file/symbol
+PARAM_TYPE C#:U.cs:method:Consumer.Param -> C#:F.cs:interface:IReport name_only 0.75 module/symbol
+RETURNS_TYPE C#:F.cs:method:ServiceFactory.Create -> C#:F.cs:interface:IReport exact 0.85 file/symbol
+USES_TYPE C#:F.cs:method:ServiceFactory.Create -> C#:F.cs:interface:IReport exact 0.85 file/symbol
+USES_TYPE C#:U.cs:method:Consumer.Param -> C#:F.cs:interface:IReport name_only 0.75 module/symbol
+records sha256 bed09cd37ed6917c64406b361560a10985da1df949005b7406bfbabacf00e0d4

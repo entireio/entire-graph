@@ -1,0 +1,13 @@
+fixture-archive v1
+file "apps/api/a.ts" 32
+export function api(){return 1}
+
+file "apps/web/w.ts" 32
+export function web(){return 1}
+
+file "libs/l.ts" 32
+export function lib(){return 1}
+
+file "r.ts" 33
+export function root(){return 1}
+

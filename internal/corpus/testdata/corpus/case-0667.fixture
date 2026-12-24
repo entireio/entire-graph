@@ -1,0 +1,11 @@
+fixture-archive v1
+file "c.ts" 107
+export const A_PREFIX = "x";
+export const A_MAX = Math.max(1, 2);
+const LOCAL = 3;
+export let counter = 0;
+
+file "u.ts" 91
+import { A_PREFIX, A_MAX } from "./c";
+export function show() { return A_PREFIX + A_MAX; }
+

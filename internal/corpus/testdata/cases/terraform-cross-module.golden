@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages HCL=semantic
+file "main.tf" HCL
+file "modules/db/main.tf" HCL
+file "modules/net/main.tf" HCL
+external external:config:aws_db.d config "aws_db.d"
+external external:config:aws_subnet.s config "aws_subnet.s"
+external external:config:aws_vpc.v config "aws_vpc.v"
+external external:config:var.cidr config "var.cidr"
+external external:config:var.netonly config "var.netonly"
+external external:config:var.rootonly config "var.rootonly"
+symbol HCL:main.tf:block:variable.cidr 1-1 "variable \"cidr\"" qualified "variable.cidr"
+symbol HCL:main.tf:block:variable.rootonly 2-2 "variable \"rootonly\"" qualified "variable.rootonly"
+symbol HCL:main.tf:block:resource.aws_vpc.v 3-5 "resource \"aws_vpc\" \"v\"" qualified "resource.aws_vpc.v"
+symbol HCL:modules/db/main.tf:block:variable.cidr 1-1 "variable \"cidr\"" qualified "variable.cidr"
+symbol HCL:modules/db/main.tf:block:resource.aws_db.d 2-5 "resource \"aws_db\" \"d\"" qualified "resource.aws_db.d"
+symbol HCL:modules/net/main.tf:block:variable.cidr 1-1 "variable \"cidr\"" qualified "variable.cidr"
+symbol HCL:modules/net/main.tf:block:variable.netonly 2-2 "variable \"netonly\"" qualified "variable.netonly"
+symbol HCL:modules/net/main.tf:block:resource.aws_subnet.s 3-6 "resource \"aws_subnet\" \"s\"" qualified "resource.aws_subnet.s"
+CONFIGURES HCL:main.tf:block:resource.aws_vpc.v -> external:config:aws_vpc.v pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:variable.cidr -> external:config:var.cidr pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:variable.rootonly -> external:config:var.rootonly pattern 0.9 external/config
+CONFIGURES HCL:modules/db/main.tf:block:resource.aws_db.d -> external:config:aws_db.d pattern 0.9 external/config
+CONFIGURES HCL:modules/db/main.tf:block:variable.cidr -> external:config:var.cidr pattern 0.9 external/config
+CONFIGURES HCL:modules/net/main.tf:block:resource.aws_subnet.s -> external:config:aws_subnet.s pattern 0.9 external/config
+CONFIGURES HCL:modules/net/main.tf:block:variable.cidr -> external:config:var.cidr pattern 0.9 external/config
+CONFIGURES HCL:modules/net/main.tf:block:variable.netonly -> external:config:var.netonly pattern 0.9 external/config
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_vpc.v exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:variable.cidr exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:variable.rootonly exact 1 file/symbol
+DEFINES file:modules/db/main.tf -> HCL:modules/db/main.tf:block:resource.aws_db.d exact 1 file/symbol
+DEFINES file:modules/db/main.tf -> HCL:modules/db/main.tf:block:variable.cidr exact 1 file/symbol
+DEFINES file:modules/net/main.tf -> HCL:modules/net/main.tf:block:resource.aws_subnet.s exact 1 file/symbol
+DEFINES file:modules/net/main.tf -> HCL:modules/net/main.tf:block:variable.cidr exact 1 file/symbol
+DEFINES file:modules/net/main.tf -> HCL:modules/net/main.tf:block:variable.netonly exact 1 file/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_vpc.v -> HCL:main.tf:block:variable.cidr exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:modules/db/main.tf:block:resource.aws_db.d -> HCL:modules/db/main.tf:block:variable.cidr exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:modules/net/main.tf:block:resource.aws_subnet.s -> HCL:modules/net/main.tf:block:variable.cidr exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:modules/net/main.tf:block:resource.aws_subnet.s -> HCL:modules/net/main.tf:block:variable.netonly exact 0.85 module/symbol
+records sha256 74e096f0c7a51d0f6c9bc2be37cef088475146580196ab530d16adf7ca1be128

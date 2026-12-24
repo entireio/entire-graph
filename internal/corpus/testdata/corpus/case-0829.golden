@@ -1,0 +1,32 @@
+stats files=2 parsed=2 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Ctl.java" Java
+file "Planet.java" Java
+symbol Java:Ctl.java:class:Ctl 2-5 "public class Ctl"
+symbol Java:Ctl.java:method:Ctl.scale 3-3 "double scale()" qualified "Ctl.scale" in Java:Ctl.java:class:Ctl
+symbol Java:Ctl.java:method:Ctl.surfaceGravity 4-4 "public double surfaceGravity()" qualified "Ctl.surfaceGravity" in Java:Ctl.java:class:Ctl
+symbol Java:Planet.java:enum:Planet 2-8 "public enum Planet"
+symbol Java:Planet.java:field:Planet.mass 4-4 "mass double" qualified "Planet.mass" in Java:Planet.java:enum:Planet
+symbol Java:Planet.java:method:Planet.Planet 5-5 "Planet(double mass)" qualified "Planet.Planet" in Java:Planet.java:enum:Planet
+symbol Java:Planet.java:method:Planet.surfaceGravity 6-6 "public double surfaceGravity()" qualified "Planet.surfaceGravity" in Java:Planet.java:enum:Planet
+symbol Java:Planet.java:method:Planet.scale 7-7 "double scale()" qualified "Planet.scale" in Java:Planet.java:enum:Planet
+CALLS Java:Ctl.java:method:Ctl.surfaceGravity -> Java:Ctl.java:method:Ctl.scale exact 0.92 file/symbol
+CALLS Java:Planet.java:method:Planet.surfaceGravity -> Java:Planet.java:method:Planet.scale exact 0.92 file/symbol
+CONTAINS Java:Ctl.java:class:Ctl -> Java:Ctl.java:method:Ctl.scale exact 1 file/symbol
+CONTAINS Java:Ctl.java:class:Ctl -> Java:Ctl.java:method:Ctl.surfaceGravity exact 1 file/symbol
+CONTAINS Java:Planet.java:enum:Planet -> Java:Planet.java:field:Planet.mass exact 1 file/symbol
+CONTAINS Java:Planet.java:enum:Planet -> Java:Planet.java:method:Planet.Planet exact 1 file/symbol
+CONTAINS Java:Planet.java:enum:Planet -> Java:Planet.java:method:Planet.scale exact 1 file/symbol
+CONTAINS Java:Planet.java:enum:Planet -> Java:Planet.java:method:Planet.surfaceGravity exact 1 file/symbol
+DATA_FLOWS Java:Ctl.java:method:Ctl.scale -> Java:Ctl.java:method:Ctl.surfaceGravity exact 0.75 file/symbol
+DATA_FLOWS Java:Planet.java:method:Planet.scale -> Java:Planet.java:method:Planet.surfaceGravity exact 0.75 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:class:Ctl exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:method:Ctl.scale exact 1 file/symbol
+DEFINES file:Ctl.java -> Java:Ctl.java:method:Ctl.surfaceGravity exact 1 file/symbol
+DEFINES file:Planet.java -> Java:Planet.java:enum:Planet exact 1 file/symbol
+DEFINES file:Planet.java -> Java:Planet.java:field:Planet.mass exact 1 file/symbol
+DEFINES file:Planet.java -> Java:Planet.java:method:Planet.Planet exact 1 file/symbol
+DEFINES file:Planet.java -> Java:Planet.java:method:Planet.scale exact 1 file/symbol
+DEFINES file:Planet.java -> Java:Planet.java:method:Planet.surfaceGravity exact 1 file/symbol
+WRITES_FIELD Java:Planet.java:method:Planet.Planet -> Java:Planet.java:field:Planet.mass type_inferred 0.9 file/symbol
+records sha256 0f4cb5a8944716f0694df5aed3b0f0bccd1aa6d150e2a2cf6cfe61ff717c3815

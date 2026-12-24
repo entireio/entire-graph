@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.py" 27
+def py_one():
+    return 1
+
+file "mod.ps1" 78
+function Get-Widget {
+  param($x)
+  Invoke-Frob $x
+}
+function Invoke-Frob { }
+
+file "thing.zzz" 41
+sub snapEntityToFloor
+  return 1
+end sub
+

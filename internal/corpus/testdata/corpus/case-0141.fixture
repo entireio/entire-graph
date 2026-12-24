@@ -1,0 +1,19 @@
+fixture-archive v1
+file "barrel.ts" 117
+export type * from './types';
+export type * as T from './types';
+export function afterBarrel(): number { return 1; }
+
+file "control.ts" 78
+export * from './types';
+export function afterControl(): number { return 1; }
+
+file "types.ts" 92
+export interface User { id: number }
+export function makeUser(): User { return { id: 1 }; }
+
+file "use.ts" 145
+import type { User } from './barrel';
+import { afterBarrel } from './barrel';
+export function consume(u: User): number { return afterBarrel(); }
+

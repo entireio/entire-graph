@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "worker.ts" TypeScript
+external external:import:./logo.svg?url import "./logo.svg?url"
+external external:import:./worker.ts?worker import "./worker.ts?worker"
+symbol TypeScript:a.ts:function:f 3-3 "function f()"
+symbol TypeScript:worker.ts:function:work 1-1 "function work()"
+DEFINES file:a.ts -> TypeScript:a.ts:function:f exact 1 file/symbol
+DEFINES file:worker.ts -> TypeScript:worker.ts:function:work exact 1 file/symbol
+IMPORTS file:a.ts -> external:import:./logo.svg?url name_only 0.8 external/external
+IMPORTS file:a.ts -> external:import:./worker.ts?worker name_only 0.8 external/external
+records sha256 e785aa21a3180f0240c23781c4e40969afb064f7b9f98a749bed8fcada95e4da

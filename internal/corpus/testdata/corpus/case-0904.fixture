@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.kt" 197
+package p
+class Writer {
+    fun update(a: Int, b: Int) { update(a, b, true) }
+    fun update(a: Int, b: Int, c: Boolean) { notifyUser() }
+    fun notifyUser() {}
+    fun solo() { notifyUser() }
+}
+

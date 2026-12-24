@@ -1,0 +1,10 @@
+fixture-archive v1
+file "Counter.php" 184
+<?php
+class Counter {
+    const LIMIT = 5;
+    public static $limit = 3;
+    public function check() { return Counter::$limit; }
+    public function max() { return Counter::LIMIT; }
+}
+

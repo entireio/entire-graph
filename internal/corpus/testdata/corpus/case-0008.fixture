@@ -1,0 +1,12 @@
+fixture-archive v1
+file "lib.sh" 38
+#!/bin/bash
+greet() { echo "hi $1"; }
+
+file "main.sh" 88
+#!/bin/bash
+source ./lib.sh
+function setup { greet world; }
+main() { setup; }
+main "$@"
+

@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "n.sh" Bash
+symbol Bash:n.sh:function:outer 2-7 "outer()"
+symbol Bash:n.sh:function:inner 3-5 "inner()" in Bash:n.sh:function:outer
+symbol Bash:n.sh:function:other 8-10 "other()"
+CONTAINS Bash:n.sh:function:outer -> Bash:n.sh:function:inner exact 1 file/symbol
+DEFINES file:n.sh -> Bash:n.sh:function:inner exact 1 file/symbol
+DEFINES file:n.sh -> Bash:n.sh:function:other exact 1 file/symbol
+DEFINES file:n.sh -> Bash:n.sh:function:outer exact 1 file/symbol
+records sha256 920c4efe456780475b175a6cf66420aa2ea7d6f0596a135c033cde474e25d9ee

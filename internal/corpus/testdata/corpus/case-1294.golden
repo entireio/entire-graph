@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic
+file "j.js" JavaScript
+file "m.py" Python
+symbol JavaScript:j.js:function:f 1-3 "function f()"
+symbol JavaScript:j.js:function:g 4-4 "function g()"
+symbol Python:m.py:function:a 1-2 "def a()"
+symbol Python:m.py:function:b 4-5 "def b()"
+CALLS JavaScript:j.js:function:f -> JavaScript:j.js:function:g exact 0.92 file/symbol
+CALLS Python:m.py:function:a -> Python:m.py:function:b exact 0.92 file/symbol
+DATA_FLOWS JavaScript:j.js:function:g -> JavaScript:j.js:function:f exact 0.75 file/symbol
+DATA_FLOWS Python:m.py:function:b -> Python:m.py:function:a exact 0.75 file/symbol
+DEFINES file:j.js -> JavaScript:j.js:function:f exact 1 file/symbol
+DEFINES file:j.js -> JavaScript:j.js:function:g exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:a exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:b exact 1 file/symbol
+records sha256 b0dee2c2f801c10613679c3c950437ba689983f3b2e97a22816810834ecc81ea

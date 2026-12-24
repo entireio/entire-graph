@@ -1,0 +1,30 @@
+stats files=9 parsed=9 symbols=9 relations=9 partial_failures=0 completeness=ok
+languages Bash=semantic JavaScript=semantic Perl=semantic Python=semantic R=semantic Ruby=semantic Zsh=semantic
+file "app.py" Python
+file "s_node" JavaScript
+file "s_node20" JavaScript
+file "s_perl" Perl
+file "s_r" R
+file "s_ruby" Ruby
+file "s_ruby32" Ruby
+file "s_sh" Bash
+file "s_zsh" Zsh
+symbol Python:app.py:function:app 1-2 "def app()"
+symbol JavaScript:s_node:function:s_node 2-2 "function s_node()"
+symbol JavaScript:s_node20:function:s_node20 2-2 "function s_node20()"
+symbol Perl:s_perl:function:s_perl 2-2 "sub s_perl"
+symbol R:s_r:function:s_r 2-2 "s_r <- function() 1"
+symbol Ruby:s_ruby:function:s_ruby 2-4 "def s_ruby"
+symbol Ruby:s_ruby32:function:s_ruby32 2-4 "def s_ruby32"
+symbol Bash:s_sh:function:s_sh 2-2 "s_sh()"
+symbol Zsh:s_zsh:function:s_zsh 2-2 "s_zsh()"
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+DEFINES file:s_node20 -> JavaScript:s_node20:function:s_node20 exact 1 file/symbol
+DEFINES file:s_node -> JavaScript:s_node:function:s_node exact 1 file/symbol
+DEFINES file:s_perl -> Perl:s_perl:function:s_perl exact 1 file/symbol
+DEFINES file:s_r -> R:s_r:function:s_r exact 1 file/symbol
+DEFINES file:s_ruby32 -> Ruby:s_ruby32:function:s_ruby32 exact 1 file/symbol
+DEFINES file:s_ruby -> Ruby:s_ruby:function:s_ruby exact 1 file/symbol
+DEFINES file:s_sh -> Bash:s_sh:function:s_sh exact 1 file/symbol
+DEFINES file:s_zsh -> Zsh:s_zsh:function:s_zsh exact 1 file/symbol
+records sha256 9829f0b9b0b6b0862d1f037d9702958717d62f11d65ff878ecd24b6e9184805e

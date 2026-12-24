@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "src/C.php" PHP
+file "src/Mine.php" PHP
+external external:import:Symfony\Component\Routing\Annotation\Route import "Symfony\\Component\\Routing\\Annotation\\Route"
+external external:route:/x route "/x"
+symbol PHP:src/C.php:class:C 5-10 "class C"
+symbol PHP:src/C.php:method:C.a 6-7 "#[Route('/x')] public function a()" qualified "C.a" in PHP:src/C.php:class:C
+symbol PHP:src/C.php:method:C.b 8-9 "#[Mine] public function b()" qualified "C.b" in PHP:src/C.php:class:C
+symbol PHP:src/Mine.php:class:Mine 3-4 "#[\\Attribute] class Mine"
+CONTAINS PHP:src/C.php:class:C -> PHP:src/C.php:method:C.a exact 1 file/symbol
+CONTAINS PHP:src/C.php:class:C -> PHP:src/C.php:method:C.b exact 1 file/symbol
+DEFINES file:src/C.php -> PHP:src/C.php:class:C exact 1 file/symbol
+DEFINES file:src/C.php -> PHP:src/C.php:method:C.a exact 1 file/symbol
+DEFINES file:src/C.php -> PHP:src/C.php:method:C.b exact 1 file/symbol
+DEFINES file:src/Mine.php -> PHP:src/Mine.php:class:Mine exact 1 file/symbol
+HANDLES_ROUTE PHP:src/C.php:method:C.a -> external:route:/x pattern 0.7 external/route
+IMPORTS file:src/C.php -> external:import:Symfony\Component\Routing\Annotation\Route name_only 0.8 external/external
+IMPORTS file:src/C.php -> file:src/Mine.php import_resolved 0.87 module/file
+USES_TYPE PHP:src/C.php:method:C.b -> PHP:src/Mine.php:class:Mine import_resolved 0.85 module/symbol
+records sha256 afc0a039514f12d2c396516514bbcb8adfbbe747405f0df7e58b398782130768

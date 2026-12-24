@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Foo 1-10 "class Foo"
+symbol Ruby:a.rb:method:Foo.bar 2-4 "def bar" qualified "Foo.bar" in Ruby:a.rb:class:Foo
+symbol Ruby:a.rb:method:Foo._bar 5-7 "def _bar" qualified "Foo._bar" in Ruby:a.rb:class:Foo
+symbol Ruby:a.rb:method:Foo.helper 8-8 "def helper; end" qualified "Foo.helper" in Ruby:a.rb:class:Foo
+symbol Ruby:a.rb:method:Foo.other 9-9 "def other; end" qualified "Foo.other" in Ruby:a.rb:class:Foo
+CALLS Ruby:a.rb:method:Foo._bar -> Ruby:a.rb:method:Foo.other type_inferred 0.85 file/symbol
+CALLS Ruby:a.rb:method:Foo.bar -> Ruby:a.rb:method:Foo.helper type_inferred 0.85 file/symbol
+CONTAINS Ruby:a.rb:class:Foo -> Ruby:a.rb:method:Foo._bar exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Foo -> Ruby:a.rb:method:Foo.bar exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Foo -> Ruby:a.rb:method:Foo.helper exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Foo -> Ruby:a.rb:method:Foo.other exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Foo exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Foo._bar exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Foo.bar exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Foo.helper exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Foo.other exact 1 file/symbol
+records sha256 421bda3752d4bea65847e724947388fe57f597ef9608020044ffed13dcee29c7

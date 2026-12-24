@@ -1,0 +1,12 @@
+fixture-archive v1
+file "Ext.swift" 85
+private extension String {
+    func shout() -> String { return self.uppercased() }
+}
+
+file "Person.swift" 105
+struct Person {
+    var name: String
+    func label(prefix: String) -> String { return prefix + name }
+}
+

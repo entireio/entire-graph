@@ -1,0 +1,43 @@
+fixture-archive v1
+file "go/a.go" 47
+package main
+
+func GoHelper() int { return 1 }
+
+file "go/b.go" 45
+package main
+
+func main() { _ = GoHelper() }
+
+file "go/go.mod" 30
+module example.com/x
+
+go 1.22
+
+file "js/a.js" 41
+export function jsHelper() { return 1; }
+
+file "js/b.js" 48
+export function caller() { return jsHelper(); }
+
+file "py/legacy_money.py" 81
+def money_to_minor_units(x):
+    return -x
+
+def helper_only_here():
+    return 0
+
+file "py/money.py" 42
+def money_to_minor_units(x):
+    return x
+
+file "py/nobind.py" 44
+def nobind():
+    return helper_only_here()
+
+file "py/pay.py" 86
+from money import money_to_minor_units as to_minor
+
+def pay():
+    return to_minor(3)
+

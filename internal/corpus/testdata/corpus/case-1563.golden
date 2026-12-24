@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages Java=semantic
+file "App.java" Java
+file "Greeter.java" Java
+symbol Java:App.java:class:App 1-10 "public class App"
+symbol Java:App.java:method:App.make 2-6 "Greeter make()" qualified "App.make" in Java:App.java:class:App
+symbol Java:App.java:method:App.greet#sig:c04a231f9399d4c6 4-4 "public String greet()" qualified "App.greet" in Java:App.java:class:App
+symbol Java:App.java:method:App.greet#sig:0d89bd15906c967b 7-7 "String greet()" qualified "App.greet" in Java:App.java:class:App
+symbol Java:App.java:method:App.use 8-8 "String use()" qualified "App.use" in Java:App.java:class:App
+symbol Java:App.java:class:Nested 9-9 "static class Nested" in Java:App.java:class:App
+symbol Java:App.java:method:Nested.greet 9-9 "String greet()" qualified "Nested.greet" in Java:App.java:class:Nested
+symbol Java:Greeter.java:interface:Greeter 1-1 "public interface Greeter"
+symbol Java:Greeter.java:method:Greeter.greet 1-1 "String greet()" qualified "Greeter.greet" in Java:Greeter.java:interface:Greeter
+CALLS Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6 name_only 0.62 file/symbol
+CALLS Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6 type_inferred 0.9 file/symbol
+CONSTRUCTS Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.68 workspace/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:class:Nested exact 1 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.greet#sig:0d89bd15906c967b exact 1 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6 exact 1 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.make exact 1 file/symbol
+CONTAINS Java:App.java:class:App -> Java:App.java:method:App.use exact 1 file/symbol
+CONTAINS Java:App.java:class:Nested -> Java:App.java:method:Nested.greet exact 1 file/symbol
+CONTAINS Java:Greeter.java:interface:Greeter -> Java:Greeter.java:method:Greeter.greet exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:class:App exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:class:Nested exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.greet#sig:0d89bd15906c967b exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6 exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.make exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:App.use exact 1 file/symbol
+DEFINES file:App.java -> Java:App.java:method:Nested.greet exact 1 file/symbol
+DEFINES file:Greeter.java -> Java:Greeter.java:interface:Greeter exact 1 file/symbol
+DEFINES file:Greeter.java -> Java:Greeter.java:method:Greeter.greet exact 1 file/symbol
+RETURNS_TYPE Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.75 module/symbol
+USES_TYPE Java:App.java:method:App.make -> Java:Greeter.java:interface:Greeter name_only 0.75 module/symbol
+records sha256 818643bf9bbcf97d0ca8e17823c89e8a5513de3bc3a6a501143bad24ad428d54

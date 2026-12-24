@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Ext.swift" Swift
+file "Person.swift" Swift
+symbol Swift:Ext.swift:method:String.shout 2-2 "func shout() -> String" qualified "String.shout"
+symbol Swift:Person.swift:struct:Person 1-4 "struct Person"
+symbol Swift:Person.swift:field:Person.name 2-2 "name String" qualified "Person.name" in Swift:Person.swift:struct:Person
+symbol Swift:Person.swift:method:Person.label 3-3 "func label(prefix: String) -> String" qualified "Person.label" in Swift:Person.swift:struct:Person
+CONTAINS Swift:Person.swift:struct:Person -> Swift:Person.swift:field:Person.name exact 1 file/symbol
+CONTAINS Swift:Person.swift:struct:Person -> Swift:Person.swift:method:Person.label exact 1 file/symbol
+DEFINES file:Ext.swift -> Swift:Ext.swift:method:String.shout exact 1 file/symbol
+DEFINES file:Person.swift -> Swift:Person.swift:field:Person.name exact 1 file/symbol
+DEFINES file:Person.swift -> Swift:Person.swift:method:Person.label exact 1 file/symbol
+DEFINES file:Person.swift -> Swift:Person.swift:struct:Person exact 1 file/symbol
+records sha256 3915025d6d30fa10cdbd0951098090803ada513562a33879fdd8d24d26dff83e

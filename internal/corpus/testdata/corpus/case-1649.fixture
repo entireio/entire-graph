@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Svc.php" 92
+<?php
+class A { public function run(): void {} }
+class B { public function run(): void {} }
+
+file "Use.php" 546
+<?php
+class Outer {
+    private A $dep;
+    public function nullsafeLocal(?A $a): void { $a?->run(); }
+    public function nullsafeProp(): void { $this->dep?->run(); }
+    public function plainProp(): void { $this->dep->run(); }
+    public function anon(): void {
+        $x = new class { private B $dep; public function go(): void { $this->dep->run(); } };
+        $y = new class { private A $dep; public function go2(): void { $this->dep->run(); } };
+    }
+}
+class Other { private B $dep; public function plain(): void { $this->dep->run(); } }
+

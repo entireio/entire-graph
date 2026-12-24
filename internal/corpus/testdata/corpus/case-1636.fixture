@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.ps1" 122
+function Get-Thing {
+    param($x)
+    return $x
+}
+
+function Use-Thing {
+    Get-Thing 1
+}
+
+function One { param($x) $x }
+
+file "m.psm1" 39
+function Export-It {
+    Get-Thing 2
+}
+

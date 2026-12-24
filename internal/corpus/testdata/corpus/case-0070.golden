@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "schema.sql" SQL
+symbol SQL:schema.sql:table:public.users 8-11 "CREATE TABLE public.users ( id integer NOT NULL, name text )" qualified "public.users"
+symbol SQL:schema.sql:table:public.orders 13-16 "CREATE TABLE public.orders ( id integer NOT NULL, user_id integer )" qualified "public.orders"
+symbol SQL:schema.sql:function:public.touch 18-25 "CREATE FUNCTION public.touch() RETURNS trigger" qualified "public.touch"
+symbol SQL:schema.sql:view:public.v_orders 35-35 "CREATE VIEW public.v_orders AS SELECT o.id FROM public.orders o" qualified "public.v_orders"
+DEFINES file:schema.sql -> SQL:schema.sql:function:public.touch exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:public.orders exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:public.users exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:public.v_orders exact 1 file/symbol
+USES_TYPE SQL:schema.sql:table:public.orders -> SQL:schema.sql:table:public.users exact 0.95 file/symbol
+USES_TYPE SQL:schema.sql:view:public.v_orders -> SQL:schema.sql:table:public.orders exact 0.95 file/symbol
+records sha256 5b1bf2ca52f3782d75a92f7a0c7220fe0e14f8eb851475b87ab75c2db7992870

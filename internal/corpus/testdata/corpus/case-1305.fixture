@@ -1,0 +1,16 @@
+fixture-archive v1
+file "orm.ts" 138
+export function Link() { return { toMany() { return (t: any, k: string) => {}; } }; }
+export function Entity() { return (t: any) => {}; }
+
+file "x.ts" 179
+import { Link, Entity } from "./orm";
+@Entity()
+export class C {
+  @(Link().toMany())
+  items: string[];
+
+  name(): string { return "c"; }
+}
+export function after() { return 1; }
+

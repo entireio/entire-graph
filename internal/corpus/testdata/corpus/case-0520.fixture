@@ -1,0 +1,8 @@
+fixture-archive v1
+file "A.cs" 177
+public interface IEpsilon {}
+public class Reg { public void Do<T>() {} public void Plain() {} }
+public class User {
+    public void Go(Reg r) { r.Do<IEpsilon>(); r.Plain(); }
+}
+

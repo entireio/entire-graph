@@ -1,0 +1,14 @@
+fixture-archive v1
+file "caller.py" 55
+import pkg.mod
+
+
+def dotted():
+    return pkg.mod.fn()
+
+file "pkg/__init__.py" 0
+
+file "pkg/mod.py" 23
+def fn():
+    return 1
+

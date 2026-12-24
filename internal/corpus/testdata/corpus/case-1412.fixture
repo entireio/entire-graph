@@ -1,0 +1,50 @@
+fixture-archive v1
+file "apps/__init__.py" 0
+
+file "apps/other.py" 152
+class OtherService:
+    @staticmethod
+    def stat(y):
+        return y * 2
+
+    @classmethod
+    def variables_manquantes(cls, x):
+        return None
+
+file "apps/svc.py" 230
+class SearchIndexService:
+    @classmethod
+    def variables_manquantes(cls, x):
+        return x
+
+    @classmethod
+    def run(cls):
+        return cls.variables_manquantes(1)
+
+    @staticmethod
+    def stat(y):
+        return y
+
+file "apps/user.py" 176
+from apps.svc import SearchIndexService
+
+
+def external_one():
+    return SearchIndexService.variables_manquantes(2)
+
+
+def external_two():
+    return SearchIndexService.stat(3)
+
+file "apps/user2.py" 179
+from apps import svc
+import apps.svc as s2
+
+
+def ext_three():
+    return svc.SearchIndexService.variables_manquantes(2)
+
+
+def ext_four():
+    return s2.SearchIndexService.stat(3)
+

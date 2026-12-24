@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file "home/.gitignore" Git Ignore
+file "home/proj/app.py" Python
+symbol Git Ignore:home/.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:home/proj/app.py:function:app 1-2 "def app()"
+DEFINES file:home/.gitignore -> Git Ignore:home/.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:home/proj/app.py -> Python:home/proj/app.py:function:app exact 1 file/symbol
+records sha256 67d334380efd98f6e92b60103239a65321201e2c673f6f7b4ea52807148cd66a

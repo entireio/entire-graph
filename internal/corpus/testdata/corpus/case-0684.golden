@@ -1,0 +1,48 @@
+stats files=5 parsed=5 symbols=11 relations=26 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/bucket.rs" Rust
+file "src/lib.rs" Rust
+file "src/ops.rs" Rust
+file "src/plain.rs" Rust
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/bucket.rs:struct:Bucket 1-1 "pub struct Bucket<T>"
+symbol Rust:src/bucket.rs:field:Bucket.v 1-1 "v Vec<T>" qualified "Bucket.v" in Rust:src/bucket.rs:struct:Bucket
+symbol Rust:src/bucket.rs:method:Bucket.size 3-3 "pub fn size(&self) -> usize" qualified "Bucket.size" in Rust:src/bucket.rs:struct:Bucket
+symbol Rust:src/bucket.rs:struct:Plain 5-5 "pub struct Plain"
+symbol Rust:src/bucket.rs:field:Plain.n 5-5 "n usize" qualified "Plain.n" in Rust:src/bucket.rs:struct:Plain
+symbol Rust:src/bucket.rs:method:Plain.size2 7-7 "pub fn size2(&self) -> usize" qualified "Plain.size2" in Rust:src/bucket.rs:struct:Plain
+symbol Rust:src/ops.rs:method:Bucket.double 3-3 "pub fn double(&self) -> usize" qualified "Bucket.double"
+symbol Rust:src/plain.rs:method:Plain.double2 3-3 "pub fn double2(&self) -> usize" qualified "Plain.double2"
+CALLS Rust:src/ops.rs:method:Bucket.double -> Rust:src/bucket.rs:method:Bucket.size type_inferred 0.9 module/symbol
+CALLS Rust:src/plain.rs:method:Plain.double2 -> Rust:src/bucket.rs:method:Plain.size2 type_inferred 0.9 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/bucket.rs:struct:Bucket -> Rust:src/bucket.rs:field:Bucket.v exact 1 file/symbol
+CONTAINS Rust:src/bucket.rs:struct:Bucket -> Rust:src/bucket.rs:method:Bucket.size exact 1 file/symbol
+CONTAINS Rust:src/bucket.rs:struct:Bucket -> Rust:src/ops.rs:method:Bucket.double exact 1 module/symbol
+CONTAINS Rust:src/bucket.rs:struct:Plain -> Rust:src/bucket.rs:field:Plain.n exact 1 file/symbol
+CONTAINS Rust:src/bucket.rs:struct:Plain -> Rust:src/bucket.rs:method:Plain.size2 exact 1 file/symbol
+CONTAINS Rust:src/bucket.rs:struct:Plain -> Rust:src/plain.rs:method:Plain.double2 exact 1 module/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/bucket.rs -> Rust:src/bucket.rs:field:Bucket.v exact 1 file/symbol
+DEFINES file:src/bucket.rs -> Rust:src/bucket.rs:field:Plain.n exact 1 file/symbol
+DEFINES file:src/bucket.rs -> Rust:src/bucket.rs:method:Bucket.size exact 1 file/symbol
+DEFINES file:src/bucket.rs -> Rust:src/bucket.rs:method:Plain.size2 exact 1 file/symbol
+DEFINES file:src/bucket.rs -> Rust:src/bucket.rs:struct:Bucket exact 1 file/symbol
+DEFINES file:src/bucket.rs -> Rust:src/bucket.rs:struct:Plain exact 1 file/symbol
+DEFINES file:src/ops.rs -> Rust:src/ops.rs:method:Bucket.double exact 1 file/symbol
+DEFINES file:src/plain.rs -> Rust:src/plain.rs:method:Plain.double2 exact 1 file/symbol
+IMPORTS file:src/ops.rs -> file:src/bucket.rs import_resolved 0.88 module/file
+IMPORTS file:src/plain.rs -> file:src/bucket.rs import_resolved 0.88 module/file
+READS_FIELD Rust:src/bucket.rs:method:Bucket.size -> Rust:src/bucket.rs:field:Bucket.v type_inferred 0.9 file/symbol
+READS_FIELD Rust:src/bucket.rs:method:Plain.size2 -> Rust:src/bucket.rs:field:Plain.n type_inferred 0.9 file/symbol
+records sha256 dc91ba3e003f45753d8fe204be800261a3db566f6086caac728610d83de02333

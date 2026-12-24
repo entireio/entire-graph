@@ -1,0 +1,27 @@
+fixture-archive v1
+file ".graphignore" 40
+Orçamento/
+Orcamento/
+日本/
+café.py
+
+file "Orcamento/a.py" 26
+def ascii():
+    return 1
+
+file "Orçamento/c.py" 29
+def contrato():
+    return 1
+
+file "café.py" 25
+def cafe():
+    return 1
+
+file "keep.py" 25
+def keep():
+    return 1
+
+file "日本/j.py" 23
+def jp():
+    return 1
+

@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Reload.h" Objective-C
+file "Use.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Reload.h:interface:Reload 1-3 "@protocol Reload <NSObject> - (void)reload; @end"
+symbol Objective-C:Use.m:class:Use 2-4 "@implementation Use - (void)go { [Reload reload]; } @end"
+symbol Objective-C:Use.m:method:Use.go 3-3 "- (void)go" qualified "Use.go" in Objective-C:Use.m:class:Use
+CONTAINS Objective-C:Use.m:class:Use -> Objective-C:Use.m:method:Use.go exact 1 file/symbol
+DEFINES file:Reload.h -> Objective-C:Reload.h:interface:Reload exact 1 file/symbol
+DEFINES file:Use.m -> Objective-C:Use.m:class:Use exact 1 file/symbol
+DEFINES file:Use.m -> Objective-C:Use.m:method:Use.go exact 1 file/symbol
+EXTENDS Objective-C:Reload.h:interface:Reload -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Reload.h:interface:Reload -> external:type:NSObject name_only 0.8 external/external
+records sha256 eee85b36e30ea556e4dc43786061e19f60fdafb1229b2a0cf4a128a1579fe56e

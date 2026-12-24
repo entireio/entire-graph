@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=7 relations=8 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "schema.sql" SQL
+symbol SQL:schema.sql:table:employees 1-1 "CREATE TABLE employees (id int PRIMARY KEY, tenant_id int)"
+symbol SQL:schema.sql:table:orders 2-2 "CREATE TABLE orders (id int PRIMARY KEY, tenant_id int)"
+symbol SQL:schema.sql:view:active_employees 3-3 "CREATE VIEW active_employees AS SELECT id FROM employees"
+symbol SQL:schema.sql:policy:tenant_isolation#sig:16402a57bf5a4e66 4-4 "CREATE POLICY tenant_isolation ON employees USING (tenant_id = current_setting('app.tenant')::int)"
+symbol SQL:schema.sql:policy:tenant_isolation#sig:307c67fe08c3434f 5-5 "CREATE POLICY tenant_isolation ON orders FOR SELECT USING (tenant_id = 1)"
+symbol SQL:schema.sql:function:after_policy 6-6 "CREATE FUNCTION after_policy() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql"
+symbol SQL:schema.sql:table:after_table 7-7 "CREATE TABLE after_table (id int)"
+DEFINES file:schema.sql -> SQL:schema.sql:function:after_policy exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:policy:tenant_isolation#sig:16402a57bf5a4e66 exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:policy:tenant_isolation#sig:307c67fe08c3434f exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:after_table exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:employees exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:orders exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:active_employees exact 1 file/symbol
+USES_TYPE SQL:schema.sql:view:active_employees -> SQL:schema.sql:table:employees name_only 0.8 file/symbol
+records sha256 ad75c2db2be496f504e528629f8eb1611271230b9cbe715762889a51c7ac82e8

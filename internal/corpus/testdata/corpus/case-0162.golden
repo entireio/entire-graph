@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only
+file "home/.gitignore" Git Ignore
+symbol Git Ignore:home/.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+DEFINES file:home/.gitignore -> Git Ignore:home/.gitignore:document:.gitignore exact 1 file/symbol
+records sha256 bc8d6371925041b5b4e0038315af20842ccf7e90e041be909dd041c372931ad6

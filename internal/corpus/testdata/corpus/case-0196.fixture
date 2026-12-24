@@ -1,0 +1,18 @@
+fixture-archive v1
+file "cmd/main.go" 71
+package main
+
+import "example.com/m/util"
+
+func main() { util.Help() }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "util/u.go" 43
+package util
+
+func Help() int { return 1 }
+

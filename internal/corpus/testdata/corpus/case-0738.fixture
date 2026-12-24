@@ -1,0 +1,84 @@
+fixture-archive v1
+file "Nested.cs" 279
+class LeftC {
+    public class Builder {
+        public void Set() {
+        }
+    }
+}
+class RightC {
+    public class Builder {
+        public void Set() {
+        }
+    }
+}
+class CallerC {
+    void Go() {
+        LeftC.Builder b = new LeftC.Builder();
+        b.Set();
+    }
+}
+
+file "Nested.java" 397
+class Left {
+    static class Builder {
+        void set() {
+        }
+    }
+}
+class Right {
+    static class Builder {
+        void set() {
+        }
+        void only() {
+        }
+    }
+}
+class Caller {
+    void go() {
+        Left.Builder b = new Left.Builder();
+        b.set();
+    }
+    void go2() {
+        Right.Builder r = new Right.Builder();
+        r.set();
+        r.only();
+    }
+}
+
+file "Nested.swift" 210
+struct LeftS {
+    struct Builder {
+        func set() {
+        }
+    }
+}
+struct RightS {
+    struct Builder {
+        func set() {
+        }
+    }
+}
+func callerS() {
+    let b = LeftS.Builder()
+    b.set()
+}
+
+file "nested.ts" 223
+export namespace LeftN {
+  export class Builder {
+    set() {
+    }
+  }
+}
+export namespace RightN {
+  export class Builder {
+    set() {
+    }
+  }
+}
+export function callerN() {
+  const b = new LeftN.Builder();
+  b.set();
+}
+

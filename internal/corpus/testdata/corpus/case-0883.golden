@@ -1,0 +1,41 @@
+stats files=1 parsed=1 symbols=10 relations=27 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "r.jl" Julia
+symbol Julia:r.jl:struct:Circle 1-3 "struct Circle"
+symbol Julia:r.jl:function:helper 4-4 "helper(x)"
+symbol Julia:r.jl:function:area 5-7 "function area(x)::Float64"
+symbol Julia:r.jl:function:Base.show 8-10 "function Base.show(io::IO, c::Circle)" qualified "Base.show"
+symbol Julia:r.jl:function:Base.:+ 11-11 "Base.:+(a::Circle, b::Circle)" qualified "Base.:+"
+symbol Julia:r.jl:function:+ 12-12 "+(a::Circle, b::Int)"
+symbol Julia:r.jl:function:bc 16-18 "function bc(xs)"
+symbol Julia:r.jl:function:pipe 19-21 "function pipe(x)"
+symbol Julia:r.jl:function:pipes 22-24 "function pipes(xs)"
+symbol Julia:r.jl:function:ctl 25-27 "function ctl(x)"
+CALLS Julia:r.jl:function:+ -> Julia:r.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:r.jl:function:Base.:+ -> Julia:r.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:r.jl:function:Base.show -> Julia:r.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:r.jl:function:area -> Julia:r.jl:function:helper exact 0.92 file/symbol
+CALLS Julia:r.jl:function:ctl -> Julia:r.jl:function:helper exact 0.92 file/symbol
+CALLS file:r.jl -> Julia:r.jl:function:helper exact 0.8 file/symbol
+DATA_FLOWS Julia:r.jl:function:+ -> Julia:r.jl:function:helper exact 0.7 file/symbol
+DATA_FLOWS Julia:r.jl:function:Base.:+ -> Julia:r.jl:function:helper exact 0.7 file/symbol
+DATA_FLOWS Julia:r.jl:function:Base.show -> Julia:r.jl:function:helper exact 0.7 file/symbol
+DATA_FLOWS Julia:r.jl:function:area -> Julia:r.jl:function:helper exact 0.7 file/symbol
+DATA_FLOWS Julia:r.jl:function:ctl -> Julia:r.jl:function:helper exact 0.7 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:+ exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:Base.:+ exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:Base.show exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:area exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:bc exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:ctl exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:helper exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:pipe exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:function:pipes exact 1 file/symbol
+DEFINES file:r.jl -> Julia:r.jl:struct:Circle exact 1 file/symbol
+PARAM_TYPE Julia:r.jl:function:+ -> Julia:r.jl:struct:Circle exact 0.85 file/symbol
+PARAM_TYPE Julia:r.jl:function:Base.:+ -> Julia:r.jl:struct:Circle exact 0.85 file/symbol
+PARAM_TYPE Julia:r.jl:function:Base.show -> Julia:r.jl:struct:Circle exact 0.85 file/symbol
+USES_TYPE Julia:r.jl:function:+ -> Julia:r.jl:struct:Circle exact 0.85 file/symbol
+USES_TYPE Julia:r.jl:function:Base.:+ -> Julia:r.jl:struct:Circle exact 0.85 file/symbol
+USES_TYPE Julia:r.jl:function:Base.show -> Julia:r.jl:struct:Circle exact 0.85 file/symbol
+records sha256 cfc4a00990b0b15a9e3ebbf7853418c98bc053959f2bd3fdcf1a18253be661e3
