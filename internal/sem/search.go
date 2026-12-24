@@ -1410,11 +1410,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			completeness = cachedSnapshot.Header.Completeness
 			symbolsConsidered = len(rankedSymbols(cachedSnapshot.Symbols))
 			if preindexBinding.store != nil {
-				excluded, err := preindexBinding.store.excludedSymbols(ctx)
+				excluded, _, err := preindexBinding.store.excludedSymbols(ctx)
 				if err != nil {
 					return SearchResponse{}, err
 				}
-				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols - excluded
+				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols - len(excluded)
 			}
 		} else {
 			// No graph was built or loaded, so there is no file to weigh. State
@@ -1600,11 +1600,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if graph != nil {
 		symbolsByID.lazy = graph
 		graph.groups = symbolsByFile
-		excluded, err := graph.store.excludedSymbols(ctx)
+		excluded, _, err := graph.store.excludedSymbols(ctx)
 		if err != nil {
 			return SearchResponse{}, err
 		}
-		symbolCount = graph.store.symbolsTotal - excluded
+		symbolCount = graph.store.symbolsTotal - len(excluded)
 		// Closed-set and literal sites may occur outside the ranked files.
 		needleIndex.read = func(path string) (string, bool) {
 			graph.files(path)

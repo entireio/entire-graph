@@ -886,6 +886,9 @@ func declaresFieldRelation(language string) bool {
 // appears in no Go source in this repository -- so Zig extracts the struct and
 // none of its members, and the relation was unreachable rather than merely
 // unexercised.
+// constantReadLanguages declare READS_FIELD for constant reads alone.
+var constantReadLanguages = map[string]bool{"JavaScript": true, "PHP": true}
+
 func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 	t.Parallel()
 
@@ -922,10 +925,10 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 					continue
 				}
 				total++
-				// A constant, such as PHP's class constant `const ORIGIN` or
-				// a JavaScript `export const`, is a variable; reads of it are
-				// READS_FIELD too.
-				if symbol.Kind == "field" || symbol.Kind == "variable" {
+				// JavaScript and PHP reach READS_FIELD only through constant
+				// reads (an `export const`, a class `const`), whose target is
+				// a variable symbol. Every other language still needs a field.
+				if symbol.Kind == "field" || constantReadLanguages[language] && symbol.Kind == "variable" {
 					fields++
 				}
 			}

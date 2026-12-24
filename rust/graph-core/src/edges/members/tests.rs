@@ -19,6 +19,11 @@ const REASONS: &[&str] = &[
 
 // `from KIND to` for every relation this pass adds, by qualified name.
 fn edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
+    edges_shown(language, files, false)
+}
+
+// As `edges`, with the target's file when `show_file` is set.
+fn edges_shown(language: &str, files: &[(&str, &str)], show_file: bool) -> Vec<String> {
     let mut inv = Inventory {
         full: true,
         ..Default::default()
@@ -47,10 +52,12 @@ fn edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
         }
         let from = symbols().find(|s| s.id == r.from_id).unwrap();
         let to = symbols().find(|s| s.id == r.to_id).unwrap();
-        out.push(format!(
-            "{} {} {}",
-            from.qualified_name, r.kind, to.qualified_name
-        ));
+        let target = if show_file {
+            format!("{}:{}", to.file_path, to.qualified_name)
+        } else {
+            to.qualified_name.clone()
+        };
+        out.push(format!("{} {} {target}", from.qualified_name, r.kind));
     });
     out.sort();
     out.dedup();
@@ -442,4 +449,65 @@ fn an_imported_java_annotation_type_relates_its_users() {
         ],
     );
     assert_eq!(rows, want(&["Handle.field USES_TYPE NonNull"]));
+}
+
+// A typed local hides a class constant; a `return` before the name is a read.
+#[test]
+fn a_typed_local_hides_a_class_constant() {
+    let rows = edges(
+        "Java",
+        &[(
+            "p/Box.java",
+            "package p;\npublic class Box {\n  static final int LIMIT = 3;\n  int hidden() { int LIMIT = 2; return LIMIT; }\n  int each(int[] xs) { for (int LIMIT : xs) { return LIMIT; } return 0; }\n  int read() { return LIMIT; }\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Box.read READS_FIELD Box.LIMIT"]));
+    let rows = edges(
+        "C#",
+        &[(
+            "A.cs",
+            "namespace S {\n  public class Box {\n    public const int Limit = 3;\n    int Hidden() { var x = 1; int Limit = 2; return Limit + x; }\n    int Read() { return Limit; }\n  }\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&["Box.Read READS_FIELD Box.Limit"]));
+}
+
+// An aliased import reads the exported member, not a constant of its local name.
+#[test]
+fn an_aliased_constant_import_reads_the_exported_member() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\nexport const OTHER = 2;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT as OTHER } from \"./c\";\nexport function read() { return OTHER; }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["read READS_FIELD LIMIT"]));
+}
+
+// A Go qualifier names the imported package's type, never a local one.
+#[test]
+fn a_qualified_go_field_type_resolves_through_its_import() {
+    let rows = edges_shown(
+        "Go",
+        &[
+            ("go.mod", "module example.invalid/m\n\ngo 1.22\n"),
+            ("other/other.go", "package other\n\ntype Customer struct{}\n"),
+            (
+                "shop/shop.go",
+                "package shop\n\nimport \"example.invalid/m/other\"\n\ntype Customer struct{}\n\ntype Order struct {\n\tBuyer *other.Customer\n}\n\ntype Local struct {\n\tBuyer Customer\n}\n",
+            ),
+        ],
+        true,
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Local USES_TYPE shop/shop.go:Customer",
+            "Order USES_TYPE other/other.go:Customer",
+        ])
+    );
 }

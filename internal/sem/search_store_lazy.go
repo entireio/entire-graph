@@ -140,7 +140,13 @@ func (g *lazySearchGraph) files(paths ...string) {
 // primary key of the pinned store. Search does those after worker fan-in.
 func (index *searchSymbolIndex) fetch(id string) (SymbolRecord, bool) {
 	g := index.lazy
-	if g.err != nil || id == "" || searchExcludedID(id) {
+	if g.err != nil || id == "" {
+		return SymbolRecord{}, false
+	}
+	if excluded, _, err := g.store.excludedSymbols(g.ctx); err != nil || excluded[id] {
+		if err != nil {
+			g.err = err
+		}
 		return SymbolRecord{}, false
 	}
 	row, err := scanSearchStoreSymbolRow(g.store.db.QueryRowContext(g.ctx, "SELECT "+searchStoreSymbolColumns+" FROM symbols WHERE id=?", id).Scan)
@@ -271,13 +277,19 @@ func (g *lazySearchGraph) incidentLimit(ids map[string]bool, limit int) []Relati
 		g.err = err
 		return nil
 	}
-	// Relations touching a kind search never ranks are not read at all, so
+	_, excluded, err := g.store.excludedSymbols(g.ctx)
+	if err != nil {
+		g.err = err
+		return nil
+	}
+	// Relations touching a symbol search never ranks are not read at all, so
 	// they cannot count toward the limit either.
-	query := "SELECT " + searchStoreRelationColumns + ` FROM relations WHERE rowid IN (
+	const query = "SELECT " + searchStoreRelationColumns + ` FROM relations WHERE rowid IN (
 		SELECT rowid FROM relations WHERE from_id IN (SELECT value FROM json_each(?1))
 		UNION
 		SELECT rowid FROM relations WHERE to_id IN (SELECT value FROM json_each(?1))
-	) AND ` + searchExcludedIDSQL("from_id") + " AND " + searchExcludedIDSQL("to_id") + ` ORDER BY rowid LIMIT ?2`
+	) AND from_id NOT IN (SELECT value FROM json_each(?3))
+	  AND to_id NOT IN (SELECT value FROM json_each(?3)) ORDER BY rowid LIMIT ?2`
 	var relations []RelationRecord
 	g.err = scanSearchStoreRows(g.ctx, g.store.db, query, func(scan rowScanner) error {
 		r, err := scanSearchStoreRelation(scan)
@@ -287,7 +299,7 @@ func (g *lazySearchGraph) incidentLimit(ids map[string]bool, limit int) []Relati
 		g.pool.relation(&r)
 		relations = append(relations, r)
 		return nil
-	}, string(data), limit)
+	}, string(data), limit, excluded)
 	return relations
 }
 

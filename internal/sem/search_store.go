@@ -309,7 +309,11 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		return err
 	}
 	defer putSymbol.Close()
+	excludedIDs := []string{}
 	if err := cache.forEachIndexSymbol(ctx, func(symbol *SymbolRecord) error {
+		if searchExcludedKind(symbol.Kind) {
+			excludedIDs = append(excludedIDs, symbol.ID)
+		}
 		record, err := json.Marshal(symbol)
 		if err != nil {
 			return err
@@ -342,6 +346,15 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		)
 		return err
 	}); err != nil {
+		return err
+	}
+
+	// Search reads these once per query instead of scanning symbols by kind.
+	encodedExcluded, err := json.Marshal(excludedIDs)
+	if err != nil {
+		return err
+	}
+	if _, err := putMeta.ExecContext(ctx, searchExcludedMetaKey, string(encodedExcluded)); err != nil {
 		return err
 	}
 

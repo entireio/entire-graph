@@ -16,7 +16,9 @@ import (
 // move a search answer. testdata/search-annotation-types/main-results.json is
 // the `results` array the build before them returned for each profile and
 // query, with marker files such as lombok's NonNull beside the handler that
-// implements them. Candidates, order and scores must match exactly.
+// implements them: "cold" without a cache, and "warm" from the second query
+// against a cache directory, which reads the search store and its lazy graph.
+// Candidates, order and scores must match exactly.
 func TestQueryRanksAsIfAnnotationTypesWereAbsent(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile(filepath.Join("testdata", "search-annotation-types", "main-results.json"))
@@ -27,40 +29,26 @@ func TestQueryRanksAsIfAnnotationTypesWereAbsent(t *testing.T) {
 	if err := json.Unmarshal(data, &want); err != nil {
 		t.Fatal(err)
 	}
-	// The directory name is the repository key inside every symbol ID.
-	repo := filepath.Join(t.TempDir(), "repo")
-	root := filepath.Join("testdata", "search-annotation-types", "repo")
-	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		// A Windows checkout can turn the fixture's line endings into CRLF.
-		write(t, repo, filepath.ToSlash(rel), strings.ReplaceAll(string(content), "\r\n", "\n"))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	git(t, repo, "init", "-q")
-	git(t, repo, "config", "user.name", "Query Test")
-	git(t, repo, "config", "user.email", "query@example.invalid")
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-qm", "fixture")
+	repo := fixtureRepo(t, filepath.Join("testdata", "search-annotation-types", "repo"), "repo")
+	cache := t.TempDir()
 	for key, results := range want {
-		profile, query, _ := strings.Cut(key, "|")
+		mode, rest, _ := strings.Cut(key, "|")
+		profile, query, _ := strings.Cut(rest, "|")
+		args := []string{"query", "--query", query, "--profile", profile, "--format", "json"}
+		runs := 1
+		if mode == "warm" {
+			// The first query builds the cache variant, the second reads it.
+			args = append(args, "--head", "--cache-dir", cache)
+			runs = 2
+		} else {
+			args = append(args, "--no-cache")
+		}
 		var out bytes.Buffer
-		err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "query-test", Stdout: &out},
-			[]string{"query", "--query", query, "--profile", profile, "--format", "json", "--no-cache"})
-		if err != nil {
-			t.Fatalf("%s: %v", key, err)
+		for range runs {
+			out.Reset()
+			if err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "query-test", Stdout: &out}, args); err != nil {
+				t.Fatalf("%s: %v", key, err)
+			}
 		}
 		var got struct {
 			Results any `json:"results"`

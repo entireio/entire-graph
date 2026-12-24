@@ -55,6 +55,7 @@ fn supported(language: &str) -> bool {
             | "Scala"
             | "Swift"
             | "TypeScript"
+            | "Vue"
     )
 }
 
@@ -89,7 +90,7 @@ fn constant(f: &File, s: &Symbol, keywords: &mut Option<Vec<(usize, bool)>>) -> 
     };
     match f.language.as_str() {
         "Go" => top && go_const(f, s, keywords),
-        "JavaScript" | "TypeScript" => top && has("const"),
+        "JavaScript" | "TypeScript" | "Vue" => top && has("const"),
         "Java" => s.kind == "field" && has("static") && has("final"),
         "C#" => s.kind == "field" && (has("const") || has("static") && has("readonly")),
         "PHP" => !top && has("const"),
@@ -349,7 +350,14 @@ impl<'p, 'a> Pass<'p, 'a> {
             return;
         };
         let at = name_offset(self.f, s);
-        for name in type_names(ty) {
+        // A Go qualifier always names an imported package, so `other.Customer`
+        // resolves through that import, never to a local Customer.
+        let names = if s.language == "Go" {
+            type_paths(ty)
+        } else {
+            type_names(ty)
+        };
+        for name in names {
             self.link(
                 holder,
                 name,
@@ -915,18 +923,35 @@ impl<'p, 'a> Pass<'p, 'a> {
         let lang = self.f.language.clone();
         if !matches!(
             lang.as_str(),
-            "Go" | "JavaScript" | "TypeScript" | "Java" | "C#" | "PHP"
+            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" | "PHP"
         ) || self.constants.is_empty()
         {
             return;
         }
+        // Local names that import a constant under another name.
+        let constants = self.constants;
+        let aliases: HashSet<String> = if js(&lang) {
+            self.bindings()
+                .iter()
+                .filter(|(local, b)| {
+                    b.member
+                        .as_deref()
+                        .is_some_and(|m| m != local.as_str() && constants.contains_key(m))
+                })
+                .map(|(local, _)| local.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
         let masked = std::mem::take(&mut self.masked);
         let mut cursor = owners.cursor();
         let mut seen = HashSet::new();
         let mut hidden = HashMap::new();
         for m in re!(r"\$?[A-Za-z_]\w*").find_iter(&masked) {
             let name = m.as_str();
-            if name.starts_with('$') || !self.constants.contains_key(name) {
+            if name.starts_with('$')
+                || !self.constants.contains_key(name) && !aliases.contains(name)
+            {
                 continue;
             }
             let bytes = masked.as_bytes();
@@ -1078,14 +1103,21 @@ impl<'p, 'a> Pass<'p, 'a> {
     // or one it imports, directly or through re-exports.
     fn module_constant(&mut self, name: &str) -> Option<(&'a Symbol, &'static str)> {
         let path = self.f.path.clone();
-        let candidates = self.constants.get(name)?.clone();
-        if let Some(local) = candidates.iter().find(|c| c.file_path == path) {
+        if let Some(local) = self
+            .constants
+            .get(name)
+            .and_then(|c| c.iter().copied().find(|c| c.file_path == path))
+        {
             return Some((local, "exact"));
         }
+        let constants = self.constants;
         let binding = self.bindings().get(name)?;
         if binding.module || binding.external_package() {
             return None;
         }
+        // `import { LIMIT as OTHER }` reads LIMIT under the local name OTHER.
+        let member = binding.member.as_deref().unwrap_or(name);
+        let candidates = constants.get(member)?.clone();
         unique(
             candidates
                 .into_iter()
@@ -1163,14 +1195,56 @@ fn shadowed(masked: &str, from: &Symbol, name: &str) -> bool {
                 .strip_suffix(k)
                 .is_some_and(|p| !p.as_bytes().last().copied().is_some_and(word))
         });
+        // A typed local, `int LIMIT = 2;` or `for (int LIMIT : xs)`: a type
+        // token before the name, and a declarator after it. A keyword before
+        // the name, as in `return LIMIT;`, is a read.
+        let token = &before[before
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$')))
+            .map_or(0, |i| i + 1)..];
+        let typed = (before.ends_with(['>', ']', '?']) || !token.is_empty() && !keyword(token))
+            && (after.starts_with('=') && !after.starts_with("==")
+                || after.starts_with(';')
+                || after.starts_with(',') && !before.ends_with(',')
+                || after.starts_with(':') && !after.starts_with("::"));
         // A parameter in the declaration's own header or a Go short
         // variable declaration.
         declared
+            || typed
             || after.starts_with(":=")
             || i < body.find('{').unwrap_or(0)
                 && body[..i].contains('(')
                 && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'))
     })
+}
+
+// Words that can stand before a value without declaring it.
+fn keyword(token: &str) -> bool {
+    matches!(
+        token,
+        "return"
+            | "case"
+            | "throw"
+            | "yield"
+            | "await"
+            | "else"
+            | "in"
+            | "of"
+            | "is"
+            | "as"
+            | "new"
+            | "typeof"
+            | "instanceof"
+            | "not"
+            | "and"
+            | "or"
+            | "do"
+            | "goto"
+            | "echo"
+            | "print"
+            | "delete"
+            | "void"
+            | "assert"
+    )
 }
 
 // The innermost symbol around each byte, visited in increasing order.
@@ -1275,9 +1349,22 @@ fn csharp_type_arguments(
 }
 
 // The identifiers of a type expression that can name a declared type: the
-// last segment of each path, never a qualifier or a builtin. A path rooted in
-// a standard library, such as `std::ops::Range`, names no repository type.
+// last segment of each path, never a qualifier or a builtin.
 fn type_names(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for path in type_paths(text) {
+        let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
+        if !out.contains(&leaf) {
+            out.push(leaf);
+        }
+    }
+    out
+}
+
+// Each path of a type expression whose last segment can name a declared
+// type, spelled whole. A path rooted in a standard library, such as
+// `std::ops::Range`, names no repository type.
+fn type_paths(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     for m in
         re!(r"[A-Za-z_][A-Za-z0-9_]*(?:\s*(?:\.|::|\\)\s*[A-Za-z_][A-Za-z0-9_]*)*").find_iter(text)
@@ -1302,8 +1389,8 @@ fn type_names(text: &str) -> Vec<&str> {
         {
             continue;
         }
-        if likely_type(leaf) && !out.contains(&leaf) {
-            out.push(leaf);
+        if likely_type(leaf) && !out.contains(&path) {
+            out.push(path);
         }
     }
     out

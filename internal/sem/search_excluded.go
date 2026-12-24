@@ -2,8 +2,15 @@ package sem
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"strings"
 )
+
+// searchExcludedMetaKey holds, in a search store, the IDs of the symbols
+// search never ranks, so a lazy query reads them without scanning symbols.
+const searchExcludedMetaKey = "search_excluded_symbols"
 
 // searchExcludedKind reports the symbol kinds search never ranks. A Java
 // annotation type (`@interface NonNull`) is a bodyless marker whose name is
@@ -11,69 +18,119 @@ import (
 // ranking it took rank 1 from the fix site on 6 instances and improved none.
 // It stays a symbol for def, neighbors, impact and the relation streams, so
 // `@NonNull` relates to it, but search reads the graph as if it were absent:
-// no candidate, preselection signal, graph expansion or symbol count sees it.
+// no candidate, graph expansion, caller boost or symbol count sees it.
 func searchExcludedKind(kind string) bool {
 	return kind == "annotation"
 }
 
-// searchExcludedID reports whether a stable symbol ID names an excluded kind.
-// A compound-v1 ID spells its kind between the path and the qualified name.
+// searchExcludedID reports whether a stable ID names a Java annotation type
+// when the symbol itself is not at hand. A compound-v1 ID ends with
+// `:<kind>:<qualified name>`, and a Java qualified name holds no colon, so
+// the kind is the segment before the last colon.
 func searchExcludedID(id string) bool {
-	return strings.Contains(id, ":annotation:")
+	head, _, ok := cutLast(id, ":")
+	return ok && strings.HasSuffix(head, ":annotation") && strings.Contains(head, ":Java:")
 }
 
-// searchExcludedIDSQL is the SQL form of searchExcludedID for a column.
-func searchExcludedIDSQL(column string) string {
-	return "instr(" + column + ",':annotation:')=0"
+func cutLast(s, sep string) (string, string, bool) {
+	i := strings.LastIndex(s, sep)
+	if i < 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+len(sep):], true
 }
 
 // searchRankedView returns the symbols and relations search ranks: every
-// excluded symbol and every relation touching one removed, order kept. The
-// slices are returned unchanged, without a copy, when nothing is excluded.
+// symbol of an excluded kind and every relation touching one removed, order
+// kept. The slices are returned unchanged when nothing is excluded.
 func searchRankedView(symbols []SymbolRecord, relations []RelationRecord) ([]SymbolRecord, []RelationRecord) {
-	excluded := false
+	excluded := map[string]bool{}
 	for i := range symbols {
 		if searchExcludedKind(symbols[i].Kind) {
-			excluded = true
+			excluded[symbols[i].ID] = true
+		}
+	}
+	touches := func(r *RelationRecord) bool {
+		return excluded[r.FromID] || excluded[r.ToID] || searchExcludedID(r.FromID) || searchExcludedID(r.ToID)
+	}
+	dropRelations := false
+	for i := range relations {
+		if touches(&relations[i]) {
+			dropRelations = true
 			break
 		}
 	}
-	if !excluded {
-		for i := range relations {
-			if searchExcludedID(relations[i].FromID) || searchExcludedID(relations[i].ToID) {
-				excluded = true
-				break
-			}
-		}
-	}
-	if !excluded {
+	if len(excluded) == 0 && !dropRelations {
 		return symbols, relations
 	}
-	keptSymbols := make([]SymbolRecord, 0, len(symbols))
-	for _, symbol := range symbols {
-		if !searchExcludedKind(symbol.Kind) {
-			keptSymbols = append(keptSymbols, symbol)
-		}
+	if len(excluded) > 0 {
+		symbols = rankedSymbols(symbols)
 	}
-	keptRelations := make([]RelationRecord, 0, len(relations))
-	for _, relation := range relations {
-		if !searchExcludedID(relation.FromID) && !searchExcludedID(relation.ToID) {
-			keptRelations = append(keptRelations, relation)
+	if dropRelations {
+		kept := make([]RelationRecord, 0, len(relations))
+		for i := range relations {
+			if !touches(&relations[i]) {
+				kept = append(kept, relations[i])
+			}
 		}
+		relations = kept
 	}
-	return keptSymbols, keptRelations
+	return symbols, relations
 }
 
-// rankedSymbols drops excluded symbols from a batch read for search.
+// rankedSymbols drops the symbols of excluded kinds, order kept.
 func rankedSymbols(symbols []SymbolRecord) []SymbolRecord {
-	kept, _ := searchRankedView(symbols, nil)
+	kept := symbols[:0:0]
+	for _, symbol := range symbols {
+		if !searchExcludedKind(symbol.Kind) {
+			kept = append(kept, symbol)
+		}
+	}
 	return kept
 }
 
-// excludedSymbols counts the store's symbols search never ranks, so the
-// count search reports matches a graph without them.
-func (s *searchSelectionStore) excludedSymbols(ctx context.Context) (int, error) {
-	var count int
-	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM symbols WHERE kind='annotation'").Scan(&count)
-	return count, err
+// excludedSymbols returns, as stored, the IDs of the store's symbols that
+// search never ranks, as a set and as a JSON array for SQL binds. It reads
+// them once from the store's metadata; a store written without that key
+// falls back to one scan.
+func (s *searchSelectionStore) excludedSymbols(ctx context.Context) (map[string]bool, string, error) {
+	if s.excludedLoaded {
+		return s.excludedIDs, s.excludedJSON, nil
+	}
+	var ids []string
+	var stored string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, searchExcludedMetaKey).Scan(&stored)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal([]byte(stored), &ids); err != nil {
+			return nil, "", err
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, "", err
+	default:
+		err = scanSearchStoreRows(ctx, s.db, "SELECT id FROM symbols WHERE kind='annotation'", func(scan rowScanner) error {
+			var id string
+			if err := scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+			return nil
+		})
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	if ids == nil {
+		ids = []string{}
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, "", err
+	}
+	s.excludedIDs = make(map[string]bool, len(ids))
+	for _, id := range ids {
+		s.excludedIDs[id] = true
+	}
+	s.excludedJSON, s.excludedLoaded = string(encoded), true
+	return s.excludedIDs, s.excludedJSON, nil
 }

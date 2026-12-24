@@ -16,21 +16,32 @@ import (
 // have no incoming edge at all.
 func TestImpactListsHoldingTypesAndConstantReaders(t *testing.T) {
 	t.Parallel()
+	// users lists further type consumers each fixture pins: a type, and the
+	// declarations impact must list as its consumers.
 	cases := []struct {
 		fixture, constant, reader string
+		users                     map[string][]string
 	}{
 		{fixture: "cpp"},
-		{fixture: "csharp", constant: "Max", reader: "Order.Limit"},
+		{fixture: "csharp", constant: "Max", reader: "Order.Limit", users: map[string][]string{
+			"AuditedAttribute": {"Order", "Order.Limit"}, "Tag": {"Repo.Load"},
+		}},
 		{fixture: "dart"},
 		{fixture: "go", constant: "MaxItems", reader: "Limit"},
-		{fixture: "java", constant: "MAX", reader: "Order.limit"},
+		{fixture: "java", constant: "MAX", reader: "Order.limit", users: map[string][]string{
+			"Audited": {"Order", "Order.limit"},
+		}},
 		{fixture: "kotlin"},
-		{fixture: "php", constant: "MAX", reader: "Order.limit"},
-		{fixture: "py"},
+		{fixture: "php", constant: "MAX", reader: "Order.limit", users: map[string][]string{
+			"Audited": {"Order", "Order.limit"}, "NotFound": {"Order.limit"}, "Customer": {"Order.limit"},
+		}},
+		{fixture: "py", users: map[string][]string{"audited": {"Order.limit"}}},
 		{fixture: "rust"},
 		{fixture: "scala"},
 		{fixture: "swift"},
-		{fixture: "ts", constant: "MAX_ITEMS", reader: "Order.limit"},
+		{fixture: "ts", constant: "MAX_ITEMS", reader: "Order.limit", users: map[string][]string{
+			"Audited": {"Order", "Order.limit"}, "Invoice": {"typed"},
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.fixture, func(t *testing.T) {
@@ -39,6 +50,15 @@ func TestImpactListsHoldingTypesAndConstantReaders(t *testing.T) {
 			got := impactMembersJSON(t, repo, "Customer")
 			if !impactSectionHas(got.TypeConsumers, "Order", "in") {
 				t.Fatalf("impact on Customer lists no holding type Order: %+v", got.TypeConsumers)
+			}
+			for focus, users := range tc.users {
+				got := impactMembersJSON(t, repo, focus)
+				for _, user := range users {
+					// A decorator function's users call it.
+					if !impactSectionHas(got.TypeConsumers, user, "in") && !impactSectionHas(got.Callers, user, "in") {
+						t.Errorf("impact on %s lists no consumer %s: types %+v, callers %+v", focus, user, got.TypeConsumers, got.Callers)
+					}
+				}
 			}
 			if tc.constant == "" {
 				return
@@ -76,8 +96,14 @@ func TestImpactWithoutReadersOmitsTheSection(t *testing.T) {
 
 func impactMembersRepo(t *testing.T, fixture string) string {
 	t.Helper()
-	repo := t.TempDir()
-	root := filepath.Join("testdata", "impact-members", fixture)
+	return fixtureRepo(t, filepath.Join("testdata", "impact-members", fixture), "repo")
+}
+
+// fixtureRepo commits a copy of the fixture directory root as a new
+// repository named name, which is also the key inside every symbol ID.
+func fixtureRepo(t *testing.T, root, name string) string {
+	t.Helper()
+	repo := filepath.Join(t.TempDir(), name)
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -98,8 +124,8 @@ func impactMembersRepo(t *testing.T, fixture string) string {
 		t.Fatal(err)
 	}
 	git(t, repo, "init", "-q")
-	git(t, repo, "config", "user.name", "Impact Test")
-	git(t, repo, "config", "user.email", "impact@example.invalid")
+	git(t, repo, "config", "user.name", "Fixture Test")
+	git(t, repo, "config", "user.email", "fixture@example.invalid")
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-qm", "fixture")
 	return repo

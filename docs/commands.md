@@ -59,7 +59,8 @@ requests also fail when their complete structural envelope cannot fit.
 The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
 The caller and callee lists in `impact` also include `ASYNC_CALLS`.
 `impact` on a constant lists the code that reads it (`READS_FIELD`) under
-`Readers`; JSON carries a `readers` section only when there is one.
+`Readers`; JSON carries a `readers` section only when there is one. `risk`
+weighs callers, callees and type consumers only; it does not count readers.
 `impact` on a method also lists the callers of every method it overrides or
 implements, following `OVERRIDES` up to eight levels, marked
 `[via Base.run, through base]`. Such a call may dispatch to another override,
