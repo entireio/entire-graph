@@ -683,11 +683,14 @@ fn string_run(node: Node, src: &[u8]) -> Option<String> {
                 joined.push_str(&literal_content(n.text(src)))
             }
             b"concatenated_string" => stack.extend(n.children().into_iter().rev()),
+            // A comment between the pieces ("u:"  # note\n "pw@h") adds
+            // nothing to the joined text.
+            b"comment" if visited > 1 => {}
             b"parenthesized_expression" => {
                 let inner: Vec<_> = n
                     .children()
                     .into_iter()
-                    .filter(|c| !matches!(c.ty(), b"(" | b")"))
+                    .filter(|c| !matches!(c.ty(), b"(" | b")" | b"comment"))
                     .collect();
                 match inner[..] {
                     [only] => stack.push(only),

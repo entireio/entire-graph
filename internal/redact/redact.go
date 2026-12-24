@@ -845,7 +845,7 @@ func readerCall(prefix string) bool {
 // authKeyword reports whether prefix ends with a binding of an auth keyword
 // (auth=, basic_auth:, http_auth =, 'auth' =>), whose (user, password) pair
 // holds a credential as its second element. The Rust engine uses the same
-// names (secrets::auth_keyword).
+// names (secrets::auth_pair).
 func authKeyword(prefix string) bool {
 	head := strings.TrimRight(prefix, " \t\r\n")
 	trimmed := false
@@ -912,11 +912,11 @@ func oneElement(text string) bool {
 	for k := 0; k < len(text); k++ {
 		switch c := text[k]; c {
 		case '"', '\'', '`':
-			end := strings.IndexByte(text[k+1:], c)
+			end := closingQuote(text, k+1, c)
 			if end < 0 {
 				return false
 			}
-			k += end + 1
+			k = end
 		case '(', '[', '{':
 			depth++
 		case ')', ']', '}':
@@ -1190,6 +1190,18 @@ func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]
 				plus = true
 				j++
 				continue
+			case state.syntax.slashes && strings.HasPrefix(text[j:], "/*"):
+				// A comment between the pieces, "u:" + /* note */ "pw@h",
+				// is read past when it holds nothing to mask itself.
+				if end := strings.Index(text[j+2:min(len(text), next+maxBinding)], "*/"); end >= 0 && quietComment(text[j+2:j+2+end]) {
+					j += 2 + end + 2
+					continue
+				}
+			case state.syntax.slashes && strings.HasPrefix(text[j:], "//") || state.syntax.hash && !state.syntax.guess && text[j] == '#':
+				if end := strings.IndexByte(text[j:min(len(text), next+maxBinding)], '\n'); end >= 0 && quietComment(text[j+1:j+end]) {
+					j += end
+					continue
+				}
 			}
 			break
 		}
@@ -1207,6 +1219,13 @@ func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]
 		pieces, next = append(pieces, [2]int{from, to}), after
 	}
 	return pieces, next
+}
+
+// quietComment reports whether a comment's text holds nothing Source would
+// mask, so a literal run may be joined across it.
+func quietComment(body string) bool {
+	_, changed, _ := source(body, commentSyntax{})
+	return !changed
 }
 
 type maskedPiece struct {
