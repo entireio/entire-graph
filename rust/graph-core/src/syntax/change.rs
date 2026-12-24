@@ -148,7 +148,13 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
     bounds.dedup();
     let text_space = match flavor {
         // `xml:space="preserve"` makes whitespace between tags significant.
-        markup::Flavor::Xml if src.windows(9).any(|w| w == b"xml:space") => Space::Verbatim,
+        markup::Flavor::Xml
+            if [&b"xml:space=\"preserve\""[..], b"xml:space='preserve'"]
+                .iter()
+                .any(|p| src.windows(p.len()).any(|w| w == *p)) =>
+        {
+            Space::Verbatim
+        }
         markup::Flavor::Xml => Space::BetweenTags,
         markup::Flavor::Vue | markup::Flavor::Svelte | markup::Flavor::Astro => Space::Separator,
         _ => Space::Verbatim,
@@ -661,27 +667,46 @@ pub(crate) fn tool_comment(text: &[u8]) -> bool {
 }
 
 // Whether only whitespace and comments separate `end` from `import "C"`.
-fn cgo_preamble(end: usize, src: &[u8]) -> bool {
-    let mut rest = &src[end.min(src.len())..];
+// The source after leading whitespace and comments; None inside an
+// unclosed block comment.
+fn skip_go_comments(mut rest: &[u8]) -> Option<&[u8]> {
     loop {
         rest = rest.trim_ascii_start();
         if rest.starts_with(b"//") {
             let line = rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
             rest = &rest[line..];
         } else if rest.starts_with(b"/*") {
-            match rest.windows(2).position(|w| w == b"*/") {
-                Some(close) => rest = &rest[close + 2..],
-                None => return false,
-            }
+            let close = rest.windows(2).position(|w| w == b"*/")?;
+            rest = &rest[close + 2..];
         } else {
-            // `import` and `"C"` with any whitespace between them.
-            let Some(after) = rest.strip_prefix(b"import") else {
-                return false;
-            };
-            let gap = after.iter().take_while(|b| b.is_ascii_whitespace()).count();
-            return gap > 0 && after[gap..].starts_with(b"\"C\"");
+            return Some(rest);
         }
     }
+}
+
+fn cgo_preamble(end: usize, src: &[u8]) -> bool {
+    // Past whitespace and comments: `"C"` itself (a comment inside an import
+    // group), or `import`, optional whitespace, an optional `(` and more
+    // whitespace or comments, then `"C"` (`import "C"`, `import"C"`,
+    // `import ("C")`, `import (\n/* ... */\n"C"\n)`).
+    let Some(rest) = skip_go_comments(&src[end.min(src.len())..]) else {
+        return false;
+    };
+    if rest.starts_with(b"\"C\"") {
+        return true;
+    }
+    let Some(after) = rest.strip_prefix(b"import") else {
+        return false;
+    };
+    if after
+        .first()
+        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return false;
+    }
+    let after = after.trim_ascii_start();
+    let after = after.strip_prefix(b"(").unwrap_or(after);
+    skip_go_comments(after).is_some_and(|r| r.starts_with(b"\"C\""))
 }
 
 fn is_decoration(ty: &[u8], language: &str) -> bool {
@@ -1301,6 +1326,9 @@ pub(crate) mod lexical {
         pub slashy: bool,
         /// `nH` starts a Hollerith constant of n bytes (fixed-form Fortran).
         pub hollerith: bool,
+        /// `\\` escapes the next byte inside a name (Common Lisp `foo\\ bar`
+        /// is one symbol).
+        pub single_escape: bool,
     }
 
     const NONE: &[&str] = &[];
@@ -1358,6 +1386,7 @@ pub(crate) mod lexical {
             interpolated: &[],
             slashy: false,
             hollerith: false,
+            single_escape: false,
         };
         Some(match language {
             // '...' only, backslash escapes; // and non-nesting /* */.
@@ -1386,6 +1415,7 @@ pub(crate) mod lexical {
                 strings: &[("\"", "\"", true), ("|", "|", true)],
                 char_prefix: Some("#\\"),
                 not_brackets: b",",
+                single_escape: true,
                 word_extra: b"-*+/<>=!?%&:.~^",
                 ..base
             },
@@ -1886,11 +1916,18 @@ pub(crate) mod lexical {
                     continue;
                 }
             }
-            if word(b) || syntax.word_extra.contains(&b) {
+            if syntax.single_escape && b == b'\\' || word(b) || syntax.word_extra.contains(&b) {
                 // A name runs over its language's name bytes, so Lisp's
                 // `foo-bar` is one token and `foo - bar` three.
-                while i < src.len() && name_byte(syntax, src[i]) {
-                    i += 1;
+                loop {
+                    if syntax.single_escape && src.get(i) == Some(&b'\\') {
+                        // The escaped byte, even a space, is part of the name.
+                        i = (i + 2).min(src.len());
+                    } else if i < src.len() && name_byte(syntax, src[i]) {
+                        i += 1;
+                    } else {
+                        break;
+                    }
                 }
             } else if bracket(b) {
                 i += 1;

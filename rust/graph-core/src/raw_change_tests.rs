@@ -1205,6 +1205,45 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         xaml,
         &xaml.replacen("/> <Run", "/><Run", 1)
     ));
+    // cgo preambles in every import form go/build accepts.
+    for import in ["import \"C\"", "import\"C\"", "import (\"C\")"] {
+        let go = format!("package p\n\n/* int value = 1; */\n{import}\n\nfunc F() {{}}\n");
+        assert!(
+            reported("Go", "a.go", &go, &go.replacen("= 1", "= 2", 1)),
+            "{import}"
+        );
+    }
+    let grouped = "package p\n\nimport (\n\t/* int value = 1; */\n\t\"C\"\n)\n\nfunc F() {}\n";
+    assert!(reported(
+        "Go",
+        "a.go",
+        grouped,
+        &grouped.replacen("= 1", "= 2", 1)
+    ));
+    // `</textareax>` does not close a textarea.
+    let vue = "<template>\n  <textarea></textareax><!-- old --></textarea>\n</template>\n<script>\nexport default {};\n</script>\n";
+    assert!(reported(
+        "Vue",
+        "a.vue",
+        vue,
+        &vue.replacen("old", "new", 1)
+    ));
+    // A Lisp single escape keeps a space inside a symbol.
+    let lisp = "(defun f () '(foo\\ bar))\n";
+    assert!(reported(
+        "Common Lisp",
+        "a.lisp",
+        lisp,
+        &lisp.replacen("\\ bar", "\\  bar", 1)
+    ));
+    // Only xml:space="preserve" makes XML whitespace count.
+    let xaml = "<Window x:Class=\"A.Main\" xml:space=\"default\">\n  <A/>\n  <B/>\n</Window>\n";
+    let replies = parse(
+        "XAML",
+        "a.xaml",
+        &[xaml.to_owned(), xaml.replacen("  <B/>", "\n    <B/>", 1)],
+    );
+    assert_eq!(replies[0].module, replies[1].module);
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

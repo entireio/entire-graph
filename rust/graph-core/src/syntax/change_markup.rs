@@ -369,8 +369,18 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                 && flavor != Flavor::Xml
                 && RAW_ELEMENTS.contains(&name.as_str())
             {
+                // The end tag is `</name` followed by `>`, whitespace or `/`,
+                // not `</namex>`.
                 let close = format!("</{name}");
-                let body_end = find_ci(&src[i..], close.as_bytes())? + i;
+                let mut from = i;
+                let body_end = loop {
+                    let at = find_ci(&src[from..], close.as_bytes())? + from;
+                    let next = src.get(at + close.len()).copied();
+                    if next.is_none_or(|b| b == b'>' || b == b'/' || b.is_ascii_whitespace()) {
+                        break at;
+                    }
+                    from = at + close.len();
+                };
                 let tag = &src[out.tags.last().unwrap().clone()];
                 let ts = find_ci(tag, b"lang=\"ts\"").is_some()
                     || find_ci(tag, b"lang='ts'").is_some()
