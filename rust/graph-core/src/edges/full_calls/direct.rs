@@ -506,7 +506,7 @@ impl Calls<'_> {
                 .chain(self.foreign[start..].iter().take_while(|s| s.name == name))
                 .copied()
                 .filter(eligible)
-                .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
+                .filter(|s| bound.matches_call(&self.source.path, &s.file_path) && owned(s));
             if let (Some(to), None) = (raw.next(), raw.next()) {
                 return vec![build(
                     to,

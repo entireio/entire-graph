@@ -16,6 +16,10 @@ pub(super) struct Registry {
     // Package directories: a nested package owns its files, even under
     // an enclosing package's tests/, examples/ or benches/.
     packages: Vec<String>,
+    // A Cargo target declared with a `path` outside the target directories
+    // is a crate root of its own: path -> crate key. Only the modules it
+    // declares belong to it; other files in its directory keep their crate.
+    explicit: HashMap<String, String>,
 }
 
 // Cargo's auto-discovered target directories, relative to the package.
@@ -146,6 +150,7 @@ impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
         let mut packages = HashMap::new();
+        let mut declared = vec![];
         let paths: HashSet<&str> = inv.files.iter().map(|f| f.path.as_str()).collect();
         for (path, content) in manifest_sources(inv) {
             if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
@@ -179,20 +184,8 @@ impl Registry {
                     flat: true,
                 });
             }
-            // A target declared with a path is a crate root too: its directory
-            // holds roots and the modules they declare, like tests/.
-            for path in &paths {
-                let target_dir = directory(&clean(dir, path)).to_owned();
-                let prefix = format!("{target_dir}/");
-                if prefix == format!("{root}/") || this.targets.iter().any(|t| t.prefix == prefix) {
-                    continue;
-                }
-                this.targets.push(Target {
-                    dir: dir.to_owned(),
-                    prefix,
-                    krate: format!("{package}#{target_dir}"),
-                    flat: true,
-                });
+            for path in paths {
+                declared.push((package.clone(), clean(dir, &path)));
             }
             this.packages.push(dir.to_owned());
             packages.insert(dir.to_owned(), package.clone());
@@ -229,6 +222,40 @@ impl Registry {
         this.roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
         this.targets
             .sort_by_key(|t| std::cmp::Reverse(t.prefix.len()));
+        let index: HashMap<&str, usize> = inv
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.as_str(), i))
+            .collect();
+        for (package, path) in declared {
+            // tests/x.rs and src/bin/x.rs are already roots, and the library's
+            // own lib.rs or main.rs stays the package.
+            let Some(&i) = index.get(path.as_str()) else {
+                continue;
+            };
+            if this.target(&path).is_some() || this.context(&path).0 == package {
+                continue;
+            }
+            let krate = format!("{package}#{path}");
+            this.modules.entry(krate.clone()).or_insert(i);
+            let source = String::from_utf8_lossy(&inv.files[i].content);
+            let masked = resolver::masked(&source);
+            let base = directory(&path);
+            for c in
+                re!(r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;")
+                    .captures_iter(&masked)
+            {
+                let name = &c[1];
+                let file = [format!("{name}.rs"), format!("{name}/mod.rs")]
+                    .iter()
+                    .find_map(|rel| index.get(clean(base, rel).as_str()).copied());
+                if let Some(j) = file {
+                    this.modules.entry(join(&krate, name)).or_insert(j);
+                }
+            }
+            this.explicit.insert(path, krate);
+        }
         // Inventory paths are sorted. When both lib.rs and main.rs declare
         // the crate, take the first file as the module's canonical target.
         for (i, file) in inv.files.iter().enumerate() {
@@ -308,6 +335,9 @@ impl Registry {
     }
 
     fn context(&self, path: &str) -> (String, String) {
+        if let Some(krate) = self.explicit.get(path) {
+            return (krate.clone(), krate.clone());
+        }
         if let Some((stem, target)) = self.target(path) {
             if target.flat && !stem.contains('/') {
                 let krate = format!("{}/{stem}", target.krate);

@@ -932,3 +932,108 @@ fn rust_cargo_targets_with_a_path_and_src_bin_are_their_own_crates() {
         assert_eq!(calls(&rows, from), want, "{from}");
     }
 }
+
+#[test]
+fn rust_declared_target_paths_claim_only_their_own_modules() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[bin]]\nname = \"cli\"\npath = \"src/tools/cli.rs\"\n\n[[bin]]\nname = \"run\"\npath = \"src/cli/main.rs\"\n\n[[example]]\nname = \"x\"\npath = \"examples/x/main.rs\"\n\n[workspace]\nmembers = [\"crates/foo\"]\n",
+        ),
+        (
+            "src/lib.rs",
+            "pub mod tools;\npub mod cli;\nuse crate::tools::util::f;\nuse crate::cli::args::a;\nuse foo::part::g;\npub fn lib() {\n    f();\n    a();\n    g();\n}\n",
+        ),
+        ("src/tools/mod.rs", "pub mod util;\n"),
+        ("src/tools/util.rs", "pub fn f() -> i32 {\n    1\n}\n"),
+        (
+            "src/tools/cli.rs",
+            "mod util;\nuse crate::util::f;\nfn main() {\n    f();\n}\n",
+        ),
+        ("src/cli/mod.rs", "pub mod args;\n"),
+        ("src/cli/args.rs", "pub fn a() -> i32 {\n    2\n}\n"),
+        (
+            "src/cli/main.rs",
+            "mod args;\nuse crate::args::a;\nfn main() {\n    a();\n}\n",
+        ),
+        ("examples/x/util.rs", "pub fn u() -> i32 {\n    3\n}\n"),
+        (
+            "examples/x/main.rs",
+            "mod util;\nuse crate::util::u;\nfn main() {\n    u();\n}\n",
+        ),
+        (
+            "crates/foo/Cargo.toml",
+            "[package]\nname = \"foo\"\n\n[[bin]]\nname = \"foo\"\npath = \"main.rs\"\n",
+        ),
+        ("crates/foo/src/lib.rs", "pub mod part;\n"),
+        ("crates/foo/src/part.rs", "pub fn g() -> i32 {\n    4\n}\n"),
+        ("crates/foo/cmd.rs", "pub fn h() -> i32 {\n    5\n}\n"),
+        (
+            "crates/foo/main.rs",
+            "mod cmd;\nuse crate::cmd::h;\nfn main() {\n    h();\n}\n",
+        ),
+    ]);
+    for (from, to) in [
+        (
+            "src/lib.rs:lib",
+            vec![
+                "crates/foo/src/part.rs:g",
+                "src/cli/args.rs:a",
+                "src/tools/util.rs:f",
+            ],
+        ),
+        ("src/tools/cli.rs:main", vec!["src/tools/util.rs:f"]),
+        ("src/cli/main.rs:main", vec!["src/cli/args.rs:a"]),
+        ("examples/x/main.rs:main", vec!["examples/x/util.rs:u"]),
+        ("crates/foo/main.rs:main", vec!["crates/foo/cmd.rs:h"]),
+    ] {
+        let want: Vec<_> = to
+            .iter()
+            .map(|to| format!("CALLS {from} -> {to}"))
+            .collect();
+        assert_eq!(calls(&rows, from), want, "{from}");
+    }
+}
+
+#[test]
+fn java_on_demand_static_import_reaches_only_its_class() {
+    let rows = graph(&[
+        (
+            "src/p/Base.java",
+            "package p;\n\npublic class Base {\n    public static int deep() {\n        return 1;\n    }\n}\n",
+        ),
+        (
+            "src/p/Outer.java",
+            "package p;\n\npublic class Outer {\n    public static int deep() {\n        return 2;\n    }\n    public static int shallow() {\n        return 3;\n    }\n    public static class Inner extends Base {\n    }\n}\n",
+        ),
+        (
+            "src/p/Strings.java",
+            "package p;\n\npublic class Strings {\n}\n\nclass Helper {\n    static int trim() {\n        return 4;\n    }\n}\n",
+        ),
+        // Inner inherits Base.deep; Outer.deep is not a member of Inner.
+        (
+            "src/app/Nested.java",
+            "package app;\n\nimport static p.Outer.Inner.*;\n\npublic class Nested {\n    public int run() {\n        return deep();\n    }\n    public int other() {\n        return shallow();\n    }\n}\n",
+        ),
+        // A second top-level type in Strings.java is not Strings.
+        (
+            "src/app/Second.java",
+            "package app;\n\nimport static p.Strings.*;\n\npublic class Second {\n    public int run() {\n        return trim();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/Nested.java:Nested.run"),
+        ["CALLS src/app/Nested.java:Nested.run -> src/p/Base.java:Base.deep"]
+    );
+    for from in [
+        "src/app/Nested.java:Nested.other",
+        "src/app/Second.java:Second.run",
+    ] {
+        assert!(
+            calls(&rows, from)
+                .iter()
+                .all(|r| r.ends_with("-> external")),
+            "{from}: {rows:#?}"
+        );
+    }
+}
