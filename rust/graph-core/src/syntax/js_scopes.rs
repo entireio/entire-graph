@@ -941,6 +941,19 @@ impl<'a> LexicalScopes<'a> {
         request: ScopeRequest<'_>,
     ) -> Self {
         let collisions = request.collisions;
+        // A function named `require` declared anywhere in the file (hoisted)
+        // replaces the CommonJS loader for destructured bindings.
+        let own_require = std::str::from_utf8(src).is_ok_and(|text| {
+            text.match_indices("function").any(|(at, word)| {
+                let before = text[..at].chars().next_back();
+                let rest = text[at + word.len()..].trim_start();
+                let rest = rest.strip_prefix('*').unwrap_or(rest).trim_start();
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+                    && rest
+                        .strip_prefix("require")
+                        .is_some_and(|r| r.trim_start().starts_with('('))
+            })
+        });
         let scope = Span(-1, src.len());
         let mut stack = vec![(
             root,
@@ -1102,6 +1115,7 @@ impl<'a> LexicalScopes<'a> {
                                         .and_then(|v| v.field(b"function"))
                                         .is_some_and(|f| {
                                             f.ty() == b"identifier"
+                                                && !own_require
                                                 && text(src, f) == "require"
                                                 // A parameter or local named require
                                                 // is not the CommonJS loader.

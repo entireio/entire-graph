@@ -38,6 +38,43 @@ pub(in crate::edges) fn csharp_local_declares(file: &File, from: &Symbol, name: 
     })
 }
 
+// Whether the caller spells a call to `name` bare (`name(`) and/or rooted
+// (`\name(`). A namespace-qualified spelling (`A\name(`) counts as neither.
+fn php_call_spellings(file: &File, from: Option<&Symbol>, name: &str) -> (bool, bool) {
+    let range = from.map_or(0..file.content.len(), |s| {
+        s.source_start_byte..s.source_end_byte
+    });
+    let Some(text) = file.content.get(range).map(String::from_utf8_lossy) else {
+        return (false, false);
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let (mut bare, mut rooted) = (false, false);
+    for (at, _) in text.match_indices(name) {
+        let after = &text[at + name.len()..];
+        if after.starts_with(word) || !after.trim_start().starts_with('(') {
+            continue;
+        }
+        let before = &text[..at];
+        match before.chars().next_back() {
+            Some(c) if word(c) || matches!(c, '$' | '>' | ':') => {}
+            Some('\\') => {
+                let qualifier = before[..before.len() - 1].chars().next_back();
+                if qualifier.is_some_and(word) {
+                    continue;
+                }
+                rooted = true;
+            }
+            _ => {
+                // `function name(` declares, it does not call.
+                if !before.trim_end().ends_with("function") {
+                    bare = true;
+                }
+            }
+        }
+    }
+    (bare, rooted)
+}
+
 impl Calls<'_> {
     /// Resolve a direct call in the same order used for call, async and flow
     /// sites. Return the target metadata before the caller adds its evidence.
@@ -522,7 +559,35 @@ impl Calls<'_> {
                 .copied()
                 .filter(|s| !caller.is_empty() && namespace(s).eq_ignore_ascii_case(caller))
                 .collect();
-            let mut included = if local.is_empty() { included } else { local }.into_iter();
+            // With both N\f and a global f included, the call site decides:
+            // `f()` names N\f, `\f()` the global f. Read the caller's own
+            // spellings; when both appear, do not guess.
+            let global: Vec<_> = included
+                .iter()
+                .copied()
+                .filter(|s| namespace(s).is_empty())
+                .collect();
+            let (bare, rooted) = php_call_spellings(self.source, from, name);
+            let mut included = if local.is_empty() {
+                if bare || rooted {
+                    included
+                } else {
+                    vec![]
+                }
+            } else if global.is_empty() {
+                if rooted {
+                    vec![]
+                } else {
+                    local
+                }
+            } else {
+                match (bare, rooted) {
+                    (true, false) => local,
+                    (false, true) => global,
+                    _ => vec![],
+                }
+            }
+            .into_iter();
             if let (Some(to), None) = (included.next(), included.next()) {
                 return vec![build(
                     to,

@@ -1429,3 +1429,72 @@ fn rust_generic_parameters_and_scoped_inline_children() {
         "jobs/src/lib.rs:function:enqueue",
     );
 }
+
+#[test]
+fn shadowing_round_rust_php_js() {
+    // A function-local mod inside an inline module, and a name that is both
+    // a file-level and an inline child, both keep the crate out.
+    let lib = "mod jobs;\nmod outer {\n    fn f() {\n        mod jobs;\n        jobs::enqueue();\n    }\n    mod jobs2 {}\n}\nmod inner {\n    mod jobs;\n}\nfn top() { jobs::enqueue(); }";
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
+        ),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    for from in ["function:f", "function:top"] {
+        assert!(
+            edge(&rows, "CALLS", from, "jobs/src/lib.rs:function:enqueue")
+                .is_none_or(|r| r.resolution != "import_resolved"),
+            "{from}"
+        );
+    }
+    // With both App\work and a global work included, no include-based guess.
+    let page =
+        "<?php\nnamespace App;\nrequire 'g.php';\nrequire 'a.php';\nfunction page() { \\work(); }";
+    let rows = snapshot(
+        &[
+            ("page.php", page),
+            ("g.php", "<?php\nfunction work() {}"),
+            ("a.php", "<?php\nnamespace App;\nfunction work() {}"),
+        ],
+        true,
+    );
+    assert!(edge(&rows, "CALLS", "function:page", "a.php:function:work")
+        .is_none_or(|r| r.reason != "PHP function call resolved through included file"));
+    // A file's own `function require` is not the CommonJS loader.
+    let main = "const { foo } = require('./lib');\nfunction run() { return foo(); }\nfunction require(p) { return mocks[p]; }";
+    let rows = snapshot(
+        &[
+            ("main.js", main),
+            ("lib.js", "function foo() {}\nmodule.exports = { foo };"),
+        ],
+        true,
+    );
+    absent(&rows, "CALLS", "function:run", "lib.js:function:foo");
+}
+
+#[test]
+fn a_rust_type_parameter_of_the_enclosing_type_hides_an_import() {
+    let lib = "mod wrap;\nuse crate::wrap::Wrapper;\npub struct Holder<Wrapper> { w: Wrapper }\nimpl<Wrapper: Default> Holder<Wrapper> {\n    fn make() { Wrapper::build(); }\n}";
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        (
+            "src/wrap.rs",
+            "pub struct Wrapper;\nimpl Wrapper { pub fn build() -> Self { Wrapper } }",
+        ),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "method:Holder.make",
+        "src/wrap.rs:method:Wrapper.build"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+}

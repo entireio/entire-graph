@@ -88,14 +88,18 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
     props
 }
 
-// The type parameters a Rust function signature declares, e.g. `T` and
-// `Wrapper` in `fn make<'a, T: Clone, Wrapper: Default>(...)`.
+// The type parameters a Rust function, type or impl signature declares,
+// e.g. `T` and `Wrapper` in `fn make<'a, T: Clone, Wrapper: Default>(...)`.
 fn rust_generics(signature: &str) -> impl Iterator<Item = &str> {
-    let open = signature.find("fn ").and_then(|fun| {
-        let rest = &signature[fun..];
-        let lt = rest.find('<')?;
-        (lt < rest.find('(').unwrap_or(usize::MAX)).then_some(fun + lt + 1)
-    });
+    // After `fn`, or the first list of a type or impl header.
+    let open = signature
+        .find("fn ")
+        .or_else(|| (!signature.contains('(')).then_some(0))
+        .and_then(|fun| {
+            let rest = &signature[fun..];
+            let lt = rest.find('<')?;
+            (lt < rest.find(['(', '{']).unwrap_or(usize::MAX)).then_some(fun + lt + 1)
+        });
     let list = open.and_then(|start| {
         let mut depth = 0usize;
         signature[start..]
@@ -173,9 +177,13 @@ impl Calls<'_> {
             // which has no file of its own. `crate::` and an external crate
             // resolve as anywhere; `super::` from a module directly in the
             // file names the file's module; anything else stays unresolved.
-            let depth = self
-                .modules
-                .rust_inline_depth(&from.file_path, from.source_start_byte);
+            // Inside the body's closing brace: within the function and any
+            // block or inline module that encloses it.
+            let inside = from
+                .source_end_byte
+                .saturating_sub(1)
+                .max(from.source_start_byte);
+            let depth = self.modules.rust_inline_depth(&from.file_path, inside);
             let mut segments = segments;
             if depth > 0 {
                 match head {
@@ -183,11 +191,7 @@ impl Calls<'_> {
                     "super" if depth == 1 => segments[0] = "self",
                     "self" | "super" => continue,
                     _ if bound.is_some()
-                        || self.modules.rust_is_child(
-                            &from.file_path,
-                            head,
-                            from.source_start_byte,
-                        ) =>
+                        || self.modules.rust_is_child(&from.file_path, head, inside) =>
                     {
                         continue
                     }
@@ -195,7 +199,15 @@ impl Calls<'_> {
                 }
             }
             // A generic parameter of the caller hides an imported type.
-            if bound.is_some() && rust_generics(&from.signature).any(|g| g == head) {
+            let container = self
+                .source
+                .symbols
+                .iter()
+                .find(|s| s.id == from.container_id && !from.container_id.is_empty());
+            if bound.is_some()
+                && (rust_generics(&from.signature).any(|g| g == head)
+                    || container.is_some_and(|c| rust_generics(&c.signature).any(|g| g == head)))
+            {
                 continue;
             }
             let mut spec = segments.join("::");

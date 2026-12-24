@@ -22,6 +22,9 @@ pub(super) struct Registry {
     inline: HashMap<String, Vec<std::ops::Range<usize>>>,
     // Module names declared by `mod name;` inside a brace of a file.
     nested_children: HashMap<String, Vec<(std::ops::Range<usize>, String)>>,
+    // Every file-level `mod name;`, including names that are ambiguous for
+    // the line-based use scan and so left out of `children`.
+    top_modules: HashMap<String, HashSet<String>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
 }
@@ -290,7 +293,6 @@ impl Registry {
             // without the use statement's lexical module, so it stays unresolved.
             let mut top = HashSet::new();
             let mut nested = HashSet::new();
-            // Each open brace, with the start of an inline module it opens.
             // Each open brace: its start, whether it opens an inline module,
             // and the modules declared directly inside it.
             let mut blocks: Vec<(usize, bool, Vec<String>)> = vec![];
@@ -329,6 +331,12 @@ impl Registry {
             }
             if !scoped.is_empty() {
                 this.nested_children.insert(file.path.clone(), scoped);
+            }
+            if !top.is_empty() {
+                this.top_modules.insert(
+                    file.path.clone(),
+                    top.iter().map(|n| (*n).to_owned()).collect(),
+                );
             }
             for name in top.difference(&nested) {
                 this.children
@@ -411,7 +419,7 @@ impl Registry {
     // Whether a module of this name is in scope at `offset`: declared at
     // file level, or inside a brace that encloses `offset`.
     pub fn is_child(&self, path: &str, head: &str, offset: usize) -> bool {
-        self.children
+        self.top_modules
             .get(path)
             .is_some_and(|children| children.contains(head))
             || self.nested_children.get(path).is_some_and(|scoped| {
@@ -464,6 +472,16 @@ impl Registry {
                     .is_some_and(|children| children.contains(head)) =>
             {
                 join(&current, spec)
+            }
+            // A file-level module of this name that is also declared inside a
+            // block is ambiguous here, but it still is not a crate.
+            _ if !absolute
+                && self
+                    .top_modules
+                    .get(path)
+                    .is_some_and(|names| names.contains(head)) =>
+            {
+                return None
             }
             _ if renamed.is_some() => {
                 let real = renamed?;
