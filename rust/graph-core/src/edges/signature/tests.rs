@@ -694,6 +694,76 @@ fn go_receiver_base_type_named_like_its_parameter() {
 }
 
 #[test]
+fn go_receiver_base_type_named_like_its_parameter_in_every_receiver_form() {
+    let edges = type_edges(
+        "Go",
+        &[(
+            "pair.go",
+            "package p\n\ntype Pair[K comparable, V any] struct{}\n\nfunc (p *Pair[Pair, V]) Ptr() {}\n\nfunc (p (*Pair[Pair, V])) Paren() {}\n\nfunc (Pair[Pair, V]) Unnamed() {}\n\nfunc (p Pair[K, Pair]) Second() Pair { var z Pair; return z }\n\nfunc (p *Pair[K, V]) Control(k K) V { var v V; return v }\n",
+        )],
+    );
+    // Pointer, parenthesized and unnamed receivers, and a parameter in either
+    // position: the base is always the named type. `Second`'s result is the
+    // parameter, so it gets no RETURNS_TYPE.
+    let want: Vec<String> = [
+        "Pair.Control USES_TYPE Pair",
+        "Pair.Paren USES_TYPE Pair",
+        "Pair.Ptr USES_TYPE Pair",
+        "Pair.Second USES_TYPE Pair",
+        "Pair.Unnamed USES_TYPE Pair",
+    ]
+    .map(String::from)
+    .into();
+    assert_eq!(edges, want);
+}
+
+#[test]
+fn python_every_type_var_form_binds_only_later_declarations() {
+    let edges = type_edges(
+        "Python",
+        &[(
+            "m.py",
+            r#"import typing
+from typing import ParamSpec, TypeVarTuple
+
+class T: pass
+class P: pass
+class Ts: pass
+
+def early_t(x: T) -> T: ...
+
+@staticmethod
+def early_p(x: P) -> P: ...
+
+class Holder:
+    def early_ts(self, x: Ts) -> Ts: ...
+
+T = typing.TypeVar("T")
+P = ParamSpec("P")
+Ts = TypeVarTuple("Ts")
+
+def late_t(x: T) -> T: ...
+
+@staticmethod
+def late_p(x: P) -> P: ...
+
+class Later:
+    def late_ts(self, x: Ts) -> Ts: ...
+"#,
+        )],
+    );
+    // Qualified `typing.TypeVar`, ParamSpec and TypeVarTuple bind from their
+    // own statement on, as a bare TypeVar does; a decorated function and a
+    // method declared earlier keep their edges to the real class.
+    let mut want = control("early_t", "T", "T");
+    want.extend(control("early_p", "P", "P"));
+    want.extend(control("Holder.early_ts", "Ts", "Ts"));
+    want.sort();
+    want.dedup();
+    assert_eq!(edges, want);
+}
+
+#[test]
 fn python_type_vars_bind_only_later_declarations() {
     let edges = type_edges(
         "Python",

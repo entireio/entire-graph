@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=23 relations=69 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=23 relations=68 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/main/java/com/acme/store/Other.java" Java
 file "src/main/java/com/acme/store/Store.java" Java
@@ -30,7 +30,6 @@ symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs 18-18 "void v
 symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.twr 19-19 "void twr() throws Exception" qualified "Svc.twr" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
 symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.local 20-20 "void local()" qualified "Svc.local" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
 symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.close 21-21 "public void close()" qualified "Svc.close" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
-CALLS Java:src/main/java/com/acme/store/Other.java:method:Other.close -> Java:src/main/java/com/acme/store/Other.java:method:Other.save exact 0.92 file/symbol
 CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:da318c8b8b285b26 -> Java:src/main/java/com/acme/store/Store.java:method:Store.open name_only 0.68 workspace/symbol
 CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.local -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred 0.85 module/symbol
 CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put2 -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred 0.81 module/symbol
@@ -99,4 +98,4 @@ USES_TYPE Java:src/main/java/com/acme/store/Store.java:method:Store.open -> Java
 USES_TYPE Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
 USES_TYPE Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
 WRITES_FIELD Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 -> Java:src/main/java/com/acme/svc/Svc.java:field:Svc.store type_inferred 0.9 file/symbol
-records sha256 b2287c15fc4cbe26402bcd726f128eaa7c57bea1138d845df1b0f649ed52d2af
+records sha256 a29ff7a708b2e5e896af34457a1b8eda8fb4edc46f4504ea04c8c5ffbfc5fc2d

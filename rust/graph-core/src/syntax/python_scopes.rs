@@ -43,6 +43,228 @@ pub(crate) struct Scopes {
     generic: HashMap<String, HashMap<String, bool>>,
 }
 
+/// A Python module's `from module import ...` statements and its literal
+/// `__all__`, found in the syntax tree so that any statement boundary
+/// counts.
+#[derive(Default)]
+pub(crate) struct ModuleImports {
+    /// Module text and either None for `*` or (original, local) pairs.
+    pub(crate) imports: Vec<(String, Option<Vec<(String, String)>>)>,
+    /// The names a module-level `__all__` lists, when every assignment to
+    /// it is a literal list or tuple of strings.
+    pub(crate) all: Option<Vec<String>>,
+}
+
+/// None means the parse failed or exceeded `timeout_us`.
+pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<ModuleImports> {
+    #[cfg(test)]
+    FROM_IMPORT_PARSES.with(|n| n.set(n.get() + 1));
+    let mut parser = Parser::new(unsafe { tree_sitter_python() });
+    // Tree-sitter interprets zero as unlimited, even for an expired budget.
+    if let Some(micros) = timeout_us {
+        unsafe {
+            super::ts_parser_set_timeout_micros(parser.0, micros.max(1));
+        }
+    }
+    let tree = parser.parse(source.as_bytes())?;
+    let tree = super::reparse::recover(
+        &mut parser,
+        tree,
+        source.as_bytes(),
+        super::Language::Python,
+    );
+    let src = source.as_bytes();
+    let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut out = ModuleImports::default();
+    // __all__ is read at module level only. Any form other than a literal
+    // list or tuple of plain strings leaves it unknown.
+    let mut all: Option<Vec<String>> = None;
+    let mut known = true;
+    for statement in root.children() {
+        let Some(assign) = statement
+            .children()
+            .into_iter()
+            .find(|c| matches!(c.ty(), b"assignment" | b"augmented_assignment"))
+        else {
+            continue;
+        };
+        if assign.field(b"left").map(|l| l.text(src)) != Some(b"__all__") {
+            continue;
+        }
+        let items = assign
+            .field(b"right")
+            .filter(|r| matches!(r.ty(), b"list" | b"tuple"))
+            .map(|r| r.children());
+        let names: Option<Vec<String>> = items.and_then(|items| {
+            items
+                .into_iter()
+                .filter(|item| item.ty() != b"comment")
+                .map(|item| {
+                    let parts = item.children();
+                    (item.ty() == b"string"
+                        && parts.iter().all(|p| {
+                            matches!(p.ty(), b"string_start" | b"string_content" | b"string_end")
+                        }))
+                    .then(|| {
+                        let prefix = parts
+                            .first()
+                            .map(|p| text(*p).trim_end_matches(['"', '\'']).to_ascii_lowercase())
+                            .unwrap_or_default();
+                        let body = parts
+                            .iter()
+                            .filter(|p| p.ty() == b"string_content")
+                            .map(|p| text(*p))
+                            .collect::<String>();
+                        // A bytes or formatted literal is not a plain name.
+                        if prefix.contains(['b', 'f', 't']) {
+                            None
+                        } else if prefix.contains('r') {
+                            Some(body)
+                        } else {
+                            unescape(&body)
+                        }
+                    })
+                    .flatten()
+                })
+                .collect()
+        });
+        match (names, assign.ty() == b"augmented_assignment") {
+            (Some(names), false) => all = Some(names),
+            (Some(names), true) => all.get_or_insert_with(Vec::new).extend(names),
+            (None, _) => known = false,
+        }
+    }
+    // Any other module-level use, such as __all__.append(...), __all__ +=
+    // a non-literal or del __all__[0], leaves the list unknown.
+    for statement in root.children() {
+        let literal = statement.children().into_iter().any(|c| {
+            matches!(c.ty(), b"assignment" | b"augmented_assignment")
+                && c.field(b"left").map(|l| l.text(src)) == Some(b"__all__")
+        });
+        if literal
+            || matches!(
+                statement.ty(),
+                b"function_definition" | b"class_definition" | b"decorated_definition"
+            )
+        {
+            continue;
+        }
+        let mut nodes = vec![statement];
+        while let Some(node) = nodes.pop() {
+            if node.ty() == b"identifier" && node.text(src) == b"__all__" {
+                known = false;
+                break;
+            }
+            nodes.extend(node.children());
+        }
+    }
+    out.all = all.filter(|_| known);
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        // An import inside a function or class body binds a local or class
+        // attribute, not a module attribute a star import can re-export.
+        if matches!(
+            node.ty(),
+            b"function_definition" | b"class_definition" | b"lambda"
+        ) {
+            continue;
+        }
+        if node.ty() != b"import_from_statement" {
+            stack.extend(node.children());
+            continue;
+        }
+        let Some(module) = node.field(b"module_name") else {
+            continue;
+        };
+        let mut names = Vec::new();
+        let mut star = false;
+        for item in node.children() {
+            if item.start() == module.start() {
+                continue;
+            }
+            match item.ty() {
+                b"wildcard_import" => star = true,
+                b"dotted_name" => names.push((text(item), text(item))),
+                b"aliased_import" => {
+                    if let (Some(name), Some(alias)) = (item.field(b"name"), item.field(b"alias")) {
+                        names.push((text(name), text(alias)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.imports.push((text(module), (!star).then_some(names)));
+    }
+    out.imports.sort();
+    Some(out)
+}
+
+/// Decode the escapes of a plain (not raw) Python string body. None for a
+/// named escape such as \N{...}, which needs the Unicode name table, or for
+/// an escape that yields no character.
+fn unescape(body: &str) -> Option<String> {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(e) = chars.next() else {
+            out.push('\\');
+            break;
+        };
+        match e {
+            '\n' => {}
+            '\\' | '\'' | '"' => out.push(e),
+            'a' => out.push('\u{7}'),
+            'b' => out.push('\u{8}'),
+            'f' => out.push('\u{c}'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'v' => out.push('\u{b}'),
+            'x' => out.push(hex(&mut chars, 2)?),
+            'u' => out.push(hex(&mut chars, 4)?),
+            'U' => out.push(hex(&mut chars, 8)?),
+            'N' => return None,
+            '0'..='7' => {
+                let mut value = e.to_digit(8)?;
+                for _ in 0..2 {
+                    match chars.peek().and_then(|d| d.to_digit(8)) {
+                        Some(d) => {
+                            value = value * 8 + d;
+                            chars.next();
+                        }
+                        None => break,
+                    }
+                }
+                out.push(char::from_u32(value)?);
+            }
+            other => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    Some(out)
+}
+
+fn hex(chars: &mut std::iter::Peekable<std::str::Chars>, n: usize) -> Option<char> {
+    let digits: String = chars.by_ref().take(n).collect();
+    (digits.len() == n)
+        .then(|| u32::from_str_radix(&digits, 16).ok())
+        .flatten()
+        .and_then(char::from_u32)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Parses made by from_imports on this thread, for cache tests.
+    pub(crate) static FROM_IMPORT_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // Do not let tree-sitter nodes escape the lifetime of the parsed tree.
 fn walk<'a, T: Default>(
     source: &'a str,

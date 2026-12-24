@@ -65,6 +65,20 @@ const (
 	// signatures carried. Development builds of this change wrote caches under
 	// revision 39, which is therefore not reused.
 	//
+	// Revision 47 (trail #3459): the Rust engine no longer turns attributes
+	// or locals into symbols, and no longer drops a declaration behind an
+	// attribute. An Objective-C class, implementation or protocol after
+	// `__attribute__((...))` is named by its own identifier instead of the
+	// attribute's argument; a C or C++ attribute (`__attribute__`,
+	// `__declspec`, `alignas`, `[[...]]`) no longer yields a symbol or hides
+	// the declaration it decorates; a Swift `let`/`var` inside a function,
+	// accessor or closure is no longer a field. Relations change with them:
+	// unbound bare calls resolve only to names in scope (Python star imports
+	// honour __all__ and private names; Go builtins, parameters and locals
+	// never bind elsewhere) and one-line members do not call each other.
+	// Development builds of this change wrote caches under revision 41,
+	// which is therefore not reused.
+	//
 	// Revision 46: the Rust engine decodes UTF-16 and UTF-32 sources with a
 	// byte-order mark, and Windows-1252 sources, before parsing. Such files
 	// gain the symbols of their UTF-8 twin, Windows-1252 identifiers keep
@@ -734,12 +748,26 @@ type ProviderSnapshot struct {
 	Relations []RelationRecord
 }
 
+// IndexTimings measures wall time at provider and persistence boundaries.
+// Inventory, setup and finalization are outside these phases.
+type IndexTimings struct {
+	Extraction       float64 `json:"extraction"`
+	Resolution       float64 `json:"resolution"`
+	Serialization    float64 `json:"serialization"`
+	StorePublication float64 `json:"store_publication"`
+}
+
 type ProviderSnapshotOptions struct {
-	overlay      *bodyOverlay
-	NoNetwork    bool
-	Worktree     bool
-	IgnoreFiles  []string
-	IncludeFiles []string
+	IndexTimings *IndexTimings
+	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
+	IndexFilesReused *int
+	IndexMisses      *[]IndexMiss
+	extraction       *indexExtraction
+	overlay          *bodyOverlay
+	NoNetwork        bool
+	Worktree         bool
+	IgnoreFiles      []string
+	IncludeFiles     []string
 	// OnlyFiles restricts parsing to these exact repository-relative paths.
 	// Empty means all discovered files. It is intended for query-time selective
 	// indexing; ignore and vendored-file rules still apply first.
@@ -1391,6 +1419,7 @@ type oversizeReader func(path string) (oversizeFile, bool)
 // the file list, a per-file content reader, and git-state warnings. It holds no
 // file content itself.
 type sourceContext struct {
+	extraction *indexExtraction
 	overlay    *bodyOverlay
 	absRepo    string
 	key        string
@@ -1891,6 +1920,10 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
 	if engine != "" {
+		if options.extraction != nil && !options.indexSpool.active() {
+			sc.extraction = options.extraction
+			sc.extraction.start()
+		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
 		if err != nil {
 			return err
@@ -1957,6 +1990,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return nil
 		}
 
+		options.recordIndexMiss(result, engine)
 		if collectRust {
 			decoded.paths[result.path] = result.path
 			for i := range result.symbols {
@@ -2053,6 +2087,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 		}
 		*options.rustSnapshotSymbols = symbols
+	}
+	if t := options.IndexTimings; t != nil {
+		t.Extraction += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
 	}
 	emitProgress(BuildPhaseParse, len(sc.paths), symbolCount, relationCount)
 
@@ -2207,6 +2244,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// record, so emitErr alone does not establish successful completion.
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if t := options.IndexTimings; t != nil {
+		t.Resolution += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
 	}
 	emitProgress(BuildPhaseRelations, len(sc.paths), symbolCount, relationCount)
 

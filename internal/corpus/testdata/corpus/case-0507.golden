@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=16 relations=38 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=16 relations=35 partial_failures=0 completeness=ok
 languages C++=semantic
 file "crlf.cpp" C++
 file "svc.cpp" C++
@@ -21,9 +21,6 @@ symbol C++:svc.h:method:Derived.Go#sig:4ee0aa0ed817051f 3-3 "void Go()" qualifie
 symbol C++:svc.h:method:Derived.Go2#sig:2e35d13636dcc126 3-3 "void Go2()" qualified "Derived.Go2" in C++:svc.h:class:Derived
 CALLS C++:crlf.cpp:function:caller -> C++:crlf.cpp:function:helper exact 0.92 file/symbol
 CALLS C++:svc.cpp:function:Go -> C++:svc.cpp:function:Shared exact 0.92 file/symbol
-CALLS C++:svc.h:field:Base.svc_ -> C++:svc.cpp:function:Shared exact 0.92 module/symbol
-CALLS C++:svc.h:method:Derived.Go#sig:4ee0aa0ed817051f -> C++:svc.h:method:Derived.Go2#sig:2e35d13636dcc126 exact 0.92 file/symbol
-CALLS C++:svc.h:method:Derived.Go2#sig:2e35d13636dcc126 -> C++:svc.cpp:function:Go exact 0.92 module/symbol
 CONTAINS C++:svc.h:class:Base -> C++:svc.h:field:Base.svc_ exact 1 file/symbol
 CONTAINS C++:svc.h:class:Base -> C++:svc.h:method:Base.Shared#sig:986cb2790278a8fa exact 1 file/symbol
 CONTAINS C++:svc.h:class:Derived -> C++:svc.h:method:Derived.Go#sig:4ee0aa0ed817051f exact 1 file/symbol
@@ -57,4 +54,4 @@ USES_TYPE C++:svc.cpp:function:Run -> C++:svc.h:class:Service name_only 0.75 mod
 USES_TYPE C++:svc.cpp:function:Shared -> C++:svc.h:class:Base name_only 0.75 module/symbol
 USES_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcPtr exact 0.85 file/symbol
 USES_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcT exact 0.85 file/symbol
-records sha256 7d9b2fb07001793ee41b4ec4a9e89e444576df5ce0e485311cd777ccb1258717
+records sha256 6bc3b9a7d2a78cacecdd3045d84fa0c0670ea1a942bee6cbba436275696d6ab7
