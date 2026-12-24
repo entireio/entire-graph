@@ -38,7 +38,16 @@ pub(super) fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
         for item in group.split(',') {
             let name = hierarchy::last_segment(item);
             if re!(r"^[\p{L}_][\w$]*$").is_match(name) && name != symbol.name {
-                out.push((name.to_owned(), extends));
+                // Kotlin resolves a qualified supertype such as Outer.Base
+                // by its first segment, so keep the whole spelling.
+                let spelling = re!(r"\s*\.\s*").replace_all(item.trim(), ".");
+                if symbol.language == "Kotlin"
+                    && re!(r"^[\p{L}_][\w$]*(?:\.[\p{L}_][\w$]*)+$").is_match(&spelling)
+                {
+                    out.push((spelling.into_owned(), extends));
+                } else {
+                    out.push((name.to_owned(), extends));
+                }
             }
         }
     };

@@ -502,6 +502,41 @@ fn kotlin_same_file_supertype_wins_in_a_shared_default_package() {
 }
 
 #[test]
+fn kotlin_nested_supertypes_shadow_imports_and_the_package() {
+    // A qualified supertype resolves by its first segment, not by an
+    // import of its last one.
+    let qualified = [
+        (
+            "p/A.kt",
+            "package p\nimport q.Base\nclass Outer {\n    open class Base { open fun f() {} }\n    class Child : Outer.Base() { override fun f() {} }\n}\n",
+        ),
+        ("q/Base.kt", "package q\nopen class Base { open fun f() {} }\n"),
+    ];
+    assert_eq!(
+        kotlin_bases(&qualified, 1),
+        ["EXTENDS p/A.kt:Base", "INHERITS p/A.kt:Base"]
+    );
+    let inv = kotlin_files(&qualified);
+    let mut overridden = Vec::new();
+    edges::resolve(&inv, &mut |r| {
+        if r.kind == "OVERRIDES" {
+            overridden.push(r.to_id);
+        }
+    });
+    assert_eq!(overridden.len(), 1, "{overridden:?}");
+    assert!(overridden[0].contains("p/A.kt"), "{overridden:?}");
+    // A type nested in an enclosing declaration hides a package-level one.
+    let nested = [
+        (
+            "p/Outer.kt",
+            "package p\nclass Outer {\n    interface Marker\n    class Child : Marker\n}\n",
+        ),
+        ("p/Marker.kt", "package p\nopen class Marker\n"),
+    ];
+    assert_eq!(kotlin_bases(&nested, 1), ["IMPLEMENTS p/Outer.kt:Marker"]);
+}
+
+#[test]
 fn kotlin_aliased_supertype_takes_the_kind_of_its_declaration() {
     let decls = (
         "a/Decl.kt",

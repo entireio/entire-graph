@@ -526,7 +526,7 @@ impl<'a> Index<'a> {
                     continue;
                 }
                 let visible = kotlin
-                    .then(|| type_imports.kotlin_type(file, &spelling, candidates.clone()))
+                    .then(|| type_imports.kotlin_type(file, from, &spelling, candidates.clone()))
                     .flatten();
                 let mut to = match visible {
                     Some(to) => to,

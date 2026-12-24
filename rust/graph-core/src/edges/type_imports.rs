@@ -270,17 +270,15 @@ impl Scope {
             if file.language == "Kotlin" {
                 // Only kotlin_type() reads these: Kotlin IMPORTS come from
                 // the module bindings, so the specs stay empty.
-                for c in re!(r"(?m)^[ \t]*import[ \t]+([\w.]+?)(\.\*)?(?:[ \t]+as[ \t]+(\w+))?[ \t]*;?[ \t]*$")
-                    .captures_iter(&text)
-                {
-                    if c.get(2).is_some() {
-                        root.opened.insert(c[1].to_owned());
+                for (path, alias) in imports::kotlin_imports(&text) {
+                    if let Some(package) = path.strip_suffix(".*") {
+                        root.opened.insert(package.to_owned());
                     } else {
-                        let name = c.get(3).map_or_else(
-                            || c[1].rsplit('.').next().unwrap(),
-                            |alias| alias.as_str(),
-                        );
-                        root.imports.entry(name.to_owned()).or_default().push(c[1].to_owned());
+                        let name = alias.unwrap_or_else(|| path.rsplit('.').next().unwrap());
+                        root.imports
+                            .entry(name.to_owned())
+                            .or_default()
+                            .push(path.to_owned());
                     }
                 }
             }
@@ -340,13 +338,15 @@ impl<'a> Index<'a> {
             .then_some(leaf)
     }
 
-    /// Resolve a Kotlin type spelling by visibility: an explicit import,
-    /// aliases included, then the file's package, then star imports. `None`
+    /// Resolve a Kotlin type spelling by visibility: a type nested in a
+    /// declaration enclosing `from`, then an explicit import, aliases
+    /// included, then the file's package, then star imports. `None`
     /// leaves the name unconstrained; `Some(None)` names a type imported from
     /// outside the repository, or one that several declarations match.
     pub(super) fn kotlin_type<'s>(
         &self,
         file: &File,
+        from: &Symbol,
         spelling: &str,
         candidates: impl Iterator<Item = &'s Symbol> + Clone,
     ) -> Option<Option<&'s Symbol>> {
@@ -381,6 +381,18 @@ impl<'a> Index<'a> {
                 .filter(|s| s.file_path == file.path);
             Some(local.next().filter(|_| local.next().is_none()))
         };
+        // A class's supertypes see the nested types of the declarations
+        // around it, not its own.
+        let mut owner = self.names.get(from.id.as_str()).map(String::as_str);
+        while let Some((outer, _)) = owner.and_then(|name| name.rsplit_once('.')) {
+            if outer == scope.namespace {
+                break;
+            }
+            if let Some(found) = only(&[format!("{outer}.{spelling}")]) {
+                return Some(found);
+            }
+            owner = Some(outer);
+        }
         if let Some(paths) = scope.imports.get(root) {
             let names: Vec<_> = paths.iter().map(|p| join(&[p])).collect();
             return Some(only(&names).flatten());
