@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "db6dcfeb2c62",
+  "strategy": "manual-commit",
+  "branch": "codex/3532-exit-codes-are-answers",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/agent-coordination.md",
+    "internal/agentsetup/guide.go",
+    "internal/agentsetup/guide_exit_status_test.go",
+    "internal/agentsetup/strict.go",
+    "internal/cli/exitcodes.go",
+    "internal/cli/exitcodes_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/db/6dcfeb2c62/0/metadata.json",
+      "transcript": "/db/6dcfeb2c62/0/full.jsonl",
+      "compact_transcript": "/db/6dcfeb2c62/0/transcript.jsonl",
+      "content_hash": "/db/6dcfeb2c62/0/content_hash.txt",
+      "prompt": "/db/6dcfeb2c62/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 95,
+    "cache_creation_tokens": 106460,
+    "cache_read_tokens": 4037359,
+    "output_tokens": 19115,
+    "api_call_count": 48
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "51fdbc3a6828cf84c0ce513b41723d87ad95f86d"
+  ]
+}

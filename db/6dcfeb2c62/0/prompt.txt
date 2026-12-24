@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b3znv3kxd</task-id>
+<tool-use-id>toolu_01ToEzdKQHk4PvpJ1sCHzdiM</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/bb99b02f-b4ee-43fc-aa10-f1e37c0e3482/tasks/b3znv3kxd.output</output-file>
+<status>completed</status>
+<summary>Background command "Build origin/main binaries into ignored cache" completed (exit code 0)</summary>
+</task-notification>
