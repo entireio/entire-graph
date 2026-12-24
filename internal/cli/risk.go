@@ -45,6 +45,8 @@ type riskFlags struct {
 	Format      string
 	Profile     string
 	MaxEntities int
+	// MergeBase compares Head with the merge base of Base and Head: --merge-base or A...B.
+	MergeBase bool
 	// IgnoreFiles and IncludeFiles shape both the semantic diff and the graph
 	// snapshot the impact evidence is read from.
 	IgnoreFiles  []string
@@ -188,17 +190,17 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 				return flags, fmt.Errorf("--max-entities requires a positive integer, got %q", item)
 			}
 			flags.MaxEntities = count
+		case "--merge-base":
+			flags.MergeBase = true
 		default:
-			base, head, isRange := strings.Cut(arg, "..")
-			if !isRange || strings.HasPrefix(arg, "-") {
+			base, head, mergeBase, isRange := splitRevisionRange(arg)
+			if !isRange {
 				return flags, fmt.Errorf("risk received unexpected argument %q", arg)
 			}
 			if rangeSet || baseSet || headSet {
 				return flags, errors.New("risk accepts one BASE..HEAD range, which cannot be combined with --base or --head")
 			}
-			if strings.HasPrefix(head, ".") {
-				return flags, fmt.Errorf("risk range %q: a three-dot range is not supported; pass --base $(git merge-base A B) --head B", arg)
-			}
+			flags.MergeBase = flags.MergeBase || mergeBase
 			if err := validateRevision("range base", base); err != nil {
 				return flags, err
 			}
@@ -211,8 +213,8 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 	if rangeSet && (baseSet || headSet) {
 		return flags, errors.New("risk accepts one BASE..HEAD range, which cannot be combined with --base or --head")
 	}
-	if flags.Checkpoint != "" && (baseSet || headSet || rangeSet) {
-		return flags, errors.New("risk --checkpoint cannot be combined with --base, --head or a range")
+	if flags.Checkpoint != "" && (baseSet || headSet || rangeSet || flags.MergeBase) {
+		return flags, errors.New("risk --checkpoint cannot be combined with --base, --head, --merge-base or a range")
 	}
 	if flags.Format != "text" && flags.Format != "json" {
 		return flags, fmt.Errorf("risk --format must be text or json, got %q", flags.Format)
@@ -241,6 +243,12 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 			IncludeFiles: flags.IncludeFiles,
 		})
 	} else {
+		var compared comparison
+		compared, err = resolveComparison(ctx, repo, flags.Base, flags.Head, flags.MergeBase)
+		if err != nil {
+			return err
+		}
+		flags.Base, flags.Head = compared.base, compared.head
 		// Match the normal diff command's default budget. The report preserves
 		// the semantic diff's explicit budget warning rather than silently
 		// treating a partial result as a complete changeset.
@@ -249,6 +257,9 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 			IgnoreFiles:  flags.IgnoreFiles,
 			IncludeFiles: flags.IncludeFiles,
 		})
+		if err == nil && len(compared.notes) > 0 {
+			diff.Warnings = append(append([]sem.ProviderWarning(nil), compared.notes...), diff.Warnings...)
+		}
 	}
 	if err != nil {
 		return err
@@ -713,7 +724,8 @@ func riskInference(change sem.EntityChange, level riskLevel, evidence riskEviden
 func skippedRiskFiles(warnings []sem.ProviderWarning) int {
 	paths := map[string]bool{}
 	for _, warning := range warnings {
-		if warning.Code == "W_UNSUPPORTED_FILE" && warning.FilePath != "" {
+		// A lockfile or other file outside the index is skipped the same way.
+		if (warning.Code == "W_UNSUPPORTED_FILE" || warning.Code == sem.ChangedNotAnalyzedCode) && warning.FilePath != "" {
 			paths[warning.FilePath] = true
 		}
 	}
@@ -802,9 +814,25 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	if len(report.RecommendedTests) > 0 {
 		fmt.Fprintln(out, "  Verify by running the relevant test files; recommendations are path-based, not coverage-based.")
 	}
-	if len(report.Warnings) > 0 {
+	if listed := sem.ChangedNotAnalyzed(report.Warnings); len(listed) > 0 {
+		fmt.Fprintln(out, "\nCHANGED, NOT ANALYSED")
+		for _, warning := range listed {
+			reason := warning.Detail
+			if reason == "" {
+				reason = warning.EffectOnCompleteness
+			}
+			fmt.Fprintf(out, "  %s: %s [%s]\n", warning.FilePath, reason, warning.Code)
+		}
+	}
+	var warnings []sem.ProviderWarning
+	for _, warning := range report.Warnings {
+		if !sem.IsChangedNotAnalyzed(warning) {
+			warnings = append(warnings, warning)
+		}
+	}
+	if len(warnings) > 0 {
 		fmt.Fprintln(out, "\nWARNINGS")
-		for _, warning := range report.Warnings {
+		for _, warning := range warnings {
 			fmt.Fprintf(out, "  %s", warning.Code)
 			if warning.FilePath != "" {
 				fmt.Fprintf(out, " %s", warning.FilePath)

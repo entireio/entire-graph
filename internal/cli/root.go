@@ -1409,6 +1409,9 @@ type diffFlags struct {
 	// revisionFlags records whether --base or --head was given, which rules out reading two
 	// positional arguments as the revisions.
 	revisionFlags bool
+	// mergeBase compares head with the merge base of base and head instead of with base's tip:
+	// set by --merge-base or by an A...B range.
+	mergeBase bool
 }
 
 // parseDiffFlags parses `diff`/`analyze` arguments, returning any flag-shaped argument it does
@@ -1485,6 +1488,8 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 				return diffFlags{}, nil, err
 			}
 			parsed.head, parsed.revisionFlags = rest[i], true
+		case "--merge-base":
+			parsed.mergeBase = true
 		default:
 			if strings.HasPrefix(rest[i], "-") && rest[i] != "-" {
 				unknown = append(unknown, rest[i])
@@ -1519,7 +1524,11 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	}
 	// A revision that does not resolve in a repository with no commits at all is that, not a
 	// typo in the revision. explainMissingHead leaves every error alone while HEAD resolves.
-	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common))
+	compared, err := resolveComparison(ctx, repo, parsed.base, parsed.head, parsed.mergeBase)
+	if err != nil {
+		return explainMissingHead(ctx, repo, err)
+	}
+	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, compared.base, compared.head, parsed.paths, parsed.common, compared.notes...))
 }
 
 // resolveDiffPositionals decides what the arguments before `--` mean.
@@ -1537,6 +1546,31 @@ func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags)
 	isRevision := func(arg string) bool {
 		_, err := gitutil.RevParse(ctx, repo, arg+"^{tree}")
 		return err == nil
+	}
+	if len(parsed.positional) == 1 && !parsed.revisionFlags {
+		if base, head, mergeBase, ok := splitRevisionRange(parsed.positional[0]); ok {
+			// A path that happens to contain ".." keeps its meaning as a path filter.
+			named, err := diffArgumentNamesPath(ctx, repo, parsed.positional[0], parsed.base, parsed.head)
+			if err != nil {
+				return err
+			}
+			if !named {
+				if err := validateRevision("range base", base); err != nil {
+					return err
+				}
+				if err := validateRevision("range head", head); err != nil {
+					return err
+				}
+				if !isRevision(base) || !isRevision(head) {
+					return fmt.Errorf("diff: range %q does not name two revisions", parsed.positional[0])
+				}
+				parsed.base, parsed.head = base, head
+				parsed.mergeBase = parsed.mergeBase || mergeBase
+				parsed.paths = parsed.paths[1:]
+				parsed.positional = nil
+				return nil
+			}
+		}
 	}
 	if len(parsed.positional) == 2 && !parsed.revisionFlags &&
 		isRevision(parsed.positional[0]) && isRevision(parsed.positional[1]) {
@@ -1810,7 +1844,9 @@ func preferredCheckoutRootSpelling(resolver *sem.GitCeilingPathResolver, namedSt
 	}
 }
 
-func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string, paths []string, flags commonFlags) error {
+// analyzeAndPrint analyzes base..head and prints the result. notes describe how the two
+// revisions were chosen and lead the result's warnings.
+func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string, paths []string, flags commonFlags, notes ...sem.ProviderWarning) error {
 	maxSeconds := flags.MaxSeconds
 	if maxSeconds < 0 {
 		maxSeconds = defaultMaxSeconds
@@ -1828,6 +1864,9 @@ func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string,
 	result, err := sem.AnalyzeGitRangeWithOptions(ctx, repo, base, head, paths, analyzeOptions)
 	if err != nil {
 		return err
+	}
+	if len(notes) > 0 {
+		result.Warnings = append(append([]sem.ProviderWarning(nil), notes...), result.Warnings...)
 	}
 	return printResult(ctx, opts.Stdout, result, flags.JSON, opts.Version)
 }

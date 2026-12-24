@@ -185,7 +185,6 @@ func TestParseRiskFlagsRange(t *testing.T) {
 		t.Fatalf("flags = %#v, err = %v", flags, err)
 	}
 	for _, args := range [][]string{
-		{"main...topic"},
 		{"main..topic", "--base", "x"},
 		{"--head", "x", "main..topic"},
 		{"a..b", "c..d"},

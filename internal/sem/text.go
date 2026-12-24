@@ -35,7 +35,33 @@ func writeText(out io.Writer, result Result) {
 		fmt.Fprintln(out)
 	}
 
-	writeTextWarnings(out, styles, result.Warnings)
+	writeTextNotAnalyzed(out, styles, result.Warnings)
+	var rest []ProviderWarning
+	for _, warning := range result.Warnings {
+		if !IsChangedNotAnalyzed(warning) {
+			rest = append(rest, warning)
+		}
+	}
+	writeTextWarnings(out, styles, rest)
+}
+
+// writeTextNotAnalyzed lists the files the range changed that the diff did not analyze, each
+// with the reason and the code of the warning that carries it in --json. They are not repeated
+// under Warnings.
+func writeTextNotAnalyzed(out io.Writer, styles textStyles, warnings []ProviderWarning) {
+	listed := ChangedNotAnalyzed(warnings)
+	if len(listed) == 0 {
+		return
+	}
+	fmt.Fprintln(out, styles.changed("Changed, not analysed"))
+	for _, warning := range listed {
+		reason := warning.Detail
+		if reason == "" {
+			reason = warning.EffectOnCompleteness
+		}
+		fmt.Fprintf(out, "  %s%s %s\n", styles.file(warning.FilePath), styles.dim(": "+reason), styles.dim("["+warning.Code+"]"))
+	}
+	fmt.Fprintln(out)
 }
 
 // writeTextWarnings renders result-level warnings (parse failures, ambiguous

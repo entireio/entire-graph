@@ -16,6 +16,7 @@ const (
 	stalledOutputNote  = "A stalled stdout reader can block output indefinitely. Resume reading or press Ctrl+C to interrupt the command."
 	streamOutputNote   = "\n\n" + stalledOutputNote + " An NDJSON stream without its final summary is incomplete."
 	analysisBudgetNote = " If --max-seconds cuts analysis short, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED warnings about skipped work."
+	diffComparisonNote = "\n\nBy default the two tips are compared (base..head), so work that reached base after head branched off is listed as head's change, often as removals. <base>...<head> or --merge-base compares head with the merge base of base and head instead, like `git diff base...head`, and notes it as W_MERGE_BASE_COMPARISON. When head is already contained in base (a merged branch), that range is empty, so head's tip is compared with its first parent and W_MERGED_BRANCH_FALLBACK says so. Changed files the diff does not analyze (lockfiles and other files outside the graph index, inventory-only languages, files with no parser) are listed under \"Changed, not analysed\" and carried in --json as W_CHANGED_NOT_ANALYZED or the warning that skipped them."
 )
 
 // cmdGroup buckets commands in the root listing by what the user is trying to do.
@@ -448,13 +449,15 @@ var commandDocs = []commandDoc{
 		usage: []string{
 			"entire graph diff --base <rev> --head <rev> [--json] [--progress] [--max-seconds n] [--repo path] [-- path...]",
 			"entire graph diff <base> <head> [--json] [-- path...]",
+			"entire graph diff <base>...<head> [--json] [-- path...]",
 		},
-		long: "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected. Exactly two positional revisions are the base and head. Any other positional argument must name a path; an unknown revision is an error. A path filter after `--` that matches no file changed in the range, or only files the graph does not index, is reported as W_PATH_FILTER_NO_MATCH.",
+		long: "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected. Exactly two positional revisions are the base and head. Any other positional argument must name a path; an unknown revision is an error. A path filter after `--` that matches no file changed in the range, or only files the graph does not index, is reported as W_PATH_FILTER_NO_MATCH." + diffComparisonNote,
 		flags: append([]flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
+			{name: "--merge-base", desc: "Compare head with the merge base of base and head, as <base>...<head> does"},
 		}, commonFlagDocs...),
-		examples: []string{"entire graph diff --base main --head HEAD --json"},
+		examples: []string{"entire graph diff --base main --head HEAD --json", "entire graph diff main...HEAD"},
 	},
 	{
 		name:    "analyze",
@@ -483,11 +486,12 @@ var commandDocs = []commandDoc{
 		name:    "risk",
 		group:   groupAnalyze,
 		summary: "Classify a changeset's graph-derived risk and recommend tests",
-		usage:   []string{"entire graph risk [--base <rev> --head <rev> | <base>..<head> | --checkpoint <id>] [--format text|json] [--max-entities n] [--repo path]"},
-		long:    "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them.",
+		usage:   []string{"entire graph risk [--base <rev> --head <rev> [--merge-base] | <base>..<head> | <base>...<head> | --checkpoint <id>] [--format text|json] [--max-entities n] [--repo path]"},
+		long:    "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them." + diffComparisonNote,
 		flags: []flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
+			{name: "--merge-base", desc: "Compare head with the merge base of base and head, as <base>...<head> does"},
 			{name: "--checkpoint", arg: "id", desc: "Analyze the semantic diff associated with an Entire checkpoint"},
 			{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
 			{name: "--max-entities", arg: "n", def: "5", desc: "Maximum changed entities to impact-analyze"},
@@ -496,7 +500,7 @@ var commandDocs = []commandDoc{
 			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
 			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
-		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk --checkpoint abc123 --format json"},
+		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk main...HEAD", "entire graph risk --checkpoint abc123 --format json"},
 	},
 	{
 		name:    "stats",

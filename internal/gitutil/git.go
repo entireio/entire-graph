@@ -193,6 +193,27 @@ func FirstParent(ctx context.Context, repo, rev string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// MergeBases lists every best common ancestor of two commits, as `git merge-base --all` orders
+// them. Two histories with no common ancestor answer (nil, nil): merge-base exits 1 with no
+// output for that, and it is an answer rather than a failure. Callers pass resolved commit IDs;
+// --end-of-options still keeps a caller-supplied label from being read as an option.
+func MergeBases(ctx context.Context, repo, a, b string) ([]string, error) {
+	args := []string{"merge-base", "--all", "--end-of-options", a, b}
+	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
+	if err != nil {
+		var exitError *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
+			return nil, nil
+		}
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+	}
+	return strings.Fields(stdout), nil
+}
+
 func FindCommitWithCheckpoint(ctx context.Context, repo, checkpointID string) (string, error) {
 	// --all includes detached HEADs from every linked worktree because a
 	// checkpoint commit can be reachable only from one of them. --ignore-missing
