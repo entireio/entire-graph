@@ -120,7 +120,12 @@ pub(in crate::edges) fn rust_bindings(content: &str, bind: &mut dyn FnMut(&str, 
             } else {
                 if !item.is_empty() {
                     let (item, alias) = item.rsplit_once(" as ").unwrap_or((item, ""));
-                    let path = join(&prefix, item.trim());
+                    let mut path = join(&prefix, item.trim());
+                    // Keep the root of `use ::name::...`: it names an extern
+                    // crate, never a child module of the same name.
+                    if expr.starts_with("::") {
+                        path.insert_str(0, "::");
+                    }
                     let path = path.strip_suffix("::self").unwrap_or(&path);
                     let local = if alias.trim().is_empty() {
                         path.rsplit("::").next().unwrap()

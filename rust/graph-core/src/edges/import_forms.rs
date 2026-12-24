@@ -798,14 +798,15 @@ fn php_includes_in_expression_position() {
 
 #[test]
 fn an_absolute_rust_path_is_an_extern_crate_not_a_child() {
-    let lib = "mod jobs;\nuse ::jobs::enqueue;\nuse jobs::local;";
+    let lib =
+        "mod jobs;\nuse ::jobs::enqueue;\nuse jobs::local;\npub fn run() { enqueue(); local(); }";
     let files = [
         (
             "Cargo.toml",
             "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
         ),
         ("src/lib.rs", lib),
-        ("src/jobs.rs", "pub fn local() {}"),
+        ("src/jobs.rs", "pub fn local() {}\npub fn enqueue() {}"),
         ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
         ("jobs/src/lib.rs", "pub fn enqueue() {}"),
     ];
@@ -813,5 +814,19 @@ fn an_absolute_rust_path_is_an_extern_crate_not_a_child() {
     assert_eq!(
         imports(&rows, "src/lib.rs"),
         ["file:jobs/src/lib.rs", "file:src/jobs.rs"]
+    );
+    // The call binding keeps the root too.
+    resolved(
+        &rows,
+        "CALLS",
+        "function:run",
+        "jobs/src/lib.rs:function:enqueue",
+    );
+    resolved(&rows, "CALLS", "function:run", "src/jobs.rs:function:local");
+    absent(
+        &rows,
+        "CALLS",
+        "function:run",
+        "src/jobs.rs:function:enqueue",
     );
 }
