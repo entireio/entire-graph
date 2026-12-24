@@ -349,6 +349,10 @@ class T(unittest.TestCase):
         # A graph warning stays: only the run warnings are this run's own work.
         answer = "1. a.go:1 X s=1\nfunc X() {}\n- warning W_FILE_LIMIT"
         self.assertEqual(pc.clean(answer), answer)
+        # The --head drift notice stays: the injected code for a.go is not what is on disk.
+        answer = ("1. a.go:1 X s=1\nfunc X() {}\n- warning W_HEAD_WORKTREE_DIFFERS: a.go "
+                  "(changed in the working tree; this answer shows the committed code, rerun without --head for the current file)")
+        self.assertEqual(pc.clean(answer), answer)
 
     def test_compact_location_and_source_after_verify(self):
         self.assertEqual(pc.clean("VERIFY: go test\n  instructions\na.go:10\n    source"), "a.go:10\n    source")

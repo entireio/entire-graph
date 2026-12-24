@@ -175,17 +175,18 @@ pub(crate) fn run() -> io::Result<()> {
                             &content,
                         ))
             };
+            let language = if unclassified {
+                String::new()
+            } else if src.skip || src.cached.is_some() {
+                src.language
+            } else {
+                crate::inventory::classify_content(&src.path, &src.language, &content).to_owned()
+            };
             inv.files.push(File {
                 symbols,
                 id: src.id,
                 path: src.path,
-                language: if unclassified {
-                    String::new()
-                } else if src.skip || src.cached.is_some() {
-                    src.language
-                } else {
-                    crate::inventory::classify_content(&src.language, &content).to_owned()
-                },
+                language,
                 record_type: "file",
                 bytes: src.size,
                 content,

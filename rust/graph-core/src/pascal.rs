@@ -730,7 +730,7 @@ mod tests {
             "function echo(String $message) { notice($message) }",
         ] {
             assert_eq!(
-                crate::inventory::classify_content("Puppet", text.as_bytes()),
+                crate::inventory::classify_content("a.pp", "Puppet", text.as_bytes()),
                 "Puppet"
             );
         }
@@ -749,7 +749,7 @@ begin
 end;
 end.";
         assert_eq!(
-            crate::inventory::classify_content("Puppet", source),
+            crate::inventory::classify_content("Example.pp", "Puppet", source),
             "Pascal"
         );
         let result = parse("Example.pp", source);

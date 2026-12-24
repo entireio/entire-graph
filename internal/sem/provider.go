@@ -60,6 +60,10 @@ const (
 	// their accented letters (re-keying their IDs), and an undecodable source
 	// reports E_UNSUPPORTED_ENCODING instead of a parse error.
 	//
+	// Revision 38 invalidates cached Rust snapshots that list a MATLAB .m file
+	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
+	// The Rust engine now reads the source of these shared extensions.
+	//
 	// Revision 37: HCL block signatures stop at the block header and
 	// secret-shaped top-level settings show a redaction marker. IDs are
 	// unchanged, but cached snapshots of the same tree must not keep serving
@@ -559,6 +563,10 @@ type FileRecord struct {
 	// UTF-32 byte-order mark, whose terms Git grep cannot match in its bytes.
 	// Search caches carry it, so a warm query needs no scan to find them.
 	ByteOrderMarked bool `json:"-"`
+	// Generated marks a file whose opening comments carry a code generator's
+	// notice. Like Lines it stays off the public wire format; search caches
+	// and stores keep it for ranking.
+	Generated bool `json:"-"`
 }
 
 type ExternalRecord struct {
@@ -982,6 +990,12 @@ func Capabilities() CapabilityReport {
 		languageSet[language] = struct{}{}
 		inventoryOnlyLanguageSet[language] = struct{}{}
 	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			languageSet[language] = struct{}{}
+			inventoryOnlyLanguageSet[language] = struct{}{}
+		}
+	}
 	sort.Strings(extensions)
 	languages := make([]string, 0, len(languageSet))
 	for language := range languageSet {
@@ -1162,6 +1176,11 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 	}
 	for _, language := range specialFilenameLanguages() {
 		mergeLanguageSupport(support, language, languageSpec{language: language}, false)
+	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
+		}
 	}
 	// Rust recognizes additional nominal bases and embedded Go types.
 	// Advertise them only for the active engine. The shared support table
@@ -31096,22 +31115,41 @@ var intentionalSkipFailureCodes = map[string]bool{
 // completenessLevel takes unique flagged source files and eligible source files.
 // It also serves the recorded-file safeguards with a zero failure count.
 func completenessLevel(failures, files, parsedFiles, symbols int) string {
+	level, _ := completenessDecision(failures, files, parsedFiles, symbols)
+	return level
+}
+
+// completenessRule names the case of completenessDecision that set a level, so
+// the reason a report gives (GraphHealthReason) comes from the same decision.
+type completenessRule int
+
+const (
+	completenessRuleNone completenessRule = iota
+	completenessRuleMostUnparsed
+	completenessRuleNoSymbols
+	completenessRuleQuarterFailed
+	completenessRuleQuarterUnparsed
+	completenessRuleThreshold
+)
+
+// completenessDecision is completenessLevel with the rule that decided it.
+func completenessDecision(failures, files, parsedFiles, symbols int) (string, completenessRule) {
 	switch {
 	case files == 0:
 		// Genuinely empty repo/scope — nothing to parse, so "ok" (not "unsafe":
 		// there is no missing coverage to warn about).
-		return "ok"
+		return "ok", completenessRuleNone
 	case parsedFiles*2 < files:
 		// A majority of the discovered files were never parsed — likely an
 		// unsupported-language or mis-scoped run; the graph is missing most of
 		// the repo. Loud "unsafe" so the caller does not trust a partial graph.
-		return "unsafe"
+		return "unsafe", completenessRuleMostUnparsed
 	case parsedFiles > 0 && symbols == 0:
 		// Files were parsed but zero symbols came out — the graph is empty and
 		// unusable even though no hard parse failure occurred.
-		return "degraded"
+		return "degraded", completenessRuleNoSymbols
 	case failures*4 > files:
-		return "unsafe"
+		return "unsafe", completenessRuleQuarterFailed
 	case parsedFiles*4 < files*3:
 		// More than a quarter of the RECORDED files were never parsed. Only an
 		// intentional skip can land here — every other unparsed file leaves no
@@ -31123,11 +31161,11 @@ func completenessLevel(failures, files, parsedFiles, symbols int) string {
 		// reported "ok" with no stderr banner while every trust gate keyed on this
 		// level stayed quiet about 40% of the code. It sits AFTER the failure
 		// ratio so it can never soften an "unsafe".
-		return "degraded"
+		return "degraded", completenessRuleQuarterUnparsed
 	case failures*100 >= files*DegradationThresholdPercent:
-		return "degraded"
+		return "degraded", completenessRuleThreshold
 	default:
-		return "ok"
+		return "ok", completenessRuleNone
 	}
 }
 

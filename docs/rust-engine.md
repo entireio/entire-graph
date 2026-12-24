@@ -133,6 +133,17 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
 git diff -- internal/sem/testdata
 ```
 
+Goldens record what the engine does, not what is right. The ground-truth
+checks in `internal/cli/groundtruth_test.go` score the engine against answers
+that `internal/groundtruth` derives from its own generated fixtures: a seeded
+layered TypeScript and Python module graph in which every module reuses the
+same function names, and a fixed list of call shapes with the CALLS edges that
+must and must not exist. They compare import edges, call edges and
+`impact --depth all` dependents exactly. A known wrong answer is listed in
+`internal/groundtruth/gaps.txt`; when a change fixes it, the test fails until
+the entry is removed. Record a gap only for a wrong answer `main` already
+gives, never for a regression a change introduces.
+
 ## Component support
 
 Rust indexes Svelte scripts and Astro front matter by default. The Go

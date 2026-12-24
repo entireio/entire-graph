@@ -1120,7 +1120,7 @@ func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string,
 }
 
 // files is nil for the whole tree before exclusions. Scoped callers must never pass an empty batch.
-func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string) ([]string, error) {
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string, extra ...string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -1144,6 +1144,7 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	} else {
 		args = append(args, "-i", "-F", "-l")
 	}
+	args = append(args, extra...)
 	// Windows passes arguments as UTF-16, so a pattern that is not UTF-8
 	// (such as a byte-order mark) would reach Git as U+FFFD. Such patterns
 	// go to Git on stdin, byte for byte, one per line.

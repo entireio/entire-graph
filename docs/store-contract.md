@@ -72,6 +72,8 @@ symbol columns `name_fold`, `qname_fold` and `container_id` and the
 The optional internal `byte_order_marked_files` meta key lists the files whose
 bytes start with a UTF-16 or UTF-32 byte-order mark, so a warm query need not
 scan for them. A store without it is still read; the query then scans.
+The optional internal `generated_files` meta key lists the IDs of files whose
+opening comments carry a code generator's notice, for search ranking.
 This does not change provider schema 1.x or symbol identity. Release this contract
 before the Brain consumer that retires its duplicate code graph.
 

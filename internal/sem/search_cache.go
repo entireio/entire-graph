@@ -125,10 +125,13 @@ type cachedSearchSnapshot struct {
 	// ByteOrderMarkedFiles are the IDs of files recorded as starting with a
 	// byte-order mark (FileRecord.ByteOrderMarked); ByteOrderMarksRecorded
 	// says the list is complete, so a warm query need not scan for them.
-	ByteOrderMarkedFiles   []string                         `json:"byte_order_marked_files,omitempty"`
-	ByteOrderMarksRecorded bool                             `json:"byte_order_marks_recorded,omitempty"`
-	LocalSymbolIDs         []string                         `json:"local_symbol_ids,omitempty"`
-	SymbolByteRanges       map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
+	ByteOrderMarkedFiles   []string `json:"byte_order_marked_files,omitempty"`
+	ByteOrderMarksRecorded bool     `json:"byte_order_marks_recorded,omitempty"`
+	// GeneratedFiles lists the IDs of files whose opening comments carry a
+	// code generator's notice (FileRecord.Generated).
+	GeneratedFiles   []string                         `json:"generated_files,omitempty"`
+	LocalSymbolIDs   []string                         `json:"local_symbol_ids,omitempty"`
+	SymbolByteRanges map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
 	// A nested declaration may be visible in only part of its container.
 	// Replaying a selective search needs the same lexical range as a cold scan.
 	SymbolJSBlocks               map[string][2]uint32 `json:"symbol_js_blocks,omitempty"`
@@ -1042,6 +1045,9 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 		if file.ByteOrderMarked {
 			cache.ByteOrderMarkedFiles = append(cache.ByteOrderMarkedFiles, file.ID)
 		}
+		if file.Generated {
+			cache.GeneratedFiles = append(cache.GeneratedFiles, file.ID)
+		}
 		if file.Lines == 0 {
 			continue
 		}
@@ -1133,9 +1139,14 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 	for _, id := range cache.ByteOrderMarkedFiles {
 		marked[id] = true
 	}
+	generated := make(map[string]bool, len(cache.GeneratedFiles))
+	for _, id := range cache.GeneratedFiles {
+		generated[id] = true
+	}
 	for index := range cache.Snapshot.Files {
 		cache.Snapshot.Files[index].Lines = cache.FileLines[cache.Snapshot.Files[index].ID]
 		cache.Snapshot.Files[index].ByteOrderMarked = marked[cache.Snapshot.Files[index].ID]
+		cache.Snapshot.Files[index].Generated = generated[cache.Snapshot.Files[index].ID]
 	}
 
 	localIDs := make(map[string]bool, len(cache.LocalSymbolIDs))

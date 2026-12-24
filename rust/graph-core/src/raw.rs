@@ -95,10 +95,15 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             }
             Err(problem) => undecoded = Some(crate::encoding::diagnostic(&path, problem)),
         }
-        let language = if (language == "V" && path.to_ascii_lowercase().ends_with(".v"))
-            || (language == "Puppet" && path.to_ascii_lowercase().ends_with(".pp"))
+        let lower = path.to_ascii_lowercase();
+        let language = if let Some(refined) =
+            crate::inventory::shared_extension_language(&path, &language, &content)
         {
-            crate::inventory::classify_content(&language, &content).to_owned()
+            refined.to_owned()
+        } else if (language == "V" && lower.ends_with(".v"))
+            || (language == "Puppet" && lower.ends_with(".pp"))
+        {
+            crate::inventory::classify_content(&path, &language, &content).to_owned()
         } else {
             language
         };
@@ -185,6 +190,41 @@ mod tests {
         assert_eq!(replies[1]["sequence"], 2);
         assert_eq!(replies[1]["failures"], serde_json::json!([]));
         assert_eq!(replies[1]["warnings"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn shared_extensions_follow_content_in_changes() {
+        let mut input = Vec::new();
+        for request in [
+            [
+                "foo.m",
+                "Objective-C",
+                "function y = foo(x)\n  y = x;\nend\n",
+            ],
+            [
+                "ctrl.m",
+                "Objective-C",
+                "@implementation Foo\n- (int)bar { return 1; }\n@end\n",
+            ],
+            ["shader.fs", "F#", "#version 330\nvoid main() {}\n"],
+            ["a.fs", "F#", "module M\nlet f x = x + 1\n"],
+        ] {
+            for field in request {
+                input.extend((field.len() as u32).to_le_bytes());
+                input.extend(field.as_bytes());
+            }
+        }
+        let mut output = Vec::new();
+        serve(&input[..], &mut output).unwrap();
+        let replies: Vec<_> = serde_json::Deserializer::from_slice(&output)
+            .into_iter::<serde_json::Value>()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let languages: Vec<_> = replies.iter().map(|r| r["language"].clone()).collect();
+        assert_eq!(languages, ["MATLAB", "Objective-C", "GLSL", "F#"]);
+        for reply in &replies {
+            assert_eq!(reply["failures"], serde_json::json!([]), "{reply}");
+        }
     }
 
     #[test]
