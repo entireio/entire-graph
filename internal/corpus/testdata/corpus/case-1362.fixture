@@ -1,0 +1,17 @@
+fixture-archive v1
+file ".gitignore" 6
+venv/
+
+file "node_modules/x/i.js" 16
+function nm(){}
+
+file "src/main.py" 59
+def main():
+    return helper()
+def helper():
+    return 1
+
+file "venv/lib/pkg/mod.py" 28
+def venv_fn():
+    return 1
+

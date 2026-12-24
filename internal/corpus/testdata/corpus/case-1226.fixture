@@ -1,0 +1,11 @@
+fixture-archive v1
+file "b.py" 38
+from pkg import f
+
+def run():
+    f()
+
+file "pkg/__init__.py" 22
+def f():
+    return 2
+

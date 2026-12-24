@@ -1,0 +1,32 @@
+fixture-archive v1
+file "expr/nodes.go" 228
+package expr
+
+type pluginContextProvider interface {
+	GetWithDataSource(uid string) error
+}
+
+type DSNode struct {
+	provider pluginContextProvider
+}
+
+func (d *DSNode) Execute() error {
+	return d.provider.GetWithDataSource("x")
+}
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "plugincontext/p.go" 208
+package plugincontext
+
+type Provider struct{}
+
+func (p *Provider) GetWithDataSource(uid string) error { return nil }
+
+type Second struct{}
+
+func (p *Second) GetWithDataSource(uid string) error { return nil }
+

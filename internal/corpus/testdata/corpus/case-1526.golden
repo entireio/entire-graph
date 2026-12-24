@@ -1,0 +1,79 @@
+stats files=5 parsed=5 symbols=23 relations=48 partial_failures=0 completeness=ok
+languages C++=semantic Kotlin=semantic Ruby=semantic Scala=semantic Swift=semantic
+file "a.cpp" C++
+file "a.kt" Kotlin
+file "a.rb" Ruby
+file "a.scala" Scala
+file "a.swift" Swift
+symbol C++:a.cpp:class:Base 1-4 "class Base"
+symbol C++:a.cpp:method:Base.go#sig:1c5264bf6848bd4a 3-3 "virtual void go()" qualified "Base.go" in C++:a.cpp:class:Base
+symbol C++:a.cpp:class:Kid 5-10 "class Kid : public Base"
+symbol C++:a.cpp:method:Kid.run 7-9 "void run()" qualified "Kid.run" in C++:a.cpp:class:Kid
+symbol Kotlin:a.kt:class:Base 1-3 "open class Base"
+symbol Kotlin:a.kt:method:Base.go 2-2 "open fun go()" qualified "Base.go" in Kotlin:a.kt:class:Base
+symbol Kotlin:a.kt:interface:Shape 4-4 "interface Shape"
+symbol Kotlin:a.kt:class:Kid 5-9 "class Kid : Base(), Shape"
+symbol Kotlin:a.kt:method:Kid.run 6-8 "fun run()" qualified "Kid.run" in Kotlin:a.kt:class:Kid
+symbol Ruby:a.rb:class:Base 1-3 "class Base"
+symbol Ruby:a.rb:method:Base.go 2-2 "def go; end" qualified "Base.go" in Ruby:a.rb:class:Base
+symbol Ruby:a.rb:class:Kid 4-8 "class Kid < Base"
+symbol Ruby:a.rb:method:Kid.run 5-7 "def run" qualified "Kid.run" in Ruby:a.rb:class:Kid
+symbol Scala:a.scala:trait:Shape 1-1 "trait Shape"
+symbol Scala:a.scala:class:Base 2-4 "class Base"
+symbol Scala:a.scala:method:Base.go 3-3 "def go(): Unit =" qualified "Base.go" in Scala:a.scala:class:Base
+symbol Scala:a.scala:class:Kid 5-9 "class Kid extends Base with Shape"
+symbol Scala:a.scala:method:Kid.run 6-8 "def run(): Unit =" qualified "Kid.run" in Scala:a.scala:class:Kid
+symbol Swift:a.swift:protocol:Shape 1-1 "protocol Shape"
+symbol Swift:a.swift:class:Base 2-4 "class Base"
+symbol Swift:a.swift:method:Base.go 3-3 "func go()" qualified "Base.go" in Swift:a.swift:class:Base
+symbol Swift:a.swift:class:Kid 5-9 "class Kid: Base, Shape"
+symbol Swift:a.swift:method:Kid.run 6-8 "func run()" qualified "Kid.run" in Swift:a.swift:class:Kid
+CONSTRUCTS C++:a.cpp:method:Kid.run -> C++:a.cpp:class:Base exact 0.92 file/symbol
+CONSTRUCTS Kotlin:a.kt:method:Kid.run -> Kotlin:a.kt:class:Base exact 0.92 file/symbol
+CONSTRUCTS Scala:a.scala:method:Kid.run -> Scala:a.scala:class:Base exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:method:Kid.run -> Swift:a.swift:class:Base exact 0.92 file/symbol
+CONTAINS C++:a.cpp:class:Base -> C++:a.cpp:method:Base.go#sig:1c5264bf6848bd4a exact 1 file/symbol
+CONTAINS C++:a.cpp:class:Kid -> C++:a.cpp:method:Kid.run exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Base -> Kotlin:a.kt:method:Base.go exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Kid -> Kotlin:a.kt:method:Kid.run exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Base -> Ruby:a.rb:method:Base.go exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Kid -> Ruby:a.rb:method:Kid.run exact 1 file/symbol
+CONTAINS Scala:a.scala:class:Base -> Scala:a.scala:method:Base.go exact 1 file/symbol
+CONTAINS Scala:a.scala:class:Kid -> Scala:a.scala:method:Kid.run exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.go exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Kid -> Swift:a.swift:method:Kid.run exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Base exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Kid exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Base.go#sig:1c5264bf6848bd4a exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Kid.run exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Base exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Kid exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:interface:Shape exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Base.go exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Kid.run exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Base exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Kid exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Base.go exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Kid.run exact 1 file/symbol
+DEFINES file:a.scala -> Scala:a.scala:class:Base exact 1 file/symbol
+DEFINES file:a.scala -> Scala:a.scala:class:Kid exact 1 file/symbol
+DEFINES file:a.scala -> Scala:a.scala:method:Base.go exact 1 file/symbol
+DEFINES file:a.scala -> Scala:a.scala:method:Kid.run exact 1 file/symbol
+DEFINES file:a.scala -> Scala:a.scala:trait:Shape exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Base exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Kid exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Base.go exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Kid.run exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:protocol:Shape exact 1 file/symbol
+EXTENDS C++:a.cpp:class:Kid -> C++:a.cpp:class:Base exact 0.9 file/symbol
+EXTENDS Kotlin:a.kt:class:Kid -> Kotlin:a.kt:class:Base exact 0.9 file/symbol
+EXTENDS Scala:a.scala:class:Kid -> Scala:a.scala:class:Base exact 0.9 file/symbol
+EXTENDS Swift:a.swift:class:Kid -> Swift:a.swift:class:Base exact 0.9 file/symbol
+IMPLEMENTS Kotlin:a.kt:class:Kid -> Kotlin:a.kt:interface:Shape exact 0.9 file/symbol
+IMPLEMENTS Scala:a.scala:class:Kid -> Scala:a.scala:trait:Shape exact 0.9 file/symbol
+IMPLEMENTS Swift:a.swift:class:Kid -> Swift:a.swift:protocol:Shape exact 0.9 file/symbol
+INHERITS C++:a.cpp:class:Kid -> C++:a.cpp:class:Base exact 0.9 file/symbol
+INHERITS Kotlin:a.kt:class:Kid -> Kotlin:a.kt:class:Base exact 0.9 file/symbol
+INHERITS Scala:a.scala:class:Kid -> Scala:a.scala:class:Base exact 0.9 file/symbol
+INHERITS Swift:a.swift:class:Kid -> Swift:a.swift:class:Base exact 0.9 file/symbol
+records sha256 a1023dd56259584ddee6021057b920c3dabc02b26faa457175e409f7745198bc

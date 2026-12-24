@@ -1,0 +1,102 @@
+fixture-archive v1
+file "F.cs" 236
+using System;
+namespace Demo {
+  public class GMarkAttribute : Attribute { }
+  public class GDep { }
+  [GMark]
+  public class GHolder {
+    private GDep dep;
+    public GDep Prop { get; set; }
+    [GMark]
+    public void Go() { }
+  }
+}
+
+file "F.java" 249
+package demo;
+import java.lang.annotation.*;
+@Retention(RetentionPolicy.RUNTIME)
+@interface FMark { String value() default ""; }
+class FDep { }
+class FHolder {
+  private FDep dep;
+  private java.util.List<FDep> deps;
+  @FMark("x")
+  void go() { }
+}
+
+file "f.cpp" 67
+class QDep {};
+class QHolder {
+public:
+  QDep dep;
+  QDep *ptr;
+};
+
+file "f.go" 82
+package demo
+
+type MDep struct{}
+type MHolder struct {
+	Dep  MDep
+	Deps []*MDep
+}
+
+file "f.kt" 71
+package demo
+
+class NDep
+
+class NHolder {
+    lateinit var dep: NDep
+}
+
+file "f.php" 77
+<?php
+namespace Demo;
+class PDep {}
+class PHolder {
+    private PDep $dep;
+}
+
+file "f.py" 173
+from dataclasses import dataclass
+
+
+def kmark(fn):
+    return fn
+
+
+class KDep:
+    pass
+
+
+@dataclass
+class KHolder:
+    dep: KDep
+
+    @kmark
+    def go(self):
+        pass
+
+file "f.rs" 54
+pub struct LDep;
+pub struct LHolder { pub dep: LDep }
+
+file "f.swift" 52
+class ODep { }
+class OHolder {
+    var dep: ODep?
+}
+
+file "f.ts" 150
+export class HDep {}
+export function hmark(t: any) { return t; }
+export class HHolder {
+  dep!: HDep;
+  deps: HDep[] = [];
+  @hmark
+  go(): void {}
+}
+

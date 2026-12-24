@@ -1,0 +1,8 @@
+fixture-archive v1
+file ".kb/k.ts" 43
+export function kb(): number { return 1; }
+
+file "src/a.ts" 80
+import { kb } from "../.kb/k";
+export function useKb(): number { return kb(); }
+

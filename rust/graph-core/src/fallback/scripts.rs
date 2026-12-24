@@ -54,6 +54,8 @@ pub(crate) fn unclassified_input(path: &str, lang: &str, data: &[u8], size: usiz
                         .map(str::trim)
                         .any(|line| !line.is_empty() && !line.starts_with('#')))
         }
+        // A Virtual Hard Disk image shares .vhd; source text holds no NUL byte.
+        "VHDL" if ext.eq_ignore_ascii_case("vhd") => data[..data.len().min(8000)].contains(&0),
         _ => false,
     }
 }

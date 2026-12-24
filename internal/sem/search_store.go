@@ -167,6 +167,7 @@ type searchStoreMeta struct {
 	ParseMetadata   bool    `json:"parse_metadata,omitempty"`
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
+	HasGenerated    bool    `json:"has_generated_files,omitempty"`
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -214,6 +215,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		ParseMetadata:   cache.ParseMetadata,
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
+		HasGenerated:    len(cache.GeneratedFiles) > 0,
 		CacheVersion:    cache.CacheVersion,
 		ProviderVersion: cache.ProviderVersion,
 		Commit:          cache.Commit,
@@ -232,6 +234,9 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	if meta.HasJSOwners {
 		metaValues["js_object_owners"] = cache.SymbolJSObjectOwners
+	}
+	if meta.HasGenerated {
+		metaValues["generated_files"] = cache.GeneratedFiles
 	}
 	if meta.HasCPP {
 		// Read only for complete loads so a focused lookup need not decode
@@ -387,6 +392,19 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	if _, err := putMeta.ExecContext(ctx, "relation_type_counts", string(encodedCounts)); err != nil {
 		return err
 	}
+	if cache.ByteOrderMarksRecorded {
+		marked := cache.ByteOrderMarkedFiles
+		if marked == nil {
+			marked = []string{}
+		}
+		encodedMarked, err := json.Marshal(marked)
+		if err != nil {
+			return err
+		}
+		if _, err := putMeta.ExecContext(ctx, searchStoreByteOrderMarkedKey, string(encodedMarked)); err != nil {
+			return err
+		}
+	}
 
 	if _, err := tx.ExecContext(ctx, searchStoreFocusIndexes); err != nil {
 		return err
@@ -482,6 +500,9 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 		return cachedSearchSnapshot{}, err
 	}
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
+		return cachedSearchSnapshot{}, err
+	}
+	if err := readSearchStoreGenerated(ctx, db, meta, &cache); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
 
@@ -593,6 +614,15 @@ func readSearchStoreMetaKey(ctx context.Context, db *sql.DB, key string, value a
 	return json.Unmarshal([]byte(encoded), value)
 }
 
+// readSearchStoreGenerated restores FileRecord.Generated's source list; both
+// the full and the focused load read it.
+func readSearchStoreGenerated(ctx context.Context, db *sql.DB, meta searchStoreMeta, cache *cachedSearchSnapshot) error {
+	if !meta.HasGenerated {
+		return nil
+	}
+	return readSearchStoreMetaKey(ctx, db, "generated_files", &cache.GeneratedFiles)
+}
+
 type rowScanner func(dest ...any) error
 
 // The row decoders below are shared by the full load (loadSearchStore) and the
@@ -600,9 +630,28 @@ type rowScanner func(dest ...any) error
 // decoded byte for byte as the full snapshot's are. Each *Columns constant is
 // the column list its scanner reads, in order.
 
+// searchStoreByteOrderMarkedKey holds the JSON list of file IDs recorded as
+// starting with a byte-order mark. A store written without it leaves the marks
+// unknown, and search scans for them instead.
+const searchStoreByteOrderMarkedKey = "byte_order_marked_files"
+
 // readSearchStoreFiles appends every file row, in snapshot order, with its
-// line count restored into FileLines.
+// line count restored into FileLines and its byte-order-mark record.
 func readSearchStoreFiles(ctx context.Context, db *sql.DB, cache *cachedSearchSnapshot) error {
+	var encoded string
+	switch err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, searchStoreByteOrderMarkedKey).Scan(&encoded); {
+	case err == nil:
+		if err := json.Unmarshal([]byte(encoded), &cache.ByteOrderMarkedFiles); err != nil {
+			return err
+		}
+		if len(cache.ByteOrderMarkedFiles) == 0 {
+			// The cache entry omits an empty list; read it back the same way.
+			cache.ByteOrderMarkedFiles = nil
+		}
+		cache.ByteOrderMarksRecorded = true
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
 	return scanSearchStoreRows(ctx, db, `SELECT lines, record FROM files ORDER BY rowid`, func(scan rowScanner) error {
 		var record string
 		var lines int
@@ -1007,14 +1056,28 @@ const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 // store this run could not write while the graph it built is complete;
 // CacheEntryRebuiltCode, an unreadable cache entry this run rebuilt; and
 // SnapshotNotCachedCode, a snapshot `index` did not store because a parse
-// timeout belongs to the run. Renderers keep such a warning out of every coverage and
+// timeout belongs to the run; and HeadWorktreeDiffersCode and
+// HeadDriftUncheckedCode, a file a `--head` answer quoted that differs in the
+// working tree, or a count of such files it could not compare. Renderers keep such a warning out of every coverage and
 // completeness count and print it after the answer instead: neighbors,
 // impact and query through writeRunWarningLines, def with its own lines,
 // and explain through its own text path. The prompt-context
 // hook's clean() (scripts/entire-graph-prompt-context.py) matches the same codes.
 func IsRunWarning(code string) bool {
-	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode
+	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode ||
+		code == HeadWorktreeDiffersCode || code == HeadDriftUncheckedCode
 }
+
+// HeadWorktreeDiffersCode is the run warning a `--head` answer carries for each
+// file it located or quoted whose working-tree content differs from the
+// committed tree it read. The graph is complete for that tree; the warning says
+// the code shown for that file is the committed version, not the one on disk.
+const HeadWorktreeDiffersCode = "W_HEAD_WORKTREE_DIFFERS"
+
+// HeadDriftUncheckedCode is the run warning a `--head` answer carries when its
+// drift check (HeadWorktreeDiffersCode) could not compare some of the answer's
+// files: past its file or byte bound, or unreadable. Detail gives the count.
+const HeadDriftUncheckedCode = "W_HEAD_DRIFT_UNCHECKED"
 
 // withSearchStoreUnavailable is how every sidecar write site reports its
 // failure: snapshot with a SearchStoreUnavailableCode header warning appended,

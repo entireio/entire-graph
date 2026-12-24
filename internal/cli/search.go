@@ -330,8 +330,13 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 							if _, err := io.WriteString(replayOut, searchEchoHeader(flags.Query, state.Query)); err != nil {
 								return err
 							}
-							_, err := io.WriteString(replayOut, state.Payload)
-							return err
+							if _, err := io.WriteString(replayOut, state.Payload); err != nil {
+								return err
+							}
+							// The stored payload quotes the committed tree as it was; a file edited since
+							// is named now, as on a live --head answer, outside the stored bytes.
+							drift := withHeadDriftWarnings(ctx, repo, finalScope.Tree, nil, func() []string { return state.AnswerPaths })
+							return writeRunWarningLines(opts.Stdout, []byte(state.Payload), drift)
 						}
 					}
 					// The candidate passed the first identity bracket but failed either path
@@ -341,7 +346,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 			}
 		}
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	contextBudget := flags.MaxContextBytes
 	// Agent output has a much smaller wire representation than the public JSON
 	// response. Keep full snippets until that representation is budgeted below.
@@ -400,6 +405,12 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if err := response.Validate(); err != nil {
 		return err
 	}
+	// The answer's own files, without the ones its diagnostics name. Kept for the session record, so
+	// a replay checks the same files a live answer does.
+	answerPaths := func() []string { return searchAnswerPaths(response) }
+	if !flags.Worktree {
+		response.Warnings = withHeadDriftWarnings(ctx, response.RepoRoot, response.Tree, response.Warnings, answerPaths)
+	}
 	// With a session active the payload is teed, so the echo replays the exact bytes this call
 	// handed the agent — the stored answer is the rendered output, not a re-render of the response.
 	out := opts.Stdout
@@ -432,7 +443,8 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		// A one-word query that found nothing may name a symbol in a file the
 		// graph skips. Like the warnings, this sits outside the answer.
 		if query := strings.TrimSpace(flags.Query); len(response.Results) == 0 && query != "" && !strings.ContainsAny(query, " \t\n") {
-			writeSkippedMentions(opts.Stdout, query, skippedMentions(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, query))
+			mentions, total := skippedMentions(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, response.PartialFailures, query)
+			writeSkippedMentions(opts.Stdout, query, mentions, total)
 		}
 	}
 	if session != nil {
@@ -465,10 +477,11 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 					currentPolicy.AllowsReplayPaths(payloadPaths)
 			}
 		}
-		session.record(
+		session.recordAnswer(
 			flags.Query,
 			payload.Bytes(),
 			payloadPaths,
+			answerPaths(),
 			recordScope,
 			forceSessionReplace,
 			replayable,

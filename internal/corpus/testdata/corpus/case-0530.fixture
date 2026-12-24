@@ -1,0 +1,17 @@
+fixture-archive v1
+file "lib/plain.dart" 17
+void plain() {
+}
+
+file "lib/service.dart" 88
+export 'service_stub.dart' if (dart.library.io) 'service_io.dart';
+import 'plain.dart';
+
+file "lib/service_io.dart" 19
+void connect() {
+}
+
+file "lib/service_stub.dart" 19
+void connect() {
+}
+

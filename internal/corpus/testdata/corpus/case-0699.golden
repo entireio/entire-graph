@@ -1,0 +1,5 @@
+stats files=2 parsed=2 symbols=0 relations=0 partial_failures=0 completeness=degraded
+languages JSON=inventory-only
+file "contracts/events.json" JSON
+file "package.json" JSON
+records sha256 7c5c8f7259a0146c8c39bcc47d99a06854a6a356b66cacda6014bcf9b6c093ff

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.py" 34
+def log(msg):
+    print("a", msg)
+
+file "b.py" 34
+def log(msg):
+    print("b", msg)
+
+file "c.py" 42
+from b import log
+def run():
+    log("x")
+

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "factory.js" 239
+function helper() { return 1; }
+function createApi() {
+  const api = {};
+  api.load = async function load() {
+    return helper();
+  };
+  api.save = function () {
+    return api.load();
+  };
+  return api;
+}
+module.exports = { createApi };
+

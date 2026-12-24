@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/a.ts" 64
+import { b } from '@app/b';
+export function a() { return b(); }
+
+file "src/b.ts" 34
+export function b() { return 1; }
+
+file "tsconfig.app.json" 83
+{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}},"include":["src"]}
+
+file "tsconfig.json" 59
+{"files":[],"references":[{"path":"./tsconfig.app.json"}]}
+

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "Anon.java" 226
+package p;
+public class Anon {
+    void helper() {}
+    void own() {}
+    public void run() { own(); }
+    void register() {
+        Runnable r = new Runnable() {
+            public void run() { helper(); }
+        };
+    }
+}
+

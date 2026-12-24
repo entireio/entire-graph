@@ -1,0 +1,17 @@
+fixture-archive v1
+file "docker-compose.yml" 169
+x-a: &a
+  common:
+    from_a: 1
+x-b: &b
+  common:
+    from_b: 2
+services:
+  web:
+    <<: [*a, *b]
+    image: nginx
+  db:
+    image: postgres
+    depends_on:
+      - web
+

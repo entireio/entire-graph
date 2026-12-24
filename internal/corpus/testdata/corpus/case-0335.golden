@@ -1,0 +1,25 @@
+stats files=4 parsed=4 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "foo.ts" TypeScript
+file "main.ts" TypeScript
+file "other.ts" TypeScript
+file "queue.ts" TypeScript
+symbol TypeScript:foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:main.ts:function:loadFoo 1-4 "async function loadFoo()"
+symbol TypeScript:main.ts:function:loadQueue 5-7 "function loadQueue()"
+symbol TypeScript:main.ts:function:loadNs 8-11 "async function loadNs()"
+symbol TypeScript:other.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:queue.ts:function:bar 1-1 "function bar()"
+CALLS TypeScript:main.ts:function:loadFoo -> TypeScript:foo.ts:function:foo import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:loadNs -> TypeScript:queue.ts:function:bar import_resolved 0.84 module/symbol
+CALLS TypeScript:main.ts:function:loadQueue -> TypeScript:queue.ts:function:bar import_resolved 0.84 module/symbol
+DATA_FLOWS TypeScript:foo.ts:function:foo -> TypeScript:main.ts:function:loadFoo import_resolved 0.75 module/symbol
+DEFINES file:foo.ts -> TypeScript:foo.ts:function:foo exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:loadFoo exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:loadNs exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:loadQueue exact 1 file/symbol
+DEFINES file:other.ts -> TypeScript:other.ts:function:foo exact 1 file/symbol
+DEFINES file:queue.ts -> TypeScript:queue.ts:function:bar exact 1 file/symbol
+IMPORTS file:main.ts -> file:foo.ts import_resolved 0.95 module/file
+IMPORTS file:main.ts -> file:queue.ts import_resolved 0.95 module/file
+records sha256 98674c4636481cecd90a1dc4d91793bd0cb2a20bd6b91c2289184991fc30c81c

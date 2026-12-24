@@ -43,6 +43,10 @@
 /internal/cli/testdata/impact_default.json.golden text eol=lf
 /internal/cli/testdata/impact_default.text.golden text eol=lf
 
+# The grammar-pin corpus pins declarations by byte span and line, and a CR
+# changes what a grammar sees, so every corpus file checks out as written.
+/rust/graph-core/tests/testdata/grammar-pin/** text eol=lf
+
 # The NDJSON goldens are compared through normalizeSnapshotText
 # (internal/sem/golden_test.go), which strips CR before the comparison, and the
 # verify-block goldens hold hashes of freshly rendered output in JSON that is
@@ -51,3 +55,8 @@
 # a CR, and Git leaves it alone as binary. `git add --renormalize .` therefore
 # rewrites nothing under these rules, which is the proof that they change
 # checkout only and never content.
+
+# The fixture corpus (internal/corpus) is byte-exact: each archive states the
+# length of every file it holds, and each golden is compared byte for byte.
+# A CRLF checkout would change both, so Git must never convert them.
+/internal/corpus/testdata/** -text

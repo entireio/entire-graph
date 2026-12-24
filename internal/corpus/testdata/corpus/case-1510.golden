@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=10 relations=18 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "main.ts" TypeScript
+file "util.ts" TypeScript
+symbol TypeScript:main.ts:function:run 2-2 "function run(a: number[])"
+symbol TypeScript:main.ts:function:viaAlias 3-3 "function viaAlias(a: number[])"
+symbol TypeScript:main.ts:variable:handlers 4-4 "handlers = { t: transform }"
+symbol TypeScript:main.ts:function:shadow 5-5 "function shadow()"
+symbol TypeScript:main.ts:function:transform 5-5 "transform = (x: number) =>"
+symbol TypeScript:main.ts:function:timer 6-6 "function timer()"
+symbol TypeScript:main.ts:function:direct 7-7 "function direct()"
+symbol TypeScript:util.ts:function:transform 1-1 "function transform(x: number)"
+symbol TypeScript:util.ts:function:other 2-2 "function other(x: number)"
+symbol TypeScript:util.ts:function:third 3-3 "function third()"
+CALLS TypeScript:main.ts:function:direct -> TypeScript:util.ts:function:transform import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:run -> TypeScript:util.ts:function:transform import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:shadow -> TypeScript:main.ts:function:transform exact 0.92 file/symbol
+CALLS TypeScript:main.ts:function:timer -> TypeScript:util.ts:function:third import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:viaAlias -> TypeScript:util.ts:function:other import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:util.ts:function:transform -> TypeScript:main.ts:function:direct import_resolved 0.75 module/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:direct exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:shadow exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:timer exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:transform exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:viaAlias exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:variable:handlers exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:other exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:third exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:transform exact 1 file/symbol
+IMPORTS file:main.ts -> file:util.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:main.ts:function:shadow -> TypeScript:main.ts:function:transform pattern 1 workspace/symbol
+records sha256 7634fd2753be3a36fad46c2ca711dcbf9b85ac11d491df409c4b04319fad59dc

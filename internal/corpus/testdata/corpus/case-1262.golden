@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "app/menu.tsx" TypeScript
+file "app/menu2.tsx" TypeScript
+file "pkgA/Palette.tsx" TypeScript
+external external:import:lucide-react import "lucide-react"
+external external:symbol:lucide-react.Palette symbol "lucide-react.Palette"
+symbol TypeScript:app/menu.tsx:function:Menu 3-7 "function Menu()"
+symbol TypeScript:app/menu.tsx:function:render 8-8 "function render(x: any)"
+symbol TypeScript:app/menu2.tsx:function:Menu2 3-5 "function Menu2()"
+symbol TypeScript:pkgA/Palette.tsx:function:Palette 1-1 "function Palette()"
+CALLS TypeScript:app/menu.tsx:function:Menu -> external:symbol:lucide-react.Palette import_external 0.78 external/external
+CALLS TypeScript:app/menu.tsx:function:Menu -> TypeScript:app/menu.tsx:function:render exact 0.92 file/symbol
+CALLS TypeScript:app/menu2.tsx:function:Menu2 -> TypeScript:pkgA/Palette.tsx:function:Palette import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:pkgA/Palette.tsx:function:Palette -> TypeScript:app/menu2.tsx:function:Menu2 import_resolved 0.75 module/symbol
+DEFINES file:app/menu.tsx -> TypeScript:app/menu.tsx:function:Menu exact 1 file/symbol
+DEFINES file:app/menu.tsx -> TypeScript:app/menu.tsx:function:render exact 1 file/symbol
+DEFINES file:app/menu2.tsx -> TypeScript:app/menu2.tsx:function:Menu2 exact 1 file/symbol
+DEFINES file:pkgA/Palette.tsx -> TypeScript:pkgA/Palette.tsx:function:Palette exact 1 file/symbol
+IMPORTS file:app/menu.tsx -> external:import:lucide-react name_only 0.8 external/external
+IMPORTS file:app/menu2.tsx -> file:pkgA/Palette.tsx import_resolved 0.95 module/file
+records sha256 d2dcb8ddc750f613d1aeb2327e209c9da262d4c8c683364bf6e6e8d5b197a8cb

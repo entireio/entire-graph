@@ -1,0 +1,17 @@
+fixture-archive v1
+file "src/app.py" 65
+from src.pay import charge
+
+def checkout():
+    return charge(5)
+
+file "src/pay.py" 42
+def charge(amount):
+    return amount * 2
+
+file "tests/test_pay.py" 73
+from src.pay import charge
+
+def test_charge():
+    assert charge(1) == 2
+

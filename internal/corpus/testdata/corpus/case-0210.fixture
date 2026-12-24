@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.php" 284
+<?php
+class Base {}
+class Builder extends Base {
+    public function make(): self { return new Builder(); }
+    public static function create(): STATIC { return new static(); }
+    public function base(): parent { return $this; }
+    public function other(): Base { return $this; }
+}
+

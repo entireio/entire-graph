@@ -1,0 +1,20 @@
+stats files=4 parsed=4 symbols=3 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "barrel.ts" TypeScript
+file "impl.ts" TypeScript
+file "named.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:impl.ts:function:x 1-1 "function x()"
+symbol TypeScript:impl.ts:function:y 2-2 "function y()"
+symbol TypeScript:use.ts:function:u 3-3 "function u()"
+CALLS TypeScript:use.ts:function:u -> TypeScript:impl.ts:function:x import_resolved 0.86 module/symbol
+CALLS TypeScript:use.ts:function:u -> TypeScript:impl.ts:function:y import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:impl.ts:function:x -> TypeScript:use.ts:function:u import_resolved 0.75 module/symbol
+DEFINES file:impl.ts -> TypeScript:impl.ts:function:x exact 1 file/symbol
+DEFINES file:impl.ts -> TypeScript:impl.ts:function:y exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:u exact 1 file/symbol
+IMPORTS file:barrel.ts -> file:impl.ts import_resolved 0.95 module/file
+IMPORTS file:named.ts -> file:impl.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:barrel.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:named.ts import_resolved 0.95 module/file
+records sha256 b6cb24994ba5474ec929562c5029d6ed99d88f6beb378604da1c87ca2105c818

@@ -25,18 +25,30 @@ func (encoder *SCIPSnapshotEncoder) ConfigureSnapshot(options *ProviderSnapshotO
 // document index. All profiles supply file boundaries. Only an acknowledged
 // full-profile companion can begin a measured stream and add site frames.
 type scipSiteSink struct {
-	fileEnd func(path string, lines int, column int32)
+	fileEnd func(path string, bounds scipSourceBounds)
 	begin   func()
 	add     func(scipEdge, string, scipWireSites, uint32, uint32) error
 }
 
-func (encoder *SCIPSnapshotEncoder) recordFileEnd(path string, lines int, column int32) {
+type scipSourceBounds struct {
+	bytes, lines int
+	column       int32
+}
+
+func (encoder *SCIPSnapshotEncoder) recordFileEnd(path string, bounds scipSourceBounds) {
+	// The encoder has its own copy of the emitted file record. Only its
+	// range checks use decoded sizes, even for non-UTF-8 source files.
+	file := encoder.files[path]
+	if file.Bytes != bounds.bytes || file.Lines != bounds.lines {
+		file.Bytes, file.Lines = bounds.bytes, bounds.lines
+		encoder.files[path] = file
+	}
 	// sourceLineCount counts a nonempty final fragment as a whole line.
 	// A trailing LF instead puts EOF at column zero of the next line.
-	if column > 0 {
-		lines--
+	if bounds.column > 0 {
+		bounds.lines--
 	}
-	encoder.fileEnds[path] = scippb.Position{Line: int32(lines), Character: column}
+	encoder.fileEnds[path] = scippb.Position{Line: int32(bounds.lines), Character: bounds.column}
 }
 
 func (encoder *SCIPSnapshotEncoder) beginSCIPSites() {

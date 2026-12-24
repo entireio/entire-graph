@@ -1,0 +1,20 @@
+stats files=5 parsed=5 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "other/__init__.py" Python
+file "other/service.py" Python
+file "pkg/__init__.py" Python
+file "pkg/service.py" Python
+symbol Python:app.py:function:register 5-7 "def register(payload)"
+symbol Python:other/service.py:function:ping 1-2 "def ping()"
+symbol Python:pkg/service.py:function:register_user 1-2 "def register_user(name)"
+CALLS Python:app.py:function:register -> Python:other/service.py:function:ping import_resolved 0.86 module/symbol
+CALLS Python:app.py:function:register -> Python:pkg/service.py:function:register_user import_resolved 0.86 module/symbol
+DEFINES file:app.py -> Python:app.py:function:register exact 1 file/symbol
+DEFINES file:other/service.py -> Python:other/service.py:function:ping exact 1 file/symbol
+DEFINES file:pkg/service.py -> Python:pkg/service.py:function:register_user exact 1 file/symbol
+IMPORTS file:app.py -> file:other/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app.py -> file:other/service.py import_resolved 0.88 module/file
+IMPORTS file:app.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app.py -> file:pkg/service.py import_resolved 0.88 module/file
+records sha256 65a1dabb4149c8f594f93663d6cdd42abac3918b17846ebc618b65dccc3d094a

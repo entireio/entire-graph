@@ -1,0 +1,14 @@
+fixture-archive v1
+file "lib.js" 77
+export function create(o) { return o; }
+export function ping() { return 1; }
+
+file "service.js" 162
+import { create, ping } from "./lib";
+export const Service = create({
+  methods: {
+    run() { return ping(); },
+    async refresh() { return ping(); },
+  },
+});
+

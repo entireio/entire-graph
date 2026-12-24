@@ -1,0 +1,28 @@
+stats files=4 parsed=4 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic
+file "lib.js" JavaScript
+file "lib.py" Python
+file "main.js" JavaScript
+file "script.py" Python
+external external:import:lib.setup import "lib.setup"
+external external:import:lib.train import "lib.train"
+symbol JavaScript:lib.js:function:boot 1-1 "function boot()"
+symbol Python:lib.py:function:setup 1-2 "def setup()"
+symbol Python:lib.py:function:train 4-5 "def train(x)"
+symbol JavaScript:main.js:function:control 3-3 "function control()"
+symbol Python:script.py:function:control 6-7 "def control()"
+CALLS JavaScript:main.js:function:control -> JavaScript:lib.js:function:boot import_resolved 0.86 module/symbol
+CALLS Python:script.py:function:control -> Python:lib.py:function:setup import_resolved 0.86 module/symbol
+CALLS file:main.js -> JavaScript:lib.js:function:boot import_resolved 0.8 module/symbol
+CALLS file:script.py -> Python:lib.py:function:setup import_resolved 0.8 module/symbol
+CALLS file:script.py -> Python:lib.py:function:train import_resolved 0.8 module/symbol
+DEFINES file:lib.js -> JavaScript:lib.js:function:boot exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:setup exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:train exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:control exact 1 file/symbol
+DEFINES file:script.py -> Python:script.py:function:control exact 1 file/symbol
+IMPORTS file:main.js -> file:lib.js import_resolved 0.95 module/file
+IMPORTS file:script.py -> external:import:lib.setup name_only 0.8 external/external
+IMPORTS file:script.py -> external:import:lib.train name_only 0.8 external/external
+IMPORTS file:script.py -> file:lib.py import_resolved 0.88 module/file
+records sha256 efe15600eea4980dd38289edbdc7e9265fdb8302b4a816cb5ed9200f3b5947dd

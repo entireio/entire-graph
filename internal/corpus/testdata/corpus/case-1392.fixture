@@ -1,0 +1,14 @@
+fixture-archive v1
+file ".gitignore" 37
+Scripts/bundles/
+Scripts/transpiled/
+
+file "Scripts/bundles/out.js" 37
+function bundledJunk() { return 1; }
+
+file "Scripts/transpiled/app.js" 40
+function transpiledJunk() { return 1; }
+
+file "src/app.ts" 51
+export function realSource(): number { return 1; }
+

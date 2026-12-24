@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages C#=semantic Java=semantic
+file "A.cs" C#
+file "J.java" Java
+symbol C#:A.cs:interface:IBase 1-1 "public interface IBase"
+symbol C#:A.cs:interface:IDerived 2-2 "public interface IDerived : IBase"
+symbol C#:A.cs:class:Impl 3-3 "public class Impl : IBase"
+symbol C#:A.cs:class:Base 4-4 "public class Base"
+symbol C#:A.cs:class:Child 5-5 "public class Child : Base"
+symbol Java:J.java:interface:JBase 1-1 "interface JBase"
+symbol Java:J.java:interface:JDerived 2-2 "interface JDerived extends JBase"
+symbol Java:J.java:class:JImpl 3-3 "class JImpl implements JBase"
+DEFINES file:A.cs -> C#:A.cs:class:Base exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Child exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Impl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:interface:IBase exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:interface:IDerived exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:JImpl exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:interface:JBase exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:interface:JDerived exact 1 file/symbol
+EXTENDS C#:A.cs:class:Child -> C#:A.cs:class:Base exact 0.7 file/symbol
+EXTENDS Java:J.java:interface:JDerived -> Java:J.java:interface:JBase exact 0.9 file/symbol
+IMPLEMENTS C#:A.cs:class:Impl -> C#:A.cs:interface:IBase exact 0.7 file/symbol
+IMPLEMENTS C#:A.cs:interface:IDerived -> C#:A.cs:interface:IBase exact 0.7 file/symbol
+IMPLEMENTS Java:J.java:class:JImpl -> Java:J.java:interface:JBase exact 0.9 file/symbol
+INHERITS C#:A.cs:class:Child -> C#:A.cs:class:Base exact 0.7 file/symbol
+INHERITS Java:J.java:interface:JDerived -> Java:J.java:interface:JBase exact 0.9 file/symbol
+records sha256 b9b201f93f163213cff3d81e100fcdae363e369553854e91b75473e2ad568654

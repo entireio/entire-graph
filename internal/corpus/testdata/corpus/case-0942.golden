@@ -1,0 +1,32 @@
+stats files=1 parsed=1 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:interface:Identifiable 2-2 "interface Identifiable"
+symbol PHP:a.php:interface:Nameable 3-3 "interface Nameable extends Identifiable"
+symbol PHP:a.php:enum:Suit 4-7 "enum Suit: string implements Nameable"
+symbol PHP:a.php:field:Suit.Hearts 5-5 "Hearts" qualified "Suit.Hearts" in PHP:a.php:enum:Suit
+symbol PHP:a.php:method:Suit.label 6-6 "public function label(): string" qualified "Suit.label" in PHP:a.php:enum:Suit
+symbol PHP:a.php:trait:Named 8-8 "trait Named"
+symbol PHP:a.php:trait:Greets 9-9 "trait Greets"
+symbol PHP:a.php:class:Base 10-10 "class Base"
+symbol PHP:a.php:class:Ctl 11-11 "class Ctl extends Base implements Nameable"
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:field:Suit.Hearts exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:method:Suit.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Base exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Ctl exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Suit exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Suit.Hearts exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:interface:Identifiable exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:interface:Nameable exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Suit.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:Greets exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:Named exact 1 file/symbol
+EXTENDS PHP:a.php:class:Ctl -> PHP:a.php:class:Base exact 0.9 file/symbol
+EXTENDS PHP:a.php:interface:Nameable -> PHP:a.php:interface:Identifiable exact 0.9 file/symbol
+IMPLEMENTS PHP:a.php:class:Ctl -> PHP:a.php:interface:Nameable exact 0.9 file/symbol
+IMPLEMENTS PHP:a.php:enum:Suit -> PHP:a.php:interface:Nameable exact 0.9 file/symbol
+INHERITS PHP:a.php:class:Ctl -> PHP:a.php:class:Base exact 0.9 file/symbol
+INHERITS PHP:a.php:class:Ctl -> PHP:a.php:trait:Greets exact 0.85 file/symbol
+INHERITS PHP:a.php:interface:Nameable -> PHP:a.php:interface:Identifiable exact 0.9 file/symbol
+INHERITS PHP:a.php:trait:Greets -> PHP:a.php:trait:Named exact 0.85 file/symbol
+records sha256 fdeb89df3b183b8a9eb1bcc994bbba61b9addf3b392d9281e868df48fc916af2

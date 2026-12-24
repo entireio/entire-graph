@@ -1,0 +1,15 @@
+fixture-archive v1
+file "t.cpp" 263
+#include "doctest.h"
+int add(int a, int b) { return a + b; }
+int sub(int a, int b) { return a - b; }
+
+TEST_CASE("addition works") {
+    CHECK(add(1, 2) == 3);
+}
+
+TEST_CASE("subtraction works") {
+    CHECK(sub(2, 1) == 1);
+}
+int after(int a) { return add(a, a); }
+

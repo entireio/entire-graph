@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main.py" Python
+file "src/a.py" Python
+file "sub/x.py" Python
+symbol Python:main.py:function:mainf 1-2 "def mainf()"
+symbol Python:src/a.py:function:af 1-2 "def af()"
+symbol Python:sub/x.py:function:subx 1-2 "def subx()"
+DEFINES file:main.py -> Python:main.py:function:mainf exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:af exact 1 file/symbol
+DEFINES file:sub/x.py -> Python:sub/x.py:function:subx exact 1 file/symbol
+records sha256 99570df30afe4cb60d7141d4e84c5ff4ea872a21552cc81e45d9e30f821f10af

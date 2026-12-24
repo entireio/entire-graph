@@ -1,0 +1,7 @@
+fixture-archive v1
+file "s.sql" 237
+CREATE TABLE users (id INT);
+CREATE TABLE stats (cnt INT);
+CREATE FUNCTION log_it() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql;
+CREATE TRIGGER audit_ins AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION log_it();
+

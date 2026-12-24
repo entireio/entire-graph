@@ -1,0 +1,27 @@
+fixture-archive v1
+file "app.py" 42
+def handler(event, context):
+    return 1
+
+file "template.yaml" 498
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Conditions:
+  IsProd: !Equals [!Ref Stage, prod]
+Resources:
+  ExampleFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      Role: !GetAtt ExampleRole.Arn
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /api/example
+            Method: post
+  ExampleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-role"
+

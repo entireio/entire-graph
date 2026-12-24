@@ -1,0 +1,30 @@
+stats files=5 parsed=5 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+file "pkg/b.py" Python
+file "pkg/base.py" Python
+file "pkg/errors.py" Python
+external external:type:Exception type "Exception"
+symbol Python:pkg/a.py:function:todo 1-2 "def todo()"
+symbol Python:pkg/a.py:function:op 4-5 "def op()"
+symbol Python:pkg/b.py:function:todo2 3-4 "def todo2()"
+symbol Python:pkg/base.py:function:todo3 3-4 "def todo3()"
+symbol Python:pkg/errors.py:class:NotImplementedError 1-2 "class NotImplementedError(Exception)"
+symbol Python:pkg/errors.py:class:Other 4-5 "class Other(Exception)"
+symbol Python:pkg/errors.py:function:open 7-8 "def open()"
+CONSTRUCTS Python:pkg/b.py:function:todo2 -> Python:pkg/errors.py:class:NotImplementedError import_resolved 0.86 module/symbol
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:op exact 1 file/symbol
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:todo exact 1 file/symbol
+DEFINES file:pkg/b.py -> Python:pkg/b.py:function:todo2 exact 1 file/symbol
+DEFINES file:pkg/base.py -> Python:pkg/base.py:function:todo3 exact 1 file/symbol
+DEFINES file:pkg/errors.py -> Python:pkg/errors.py:class:NotImplementedError exact 1 file/symbol
+DEFINES file:pkg/errors.py -> Python:pkg/errors.py:class:Other exact 1 file/symbol
+DEFINES file:pkg/errors.py -> Python:pkg/errors.py:function:open exact 1 file/symbol
+EXTENDS Python:pkg/errors.py:class:NotImplementedError -> external:type:Exception name_only 0.8 external/external
+EXTENDS Python:pkg/errors.py:class:Other -> external:type:Exception name_only 0.8 external/external
+IMPORTS file:pkg/b.py -> file:pkg/errors.py import_resolved 0.88 module/file
+IMPORTS file:pkg/base.py -> file:pkg/errors.py import_resolved 0.88 module/file
+INHERITS Python:pkg/errors.py:class:NotImplementedError -> external:type:Exception name_only 0.8 external/external
+INHERITS Python:pkg/errors.py:class:Other -> external:type:Exception name_only 0.8 external/external
+records sha256 58ec59a13732a95afea10d89e65c3deee8b2b59f175a4399afc1923678a21163

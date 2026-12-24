@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "models.py" Python
+file "use.py" Python
+external external:import:sqlalchemy.orm import "sqlalchemy.orm"
+symbol Python:models.py:class:Session 1-2 "class Session"
+symbol Python:use.py:function:run 3-4 "def run(s: Session) -> Session"
+DEFINES file:models.py -> Python:models.py:class:Session exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:run exact 1 file/symbol
+IMPORTS file:use.py -> external:import:sqlalchemy.orm name_only 0.8 external/external
+records sha256 c6d2c8305ac78dac5eb8b341773047110e0210694a2226ca63c389e54347e295

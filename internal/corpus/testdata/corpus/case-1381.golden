@@ -1,0 +1,22 @@
+stats files=4 parsed=4 symbols=3 relations=11 partial_failures=0 completeness=ok
+languages Python=semantic
+file "bad.py" Python
+file "empty.py" Python
+file "good.py" Python
+file "ok.py" Python
+external external:import:good.target import "good.target"
+symbol Python:bad.py:function:caller_bad 3-4 "def caller_bad()"
+symbol Python:good.py:function:target 1-2 "def target()"
+symbol Python:ok.py:function:caller_ok 3-4 "def caller_ok()"
+CALLS Python:bad.py:function:caller_bad -> Python:good.py:function:target import_resolved 0.86 module/symbol
+CALLS Python:ok.py:function:caller_ok -> Python:good.py:function:target import_resolved 0.86 module/symbol
+DATA_FLOWS Python:good.py:function:target -> Python:bad.py:function:caller_bad import_resolved 0.75 module/symbol
+DATA_FLOWS Python:good.py:function:target -> Python:ok.py:function:caller_ok import_resolved 0.75 module/symbol
+DEFINES file:bad.py -> Python:bad.py:function:caller_bad exact 1 file/symbol
+DEFINES file:good.py -> Python:good.py:function:target exact 1 file/symbol
+DEFINES file:ok.py -> Python:ok.py:function:caller_ok exact 1 file/symbol
+IMPORTS file:bad.py -> external:import:good.target name_only 0.8 external/external
+IMPORTS file:bad.py -> file:good.py import_resolved 0.88 module/file
+IMPORTS file:ok.py -> external:import:good.target name_only 0.8 external/external
+IMPORTS file:ok.py -> file:good.py import_resolved 0.88 module/file
+records sha256 ce84964c9bf4e1f2c6f9a9f5608c8c4331cb8160ecc6bcdc243ff8dac2fd4308

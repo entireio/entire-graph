@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.php" 478
+<?php
+final class Seeder
+{
+    public function direct(): int   { return self::helper(1); }
+    public function viaArrow(): int { return (fn () => self::helper(2))(); }
+    public function viaArg(): array { return array_map(fn ($n) => self::helper($n), [1]); }
+    public function viaClosure(): array { return array_map(function ($n) { return $this->inst($n); }, [1]); }
+    public function inst($n) { return $n; }
+    public static function helper(int $n): int { return $n; }
+}
+

@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:function:factorial 1-2 "def factorial(n)"
+symbol Python:m.py:function:entry 4-5 "def entry(n)"
+CALLS Python:m.py:function:entry -> Python:m.py:function:factorial exact 0.92 file/symbol
+DATA_FLOWS Python:m.py:function:entry -> Python:m.py:function:factorial exact 0.7 file/symbol
+DATA_FLOWS Python:m.py:function:factorial -> Python:m.py:function:entry exact 0.75 file/symbol
+DEFINES file:m.py -> Python:m.py:function:entry exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:factorial exact 1 file/symbol
+records sha256 b3eae8a053abeee369cee1d8a418a45091edaa74317460514ebc84f79855babd

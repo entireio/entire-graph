@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "lib/example.dart" Dart
+symbol Dart:lib/example.dart:function:isReady 4-4 "bool isReady(int n)"
+symbol Dart:lib/example.dart:function:describe 6-9 "String describe(int n)"
+symbol Dart:lib/example.dart:class:Counter 11-16 "class Counter"
+symbol Dart:lib/example.dart:method:Counter.ready 13-15 "bool ready()" qualified "Counter.ready" in Dart:lib/example.dart:class:Counter
+CALLS Dart:lib/example.dart:function:describe -> Dart:lib/example.dart:function:isReady exact 0.92 file/symbol
+CALLS Dart:lib/example.dart:method:Counter.ready -> Dart:lib/example.dart:function:isReady exact 0.92 file/symbol
+CONTAINS Dart:lib/example.dart:class:Counter -> Dart:lib/example.dart:method:Counter.ready exact 1 file/symbol
+DATA_FLOWS Dart:lib/example.dart:function:describe -> Dart:lib/example.dart:function:isReady exact 0.7 file/symbol
+DATA_FLOWS Dart:lib/example.dart:function:isReady -> Dart:lib/example.dart:method:Counter.ready exact 0.75 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:class:Counter exact 1 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:function:describe exact 1 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:function:isReady exact 1 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:method:Counter.ready exact 1 file/symbol
+records sha256 01fe38cf1236b19b9cb3a705b1698429c1b69930c7d4567866f49319c08416b3

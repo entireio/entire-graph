@@ -1,0 +1,10 @@
+fixture-archive v1
+file "src/lib.rs" 223
+pub struct R;
+pub struct T;
+pub struct Node;
+pub fn generic<R, T>(r: R, t: T) -> T { t }
+pub struct Wrap<T> { inner: T, n: Node }
+impl<T> Wrap<T> { pub fn get(&self) -> &T { &self.inner } }
+pub fn concrete(r: R) -> T { T }
+

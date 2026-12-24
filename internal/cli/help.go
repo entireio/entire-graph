@@ -16,6 +16,7 @@ const (
 	stalledOutputNote  = "A stalled stdout reader can block output indefinitely. Resume reading or press Ctrl+C to interrupt the command."
 	streamOutputNote   = "\n\n" + stalledOutputNote + " An NDJSON stream without its final summary is incomplete."
 	analysisBudgetNote = " If --max-seconds cuts analysis short, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED warnings about skipped work."
+	diffComparisonNote = "\n\nBy default the two tips are compared (base..head), so work that reached base after head branched off is listed as head's change, often as removals. <base>...<head> or --merge-base compares head with the merge base of base and head instead, like `git diff base...head`, and notes it as W_MERGE_BASE_COMPARISON. When head was merged into base, that range is empty, so head is compared with its merge base with the first parent of the merge that brought it in (all of head's own commits, none of base's) and W_MERGED_BRANCH_FALLBACK says so; a head on base's first-parent history (no commits of its own, or fast-forwarded) leaves no record of its range, so nothing is compared. A shallow clone missing the merge base is reported as such. Changed files the diff does not analyze (lockfiles and other files outside the graph index, inventory-only languages, files with no parser) are listed under \"Changed, not analysed\" and carried in --json as W_CHANGED_NOT_ANALYZED or the warning that skipped them."
 )
 
 // cmdGroup buckets commands in the root listing by what the user is trying to do.
@@ -96,7 +97,7 @@ var commandDocs = []commandDoc{
 		group:   groupSetup,
 		summary: "Install the coding-agent guide into AGENTS.md/CLAUDE.md",
 		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline]"},
-		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user, untracked .claude/settings.local.json, merged into existing settings and added once. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.",
+		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository to install into (default: current repo)"},
 			{name: "--strict", desc: "Save strict guidance for all enabled products (exclusive with --normal)"},
@@ -250,6 +251,8 @@ var commandDocs = []commandDoc{
 			{name: "--index-all-files", desc: "Widen cold-search parsing to every file"},
 			{name: "--cache-dir", arg: "path", desc: "Override the committed-tree cache directory"},
 			{name: "--no-cache", desc: "Disable the committed-tree cache"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
 			`entire graph query --repo . --format text "token refresh returns 401"`,
@@ -280,6 +283,8 @@ var commandDocs = []commandDoc{
 			{name: "--exclude-tests", desc: "Drop test-only neighbors"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
 			"entire graph neighbors --repo . --symbol validateToken --relation CALLS --direction in",
@@ -310,6 +315,8 @@ var commandDocs = []commandDoc{
 			{name: "--exclude-tests", desc: "Drop test-only entries"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph impact --repo . --symbol WriteText", "entire graph impact --repo . --symbol WriteText --depth all --format json"},
 	},
@@ -331,6 +338,8 @@ var commandDocs = []commandDoc{
 			{name: "--format", arg: "text|json", desc: "Output format"},
 			{name: "--max-context-bytes", arg: "n", def: "4096", desc: "Total output budget, card and source, text or json, shared by all names; 0 = unbounded"},
 			{name: "--head", desc: "Query the committed tree (cached)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph def Result --repo ."},
 	},
@@ -426,7 +435,7 @@ var commandDocs = []commandDoc{
 		group:   groupAnalyze,
 		summary: "Entity-level change list for a commit vs its first parent",
 		usage:   []string{"entire graph commit [rev] [--json] [--progress] [--max-seconds n] [--repo path]"},
-		long:    "Entity-level change list (added / removed / renamed / signature-changed / body-changed) with a heuristic dependent count, so a signature change with many dependents stands out." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected.",
+		long:    "Entity-level change list (added / removed / renamed / signature-changed / body-changed / decoration-changed) with a heuristic dependent count, so a signature change with many dependents stands out." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected.",
 		args: []argDoc{
 			{name: "rev", desc: "Commit to analyze (default: HEAD)"},
 		},
@@ -440,13 +449,15 @@ var commandDocs = []commandDoc{
 		usage: []string{
 			"entire graph diff --base <rev> --head <rev> [--json] [--progress] [--max-seconds n] [--repo path] [-- path...]",
 			"entire graph diff <base> <head> [--json] [-- path...]",
+			"entire graph diff <base>...<head> [--json] [-- path...]",
 		},
-		long: "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected. Exactly two positional revisions are the base and head. Any other positional argument must name a path; an unknown revision is an error. A path filter after `--` that matches no file changed in the range, or only files the graph does not index, is reported as W_PATH_FILTER_NO_MATCH.",
+		long: "Entity-level change list between two refs, with heuristic dependent counts. High dependent counts on a signature change mean run tests first. `analyze` is an alias for this command." + analysisBudgetNote + " --repo must name the checkout root. Subdirectories are rejected. Exactly two positional revisions are the base and head. Any other positional argument must name a path; an unknown revision is an error. A path filter after `--` that matches no file changed in the range, or only files the graph does not index, is reported as W_PATH_FILTER_NO_MATCH." + diffComparisonNote,
 		flags: append([]flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
+			{name: "--merge-base", desc: "Compare head with the merge base of base and head, as <base>...<head> does"},
 		}, commonFlagDocs...),
-		examples: []string{"entire graph diff --base main --head HEAD --json"},
+		examples: []string{"entire graph diff --base main --head HEAD --json", "entire graph diff main...HEAD"},
 	},
 	{
 		name:    "analyze",
@@ -466,6 +477,8 @@ var commandDocs = []commandDoc{
 		flags: []flagDoc{
 			{name: "--json", desc: "Emit the result as JSON"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{"entire graph checkpoint abc123 --json"},
 	},
@@ -473,18 +486,21 @@ var commandDocs = []commandDoc{
 		name:    "risk",
 		group:   groupAnalyze,
 		summary: "Classify a changeset's graph-derived risk and recommend tests",
-		usage:   []string{"entire graph risk [--base <rev> --head <rev> | <base>..<head> | --checkpoint <id>] [--format text|json] [--max-entities n] [--repo path]"},
-		long:    "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them.",
+		usage:   []string{"entire graph risk [--base <rev> --head <rev> [--merge-base] | <base>..<head> | <base>...<head> | --checkpoint <id>] [--format text|json] [--max-entities n] [--repo path]"},
+		long:    "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them." + diffComparisonNote,
 		flags: []flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
+			{name: "--merge-base", desc: "Compare head with the merge base of base and head, as <base>...<head> does"},
 			{name: "--checkpoint", arg: "id", desc: "Analyze the semantic diff associated with an Entire checkpoint"},
 			{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
 			{name: "--max-entities", arg: "n", def: "5", desc: "Maximum changed entities to impact-analyze"},
 			{name: "--profile", arg: "full|fast|syntax-only", def: "full", desc: "Graph snapshot profile"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
-		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk --checkpoint abc123 --format json"},
+		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk main...HEAD", "entire graph risk --checkpoint abc123 --format json"},
 	},
 	{
 		name:    "stats",
@@ -522,16 +538,35 @@ var commandDocs = []commandDoc{
 		name:    "doctor",
 		group:   groupMeta,
 		summary: "Diagnose the environment and confirm no-egress",
-		usage:   []string{`entire graph doctor [--json] [--assert "<command line>"]`},
-		long: "Reports the resolved repo, the Entire environment variables, plugin-data-dir writability, and confirms no_egress=true (no remote fetches, hosted APIs, telemetry, or grammar downloads).\n\n" +
+		usage:   []string{`entire graph doctor [--json] [--cache-dir DIR] [--assert "<command line>"]`},
+		long: "Reports the resolved repo, the Entire environment variables, plugin-data-dir writability, the cache location and size (bytes, files, staging files left by killed runs, bytes per family), and confirms no_egress=true (no remote fetches, hosted APIs, telemetry, or grammar downloads). The cache is resolved as the repository commands resolve it (--cache-dir, then ENTIRE_PLUGIN_DATA_DIR, then the per-user cache directory; a relative path at the checkout top level) and only read.\n\n" +
 			"--assert is the preflight: it parses a command line against this binary and exits non-zero if this binary would reject it, WITHOUT running anything — no repo read, no index build, no writes. Run it once before a batch or a benchmark cell so a flag set built for a different build fails at startup instead of failing the first call of every session and leaving an agent to explore by hand. Repeatable. It runs each command's real parser, so a command that requires a flag will say so; assert the command line you actually intend to run.",
 		flags: []flagDoc{
 			{name: "--json", desc: "Emit the report as JSON"},
+			{name: "--cache-dir", arg: "dir", desc: "Cache root to report on"},
 			{name: "--assert", arg: "cmdline", desc: "Verify this binary accepts a command line, without running it (repeatable)"},
 		},
 		examples: []string{
 			"entire graph doctor --json",
 			`entire graph doctor --assert "query --profile full --top-k 10 --format text"`,
+		},
+	},
+	{
+		name:    "cache",
+		group:   groupMeta,
+		summary: "Prune old cache entries",
+		usage:   []string{"entire graph cache prune [--repo PATH] [--cache-dir DIR] [--older-than 30d] [--dry-run] [--format text|json]"},
+		long:    "`cache prune` removes cache artifacts no write has touched for --older-than (default 30d), staging files killed runs left (older than the smaller of --older-than and 24h), derived directories left empty, and older idle version directories. A version directory another process holds a lock in is skipped. Only the cache families, version directories and file names Entire Graph generates are touched: a cache root that holds other files loses none of them. Links are never followed and nothing outside the cache root is removed. A cache inside a checkout whose Git metadata the provider refuses is not pruned. The cache is resolved as the repository commands resolve it. A pruned entry is rebuilt by the next command that needs it.",
+		flags: []flagDoc{
+			{name: "--repo", arg: "path", desc: "Repository whose top level a relative cache path is placed at"},
+			{name: "--cache-dir", arg: "dir", desc: "Cache root to prune"},
+			{name: "--older-than", arg: "age", desc: "Remove artifacts unwritten for this long: <n>h, <n>d or <n>w (default 30d)"},
+			{name: "--dry-run", desc: "Report what would be removed without removing it"},
+			{name: "--format", arg: "text|json", desc: "Output format (default text)"},
+		},
+		examples: []string{
+			"entire graph cache prune --dry-run",
+			"entire graph cache prune --older-than 7d --format json",
 		},
 	},
 	{
@@ -577,6 +612,8 @@ var commonFlagDocs = []flagDoc{
 	{name: "--progress", desc: "Emit progress events to stderr"},
 	{name: "--max-seconds", arg: "n", def: "120", desc: "Seconds for analysis only (0 = unlimited). Output writes can outlast the budget. " + stalledOutputNote},
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 }
 
 // unexpectedArgumentsError explains an argument the parser did not recognise, and says the one

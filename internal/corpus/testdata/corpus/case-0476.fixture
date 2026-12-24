@@ -1,0 +1,22 @@
+fixture-archive v1
+file "a.py" 37
+import b
+def fa():
+    return b.fb()
+
+file "b.py" 61
+import a
+def fb():
+    return 1
+def fb2():
+    return a.fa()
+
+file "x.ts" 61
+import { y } from './y';
+export function x() { return y(); }
+
+file "y.ts" 96
+import { x } from './x';
+export function y() { return 1; }
+export function y2() { return x(); }
+

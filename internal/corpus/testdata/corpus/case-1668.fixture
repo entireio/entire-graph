@@ -1,0 +1,29 @@
+fixture-archive v1
+file "store.ts" 584
+export interface Store {
+  save(key: string): void;
+  get(a: string): string;
+  get(a: number): string;
+}
+export interface LockingStore extends Store {
+  lock(): void;
+}
+export class MemStore implements LockingStore {
+  save(key: string): void {}
+  get(a: any): string { return ""; }
+  lock(): void {}
+}
+export function persist(store: Store) {
+  store.save("a");
+}
+export function guarded(store: LockingStore) {
+  store.lock();
+  store.save("b");
+}
+export function concrete(m: MemStore) {
+  m.save("c");
+}
+export function generic(s: Array<Store>, t: Store | null) {
+  t?.save("d");
+}
+

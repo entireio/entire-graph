@@ -237,6 +237,21 @@ every code in the source must be classified. Both cache families address the
 exact schema version, so this bump also retires entries written without the
 field. Parser identity revision and stable symbol IDs are unchanged.
 
+### Diff change types: `decoration_changed` (no version bump)
+
+`EntityChange.type` gains the value `decoration_changed`: a declaration whose
+signature and body are unchanged but whose attributes, decorators, annotations
+or doc comments changed. No field is added, removed or retyped, so the
+persisted `Result` keeps its shape digest and `SchemaVersion` stays at 1.6.
+`body_changed` and `signature_changed` keep their meaning; what changed is the
+evidence behind them, which now ignores comments and the whitespace between
+tokens and leaves nested declarations out of their container. Readers that
+switch on known change types MUST treat an unknown value as a change of
+unknown severity rather than drop it, as `risk` does (it ranks an unrecognised
+type with additions). A changed file that carries a generated-code marker is
+reported through the existing `ProviderWarning` shape as the file-scoped info
+code `W_GENERATED_FILE`, not through a new `FileChange` field.
+
 ## File sources for test relations
 
 The additive `schema_features` entry `tests_file_source` indicates that a

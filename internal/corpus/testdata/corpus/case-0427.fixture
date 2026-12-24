@@ -1,0 +1,15 @@
+fixture-archive v1
+file "Models.swift" 189
+struct Person {
+    enum State { case a }
+}
+struct Place {
+    enum State { case b }
+    func cur() -> State { return State.b }
+    func other() -> Person.State { return Person.State.a }
+}
+
+file "Use.swift" 57
+func f(_ s: Place.State) {}
+func g(_ s: Person.State) {}
+

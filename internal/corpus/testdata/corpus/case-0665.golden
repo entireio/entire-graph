@@ -1,0 +1,39 @@
+stats files=3 parsed=3 symbols=14 relations=19 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.js" JavaScript
+file "b.js" JavaScript
+file "vendor.js" JavaScript
+symbol JavaScript:a.js:function:sink 1-1 "function sink(f)"
+symbol JavaScript:a.js:function:run 2-2 "run = k =>"
+symbol JavaScript:a.js:function:run2 3-3 "run2 = (r) =>"
+symbol JavaScript:a.js:function:run3 4-6 "function run3(handlers)"
+symbol JavaScript:a.js:function:buildSheet 7-9 "function buildSheet(rows)"
+symbol JavaScript:a.js:function:ctl 10-10 "function ctl()"
+symbol JavaScript:a.js:function:boom 11-11 "function boom()"
+symbol JavaScript:b.js:function:srun 2-2 "srun = k =>"
+symbol JavaScript:b.js:function:srun3 3-5 "function srun3()"
+symbol JavaScript:b.js:function:bs 6-8 "function bs(rows)"
+symbol JavaScript:b.js:function:ctl2 9-9 "function ctl2()"
+symbol JavaScript:vendor.js:function:k 1-1 "function k(a)"
+symbol JavaScript:vendor.js:function:r 2-2 "function r(v)"
+symbol JavaScript:vendor.js:function:real 3-3 "function real(v)"
+CALLS JavaScript:a.js:function:run3 -> JavaScript:a.js:function:boom exact 0.92 file/symbol
+CALLS JavaScript:b.js:function:ctl2 -> JavaScript:vendor.js:function:k import_resolved 0.86 module/symbol
+CALLS JavaScript:b.js:function:ctl2 -> JavaScript:vendor.js:function:r import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:vendor.js:function:k -> JavaScript:b.js:function:ctl2 import_resolved 0.75 module/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:boom exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:buildSheet exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:ctl exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:run exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:run2 exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:run3 exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:sink exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:bs exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:ctl2 exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:srun exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:srun3 exact 1 file/symbol
+DEFINES file:vendor.js -> JavaScript:vendor.js:function:k exact 1 file/symbol
+DEFINES file:vendor.js -> JavaScript:vendor.js:function:r exact 1 file/symbol
+DEFINES file:vendor.js -> JavaScript:vendor.js:function:real exact 1 file/symbol
+IMPORTS file:b.js -> file:vendor.js import_resolved 0.95 module/file
+records sha256 d54e6359badab052335d7622926ffaa937517da0129b3eedda827a5f2bd0fd9b

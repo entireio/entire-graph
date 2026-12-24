@@ -1,0 +1,22 @@
+fixture-archive v1
+file "a.rb" 202
+class Billing
+  def charge
+    validate
+  end
+
+  private def validate
+  end
+
+  private_class_method def self.audit
+  end
+end
+class Ctl
+  def charge
+    validate
+  end
+  private
+  def validate
+  end
+end
+

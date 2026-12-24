@@ -1,0 +1,17 @@
+fixture-archive v1
+file "app.py" 167
+def target():
+    return 1
+
+def caller1():
+    return target()
+
+def caller2():
+    return target()
+
+def top1():
+    return caller1()
+
+def top2():
+    return caller2()
+

@@ -19,14 +19,20 @@ func writeText(out io.Writer, result Result) {
 		}
 	}
 
+	generated := GeneratedFiles(result.Warnings)
 	for _, file := range result.Files {
 		if file.OldPath != "" && file.OldPath != file.Path {
 			fmt.Fprintf(out, "%s %s %s", styles.file(file.OldPath), styles.dim("->"), styles.file(file.Path))
 		} else {
 			fmt.Fprint(out, styles.file(file.Path))
 		}
-		if file.Language != "" {
+		switch {
+		case file.Language != "" && generated[file.Path]:
+			fmt.Fprintf(out, " %s", styles.dim("("+file.Language+", generated)"))
+		case file.Language != "":
 			fmt.Fprintf(out, " %s", styles.dim("("+file.Language+")"))
+		case generated[file.Path]:
+			fmt.Fprintf(out, " %s", styles.dim("(generated)"))
 		}
 		fmt.Fprintln(out)
 		for _, change := range file.Changes {
@@ -35,7 +41,23 @@ func writeText(out io.Writer, result Result) {
 		fmt.Fprintln(out)
 	}
 
-	writeTextWarnings(out, styles, result.Warnings)
+	listed, rest := SplitChangedNotAnalyzed(result.Warnings)
+	writeTextNotAnalyzed(out, styles, listed)
+	writeTextWarnings(out, styles, rest)
+}
+
+// writeTextNotAnalyzed lists the files the range changed that the diff did not analyze, each
+// with the reason and the code of the warning that carries it in --json. They are not repeated
+// under Warnings.
+func writeTextNotAnalyzed(out io.Writer, styles textStyles, listed []ProviderWarning) {
+	if len(listed) == 0 {
+		return
+	}
+	fmt.Fprintln(out, styles.changed("Changed, not analysed"))
+	for _, warning := range listed {
+		fmt.Fprintf(out, "  %s%s %s\n", styles.file(warning.FilePath), styles.dim(": "+ChangedNotAnalyzedReason(warning)), styles.dim("["+warning.Code+"]"))
+	}
+	fmt.Fprintln(out)
 }
 
 // writeTextWarnings renders result-level warnings (parse failures, ambiguous
@@ -44,6 +66,14 @@ func writeText(out io.Writer, result Result) {
 // changes, since a suppressed parse failure is exactly the case where the diff
 // would otherwise look empty.
 func writeTextWarnings(out io.Writer, styles textStyles, warnings []ProviderWarning) {
+	// A generated file is labelled beside its path instead.
+	var kept []ProviderWarning
+	for _, warning := range warnings {
+		if warning.Code != GeneratedFileCode {
+			kept = append(kept, warning)
+		}
+	}
+	warnings = kept
 	if len(warnings) == 0 {
 		return
 	}
@@ -78,6 +108,8 @@ func describe(change EntityChange) string {
 		return fmt.Sprintf("~ %s %s signature changed%s", change.Kind, change.Name, dependents)
 	case "body_changed":
 		return fmt.Sprintf("~ %s %s body changed%s", change.Kind, change.Name, dependents)
+	case "decoration_changed":
+		return fmt.Sprintf("~ %s %s decoration changed%s", change.Kind, change.Name, dependents)
 	default:
 		return fmt.Sprintf("~ %s %s changed%s", change.Kind, change.Name, dependents)
 	}
@@ -209,6 +241,8 @@ func (s textStyles) describe(change EntityChange) string {
 		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("signature changed"), dependents)
 	case "body_changed":
 		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("body changed"), dependents)
+	case "decoration_changed":
+		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("decoration changed"), dependents)
 	default:
 		return fmt.Sprintf("%s %s %s %s%s", s.changed("~"), change.Kind, s.file(change.Name), s.changed("changed"), dependents)
 	}

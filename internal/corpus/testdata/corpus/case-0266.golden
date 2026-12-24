@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Service.kt" Kotlin
+symbol Kotlin:Service.kt:class:Service 1-20 "class Service"
+symbol Kotlin:Service.kt:field:Service.name 2-2 "name String" qualified "Service.name" in Kotlin:Service.kt:class:Service
+symbol Kotlin:Service.kt:method:Service.constructor 4-7 "constructor(n: String) { name = n validate() }" qualified "Service.constructor" in Kotlin:Service.kt:class:Service
+symbol Kotlin:Service.kt:method:Service.init 9-11 "init { validate() }" qualified "Service.init" in Kotlin:Service.kt:class:Service
+symbol Kotlin:Service.kt:method:Service.validate 13-15 "fun validate()" qualified "Service.validate" in Kotlin:Service.kt:class:Service
+symbol Kotlin:Service.kt:method:Service.control 17-19 "fun control()" qualified "Service.control" in Kotlin:Service.kt:class:Service
+CALLS Kotlin:Service.kt:method:Service.constructor -> Kotlin:Service.kt:method:Service.validate exact 0.92 file/symbol
+CALLS Kotlin:Service.kt:method:Service.control -> Kotlin:Service.kt:method:Service.validate exact 0.92 file/symbol
+CALLS Kotlin:Service.kt:method:Service.init -> Kotlin:Service.kt:method:Service.validate exact 0.92 file/symbol
+CONTAINS Kotlin:Service.kt:class:Service -> Kotlin:Service.kt:field:Service.name exact 1 file/symbol
+CONTAINS Kotlin:Service.kt:class:Service -> Kotlin:Service.kt:method:Service.constructor exact 1 file/symbol
+CONTAINS Kotlin:Service.kt:class:Service -> Kotlin:Service.kt:method:Service.control exact 1 file/symbol
+CONTAINS Kotlin:Service.kt:class:Service -> Kotlin:Service.kt:method:Service.init exact 1 file/symbol
+CONTAINS Kotlin:Service.kt:class:Service -> Kotlin:Service.kt:method:Service.validate exact 1 file/symbol
+DEFINES file:Service.kt -> Kotlin:Service.kt:class:Service exact 1 file/symbol
+DEFINES file:Service.kt -> Kotlin:Service.kt:field:Service.name exact 1 file/symbol
+DEFINES file:Service.kt -> Kotlin:Service.kt:method:Service.constructor exact 1 file/symbol
+DEFINES file:Service.kt -> Kotlin:Service.kt:method:Service.control exact 1 file/symbol
+DEFINES file:Service.kt -> Kotlin:Service.kt:method:Service.init exact 1 file/symbol
+DEFINES file:Service.kt -> Kotlin:Service.kt:method:Service.validate exact 1 file/symbol
+records sha256 480764b06d754464f3cdc8a1554c7fda6fe0d8b73f3a2957140827c838d45228

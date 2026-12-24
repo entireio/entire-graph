@@ -1,0 +1,27 @@
+fixture-archive v1
+file "use.cpp" 746
+class Thing {
+public:
+    bool IsOk() const { return true; }
+};
+class Other {
+public:
+    bool IsOk() const { return false; }
+};
+class Holder {
+public:
+    Thing member;
+    Thing* ptr;
+    bool viaField() { return member.IsOk(); }
+    bool viaThisField() { return this->member.IsOk(); }
+    bool viaPtrField() { return ptr->IsOk(); }
+};
+bool viaLocal() { Thing t; return t.IsOk(); }
+bool viaLocalPtr() { Thing* p = new Thing(); return p->IsOk(); }
+bool viaRefLower(const Thing& t) { return t.IsOk(); }
+bool viaRefUpper(const Thing& T) { return T.IsOk(); }
+bool viaPlainRef(Thing& t) { return t.IsOk(); }
+bool viaConstVal(const Thing t) { return t.IsOk(); }
+bool viaPtr(Thing* p) { return p->IsOk(); }
+bool viaValue(Thing v) { return v.IsOk(); }
+

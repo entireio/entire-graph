@@ -1,0 +1,13 @@
+fixture-archive v1
+file "s.sql" 149
+CREATE TABLE plain_t (id INT);
+GO
+CREATE OR ALTER PROCEDURE [dbo].[usp_Load]
+AS
+BEGIN
+  SELECT 1;
+END
+GO
+CREATE PROC dbo.usp_Refresh AS SELECT 2;
+GO
+

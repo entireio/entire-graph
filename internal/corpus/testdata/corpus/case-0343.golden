@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "barrel.ts" TypeScript
+file "mod.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:mod.ts:function:fn 1-1 "function fn()"
+symbol TypeScript:use.ts:function:a 2-2 "function a()"
+CALLS TypeScript:use.ts:function:a -> TypeScript:mod.ts:function:fn import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:mod.ts:function:fn -> TypeScript:use.ts:function:a import_resolved 0.75 module/symbol
+DEFINES file:mod.ts -> TypeScript:mod.ts:function:fn exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:a exact 1 file/symbol
+IMPORTS file:barrel.ts -> file:mod.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:barrel.ts import_resolved 0.95 module/file
+records sha256 cdc176b6c7afb13495431c282f5c48564798f1b6ae654e0e00c2786d4e4668f4

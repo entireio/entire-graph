@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Base.java" Java
+file "Child.java" Java
+file "Other.java" Java
+symbol Java:Base.java:class:Base 2-4 "public class Base"
+symbol Java:Base.java:method:Base.audit 3-3 "protected void audit()" qualified "Base.audit" in Java:Base.java:class:Base
+symbol Java:Child.java:class:Child 2-4 "public class Child extends Base"
+symbol Java:Child.java:method:Child.pay 3-3 "public void pay()" qualified "Child.pay" in Java:Child.java:class:Child
+symbol Java:Other.java:class:Other 2-4 "public class Other"
+symbol Java:Other.java:method:Other.audit 3-3 "void audit()" qualified "Other.audit" in Java:Other.java:class:Other
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.audit exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.pay exact 1 file/symbol
+CONTAINS Java:Other.java:class:Other -> Java:Other.java:method:Other.audit exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.audit exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:class:Child exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.pay exact 1 file/symbol
+DEFINES file:Other.java -> Java:Other.java:class:Other exact 1 file/symbol
+DEFINES file:Other.java -> Java:Other.java:method:Other.audit exact 1 file/symbol
+EXTENDS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+records sha256 fb2829e4aea9ed365ab7ad8f1553c30bc29cd6361db53a7bb5f77d657173b120

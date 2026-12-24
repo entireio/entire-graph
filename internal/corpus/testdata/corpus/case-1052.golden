@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=10 relations=21 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Widget 1-16 "class Widget"
+symbol Ruby:a.rb:method:Widget.run 2-4 "def run" qualified "Widget.run" in Ruby:a.rb:class:Widget
+symbol Ruby:a.rb:method:Widget.run_paren 5-7 "def run_paren" qualified "Widget.run_paren" in Ruby:a.rb:class:Widget
+symbol Ruby:a.rb:method:Widget.run_local 8-12 "def run_local(render)" qualified "Widget.run_local" in Ruby:a.rb:class:Widget
+symbol Ruby:a.rb:method:Widget.build 13-13 "def build; end" qualified "Widget.build" in Ruby:a.rb:class:Widget
+symbol Ruby:a.rb:method:Widget.render 14-14 "def render; end" qualified "Widget.render" in Ruby:a.rb:class:Widget
+symbol Ruby:a.rb:method:Widget.finish 15-15 "def finish; end" qualified "Widget.finish" in Ruby:a.rb:class:Widget
+symbol Ruby:a.rb:module:Helpers 17-22 "module Helpers"
+symbol Ruby:a.rb:method:Helpers.a 18-20 "def self.a" qualified "Helpers.a" in Ruby:a.rb:module:Helpers
+symbol Ruby:a.rb:method:Helpers.b 21-21 "def self.b; end" qualified "Helpers.b" in Ruby:a.rb:module:Helpers
+CALLS Ruby:a.rb:method:Helpers.a -> Ruby:a.rb:method:Helpers.b type_inferred 0.85 file/symbol
+CALLS Ruby:a.rb:method:Widget.run_paren -> Ruby:a.rb:method:Widget.build exact 0.92 file/symbol
+CALLS Ruby:a.rb:method:Widget.run -> Ruby:a.rb:method:Widget.build type_inferred 0.85 file/symbol
+CONTAINS Ruby:a.rb:class:Widget -> Ruby:a.rb:method:Widget.build exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Widget -> Ruby:a.rb:method:Widget.finish exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Widget -> Ruby:a.rb:method:Widget.render exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Widget -> Ruby:a.rb:method:Widget.run exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Widget -> Ruby:a.rb:method:Widget.run_local exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Widget -> Ruby:a.rb:method:Widget.run_paren exact 1 file/symbol
+CONTAINS Ruby:a.rb:module:Helpers -> Ruby:a.rb:method:Helpers.a exact 1 file/symbol
+CONTAINS Ruby:a.rb:module:Helpers -> Ruby:a.rb:method:Helpers.b exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Widget exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Helpers.a exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Helpers.b exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Widget.build exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Widget.finish exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Widget.render exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Widget.run exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Widget.run_local exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Widget.run_paren exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:module:Helpers exact 1 file/symbol
+records sha256 96fa42c52a8d1402f2938dabd682cefbe87d16daf20aa258524b913a6676828d

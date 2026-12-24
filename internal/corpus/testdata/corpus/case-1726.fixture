@@ -1,0 +1,28 @@
+fixture-archive v1
+file "go.mod" 18
+module ex
+go 1.22
+
+file "svc.go" 390
+package ex
+
+type Svc struct{}
+
+func (s *Svc) Run() int { return 1 }
+
+type Box[T any] struct{ v T }
+
+func (b *Box[T]) Get() T { return b.v }
+
+type Inner struct{}
+
+func (i Inner) Hello() string { return "hi" }
+
+type Outer struct{ Inner }
+
+func UseParam(s *Svc) int { return s.Run() }
+
+func UseGeneric(b *Box[int]) int { return b.Get() }
+
+func UsePromoted(o Outer) string { return o.Hello() }
+

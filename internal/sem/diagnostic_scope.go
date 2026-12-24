@@ -34,9 +34,14 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"E_PARSE_ERROR":                  true,
 	"E_PARSE_TIMEOUT":                true,
 	"E_UNSUPPORTED_LANGUAGE":         true,
+	UnsupportedEncodingCode:          true,
+	UndecodedSourceCode:              true,
+	ChangedNotAnalyzedCode:           true,
 	"W_ANALYSIS_BUDGET_EXCEEDED":     true,
 	GoGrammarGapCode:                 true,
+	HeadWorktreeDiffersCode:          true,
 	"W_UNSUPPORTED_FILE":             true,
+	GeneratedFileCode:                true,
 }
 
 // snapshotScopedDiagnosticCodes describe the run rather than one file. Several
@@ -49,6 +54,7 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	CacheEntryRebuiltCode:                 true,
 	"E_NO_GIT_HEAD":                       true,
 	repoIgnoreGitUnavailableCode:          true,
+	HeadDriftUncheckedCode:                true,
 	repoIgnoreIncompleteCode:              true,
 	repoIgnoreTruncatedCode:               true,
 	CochangeHistoryUnavailableCode:        true,
@@ -62,6 +68,8 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	"W_GITDIR_SWEEP_UNREADABLE_DIRECTORY": true,
 	"W_INDEX_POLICY_CHANGED":              true,
 	"W_INVENTORY_MENTIONS_UNMODELLED":     true,
+	"W_MERGE_BASE_COMPARISON":             true,
+	"W_MERGED_BRANCH_FALLBACK":            true,
 	"W_MOVE_AMBIGUOUS":                    true,
 	"W_NEWER_SCHEMA_MINOR":                true,
 	PathFilterNoMatchCode:                 true,

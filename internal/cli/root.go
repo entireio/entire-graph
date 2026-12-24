@@ -49,6 +49,9 @@ type Options struct {
 	// interactive stands in for "stdin and stdout are both terminals" when non-nil: whether setup
 	// may ask before installing the status line. Tests set it to answer the prompt through Stdin.
 	interactive func() bool
+	// claudeHookProbe stands in for setup's check of the registered Claude Code hook command when
+	// non-nil (claudeHookProblem): it returns the problem to report, or "".
+	claudeHookProbe func(ctx context.Context, root string) string
 }
 
 // claudeConfigDir is Claude Code's config directory, found as Claude Code finds it:
@@ -375,6 +378,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runAnalyze
 	case "doctor":
 		return runDoctor(ctx, opts, args[1:])
+	case "cache":
+		return runCache(ctx, opts, args[1:])
 	case "capabilities":
 		return runCapabilities(opts, args[1:])
 	case "snapshot", "symbols", "edges":
@@ -450,10 +455,17 @@ func printHelp(out io.Writer) {
 func runDoctor(ctx context.Context, opts Options, args []string) error {
 	asJSON := false
 	var asserts []string
+	var cacheFlag string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
 		case "--json":
 			asJSON = true
+		case "--cache-dir":
+			if index+1 >= len(args) {
+				return errors.New("doctor --cache-dir needs a directory")
+			}
+			index++
+			cacheFlag = args[index]
 		case "--assert":
 			// Repeatable: a harness usually drives more than one verb, and finding out about the
 			// second one only after the first has been fixed costs another whole run.
@@ -463,7 +475,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			index++
 			asserts = append(asserts, args[index])
 		default:
-			return errors.New("doctor accepts only --json and --assert \"<command line>\"")
+			return errors.New("doctor accepts only --json, --cache-dir DIR and --assert \"<command line>\"")
 		}
 	}
 	// The assertions run FIRST and stop the report: a caller that asked whether this binary can
@@ -527,6 +539,21 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 		report["plugin_data_dir"] = "writable"
 		if !asJSON {
 			fmt.Fprintln(opts.Stdout, "plugin_data_dir=writable")
+		}
+	}
+
+	// Where the cache lives and how big it is: a cache is derivative state, and
+	// one entry can be many times the size of the source it was built from.
+	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, "", cacheFlag))
+	report["cache"] = cache
+	if !asJSON {
+		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
+		fmt.Fprintf(opts.Stdout, "cache_exists=%t\n", cache.Exists)
+		fmt.Fprintf(opts.Stdout, "cache_bytes=%d\n", cache.Bytes)
+		fmt.Fprintf(opts.Stdout, "cache_files=%d\n", cache.Files)
+		fmt.Fprintf(opts.Stdout, "cache_staging_files=%d\n", cache.StagingFiles)
+		if cache.Truncated {
+			fmt.Fprintln(opts.Stdout, "cache_size_truncated=true")
 		}
 	}
 
@@ -737,7 +764,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	} else if compact {
 		cacheMode = "snapshot:compact-ndjson-v1"
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	useCache := !flags.DisableCache && !flags.Worktree && !scip && cacheDir != ""
 	var commit, tree string
 	cacheContext := ctx
@@ -1063,6 +1090,10 @@ type commonFlags struct {
 	// MaxSeconds is the overall analysis budget in seconds; -1 means the flag
 	// was not given (commands apply their default), 0 means unlimited.
 	MaxSeconds int
+	// IgnoreFiles and IncludeFiles carry the same policy files the snapshot
+	// family accepts, so a diff covers exactly the files that snapshot indexes.
+	IgnoreFiles  []string
+	IncludeFiles []string
 }
 
 type providerFlags struct {
@@ -1252,6 +1283,18 @@ func parseCommonFlags(args []string) (commonFlags, []string, error) {
 				return flags, nil, errors.New("--repo requires a value")
 			}
 			flags.Repo = args[i]
+		case "--ignore-file":
+			i++
+			if i >= len(args) {
+				return flags, nil, errors.New("--ignore-file requires a value")
+			}
+			flags.IgnoreFiles = append(flags.IgnoreFiles, args[i])
+		case "--include-file":
+			i++
+			if i >= len(args) {
+				return flags, nil, errors.New("--include-file requires a value")
+			}
+			flags.IncludeFiles = append(flags.IncludeFiles, args[i])
 		case "--":
 			rest = append(rest, args[i+1:]...)
 			return flags, rest, nil
@@ -1288,7 +1331,7 @@ func runCommit(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return explainMissingHead(ctx, repo, err)
 	}
-	return analyzeAndPrint(ctx, opts, repo, base, rev, nil, flags)
+	return analyzeAndPrint(ctx, opts, repo, comparison{base: base, head: rev}, nil, flags)
 }
 
 func runCheckpoint(ctx context.Context, opts Options, args []string) error {
@@ -1312,7 +1355,10 @@ func runCheckpoint(ctx context.Context, opts Options, args []string) error {
 	if err := requireRangeRepoRoot(ctx, repo, "checkpoint"); err != nil {
 		return err
 	}
-	result, err := sem.AnalyzeCheckpoint(ctx, repo, rest[0])
+	result, err := sem.AnalyzeCheckpointWithOptions(ctx, repo, rest[0], sem.AnalyzeOptions{
+		IgnoreFiles:  flags.IgnoreFiles,
+		IncludeFiles: flags.IncludeFiles,
+	})
 	if err != nil {
 		return err
 	}
@@ -1366,6 +1412,12 @@ type diffFlags struct {
 	// revisionFlags records whether --base or --head was given, which rules out reading two
 	// positional arguments as the revisions.
 	revisionFlags bool
+	// mergeBase compares head with the merge base of base and head instead of with base's tip:
+	// set by --merge-base or by an A...B range.
+	mergeBase bool
+	// compared is the merge-base comparison when resolveDiffPositionals already selected it to
+	// check path arguments against the range that will be compared.
+	compared *comparison
 }
 
 // parseDiffFlags parses `diff`/`analyze` arguments, returning any flag-shaped argument it does
@@ -1384,10 +1436,12 @@ type diffFlags struct {
 // parseCommonFlags consumes and the two the loop below does. It exists only for the separator scan
 // above, which runs before either parser and so cannot ask them.
 var diffValueFlags = map[string]bool{
-	"--repo":        true,
-	"--max-seconds": true,
-	"--base":        true,
-	"--head":        true,
+	"--repo":         true,
+	"--max-seconds":  true,
+	"--ignore-file":  true,
+	"--include-file": true,
+	"--base":         true,
+	"--head":         true,
 }
 
 func parseDiffFlags(args []string) (diffFlags, []string, error) {
@@ -1440,6 +1494,8 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 				return diffFlags{}, nil, err
 			}
 			parsed.head, parsed.revisionFlags = rest[i], true
+		case "--merge-base":
+			parsed.mergeBase = true
 		default:
 			if strings.HasPrefix(rest[i], "-") && rest[i] != "-" {
 				unknown = append(unknown, rest[i])
@@ -1474,7 +1530,15 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	}
 	// A revision that does not resolve in a repository with no commits at all is that, not a
 	// typo in the revision. explainMissingHead leaves every error alone while HEAD resolves.
-	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common))
+	compared := parsed.compared
+	if compared == nil {
+		resolved, err := resolveComparison(ctx, repo, parsed.base, parsed.head, parsed.mergeBase)
+		if err != nil {
+			return explainMissingHead(ctx, repo, err)
+		}
+		compared = &resolved
+	}
+	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, *compared, parsed.paths, parsed.common))
 }
 
 // resolveDiffPositionals decides what the arguments before `--` mean.
@@ -1492,6 +1556,31 @@ func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags)
 	isRevision := func(arg string) bool {
 		_, err := gitutil.RevParse(ctx, repo, arg+"^{tree}")
 		return err == nil
+	}
+	if len(parsed.positional) == 1 && !parsed.revisionFlags {
+		if base, head, mergeBase, ok := splitRevisionRange(parsed.positional[0]); ok {
+			// A path that happens to contain ".." keeps its meaning as a path filter.
+			named, err := diffArgumentNamesPath(ctx, repo, parsed.positional[0], parsed.base, parsed.head)
+			if err != nil {
+				return err
+			}
+			if !named {
+				if err := validateRevision("range base", base); err != nil {
+					return err
+				}
+				if err := validateRevision("range head", head); err != nil {
+					return err
+				}
+				if !isRevision(base) || !isRevision(head) {
+					return fmt.Errorf("diff: range %q does not name two revisions", parsed.positional[0])
+				}
+				parsed.base, parsed.head = base, head
+				parsed.mergeBase = parsed.mergeBase || mergeBase
+				parsed.paths = parsed.paths[1:]
+				parsed.positional = nil
+				return nil
+			}
+		}
 	}
 	if len(parsed.positional) == 2 && !parsed.revisionFlags &&
 		isRevision(parsed.positional[0]) && isRevision(parsed.positional[1]) {
@@ -1516,15 +1605,28 @@ func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags)
 		// The analysis reports an unresolvable --base or --head with its own error.
 		return nil
 	}
+	// A path filter must match the range that will be compared. With --merge-base that range
+	// starts at the merge base, where a path both tips have since deleted still exists.
+	rangeBase, rangeHead := parsed.base, parsed.head
+	namingRevisions := []string{parsed.base, parsed.head}
+	if parsed.mergeBase {
+		compared, err := resolveComparison(ctx, repo, parsed.base, parsed.head, true)
+		if err != nil {
+			return err
+		}
+		parsed.compared = &compared
+		rangeBase, rangeHead = compared.base, compared.head
+		namingRevisions = append(namingRevisions, compared.base)
+	}
 	for _, arg := range parsed.positional {
-		named, err := diffArgumentNamesPath(ctx, repo, arg, parsed.base, parsed.head)
+		named, err := diffArgumentNamesPath(ctx, repo, arg, namingRevisions...)
 		if err != nil {
 			return err
 		}
 		if named {
 			continue
 		}
-		changed, err := gitutil.ChangedFiles(ctx, repo, parsed.base, parsed.head, []string{arg})
+		changed, err := gitutil.ChangedFiles(ctx, repo, rangeBase, rangeHead, []string{arg})
 		if err != nil {
 			return err
 		}
@@ -1765,22 +1867,30 @@ func preferredCheckoutRootSpelling(resolver *sem.GitCeilingPathResolver, namedSt
 	}
 }
 
-func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string, paths []string, flags commonFlags) error {
+// analyzeAndPrint analyzes the compared range and prints the result. The comparison's notes
+// describe how the two revisions were chosen and lead the result's warnings.
+func analyzeAndPrint(ctx context.Context, opts Options, repo string, compared comparison, paths []string, flags commonFlags) error {
 	maxSeconds := flags.MaxSeconds
 	if maxSeconds < 0 {
 		maxSeconds = defaultMaxSeconds
 	}
 	analyzeOptions := sem.AnalyzeOptions{
-		MaxDuration: time.Duration(maxSeconds) * time.Second,
+		MaxDuration:  time.Duration(maxSeconds) * time.Second,
+		IgnoreFiles:  flags.IgnoreFiles,
+		IncludeFiles: flags.IncludeFiles,
 	}
 	if flags.Progress {
 		analyzeOptions.Progress = func(event sem.AnalyzeProgressEvent) {
 			fmt.Fprintln(opts.Stderr, diffProgressLine(event))
 		}
 	}
-	result, err := sem.AnalyzeGitRangeWithOptions(ctx, repo, base, head, paths, analyzeOptions)
+	result, err := sem.AnalyzeGitRangeWithOptions(ctx, repo, compared.base, compared.head, paths, analyzeOptions)
 	if err != nil {
 		return err
+	}
+	result.Head = compared.displayHead()
+	if len(compared.notes) > 0 {
+		result.Warnings = append(append([]sem.ProviderWarning(nil), compared.notes...), result.Warnings...)
 	}
 	return printResult(ctx, opts.Stdout, result, flags.JSON, opts.Version)
 }

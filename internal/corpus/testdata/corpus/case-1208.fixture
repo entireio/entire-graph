@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.zig" 172
+const std = @import("std");
+fn init() void {}
+fn deinit() void {}
+pub fn main() void {
+    var list = std.ArrayList(u8).init(std.heap.page_allocator);
+    list.deinit();
+}
+

@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "src/main.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:src/main.py:function:main 1-2 "def main()"
+symbol Python:src/main.py:function:helper 3-4 "def helper()"
+CALLS Python:src/main.py:function:main -> Python:src/main.py:function:helper exact 0.92 file/symbol
+DATA_FLOWS Python:src/main.py:function:helper -> Python:src/main.py:function:main exact 0.75 file/symbol
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:src/main.py -> Python:src/main.py:function:helper exact 1 file/symbol
+DEFINES file:src/main.py -> Python:src/main.py:function:main exact 1 file/symbol
+records sha256 5a1225917f599f89f1ee5997b9fce4015efe0a18e72cba37b4aaca28e2ca8a5d

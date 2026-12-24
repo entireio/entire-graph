@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "audit.py" Python
+symbol Python:audit.py:function:audit 1-2 "def audit()"
+symbol Python:audit.py:function:audit_log 5-6 "def audit_log()"
+symbol Python:audit.py:function:audit_runner 9-10 "def audit_runner()"
+symbol Python:audit.py:function:run_audit_trail 13-14 "def run_audit_trail()"
+CALLS Python:audit.py:function:audit_log -> Python:audit.py:function:audit exact 0.92 file/symbol
+CALLS Python:audit.py:function:audit_runner -> Python:audit.py:function:audit_log exact 0.92 file/symbol
+CALLS Python:audit.py:function:run_audit_trail -> Python:audit.py:function:audit_runner exact 0.92 file/symbol
+DATA_FLOWS Python:audit.py:function:audit_log -> Python:audit.py:function:audit_runner exact 0.75 file/symbol
+DATA_FLOWS Python:audit.py:function:audit_runner -> Python:audit.py:function:run_audit_trail exact 0.75 file/symbol
+DATA_FLOWS Python:audit.py:function:audit -> Python:audit.py:function:audit_log exact 0.75 file/symbol
+DEFINES file:audit.py -> Python:audit.py:function:audit exact 1 file/symbol
+DEFINES file:audit.py -> Python:audit.py:function:audit_log exact 1 file/symbol
+DEFINES file:audit.py -> Python:audit.py:function:audit_runner exact 1 file/symbol
+DEFINES file:audit.py -> Python:audit.py:function:run_audit_trail exact 1 file/symbol
+records sha256 0017b78bb81512efa46be5bba57e6b9b97bee9d43bcacdac3195aef8ac117d16

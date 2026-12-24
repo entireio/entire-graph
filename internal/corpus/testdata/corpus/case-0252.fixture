@@ -1,0 +1,21 @@
+fixture-archive v1
+file "api/__init__.py" 0
+
+file "api/urls.py" 108
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("api/devices", views.devices),
+]
+
+file "api/views.py" 38
+def devices(request):
+    return None
+
+file "web/client.js" 100
+export async function loadDevices() {
+  const r = await fetch('/api/devices');
+  return r.json();
+}
+

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "repos.ts" 52
+export class RepoA { save(): number { return 1; } }
+
+file "svc.ts" 305
+import { RepoA } from "./repos";
+export class SvcC { repo; constructor() { this.repo = new RepoA(); } go() { return this.repo.save(); } }
+export class SvcM { repo; init() { this.repo = new RepoA(); } go() { return this.repo.save(); } }
+export class SvcT { repo: RepoA; go() { return this.repo.save(); } }
+

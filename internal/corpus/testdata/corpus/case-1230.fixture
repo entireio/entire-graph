@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Package.swift" 189
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "Demo", targets: [
+  .target(name: "CoreKit"),
+  .target(name: "FeatureKit", dependencies: ["CoreKit"]),
+])
+
+file "Sources/CoreKit/Core.swift" 137
+public struct CoreThing {
+    public init() {}
+    public func ping() -> Int { return 1 }
+}
+public func coreHelper() -> Int { return 2 }
+
+file "Sources/FeatureKit/Feature.swift" 126
+import CoreKit
+import Foundation
+
+public func feature() -> Int {
+    let t = CoreThing()
+    return t.ping() + coreHelper()
+}
+

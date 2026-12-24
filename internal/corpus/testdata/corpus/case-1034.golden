@@ -1,0 +1,17 @@
+stats files=4 parsed=4 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic
+file "app/javascript/mods/Widget.js" JavaScript
+file "app/javascript/mods/rel.js" JavaScript
+file "app/javascript/packs/dashboard.js" JavaScript
+file "jsconfig.json" JSON
+symbol JavaScript:app/javascript/mods/Widget.js:function:widget 1-1 "function widget()"
+symbol JavaScript:app/javascript/mods/rel.js:function:rel 1-1 "function rel()"
+symbol JavaScript:app/javascript/packs/dashboard.js:function:dash 4-4 "function dash()"
+CALLS JavaScript:app/javascript/packs/dashboard.js:function:dash -> JavaScript:app/javascript/mods/Widget.js:function:widget import_resolved 0.86 module/symbol
+CALLS JavaScript:app/javascript/packs/dashboard.js:function:dash -> JavaScript:app/javascript/mods/rel.js:function:rel import_resolved 0.86 module/symbol
+DEFINES file:app/javascript/mods/Widget.js -> JavaScript:app/javascript/mods/Widget.js:function:widget exact 1 file/symbol
+DEFINES file:app/javascript/mods/rel.js -> JavaScript:app/javascript/mods/rel.js:function:rel exact 1 file/symbol
+DEFINES file:app/javascript/packs/dashboard.js -> JavaScript:app/javascript/packs/dashboard.js:function:dash exact 1 file/symbol
+IMPORTS file:app/javascript/packs/dashboard.js -> file:app/javascript/mods/Widget.js import_resolved 0.88 module/file
+IMPORTS file:app/javascript/packs/dashboard.js -> file:app/javascript/mods/rel.js import_resolved 0.95 module/file
+records sha256 8aec6abf6beeffac54c69b059240cf589d277d09a5c241c5bfdf3d213e6424c2

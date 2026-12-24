@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages C=semantic
+file "a.c" C
+symbol C:a.c:function:Error_Handler 1-1 "void Error_Handler(void)"
+symbol C:a.c:function:live 2-2 "void live(void)"
+symbol C:a.c:function:dead 3-3 "void dead(void)"
+symbol C:a.c:function:low_level_init 4-8 "void low_level_init(void)"
+symbol C:a.c:function:ctrl 9-12 "void ctrl(void)"
+CALLS C:a.c:function:ctrl -> C:a.c:function:dead exact 0.92 file/symbol
+CALLS C:a.c:function:ctrl -> C:a.c:function:live exact 0.92 file/symbol
+CALLS C:a.c:function:low_level_init -> C:a.c:function:live exact 0.92 file/symbol
+DEFINES file:a.c -> C:a.c:function:Error_Handler exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:ctrl exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:dead exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:live exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:low_level_init exact 1 file/symbol
+records sha256 de5e41a38d6766a634e40b67e5b1118b66a2bc9c48afa210746810b454fb0e50

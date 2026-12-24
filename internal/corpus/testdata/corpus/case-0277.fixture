@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Widget.kt" 289
+class Widget {
+    fun render(x: Int): Int {
+        return x
+    }
+
+    fun viaParam(render: (Int) -> Int): Int {
+        return render(1)
+    }
+
+    fun viaMember(): Int {
+        return render(2)
+    }
+
+    fun viaThis(render: (Int) -> Int): Int {
+        return this.render(3)
+    }
+}
+

@@ -1,0 +1,9 @@
+fixture-archive v1
+file "main.tf" 183
+variable "region" { type = string }
+resource "aws_vpc" "main" { cidr_block = "10.0.0.0/16" }
+resource "aws_subnet" "a" {
+  vpc_id = aws_vpc.main.id
+  availability_zone = var.region
+}
+

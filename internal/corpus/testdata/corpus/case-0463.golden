@@ -1,0 +1,13 @@
+stats files=3 parsed=3 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "entry.sh" Bash
+file "lib/a.sh" Bash
+file "lib/b.sh" Bash
+symbol Bash:lib/a.sh:function:a_fn 1-1 "a_fn()"
+symbol Bash:lib/b.sh:function:b_fn 1-1 "b_fn()"
+CALLS file:entry.sh -> Bash:lib/a.sh:function:a_fn import_resolved 0.9 module/symbol
+DEFINES file:lib/a.sh -> Bash:lib/a.sh:function:a_fn exact 1 file/symbol
+DEFINES file:lib/b.sh -> Bash:lib/b.sh:function:b_fn exact 1 file/symbol
+IMPORTS file:entry.sh -> file:lib/a.sh import_resolved 0.9 module/file
+IMPORTS file:entry.sh -> file:lib/b.sh import_resolved 0.9 module/file
+records sha256 09857e6744751c87744c9ab147763ae79c0c4475a55d8126eb4bf8d9c4bf5359

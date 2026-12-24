@@ -557,6 +557,7 @@ func scanProcessLaunches(t *testing.T, root string, report func(string, ...any))
 		"internal/gitutil/git.go:newGitCmdWithCallerLocale":                   "the guarded caller-locale constructor",
 		"internal/gitutil/process_job_windows.go:newPathOutputCreationParent": "a suspended surrogate of this executable used as a job parent; it executes nothing",
 		"internal/cli/verify.go:runVerifyShell":                               "runs the user's own test command through their shell",
+		"internal/cli/setup_checks.go:probeClaudeHookOnPath":                  "runs, once and bounded, the Claude Code hook command setup itself registers (entire graph hook claude-subagent-start) through PATH, as Claude Code would; no Git arguments",
 		"internal/bench/worker.go:":                                           "benchmark harness, not shipped provider code",
 		"cmd/graph-bench/main.go:":                                            "benchmark harness that clones its corpus by design",
 		"cmd/grammar-refresh/main.go:":                                        "maintainer tool that fetches an upstream grammar into a scratch repository; never shipped and never run against a user repository",

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "a.rb" 115
+class Base
+  def render
+    1
+  end
+end
+
+class Plain < Base
+  def go
+    render
+  end
+end
+
+class Other < Base; end
+
+file "b.py" 118
+class Base:
+    def render(self):
+        return 1
+
+class Plain(Base):
+    def go(self):
+        return self.render()
+

@@ -1,0 +1,32 @@
+fixture-archive v1
+file "base_tool.rb" 89
+class BaseTool
+  def self.text_response(x)
+    x
+  end
+  def inst_helper
+    1
+  end
+end
+
+file "get_schema.rb" 135
+require_relative "base_tool"
+class GetSchema < BaseTool
+  def self.call
+    text_response(1)
+  end
+  def run
+    inst_helper
+  end
+end
+
+file "unrelated.rb" 90
+class Unrelated
+  def self.text_response(x)
+    x
+  end
+  def inst_helper
+    2
+  end
+end
+

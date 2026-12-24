@@ -59,3 +59,47 @@ func addRegularBlob(blobs map[string]RegularBlob, idLength int, record string) b
 	blobs[path] = RegularBlob{ID: fields[2], Size: size}
 	return true
 }
+
+// RegularBlobsAt returns the regular-file members of paths in tree, with their
+// blob IDs and sizes. Paths are relative to repo, as in TreeContainsPaths, and
+// literal pathspecs keep metacharacters inert. A path that is absent, a
+// directory, a symlink or a gitlink is left out.
+func RegularBlobsAt(ctx context.Context, repo, tree string, paths []string) (map[string]RegularBlob, error) {
+	if err := validateTreeish(tree); err != nil {
+		return nil, err
+	}
+	known := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		known[path] = struct{}{}
+	}
+	blobs := make(map[string]RegularBlob)
+	for start := 0; start < len(paths); {
+		end := literalPathspecBatchEnd(paths, start)
+		args := []string{"ls-tree", "-l", "-z", "--end-of-options", tree, "--"}
+		for _, path := range paths[start:end] {
+			args = append(args, ":(literal)"+path)
+		}
+		var malformed bool
+		err := visitBoundedWorktreePathOutput(newCmd(ctx, repo, "git", args...), func(record string) bool {
+			meta, path, found := strings.Cut(record, "\t")
+			if _, ok := known[path]; !found || !ok {
+				malformed = true
+				return false
+			}
+			// A directory named like a requested path is not a file.
+			if fields := strings.Fields(meta); len(fields) == 4 && fields[1] == "tree" {
+				return true
+			}
+			malformed = !addRegularBlob(blobs, len(tree), record)
+			return !malformed
+		})
+		if err != nil {
+			return nil, err
+		}
+		if malformed {
+			return nil, errors.New("invalid Git tree listing")
+		}
+		start = end
+	}
+	return blobs, nil
+}

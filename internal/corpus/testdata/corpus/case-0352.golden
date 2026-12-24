@@ -1,0 +1,134 @@
+stats files=2 parsed=2 symbols=24 relations=84 partial_failures=0 completeness=ok
+languages YAML=semantic
+file "app.yaml" YAML
+file "deploy.yaml" YAML
+external external:config:kubernetes/apiVersion config "kubernetes/apiVersion"
+external external:config:kubernetes/application.web-app config "kubernetes/application.web-app"
+external external:config:kubernetes/appproject.platform config "kubernetes/appproject.platform"
+external external:config:kubernetes/appproject/argocd/platform config "kubernetes/appproject/argocd/platform"
+external external:config:kubernetes/appproject/platform config "kubernetes/appproject/platform"
+external external:config:kubernetes/configmap.web-config config "kubernetes/configmap.web-config"
+external external:config:kubernetes/configmap/prod/web-config config "kubernetes/configmap/prod/web-config"
+external external:config:kubernetes/configmap/web-config config "kubernetes/configmap/web-config"
+external external:config:kubernetes/data config "kubernetes/data"
+external external:config:kubernetes/deployment.web config "kubernetes/deployment.web"
+external external:config:kubernetes/image/nginx:1.27 config "kubernetes/image/nginx:1.27"
+external external:config:kubernetes/kind config "kubernetes/kind"
+external external:config:kubernetes/metadata config "kubernetes/metadata"
+external external:config:kubernetes/namespace/argocd config "kubernetes/namespace/argocd"
+external external:config:kubernetes/namespace/prod config "kubernetes/namespace/prod"
+external external:config:kubernetes/secret/prod/web-secret config "kubernetes/secret/prod/web-secret"
+external external:config:kubernetes/secret/web-secret config "kubernetes/secret/web-secret"
+external external:config:kubernetes/serviceaccount.web-sa config "kubernetes/serviceaccount.web-sa"
+external external:config:kubernetes/serviceaccount/prod/web-sa config "kubernetes/serviceaccount/prod/web-sa"
+external external:config:kubernetes/serviceaccount/web-sa config "kubernetes/serviceaccount/web-sa"
+external external:config:kubernetes/spec config "kubernetes/spec"
+symbol YAML:app.yaml:resource:Application.web-app 1-14 "kubernetes resource Application.web-app" qualified "Application.web-app"
+symbol YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167 1-1 "section apiVersion" in YAML:app.yaml:resource:Application.web-app
+symbol YAML:app.yaml:section:kind#sig:4628e50a75c1c581 2-2 "section kind" in YAML:app.yaml:resource:Application.web-app
+symbol YAML:app.yaml:section:metadata#sig:fa119393e59e364f 3-5 "section metadata" in YAML:app.yaml:resource:Application.web-app
+symbol YAML:app.yaml:section:spec#sig:c915a8b44228b7a3 6-14 "section spec" in YAML:app.yaml:resource:Application.web-app
+symbol YAML:app.yaml:resource:AppProject.platform 16-23 "kubernetes resource AppProject.platform" qualified "AppProject.platform"
+symbol YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167#2 16-16 "section apiVersion" in YAML:app.yaml:resource:AppProject.platform
+symbol YAML:app.yaml:section:kind#sig:4628e50a75c1c581#2 17-17 "section kind" in YAML:app.yaml:resource:AppProject.platform
+symbol YAML:app.yaml:section:metadata#sig:fa119393e59e364f#2 18-20 "section metadata" in YAML:app.yaml:resource:AppProject.platform
+symbol YAML:app.yaml:section:spec#sig:c915a8b44228b7a3#2 21-23 "section spec" in YAML:app.yaml:resource:AppProject.platform
+symbol YAML:deploy.yaml:resource:Deployment.web 1-24 "kubernetes resource Deployment.web" qualified "Deployment.web"
+symbol YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167 1-1 "section apiVersion" in YAML:deploy.yaml:resource:Deployment.web
+symbol YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581 2-2 "section kind" in YAML:deploy.yaml:resource:Deployment.web
+symbol YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f 3-5 "section metadata" in YAML:deploy.yaml:resource:Deployment.web
+symbol YAML:deploy.yaml:section:spec 6-24 "section spec" in YAML:deploy.yaml:resource:Deployment.web
+symbol YAML:deploy.yaml:resource:ConfigMap.web-config 26-32 "kubernetes resource ConfigMap.web-config" qualified "ConfigMap.web-config"
+symbol YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#2 26-26 "section apiVersion" in YAML:deploy.yaml:resource:ConfigMap.web-config
+symbol YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#2 27-27 "section kind" in YAML:deploy.yaml:resource:ConfigMap.web-config
+symbol YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#2 28-30 "section metadata" in YAML:deploy.yaml:resource:ConfigMap.web-config
+symbol YAML:deploy.yaml:section:data 31-32 "section data" in YAML:deploy.yaml:resource:ConfigMap.web-config
+symbol YAML:deploy.yaml:resource:ServiceAccount.web-sa 34-39 "kubernetes resource ServiceAccount.web-sa" qualified "ServiceAccount.web-sa"
+symbol YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#3 34-34 "section apiVersion" in YAML:deploy.yaml:resource:ServiceAccount.web-sa
+symbol YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#3 35-35 "section kind" in YAML:deploy.yaml:resource:ServiceAccount.web-sa
+symbol YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#3 36-39 "section metadata" in YAML:deploy.yaml:resource:ServiceAccount.web-sa
+CONFIGURES YAML:app.yaml:resource:AppProject.platform -> external:config:kubernetes/appproject.platform pattern 0.9 external/config
+CONFIGURES YAML:app.yaml:resource:Application.web-app -> external:config:kubernetes/application.web-app pattern 0.9 external/config
+CONFIGURES YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167#2 -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167 -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:app.yaml:section:kind#sig:4628e50a75c1c581#2 -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:app.yaml:section:kind#sig:4628e50a75c1c581 -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:app.yaml:section:metadata#sig:fa119393e59e364f#2 -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:app.yaml:section:metadata#sig:fa119393e59e364f -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:app.yaml:section:spec#sig:c915a8b44228b7a3#2 -> external:config:kubernetes/spec pattern 0.75 external/config
+CONFIGURES YAML:app.yaml:section:spec#sig:c915a8b44228b7a3 -> external:config:kubernetes/spec pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:resource:ConfigMap.web-config -> external:config:kubernetes/configmap.web-config pattern 0.9 external/config
+CONFIGURES YAML:deploy.yaml:resource:Deployment.web -> external:config:kubernetes/deployment.web pattern 0.9 external/config
+CONFIGURES YAML:deploy.yaml:resource:Deployment.web -> external:config:kubernetes/image/nginx:1.27 pattern 0.82 external/config
+CONFIGURES YAML:deploy.yaml:resource:ServiceAccount.web-sa -> external:config:kubernetes/serviceaccount.web-sa pattern 0.9 external/config
+CONFIGURES YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#2 -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#3 -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167 -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:data -> external:config:kubernetes/data pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#2 -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#3 -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581 -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#2 -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#3 -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONFIGURES YAML:deploy.yaml:section:spec -> external:config:kubernetes/spec pattern 0.75 external/config
+CONTAINS YAML:app.yaml:resource:AppProject.platform -> YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167#2 exact 1 file/symbol
+CONTAINS YAML:app.yaml:resource:AppProject.platform -> YAML:app.yaml:section:kind#sig:4628e50a75c1c581#2 exact 1 file/symbol
+CONTAINS YAML:app.yaml:resource:AppProject.platform -> YAML:app.yaml:section:metadata#sig:fa119393e59e364f#2 exact 1 file/symbol
+CONTAINS YAML:app.yaml:resource:AppProject.platform -> YAML:app.yaml:section:spec#sig:c915a8b44228b7a3#2 exact 1 file/symbol
+CONTAINS YAML:app.yaml:resource:Application.web-app -> YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167 exact 1 file/symbol
+CONTAINS YAML:app.yaml:resource:Application.web-app -> YAML:app.yaml:section:kind#sig:4628e50a75c1c581 exact 1 file/symbol
+CONTAINS YAML:app.yaml:resource:Application.web-app -> YAML:app.yaml:section:metadata#sig:fa119393e59e364f exact 1 file/symbol
+CONTAINS YAML:app.yaml:resource:Application.web-app -> YAML:app.yaml:section:spec#sig:c915a8b44228b7a3 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:ConfigMap.web-config -> YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#2 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:ConfigMap.web-config -> YAML:deploy.yaml:section:data exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:ConfigMap.web-config -> YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#2 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:ConfigMap.web-config -> YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#2 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:Deployment.web -> YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:Deployment.web -> YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:Deployment.web -> YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:Deployment.web -> YAML:deploy.yaml:section:spec exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:ServiceAccount.web-sa -> YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#3 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:ServiceAccount.web-sa -> YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#3 exact 1 file/symbol
+CONTAINS YAML:deploy.yaml:resource:ServiceAccount.web-sa -> YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#3 exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:resource:AppProject.platform exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:resource:Application.web-app exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167 exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:apiVersion#sig:c92898ed68dd4167#2 exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:kind#sig:4628e50a75c1c581 exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:kind#sig:4628e50a75c1c581#2 exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:metadata#sig:fa119393e59e364f exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:metadata#sig:fa119393e59e364f#2 exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:spec#sig:c915a8b44228b7a3 exact 1 file/symbol
+DEFINES file:app.yaml -> YAML:app.yaml:section:spec#sig:c915a8b44228b7a3#2 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:resource:ConfigMap.web-config exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:resource:Deployment.web exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:resource:ServiceAccount.web-sa exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#2 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:apiVersion#sig:c92898ed68dd4167#3 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:data exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#2 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:kind#sig:4628e50a75c1c581#3 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#2 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#3 exact 1 file/symbol
+DEFINES file:deploy.yaml -> YAML:deploy.yaml:section:spec exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:app.yaml:resource:Application.web-app -> YAML:app.yaml:resource:AppProject.platform exact 0.8999999999999999 workspace/symbol
+RESOURCE_DEPENDS_ON YAML:app.yaml:section:spec#sig:c915a8b44228b7a3#2 -> external:config:kubernetes/namespace/argocd pattern 0.84 external/config
+RESOURCE_DEPENDS_ON YAML:app.yaml:section:spec#sig:c915a8b44228b7a3 -> external:config:kubernetes/appproject/argocd/platform pattern 0.82 external/config
+RESOURCE_DEPENDS_ON YAML:app.yaml:section:spec#sig:c915a8b44228b7a3 -> external:config:kubernetes/appproject/platform pattern 0.82 external/config
+RESOURCE_DEPENDS_ON YAML:app.yaml:section:spec#sig:c915a8b44228b7a3 -> external:config:kubernetes/namespace/argocd pattern 0.84 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:resource:Deployment.web -> YAML:deploy.yaml:resource:ConfigMap.web-config exact 0.88 workspace/symbol
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:resource:Deployment.web -> YAML:deploy.yaml:resource:ServiceAccount.web-sa exact 0.88 workspace/symbol
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#2 -> external:config:kubernetes/namespace/prod pattern 0.84 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:metadata#sig:fa119393e59e364f#3 -> external:config:kubernetes/namespace/prod pattern 0.84 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:spec -> external:config:kubernetes/configmap/prod/web-config pattern 0.8 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:spec -> external:config:kubernetes/configmap/web-config pattern 0.8 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:spec -> external:config:kubernetes/namespace/prod pattern 0.84 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:spec -> external:config:kubernetes/secret/prod/web-secret pattern 0.8 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:spec -> external:config:kubernetes/secret/web-secret pattern 0.8 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:spec -> external:config:kubernetes/serviceaccount/prod/web-sa pattern 0.8 external/config
+RESOURCE_DEPENDS_ON YAML:deploy.yaml:section:spec -> external:config:kubernetes/serviceaccount/web-sa pattern 0.8 external/config
+records sha256 bc6046824d8ea8c3a987d9fffbb5b1b0e3becb9b85031080abb09fc36dbb5b1c

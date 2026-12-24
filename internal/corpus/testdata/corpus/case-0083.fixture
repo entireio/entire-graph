@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.dart" 234
+(int, int) pair() => (1, 2);
+int g() { var (a, b) = pair(); return a + b; }
+sealed class Shape {}
+final class Sq extends Shape {}
+enum Color { red, green; bool get warm => this == red; }
+int area(Shape s) => switch (s) { Sq() => 1 };
+

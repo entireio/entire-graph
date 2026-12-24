@@ -190,8 +190,9 @@ type ExplainResponse struct {
 	Tree             string `json:"tree,omitempty"`
 	WorktreeSnapshot bool   `json:"worktree_snapshot,omitempty"`
 	// Warnings reports what went wrong in this run's own work rather than the
-	// graph's diagnostics: today a sqlite store this run could not write
-	// (explainWarnings). Absent when there is none.
+	// graph's diagnostics (explainWarnings), such as a sqlite store this run
+	// could not write or a --head file that differs in the working tree
+	// (withHeadDriftWarnings). Absent when there is none.
 	Warnings []sem.ProviderWarning `json:"warnings,omitempty"`
 }
 
@@ -291,6 +292,10 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	if cacheDir == "" {
 		cacheDir = opts.Env.PluginDataDir
 	}
+	if cacheDir != "" {
+		// explain keeps its no-default rule, but places a named cache like every other verb.
+		cacheDir = resolveRepoCacheDir(ctx, repo, cacheDir, "")
+	}
 	// Worktree is the default on purpose: the agent has just edited the tree, and a declaration read
 	// from HEAD would describe code that no longer exists. --head remains available for callers that
 	// explicitly want the committed baseline.
@@ -311,7 +316,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	useHead := !snapshotUsesWorktree(snapshot)
 	response.Commit, response.Tree = snapshot.Header.Commit, snapshot.Header.Tree
 	response.WorktreeSnapshot = !useHead
-	response.Warnings = explainWarnings(snapshot.Header.Warnings)
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), explainWarnings(snapshot.Header.Warnings), func() []string { return answerFilePaths(response) })
 	switch flags.Format {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
@@ -651,9 +656,17 @@ func RenderExplainWithProvenance(response ExplainResponse, maxBytes int, useHead
 // explain and def print their explainWarnings in.
 func appendWarningLines(block []byte, warnings []sem.ProviderWarning) []byte {
 	for _, warning := range warnings {
-		if warning.FilePath == "" {
+		switch {
+		case warning.Code == sem.HeadDriftUncheckedCode:
+			block = fmt.Appendf(block, "- warning %s: %s; any of them may have changed since HEAD, rerun without --head to read them\n",
+				warning.Code, termsafe.Line(warning.Detail))
+		case warning.FilePath == "":
 			block = fmt.Appendf(block, "- warning %s\n", warning.Code)
-		} else {
+		case warning.Code == sem.HeadWorktreeDiffersCode:
+			// The code alone does not tell a reader what to do about it.
+			block = fmt.Appendf(block, "- warning %s: %s (changed in the working tree; this answer shows the committed code, rerun without --head for the current file)\n",
+				warning.Code, termsafe.Line(warning.FilePath))
+		default:
 			block = fmt.Appendf(block, "- warning %s: %s\n", warning.Code, termsafe.Line(warning.FilePath))
 		}
 	}

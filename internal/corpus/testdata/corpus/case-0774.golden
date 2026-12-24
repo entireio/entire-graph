@@ -1,0 +1,31 @@
+stats files=3 parsed=3 symbols=8 relations=17 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "app/app.go" Go
+file "go.mod" Go Module
+file "store/store.go" Go
+symbol Go:app/app.go:type:Local 5-5 "Local struct{}"
+symbol Go:app/app.go:method:Local.Save 7-7 "func (l *Local) Save()" qualified "Local.Save" in Go:app/app.go:type:Local
+symbol Go:app/app.go:function:Shadow 9-15 "func Shadow()"
+symbol Go:app/app.go:function:Param 17-17 "func Param(store *Local)"
+symbol Go:app/app.go:function:Ctl 19-19 "func Ctl()"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:store/store.go:function:Save 3-3 "func Save()"
+symbol Go:store/store.go:function:Load 4-4 "func Load()"
+CALLS Go:app/app.go:function:Ctl -> Go:store/store.go:function:Save import_resolved 0.84 module/symbol
+CALLS Go:app/app.go:function:Param -> Go:app/app.go:method:Local.Save type_inferred 0.85 file/symbol
+CALLS Go:app/app.go:function:Shadow -> Go:app/app.go:method:Local.Save type_inferred 0.85 file/symbol
+CALLS Go:app/app.go:function:Shadow -> Go:store/store.go:function:Load import_resolved 0.84 module/symbol
+CONTAINS Go:app/app.go:type:Local -> Go:app/app.go:method:Local.Save exact 1 file/symbol
+DEFINES file:app/app.go -> Go:app/app.go:function:Ctl exact 1 file/symbol
+DEFINES file:app/app.go -> Go:app/app.go:function:Param exact 1 file/symbol
+DEFINES file:app/app.go -> Go:app/app.go:function:Shadow exact 1 file/symbol
+DEFINES file:app/app.go -> Go:app/app.go:method:Local.Save exact 1 file/symbol
+DEFINES file:app/app.go -> Go:app/app.go:type:Local exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:store/store.go -> Go:store/store.go:function:Load exact 1 file/symbol
+DEFINES file:store/store.go -> Go:store/store.go:function:Save exact 1 file/symbol
+IMPORTS file:app/app.go -> file:store/store.go import_resolved 0.93 module/file
+PARAM_TYPE Go:app/app.go:function:Param -> Go:app/app.go:type:Local exact 0.85 file/symbol
+USES_TYPE Go:app/app.go:function:Param -> Go:app/app.go:type:Local exact 0.85 file/symbol
+USES_TYPE Go:app/app.go:method:Local.Save -> Go:app/app.go:type:Local exact 0.85 file/symbol
+records sha256 af8f6ff2d22084ca77068b39ebf56afcc202ee29b64b56a42ec29ae726745eba

@@ -1,0 +1,129 @@
+stats files=6 parsed=6 symbols=32 relations=66 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic Markdown=semantic Python=semantic
+file "REPORT.md" Markdown
+file "d1.json" JSON
+file "r/dist/bundle.min.js" JavaScript
+file "r/m.py" Python
+file "r/new_name.py" Python
+file "r/u.py" Python
+external external:config:json/after_start_line config "json/after_start_line"
+external external:config:json/base config "json/base"
+external external:config:json/before_start_line config "json/before_start_line"
+external external:config:json/changes config "json/changes"
+external external:config:json/dependents_count config "json/dependents_count"
+external external:config:json/dependents_evidence config "json/dependents_evidence"
+external external:config:json/files config "json/files"
+external external:config:json/head config "json/head"
+external external:config:json/identity_revision config "json/identity_revision"
+external external:config:json/kind config "json/kind"
+external external:config:json/language config "json/language"
+external external:config:json/name config "json/name"
+external external:config:json/new_path config "json/new_path"
+external external:config:json/old_path config "json/old_path"
+external external:config:json/path config "json/path"
+external external:config:json/producer_version config "json/producer_version"
+external external:config:json/reconciliation config "json/reconciliation"
+external external:config:json/schema_version config "json/schema_version"
+external external:config:json/similarity config "json/similarity"
+external external:config:json/status config "json/status"
+external external:config:json/type config "json/type"
+external external:import:m.alpha import "m.alpha"
+symbol Markdown:REPORT.md:section:Graph-report 1-40 "markdown heading Graph report"
+symbol Markdown:REPORT.md:section:Languages 10-16 "markdown heading Languages" in Markdown:REPORT.md:section:Graph-report
+symbol Markdown:REPORT.md:section:Symbol-kinds 17-22 "markdown heading Symbol kinds" in Markdown:REPORT.md:section:Graph-report
+symbol Markdown:REPORT.md:section:Relations 23-32 "markdown heading Relations" in Markdown:REPORT.md:section:Graph-report
+symbol Markdown:REPORT.md:section:Top-files-by-symbol-count 33-40 "markdown heading Top files by symbol count" in Markdown:REPORT.md:section:Graph-report
+symbol JSON:d1.json:section:identity_revision 2-2 "json key identity_revision"
+symbol JSON:d1.json:section:base 3-3 "json key base"
+symbol JSON:d1.json:section:head 4-4 "json key head"
+symbol JSON:d1.json:section:files 5-5 "json key files"
+symbol JSON:d1.json:section:path 7-7 "json key path"
+symbol JSON:d1.json:section:status 8-8 "json key status"
+symbol JSON:d1.json:section:language 9-9 "json key language"
+symbol JSON:d1.json:section:changes 10-10 "json key changes"
+symbol JSON:d1.json:section:type 12-12 "json key type"
+symbol JSON:d1.json:section:kind 13-13 "json key kind"
+symbol JSON:d1.json:section:name 14-14 "json key name"
+symbol JSON:d1.json:section:before_start_line 15-15 "json key before_start_line"
+symbol JSON:d1.json:section:after_start_line 16-16 "json key after_start_line"
+symbol JSON:d1.json:section:dependents_count 17-17 "json key dependents_count"
+symbol JSON:d1.json:section:dependents_evidence 18-18 "json key dependents_evidence"
+symbol JSON:d1.json:section:old_path 40-40 "json key old_path"
+symbol JSON:d1.json:section:new_path 49-49 "json key new_path"
+symbol JSON:d1.json:section:similarity 54-54 "json key similarity"
+symbol JSON:d1.json:section:reconciliation 55-55 "json key reconciliation"
+symbol JSON:d1.json:section:schema_version 60-60 "json key schema_version"
+symbol JSON:d1.json:section:producer_version 61-61 "json key producer_version"
+symbol JavaScript:r/dist/bundle.min.js:function:gen 1-1 "function gen()"
+symbol Python:r/m.py:function:alpha 1-2 "def alpha(a, b=2)"
+symbol Python:r/m.py:function:beta 5-6 "def beta(a)"
+symbol Python:r/new_name.py:function:moved 1-2 "def moved()"
+symbol Python:r/new_name.py:function:stay 4-5 "def stay()"
+symbol Python:r/u.py:function:use 2-3 "def use()"
+CALLS Python:r/m.py:function:alpha -> Python:r/m.py:function:beta exact 0.92 file/symbol
+CALLS Python:r/new_name.py:function:stay -> Python:r/new_name.py:function:moved exact 0.92 file/symbol
+CALLS Python:r/u.py:function:use -> Python:r/m.py:function:alpha import_resolved 0.86 module/symbol
+CONFIGURES JSON:d1.json:section:after_start_line -> external:config:json/after_start_line pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:base -> external:config:json/base pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:before_start_line -> external:config:json/before_start_line pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:changes -> external:config:json/changes pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:dependents_count -> external:config:json/dependents_count pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:dependents_evidence -> external:config:json/dependents_evidence pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:files -> external:config:json/files pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:head -> external:config:json/head pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:identity_revision -> external:config:json/identity_revision pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:kind -> external:config:json/kind pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:language -> external:config:json/language pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:name -> external:config:json/name pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:new_path -> external:config:json/new_path pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:old_path -> external:config:json/old_path pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:path -> external:config:json/path pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:producer_version -> external:config:json/producer_version pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:reconciliation -> external:config:json/reconciliation pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:schema_version -> external:config:json/schema_version pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:similarity -> external:config:json/similarity pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:status -> external:config:json/status pattern 0.65 external/config
+CONFIGURES JSON:d1.json:section:type -> external:config:json/type pattern 0.65 external/config
+CONTAINS Markdown:REPORT.md:section:Graph-report -> Markdown:REPORT.md:section:Languages exact 1 file/symbol
+CONTAINS Markdown:REPORT.md:section:Graph-report -> Markdown:REPORT.md:section:Relations exact 1 file/symbol
+CONTAINS Markdown:REPORT.md:section:Graph-report -> Markdown:REPORT.md:section:Symbol-kinds exact 1 file/symbol
+CONTAINS Markdown:REPORT.md:section:Graph-report -> Markdown:REPORT.md:section:Top-files-by-symbol-count exact 1 file/symbol
+DATA_FLOWS Python:r/m.py:function:alpha -> Python:r/m.py:function:beta exact 0.7 file/symbol
+DATA_FLOWS Python:r/m.py:function:alpha -> Python:r/u.py:function:use import_resolved 0.75 module/symbol
+DATA_FLOWS Python:r/m.py:function:beta -> Python:r/m.py:function:alpha exact 0.75 file/symbol
+DATA_FLOWS Python:r/new_name.py:function:moved -> Python:r/new_name.py:function:stay exact 0.75 file/symbol
+DEFINES file:REPORT.md -> Markdown:REPORT.md:section:Graph-report exact 1 file/symbol
+DEFINES file:REPORT.md -> Markdown:REPORT.md:section:Languages exact 1 file/symbol
+DEFINES file:REPORT.md -> Markdown:REPORT.md:section:Relations exact 1 file/symbol
+DEFINES file:REPORT.md -> Markdown:REPORT.md:section:Symbol-kinds exact 1 file/symbol
+DEFINES file:REPORT.md -> Markdown:REPORT.md:section:Top-files-by-symbol-count exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:after_start_line exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:base exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:before_start_line exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:changes exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:dependents_count exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:dependents_evidence exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:files exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:head exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:identity_revision exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:kind exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:language exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:name exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:new_path exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:old_path exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:path exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:producer_version exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:reconciliation exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:schema_version exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:similarity exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:status exact 1 file/symbol
+DEFINES file:d1.json -> JSON:d1.json:section:type exact 1 file/symbol
+DEFINES file:r/dist/bundle.min.js -> JavaScript:r/dist/bundle.min.js:function:gen exact 1 file/symbol
+DEFINES file:r/m.py -> Python:r/m.py:function:alpha exact 1 file/symbol
+DEFINES file:r/m.py -> Python:r/m.py:function:beta exact 1 file/symbol
+DEFINES file:r/new_name.py -> Python:r/new_name.py:function:moved exact 1 file/symbol
+DEFINES file:r/new_name.py -> Python:r/new_name.py:function:stay exact 1 file/symbol
+DEFINES file:r/u.py -> Python:r/u.py:function:use exact 1 file/symbol
+IMPORTS file:r/u.py -> external:import:m.alpha name_only 0.8 external/external
+IMPORTS file:r/u.py -> file:r/m.py import_resolved 0.88 module/file
+records sha256 109b6436b9659878db3b70e85d2e3cec3e89fbe9e77c844b566cc2d409b15879

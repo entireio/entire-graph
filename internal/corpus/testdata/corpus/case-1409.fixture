@@ -1,0 +1,11 @@
+fixture-archive v1
+file "src/Hello.vue" 193
+<template><div @click="greet">{{ msg }}</div></template>
+<script setup lang="ts">
+const msg = 'hi';
+function greet(): void {
+  console.log(msg);
+}
+function outer(): void { greet(); }
+</script>
+

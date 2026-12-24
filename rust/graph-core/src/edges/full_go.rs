@@ -35,23 +35,38 @@ fn aliases(source: &str) -> Imports {
     let mut imports = Imports::new();
     let mut group = false;
     for line in source.lines().map(str::trim) {
-        if line.starts_with("import (") {
-            group = true;
-            continue;
-        }
-        if group && line.starts_with(')') {
+        let mut line = line;
+        if let Some(rest) = line.strip_prefix("import (") {
+            // A group can also open and close on one line: import (. "x").
+            match rest.split_once(')') {
+                Some((spec, _)) => line = spec.trim(),
+                None if rest.trim().is_empty() => {
+                    group = true;
+                    continue;
+                }
+                None => {
+                    group = true;
+                    line = rest.trim();
+                }
+            }
+        } else if group && line.starts_with(')') {
             group = false;
             continue;
-        }
-        let spec = if group {
-            line
         } else if let Some(spec) = line.strip_prefix("import ") {
-            spec.trim()
-        } else {
+            line = spec.trim();
+        } else if !group {
             continue;
-        };
-        if let Some(c) = re!(r#"^(?:([A-Za-z0-9_]+)\s+)?"([^"]+)""#).captures(spec) {
-            let path = &c[2];
+        }
+        let spec = line;
+        // An import path is an interpreted or a raw string literal.
+        if let Some(c) = re!(r#"^(?:([A-Za-z0-9_]+|\.)\s+)?(?:"([^"]+)"|`([^`]+)`)"#).captures(spec)
+        {
+            let path = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
+            // A dot import is keyed so that it can never be an identifier.
+            if c.get(1).is_some_and(|alias| alias.as_str() == ".") {
+                imports.insert(format!(". {path}"), path.to_owned());
+                continue;
+            }
             let key = c.get(1).map_or_else(
                 || {
                     path.trim_matches('/')
@@ -332,11 +347,25 @@ impl<'a> Index<'a> {
                 "package",
             )
         } else {
+            // Another package is visible only through an import. A builtin
+            // such as max, a parameter or a local never reaches one. A dot
+            // import brings that package's names into scope.
+            // Only exported names enter scope through a dot import.
+            let imports = self.imports.get(f.path.as_str());
+            let exported = name.chars().next().is_some_and(char::is_uppercase);
             (
-                unique(candidates)?,
+                unique(candidates.filter(|s| {
+                    exported
+                        && self
+                            .packages
+                            .get(directory(&s.file_path))
+                            .is_some_and(|package| {
+                                imports.is_some_and(|i| i.contains_key(&format!(". {package}")))
+                            })
+                }))?,
                 0.68,
-                "direct call expression matched globally unique symbol name".into(),
-                "workspace",
+                "direct call expression resolved through a dot import".into(),
+                "module",
                 "name_only",
             )
         };
@@ -377,11 +406,24 @@ impl<'a> Index<'a> {
         }
         let masked = resolver::masked(block);
         let mut tokens = sites.map(|_| scip::Tokens::default());
-        for name in
-            resolver::scan_names_with_sites(&masked, false, false, true, None, tokens.as_mut())
-                .keys()
-                .copied()
+        let mut names =
+            resolver::scan_names_with_sites(&masked, false, false, true, None, tokens.as_mut());
+        // The shared scanner skips names of Go builtins such as len. A
+        // package may redefine one, which then shadows the builtin; direct
+        // resolution only reaches names in scope, so a builtin itself never
+        // binds to another package's function.
+        for cap in re!(
+            r"(?:^|[^.\w])(append|cap|close|complex|copy|delete|imag|len|make|new|panic|print|println|real|recover)\s*\("
+        )
+        .captures_iter(&masked)
         {
+            let name = cap.get(1).unwrap();
+            names.entry(name.as_str()).or_insert(false);
+            if let Some(tokens) = &mut tokens {
+                tokens.push(name.as_str(), name.start());
+            }
+        }
+        for name in names.keys().copied() {
             if from.is_some_and(|s| {
                 s.name == name
                     || f.symbols

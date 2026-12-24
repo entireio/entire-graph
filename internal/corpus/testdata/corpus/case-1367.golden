@@ -1,0 +1,11 @@
+stats files=4 parsed=4 symbols=1 relations=1 partial_failures=1 completeness=degraded
+languages Python=semantic
+warning W_UNDECODED_SOURCE "binary.py" "source is not UTF-8 and contains NUL bytes; UTF-16 and UTF-32 are decoded only with a byte-order mark"
+failure E_PARSE_ERROR "binary.py"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"\\u0000���binary\\u0000\"; error ERROR at line 1 column 1 near \"\\u0000���\"; error ERROR at line 1 column 11 near \"\\u0000\""
+file "binary.py" Python
+file "empty.py" Python
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+symbol Python:pkg/a.py:function:f 1-2 "def f()"
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:f exact 1 file/symbol
+records sha256 c2a0b21c0c1e8e0508928ccb6405215d38c19b7d6eac449cf7505f8e21af2259

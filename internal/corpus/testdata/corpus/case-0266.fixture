@@ -1,0 +1,23 @@
+fixture-archive v1
+file "Service.kt" 249
+class Service {
+    var name: String = ""
+
+    constructor(n: String) {
+        name = n
+        validate()
+    }
+
+    init {
+        validate()
+    }
+
+    fun validate() {
+        println(name)
+    }
+
+    fun control() {
+        validate()
+    }
+}
+

@@ -1,0 +1,27 @@
+fixture-archive v1
+file "animal.rb" 87
+class Animal
+  def speak
+    1
+  end
+end
+class Dog < Animal
+  def bark
+    2
+  end
+end
+
+file "main.rb" 44
+def go
+  d = Dog.new
+  d.speak
+  d.bark
+end
+
+file "other.rb" 40
+class Robot
+  def speak
+    3
+  end
+end
+

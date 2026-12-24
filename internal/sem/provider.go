@@ -54,6 +54,49 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 52 (trail #3580): a PowerShell function's scope modifier
+	// (`script:`, `global:`, `local:`, `private:`, in any case) is no longer
+	// part of its name. `function script:Write-Log` is the function
+	// `Write-Log`, so its symbol ID and qualified name drop the modifier,
+	// and so do the names of functions nested in it. The modifier stays in
+	// the symbol's signature as written. Calls written with a modifier
+	// (`script:Write-Log`) resolve to the bare name.
+	//
+	// Revision 47 (trail #3459): the Rust engine no longer turns attributes
+	// or locals into symbols, and no longer drops a declaration behind an
+	// attribute. An Objective-C class, implementation or protocol after
+	// `__attribute__((...))` is named by its own identifier instead of the
+	// attribute's argument; a C or C++ attribute (`__attribute__`,
+	// `__declspec`, `alignas`, `[[...]]`) no longer yields a symbol or hides
+	// the declaration it decorates; a Swift `let`/`var` inside a function,
+	// accessor or closure is no longer a field. Relations change with them:
+	// unbound bare calls resolve only to names in scope (Python star imports
+	// honour __all__ and private names; Go builtins, parameters and locals
+	// never bind elsewhere) and one-line members do not call each other.
+	// Development builds of this change wrote caches under revision 41,
+	// which is therefore not reused.
+	//
+	// Revision 46: the Rust engine decodes UTF-16 and UTF-32 sources with a
+	// byte-order mark, and Windows-1252 sources, before parsing. Such files
+	// gain the symbols of their UTF-8 twin, Windows-1252 identifiers keep
+	// their accented letters (re-keying their IDs), and a source whose mark
+	// its bytes contradict reports E_UNSUPPORTED_ENCODING instead of a parse
+	// error. Search caches also record which files carry a byte-order mark.
+	// Development builds of this change wrote caches under revision 40, which
+	// is therefore not reused.
+	//
+	// Revision 42: Kotlin declarations that the grammar read as annotated
+	// expressions (stacked annotations, or one annotation in some contexts)
+	// are recovered, so their classes reappear and their former free
+	// functions become methods. PHP enums that declare a constant parse,
+	// keeping the enum's later members and publishing the constant as a
+	// variable. Unchanged source yields different symbols and IDs, so cached
+	// snapshots and records must not be served.
+	//
+	// Revision 38 invalidates cached Rust snapshots that list a MATLAB .m file
+	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
+	// The Rust engine now reads the source of these shared extensions.
+	//
 	// Revision 37: HCL block signatures stop at the block header and
 	// secret-shaped top-level settings show a redaction marker. IDs are
 	// unchanged, but cached snapshots of the same tree must not keep serving
@@ -188,7 +231,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "37"
+	IdentityRevision     = "52"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -549,6 +592,14 @@ type FileRecord struct {
 	Language   string `json:"language,omitempty"`
 	Bytes      int    `json:"bytes"`
 	Lines      int    `json:"-"`
+	// ByteOrderMarked records that the file on disk starts with a UTF-16 or
+	// UTF-32 byte-order mark, whose terms Git grep cannot match in its bytes.
+	// Search caches carry it, so a warm query needs no scan to find them.
+	ByteOrderMarked bool `json:"-"`
+	// Generated marks a file whose opening comments carry a code generator's
+	// notice. Like Lines it stays off the public wire format; search caches
+	// and stores keep it for ranking.
+	Generated bool `json:"-"`
 }
 
 type ExternalRecord struct {
@@ -694,12 +745,26 @@ type ProviderSnapshot struct {
 	Relations []RelationRecord
 }
 
+// IndexTimings measures wall time at provider and persistence boundaries.
+// Inventory, setup and finalization are outside these phases.
+type IndexTimings struct {
+	Extraction       float64 `json:"extraction"`
+	Resolution       float64 `json:"resolution"`
+	Serialization    float64 `json:"serialization"`
+	StorePublication float64 `json:"store_publication"`
+}
+
 type ProviderSnapshotOptions struct {
-	overlay      *bodyOverlay
-	NoNetwork    bool
-	Worktree     bool
-	IgnoreFiles  []string
-	IncludeFiles []string
+	IndexTimings *IndexTimings
+	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
+	IndexFilesReused *int
+	IndexMisses      *[]IndexMiss
+	extraction       *indexExtraction
+	overlay          *bodyOverlay
+	NoNetwork        bool
+	Worktree         bool
+	IgnoreFiles      []string
+	IncludeFiles     []string
 	// OnlyFiles restricts parsing to these exact repository-relative paths.
 	// Empty means all discovered files. It is intended for query-time selective
 	// indexing; ignore and vendored-file rules still apply first.
@@ -851,7 +916,7 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
-	scipEOF         bool   // retain the last line's width only for SCIP exports
+	scipEOF         bool   // retain decoded source bounds only for SCIP exports
 	callResolution  string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
@@ -975,6 +1040,12 @@ func Capabilities() CapabilityReport {
 	for _, language := range specialFilenameLanguages() {
 		languageSet[language] = struct{}{}
 		inventoryOnlyLanguageSet[language] = struct{}{}
+	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			languageSet[language] = struct{}{}
+			inventoryOnlyLanguageSet[language] = struct{}{}
+		}
 	}
 	sort.Strings(extensions)
 	languages := make([]string, 0, len(languageSet))
@@ -1156,6 +1227,11 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 	}
 	for _, language := range specialFilenameLanguages() {
 		mergeLanguageSupport(support, language, languageSpec{language: language}, false)
+	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
+		}
 	}
 	// Rust recognizes additional nominal bases and embedded Go types.
 	// Advertise them only for the active engine. The shared support table
@@ -1344,6 +1420,7 @@ type oversizeReader func(path string) (oversizeFile, bool)
 // the file list, a per-file content reader, and git-state warnings. It holds no
 // file content itself.
 type sourceContext struct {
+	extraction *indexExtraction
 	overlay    *bodyOverlay
 	absRepo    string
 	key        string
@@ -1845,6 +1922,10 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
 	if engine != "" {
+		if options.extraction != nil && !options.indexSpool.active() {
+			sc.extraction = options.extraction
+			sc.extraction.start()
+		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
 			return err
@@ -1911,6 +1992,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return nil
 		}
 
+		options.recordIndexMiss(result, engine)
 		if collectRust {
 			decoded.paths[result.path] = result.path
 			for i := range result.symbols {
@@ -1926,8 +2008,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		lc.Files++
 
 		if result.parsed {
-			if options.scip != nil {
-				options.scip.fileEnd(result.path, result.file.Lines, result.scipFinalColumn)
+			if result.scipBounds != nil {
+				options.scip.fileEnd(result.path, *result.scipBounds)
 			}
 			parsedFileCount++
 			if core == nil {
@@ -2010,6 +2092,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 		}
 		*options.rustSnapshotSymbols = symbols
+	}
+	if t := options.IndexTimings; t != nil {
+		t.Extraction += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
 	}
 	emitProgress(BuildPhaseParse, len(sc.paths), symbolCount, relationCount)
 
@@ -2164,6 +2249,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// record, so emitErr alone does not establish successful completion.
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if t := options.IndexTimings; t != nil {
+		t.Resolution += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
 	}
 	emitProgress(BuildPhaseRelations, len(sc.paths), symbolCount, relationCount)
 
@@ -21030,6 +21118,11 @@ func worktreeSourceListingWithLister(
 	// vendoredScanPath drop a path Git had just re-included, so vendorRules
 	// below is built from the FULL matcher, local excludes included.
 	finalIgnores := ignores.withoutLocalExcludes()
+	// reopened holds the paths Git ignored and an explicit include file brought
+	// back. They alone are judged by the full merged rules, .gitignore included,
+	// so an include file that reopens a directory still yields to a .gitignore
+	// rule naming one file inside it.
+	var reopened map[string]struct{}
 	if hasIncludeFiles {
 		// An explicit include file's negations are allowed to reach into ignored
 		// content; nothing else is, so the ignored listing is only ever requested
@@ -21038,9 +21131,11 @@ func worktreeSourceListingWithLister(
 		if ignoredErr != nil {
 			return nil, nil, nil, fmt.Errorf("list ignored Git worktree paths for explicit includes: %w", ignoredErr)
 		}
+		reopened = make(map[string]struct{})
 		for _, rel := range ignored {
 			if finalIgnores.Reincluded(filepath.ToSlash(rel), false) {
 				listed = append(listed, rel)
+				reopened[filepath.ToSlash(rel)] = struct{}{}
 			}
 		}
 	}
@@ -21073,8 +21168,15 @@ func worktreeSourceListingWithLister(
 		return nil, nil, nil, err
 	}
 	finalIgnores.nested = vendorRules.byDir
+	// Every other listed path is one Git itself lists: tracked, or untracked and
+	// not ignored. Git has already applied .gitignore and info/exclude to those,
+	// and it never hides a tracked file for them, so reapplying those rules could
+	// only drop a tracked file the committed-tree listing keeps.
+	listedIgnores := finalIgnores.withoutGitAppliedRules()
 	// Keep the policy used to filter whole-tree grep hits in sync with the
-	// listing. Do not re-read nested files after the initial enumeration.
+	// listing. That grep reads the committed tree, whose paths are all tracked.
+	// Do not re-read nested files after the initial enumeration.
+	effective.rules = listedIgnores.rules
 	effective.nested = vendorRules.byDir
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
@@ -21153,11 +21255,12 @@ func worktreeSourceListingWithLister(
 		}
 		// Explicit ignore/include rules still arbitrate: an include file may have
 		// pulled this path back in, and its own rules may then exclude part of
-		// what it re-included. That verdict is taken BELOW, against finalIgnores
-		// and after the ledger has counted the candidate — dropping the path here
-		// would hide from the disclosure the very exclusion it exists to report,
-		// and would take the verdict from the matcher that still carries the
-		// checkout's own .git/info/exclude.
+		// what it re-included. That verdict is taken BELOW, after the ledger has
+		// counted the candidate: against listedIgnores for a path Git listed, and
+		// against finalIgnores only for one an include file reopened. Dropping
+		// the path here would hide from the disclosure the very exclusion it
+		// exists to report, and would take the verdict from the matcher that
+		// still carries the checkout's own .git/info/exclude.
 		//
 		// Git lists index entries for files staged as deleted and can list a
 		// symlink; the snapshot reads neither. Eligibility is decided BEFORE the
@@ -21169,14 +21272,18 @@ func worktreeSourceListingWithLister(
 			continue
 		}
 		ledger.noteListingCandidate()
-		if finalIgnores.Ignored(rel, false) {
+		verdict := listedIgnores
+		if _, ok := reopened[rel]; ok {
+			verdict = finalIgnores
+		}
+		if verdict.Ignored(rel, false) {
 			// Git's listing already applied the repository's exclude stack to
 			// UNTRACKED content (`--exclude-standard`), so a path that reaches
 			// this line and is dropped here is one Git would still show — a
 			// tracked file, or one an include file reopened. Disclosing those and
 			// nothing else is what keeps the report free of the ordinary
 			// build-output noise every repository gitignores.
-			finalIgnores.noteRepoExclusion(ledger, rel, false)
+			verdict.noteRepoExclusion(ledger, rel, false)
 			continue
 		}
 		seen[rel] = struct{}{}
@@ -31094,22 +31201,41 @@ var intentionalSkipFailureCodes = map[string]bool{
 // completenessLevel takes unique flagged source files and eligible source files.
 // It also serves the recorded-file safeguards with a zero failure count.
 func completenessLevel(failures, files, parsedFiles, symbols int) string {
+	level, _ := completenessDecision(failures, files, parsedFiles, symbols)
+	return level
+}
+
+// completenessRule names the case of completenessDecision that set a level, so
+// the reason a report gives (GraphHealthReason) comes from the same decision.
+type completenessRule int
+
+const (
+	completenessRuleNone completenessRule = iota
+	completenessRuleMostUnparsed
+	completenessRuleNoSymbols
+	completenessRuleQuarterFailed
+	completenessRuleQuarterUnparsed
+	completenessRuleThreshold
+)
+
+// completenessDecision is completenessLevel with the rule that decided it.
+func completenessDecision(failures, files, parsedFiles, symbols int) (string, completenessRule) {
 	switch {
 	case files == 0:
 		// Genuinely empty repo/scope — nothing to parse, so "ok" (not "unsafe":
 		// there is no missing coverage to warn about).
-		return "ok"
+		return "ok", completenessRuleNone
 	case parsedFiles*2 < files:
 		// A majority of the discovered files were never parsed — likely an
 		// unsupported-language or mis-scoped run; the graph is missing most of
 		// the repo. Loud "unsafe" so the caller does not trust a partial graph.
-		return "unsafe"
+		return "unsafe", completenessRuleMostUnparsed
 	case parsedFiles > 0 && symbols == 0:
 		// Files were parsed but zero symbols came out — the graph is empty and
 		// unusable even though no hard parse failure occurred.
-		return "degraded"
+		return "degraded", completenessRuleNoSymbols
 	case failures*4 > files:
-		return "unsafe"
+		return "unsafe", completenessRuleQuarterFailed
 	case parsedFiles*4 < files*3:
 		// More than a quarter of the RECORDED files were never parsed. Only an
 		// intentional skip can land here — every other unparsed file leaves no
@@ -31121,11 +31247,11 @@ func completenessLevel(failures, files, parsedFiles, symbols int) string {
 		// reported "ok" with no stderr banner while every trust gate keyed on this
 		// level stayed quiet about 40% of the code. It sits AFTER the failure
 		// ratio so it can never soften an "unsafe".
-		return "degraded"
+		return "degraded", completenessRuleQuarterUnparsed
 	case failures*100 >= files*DegradationThresholdPercent:
-		return "degraded"
+		return "degraded", completenessRuleThreshold
 	default:
-		return "ok"
+		return "ok", completenessRuleNone
 	}
 }
 

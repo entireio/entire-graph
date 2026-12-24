@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "p.sql"  "tree-sitter syntax error nodes present: error ERROR at line 13 column 5 near \"EXEC dbo.usp_Load @BatchId = @x;\""
+file "p.sql" SQL
+symbol SQL:p.sql:table:dbo.Staging 1-1 "CREATE TABLE dbo.Staging (Id INT, BatchId INT)" qualified "dbo.Staging"
+symbol SQL:p.sql:function:dbo.usp_Load 3-8 "CREATE PROCEDURE [dbo].[usp_Load]" qualified "dbo.usp_Load"
+symbol SQL:p.sql:function:dbo.usp_Run 10-14 "CREATE PROCEDURE dbo.usp_Run @x INT" qualified "dbo.usp_Run"
+DEFINES file:p.sql -> SQL:p.sql:function:dbo.usp_Load exact 1 file/symbol
+DEFINES file:p.sql -> SQL:p.sql:function:dbo.usp_Run exact 1 file/symbol
+DEFINES file:p.sql -> SQL:p.sql:table:dbo.Staging exact 1 file/symbol
+USES_TYPE SQL:p.sql:function:dbo.usp_Load -> SQL:p.sql:table:dbo.Staging exact 0.95 file/symbol
+records sha256 00baf20c8c1f758a289a226cd7147338cdaffc5e3ce440a3ab70b345ac29af42

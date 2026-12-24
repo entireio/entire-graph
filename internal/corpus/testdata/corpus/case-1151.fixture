@@ -1,0 +1,15 @@
+fixture-archive v1
+file "cache.ts" 86
+import { evaluate } from './domain';
+export function warm() { return evaluate('x'); }
+
+file "domain/engine.ts" 55
+export function evaluate(ctx: string) { return true; }
+
+file "domain/index.ts" 51
+export * from './types';
+export * from './engine';
+
+file "domain/types.ts" 57
+export interface Rule { evaluate(ctx: string): boolean }
+

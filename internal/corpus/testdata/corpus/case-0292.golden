@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "lib.js" JavaScript
+file "service.js" JavaScript
+symbol JavaScript:lib.js:function:create 1-1 "function create(o)"
+symbol JavaScript:lib.js:function:ping 2-2 "function ping()"
+symbol JavaScript:service.js:variable:Service 2-7 "Service = create({ methods: { run() { return ping(); }, async refresh() { return ping(); }, }, })"
+symbol JavaScript:service.js:method:run 4-4 "run()" in JavaScript:service.js:variable:Service
+symbol JavaScript:service.js:method:refresh 5-5 "async refresh()" in JavaScript:service.js:variable:Service
+CALLS JavaScript:service.js:method:refresh -> JavaScript:lib.js:function:ping import_resolved 0.86 module/symbol
+CALLS JavaScript:service.js:method:run -> JavaScript:lib.js:function:ping import_resolved 0.86 module/symbol
+CALLS JavaScript:service.js:variable:Service -> JavaScript:lib.js:function:create import_resolved 0.86 module/symbol
+CALLS JavaScript:service.js:variable:Service -> JavaScript:lib.js:function:ping import_resolved 0.86 module/symbol
+CONTAINS JavaScript:service.js:variable:Service -> JavaScript:service.js:method:refresh exact 1 file/symbol
+CONTAINS JavaScript:service.js:variable:Service -> JavaScript:service.js:method:run exact 1 file/symbol
+DATA_FLOWS JavaScript:lib.js:function:ping -> JavaScript:service.js:method:refresh import_resolved 0.75 module/symbol
+DATA_FLOWS JavaScript:lib.js:function:ping -> JavaScript:service.js:method:run import_resolved 0.75 module/symbol
+DATA_FLOWS JavaScript:lib.js:function:ping -> JavaScript:service.js:variable:Service import_resolved 0.75 module/symbol
+DEFINES file:lib.js -> JavaScript:lib.js:function:create exact 1 file/symbol
+DEFINES file:lib.js -> JavaScript:lib.js:function:ping exact 1 file/symbol
+DEFINES file:service.js -> JavaScript:service.js:method:refresh exact 1 file/symbol
+DEFINES file:service.js -> JavaScript:service.js:method:run exact 1 file/symbol
+DEFINES file:service.js -> JavaScript:service.js:variable:Service exact 1 file/symbol
+IMPORTS file:service.js -> file:lib.js import_resolved 0.95 module/file
+records sha256 348baf78b8d7ca3eda352925d39f44526e3cecc2dc1d96fdd9b2f0bdf9a77e50

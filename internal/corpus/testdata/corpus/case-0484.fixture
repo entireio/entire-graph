@@ -1,0 +1,14 @@
+fixture-archive v1
+file "impl.c" 30
+int flush(void) { return 1; }
+
+file "use.c" 130
+struct dev { int (*flush)(void); };
+int go(struct dev *d) { return d->flush(); }
+int go2(struct dev *d) { return (*d->flush)(); }
+
+file "use.cpp" 102
+struct Dev { int (*flush2)(); };
+int flush2() { return 1; }
+int gocpp(Dev *d) { return d->flush2(); }
+

@@ -37,22 +37,22 @@ impl<'a> Index<'a> {
             .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
             .map(|s| (s.source_start_byte, &s.id))
             .collect();
-        crate::syntax::go_values::scan(src, |site| {
-            let (from, to) = if let Some(receiver) = site.receiver {
+        let mut resolve = |site: &crate::syntax::go_values::Site, end: Option<usize>| {
+            let (from, to) = if let Some(receiver) = &site.receiver {
                 let Some(&id) = owners.get(&receiver.offset) else {
                     return;
                 };
                 let Some(mut owner) = self
-                    .value_target(&f.path, &f.path, receiver.typ)
+                    .value_target(&f.path, &f.path, &receiver.typ)
                     .filter(|s| is_type(s))
                 else {
                     return;
                 };
-                if let Some(field) = receiver.field {
+                if let Some(field) = &receiver.field {
                     let Some(member) = self
                         .fields
                         .get(owner.id.as_str())
-                        .and_then(|m| m.get(field))
+                        .and_then(|m| m.get(field.as_str()))
                     else {
                         return;
                     };
@@ -68,7 +68,7 @@ impl<'a> Index<'a> {
                     owner = target;
                 }
                 let Some(to) = unique(
-                    self.named(receiver.method)
+                    self.named(&receiver.method)
                         .iter()
                         .copied()
                         .filter(|s| s.kind == "method" && s.container_id == owner.id),
@@ -77,7 +77,7 @@ impl<'a> Index<'a> {
                 };
                 (id, to)
             } else {
-                let Some(to) = self.value_target(&f.path, &f.path, site.text) else {
+                let Some(to) = self.value_target(&f.path, &f.path, &site.text) else {
                     return;
                 };
                 (&f.id, to)
@@ -118,23 +118,30 @@ impl<'a> Index<'a> {
                 .into(),
                 target_kind: "symbol".into(),
                 evidence: vec![Evidence::new(
-                    evidence, &f.path, site.start, site.end, site.text,
+                    evidence, &f.path, site.start, site.end, &site.text,
                 )],
                 provenance: "EXTRACTED".into(),
                 ..Default::default()
             };
-            if let Some(sites) = sites {
-                // Both method values and initializer names borrow the
-                // parser's original source slice. Only the member is a use.
-                let token = site.text.rsplit('.').next().unwrap_or("").trim();
-                let pos = token.as_ptr() as usize - src.as_ptr() as usize;
-                if token == to.name {
-                    sites.token(&edge, token, pos);
+            if let Some((sites, end)) = sites.zip(end) {
+                // The AST node ends at the member or initializer name,
+                // including when a comment separates the selector.
+                if site.text.ends_with(&to.name) {
+                    sites.token(&edge, &to.name, end - to.name.len());
                 } else {
                     sites.omit(&edge, 1);
                 }
             }
             emit(edge);
-        });
+        };
+        // Cached facts own the text and line numbers, not byte offsets.
+        // Only the opt-in export needs a fresh walk to measure the node.
+        if let Some(facts) = f.facts.as_ref().filter(|_| sites.is_none()) {
+            let values =
+                crate::model::file_facts(&facts.values, || crate::syntax::go_values::collect(src));
+            values.iter().for_each(|site| resolve(site, None));
+        } else {
+            let _ = crate::syntax::go_values::scan(src, |site, end| resolve(&site, Some(end)));
+        }
     }
 }

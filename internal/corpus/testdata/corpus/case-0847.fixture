@@ -1,0 +1,13 @@
+fixture-archive v1
+file "frames.ts" 208
+export function appendFrame(e: any) {
+  return history.appendFrame(e);
+}
+function confirm() { return true; }
+export function ask() {
+  return window.confirm();
+}
+export function ctl() {
+  return confirm();
+}
+

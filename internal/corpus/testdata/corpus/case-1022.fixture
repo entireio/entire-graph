@@ -1,0 +1,37 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/mod.py" 41
+def f():
+    return 1
+
+class C:
+    pass
+
+file "pkg/sub/__init__.py" 0
+
+file "pkg/sub/deep.py" 22
+def g():
+    return 1
+
+file "use.py" 235
+import pkg.mod
+import pkg.sub.deep
+import pkg.mod as m
+from pkg import mod
+
+def a():
+    return pkg.mod.f()
+
+def b():
+    return m.f()
+
+def c():
+    return mod.f()
+
+def d():
+    return pkg.sub.deep.g()
+
+def e():
+    return pkg.mod.C()
+

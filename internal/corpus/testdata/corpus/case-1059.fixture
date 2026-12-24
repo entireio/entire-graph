@@ -1,0 +1,27 @@
+fixture-archive v1
+file "base.rb" 209
+module Helpers
+  def not_found
+    error
+  end
+  def error
+    1
+  end
+end
+class Base
+  def go
+    error
+  end
+  def error
+    2
+  end
+end
+class Third
+  def go
+    self.error
+  end
+  def error
+    3
+  end
+end
+

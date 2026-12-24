@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "build/x.py" Python
+file "src/main.py" Python
+external external:import:secret import "secret"
+external external:import:secret.secret_fn import "secret.secret_fn"
+external external:symbol:secret.secret_fn symbol "secret.secret_fn"
+symbol Python:build/x.py:function:bx 1-1 "def bx()"
+symbol Python:src/main.py:function:main 2-3 "def main()"
+CALLS Python:src/main.py:function:main -> external:symbol:secret.secret_fn import_external 0.78 external/external
+DEFINES file:build/x.py -> Python:build/x.py:function:bx exact 1 file/symbol
+DEFINES file:src/main.py -> Python:src/main.py:function:main exact 1 file/symbol
+IMPORTS file:src/main.py -> external:import:secret name_only 0.8 external/external
+IMPORTS file:src/main.py -> external:import:secret.secret_fn name_only 0.8 external/external
+records sha256 48c1f1c16a93269039ae6f224e0a7275e43609d6f7808efdfa2eb5a88be09dff

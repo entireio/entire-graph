@@ -1,0 +1,11 @@
+fixture-archive v1
+file "A.cs" 239
+public class P {
+    public void Banner(int n) { Format(); }
+    public void Banner(int n, string s) { Pad(); }
+    void Format() {}
+    void Pad() {}
+    public void OneArg() { Banner(1); }
+    public void TwoArgs() { Banner(1, "x"); }
+}
+

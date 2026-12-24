@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages C=semantic
+file "a.c" C
+symbol C:a.c:macro:DEFINE_HANDLER 1-1 "#define DEFINE_HANDLER(NAME) void handle_##NAME(void) { }"
+symbol C:a.c:function:plain 5-5 "void plain(void)"
+symbol C:a.c:function:caller 7-10 "void caller(void)"
+CALLS C:a.c:function:caller -> C:a.c:function:plain exact 0.92 file/symbol
+DEFINES file:a.c -> C:a.c:function:caller exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:plain exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:macro:DEFINE_HANDLER exact 1 file/symbol
+records sha256 8c4c2222c88e4a4008bab91c83e5a1e9b86be24d7fa334994c92c96fd8a48c15

@@ -1,0 +1,18 @@
+stats files=5 parsed=5 symbols=5 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "alpha.py" Python
+file "beta.py" Python
+file "delta.py" Python
+file "eps.py" Python
+file "gamma.py" Python
+symbol Python:alpha.py:function:request_handler 1-2 "def request_handler(req)"
+symbol Python:beta.py:function:credential_store 1-2 "def credential_store()"
+symbol Python:delta.py:function:render_widget 1-2 "def render_widget(widget)"
+symbol Python:eps.py:function:compute_total 1-2 "def compute_total(values)"
+symbol Python:gamma.py:function:unrelated_parser 1-2 "def unrelated_parser(text)"
+DEFINES file:alpha.py -> Python:alpha.py:function:request_handler exact 1 file/symbol
+DEFINES file:beta.py -> Python:beta.py:function:credential_store exact 1 file/symbol
+DEFINES file:delta.py -> Python:delta.py:function:render_widget exact 1 file/symbol
+DEFINES file:eps.py -> Python:eps.py:function:compute_total exact 1 file/symbol
+DEFINES file:gamma.py -> Python:gamma.py:function:unrelated_parser exact 1 file/symbol
+records sha256 c044620f6aac10711e075409d3583d89938dbd7adb35b4e92574a13a15afcea5

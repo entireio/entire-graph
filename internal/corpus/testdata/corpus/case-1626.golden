@@ -1,0 +1,59 @@
+stats files=8 parsed=8 symbols=15 relations=29 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app/__init__.py" Python
+file "app/db/__init__.py" Python
+file "app/db/session.py" Python
+file "app/helpers.py" Python
+file "app/main.py" Python
+file "app/services/__init__.py" Python
+file "app/services/billing.py" Python
+file "other/billing.py" Python
+external external:import:requests import "requests"
+external external:route:x route "x"
+external external:symbol:app.services.billing.nothing_here symbol "app.services.billing.nothing_here"
+external external:symbol:requests.get symbol "requests.get"
+symbol Python:app/db/session.py:function:get_session 1-2 "def get_session()"
+symbol Python:app/helpers.py:function:assist 1-2 "def assist()"
+symbol Python:app/helpers.py:function:get 4-5 "def get(x)"
+symbol Python:app/main.py:function:via_alias 9-10 "def via_alias()"
+symbol Python:app/main.py:function:via_from_module 13-14 "def via_from_module()"
+symbol Python:app/main.py:function:via_from_as 17-18 "def via_from_as()"
+symbol Python:app/main.py:function:via_dotted 21-22 "def via_dotted()"
+symbol Python:app/main.py:function:via_relative 25-26 "def via_relative()"
+symbol Python:app/main.py:function:shadowed 29-30 "def shadowed(billing)"
+symbol Python:app/main.py:function:rebound 33-35 "def rebound()"
+symbol Python:app/main.py:function:absent 38-39 "def absent()"
+symbol Python:app/main.py:function:external 42-43 "def external()"
+symbol Python:app/services/billing.py:function:charge 1-2 "def charge(a, b)"
+symbol Python:app/services/billing.py:function:reserve 4-5 "def reserve(n)"
+symbol Python:other/billing.py:function:charge 1-2 "def charge(a, b)"
+CALLS Python:app/main.py:function:absent -> external:symbol:app.services.billing.nothing_here import_external 0.78 external/external
+CALLS Python:app/main.py:function:external -> external:symbol:requests.get import_external 0.78 external/external
+CALLS Python:app/main.py:function:via_alias -> Python:app/services/billing.py:function:charge import_resolved 0.86 module/symbol
+CALLS Python:app/main.py:function:via_dotted -> Python:app/db/session.py:function:get_session import_resolved 0.86 module/symbol
+CALLS Python:app/main.py:function:via_from_as -> Python:app/db/session.py:function:get_session import_resolved 0.86 module/symbol
+CALLS Python:app/main.py:function:via_from_module -> Python:app/services/billing.py:function:reserve import_resolved 0.86 module/symbol
+CALLS Python:app/main.py:function:via_relative -> Python:app/helpers.py:function:assist import_resolved 0.84 module/symbol
+DEFINES file:app/db/session.py -> Python:app/db/session.py:function:get_session exact 1 file/symbol
+DEFINES file:app/helpers.py -> Python:app/helpers.py:function:assist exact 1 file/symbol
+DEFINES file:app/helpers.py -> Python:app/helpers.py:function:get exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:absent exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:external exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:rebound exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:shadowed exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:via_alias exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:via_dotted exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:via_from_as exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:via_from_module exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:via_relative exact 1 file/symbol
+DEFINES file:app/services/billing.py -> Python:app/services/billing.py:function:charge exact 1 file/symbol
+DEFINES file:app/services/billing.py -> Python:app/services/billing.py:function:reserve exact 1 file/symbol
+DEFINES file:other/billing.py -> Python:other/billing.py:function:charge exact 1 file/symbol
+HTTP_CALLS Python:app/main.py:function:external -> external:route:x pattern 0.7 external/route
+IMPORTS file:app/main.py -> external:import:requests name_only 0.8 external/external
+IMPORTS file:app/main.py -> file:app/db/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app/main.py -> file:app/db/session.py import_resolved 0.88 module/file
+IMPORTS file:app/main.py -> file:app/helpers.py import_resolved 0.95 module/file
+IMPORTS file:app/main.py -> file:app/services/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app/main.py -> file:app/services/billing.py import_resolved 0.88 module/file
+records sha256 59fef6da8ba1a70efed385895e72edf608fb06400133e453eb121c122e6042c6

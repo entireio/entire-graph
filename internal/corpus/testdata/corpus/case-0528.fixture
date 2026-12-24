@@ -1,0 +1,11 @@
+fixture-archive v1
+file "A.cs" 253
+public class Mode {}
+public class Label {}
+public class Real {}
+public class T {
+    public (int Mode, string Label) Get() { return (1, ""); }
+    public (Real r, int n) Get2() { return (null, 1); }
+    public void Take((int Mode, string Label) p) {}
+}
+

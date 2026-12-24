@@ -1,0 +1,23 @@
+fixture-archive v1
+file "ctrl.py" 134
+from typing import NewType, TypeAlias
+
+Matrix: TypeAlias = list[list[float]]
+UserId = NewType("UserId", int)
+
+class Control:
+    pass
+
+file "types_mod.py" 206
+from typing import NewType, TypeAlias
+
+type Vector = list[float]
+Matrix: TypeAlias = list[list[float]]
+UserId = NewType("UserId", int)
+
+class Control:
+    pass
+
+def norm(v: Vector) -> float:
+    return 0.0
+

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "runner.sh" 103
+#!/bin/bash
+PYTHON="python3"
+python3 scripts/stage_one.py --client "$C"
+"$PYTHON" scripts/stage_two.py
+
+file "scripts/stage_one.py" 21
+def main():
+    pass
+
+file "scripts/stage_two.py" 21
+def main():
+    pass
+

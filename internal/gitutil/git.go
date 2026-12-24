@@ -69,6 +69,41 @@ func RepoRoot(ctx context.Context, cwd string) (string, error) {
 	return strings.TrimSuffix(out, "\n"), nil
 }
 
+// InfoExcludePath reports the absolute path of the repository's
+// `info/exclude` file. Git resolves it, so a linked worktree names the file in
+// the common directory that every worktree of the repository reads.
+func InfoExcludePath(ctx context.Context, repo string) (string, error) {
+	out, err := run(ctx, repo, "git", "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSuffix(out, "\n")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repo, path)
+	}
+	return filepath.Abs(path)
+}
+
+// PathIgnored reports whether an ignore rule matches path (relative to repo),
+// as `git check-ignore --no-index` decides it: whether the path is tracked does
+// not matter. Exit status 1 is "not ignored"; any other failure is an error.
+// core.excludesFile is not read (see newCmd), so a rule that lives only there
+// is not seen.
+func PathIgnored(ctx context.Context, repo, path string) (bool, error) {
+	_, stderr, err := runWithStderr(ctx, repo, "git", "check-ignore", "-q", "--no-index", "--", path)
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && stderr == "" {
+		return false, nil
+	}
+	if stderr != "" {
+		return false, fmt.Errorf("git check-ignore: %s", stderr)
+	}
+	return false, fmt.Errorf("git check-ignore: %w", err)
+}
+
 // RepoPrefix reports cwd's path from the repository root, including Git's
 // trailing slash when non-empty. Git is authoritative here: linked worktrees,
 // submodules, and unusual path bytes must use the same coordinate system as
@@ -176,6 +211,108 @@ func FirstParent(ctx context.Context, repo, rev string) (string, error) {
 		return "", fmt.Errorf("resolve first parent for %s: %w", rev, err)
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// MergeBases lists every best common ancestor of two commits, as `git merge-base --all` orders
+// them. Two histories with no common ancestor answer (nil, nil): merge-base exits 1 with no
+// output for that, and it is an answer rather than a failure. Callers pass resolved commit IDs;
+// --end-of-options still keeps a caller-supplied label from being read as an option.
+func MergeBases(ctx context.Context, repo, a, b string) ([]string, error) {
+	stdout, ok, err := runMergeBase(ctx, repo, "--all", "--end-of-options", a, b)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return strings.Fields(stdout), nil
+}
+
+// runMergeBase runs `git merge-base args...`. A silent exit 1 is merge-base's "no" (no common
+// ancestor, not an ancestor) and returns ok=false with no error; any other failure is an error.
+func runMergeBase(ctx context.Context, repo string, args ...string) (stdout string, ok bool, err error) {
+	args = append([]string{"merge-base"}, args...)
+	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
+	if err != nil {
+		var exitError *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
+			return "", false, nil
+		}
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", false, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+	}
+	return stdout, true, nil
+}
+
+// OnFirstParentChain reports whether commit is on tip's first-parent history: tip itself, its
+// first parent, that commit's first parent, and so on. A commit that reached tip only through
+// a merge's other parent is not. The walk stops at history commit's own parents already
+// reach, so it lists at most the first-parent commits between tip and commit's branch point.
+// commit must have a parent: for a root commit the walk would cover tip's whole history.
+func OnFirstParentChain(ctx context.Context, repo, tip, commit string) (bool, error) {
+	// ^<commit>^@ excludes everything commit's parents reach; commit itself stays listable.
+	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--end-of-options", tip, "^"+commit+"^@")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Fields(out) {
+		if line == commit {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// BringingMerge returns the commit on tip's first-parent history that first contains commit:
+// for a commit that reached tip through a merge's other parent, directly or through further
+// merges, the merge on tip's first-parent history that brought it in. It is "" when no
+// first-parent commit contains commit. commit must have a parent (see OnFirstParentChain).
+//
+// Containment is decided over the whole commit graph, not along first parents only: a branch
+// merged into another branch that was then merged into tip is reached through two merges. The
+// walk lists the first-parent commits between tip and commit's branch point; containment is
+// monotone along them, so a binary search asks `merge-base --is-ancestor` only log2 times.
+func BringingMerge(ctx context.Context, repo, tip, commit string) (string, error) {
+	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--end-of-options", tip, "^"+commit+"^@")
+	if err != nil {
+		return "", err
+	}
+	chain := strings.Fields(out) // newest first
+	// Find the oldest chain entry that contains commit: entries [0, found] contain it.
+	found := -1
+	low, high := 0, len(chain)-1
+	for low <= high {
+		mid := (low + high) / 2
+		contains, err := IsAncestor(ctx, repo, commit, chain[mid])
+		if err != nil {
+			return "", err
+		}
+		if contains {
+			found, low = mid, mid+1
+		} else {
+			high = mid - 1
+		}
+	}
+	if found < 0 {
+		return "", nil
+	}
+	return chain[found], nil
+}
+
+// IsAncestor reports whether ancestor is reachable from descendant (or is it).
+func IsAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error) {
+	_, ok, err := runMergeBase(ctx, repo, "--is-ancestor", "--end-of-options", ancestor, descendant)
+	return ok, err
+}
+
+// IsShallow reports whether repo is a shallow clone, whose history stops at grafted
+// boundary commits.
+func IsShallow(ctx context.Context, repo string) (bool, error) {
+	out, err := run(ctx, repo, "git", "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "true", nil
 }
 
 func FindCommitWithCheckpoint(ctx context.Context, repo, checkpointID string) (string, error) {
@@ -1105,7 +1242,7 @@ func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string,
 }
 
 // files is nil for the whole tree before exclusions. Scoped callers must never pass an empty batch.
-func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string) ([]string, error) {
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string, extra ...string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -1129,16 +1266,31 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	} else {
 		args = append(args, "-i", "-F", "-l")
 	}
+	args = append(args, extra...)
+	// Windows passes arguments as UTF-16, so a pattern that is not UTF-8
+	// (such as a byte-order mark) would reach Git as U+FFFD. Such patterns
+	// go to Git on stdin, byte for byte, one per line.
+	var stdinPatterns []string
 	patternCount := 0
 	for _, pattern := range patterns {
 		if pattern == "" {
 			continue
 		}
-		args = append(args, "-e", pattern)
+		if !utf8.ValidString(pattern) {
+			if strings.ContainsAny(pattern, "\n") {
+				return nil, fmt.Errorf("git grep pattern %q spans lines", pattern)
+			}
+			stdinPatterns = append(stdinPatterns, pattern)
+		} else {
+			args = append(args, "-e", pattern)
+		}
 		patternCount++
 	}
 	if patternCount == 0 {
 		return []string{}, nil
+	}
+	if len(stdinPatterns) > 0 {
+		args = append(args, "-f", "-")
 	}
 	// An empty treeish means the working tree: Git is given no revision at all, and the paths it
 	// prints then carry no `<treeish>:` display prefix.
@@ -1151,6 +1303,9 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	}
 	args = append(args, grepExcludePathspecs(exclude)...)
 	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
+	if len(stdinPatterns) > 0 {
+		cmd.Stdin = strings.NewReader(strings.Join(stdinPatterns, "\n") + "\n")
+	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout

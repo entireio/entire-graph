@@ -1,0 +1,8 @@
+fixture-archive v1
+file "package.json" 90
+{"name":"demo","dependencies":{"react":"^19.0.0"},"devDependencies":{"left-pad":"1.0.0"}}
+
+file "src/app.js" 88
+import React from "react";
+export function App() { return React.createElement('div'); }
+

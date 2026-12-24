@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.php" 452
+<?php
+class StringHelper {
+    public static function slugify(string $s): string { return strtolower($s); }
+    public static function trim(string $s): string { return $s; }
+}
+class OtherHelper {
+    public static function slugify(string $s): string { return $s; }
+}
+class SlugGenerator {
+    public function gen(string $t): string { return StringHelper::slugify($t); }
+    public function clean(string $t): string { return StringHelper::trim($t); }
+}
+

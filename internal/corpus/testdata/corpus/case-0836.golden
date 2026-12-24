@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Anon.java" Java
+symbol Java:Anon.java:class:Anon 2-12 "public class Anon"
+symbol Java:Anon.java:method:Anon.helper 3-3 "void helper()" qualified "Anon.helper" in Java:Anon.java:class:Anon
+symbol Java:Anon.java:method:Anon.ctlTarget 4-4 "void ctlTarget()" qualified "Anon.ctlTarget" in Java:Anon.java:class:Anon
+symbol Java:Anon.java:method:Anon.register 5-10 "void register()" qualified "Anon.register" in Java:Anon.java:class:Anon
+symbol Java:Anon.java:method:Anon.run 7-7 "public void run()" qualified "Anon.run" in Java:Anon.java:class:Anon
+symbol Java:Anon.java:method:Anon.control 11-11 "void control()" qualified "Anon.control" in Java:Anon.java:class:Anon
+CALLS Java:Anon.java:method:Anon.control -> Java:Anon.java:method:Anon.ctlTarget exact 0.92 file/symbol
+CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.helper exact 0.92 file/symbol
+CALLS Java:Anon.java:method:Anon.register -> Java:Anon.java:method:Anon.run exact 0.92 file/symbol
+CALLS Java:Anon.java:method:Anon.run -> Java:Anon.java:method:Anon.helper exact 0.92 file/symbol
+CONTAINS Java:Anon.java:class:Anon -> Java:Anon.java:method:Anon.control exact 1 file/symbol
+CONTAINS Java:Anon.java:class:Anon -> Java:Anon.java:method:Anon.ctlTarget exact 1 file/symbol
+CONTAINS Java:Anon.java:class:Anon -> Java:Anon.java:method:Anon.helper exact 1 file/symbol
+CONTAINS Java:Anon.java:class:Anon -> Java:Anon.java:method:Anon.register exact 1 file/symbol
+CONTAINS Java:Anon.java:class:Anon -> Java:Anon.java:method:Anon.run exact 1 file/symbol
+DEFINES file:Anon.java -> Java:Anon.java:class:Anon exact 1 file/symbol
+DEFINES file:Anon.java -> Java:Anon.java:method:Anon.control exact 1 file/symbol
+DEFINES file:Anon.java -> Java:Anon.java:method:Anon.ctlTarget exact 1 file/symbol
+DEFINES file:Anon.java -> Java:Anon.java:method:Anon.helper exact 1 file/symbol
+DEFINES file:Anon.java -> Java:Anon.java:method:Anon.register exact 1 file/symbol
+DEFINES file:Anon.java -> Java:Anon.java:method:Anon.run exact 1 file/symbol
+records sha256 9c08b0b9b37b0bd7109f5b20551fbb35cccb19370e2971f95813e4f75be46d02

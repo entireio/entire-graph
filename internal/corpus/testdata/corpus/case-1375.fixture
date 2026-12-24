@@ -1,0 +1,17 @@
+fixture-archive v1
+file "t.py" 27
+def target():
+    return 1
+
+file "u.py" 116
+from t import target
+
+def ok():
+    return target()
+
+def bad(:
+    return target(
+
+def after():
+    return target()
+

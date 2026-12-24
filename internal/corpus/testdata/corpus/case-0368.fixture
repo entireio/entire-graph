@@ -1,0 +1,32 @@
+fixture-archive v1
+file "screen.dart" 381
+class Controller {
+  void dispose() {}
+}
+
+class Header {
+  const Header();
+}
+
+int helper(int x) => x + 1;
+
+class LoadingView {
+  final Controller _controller = Controller();
+
+  void dispose() {
+    _controller.dispose();
+  }
+
+  int compute() {
+    return helper(3);
+  }
+
+  Object build() {
+    this.compute();
+    _refresh();
+    return const Header();
+  }
+
+  void _refresh() {}
+}
+

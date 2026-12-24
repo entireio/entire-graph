@@ -1,0 +1,17 @@
+fixture-archive v1
+file "app.ts" 96
+import { thing, other } from "./lib";
+export function main() { return thing({a:1}) + other(); }
+
+file "lib/index.ts" 94
+export { thing } from "./thing";
+export * from "./other";
+export interface Opts { a: number }
+
+file "lib/other.ts" 46
+export function other(): number { return 2; }
+
+file "lib/thing.ts" 90
+import type { Opts } from "./index";
+export function thing(o: Opts): number { return 1; }
+

@@ -1,0 +1,6 @@
+stats files=3 parsed=3 symbols=0 relations=0 partial_failures=0 completeness=degraded
+languages YAML=semantic
+file "playbooks/site.yml" YAML
+file "playbooks/storage.yml" YAML
+file "roles/common/tasks/main.yml" YAML
+records sha256 14cb648044147c4d589410dda96a7e6d1f6c81379e23bac8ef3f9f75ebf1732b

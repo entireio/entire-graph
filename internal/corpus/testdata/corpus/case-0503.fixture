@@ -1,0 +1,16 @@
+fixture-archive v1
+file "actions.h" 84
+class Actions { public: void Execute(); };
+class Other { public: void Execute(); };
+
+file "client.h" 128
+#include "actions.h"
+#include <memory>
+class Client { public: Actions* actions; std::unique_ptr<Actions> owned; Actions val; };
+
+file "main.cpp" 175
+#include "client.h"
+void Actions::Execute() {}
+void Other::Execute() {}
+void run(Client& client) { client.actions->Execute(); client.owned->Execute(); client.val.Execute(); }
+

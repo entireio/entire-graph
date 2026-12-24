@@ -6,6 +6,7 @@ pub(crate) mod apex;
 mod bindings;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
+pub(crate) mod change;
 mod extra;
 mod flow;
 pub(crate) mod generics;
@@ -171,10 +172,10 @@ fn receiver_tree(
     source: &str,
     budget: Option<&(u64, String)>,
 ) -> Result<Tree, Diagnostic> {
-    let grammar = unsafe {
+    let (grammar, masked) = unsafe {
         match file.language.as_str() {
-            "Java" => tree_sitter_java(),
-            "PHP" => tree_sitter_php(),
+            "Java" => (tree_sitter_java(), None),
+            "PHP" => (tree_sitter_php(), Some(mask::php(source.as_bytes()))),
             _ => unreachable!(),
         }
     };
@@ -182,7 +183,8 @@ fn receiver_tree(
     if let Some((micros, _)) = budget {
         unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
     }
-    parser.parse(source.as_bytes()).ok_or_else(|| {
+    let input = masked.as_deref().unwrap_or(source.as_bytes());
+    parser.parse(input).ok_or_else(|| {
         let duration = budget.map_or("5s", |(_, label)| label.as_str());
         let mut d = diagnostic(
             &file.path,
@@ -249,8 +251,15 @@ impl Node {
         })
     }
     fn signature(self, src: &[u8]) -> String {
-        let end = self
-            .field(b"body")
+        let end = self.header_end(src);
+        normalize(&String::from_utf8_lossy(&src[self.start()..end]))
+            .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
+            .trim()
+            .to_owned()
+    }
+    // The declaration header ends where its body starts, or at its end.
+    fn header_end(self, src: &[u8]) -> usize {
+        self.field(b"body")
             .or_else(|| {
                 self.function_value()
                     .and_then(|v| v.field(b"body").or_else(|| v.first_body()))
@@ -258,11 +267,7 @@ impl Node {
             .or_else(|| self.first_body())
             .map(Node::start)
             .filter(|&b| b > self.start() && b <= src.len())
-            .unwrap_or_else(|| self.end());
-        normalize(&String::from_utf8_lossy(&src[self.start()..end]))
-            .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
-            .trim()
-            .to_owned()
+            .unwrap_or_else(|| self.end())
     }
     fn field_type(self, src: &[u8]) -> &[u8] {
         self.field(b"type")
@@ -405,7 +410,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
         }
         entity.body_hash = hash(&ty);
         entity.fingerprint = hash(&normalize(&entity.signature));
-    } else {
+    } else if row.flags & ELEMENT == 0 {
         let block = String::from_utf8_lossy(n.text(src));
         entity.signature = n.signature(src);
         entity.body_hash = hash(&normalize(&block));
@@ -679,6 +684,7 @@ fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
         Language::Kotlin => std::borrow::Cow::Owned(mask::kotlin(src, path.ends_with(".kts"))),
+        Language::Php => std::borrow::Cow::Owned(mask::php(src)),
         Language::Swift => std::borrow::Cow::Owned(mask::swift(src)),
         Language::OCaml if path.ends_with(".mli") => {
             std::borrow::Cow::Owned(mask::ocaml_interface(src))
@@ -787,6 +793,9 @@ fn parse_masked(
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
             continue;
         }
+        if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
+            continue;
+        }
         if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {
@@ -819,7 +828,11 @@ fn parse_masked(
         parsed.entities = out
             .rows
             .iter()
-            .map(|row| extra::adjust(row, src, lang, metadata(row, &out.names, src)))
+            .enumerate()
+            .map(|(i, row)| {
+                let e = metadata(row, &out.names, src);
+                extra::adjust(row, src, lang, e, out.elements.get(&i).copied())
+            })
             .collect();
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
             if lang == Language::Python {

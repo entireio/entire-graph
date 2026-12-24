@@ -1,0 +1,22 @@
+stats files=4 parsed=4 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages Python=semantic
+file "frm.py" Python
+file "main.py" Python
+file "pkg/__init__.py" Python
+file "pkg/core.py" Python
+symbol Python:frm.py:function:go2 3-4 "def go2()"
+symbol Python:main.py:function:go 3-5 "def go()"
+symbol Python:pkg/core.py:class:Engine 1-2 "class Engine"
+symbol Python:pkg/core.py:function:helper 4-5 "def helper()"
+CALLS Python:frm.py:function:go2 -> Python:pkg/core.py:function:helper import_resolved 0.86 module/symbol
+CALLS Python:main.py:function:go -> Python:pkg/core.py:function:helper import_resolved 0.86 module/symbol
+CONSTRUCTS Python:main.py:function:go -> Python:pkg/core.py:class:Engine import_resolved 0.86 module/symbol
+DATA_FLOWS Python:pkg/core.py:function:helper -> Python:frm.py:function:go2 import_resolved 0.75 module/symbol
+DEFINES file:frm.py -> Python:frm.py:function:go2 exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+DEFINES file:pkg/core.py -> Python:pkg/core.py:class:Engine exact 1 file/symbol
+DEFINES file:pkg/core.py -> Python:pkg/core.py:function:helper exact 1 file/symbol
+IMPORTS file:frm.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:main.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/__init__.py -> file:pkg/core.py import_resolved 0.95 module/file
+records sha256 40861bff47360ce1a02eb7b8390ee8c98ba09b71c6b6777aa510f920e72ca194

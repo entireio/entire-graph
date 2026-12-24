@@ -1,0 +1,41 @@
+fixture-archive v1
+file "Sources/Demo/Engine.swift" 546
+final class Engine {
+    static let shared = Engine()
+
+    func target() {}
+    static func staticTarget() {}
+
+    func b_selfPrefix() {
+        Self.staticTarget()
+    }
+    func b2_selfLower() {
+        self.target()
+    }
+}
+
+final class Caller {
+    let engine = Engine()
+    var typed: Engine
+
+    init(typed: Engine) { self.typed = typed }
+
+    func e_storedProperty() {
+        engine.target()
+    }
+    func e2_typedProperty() {
+        typed.target()
+    }
+    func f_localVariable() {
+        let e = Engine()
+        e.target()
+    }
+}
+
+file "Sources/Demo/main.swift" 88
+Engine.shared.target()
+Engine.staticTarget()
+func topFn() {
+    Engine.staticTarget()
+}
+

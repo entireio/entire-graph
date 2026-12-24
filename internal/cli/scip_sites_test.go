@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/entireio/entire-graph/internal/sem"
 	scippb "github.com/scip-code/scip/bindings/go/scip"
@@ -340,6 +342,58 @@ func TestSCIPPositionProfiles(t *testing.T) {
 			t.Fatalf("unexpected rollback export: %+v", note)
 		}
 	})
+}
+
+func TestSCIPDecodedSourcePositions(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	for _, encoding := range []string{"Windows-1252", "UTF-16LE", "UTF-32BE"} {
+		t.Run(encoding, func(t *testing.T) {
+			repo := t.TempDir()
+			// Make the decoded call column exceed the entire Windows-1252
+			// file size. In wide encodings, U+010A adds a spurious raw LF.
+			text := strings.Repeat("€", 24)
+			if encoding != "Windows-1252" {
+				text = "Ċ🐈"
+			}
+			path := "encoded.go"
+			code := "package p\nfunc target() {}\nfunc use() { _ = \"" + text + "\"; @target() }"
+			if encoding == "UTF-32BE" {
+				// Exercise a shared-scanner language as well as Go.
+				path = "encoded.rs"
+				code = "fn target() {}\n\nfn caller() { let _ = \"" + text + "\"; @target(); }"
+			}
+			source, want := scipMarkedSource(code, "target")
+			var raw []byte
+			switch encoding {
+			case "Windows-1252":
+				raw = []byte(strings.ReplaceAll(source, "€", "\x80"))
+			case "UTF-16LE":
+				for _, u := range utf16.Encode([]rune("\ufeff" + source)) {
+					raw = binary.LittleEndian.AppendUint16(raw, u)
+				}
+			case "UTF-32BE":
+				for _, r := range "\ufeff" + source {
+					raw = binary.BigEndian.AppendUint32(raw, uint32(r))
+				}
+			}
+			write(t, repo, path, string(raw))
+			index, note := exportSCIPSites(t, repo, "--profile", "full", "--worktree")
+			if note.PartialFailureCount != 0 {
+				t.Fatalf("unexpected partial export: %+v", note)
+			}
+			checkSCIPSites(t, index, path, "target", want)
+			eof := scippb.Position{Line: 2, Character: int32(len(source) - 1 - strings.LastIndexByte(source, '\n'))}
+			for _, occ := range index.Documents[0].Occurrences {
+				if r, ok := occ.SourceRange(); ok && r.Start.Line == 2 && scippb.SymbolRole_Definition.Matches(occ) {
+					if r.End != eof {
+						t.Errorf("definition ends at %v, want decoded EOF %v", r.End, eof)
+					}
+					return
+				}
+			}
+			t.Error("missing caller definition")
+		})
+	}
 }
 
 func TestSCIPWholeLineRangesStopAtSnapshotEOF(t *testing.T) {

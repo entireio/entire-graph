@@ -1,0 +1,29 @@
+fixture-archive v1
+file "Demo.m" 443
+@interface Guide : NSObject
+- (void)show;
++ (void)show;
+@end
+@implementation Guide
+- (void)show {}
++ (void)show {}
+- (void)run:(int)x {}
+- (void)run:(int)x with:(int)y {}
+@end
+@interface Worker : NSObject
+- (void)show;
+@end
+@implementation Worker
+- (void)show {}
+@end
+@implementation Controller
+- (void)go {
+  Worker *Guide = [[Worker alloc] init];
+  [Guide show];
+}
+- (void)go2 {
+  Guide *g = [[Guide alloc] init];
+  [g run:1 with:2];
+}
+@end
+

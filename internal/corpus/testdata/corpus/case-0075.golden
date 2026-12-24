@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=6 relations=10 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "NOTES.md" Markdown
+file "a.py" Python
+symbol Markdown:NOTES.md:section:Graph-report 1-35 "markdown heading Graph report"
+symbol Markdown:NOTES.md:section:Languages 10-16 "markdown heading Languages" in Markdown:NOTES.md:section:Graph-report
+symbol Markdown:NOTES.md:section:Symbol-kinds 17-23 "markdown heading Symbol kinds" in Markdown:NOTES.md:section:Graph-report
+symbol Markdown:NOTES.md:section:Relations 24-29 "markdown heading Relations" in Markdown:NOTES.md:section:Graph-report
+symbol Markdown:NOTES.md:section:Top-files-by-symbol-count 30-35 "markdown heading Top files by symbol count" in Markdown:NOTES.md:section:Graph-report
+symbol Python:a.py:function:f 1-2 "def f()"
+CONTAINS Markdown:NOTES.md:section:Graph-report -> Markdown:NOTES.md:section:Languages exact 1 file/symbol
+CONTAINS Markdown:NOTES.md:section:Graph-report -> Markdown:NOTES.md:section:Relations exact 1 file/symbol
+CONTAINS Markdown:NOTES.md:section:Graph-report -> Markdown:NOTES.md:section:Symbol-kinds exact 1 file/symbol
+CONTAINS Markdown:NOTES.md:section:Graph-report -> Markdown:NOTES.md:section:Top-files-by-symbol-count exact 1 file/symbol
+DEFINES file:NOTES.md -> Markdown:NOTES.md:section:Graph-report exact 1 file/symbol
+DEFINES file:NOTES.md -> Markdown:NOTES.md:section:Languages exact 1 file/symbol
+DEFINES file:NOTES.md -> Markdown:NOTES.md:section:Relations exact 1 file/symbol
+DEFINES file:NOTES.md -> Markdown:NOTES.md:section:Symbol-kinds exact 1 file/symbol
+DEFINES file:NOTES.md -> Markdown:NOTES.md:section:Top-files-by-symbol-count exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:f exact 1 file/symbol
+records sha256 640b8db8fb44b5d63d78c8c4a0c8b17d09636aaf74cebbb2033447d18cc76801

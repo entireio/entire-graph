@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+file "c.py" Python
+external external:import:b.other import "b.other"
+symbol Python:a.py:function:_make_id 1-2 "def _make_id()"
+symbol Python:b.py:function:_make_id 1-2 "def _make_id()"
+symbol Python:b.py:function:other 3-4 "def other()"
+symbol Python:c.py:function:caller 2-3 "def caller()"
+DEFINES file:a.py -> Python:a.py:function:_make_id exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:_make_id exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:other exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:caller exact 1 file/symbol
+IMPORTS file:c.py -> external:import:b.other name_only 0.8 external/external
+IMPORTS file:c.py -> file:b.py import_resolved 0.88 module/file
+records sha256 10526d66ebc375c4ba0f67b07ceb4b01ea6c7bcfa229510f0defa2523542cb49

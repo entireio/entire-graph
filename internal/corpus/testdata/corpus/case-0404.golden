@@ -1,0 +1,36 @@
+stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:function:make_default 1-2 "def make_default()"
+symbol Python:m.py:function:deco_factory 5-8 "def deco_factory(x)"
+symbol Python:m.py:function:wrap 6-7 "def wrap(f)" in Python:m.py:function:deco_factory
+symbol Python:m.py:function:make_base 11-12 "def make_base()"
+symbol Python:m.py:function:class_attr 15-16 "def class_attr()"
+symbol Python:m.py:function:module_level 19-20 "def module_level()"
+symbol Python:m.py:function:main 23-24 "def main()"
+symbol Python:m.py:function:decorated 27-29 "def decorated(a=make_default())"
+symbol Python:m.py:class:K 32-36 "class K(make_base())"
+symbol Python:m.py:method:K.meth 35-36 "def meth(self, b=make_default())" qualified "K.meth" in Python:m.py:class:K
+CALLS Python:m.py:class:K -> Python:m.py:function:class_attr exact 0.92 file/symbol
+CALLS Python:m.py:class:K -> Python:m.py:function:make_base exact 0.92 file/symbol
+CALLS Python:m.py:function:decorated -> Python:m.py:function:make_default exact 0.92 file/symbol
+CALLS Python:m.py:method:K.meth -> Python:m.py:function:make_default exact 0.92 file/symbol
+CALLS file:m.py -> Python:m.py:function:deco_factory exact 0.8 file/symbol
+CALLS file:m.py -> Python:m.py:function:main exact 0.8 file/symbol
+CALLS file:m.py -> Python:m.py:function:make_default exact 0.8 file/symbol
+CALLS file:m.py -> Python:m.py:function:module_level exact 0.8 file/symbol
+CONTAINS Python:m.py:class:K -> Python:m.py:method:K.meth exact 1 file/symbol
+CONTAINS Python:m.py:function:deco_factory -> Python:m.py:function:wrap exact 1 file/symbol
+DATA_FLOWS Python:m.py:function:make_default -> Python:m.py:function:decorated exact 0.75 file/symbol
+DATA_FLOWS Python:m.py:function:make_default -> Python:m.py:method:K.meth exact 0.75 file/symbol
+DEFINES file:m.py -> Python:m.py:class:K exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:class_attr exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:deco_factory exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:decorated exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:main exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:make_base exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:make_default exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:module_level exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:wrap exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:method:K.meth exact 1 file/symbol
+records sha256 9041384f60e194b370d5ec80c1423c6a3495e440b3c6c50161bda529d8535632

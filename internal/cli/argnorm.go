@@ -48,7 +48,7 @@ type commandArgSpec struct {
 var (
 	policyFlags       = []string{"--ignore-file", "--include-file"}
 	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation"}
-	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head"}
+	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
 )
 
 var commandArgSpecs = map[string]commandArgSpec{
@@ -108,12 +108,13 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"symbols":        {values: providerArgValues, repeatable: append([]string{"--relation"}, policyFlags...), json: jsonNone},
 	"edges":          {values: providerArgValues, repeatable: append([]string{"--relation"}, policyFlags...), json: jsonNone},
 	"snapshot-query": {values: []string{"--input", "--symbol", "--from", "--relation", "--format"}},
-	"diff":           {values: analyzeArgValues, json: jsonViaBool},
-	"commit":         {values: analyzeArgValues, json: jsonViaBool},
-	"checkpoint":     {values: analyzeArgValues, json: jsonViaBool},
+	"diff":           {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
+	"commit":         {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
+	"checkpoint":     {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
 	"risk": {
-		values: []string{"--repo", "--base", "--head", "--checkpoint", "--format", "--profile", "--max-entities"},
-		json:   jsonViaFormat,
+		values:     []string{"--repo", "--base", "--head", "--checkpoint", "--format", "--profile", "--max-entities", "--ignore-file", "--include-file"},
+		repeatable: policyFlags,
+		json:       jsonViaFormat,
 	},
 	"stats": {
 		values: []string{"--repo", "--since", "--format", "--sessions-dir", "--transcript", "--cache-dir"},
@@ -122,7 +123,8 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"statusline":   {values: []string{"--cache-dir"}},
 	"setup":        {values: []string{"--repo"}},
 	"agent-guide":  {values: []string{"--repo"}},
-	"doctor":       {values: []string{"--assert"}, repeatable: []string{"--assert"}, json: jsonViaBool},
+	"doctor":       {values: []string{"--assert", "--cache-dir"}, repeatable: []string{"--assert"}, json: jsonViaBool},
+	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat},
 	"capabilities": {json: jsonViaBool},
 	"version":      {json: jsonViaBool},
 }

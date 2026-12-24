@@ -1,0 +1,19 @@
+stats files=3 parsed=3 symbols=3 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.test.ts" TypeScript
+file "ctl.ts" TypeScript
+file "target.ts" TypeScript
+symbol TypeScript:ctl.ts:function:named 2-4 "function named()"
+symbol TypeScript:target.ts:function:target 1-1 "function target()"
+symbol TypeScript:target.ts:function:inner 2-2 "function inner()"
+CALLS TypeScript:ctl.ts:function:named -> TypeScript:target.ts:function:target import_resolved 0.86 module/symbol
+CALLS file:a.test.ts -> TypeScript:target.ts:function:inner import_resolved 0.8 module/symbol
+CALLS file:a.test.ts -> TypeScript:target.ts:function:target import_resolved 0.8 module/symbol
+DEFINES file:ctl.ts -> TypeScript:ctl.ts:function:named exact 1 file/symbol
+DEFINES file:target.ts -> TypeScript:target.ts:function:inner exact 1 file/symbol
+DEFINES file:target.ts -> TypeScript:target.ts:function:target exact 1 file/symbol
+IMPORTS file:a.test.ts -> file:target.ts import_resolved 0.95 module/file
+IMPORTS file:ctl.ts -> file:target.ts import_resolved 0.95 module/file
+TESTS file:a.test.ts -> TypeScript:target.ts:function:inner import_resolved 0.9 module/symbol
+TESTS file:a.test.ts -> TypeScript:target.ts:function:target import_resolved 0.9 module/symbol
+records sha256 30a6373da1751bd7e067229bbea990422c701136a14f39e0c58194a273f63af9

@@ -6,6 +6,8 @@ use std::io::{self, BufRead, Write};
 
 #[derive(Deserialize)]
 struct Request {
+    #[serde(default)]
+    capture_facts: bool,
     version: u32,
     key: String,
     profile: String,
@@ -28,11 +30,13 @@ struct Source {
     // Only supplied for verified, unchanged inputs. Read the private
     // metadata one symbol at a time after the source bytes.
     cached: Option<usize>,
+    facts: Option<Box<LocalFacts>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Cached {
+    vue: Option<Box<VueDeclaration>>,
     symbol: Symbol,
     local: bool,
     bodyless: bool,
@@ -54,6 +58,7 @@ struct Cached {
 impl Cached {
     fn restore(self) -> Symbol {
         let mut s = self.symbol;
+        s.vue = self.vue;
         s.local = self.local;
         s.bodyless = self.bodyless;
         s.source_start_byte = self.start;
@@ -77,6 +82,8 @@ impl Cached {
 
 #[derive(Serialize)]
 struct Metadata<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vue: Option<&'a VueDeclaration>,
     symbol: &'a Symbol,
     local: bool,
     bodyless: bool,
@@ -132,21 +139,41 @@ pub(crate) fn run() -> io::Result<()> {
         if src.id.is_empty() {
             inv.manifests.insert(src.path, content);
         } else {
+            // Cached declarations were parsed from the same decoding, so
+            // their byte offsets still match the decoded source.
+            let mut failures = Vec::new();
+            if !src.skip {
+                match crate::encoding::decode(&content) {
+                    Ok(None) => {}
+                    Ok(Some(text)) => content = text,
+                    Err(problem) if problem.marked => {
+                        failures.push(crate::encoding::diagnostic(&src.path, problem))
+                    }
+                    Err(problem) => inv
+                        .warnings
+                        .push(crate::encoding::diagnostic(&src.path, problem)),
+                }
+            }
+            let undecodable = !failures.is_empty();
             let mut symbols = Vec::new();
             if let Some(count) = src.cached {
-                cached.push(inv.files.len());
+                if !undecodable {
+                    cached.push(inv.files.len());
+                }
                 for _ in 0..count {
                     line.clear();
                     input.read_line(&mut line)?;
                     let row: Cached = serde_json::from_str(&line)?;
-                    symbols.push(row.restore());
+                    if !undecodable {
+                        symbols.push(row.restore());
+                    }
                 }
             }
             // Preserve frame order through the file response. An unclassified
             // ambiguous extension has no public file or resolver entry.
             // For skipped .inc files the host sends the minified source or
             // the bounded prefix retained when streaming an oversized blob.
-            let unclassified = if src.cached.is_some() {
+            let unclassified = if src.cached.is_some() || undecodable {
                 false
             } else if src.language == "Pascal" {
                 crate::pascal::unrelated_include(&src.path, &content)
@@ -160,22 +187,26 @@ pub(crate) fn run() -> io::Result<()> {
                             &content,
                         ))
             };
+            let language = if unclassified {
+                String::new()
+            } else if src.skip || src.cached.is_some() {
+                src.language
+            } else {
+                crate::inventory::classify_content(&src.path, &src.language, &content).to_owned()
+            };
             inv.files.push(File {
+                facts: (req.capture_facts && inv.full && !src.skip)
+                    .then(|| src.facts.unwrap_or_default()),
                 symbols,
                 id: src.id,
                 path: src.path,
-                language: if unclassified {
-                    String::new()
-                } else if src.skip || src.cached.is_some() {
-                    src.language
-                } else {
-                    crate::inventory::classify_content(&src.language, &content).to_owned()
-                },
+                language,
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: unclassified || (src.skip && src.cached.is_none()),
-                cached: src.cached.is_some(),
+                skip: unclassified || undecodable || (src.skip && src.cached.is_none()),
+                cached: src.cached.is_some() && !undecodable,
+                failures,
                 ..Default::default()
             });
         }
@@ -195,9 +226,7 @@ pub(crate) fn run() -> io::Result<()> {
             f.powershell = crate::parse(f).powershell;
         }
         if f.language == "Vue" {
-            let view = crate::fallback::vue::view(&f.content);
-            f.content = view.script;
-            f.script_sources = view.sources;
+            crate::apply_vue_view(f, syntax_only);
         } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
             crate::fallback::components::view(f).apply(f);
         }
@@ -241,7 +270,7 @@ pub(crate) fn run() -> io::Result<()> {
         }
         row(
             &mut out,
-            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len()}),
+            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
         )?;
         for s in &mut f.symbols {
             let cpp = s.cpp.as_deref();
@@ -249,6 +278,7 @@ pub(crate) fn run() -> io::Result<()> {
                 &mut out,
                 Metadata {
                     symbol: s,
+                    vue: s.vue.as_deref(),
                     local: s.local,
                     bodyless: s.bodyless,
                     start: s.source_start_byte,
@@ -270,6 +300,7 @@ pub(crate) fn run() -> io::Result<()> {
     }
     inv.files.retain(|f| !f.language.is_empty());
     out.flush()?;
+    let mut captured = std::collections::BTreeMap::new();
     let mut stream = Records {
         out: &mut out,
         status: Ok(()),
@@ -290,6 +321,17 @@ pub(crate) fn run() -> io::Result<()> {
             crate::resolve_base_relations(&mut inv, |r| stream.relation(r));
         }
         if inv.full {
+            if req.capture_facts {
+                for f in &mut inv.files {
+                    if let Some(facts) = f.facts.take() {
+                        if !f.cached
+                            && (facts.values.get().is_some() || facts.scopes.get().is_some())
+                        {
+                            captured.insert(f.path.clone(), facts);
+                        }
+                    }
+                }
+            }
             // The provider only needs diagnostics after similarity.
             crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut |r| {
                 stream.relation(r)
@@ -297,6 +339,12 @@ pub(crate) fn run() -> io::Result<()> {
         }
     }
     stream.status?;
+    for (path, facts) in captured {
+        row(
+            &mut out,
+            serde_json::json!({"record_type":"facts","path":path,"facts":facts}),
+        )?;
+    }
     row(
         &mut out,
         serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings}),

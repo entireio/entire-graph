@@ -1,0 +1,24 @@
+fixture-archive v1
+file "J.java" 80
+package a;
+public class J { public static void jstat() {} public void jm() {} }
+
+file "K.kt" 50
+package a
+fun useJ(j: J) {
+  j.jm()
+  J.jstat()
+}
+
+file "c.c" 44
+#include "h.h"
+int cfn(int a) { return a; }
+
+file "h.h" 16
+int cfn(int a);
+
+file "s.swift" 23
+func sw() {
+  cfn(1)
+}
+

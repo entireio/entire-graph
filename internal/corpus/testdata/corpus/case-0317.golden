@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "fn.ts" TypeScript
+file "types.ts" TypeScript
+symbol TypeScript:fn.ts:function:f 2-2 "function f(u: User): Result"
+symbol TypeScript:fn.ts:function:g 3-3 "g = (u: User): Promise<Result> =>"
+symbol TypeScript:fn.ts:function:h 4-4 "h = function (u: User): Result[]"
+symbol TypeScript:fn.ts:function:inl 5-5 "function inl(p: { user: User; n: number }): void"
+symbol TypeScript:types.ts:interface:User 1-1 "interface User"
+symbol TypeScript:types.ts:field:User.id 1-1 "id : string" qualified "User.id" in TypeScript:types.ts:interface:User
+symbol TypeScript:types.ts:interface:Result 2-2 "interface Result"
+symbol TypeScript:types.ts:field:Result.ok 2-2 "ok : boolean" qualified "Result.ok" in TypeScript:types.ts:interface:Result
+CONTAINS TypeScript:types.ts:interface:Result -> TypeScript:types.ts:field:Result.ok exact 1 file/symbol
+CONTAINS TypeScript:types.ts:interface:User -> TypeScript:types.ts:field:User.id exact 1 file/symbol
+DEFINES file:fn.ts -> TypeScript:fn.ts:function:f exact 1 file/symbol
+DEFINES file:fn.ts -> TypeScript:fn.ts:function:g exact 1 file/symbol
+DEFINES file:fn.ts -> TypeScript:fn.ts:function:h exact 1 file/symbol
+DEFINES file:fn.ts -> TypeScript:fn.ts:function:inl exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:Result.ok exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:User.id exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:Result exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:User exact 1 file/symbol
+IMPORTS file:fn.ts -> file:types.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:fn.ts:function:f -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:fn.ts:function:g -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:fn.ts:function:h -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:fn.ts:function:inl -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:fn.ts:function:f -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:fn.ts:function:f -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:fn.ts:function:g -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:fn.ts:function:g -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:fn.ts:function:h -> TypeScript:types.ts:interface:Result import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:fn.ts:function:h -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:fn.ts:function:inl -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+records sha256 ebcc7339b98ee947f79be2570c3e649f90f3e312fb4fa610b200925f7815ae07

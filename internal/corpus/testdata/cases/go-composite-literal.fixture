@@ -1,0 +1,28 @@
+fixture-archive v1
+file "go.mod" 19
+module ex
+
+go 1.22
+
+file "s.go" 211
+package ex
+
+type Store struct {
+	n int
+}
+
+type Opts struct {
+	v int
+}
+
+func NewStore() *Store {
+	return &Store{n: 1}
+}
+
+func Lit() int {
+	t := Store{}
+	o := &Opts{v: 2}
+	p := new(Opts)
+	return t.n + o.v + p.v
+}
+

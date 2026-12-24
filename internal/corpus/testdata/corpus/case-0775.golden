@@ -1,0 +1,31 @@
+stats files=4 parsed=4 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "alpha/impl.go" Go
+file "alpha/types.go" Go
+file "go.mod" Go Module
+file "other/alpha/types.go" Go
+symbol Go:alpha/impl.go:method:Service.helper 3-3 "func (s *Service) helper() int" qualified "Service.helper"
+symbol Go:alpha/impl.go:method:Service.Run 5-5 "func (s *Service) Run() int" qualified "Service.Run"
+symbol Go:alpha/types.go:type:Service 3-3 "Service struct{}"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:other/alpha/types.go:type:Service 3-3 "Service struct{}"
+symbol Go:other/alpha/types.go:method:Service.Other 5-5 "func (s *Service) Other() int" qualified "Service.Other" in Go:other/alpha/types.go:type:Service
+symbol Go:other/alpha/types.go:method:Service.helper 7-7 "func (s *Service) helper() int" qualified "Service.helper" in Go:other/alpha/types.go:type:Service
+CALLS Go:alpha/impl.go:method:Service.Run -> Go:alpha/impl.go:method:Service.helper type_inferred 0.85 file/symbol
+CONTAINS Go:alpha/types.go:type:Service -> Go:alpha/impl.go:method:Service.Run exact 1 module/symbol
+CONTAINS Go:alpha/types.go:type:Service -> Go:alpha/impl.go:method:Service.helper exact 1 module/symbol
+CONTAINS Go:other/alpha/types.go:type:Service -> Go:other/alpha/types.go:method:Service.Other exact 1 file/symbol
+CONTAINS Go:other/alpha/types.go:type:Service -> Go:other/alpha/types.go:method:Service.helper exact 1 file/symbol
+DEFINES file:alpha/impl.go -> Go:alpha/impl.go:method:Service.Run exact 1 file/symbol
+DEFINES file:alpha/impl.go -> Go:alpha/impl.go:method:Service.helper exact 1 file/symbol
+DEFINES file:alpha/types.go -> Go:alpha/types.go:type:Service exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:other/alpha/types.go -> Go:other/alpha/types.go:method:Service.Other exact 1 file/symbol
+DEFINES file:other/alpha/types.go -> Go:other/alpha/types.go:method:Service.helper exact 1 file/symbol
+DEFINES file:other/alpha/types.go -> Go:other/alpha/types.go:type:Service exact 1 file/symbol
+SIMILAR_TO Go:alpha/impl.go:method:Service.helper -> Go:other/alpha/types.go:method:Service.helper pattern 1 workspace/symbol
+USES_TYPE Go:alpha/impl.go:method:Service.Run -> Go:alpha/types.go:type:Service package 0.75 module/symbol
+USES_TYPE Go:alpha/impl.go:method:Service.helper -> Go:alpha/types.go:type:Service package 0.75 module/symbol
+USES_TYPE Go:other/alpha/types.go:method:Service.Other -> Go:other/alpha/types.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:other/alpha/types.go:method:Service.helper -> Go:other/alpha/types.go:type:Service exact 0.85 file/symbol
+records sha256 95a277dde24558e1886da9d3666ad78a9543ee612bb741271dab2cc165bc0f0d

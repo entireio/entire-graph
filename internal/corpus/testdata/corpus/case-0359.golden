@@ -1,0 +1,79 @@
+stats files=4 parsed=4 symbols=14 relations=42 partial_failures=0 completeness=ok
+languages Bash=semantic YAML=semantic
+file ".github/workflows/ci.yml" YAML
+file ".github/workflows/reusable.yml" YAML
+file "docker-compose.yml" YAML
+file "scripts/build.sh" Bash
+external external:config:compose/image/alpine:3 config "compose/image/alpine:3"
+external external:config:compose/image/postgres:16 config "compose/image/postgres:16"
+external external:config:compose/image/redis:7 config "compose/image/redis:7"
+external external:config:compose/service/api config "compose/service/api"
+external external:config:compose/service/base config "compose/service/base"
+external external:config:compose/service/cache config "compose/service/cache"
+external external:config:compose/service/db config "compose/service/db"
+external external:config:compose/service/worker config "compose/service/worker"
+external external:config:github-actions/build config "github-actions/build"
+external external:config:github-actions/ci config "github-actions/ci"
+external external:config:github-actions/deploy config "github-actions/deploy"
+external external:config:github-actions/lint config "github-actions/lint"
+external external:config:github-actions/on config "github-actions/on"
+external external:config:github-actions/reusable config "github-actions/reusable"
+external external:config:github-actions/ship config "github-actions/ship"
+external external:config:github-actions/uses/actions/checkout@v4 config "github-actions/uses/actions/checkout@v4"
+symbol YAML:.github/workflows/ci.yml:workflow:ci 1-18 "workflow ci"
+symbol YAML:.github/workflows/ci.yml:section:on 2-2 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
+symbol YAML:.github/workflows/ci.yml:job:jobs.lint 4-8 "job jobs.lint" qualified "jobs.lint"
+symbol YAML:.github/workflows/ci.yml:job:jobs.build 9-14 "job jobs.build" qualified "jobs.build"
+symbol YAML:.github/workflows/ci.yml:job:jobs.deploy 15-18 "job jobs.deploy" qualified "jobs.deploy"
+symbol YAML:.github/workflows/reusable.yml:workflow:reusable 1-9 "workflow reusable"
+symbol YAML:.github/workflows/reusable.yml:section:on 2-3 "section on" in YAML:.github/workflows/reusable.yml:workflow:reusable
+symbol YAML:.github/workflows/reusable.yml:job:jobs.ship 5-9 "job jobs.ship" qualified "jobs.ship"
+symbol YAML:docker-compose.yml:section:services 1-19 "section services"
+symbol YAML:docker-compose.yml:resource:compose.service.base 2-3 "docker compose service base" qualified "compose.service.base"
+symbol YAML:docker-compose.yml:resource:compose.service.db 4-5 "docker compose service db" qualified "compose.service.db"
+symbol YAML:docker-compose.yml:resource:compose.service.cache 6-7 "docker compose service cache" qualified "compose.service.cache"
+symbol YAML:docker-compose.yml:resource:compose.service.api 8-12 "docker compose service api" qualified "compose.service.api"
+symbol YAML:docker-compose.yml:resource:compose.service.worker 13-19 "docker compose service worker" qualified "compose.service.worker"
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.deploy -> external:config:github-actions/deploy pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.lint -> external:config:github-actions/lint pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/reusable.yml:job:jobs.ship -> external:config:github-actions/ship pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/reusable.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/reusable.yml:workflow:reusable -> external:config:github-actions/reusable pattern 0.85 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.api -> external:config:compose/service/api pattern 0.9 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.base -> external:config:compose/image/alpine:3 pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.base -> external:config:compose/service/base pattern 0.9 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.cache -> external:config:compose/image/redis:7 pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.cache -> external:config:compose/service/cache pattern 0.9 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.db -> external:config:compose/image/postgres:16 pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.db -> external:config:compose/service/db pattern 0.9 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.worker -> external:config:compose/service/worker pattern 0.9 external/config
+CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+CONTAINS YAML:.github/workflows/reusable.yml:workflow:reusable -> YAML:.github/workflows/reusable.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.deploy exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.lint exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+DEFINES file:.github/workflows/reusable.yml -> YAML:.github/workflows/reusable.yml:job:jobs.ship exact 1 file/symbol
+DEFINES file:.github/workflows/reusable.yml -> YAML:.github/workflows/reusable.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/reusable.yml -> YAML:.github/workflows/reusable.yml:workflow:reusable exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.api exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.base exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.cache exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.db exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.worker exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:services exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.build -> YAML:.github/workflows/ci.yml:job:jobs.lint exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.deploy -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.deploy -> YAML:.github/workflows/ci.yml:job:jobs.lint exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.deploy -> YAML:.github/workflows/reusable.yml:workflow:reusable exact 1 workspace/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.lint -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
+RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.api -> YAML:docker-compose.yml:resource:compose.service.cache exact 0.9 file/symbol
+RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.api -> YAML:docker-compose.yml:resource:compose.service.db exact 0.9 file/symbol
+RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.worker -> YAML:docker-compose.yml:resource:compose.service.base exact 0.82 file/symbol
+RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.worker -> YAML:docker-compose.yml:resource:compose.service.db exact 0.9 file/symbol
+records sha256 75a2306cba85da5893fa183f82337ecf5f01bd4b62483c09960f072d8904d62e

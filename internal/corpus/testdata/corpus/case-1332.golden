@@ -1,0 +1,126 @@
+stats files=24 parsed=21 symbols=30 relations=58 partial_failures=7 completeness=degraded
+languages C=semantic JavaScript=semantic Python=semantic TypeScript=semantic
+failure E_MINIFIED "deep/chain.ts"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep/deep.js"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep/deep.ts"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_PARSE_DEPTH_EXCEEDED "deep2/chain.ts"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted; also: AST nesting exceeded the 5000-level walk limit during relation construction"
+failure E_PARSE_DEPTH_EXCEEDED "deep2/deep.js"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted; also: AST nesting exceeded the 5000-level walk limit during relation construction"
+failure E_PARSE_DEPTH_EXCEEDED "deep2/deep.ts"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted; also: AST nesting exceeded the 5000-level walk limit during relation construction"
+failure E_PARSE_DEPTH_EXCEEDED "deep2/ifs.c"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted"
+file "deep/chain.ts" TypeScript
+file "deep/deep.js" JavaScript
+file "deep/deep.py" Python
+file "deep/deep.ts" TypeScript
+file "deep/ok.ts" TypeScript
+file "deep2/chain.ts" TypeScript
+file "deep2/deep.js" JavaScript
+file "deep2/deep.py" Python
+file "deep2/deep.ts" TypeScript
+file "deep2/ifs.c" C
+file "deep2/ok.ts" TypeScript
+file "py/main.py" Python
+file "py/main2.py" Python
+file "py/pkg/__init__.py" Python
+file "py/pkg/helpers.py" Python
+file "py2/ahelpers.py" Python
+file "py2/main.py" Python
+file "py2/pkg/__init__.py" Python
+file "py2/pkg/helpers.py" Python
+file "py2/zother/__init__.py" Python
+file "py2/zother/helpers.py" Python
+file "ts/lib/arr.ts" TypeScript
+file "ts/main.ts" TypeScript
+file "ts/other/types.ts" TypeScript
+external external:import:os import "os"
+external external:import:path import "path"
+external external:symbol:os.path.join symbol "os.path.join"
+external external:symbol:path.resolve symbol "path.resolve"
+symbol Python:deep/deep.py:function:deeppy 1-2 "def deeppy()"
+symbol TypeScript:deep/ok.ts:function:ok 2-2 "function ok()"
+symbol TypeScript:deep2/chain.ts:function:chain 1-6001 "function chain(a:any)"
+symbol TypeScript:deep2/chain.ts:function:after 6002-6002 "function after()"
+symbol JavaScript:deep2/deep.js:function:deepjs 1-12001 "function deepjs()"
+symbol Python:deep2/deep.py:function:deeppy 1-6002 "def deeppy()"
+symbol TypeScript:deep2/deep.ts:function:deepts 1-12001 "function deepts()"
+symbol C:deep2/ifs.c:function:deepc 1-10003 "int deepc(int a)"
+symbol C:deep2/ifs.c:function:afterc 10004-10004 "int afterc(void)"
+symbol TypeScript:deep2/ok.ts:function:ok 2-2 "function ok()"
+symbol Python:py/main.py:function:run 3-5 "def run()"
+symbol Python:py/main2.py:class:K 5-9 "class K"
+symbol Python:py/main2.py:method:K.m 6-7 "def m(self)" qualified "K.m" in Python:py/main2.py:class:K
+symbol Python:py/main2.py:method:K.n 8-9 "def n(self)" qualified "K.n" in Python:py/main2.py:class:K
+symbol Python:py/pkg/helpers.py:function:join 1-2 "def join(a, b)"
+symbol Python:py/pkg/helpers.py:function:helper 3-4 "def helper()"
+symbol Python:py/pkg/helpers.py:function:format_output 5-6 "def format_output()"
+symbol Python:py/pkg/helpers.py:function:other 7-8 "def other()"
+symbol Python:py2/ahelpers.py:function:helper 1-2 "def helper()"
+symbol Python:py2/main.py:function:run 2-3 "def run()"
+symbol Python:py2/pkg/helpers.py:function:helper 1-2 "def helper()"
+symbol Python:py2/zother/helpers.py:function:helper 1-2 "def helper()"
+symbol TypeScript:ts/lib/arr.ts:function:push 1-1 "function push(x: number)"
+symbol TypeScript:ts/lib/arr.ts:function:resolve 2-2 "function resolve(p: string)"
+symbol TypeScript:ts/lib/arr.ts:function:validate 3-3 "function validate(x: number)"
+symbol TypeScript:ts/lib/arr.ts:function:trim 4-4 "function trim(s: string)"
+symbol TypeScript:ts/main.ts:function:validate 4-4 "function validate(x: number): boolean"
+symbol TypeScript:ts/main.ts:function:run 5-12 "function run(arr: number[], str: string)"
+symbol TypeScript:ts/other/types.ts:function:clone 1-1 "function clone(n: number)"
+symbol TypeScript:ts/other/types.ts:function:check 2-2 "function check(n: number)"
+CALLS C:deep2/ifs.c:function:afterc -> C:deep2/ifs.c:function:deepc exact 0.92 file/symbol
+CALLS Python:py/main.py:function:run -> external:symbol:os.path.join import_external 0.78 external/external
+CALLS Python:py/main.py:function:run -> Python:py/pkg/helpers.py:function:helper name_only 0.68 module/symbol
+CALLS Python:py/main2.py:method:K.n -> Python:py/main2.py:method:K.m type_inferred 0.9 file/symbol
+CALLS Python:py/main2.py:method:K.n -> Python:py/pkg/helpers.py:function:format_output import_resolved 0.86 module/symbol
+CALLS Python:py/main2.py:method:K.n -> Python:py/pkg/helpers.py:function:helper import_resolved 0.86 module/symbol
+CALLS Python:py2/main.py:function:run -> Python:py2/pkg/helpers.py:function:helper name_only 0.68 module/symbol
+CALLS TypeScript:deep2/ok.ts:function:ok -> TypeScript:deep2/deep.ts:function:deepts import_resolved 0.86 module/symbol
+CALLS TypeScript:ts/main.ts:function:run -> external:symbol:path.resolve import_external 0.78 external/external
+CALLS TypeScript:ts/main.ts:function:run -> TypeScript:ts/main.ts:function:validate exact 0.92 file/symbol
+CALLS TypeScript:ts/main.ts:function:run -> TypeScript:ts/other/types.ts:function:check import_resolved 0.84 module/symbol
+CALLS TypeScript:ts/main.ts:function:run -> TypeScript:ts/other/types.ts:function:clone import_resolved 0.86 module/symbol
+CONTAINS Python:py/main2.py:class:K -> Python:py/main2.py:method:K.m exact 1 file/symbol
+CONTAINS Python:py/main2.py:class:K -> Python:py/main2.py:method:K.n exact 1 file/symbol
+DATA_FLOWS C:deep2/ifs.c:function:deepc -> C:deep2/ifs.c:function:afterc exact 0.75 file/symbol
+DATA_FLOWS Python:py/pkg/helpers.py:function:helper -> Python:py/main.py:function:run name_only 0.68 module/symbol
+DATA_FLOWS Python:py2/pkg/helpers.py:function:helper -> Python:py2/main.py:function:run name_only 0.68 module/symbol
+DATA_FLOWS TypeScript:deep2/deep.ts:function:deepts -> TypeScript:deep2/ok.ts:function:ok import_resolved 0.75 module/symbol
+DEFINES file:deep/deep.py -> Python:deep/deep.py:function:deeppy exact 1 file/symbol
+DEFINES file:deep/ok.ts -> TypeScript:deep/ok.ts:function:ok exact 1 file/symbol
+DEFINES file:deep2/chain.ts -> TypeScript:deep2/chain.ts:function:after exact 1 file/symbol
+DEFINES file:deep2/chain.ts -> TypeScript:deep2/chain.ts:function:chain exact 1 file/symbol
+DEFINES file:deep2/deep.js -> JavaScript:deep2/deep.js:function:deepjs exact 1 file/symbol
+DEFINES file:deep2/deep.py -> Python:deep2/deep.py:function:deeppy exact 1 file/symbol
+DEFINES file:deep2/deep.ts -> TypeScript:deep2/deep.ts:function:deepts exact 1 file/symbol
+DEFINES file:deep2/ifs.c -> C:deep2/ifs.c:function:afterc exact 1 file/symbol
+DEFINES file:deep2/ifs.c -> C:deep2/ifs.c:function:deepc exact 1 file/symbol
+DEFINES file:deep2/ok.ts -> TypeScript:deep2/ok.ts:function:ok exact 1 file/symbol
+DEFINES file:py/main.py -> Python:py/main.py:function:run exact 1 file/symbol
+DEFINES file:py/main2.py -> Python:py/main2.py:class:K exact 1 file/symbol
+DEFINES file:py/main2.py -> Python:py/main2.py:method:K.m exact 1 file/symbol
+DEFINES file:py/main2.py -> Python:py/main2.py:method:K.n exact 1 file/symbol
+DEFINES file:py/pkg/helpers.py -> Python:py/pkg/helpers.py:function:format_output exact 1 file/symbol
+DEFINES file:py/pkg/helpers.py -> Python:py/pkg/helpers.py:function:helper exact 1 file/symbol
+DEFINES file:py/pkg/helpers.py -> Python:py/pkg/helpers.py:function:join exact 1 file/symbol
+DEFINES file:py/pkg/helpers.py -> Python:py/pkg/helpers.py:function:other exact 1 file/symbol
+DEFINES file:py2/ahelpers.py -> Python:py2/ahelpers.py:function:helper exact 1 file/symbol
+DEFINES file:py2/main.py -> Python:py2/main.py:function:run exact 1 file/symbol
+DEFINES file:py2/pkg/helpers.py -> Python:py2/pkg/helpers.py:function:helper exact 1 file/symbol
+DEFINES file:py2/zother/helpers.py -> Python:py2/zother/helpers.py:function:helper exact 1 file/symbol
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:push exact 1 file/symbol
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:resolve exact 1 file/symbol
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:trim exact 1 file/symbol
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:validate exact 1 file/symbol
+DEFINES file:ts/main.ts -> TypeScript:ts/main.ts:function:run exact 1 file/symbol
+DEFINES file:ts/main.ts -> TypeScript:ts/main.ts:function:validate exact 1 file/symbol
+DEFINES file:ts/other/types.ts -> TypeScript:ts/other/types.ts:function:check exact 1 file/symbol
+DEFINES file:ts/other/types.ts -> TypeScript:ts/other/types.ts:function:clone exact 1 file/symbol
+IMPORTS file:deep/ok.ts -> file:deep/deep.ts import_resolved 0.95 module/file
+IMPORTS file:deep2/ok.ts -> file:deep2/deep.ts import_resolved 0.95 module/file
+IMPORTS file:py/main.py -> external:import:os name_only 0.8 external/external
+IMPORTS file:py/main.py -> file:py/pkg/helpers.py import_resolved 0.88 module/file
+IMPORTS file:py/main2.py -> file:py/pkg/helpers.py import_resolved 0.88 module/file
+IMPORTS file:py2/main.py -> file:py2/pkg/helpers.py import_resolved 0.88 module/file
+IMPORTS file:ts/main.ts -> external:import:path name_only 0.8 external/external
+IMPORTS file:ts/main.ts -> file:ts/other/types.ts import_resolved 0.95 module/file
+SIMILAR_TO Python:deep/deep.py:function:deeppy -> Python:deep2/deep.py:function:deeppy pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:deep/ok.ts:function:ok -> TypeScript:deep2/ok.ts:function:ok pattern 1 workspace/symbol
+records sha256 fea12b8fb5a76fd4a710ec8c16d4bc4431137281bc12e7aa2428d46216e37fa4

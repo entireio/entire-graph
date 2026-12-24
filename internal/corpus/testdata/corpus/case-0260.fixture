@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.go" 131
+package main
+
+type Limit int
+
+const MaxRetries Limit = 3
+
+var Default = Limit(1)
+
+func Use() Limit { return MaxRetries + Default }
+
+file "go.mod" 33
+module example.com/demo
+
+go 1.21
+

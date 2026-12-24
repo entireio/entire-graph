@@ -236,6 +236,27 @@ fn vue_listener_and_template_calls_use_the_markup_view() {
 }
 
 #[test]
+fn go_redefined_builtin_calls_exclude_interface_specs_and_locals() {
+    let source = concat!(
+        "package sample\n",
+        "func len() {}\n",
+        "func run() {\n",
+        " len(); len()\n",
+        " var _ interface { len() }\n",
+        " { len := func() {}; len() }\n",
+        " go len()\n",
+        "}\n",
+    );
+    let sites = measured(&[("app.go", "Go", source)]);
+    check(
+        &for_kind(&sites, "CALLS"),
+        "len",
+        &[[3, 1, 3, 4], [3, 8, 3, 11], [6, 4, 6, 7]],
+    );
+    check(&for_kind(&sites, "ASYNC_CALLS"), "len", &[[6, 4, 6, 7]]);
+}
+
+#[test]
 fn go_initializers_and_method_values_keep_the_member_token_only() {
     let source = concat!(
         "package sample\n",
@@ -245,12 +266,12 @@ fn go_initializers_and_method_values_keep_the_member_token_only() {
         "var b = Base{}\n",
         "func collect(x ...func()){}\n",
         "func (b Base) Execute() {}\n",
-        "func run(b Base) {collect(b.Execute, b.Execute)}\n",
+        "func run(b Base) {collect(b.Execute, b./* . */Execute)}\n",
     );
     let sites = measured(&[("app.go", "Go", source)]);
     let values = for_kind(&sites, "X-ENTIRE:REFERENCES");
     check(&values, "work", &[[3, 8, 3, 12]]);
-    check(&values, "Base.Execute", &[[7, 28, 7, 35], [7, 39, 7, 46]]);
+    check(&values, "Base.Execute", &[[7, 28, 7, 35], [7, 46, 7, 53]]);
     let package = sites
         .into_iter()
         .filter(|r| r["from_id"] == "file:app.go")

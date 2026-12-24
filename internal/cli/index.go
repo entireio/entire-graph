@@ -31,6 +31,8 @@ type indexFlags struct {
 }
 
 type indexResponse struct {
+	FilesNotReused  []sem.IndexMiss        `json:"files_not_reused"`
+	PhaseTimings    sem.IndexTimings       `json:"phase_timings_ms"`
 	FormatVersion   int                    `json:"format_version"`
 	Provider        string                 `json:"provider"`
 	ProviderVersion string                 `json:"provider_version"`
@@ -38,6 +40,7 @@ type indexResponse struct {
 	Commit          string                 `json:"commit"`
 	Tree            string                 `json:"tree"`
 	Profile         string                 `json:"profile"`
+	FilesReused     int                    `json:"files_reused"`
 	IndexCacheHit   bool                   `json:"index_cache_hit"`
 	IndexLatencyMS  int64                  `json:"index_latency_ms"`
 	Counts          sem.ProviderStats      `json:"counts"`
@@ -92,16 +95,22 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	if cacheDir == "" {
 		return errors.New("index requires --cache-dir or ENTIRE_PLUGIN_DATA_DIR: this platform has no resolvable per-user cache directory")
 	}
+	var reused int
+	var misses []sem.IndexMiss
+	var timings sem.IndexTimings
 	snapOptions := sem.ProviderSnapshotOptions{
-		NoNetwork:    true,
-		Profile:      profile,
-		IgnoreFiles:  flags.IgnoreFiles,
-		IncludeFiles: flags.IncludeFiles,
-		ForceRebuild: flags.Force,
+		IndexFilesReused: &reused,
+		IndexMisses:      &misses,
+		IndexTimings:     &timings,
+		NoNetwork:        true,
+		Profile:          profile,
+		IgnoreFiles:      flags.IgnoreFiles,
+		IncludeFiles:     flags.IncludeFiles,
+		ForceRebuild:     flags.Force,
 	}
 	// Draw a live progress bar on stderr when it's a terminal. It only fires on a
 	// cache miss (the build emits the events); a cache hit returns instantly with
@@ -155,6 +164,9 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		Commit:          header.Commit,
 		Tree:            header.Tree,
 		Profile:         header.Profile,
+		FilesReused:     reused,
+		FilesNotReused:  misses,
+		PhaseTimings:    timings,
 		IndexCacheHit:   cacheHit,
 		IndexLatencyMS:  time.Since(started).Milliseconds(),
 		Counts:          header.Stats,
@@ -228,9 +240,13 @@ func strictIndexOutcome(command string, strict bool, response indexResponse) err
 	if status == "" {
 		status = "unknown"
 	}
+	because := ""
+	if reason := sem.GraphHealthReason(response.Completeness.Health, response.Counts); reason != "" {
+		because = "; health is " + status + " because " + reason
+	}
 	return &ResultError{Code: ExitIncomplete, Reason: termsafe.Line(fmt.Sprintf(
-		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)",
-		command, status, len(failed)))}
+		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)%s",
+		command, status, len(failed), because))}
 }
 
 // indexTextPartialFailures caps how many unparsed files the summary names before it defers the rest
@@ -258,6 +274,16 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 		fmt.Fprintf(w, "  built in %s\n", time.Duration(r.IndexLatencyMS)*time.Millisecond)
 	}
 
+	t := r.PhaseTimings
+	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
+	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
+	shownMisses := min(len(r.FilesNotReused), indexTextPartialFailures)
+	for _, miss := range r.FilesNotReused[:shownMisses] {
+		fmt.Fprintf(w, "    %s (%s)\n", termsafe.Line(miss.Path), termsafe.Line(miss.Reason))
+	}
+	if remaining := len(r.FilesNotReused) - shownMisses; remaining > 0 {
+		fmt.Fprintf(w, "    … %d more — run with --format json for every path and reason\n", remaining)
+	}
 	c := r.Counts
 	fmt.Fprintf(w, "  %s of %s files parsed · %s symbols · %s relations\n",
 		humanInt(int64(c.ParsedFiles)), humanInt(int64(c.Files)),

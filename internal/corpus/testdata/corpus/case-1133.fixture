@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.swift" 358
+final class Validator {
+    var base = 1
+    func isEmpty() -> Bool { return true }
+    func bonus() -> Int { return 1 }
+    func factor() -> Int { return 2 }
+    func check() -> Bool { return !isEmpty() }
+    func total() -> Int { return base + bonus() }
+    func scaled() -> Int { return base * self.factor() }
+    func plain() -> Int { return bonus() }
+}
+

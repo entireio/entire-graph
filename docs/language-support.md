@@ -249,8 +249,8 @@ The Go inventory emits ASCII heading names with one-line spans. The Rust
 engine retains Unicode and dots, follows CommonMark fence boundaries,
 and includes the full section and nested headings in each span. These
 differences can change Markdown `compound-v1` IDs, body hashes and `def`
-output for the same source. Rust also accepts `.mdx` alongside `.md` and
-`.markdown`.
+output for the same source. Rust also accepts `.mdx` and Quarto's `.qmd`
+alongside `.md` and `.markdown`.
 
 The full profile emits `X-ENTIRE:REFERENCES` from
 the innermost section to a linked heading or, for a link without a fragment,
@@ -268,7 +268,16 @@ The [Rust engine](rust-engine.md) recognizes `.ps1`, `.psm1` and `.psd1`
 files by default. The Go fallback skips these files.
 
 The Rust engine indexes functions (including filters), classes, methods
-and enums. Fast and full profiles resolve static dot-sourcing and
+and enums. A scope modifier (`script:`, `global:`, `local:` or
+`private:`, in any case) is not part of a function's name:
+`function script:Write-Log` is indexed as `Write-Log`, the signature keeps
+the modifier as written, and a call such as `script:Write-Log` resolves
+to it. The modifier still decides where the function is visible. On a
+call, `script:` and `global:` look the name up at file scope (`global:`
+only finds a function declared `global:`), and `local:` and `private:`
+look only in the current scope.
+Drive-qualified names such as `function:` keep their written name.
+Fast and full profiles resolve static dot-sourcing and
 `Import-Module` within the repository, including `$PSScriptRoot` paths.
 Graph assumes the working directory is the repository root throughout
 execution. Relative paths such as `./helpers.ps1` use this directory even
@@ -415,11 +424,61 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
 
+## Source encodings
+
+The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of
+source file:
+
+- a file that starts with a UTF-16 or UTF-32 byte-order mark;
+- a file that is not UTF-8 and contains no NUL bytes, decoded as
+  Windows-1252.
+
+Either yields the symbols of its UTF-8 twin. Line numbers are unchanged, and
+the file record keeps the size and digest of the bytes on disk. A file whose
+well-formed multi-byte UTF-8 characters outnumber its invalid bytes is
+damaged UTF-8 and is parsed as UTF-8.
+
+A file whose byte-order mark its bytes contradict, such as UTF-16 with an odd
+length, produces an `E_UNSUPPORTED_ENCODING` partial failure naming the file,
+with a file record and no symbols. Other text that is neither UTF-8 nor
+decodable is parsed as it is, with a `W_UNDECODED_SOURCE` warning naming the
+file. That covers Shift-JIS, GBK, a byte Windows-1252 leaves unassigned, and
+UTF-16 without a byte-order mark. Its ASCII identifiers survive; other text
+may be lost.
+
+Source quoted by `query`, `def`, `neighbors` and `impact` is decoded by the
+same rule, and `query` ranks the decoded text. `ENTIRE_GRAPH_ENGINE=go` does
+not decode for parsing.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
 a Go Module symbol. It does not extract dependencies from the manifest.
 The Go engine uses these files only to resolve imports.
+
+The Rust engine also reads `Jenkinsfile` (and `*.jenkinsfile`) as Groovy,
+Google Apps Script `.gs` as JavaScript, `.phtml` as PHP, extensionless files
+with an `Rscript` shebang as R, and inventories `.vhd` as VHDL, `.lhs` as
+Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake. The legacy
+Go engine keeps its own routing for these names and shebangs.
+
+The Rust engine reads the source of shared extensions before choosing the
+language. Markers count only outside the other language's comments and
+strings. A `.m` file is MATLAB when it has MATLAB markers, such as a
+`function` or `classdef` line or a `%` comment, and no C preprocessor line,
+Objective-C directive or C comment; otherwise it is Objective-C. A `.fs` file
+is GLSL when it has a `#version` line. Without one, any F# declaration keeps
+it F#, and only GLSL markers or Forth colon definitions, backslash comments or
+stack comments select GLSL or Forth. A `.gs` file is GLSL with a `#version`
+line or GLSL declarations, Genie with an `[indent=N]` line or an `init` block,
+Gosu with a `uses` or `package` line, and JavaScript otherwise. A `.bb` file
+is a Babashka script, read as Clojure, when its shebang names `bb` or its first
+line opens a form (including a `#_` discard or `#?` reader conditional);
+otherwise it is BitBake. A `.vhd` file holding a NUL byte in
+its first 8,000 bytes is a Virtual Hard Disk image: it is listed under skipped
+paths, not as VHDL. MATLAB, GLSL, Forth, Genie and Gosu files selected this way
+are inventoried without parse failures. The legacy Go engine keeps the
+extension's language.
 
 - ABAP
 - ANTLR
@@ -436,6 +495,7 @@ The Go engine uses these files only to resolve imports.
 - Ballerina
 - BibTeX
 - Bicep
+- BitBake
 - Boo
 - Brainfuck
 - Bundler
@@ -466,8 +526,10 @@ The Go engine uses these files only to resolve imports.
 - GDB
 - GLSL
 - GameMaker Language
+- Genie
 - Git Ignore
 - Gnuplot
+- Gosu
 - Go Module
 - GraphQL
 - HTML
@@ -488,6 +550,7 @@ The Go engine uses these files only to resolve imports.
 - Lean
 - Less
 - Lisp
+- Literate Haskell
 - LiveScript
 - M4
 - MATLAB
@@ -503,6 +566,7 @@ The Go engine uses these files only to resolve imports.
 - Nu
 - Objective-C++
 - OpenSCAD
+- PLSQL
 - Patch
 - Pico-8
 - Pip Requirements

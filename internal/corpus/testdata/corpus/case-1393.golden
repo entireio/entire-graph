@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=4 relations=5 partial_failures=0 completeness=ok
+languages HTML=inventory-only Nim=inventory-only Python=semantic
+file "src/enemy.nim" Nim
+file "src/main.py" Python
+file "src/ui.html" HTML
+symbol Nim:src/enemy.nim:document:enemy 1-5 "nim document enemy"
+symbol Python:src/main.py:function:main 1-2 "def main()"
+symbol HTML:src/ui.html:document:ui 1-2 "html document ui"
+symbol HTML:src/ui.html:element:owner_list 1-1 "html id owner_list" in HTML:src/ui.html:document:ui
+CONTAINS HTML:src/ui.html:document:ui -> HTML:src/ui.html:element:owner_list exact 1 file/symbol
+DEFINES file:src/enemy.nim -> Nim:src/enemy.nim:document:enemy exact 1 file/symbol
+DEFINES file:src/main.py -> Python:src/main.py:function:main exact 1 file/symbol
+DEFINES file:src/ui.html -> HTML:src/ui.html:document:ui exact 1 file/symbol
+DEFINES file:src/ui.html -> HTML:src/ui.html:element:owner_list exact 1 file/symbol
+records sha256 a76d7d4710892391085938121e0007cce9575fda8b7ac1c4e000e32ba0b5ffce

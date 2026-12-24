@@ -1,0 +1,22 @@
+fixture-archive v1
+file "lib/two.ex" 190
+defmodule ModuleA do
+  def go(x) do
+    process(x)
+  end
+
+  def process(x) do
+    x
+  end
+end
+
+defmodule ModuleB do
+  def process(x) do
+    x
+  end
+
+  def run(x) do
+    process(x)
+  end
+end
+

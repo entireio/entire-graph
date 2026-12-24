@@ -1,0 +1,39 @@
+stats files=6 parsed=6 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages Bash=semantic JSON=inventory-only JavaScript=semantic YAML=semantic
+file ".github/workflows/ci.yml" YAML
+file "docker-compose.yml" YAML
+file "package.json" JSON
+file "scripts/check.js" JavaScript
+file "scripts/deploy.sh" Bash
+file "settings.yaml" YAML
+external external:config:compose/image/nginx config "compose/image/nginx"
+external external:config:compose/service/web config "compose/service/web"
+external external:config:github-actions/build config "github-actions/build"
+external external:config:github-actions/ci config "github-actions/ci"
+external external:config:github-actions/on config "github-actions/on"
+external external:config:github-actions/test config "github-actions/test"
+external external:config:github-actions/uses/actions/checkout@v4 config "github-actions/uses/actions/checkout@v4"
+symbol YAML:.github/workflows/ci.yml:workflow:ci 1-15 "workflow ci"
+symbol YAML:.github/workflows/ci.yml:section:on 2-2 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
+symbol YAML:.github/workflows/ci.yml:job:jobs.build 4-9 "job jobs.build" qualified "jobs.build"
+symbol YAML:.github/workflows/ci.yml:job:jobs.test 10-15 "job jobs.test" qualified "jobs.test"
+symbol YAML:docker-compose.yml:section:services 1-7 "section services"
+symbol YAML:docker-compose.yml:resource:compose.service.web 2-7 "docker compose service web" qualified "compose.service.web"
+symbol YAML:settings.yaml:section:key 1-2 "section key"
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.test -> external:config:github-actions/test pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/image/nginx pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/service/web pattern 0.9 external/config
+CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.test exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.web exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:services exact 1 file/symbol
+DEFINES file:settings.yaml -> YAML:settings.yaml:section:key exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.test -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+records sha256 73e1ae6027c417ac101f35ff4dcd7ee28c8e237ed8f479dc3ff6d6ab6684a145

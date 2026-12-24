@@ -1,0 +1,19 @@
+fixture-archive v1
+file "OrderDto.java" 42
+package com.app;
+public class OrderDto {}
+
+file "Svc.java" 405
+package com.app;
+import java.util.List;
+import java.util.Map;
+public class Svc {
+    private String name;
+    private List<Integer> ids;
+    private java.util.List<OrderDto> orders;
+    public Map<String, Object> lookup(Long id) { return null; }
+    public java.util.Optional<Boolean> flag() { return null; }
+    public OrderDto first() { return null; }
+    public List<OrderDto> all() { return null; }
+}
+

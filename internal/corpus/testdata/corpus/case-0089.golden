@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic Swift=semantic
+file "Shape.swift" Swift
+file "build.py" Python
+file "three.js" JavaScript
+external external:import:SwiftUI import "SwiftUI"
+external external:import:pathlib import "pathlib"
+external external:import:pathlib.Path import "pathlib.Path"
+external external:symbol:pathlib.Path symbol "pathlib.Path"
+external external:type:Shape type "Shape"
+symbol Swift:Shape.swift:struct:Tri 2-8 "struct Tri: Shape"
+symbol Swift:Shape.swift:method:Tri.path 3-7 "func path(in rect: CGRect) -> Path" qualified "Tri.path" in Swift:Shape.swift:struct:Tri
+symbol Python:build.py:function:out_dir 3-4 "def out_dir() -> Path"
+symbol JavaScript:three.js:class:Path 1-1 "class Path"
+symbol JavaScript:three.js:method:Path.moveTo 1-1 "moveTo(x, y)" qualified "Path.moveTo" in JavaScript:three.js:class:Path
+CALLS Python:build.py:function:out_dir -> external:symbol:pathlib.Path import_external 0.78 external/external
+CONTAINS JavaScript:three.js:class:Path -> JavaScript:three.js:method:Path.moveTo exact 1 file/symbol
+CONTAINS Swift:Shape.swift:struct:Tri -> Swift:Shape.swift:method:Tri.path exact 1 file/symbol
+DEFINES file:Shape.swift -> Swift:Shape.swift:method:Tri.path exact 1 file/symbol
+DEFINES file:Shape.swift -> Swift:Shape.swift:struct:Tri exact 1 file/symbol
+DEFINES file:build.py -> Python:build.py:function:out_dir exact 1 file/symbol
+DEFINES file:three.js -> JavaScript:three.js:class:Path exact 1 file/symbol
+DEFINES file:three.js -> JavaScript:three.js:method:Path.moveTo exact 1 file/symbol
+IMPLEMENTS Swift:Shape.swift:struct:Tri -> external:type:Shape name_only 0.8 external/external
+IMPORTS file:Shape.swift -> external:import:SwiftUI name_only 0.8 external/external
+IMPORTS file:build.py -> external:import:pathlib name_only 0.8 external/external
+IMPORTS file:build.py -> external:import:pathlib.Path name_only 0.8 external/external
+records sha256 7309643e7e5810f918032b4f56fc2ad4f4853ce4fea44749d09c70aa0380f68d

@@ -1,0 +1,20 @@
+fixture-archive v1
+file "audit.js" 269
+function audit(editCounts) {
+  const out = [];
+  for (const [file, count] of Object.entries(editCounts)) {
+    if (count >= 3) { out.push(file); }
+  }
+  return out;
+}
+function init() { return 1; }
+function stats() { return 2; }
+module.exports = { audit, init, stats };
+
+file "backend.js" 126
+class JsonFileBackend {
+  count() { return 1; }
+}
+function count() { return 5; }
+module.exports = { JsonFileBackend, count };
+

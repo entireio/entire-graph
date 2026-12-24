@@ -221,8 +221,10 @@ these rules existed misses instead of re-emitting the paths it named.
   and relation counts; it is written through the same confined directory walk
   as the entry, and `entire graph statusline` reads it through `os.Root`,
   bounded at 4 KiB, to show the graph's size. Queries never modify repository source files. The
-  cache directory you name is the trust boundary: it is resolved as given and
-  may itself be a symlink. Everything below it is named by Entire Graph — a
+  cache directory you name is the trust boundary: it is resolved as given (a
+  relative path against the checkout top level) and may itself be a symlink. A
+  cache directory inside the work tree is listed in the clone-local
+  `.git/info/exclude`, the only file outside the cache that caching writes. Everything below it is named by Entire Graph — a
   family, a version, and a SHA-256 digest. Writes open each family and version
   component, compare the held directory with the name's filesystem identity,
   and refuse symlinks, Windows junction and mount-point reparse entries, and
@@ -232,7 +234,11 @@ these rules existed misses instead of re-emitting the paths it named.
   bytes into `.git` whenever the cache root is a checkout. To relocate the
   cache, name the backing directory as the root or make the root itself a
   symlink. Reads remain confined by `os.Root`; query writes fall back cold on a
-  refusal, while `index` reports it. This boundary covers repository-controlled
+  refusal, while `index` reports it. Deletions (the stale staging sweep on the
+  write path and `entire graph cache prune`) go through the same confined
+  opens, never follow a link, remove only files whose names Entire Graph
+  generates in its own families and version directories, and skip or refuse a cache inside a checkout
+  whose Git metadata the provider refuses. This boundary covers repository-controlled
   entries and substitutions observable while a component is opened, not a
   concurrently running process with permission to rename an already-opened
   directory. `os.Root` intentionally keeps using that directory object after a
@@ -256,8 +262,15 @@ these rules existed misses instead of re-emitting the paths it named.
   in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry
   (skipped with `--no-claude-hook`) and, only when the user chooses it at the
   prompt or with `--statusline`, a `statusLine` into the per-user
-  `.claude/settings.local.json`; that path is never followed through a symlink
-  or hard link. To decide whether a status line is already set, it only reads
+  `.claude/settings.local.json` (the main checkout's, in a linked worktree,
+  as Claude Code reads it, unless the main checkout is the home folder, when it
+  is the worktree's own); that path is never followed through a symlink
+  or hard link. When that file exists and no repository ignore rule matches it,
+  `setup` appends one anchored line for it to the repository-local
+  `.git/info/exclude`, and only after the same Git metadata preflight other Git
+  subprocesses pass. When the Entire CLI started `setup`, it runs the
+  registered hook command `entire graph hook claude-subagent-start` once
+  through `PATH`, bounded to 10 seconds, to report a hook that answers nothing. To decide whether a status line is already set, it only reads
   `.claude/settings.local.json` and `.claude/settings.json` (under the same
   symlink, hard-link and regular-file refusals) and the user's
   `settings.json` (`$CLAUDE_CONFIG_DIR/settings.json` when that is set, else
@@ -358,8 +371,10 @@ machine-readable partial failures rather than disappearing silently.
 ## Repository-controlled exclusions are disclosed
 
 `.graphignore`, `.gitignore` and `.git/info/exclude` live in the repository, so
-whoever can commit to it decides part of what the graph sees. One committed line
-naming a tracked source file removes that file from every answer.
+whoever can commit to it decides part of what the graph sees. One committed
+`.graphignore` line naming a tracked source file removes that file from every
+answer. `.gitignore` and `.git/info/exclude` never hide a tracked file, as in
+Git: they keep untracked files out of the working-tree view only.
 
 `query` therefore reports what those rules removed rather than presenting the
 surviving corpus as the whole of it. When repository-controlled rules exclude

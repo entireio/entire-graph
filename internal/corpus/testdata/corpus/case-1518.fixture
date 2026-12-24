@@ -1,0 +1,31 @@
+fixture-archive v1
+file "a.php" 320
+<?php
+trait Logs {
+  public function log($m) {
+  }
+}
+class Svc {
+  use Logs;
+  public function own() {
+  }
+  public function run() {
+    $this->own();
+    $this->log("x");
+  }
+}
+function helper_fn() {
+}
+function nullsafe(?Svc $n) {
+  $n?->own();
+}
+$h = fn($x) => helper_fn();
+$g = function () {
+  return helper_fn();
+};
+
+file "b.ts" 113
+export function helperFn() {}
+const h = (x: number) => helperFn();
+const g = function () { return helperFn(); };
+

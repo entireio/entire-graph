@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "lib/utils.sh" Bash
+file "scripts/deploy.sh" Bash
+file "scripts/lib/utils.sh" Bash
+symbol Bash:lib/utils.sh:function:util_fn 1-3 "util_fn()"
+symbol Bash:scripts/deploy.sh:function:deploy 4-6 "deploy()"
+symbol Bash:scripts/lib/utils.sh:function:util_fn 1-3 "util_fn()"
+DEFINES file:lib/utils.sh -> Bash:lib/utils.sh:function:util_fn exact 1 file/symbol
+DEFINES file:scripts/deploy.sh -> Bash:scripts/deploy.sh:function:deploy exact 1 file/symbol
+DEFINES file:scripts/lib/utils.sh -> Bash:scripts/lib/utils.sh:function:util_fn exact 1 file/symbol
+records sha256 1c9e036e10be9f9f203554932bc9328125843be7d2b54508250577227335c337

@@ -1,0 +1,20 @@
+stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main.py" Python
+file "util.py" Python
+external external:import:util.other import "util.other"
+external external:import:util.transform import "util.transform"
+symbol Python:main.py:function:run 2-2 "def run(a)"
+symbol Python:main.py:function:via_alias 3-3 "def via_alias(a)"
+symbol Python:main.py:function:shadow 5-7 "def shadow()"
+symbol Python:util.py:function:transform 1-1 "def transform(x)"
+symbol Python:util.py:function:other 2-2 "def other(x)"
+DEFINES file:main.py -> Python:main.py:function:run exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:shadow exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:via_alias exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:function:other exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:function:transform exact 1 file/symbol
+IMPORTS file:main.py -> external:import:util.other name_only 0.8 external/external
+IMPORTS file:main.py -> external:import:util.transform name_only 0.8 external/external
+IMPORTS file:main.py -> file:util.py import_resolved 0.88 module/file
+records sha256 162cd87c502b0b0e9a530bf7710ad21b59108b958e2c6eb4a9d57cfabfbd5e22

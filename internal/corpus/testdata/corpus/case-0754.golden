@@ -1,0 +1,36 @@
+stats files=5 parsed=5 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "svc/a.go" Go
+file "svc/b.go" Go
+file "svc/c.go" Go
+file "svc/x_test.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:svc/a.go:type:Server 3-3 "Server struct{}"
+symbol Go:svc/a.go:function:Run 5-5 "func Run(s *Server)"
+symbol Go:svc/b.go:method:Server.Close 3-3 "func (s *Server) Close()" qualified "Server.Close"
+symbol Go:svc/c.go:method:Server.Save 3-3 "func (s *Server) Save()" qualified "Server.Save"
+symbol Go:svc/x_test.go:method:Server.extra 3-3 "func (s *Server) extra()" qualified "Server.extra"
+symbol Go:svc/x_test.go:method:Server.T2 5-5 "func (s *Server) T2()" qualified "Server.T2"
+CALLS Go:svc/a.go:function:Run -> Go:svc/b.go:method:Server.Close type_inferred 0.85 module/symbol
+CALLS Go:svc/a.go:function:Run -> Go:svc/c.go:method:Server.Save type_inferred 0.85 module/symbol
+CALLS Go:svc/x_test.go:method:Server.T2 -> Go:svc/b.go:method:Server.Close type_inferred 0.85 module/symbol
+CALLS Go:svc/x_test.go:method:Server.T2 -> Go:svc/x_test.go:method:Server.extra type_inferred 0.85 file/symbol
+CONTAINS Go:svc/a.go:type:Server -> Go:svc/b.go:method:Server.Close exact 1 module/symbol
+CONTAINS Go:svc/a.go:type:Server -> Go:svc/c.go:method:Server.Save exact 1 module/symbol
+CONTAINS Go:svc/a.go:type:Server -> Go:svc/x_test.go:method:Server.T2 exact 1 module/symbol
+CONTAINS Go:svc/a.go:type:Server -> Go:svc/x_test.go:method:Server.extra exact 1 module/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:svc/a.go -> Go:svc/a.go:function:Run exact 1 file/symbol
+DEFINES file:svc/a.go -> Go:svc/a.go:type:Server exact 1 file/symbol
+DEFINES file:svc/b.go -> Go:svc/b.go:method:Server.Close exact 1 file/symbol
+DEFINES file:svc/c.go -> Go:svc/c.go:method:Server.Save exact 1 file/symbol
+DEFINES file:svc/x_test.go -> Go:svc/x_test.go:method:Server.T2 exact 1 file/symbol
+DEFINES file:svc/x_test.go -> Go:svc/x_test.go:method:Server.extra exact 1 file/symbol
+PARAM_TYPE Go:svc/a.go:function:Run -> Go:svc/a.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:svc/a.go:function:Run -> Go:svc/a.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:svc/b.go:method:Server.Close -> Go:svc/a.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:svc/c.go:method:Server.Save -> Go:svc/a.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:svc/x_test.go:method:Server.T2 -> Go:svc/a.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:svc/x_test.go:method:Server.extra -> Go:svc/a.go:type:Server name_only 0.75 module/symbol
+records sha256 a1acc92780790882d793f55db3b261753aaefee0addf6d3417d03b20354eac32

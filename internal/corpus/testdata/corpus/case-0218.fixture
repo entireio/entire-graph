@@ -1,0 +1,34 @@
+fixture-archive v1
+file "Client.php" 76
+<?php
+namespace GuzzleHttp;
+class Client { public function get(): void {} }
+
+file "Session.php" 76
+<?php
+namespace App\Models;
+class Session { public function id(): void {} }
+
+file "Session2.php" 110
+<?php
+namespace Shopify\Auth;
+class Session { public function id(): void {} public function shop(): void {} }
+
+file "a.php" 108
+<?php
+namespace App\A;
+use GuzzleHttp\Client;
+class A { public function f(Client $c): void { $c->get(); } }
+
+file "b.php" 363
+<?php
+namespace App\B;
+use GuzzleHttp\Client as HttpClient;
+use App\Models\Session as LocalSession;
+use Shopify\Auth\Session as ShopifySession;
+class B {
+    public function f(HttpClient $c): void { $c->get(); }
+    public function g(LocalSession $l, ShopifySession $s): void { $l->id(); $s->id(); }
+    public function h(): void { $x = new ShopifySession(); }
+}
+

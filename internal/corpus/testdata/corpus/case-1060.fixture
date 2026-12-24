@@ -1,0 +1,9 @@
+fixture-archive v1
+file "A.scala" 184
+package p
+trait Ordering2[A]
+trait Show[A]
+class SortedBag[A: Ordering2](xs: List[A])
+case class Pretty[A: Show](a: A)
+object M { def sorted[A: Ordering2](xs: List[A]): List[A] = xs }
+

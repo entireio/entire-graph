@@ -1,0 +1,9 @@
+fixture-archive v1
+file "G.kt" 112
+class Box<T>(val item: T) {
+    fun get(): T = item
+    fun <R> map(f: (T) -> R): R = f(item)
+}
+class T
+class R
+

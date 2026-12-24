@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.py" 36
+def answer_omega():
+    return 2000
+
+file "b.py" 26
+def zzzzz():
+    return 2
+

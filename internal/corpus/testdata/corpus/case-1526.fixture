@@ -1,0 +1,56 @@
+fixture-archive v1
+file "a.cpp" 127
+class Base {
+public:
+  virtual void go();
+};
+class Kid : public Base {
+public:
+  void run() {
+    Base* b = new Base();
+  }
+};
+
+file "a.kt" 122
+open class Base {
+  open fun go() {}
+}
+interface Shape
+class Kid : Base(), Shape {
+  fun run() {
+    val b = Base()
+  }
+}
+
+file "a.rb" 79
+class Base
+  def go; end
+end
+class Kid < Base
+  def run
+    Base.new
+  end
+end
+
+file "a.scala" 136
+trait Shape
+class Base {
+  def go(): Unit = {}
+}
+class Kid extends Base with Shape {
+  def run(): Unit = {
+    val b = new Base()
+  }
+}
+
+file "a.swift" 113
+protocol Shape {}
+class Base {
+  func go() {}
+}
+class Kid: Base, Shape {
+  func run() {
+    let b = Base()
+  }
+}
+

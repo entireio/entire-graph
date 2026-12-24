@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=4 relations=13 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:struct:Box 1-4 "const Box = struct { v: i32, pub fn compute(self: Box) i32 { return self.v; } }"
+symbol Zig:a.zig:method:Box.compute 3-3 "pub fn compute(self: Box) i32" qualified "Box.compute" in Zig:a.zig:struct:Box
+symbol Zig:a.zig:struct:Other 5-7 "const Other = struct { pub fn run(self: Other, b: Box) i32 { return b.compute(); } }"
+symbol Zig:a.zig:method:Other.run 6-6 "pub fn run(self: Other, b: Box) i32" qualified "Other.run" in Zig:a.zig:struct:Other
+CALLS Zig:a.zig:method:Other.run -> Zig:a.zig:method:Box.compute type_inferred 0.83 file/symbol
+CONTAINS Zig:a.zig:struct:Box -> Zig:a.zig:method:Box.compute exact 1 file/symbol
+CONTAINS Zig:a.zig:struct:Other -> Zig:a.zig:method:Other.run exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Box.compute exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Other.run exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:Box exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:Other exact 1 file/symbol
+PARAM_TYPE Zig:a.zig:method:Box.compute -> Zig:a.zig:struct:Box exact 0.85 file/symbol
+PARAM_TYPE Zig:a.zig:method:Other.run -> Zig:a.zig:struct:Box exact 0.85 file/symbol
+PARAM_TYPE Zig:a.zig:method:Other.run -> Zig:a.zig:struct:Other exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Box.compute -> Zig:a.zig:struct:Box exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Other.run -> Zig:a.zig:struct:Box exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Other.run -> Zig:a.zig:struct:Other exact 0.85 file/symbol
+records sha256 b48a7b308e9486bf0ff285ad1bcbc2fd78ed042e4ec8e6ab52f23ced103b0348

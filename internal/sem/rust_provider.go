@@ -2,6 +2,7 @@ package sem
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 // No source bytes survive in the Go queue, and edges are consumed one at a
 // time. A failed sink or cancellation must reap the child even mid-frame.
 type rustProvider struct {
+	extraction       *indexExtraction
 	cmd              *exec.Cmd
 	decoder          *json.Decoder
 	pending          []providerFileResult
@@ -28,12 +30,13 @@ type rustProvider struct {
 }
 
 type rustSource struct {
-	Path     string `json:"path"`
-	ID       string `json:"id"`
-	Language string `json:"language"`
-	Size     int    `json:"size"`
-	Skip     bool   `json:"skip"`
-	Cached   *int   `json:"cached,omitempty"`
+	Facts    json.RawMessage `json:"facts,omitempty"`
+	Path     string          `json:"path"`
+	ID       string          `json:"id"`
+	Language string          `json:"language"`
+	Size     int             `json:"size"`
+	Skip     bool            `json:"skip"`
+	Cached   *int            `json:"cached,omitempty"`
 }
 
 func (p *rustProvider) close() {
@@ -57,7 +60,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &rustProvider{cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out), flowBufferBudget: spec.flowBufferBudget}
+	p := &rustProvider{extraction: sc.extraction, cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out), flowBufferBudget: spec.flowBufferBudget}
 	if p.full {
 		p.scip = scip
 	}
@@ -94,6 +97,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		}
 		header["aliases"] = aliases
 	}
+	if p.extraction != nil && p.full {
+		header["capture_facts"] = true
+	}
 	if err := enc.Encode(header); err != nil {
 		return err
 	}
@@ -107,8 +113,17 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
 				p.count++
 			}
+			var frames declarationFrames
+			if p.extraction != nil {
+				frames, r.reused = p.extraction.lookup(r)
+			}
 			if r.reused {
 				count := len(r.symbols)
+				if p.extraction != nil {
+					count = bytes.Count(frames.Rows, []byte{'\n'})
+					src.Language = frames.Language
+					src.Facts = frames.Facts
+				}
 				src.Cached = &count
 				p.reused++
 			}
@@ -120,7 +135,11 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					return err
 				}
 			}
-			if r.reused {
+			if r.reused && p.extraction != nil {
+				if _, err := w.Write(frames.Rows); err != nil {
+					return err
+				}
+			} else if r.reused {
 				for _, s := range r.symbols {
 					m := rustSymbol{
 						Symbol: s, Local: s.Local, Bodyless: s.bodyless, Linkage: s.cLinkage,
@@ -173,6 +192,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 // The private fields below are consumed by search, SCIP and SQLite caches.
 // They must never become part of the public SymbolRecord serialization.
 type rustSymbol struct {
+	Vue                           json.RawMessage `json:"Vue,omitempty"`
 	Symbol                        SymbolRecord
 	Local, Bodyless, Linkage      bool
 	Start, End, Line, Declaration int
@@ -243,6 +263,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		if r.file != nil {
 			var f struct {
 				ID, Language string
+				VueMetadata  bool `json:"vue_metadata"`
 				Unclassified bool
 				Count        *int
 			}
@@ -262,16 +283,36 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				return fmt.Errorf("unexpected Rust provider file for %q", r.path)
 			}
 			r.file.Language, r.language = f.Language, f.Language
+			var rows bytes.Buffer
+			encoder := json.NewEncoder(&rows)
+			cacheable := p.extraction != nil && r.parsed && !r.reused
+			if cacheable && !f.VueMetadata && (f.Language == "Vue" || f.Language == "JavaScript" || f.Language == "TypeScript") {
+				p.extraction.exclude(r.path, "companion lacks Vue metadata")
+				cacheable = false
+			}
 			for i := 0; i < *f.Count; i++ {
 				var m rustSymbol
 				if err := p.decode(ctx, &m); err != nil {
 					return err
+				}
+				// Registration aliases depend on other files.
+				if cacheable {
+					if len(m.Symbol.Aliases) > 0 {
+						p.extraction.exclude(r.path, "aliases depend on other files")
+						cacheable = false
+					} else if encoder.Encode(m) != nil {
+						p.extraction.exclude(r.path, "metadata encoding failed")
+						cacheable = false
+					}
 				}
 				mapRustSymbolPaths(&m.Symbol, rustHostPath)
 				if m.Symbol.RecordType != "symbol" || m.Symbol.ID == "" || m.Symbol.FilePath != r.path {
 					return fmt.Errorf("unexpected Rust provider symbol for %q", r.path)
 				}
 				r.symbols = append(r.symbols, m.record())
+			}
+			if cacheable {
+				p.extraction.capture(r, &rows)
 			}
 		}
 		if err := reduce(r); err != nil {
@@ -319,7 +360,9 @@ type rustDiagnostics struct {
 type rustRelationRow struct {
 	RelationRecord
 	rustDiagnostics
-	FlowFile int `json:"flow_file"`
+	FlowFile int             `json:"flow_file"`
+	Path     string          `json:"path"`
+	Facts    json.RawMessage `json:"facts"`
 }
 
 func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) error) (result rustDiagnostics, err error) {
@@ -347,6 +390,11 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			row.Evidence[i].Detail = rustHostPath(row.Evidence[i].Detail)
 		}
 		switch row.RecordType {
+		case "facts":
+			if p.extraction == nil || !p.full || finished != p.count {
+				return rustDiagnostics{}, fmt.Errorf("unexpected Rust file facts")
+			}
+			p.extraction.addFacts(row.Path, row.Facts)
 		case "flow":
 			if !p.full || row.FlowFile <= finished || row.FlowFile > p.count || row.Type != "DATA_FLOWS" || row.FromID == "" || row.ToID == "" || len(row.Evidence) != 1 || row.EvidenceDropped != 0 {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust flow")

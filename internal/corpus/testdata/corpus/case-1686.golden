@@ -1,0 +1,53 @@
+stats files=3 parsed=3 symbols=12 relations=35 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "handler.go" Go
+file "server.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:handler.go:function:handle 2-2 "func handle(s *Server)"
+symbol Go:handler.go:function:handleVal 3-3 "func handleVal(s Server)"
+symbol Go:handler.go:function:grouped 4-4 "func grouped(a, b *Server)"
+symbol Go:handler.go:function:shadow 5-8 "func shadow(s *Server)"
+symbol Go:handler.go:function:slice 9-11 "func slice(ss []*Server)"
+symbol Go:server.go:type:Server 2-2 "Server struct{}"
+symbol Go:server.go:method:Server.Start 3-3 "func (s *Server) Start()" qualified "Server.Start" in Go:server.go:type:Server
+symbol Go:server.go:method:Server.Stop 4-4 "func (s *Server) Stop()" qualified "Server.Stop" in Go:server.go:type:Server
+symbol Go:server.go:type:Client 5-5 "Client struct{}"
+symbol Go:server.go:method:Client.Start 6-6 "func (c *Client) Start()" qualified "Client.Start" in Go:server.go:type:Client
+symbol Go:server.go:function:other 7-7 "func other() *Client"
+CALLS Go:handler.go:function:grouped -> Go:server.go:method:Server.Start type_inferred 0.85 module/symbol
+CALLS Go:handler.go:function:handleVal -> Go:server.go:method:Server.Stop type_inferred 0.85 module/symbol
+CALLS Go:handler.go:function:handle -> Go:server.go:method:Server.Start type_inferred 0.85 module/symbol
+CALLS Go:handler.go:function:shadow -> Go:server.go:function:other package 0.8 module/symbol
+CALLS Go:handler.go:function:shadow -> Go:server.go:method:Server.Start type_inferred 0.85 module/symbol
+CONTAINS Go:server.go:type:Client -> Go:server.go:method:Client.Start exact 1 file/symbol
+CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Start exact 1 file/symbol
+CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Stop exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:handler.go -> Go:handler.go:function:grouped exact 1 file/symbol
+DEFINES file:handler.go -> Go:handler.go:function:handle exact 1 file/symbol
+DEFINES file:handler.go -> Go:handler.go:function:handleVal exact 1 file/symbol
+DEFINES file:handler.go -> Go:handler.go:function:shadow exact 1 file/symbol
+DEFINES file:handler.go -> Go:handler.go:function:slice exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:function:other exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Client.Start exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Server.Start exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Server.Stop exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:type:Client exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:type:Server exact 1 file/symbol
+PARAM_TYPE Go:handler.go:function:grouped -> Go:server.go:type:Server name_only 0.75 module/symbol
+PARAM_TYPE Go:handler.go:function:handleVal -> Go:server.go:type:Server name_only 0.75 module/symbol
+PARAM_TYPE Go:handler.go:function:handle -> Go:server.go:type:Server name_only 0.75 module/symbol
+PARAM_TYPE Go:handler.go:function:shadow -> Go:server.go:type:Server name_only 0.75 module/symbol
+PARAM_TYPE Go:handler.go:function:slice -> Go:server.go:type:Server name_only 0.75 module/symbol
+RETURNS_TYPE Go:server.go:function:other -> Go:server.go:type:Client exact 0.85 file/symbol
+USES_TYPE Go:handler.go:function:grouped -> Go:server.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:handler.go:function:handleVal -> Go:server.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:handler.go:function:handle -> Go:server.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:handler.go:function:shadow -> Go:server.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:handler.go:function:slice -> Go:server.go:type:Server name_only 0.75 module/symbol
+USES_TYPE Go:server.go:function:other -> Go:server.go:type:Client exact 0.85 file/symbol
+USES_TYPE Go:server.go:method:Client.Start -> Go:server.go:type:Client exact 0.85 file/symbol
+USES_TYPE Go:server.go:method:Server.Start -> Go:server.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:server.go:method:Server.Stop -> Go:server.go:type:Server exact 0.85 file/symbol
+records sha256 22ce6d1b10e50aec2058f9e7554a243c70c45c24e3d87286cb9dde8dd5934d5e
