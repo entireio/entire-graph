@@ -20,10 +20,10 @@ const CacheStagingMaxAge = 24 * time.Hour
 // cacheMaintainedFamilies are the top-level directories this binary owns under
 // a cache root and that maintenance (the staging sweep, `cache prune`) reads.
 // The status line keeps its own sweep (internal/cli sweepStatuslineCache).
-var cacheMaintainedFamilies = []string{"search", "records", "stats"}
+var cacheMaintainedFamilies = []string{"search", "records", "extraction", "stats"}
 
 // cacheMeasuredFamilies are the families `doctor` sizes.
-var cacheMeasuredFamilies = []string{"search", "records", "stats", "statusline"}
+var cacheMeasuredFamilies = []string{"search", "records", "extraction", "stats", "statusline"}
 
 // cacheMeasureDepth bounds how far below a family directory a size walk
 // descends.

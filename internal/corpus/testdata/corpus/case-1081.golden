@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=15 relations=37 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=15 relations=35 partial_failures=0 completeness=ok
 languages Go=semantic Java=semantic Python=semantic TypeScript=semantic
 file "A.java" Java
 file "a.go" Go
@@ -21,8 +21,6 @@ symbol TypeScript:a.ts:function:generic 3-3 "function generic<T>(t: T): T"
 symbol TypeScript:a.ts:class:Box 4-4 "class Box<Item>"
 symbol TypeScript:a.ts:method:Box.get 4-4 "get(): Item" qualified "Box.get" in TypeScript:a.ts:class:Box
 symbol TypeScript:a.ts:function:concrete 5-5 "function concrete(t: T): Item"
-CALLS Java:A.java:method:Gen.concrete -> Java:A.java:method:Gen.generic exact 0.92 file/symbol
-CALLS Java:A.java:method:Gen.generic -> Java:A.java:method:Gen.concrete exact 0.92 file/symbol
 CONSTRUCTS TypeScript:a.ts:function:concrete -> TypeScript:a.ts:class:Item exact 0.92 file/symbol
 CONTAINS Java:A.java:class:Gen -> Java:A.java:method:Gen.concrete exact 1 file/symbol
 CONTAINS Java:A.java:class:Gen -> Java:A.java:method:Gen.generic exact 1 file/symbol
@@ -58,4 +56,4 @@ USES_TYPE Java:A.java:method:Gen.concrete -> Java:A.java:class:T exact 0.85 file
 USES_TYPE Python:a.py:function:concrete -> Python:a.py:class:Item exact 0.85 file/symbol
 USES_TYPE TypeScript:a.ts:function:concrete -> TypeScript:a.ts:class:Item exact 0.85 file/symbol
 USES_TYPE TypeScript:a.ts:function:concrete -> TypeScript:a.ts:class:T exact 0.85 file/symbol
-records sha256 0e3f54061599bb49d016462307d9dd2b9c14a83d6e1793e7246ba383b56a90e4
+records sha256 20bc6e99788cc6ce557638fa522272110a56963180fcff22982af058853cc2ae

@@ -645,6 +645,17 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
                     return vec![];
                 }
             }
+            if lang == Language::Swift {
+                // A let or var in a function, closure, accessor or other
+                // statement list is a local, not a stored property.
+                let mut parent = unsafe { ts_node_parent(n) };
+                if parent.ty() == b"ERROR" && parent.children().len() == 1 {
+                    parent = unsafe { ts_node_parent(parent) };
+                }
+                if !matches!(parent.ty(), b"class_body" | b"enum_class_body") {
+                    return vec![];
+                }
+            }
             let name = n.field(b"name").or_else(|| {
                 n.child(b"variable_declaration")?
                     .child(b"simple_identifier")

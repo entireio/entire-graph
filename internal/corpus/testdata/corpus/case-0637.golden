@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=8 relations=13 partial_failures=0 completeness=ok
 languages JavaScript=semantic Python=semantic
 file "py/page.py" Python
 file "py/util.py" Python
@@ -15,11 +15,8 @@ symbol JavaScript:src/util.js:function:String 1-1 "function String(v)"
 symbol JavaScript:src/util.js:function:fetch 2-2 "function fetch(u)"
 symbol JavaScript:src/util.js:function:helper 3-3 "function helper(v)"
 CALLS JavaScript:src/ctl.js:function:go -> JavaScript:src/util.js:function:helper import_resolved 0.86 module/symbol
-CALLS JavaScript:src/page.js:function:render -> JavaScript:src/util.js:function:fetch name_only 0.68 workspace/symbol
 DATA_FLOWS JavaScript:src/ctl.js:function:go -> JavaScript:src/util.js:function:helper import_resolved 0.7 module/symbol
-DATA_FLOWS JavaScript:src/util.js:function:String -> JavaScript:src/page.js:function:render name_only 0.68 workspace/symbol
 DATA_FLOWS JavaScript:src/util.js:function:helper -> JavaScript:src/ctl.js:function:go import_resolved 0.75 module/symbol
-DATA_FLOWS Python:py/util.py:function:len -> Python:py/page.py:function:render name_only 0.68 workspace/symbol
 DEFINES file:py/page.py -> Python:py/page.py:function:render exact 1 file/symbol
 DEFINES file:py/util.py -> Python:py/util.py:function:len exact 1 file/symbol
 DEFINES file:py/util.py -> Python:py/util.py:function:print exact 1 file/symbol
@@ -30,4 +27,4 @@ DEFINES file:src/util.js -> JavaScript:src/util.js:function:fetch exact 1 file/s
 DEFINES file:src/util.js -> JavaScript:src/util.js:function:helper exact 1 file/symbol
 HTTP_CALLS JavaScript:src/page.js:function:render -> external:route:/x pattern 0.7 external/route
 IMPORTS file:src/ctl.js -> file:src/util.js import_resolved 0.95 module/file
-records sha256 b617fb8833dd2a3cdd5317635f002f2973a1f162288fbc802b1734ffd143e188
+records sha256 84420ec7d23f3acdd86c6e355b156e83abad4d5cf48059b82f6054f27da7cc01

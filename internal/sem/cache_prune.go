@@ -38,6 +38,7 @@ var cacheVersionFamilies = []struct {
 	current string
 	prefix  string
 }{
+	{family: "extraction", current: extractionVersion, prefix: ""},
 	{family: "search", current: searchSnapshotCacheVersion, prefix: "search-snapshot-"},
 	{family: "records", current: providerRecordsCacheVersion, prefix: "provider-records-"},
 }

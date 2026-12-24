@@ -407,6 +407,12 @@ pub fn resolve_masked(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    // Where each JavaScript or TypeScript file declares global names.
+    let js_scripts = std::cell::RefCell::new(HashMap::new());
+    // Files whose module facts could not be parsed, reported in path order.
+    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // Each Python file's from-imports, parsed once per snapshot.
+    let python_imports = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -561,6 +567,11 @@ pub fn resolve_masked(
             foreign: &foreign,
             children,
             bindings: &bindings,
+            python_stars: Default::default(),
+            js_scripts: &js_scripts,
+            scope_timeout: inv.scope_timeout.as_ref(),
+            scope_failures: &scope_failures,
+            python_imports: &python_imports,
             source: f,
             py: (f.language == "Python"
                 && (inv.full
@@ -615,6 +626,10 @@ pub fn resolve_masked(
             .symbols
             .iter()
             .find(|s| s.kind == "component" && js(&f.language));
+        // Symbols that share a line with a sibling, such as members of a
+        // one-line Rust impl, are scanned by their exact byte range so one
+        // member's declaration is not read as a call from the other.
+        let shared = shared_lines(&f.symbols);
         for (index, from) in f.symbols.iter().enumerate() {
             if component.is_some()
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
@@ -638,7 +653,8 @@ pub fn resolve_masked(
                         | "Kotlin"
                         | "PHP"
                         | "SQL"
-                ))
+                )
+                || shared.contains(&index))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
@@ -693,7 +709,8 @@ pub fn resolve_masked(
                 }
             } else if !is_type(from) {
                 if let Some(go) = go {
-                    go.scan(f, Some(from), block, range.start, emit);
+                    // Interface method specs and calls of locals are excluded.
+                    go.scan(f, Some(from), executable, range.start, emit);
                 } else if let Some(c) = c {
                     c.scan(f, Some(from), call_block, &calls.children, emit);
                 } else if scans(&f.language) {
@@ -895,7 +912,38 @@ pub fn resolve_masked(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
+    failures.extend(scope_failures.into_inner().into_values());
     failures
+}
+
+/// Indexes of symbols that share their first or last line with a sibling
+/// that neither contains them nor is contained in them.
+fn shared_lines(symbols: &[Symbol]) -> HashSet<usize> {
+    let mut starts: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut ends: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, s) in symbols.iter().enumerate() {
+        starts.entry(s.start_line).or_default().push(i);
+        ends.entry(s.end_line).or_default().push(i);
+    }
+    let nested = |a: &Symbol, b: &Symbol| {
+        a.source_start_byte <= b.source_start_byte && b.source_end_byte <= a.source_end_byte
+    };
+    let mut shared = HashSet::new();
+    for (i, s) in symbols.iter().enumerate() {
+        let touching = starts
+            .get(&s.end_line)
+            .into_iter()
+            .chain(ends.get(&s.start_line))
+            .flatten()
+            .map(|&j| &symbols[j]);
+        if touching
+            .into_iter()
+            .any(|o| o.id != s.id && o.source_end_byte > 0 && !nested(o, s) && !nested(s, o))
+        {
+            shared.insert(i);
+        }
+    }
+    shared
 }
 
 struct Calls<'a> {
@@ -911,6 +959,12 @@ struct Calls<'a> {
     global: &'a ByName<'a>,
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
+    python_stars: std::cell::OnceCell<full_calls::PythonStars>,
+    js_scripts:
+        &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
+    scope_timeout: Option<&'a (u64, String)>,
+    scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
 }
 
 impl Calls<'_> {
@@ -1439,6 +1493,86 @@ class Base { function hit(){} private Wrong $client; }",
         assert_eq!(failures[0].code, "E_PARSE_TIMEOUT");
         assert_eq!(failures[0].file_path, "api.js");
         assert_eq!(imports, 1);
+    }
+
+    #[test]
+    fn unparsed_python_star_imports_are_reported_and_not_followed() {
+        let filler = "x = 1\n".repeat(4000);
+        let body = format!("from lib import *\n{filler}def caller():\n    return libFn()\n");
+        let mut caller = file("app.py", "Python", &body);
+        function(&mut caller, "caller", 4002);
+        let mut lib = file("lib.py", "Python", "def libFn():\n    return 1\n");
+        function(&mut lib, "libFn", 1);
+        let inv = Inventory {
+            files: vec![caller, lib],
+            full: true,
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r.to_id)
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        // The star import is not followed, and that is reported once.
+        assert!(!calls.iter().any(|to| to.ends_with("libFn")), "{calls:?}");
+        let reported: Vec<_> = failures
+            .iter()
+            .filter(|d| {
+                d.effect_on_semantic_completeness
+                    .contains("star imports of this file are not followed")
+            })
+            .collect();
+        assert_eq!(reported.len(), 1, "{failures:?}");
+        assert_eq!(reported[0].file_path, "app.py");
+        assert_eq!(reported[0].code, "E_PARSE_TIMEOUT");
+    }
+
+    #[test]
+    fn unparsed_script_reports_its_unbound_call_fallback() {
+        let body = format!("function bigHelper() {{}}\n{}", "var x = 1;\n".repeat(4000));
+        let mut target = file("big.js", "JavaScript", &body);
+        function(&mut target, "bigHelper", 1);
+        let mut caller = file("use.js", "JavaScript", "function useBig() { bigHelper(); }");
+        function(&mut caller, "useBig", 1);
+        let inv = Inventory {
+            files: vec![target, caller],
+            full: true,
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r.to_id)
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        // The file is treated as a module, and the dropped fallback is reported.
+        assert!(
+            !calls.iter().any(|to| to.ends_with("bigHelper")),
+            "{calls:?}"
+        );
+        let reported: Vec<_> = failures
+            .iter()
+            .filter(|d| {
+                d.file_path == "big.js"
+                    && d.effect_on_semantic_completeness
+                        .contains("treated as a module")
+            })
+            .collect();
+        assert_eq!(reported.len(), 1, "{failures:?}");
+        assert_eq!(reported[0].code, "E_PARSE_TIMEOUT");
     }
 
     #[test]
