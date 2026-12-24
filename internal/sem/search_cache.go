@@ -86,7 +86,9 @@ import (
 // v58 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
 // marks every function in such a module as a test or test support, and limits
 // an inner #![cfg(test)] in an inline module to that module.
-const searchSnapshotCacheVersion = "search-snapshot-v58-" + IdentityRevision
+// v59 retires snapshots listed before submodules, symlinks and the built-in
+// directory rule were reported, and before a rule could re-include that directory.
+const searchSnapshotCacheVersion = "search-snapshot-v59-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

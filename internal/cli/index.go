@@ -44,6 +44,9 @@ type indexResponse struct {
 	Warnings        []sem.ProviderWarning  `json:"warnings"`
 	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
 	Completeness    sem.CompletenessReport `json:"completeness"`
+	// SkippedPaths counts and lists, by reason, the committed paths the graph
+	// leaves out, including those with no partial failure of their own.
+	SkippedPaths sem.SkipReport `json:"skipped_paths"`
 }
 
 func runIndex(ctx context.Context, opts Options, args []string) error {
@@ -158,6 +161,18 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		Warnings:        warnings,
 		PartialFailures: partialFailures,
 		Completeness:    header.Completeness,
+	}
+	// The skip report is an account of the index, not part of it: a failure
+	// to list it is a warning, so the index result still reaches the caller.
+	response.SkippedPaths, err = sem.CommittedSkipReport(ctx, repo, header.Commit, snapOptions, partialFailures)
+	if err != nil {
+		response.SkippedPaths = sem.SkipReport{ByReason: map[string]int{}, Paths: []sem.SkippedPath{}}
+		response.Warnings = append(response.Warnings, sem.ProviderWarning{
+			Code:                 "W_SKIP_REPORT_UNAVAILABLE",
+			Severity:             "warning",
+			EffectOnCompleteness: "skipped paths could not be listed; skipped_paths may be incomplete",
+			Detail:               err.Error(),
+		})
 	}
 	command := "index"
 	if health {
@@ -288,6 +303,19 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 				code = "unknown"
 			}
 			fmt.Fprintf(w, "      %s (%s)\n", label, code)
+		}
+		if remaining := n - len(shown); remaining > 0 {
+			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)
+		}
+	}
+	if n := r.SkippedPaths.Total; n > 0 {
+		fmt.Fprintf(w, "  %d path(s) skipped%s:\n", n, skipReasonCounts(r.SkippedPaths))
+		shown := r.SkippedPaths.Paths
+		if len(shown) > indexTextPartialFailures {
+			shown = shown[:indexTextPartialFailures]
+		}
+		for _, skipped := range shown {
+			fmt.Fprintf(w, "      %s (%s)\n", termsafe.Line(skipped.Path), termsafe.Line(skipped.Reason))
 		}
 		if remaining := n - len(shown); remaining > 0 {
 			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)

@@ -1131,6 +1131,73 @@ async function shadow(work){ work() }"#,
     }
 
     #[test]
+    fn every_local_commonjs_name_form_keeps_a_script_global() {
+        // Each script binds require, module or exports locally in one way,
+        // so it is not CommonJS and its sibling function stays global.
+        let local = [
+            "function require(id) { return id; }\nrequire(\"x\");",
+            "const load = function require(x) { if (x) require(); return 1; };",
+            "function* require() {}\nrequire();",
+            "const gen = function* require() { require(); };",
+            "const f = (require) => require(\"x\");",
+            "const f = require => require(\"x\");",
+            "function f({ require }) { return require(\"x\"); }",
+            "function f([require]) { return require(\"x\"); }",
+            "function f(require = null) { return require(\"x\"); }",
+            "function f(...require) { return require(\"x\"); }",
+            "const o = { m(require) { return require(\"x\"); } };",
+            "try {} catch (require) { require(\"x\"); }",
+            "try {} catch ({ require }) { require(\"x\"); }",
+            "var require = function () {};\nrequire(\"x\");",
+            "let module = {};\nmodule.exports = 1;",
+            "const exports = {};\nexports.a = 1;",
+            "const { require } = loader;\nrequire(\"x\");",
+            "const [require] = list;\nrequire(\"x\");",
+            "class module {}\nmodule.exports = 1;",
+            "const C = class require { m() { return require(); } };",
+        ];
+        let mut owned = vec![];
+        for (i, form) in local.iter().enumerate() {
+            owned.push((
+                format!("forms/bind{i}.js"),
+                format!("{form}\nfunction bindSib{i}() {{ return 1; }}"),
+            ));
+        }
+        // TypeScript declares a global require with a signature.
+        owned.push((
+            "forms/ambient.ts".into(),
+            "declare function require(id: string): any;\nrequire(\"x\");\nfunction bindSibTs() { return 1; }".into(),
+        ));
+        // A label named require is not a binding: the call stays CommonJS.
+        owned.push((
+            "forms/label.js".into(),
+            "require: for (;;) { break require; }\nrequire(\"x\");\nfunction labelSib() { return 1; }".into(),
+        ));
+        let calls = (0..local.len())
+            .map(|i| format!("bindSib{i}();"))
+            .collect::<String>();
+        owned.push((
+            "forms/use.js".into(),
+            format!("function useForms() {{ {calls} bindSibTs(); labelSib(); }}"),
+        ));
+        let files: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        let rows = snapshot(&files, true);
+        let calls = |to: &str| has_edge(&rows, "CALLS", "use.js:function:useForms", to);
+        for i in 0..local.len() {
+            assert!(
+                calls(&format!("bind{i}.js:function:bindSib{i}")),
+                "{}",
+                local[i]
+            );
+        }
+        assert!(calls("ambient.ts:function:bindSibTs"), "{rows:?}");
+        assert!(!calls("label.js:function:labelSib"), "{rows:?}");
+    }
+
+    #[test]
     fn python_workspace_candidates_prefer_implementations_but_keep_stub_only_names() {
         let mut files = [
             ("mod.pyi", "def f() -> None: ...\ndef stub_only() -> None: ...\nclass Box:\n    def save(self) -> None: ..."),

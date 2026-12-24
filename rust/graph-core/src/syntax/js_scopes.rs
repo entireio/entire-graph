@@ -1608,10 +1608,18 @@ impl Scan {
                         }
                     }
                 }
+                // Declarations, named function, generator and class
+                // expressions, and TypeScript declare function signatures.
+                // A labeled statement's label is not a binding.
                 b"function_declaration"
                 | b"generator_function_declaration"
                 | b"variable_declarator"
-                | b"class_declaration" => {
+                | b"class_declaration"
+                | b"function"
+                | b"function_expression"
+                | b"generator_function"
+                | b"class"
+                | b"function_signature" => {
                     // A destructuring declarator binds every name it unpacks.
                     pattern_names(node.field(b"name"), src, &mut declared);
                 }

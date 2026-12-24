@@ -611,6 +611,11 @@ fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
     true
 }
 
+// The C++ source as the parser sees it, with offsets preserved.
+pub(super) fn masked(src: &[u8]) -> Vec<u8> {
+    mask::mask(src, true)
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
     let path = &file.path;
     let src = &file.content;
