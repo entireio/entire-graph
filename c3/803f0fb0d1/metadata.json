@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "c3803f0fb0d1",
+  "strategy": "manual-commit",
+  "branch": "codex/3464-parallel-parsing",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "README.md",
+    "docs/benchmarks.md",
+    "internal/cli/health.go",
+    "internal/cli/help.go",
+    "internal/cli/index.go",
+    "internal/cli/index_test.go",
+    "internal/cli/root.go",
+    "internal/physicalcpu/count.c",
+    "internal/physicalcpu/count.go",
+    "internal/physicalcpu/count_nocgo.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/provider_parallel_test.go",
+    "internal/sem/rust_provider.go",
+    "rust/graph-core/build.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/similarity.rs",
+    "scripts/bench-parse-workers.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/c3/803f0fb0d1/0/metadata.json",
+      "transcript": "/c3/803f0fb0d1/0/full.jsonl",
+      "compact_transcript": "/c3/803f0fb0d1/0/transcript.jsonl",
+      "content_hash": "/c3/803f0fb0d1/0/content_hash.txt",
+      "prompt": "/c3/803f0fb0d1/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 25509,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 6661390,
+    "output_tokens": 8480,
+    "api_call_count": 29
+  },
+  "redaction": {
+    "replacements": 310,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 310,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "74f78544b28a0f5979bb405ff73cf292aaf7b9de"
+  ]
+}
