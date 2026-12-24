@@ -1017,8 +1017,8 @@ fn php_enum_mask_rewrites_only_enum_constants() {
     for src in [
         // A class constant already parses.
         &b"<?php\nclass Box {\n    const LIMIT = 3;\n}\n"[..],
-        // A declared type is no `NAME = value` element: keep the error.
-        b"<?php\nenum E {\n    const string A = 'a';\n}\n",
+        // A type without a name is no `NAME = value` element: keep the error.
+        b"<?php\nenum E {\n    const string = ;\n}\n",
         // Neither is a malformed second element.
         b"<?php\nenum E {\n    const A = 1, = 2;\n}\n",
         // A variable named $enum is not a declaration.
@@ -1059,7 +1059,7 @@ fn php_enum_mask_rewrites_only_enum_constants() {
         );
     }
     for invalid in [
-        &b"<?php\nenum E {\n    const string A = 'a';\n}\n"[..],
+        &b"<?php\nenum E {\n    const string A;\n}\n"[..],
         b"<?php\nenum E {\n    const A = ;\n}\n",
     ] {
         let p = parse("T.php", "PHP", invalid);
@@ -1264,4 +1264,80 @@ fn php_enum_constant_elements_cost_linear_time() {
         "A59999=1"
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
+
+#[test]
+fn php_typed_enum_constants_parse_like_typed_class_constants() {
+    let body = "    const string TYPED = 'x';\n    public const ?int N = null;\n    final public const int|string U = 1;\n    public final const \\Foo\\Bar&Baz I = X;\n    protected const (A&B)|null D = null;\n    const Status DEFAULT = Status::On, OTHER = Status::Off;\n";
+    let src = format!(
+        "<?php\nenum E {{\n    case On;\n{body}    public function m() {{}}\n}}\nclass K {{\n{body}}}\n"
+    );
+    let p = parse("T.php", "PHP", src.as_bytes());
+    assert!(p.failures.is_empty(), "{p:?}");
+    tests::lookup(&p, "field", "E.On");
+    tests::lookup(&p, "method", "E.m");
+    for (name, signature, line) in [
+        ("TYPED", "TYPED = 'x'", 4),
+        ("N", "N = null", 5),
+        ("U", "U = 1", 6),
+        ("I", "I = X", 7),
+        ("D", "D = null", 8),
+        ("DEFAULT", "DEFAULT = Status::On", 9),
+        ("OTHER", "OTHER = Status::Off", 9),
+    ] {
+        let in_enum = tests::lookup(&p, "variable", &format!("E.{name}"));
+        // Control: the grammar already parses typed class constants; the
+        // mask leaves the class alone and both publish the same signature.
+        let in_class = tests::lookup(&p, "variable", &format!("K.{name}"));
+        assert_eq!(in_enum.signature, signature);
+        assert_eq!(in_class.signature, signature);
+        assert_eq!(in_enum.start_line, line);
+    }
+    let class = b"<?php\nclass K {\n    const string TYPED = 'x';\n    final public const ?int N = null;\n}\n";
+    assert_eq!(super::mask::php(class), class);
+    // A typed constant without a value, or with a malformed head, keeps
+    // its parse error.
+    for invalid in [
+        &b"<?php\nenum E {\n    const string A;\n    public function m() {}\n}\n"[..],
+        b"<?php\nenum E {\n    const int A = ;\n    public function m() {}\n}\n",
+        b"<?php\nenum E {\n    const string A B = 1;\n    public function m() {}\n}\n",
+    ] {
+        assert_eq!(super::mask::php(invalid), invalid);
+        let p = parse("N.php", "PHP", invalid);
+        assert_eq!(p.failures[0].code, "E_PARSE_ERROR", "{p:?}");
+    }
+}
+
+#[test]
+fn php_other_enum_body_members_keep_their_declarations() {
+    for (src, wanted) in [
+        (
+            &b"<?php\nenum A: string implements HasLabel {\n    use Greets;\n    case X = 'x';\n    public static function make(): self { return self::X; }\n    public function m() {}\n}\n"[..],
+            &["field A.X", "method A.make", "method A.m"][..],
+        ),
+        (
+            b"<?php\nenum B {\n    const ONE = 1;\n    case First;\n    public function m() {}\n}\n",
+            &["variable B.ONE", "field B.First", "method B.m"],
+        ),
+        (
+            b"<?php\nenum D {\n    #[Deprecated]\n    const OLD = 1;\n    case X;\n    public function m() {}\n}\n",
+            &["variable D.OLD", "field D.X", "method D.m"],
+        ),
+        (
+            b"<?php\ninterface HasLabel { const LABEL = 'l'; public function label(): string; }\nenum E implements HasLabel {\n    case X;\n    public function label(): string { return self::LABEL; }\n}\n",
+            &["variable HasLabel.LABEL", "field E.X", "method E.label"],
+        ),
+        (
+            b"<?php\nenum G {\n    case X;\n    public function __invoke() {}\n    abstract public function a();\n    final public function f() {}\n}\n",
+            &["field G.X", "method G.__invoke", "method G.a", "method G.f"],
+        ),
+    ] {
+        let p = parse("F.php", "PHP", src);
+        assert!(p.failures.is_empty(), "{p:?}");
+        for want in wanted {
+            let (kind, name) = want.split_once(' ').unwrap();
+            tests::lookup(&p, kind, name);
+        }
+        assert!(!p.entities.iter().any(|e| e.kind == "function"), "{p:?}");
+    }
 }

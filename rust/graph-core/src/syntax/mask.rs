@@ -1045,9 +1045,9 @@ pub(super) fn kotlin_runs(src: &[u8]) -> Vec<(Vec<std::ops::Range<usize>>, usize
 
 // The pinned PHP grammar allows no constant in an enum body: the enum ends
 // in an error at `const` and every member after it is lost. Parse a
-// constant as a bare case instead. Extraction sees the original keyword
-// and publishes each element as the class constant it is. A form other than
-// `NAME = value` elements, such as a declared type, keeps its parse error.
+// constant, typed or not, as a bare case instead. Extraction sees the
+// original keyword and publishes each element as the class constant it is.
+// A form other than `NAME = value` elements keeps its parse error.
 pub(super) fn php(src: &[u8]) -> Vec<u8> {
     pattern!(
         ENUM,
@@ -1055,7 +1055,7 @@ pub(super) fn php(src: &[u8]) -> Vec<u8> {
     );
     pattern!(
         CONST,
-        r"(?i)^((?:(?:final|public|protected|private)\s+)*const)\s+[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*="
+        r"(?i)^((?:(?:final|public|protected|private)\s+)*const)(?:\s+(\(?\s*\??\\?[A-Za-z_\x80-\xff][\w\x80-\xff\\]*(?:\s*\)?\s*[|&]\s*\(?\s*\\?[A-Za-z_\x80-\xff][\w\x80-\xff\\]*)*\s*\)?))?\s+[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*="
     );
     // A string or comment may hold enum-like text, a quote or a semicolon.
     let comments = php_blank_comments(src, false);
@@ -1328,7 +1328,10 @@ fn php_enum_const(
         // values and later elements: the member parses as a bare case up
         // to its semicolon.
         // Keep line breaks inside the modifiers, so later lines keep theirs.
-        let keyword = &mut out[at..at + cap.get(1).unwrap().end()];
+        // A declared type (PHP 8.3) goes too: a case has none, and the
+        // published constant, like a class constant's, starts at its name.
+        let head = cap.get(2).or(cap.get(1)).unwrap().end();
+        let keyword = &mut out[at..at + head];
         blank(keyword);
         keyword[..4].copy_from_slice(b"case");
         blank(&mut out[value - 1..code.len()]);

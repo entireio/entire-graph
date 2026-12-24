@@ -7,6 +7,9 @@
 // pin: variable Status.DEFAULT
 // pin: variable Status.PLAIN
 // pin: variable Status.FIRST
+// pin: variable Status.TYPED
+// pin: variable Status.NULLABLE
+// pin: field Status.Late
 // pin: variable Status.SECOND
 // pin: method Status.label
 // pin: enum Plain
@@ -36,6 +39,9 @@ enum Status: string implements HasName {
     #[Deprecated]
     final public const PLAIN = 1;
     const FIRST = 1, SECOND = [2, 3];
+    const string TYPED = 'typed';
+    final public const ?int NULLABLE = null;
+    case Late = 'late';
 
     public function label(): string { return self::LABELS[$this->value]; }
     public function name(): string { return helper($this->value); }
