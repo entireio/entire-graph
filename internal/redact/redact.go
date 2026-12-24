@@ -199,17 +199,22 @@ func SourceIn(path, text string) (string, bool) {
 	return out, changed
 }
 
-// SourceSpans returns the byte ranges of text that Source rewrites, in
-// order, so a caller holding only a slice of a line (a window cut to a byte
-// budget) can mask exactly the part of it that falls in a rewritten range.
-func SourceSpans(text string) [][2]int {
-	return SourceSpansIn("", text)
-}
-
-// SourceSpansIn is SourceSpans for text from the file at path.
+// SourceSpansIn returns the byte ranges of text, from the file at path,
+// that SourceIn rewrites, in order, so a caller holding only a slice of a
+// line (a window cut to a byte budget) can mask exactly the part of it that
+// falls in a rewritten range.
 func SourceSpansIn(path, text string) [][2]int {
 	_, _, spans := source(text, commentSyntaxFor(path))
 	return spans
+}
+
+// HashComments reports whether '#' starts a line comment in the file at
+// path. It is false for C (#include), Rust (#[attr]) and files whose
+// language is not known. The call-site scanner and the redactor share this
+// one table.
+func HashComments(path string) bool {
+	syntax := commentSyntaxFor(path)
+	return syntax.hash && !syntax.guess
 }
 
 // commentSyntax says which line-comment markers a file uses. guess is set
@@ -228,6 +233,8 @@ func commentSyntaxFor(path string) commentSyntax {
 	case "py", "pyi", "rb", "sh", "bash", "zsh", "fish", "yaml", "yml", "toml", "r", "pl", "pm",
 		"ps1", "psm1", "cfg", "conf", "env", "properties", "nim", "cr", "ex", "exs", "jl", "tcl", "mk":
 		return commentSyntax{hash: true}
+	case "tf", "tfvars", "hcl", "php":
+		return commentSyntax{hash: true, slashes: true}
 	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "go", "java", "kt",
 		"kts", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
@@ -274,6 +281,26 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 					changed = true
 				}
 				i = lineEnd - 1
+				continue
+			}
+		}
+		// A block comment (/* … */) in a language with // comments is
+		// scanned on its own, like a line comment: its quotes cannot open a
+		// literal that runs into the code after it.
+		if comments.slashes && strings.HasPrefix(text[i:], "/*") && !state.unclosed["/*"] {
+			if end := strings.Index(text[i+2:], "*/"); end < 0 {
+				state.unclosed["/*"] = true
+			} else {
+				body, close := i+2, i+2+end
+				if masked, commentChanged, _ := source(text[body:close], commentSyntax{}); commentChanged {
+					out.WriteString(text[start:body])
+					out.WriteString(masked)
+					spans = append(spans, [2]int{body, close})
+					start = close
+					changed = true
+				}
+				lineStart = strings.LastIndexByte(text[:close], '\n') + 1
+				i = close + 1
 				continue
 			}
 		}

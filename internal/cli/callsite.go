@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/redact"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -857,14 +858,10 @@ func bracedLanguage(path string) bool {
 
 // hashCommentLanguage reports whether `#` starts a line comment. It must stay
 // false for C (`#include`) and Rust (`#[attr]`), whose `#` is program text.
+// The table is the redactor's (redact.HashComments), so call-site scanning
+// and quoted-source redaction agree on what a comment is.
 func hashCommentLanguage(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".py", ".pyi", ".rb", ".sh", ".bash", ".zsh", ".pl", ".pm", ".r",
-		".jl", ".yaml", ".yml", ".toml", ".tf", ".hcl", ".ex", ".exs", ".nim":
-		return true
-	default:
-		return false
-	}
+	return redact.HashComments(path)
 }
 
 // tripleQuoteLanguage reports whether the language has triple-quoted multi-line

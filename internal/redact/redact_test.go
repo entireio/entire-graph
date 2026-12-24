@@ -423,3 +423,20 @@ func TestSharedBindingCases(t *testing.T) {
 		}
 	}
 }
+
+// TestHashCommentsTable pins the one extension table the call-site scanner
+// (internal/cli hashCommentLanguage) and the redactor share: every language
+// whose # starts a comment, and none whose # is program text.
+func TestHashCommentsTable(t *testing.T) {
+	for _, path := range []string{"a.py", "a.pyi", "a.rb", "a.sh", "a.bash", "a.zsh", "a.pl", "a.pm", "a.r",
+		"a.jl", "a.yaml", "a.yml", "a.toml", "main.tf", "a.hcl", "a.ex", "a.exs", "a.nim"} {
+		if !HashComments(path) {
+			t.Errorf("HashComments(%q) = false", path)
+		}
+	}
+	for _, path := range []string{"a.c", "a.h", "a.rs", "a.js", "a.ts", "a.go", "notes.txt", "Makefile.unknown"} {
+		if HashComments(path) {
+			t.Errorf("HashComments(%q) = true", path)
+		}
+	}
+}
