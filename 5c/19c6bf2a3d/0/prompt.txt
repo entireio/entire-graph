@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>b3t593l2c</task-id>
+<tool-use-id>toolu_01R6Wzi1WfWuELPzZiNgTvMW</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/b3t593l2c.output</output-file>
+<status>completed</status>
+<summary>Background command "A='^(Code review|Security review|Trail Review \(Graph\))'; sleep 120; until [ $(entire trail finding 3452 2&gt;&amp;1 | grep -E "$A" | grep -c "succeeded  9af0e068") -ge 3 ]; do sleep 60; done; entire trail finding 3452 2&gt;&amp;1 | grep -v mise | grep -E "Open findings|$A|  01M"" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>biz07mjt8</task-id>
+<tool-use-id>toolu_0145NNEr8F4P6yetqpDLo48X</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/biz07mjt8.output</output-file>
+<status>completed</status>
+<summary>Background command "sleep 120; until ! gh pr checks 509 2&gt;/dev/null | grep -v "Entire Gates" | grep -qE "pending|queued"; do sleep 60; done; gh pr checks 509 2&gt;&amp;1 | grep -v mise | awk -F'\t' '$2!="pass" &amp;&amp; $2!="skipping"'; echo ci-done; gh pr view 509 --json headRefOid,mergeable -q '.headRefOid+" "+.mergeable'" completed (exit code 0)</summary>
+</task-notification>
