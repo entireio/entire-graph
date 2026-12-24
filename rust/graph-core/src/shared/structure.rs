@@ -315,9 +315,15 @@ impl Index {
             if !suffix.contains(&b'/') {
                 break;
             }
+            // A symlink alias registers a second path for the same file;
+            // only a different file makes the suffix ambiguous.
             self.suffixes
                 .entry(suffix.to_vec())
-                .and_modify(|v| *v = 0)
+                .and_modify(|v| {
+                    if *v != n {
+                        *v = 0
+                    }
+                })
                 .or_insert(n);
         }
     }

@@ -257,8 +257,10 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 	// dispatches to the focus), but it can still depend on the focus.
 	positions := map[string]int{}
 	seeds := map[string]bool{}
+	bases := map[string]bool{}
 	for _, t := range through {
 		seeds[t.id] = true
+		bases[t.id] = t.detail == impactThroughBaseDetail
 		push(node{t.id, t.path(), t.state, true})
 		r.Through = append(r.Through, endpoints[t.id])
 	}
@@ -275,6 +277,11 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 			depth := len(current.path.Steps) + 1
 			var edges []sem.RelationRecord
 			for _, index := range g.incoming[current.id] {
+				// Another override of a base method is a sibling of the focus:
+				// changing the focus never changes it or calls made to it.
+				if current.seed && bases[current.id] && g.edges[index].Type == "OVERRIDES" {
+					continue
+				}
 				if g.allowed(g.edges[index]) {
 					edges = append(edges, g.edges[index])
 				}

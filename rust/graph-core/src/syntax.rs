@@ -9,6 +9,7 @@ pub(crate) mod call_sites;
 pub(crate) mod change;
 mod extra;
 mod flow;
+pub(crate) mod generics;
 pub(crate) mod go_dispatch;
 mod go_gap;
 pub(crate) mod go_values;
