@@ -15,6 +15,19 @@ pub(super) fn resolve<'a>(
     emit: &mut dyn FnMut(Relation),
 ) {
     let constants = constants(inv);
+    // Java annotation types are no target of calls or signatures, so only
+    // annotation lookups see them.
+    let mut annotated = None;
+    for f in &inv.files {
+        for s in f.symbols.iter().filter(|s| s.kind == "annotation") {
+            annotated
+                .get_or_insert_with(|| all.clone())
+                .entry(s.name.as_str())
+                .or_insert_with(Vec::new)
+                .push(s);
+        }
+    }
+    let annotations = annotated.as_ref().unwrap_or(all);
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -22,7 +35,7 @@ pub(super) fn resolve<'a>(
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     for f in files {
-        Pass::new(f, modules, all, &constants).run(emit);
+        Pass::new(f, modules, all, annotations, &constants).run(emit);
     }
 }
 
@@ -119,6 +132,7 @@ struct Pass<'p, 'a> {
     f: &'a File,
     modules: &'p modules::Modules<'a>,
     all: &'p ByName<'a>,
+    annotations: &'p ByName<'a>,
     constants: &'p ByName<'a>,
     text: std::borrow::Cow<'a, str>,
     masked: String,
@@ -133,6 +147,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         f: &'a File,
         modules: &'p modules::Modules<'a>,
         all: &'p ByName<'a>,
+        annotations: &'p ByName<'a>,
         constants: &'p ByName<'a>,
     ) -> Self {
         let text = edge_source(f);
@@ -148,6 +163,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             f,
             modules,
             all,
+            annotations,
             constants,
             text,
             masked,
@@ -220,7 +236,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         if to.id == from.id {
             return false;
         }
-        let kind = if kind == "USES_TYPE" && !is_type(to) {
+        let kind = if kind == "USES_TYPE" && matches!(to.kind.as_str(), "function" | "method") {
             "CALLS"
         } else {
             kind
@@ -243,7 +259,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             .next()
             .unwrap_or(spelling)
             .trim();
-        if leaf.is_empty() || !likely_type(leaf) && accept == Accept::Types {
+        if leaf.is_empty() || !likely_type(leaf) && accept != Accept::Decorators {
             return None;
         }
         if leaf == spelling && signature::parameter_at(self.f, at, leaf, &mut self.generics) {
@@ -263,7 +279,12 @@ impl<'p, 'a> Pass<'p, 'a> {
         } else {
             None
         };
-        let (f, modules, all) = (self.f, self.modules, self.all);
+        let (f, modules) = (self.f, self.modules);
+        let all = if accept == Accept::Annotations {
+            self.annotations
+        } else {
+            self.all
+        };
         let bindings = self.bindings();
         signature::select(
             from,
@@ -278,6 +299,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             match accept {
                 Accept::Types => is_type,
                 Accept::Decorators => decorator,
+                Accept::Annotations => annotation,
             },
         )
     }
@@ -662,7 +684,8 @@ impl<'p, 'a> Pass<'p, 'a> {
         let lang = self.f.language.as_str();
         let accept = match lang {
             "Python" | "TypeScript" | "JavaScript" => Accept::Decorators,
-            "C#" | "Dart" | "Groovy" | "Java" | "Kotlin" | "PHP" | "Scala" => Accept::Types,
+            "Groovy" | "Java" | "Kotlin" | "Scala" => Accept::Annotations,
+            "C#" | "Dart" | "PHP" => Accept::Types,
             _ => return,
         };
         let Some((from, to)) = self.decoration(s) else {
@@ -1102,6 +1125,12 @@ enum Accept {
     Types,
     // A decorator can be any callable.
     Decorators,
+    // A JVM annotation names a type or a Java `@interface`.
+    Annotations,
+}
+
+fn annotation(s: &Symbol) -> bool {
+    is_type(s) || s.kind == "annotation"
 }
 
 fn decorator(s: &Symbol) -> bool {

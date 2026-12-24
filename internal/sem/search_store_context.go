@@ -194,6 +194,10 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		if excluded {
 			excludedIDs = append(excludedIDs, id)
 		}
+		// Task ranking is search: it never ranks the kinds search never ranks.
+		if searchExcludedKind(kind) {
+			return nil
+		}
 		lowerName := strings.ToLower(name)
 		lowerQualified := strings.ToLower(qualified)
 		lowerPath := strings.ToLower(filePath)

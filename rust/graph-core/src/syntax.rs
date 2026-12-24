@@ -381,6 +381,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
             "view",
             "index",
             "trigger",
+            "annotation",
         ][row.kind as usize]
             .into(),
         // Go compares the complete entity name and its last component.

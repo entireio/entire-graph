@@ -334,8 +334,9 @@ Relation vocabulary:
   Rust enum-variant and Swift enum-case payloads. Type arguments in a type's
   header (`class Tests : IClassFixture<App>`) count too. An annotation or
   attribute (Java, Kotlin, C#, PHP, Dart, Scala, Groovy) relates the
-  declaration it marks to the annotation type when that type is a symbol (a
-  Java `@interface` is not one); a TypeScript decorator, and a Python
+  declaration it marks to the annotation type, including a Java
+  `@interface`, which the Rust engine emits as a symbol of kind
+  `annotation` (search never ranks that kind, see `search_excluded.go`); a TypeScript decorator, and a Python
   decorator written without a call, do the same, as `CALLS` when the
   decorator is a function. A Python decorator factory call, `@register("x")`,
   stays a call from the module. Class

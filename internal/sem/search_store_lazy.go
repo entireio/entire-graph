@@ -100,6 +100,7 @@ func (g *lazySearchGraph) loadFiles(paths []string) (map[string][]SymbolRecord, 
 	if err != nil {
 		return nil, nil, err
 	}
+	symbols = rankedSymbols(symbols)
 	groups, err := searchSymbolGroups(g.ctx, symbols)
 	if err != nil {
 		return nil, nil, err
@@ -139,7 +140,7 @@ func (g *lazySearchGraph) files(paths ...string) {
 // primary key of the pinned store. Search does those after worker fan-in.
 func (index *searchSymbolIndex) fetch(id string) (SymbolRecord, bool) {
 	g := index.lazy
-	if g.err != nil || id == "" {
+	if g.err != nil || id == "" || searchExcludedID(id) {
 		return SymbolRecord{}, false
 	}
 	row, err := scanSearchStoreSymbolRow(g.store.db.QueryRowContext(g.ctx, "SELECT "+searchStoreSymbolColumns+" FROM symbols WHERE id=?", id).Scan)
@@ -248,7 +249,7 @@ func (g *lazySearchGraph) loadRows(ids []int64) ([]SymbolRecord, error) {
 		return nil, err
 	}
 	restoreCachedSearchInternals(&cache)
-	return cache.Snapshot.Symbols, nil
+	return rankedSymbols(cache.Snapshot.Symbols), nil
 }
 
 // incident retrieves both directions in the snapshot's original order.
@@ -270,11 +271,13 @@ func (g *lazySearchGraph) incidentLimit(ids map[string]bool, limit int) []Relati
 		g.err = err
 		return nil
 	}
-	const query = "SELECT " + searchStoreRelationColumns + ` FROM relations WHERE rowid IN (
+	// Relations touching a kind search never ranks are not read at all, so
+	// they cannot count toward the limit either.
+	query := "SELECT " + searchStoreRelationColumns + ` FROM relations WHERE rowid IN (
 		SELECT rowid FROM relations WHERE from_id IN (SELECT value FROM json_each(?1))
 		UNION
 		SELECT rowid FROM relations WHERE to_id IN (SELECT value FROM json_each(?1))
-	) ORDER BY rowid LIMIT ?2`
+	) AND ` + searchExcludedIDSQL("from_id") + " AND " + searchExcludedIDSQL("to_id") + ` ORDER BY rowid LIMIT ?2`
 	var relations []RelationRecord
 	g.err = scanSearchStoreRows(g.ctx, g.store.db, query, func(scan rowScanner) error {
 		r, err := scanSearchStoreRelation(scan)
@@ -468,6 +471,9 @@ func (g *lazySearchGraph) tests(anchors []SymbolRecord, files []FileRecord) {
 			var path, name, kind string
 			if err := scan(&path, &name, &kind); err != nil {
 				return err
+			}
+			if searchExcludedKind(kind) {
+				return nil
 			}
 			count++
 			if searchEnclosableSymbolKind(kind) {

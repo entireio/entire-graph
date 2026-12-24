@@ -1408,9 +1408,13 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				partialFailures = []PartialFailure{}
 			}
 			completeness = cachedSnapshot.Header.Completeness
-			symbolsConsidered = len(cachedSnapshot.Symbols)
+			symbolsConsidered = len(rankedSymbols(cachedSnapshot.Symbols))
 			if preindexBinding.store != nil {
-				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols
+				excluded, err := preindexBinding.store.excludedSymbols(ctx)
+				if err != nil {
+					return SearchResponse{}, err
+				}
+				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols - excluded
 			}
 		} else {
 			// No graph was built or loaded, so there is no file to weigh. State
@@ -1581,6 +1585,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
 	}
 
+	// Search ranks the graph without the kinds it never ranks.
+	snapshot.Symbols, snapshot.Relations = searchRankedView(snapshot.Symbols, snapshot.Relations)
 	symbolsByFile, err := searchSymbolGroups(ctx, snapshot.Symbols)
 	if err != nil {
 		return SearchResponse{}, err
@@ -1594,7 +1600,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if graph != nil {
 		symbolsByID.lazy = graph
 		graph.groups = symbolsByFile
-		symbolCount = graph.store.symbolsTotal
+		excluded, err := graph.store.excludedSymbols(ctx)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+		symbolCount = graph.store.symbolsTotal - excluded
 		// Closed-set and literal sites may occur outside the ranked files.
 		needleIndex.read = func(path string) (string, bool) {
 			graph.files(path)

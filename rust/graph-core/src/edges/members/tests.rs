@@ -214,9 +214,11 @@ fn annotations_attributes_and_decorators_relate_what_they_mark() {
                     "package p;\n@Audited(Money.class)\npublic class Svc {\n  @Marker\n  public void run() {}\n  @Override\n  public String toString() { return \"\"; }\n  @javax.annotation.Audited\n  public void other() {}\n}\n",
                 ),
             ],
-            // `@interface` declarations are not symbols, so only an
-            // annotation type declared as a class can be a target.
-            &["Svc USES_TYPE Money", "Svc.run USES_TYPE Marker"],
+            &[
+                "Svc USES_TYPE Audited",
+                "Svc USES_TYPE Money",
+                "Svc.run USES_TYPE Marker",
+            ],
         ),
         (
             "C#",
@@ -424,4 +426,20 @@ fn non_ascii_text_beside_members_is_read_safely() {
         )],
     );
     assert_eq!(rows, want(&["Order USES_TYPE Customer"]));
+}
+
+// An annotation type in another package is reached through its import.
+#[test]
+fn an_imported_java_annotation_type_relates_its_users() {
+    let rows = edges(
+        "Java",
+        &[
+            ("src/lombok/NonNull.java", "package lombok;\npublic @interface NonNull {}\n"),
+            (
+                "src/lombok/handlers/Handle.java",
+                "package lombok.handlers;\nimport lombok.NonNull;\npublic class Handle {\n  @NonNull\n  private String field;\n  @Unknown\n  public void run() {}\n}\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["Handle.field USES_TYPE NonNull"]));
 }
