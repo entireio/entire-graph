@@ -1388,7 +1388,17 @@ fn shadowed(
         if parameter || keyword_before("var") {
             return vec![scope];
         }
-        if keyword_before("const") || keyword_before("let") || typed || after.starts_with(":=") {
+        // A Go grouped declaration, `const ( LIMIT = 2 )` or `var (...)`:
+        // the name opens a line or the group inside an unclosed `(` that
+        // follows the keyword.
+        let grouped = (after.starts_with('=') && !after.starts_with("==") || !token.is_empty())
+            && go_group(body, i);
+        if keyword_before("const")
+            || keyword_before("let")
+            || typed
+            || grouped
+            || after.starts_with(":=")
+        {
             blocks.push(at);
         }
     }
@@ -1427,6 +1437,39 @@ fn block_ends(b: &[u8], scope: (usize, usize), at: &[usize]) -> Vec<usize> {
     open.into_iter()
         .map(|o| o.and_then(|o| close.get(&o).copied()).unwrap_or(scope.1))
         .collect()
+}
+
+// Whether the name at `i` of `body` starts a line of, or opens, a Go
+// `const (...)` or `var (...)` group.
+fn go_group(body: &str, i: usize) -> bool {
+    let line = body[..i].rfind(['\n', '(']).map_or(0, |p| p + 1);
+    if !body[line..i].trim().is_empty() {
+        return false;
+    }
+    // A group lies within a bounded window before the name.
+    let floor = i.saturating_sub(4096);
+    let mut depth = 0usize;
+    for (p, b) in body.as_bytes()[floor..i].iter().enumerate().rev() {
+        let p = floor + p;
+        match b {
+            b')' => depth += 1,
+            b'(' if depth > 0 => depth -= 1,
+            b'(' => {
+                let head = body[..p].trim_end();
+                return ["const", "var"].iter().any(|k| {
+                    head.strip_suffix(k).is_some_and(|rest| {
+                        !rest
+                            .as_bytes()
+                            .last()
+                            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    })
+                });
+            }
+            b'{' | b'}' | b';' => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 // Whether `at` lies in one of the ranges where a binding hides a name.

@@ -943,3 +943,16 @@ fn typeof_names_its_type_arguments() {
     );
     assert_eq!(rows, want(&["C.M USES_TYPE List", "C.M USES_TYPE Widget"]));
 }
+
+// A grouped local Go declaration hides the package constant.
+#[test]
+fn a_grouped_go_local_hides_the_constant() {
+    let rows = edges(
+        "Go",
+        &[(
+            "m/m.go",
+            "package m\n\nconst LIMIT = 10\n\nfunc f() int {\n\tconst (\n\t\tLIMIT = 2\n\t)\n\treturn LIMIT\n}\n\nfunc g() int {\n\tvar (\n\t\tOther = 1\n\t\tLIMIT int\n\t)\n\treturn LIMIT + Other\n}\n\nfunc h() int { return LIMIT }\n",
+        )],
+    );
+    assert_eq!(rows, want(&["h READS_FIELD LIMIT"]));
+}
