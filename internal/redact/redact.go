@@ -1050,6 +1050,10 @@ func bindingWord(prefix string) string {
 	if newline := strings.LastIndexByte(trimmed, '\n'); newline >= 0 && strings.TrimSpace(trimmed[newline+1:]) == "" {
 		// Only indentation on the literal's line: the binding ends the line above.
 		above := strings.TrimRight(trimmed[:newline], " \t\r")
+		// An explicit line continuation (password = \) joins the lines.
+		if strings.HasSuffix(above, `\`) {
+			above = strings.TrimRight(above[:len(above)-1], " \t")
+		}
 		if line := strings.LastIndexByte(above, '\n'); line >= 0 {
 			above = above[line+1:]
 		}

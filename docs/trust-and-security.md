@@ -346,7 +346,7 @@ rule. Names end in a credential noun (`password`, `secret`, `token`,
 collections far more often than credentials. A case table in `internal/redact/testdata/secret-cases.json` is run
 by both the Go and the Rust tests:
 
-- **Symbol records.** A Python, JavaScript or TypeScript default argument that
+- **Symbol records.** A Python, JavaScript, TypeScript, Kotlin or PHP default argument that
   holds a string, and a top-level HCL setting (`.tf`, `.tfvars`, `.hcl`), show
   `<redacted>` in the `signature` in place of the value when it is bound to a credential-shaped
   name (one ending in `password`, `secret`, `token`, `api_key`, `credential` and

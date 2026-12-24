@@ -51,6 +51,7 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 		encoded = append(encoded, byte(unit), byte(unit>>8))
 	}
 	write(t, repo, "enc16.py", string(encoded))
+	write(t, repo, "cont.py", "def cont(password=\\\n         \""+password+"\", mode=\"fast\"):\n    return mode\n")
 	write(t, repo, "enc1252.py", "# caf\xe9\ndef enc1252(token=\""+token+"\", mode=\"fast\"):\n    return mode\n")
 	write(t, repo, "deploy/values.yaml", "db:\n  password: "+yamlPassword+"\n  host: db.example.invalid\n")
 	write(t, repo, "app.js", "function connect(password = \""+password+"\", token = '"+token+"', retries = 3) {\n  return password;\n}\n"+
@@ -99,7 +100,8 @@ func TestRecordsAndQueryKeepFixtureSecretsOut(t *testing.T) {
 			run("def", "multi", "--format", "text") +
 			run("def", "readConfig", "--format", "text") +
 			run("def", "enc16", "--format", "text") +
-			run("def", "enc1252", "--format", "text"),
+			run("def", "enc1252", "--format", "text") +
+			run("def", "cont", "--format", "text"),
 	}
 	for _, format := range []string{"text", "agent", "json"} {
 		for _, query := range []string{"connect to the database with a password", "login with a token", "database url settings", "prompt template", "multi passphrase", "replica", "read config primary region", "db password host values"} {

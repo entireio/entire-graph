@@ -54,7 +54,7 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 48: Python, JavaScript and TypeScript signatures (defaults,
+	// Revision 48: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
 	// decorator arguments, recovered declarations) show a redaction marker in
 	// place of credential values: literals under a credential-named binding,
 	// key, pair or read fallback, or with a credential's shape. HCL settings
