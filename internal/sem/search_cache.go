@@ -837,6 +837,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	var snapshot ProviderSnapshot
 	var cacheHit bool
+	if options.IndexMisses != nil {
+		*options.IndexMisses = []IndexMiss{}
+	}
 	if options.IndexTimings != nil {
 		*options.IndexTimings = IndexTimings{}
 	}
@@ -861,6 +864,9 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// cannot prevent a normal index. Never retry cancellation.
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
 			options.extraction = nil
+			if options.IndexMisses != nil {
+				*options.IndexMisses = []IndexMiss{}
+			}
 			snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
 		}
 	}
@@ -909,7 +915,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 			_ = writeSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot})
 		}
 		if options.IndexFilesReused != nil {
-			*options.IndexFilesReused = stats.ParsedFiles
+			*options.IndexFilesReused = stats.Files
 		}
 		return snapshot, true, nil
 	}

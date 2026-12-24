@@ -31,6 +31,7 @@ type indexFlags struct {
 }
 
 type indexResponse struct {
+	FilesNotReused  []sem.IndexMiss        `json:"files_not_reused"`
 	PhaseTimings    sem.IndexTimings       `json:"phase_timings_ms"`
 	FormatVersion   int                    `json:"format_version"`
 	Provider        string                 `json:"provider"`
@@ -99,9 +100,11 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		return errors.New("index requires --cache-dir or ENTIRE_PLUGIN_DATA_DIR: this platform has no resolvable per-user cache directory")
 	}
 	var reused int
+	var misses []sem.IndexMiss
 	var timings sem.IndexTimings
 	snapOptions := sem.ProviderSnapshotOptions{
 		IndexFilesReused: &reused,
+		IndexMisses:      &misses,
 		IndexTimings:     &timings,
 		NoNetwork:        true,
 		Profile:          profile,
@@ -162,6 +165,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		Tree:            header.Tree,
 		Profile:         header.Profile,
 		FilesReused:     reused,
+		FilesNotReused:  misses,
 		PhaseTimings:    timings,
 		IndexCacheHit:   cacheHit,
 		IndexLatencyMS:  time.Since(started).Milliseconds(),
@@ -273,6 +277,9 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 	t := r.PhaseTimings
 	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
 	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
+	for _, miss := range r.FilesNotReused {
+		fmt.Fprintf(w, "    %s (%s)\n", termsafe.Line(miss.Path), termsafe.Line(miss.Reason))
+	}
 	c := r.Counts
 	fmt.Fprintf(w, "  %s of %s files parsed · %s symbols · %s relations\n",
 		humanInt(int64(c.ParsedFiles)), humanInt(int64(c.Files)),

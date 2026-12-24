@@ -34,6 +34,7 @@ struct Source {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Cached {
+    vue: Option<Box<VueDeclaration>>,
     symbol: Symbol,
     local: bool,
     bodyless: bool,
@@ -55,6 +56,7 @@ struct Cached {
 impl Cached {
     fn restore(self) -> Symbol {
         let mut s = self.symbol;
+        s.vue = self.vue;
         s.local = self.local;
         s.bodyless = self.bodyless;
         s.source_start_byte = self.start;
@@ -78,6 +80,8 @@ impl Cached {
 
 #[derive(Serialize)]
 struct Metadata<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vue: Option<&'a VueDeclaration>,
     symbol: &'a Symbol,
     local: bool,
     bodyless: bool,
@@ -212,9 +216,7 @@ pub(crate) fn run() -> io::Result<()> {
             f.powershell = crate::parse(f).powershell;
         }
         if f.language == "Vue" {
-            let view = crate::fallback::vue::view(&f.content);
-            f.content = view.script;
-            f.script_sources = view.sources;
+            crate::apply_vue_view(f, syntax_only);
         } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
             crate::fallback::components::view(f).apply(f);
         }
@@ -254,7 +256,7 @@ pub(crate) fn run() -> io::Result<()> {
         }
         row(
             &mut out,
-            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len()}),
+            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
         )?;
         for s in &mut f.symbols {
             let cpp = s.cpp.as_deref();
@@ -262,6 +264,7 @@ pub(crate) fn run() -> io::Result<()> {
                 &mut out,
                 Metadata {
                     symbol: s,
+                    vue: s.vue.as_deref(),
                     local: s.local,
                     bodyless: s.bodyless,
                     start: s.source_start_byte,

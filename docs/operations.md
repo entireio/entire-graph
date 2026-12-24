@@ -216,10 +216,20 @@ and refreshes commit history. Files with diagnostics, registration aliases
 or unsupported private metadata may need a fresh parse. Spooling builds
 skip this optimization. The pack has a 64 MiB payload budget.
 
-The text summary and JSON `files_reused` count files whose declarations
-were reused. A complete snapshot hit reports all parsed files and sets
+The text summary and JSON `files_reused` count reused files.
+`files_not_reused` lists the remaining paths and reasons, including files
+retained for inventory only. A complete hit reports all files and sets
 `index_cache_hit`. Partial reuse leaves that flag false. `--force` bypasses
 both reads and refreshes the caches after a successful build.
+
+`phase_timings_ms` measures extraction through the last symbol, resolution
+through the last relation (including on-demand syntax scans), serialization
+of the snapshot and extraction pack including verification, and SQLite
+store publication or repair. Setup, inventory and finalization are outside
+these intervals. Run `python3 scripts/benchmark-commit-index.py` after
+`mise run build` to compare a one-line commit and a branch switch against
+forced builds in a disposable clone. The edit must take at most two thirds
+of the cold index time.
 
 A `--head` answer from `query`, `def`, `explain`, `neighbors` or `impact`
 names each file it located or quoted that differs in the working tree, with

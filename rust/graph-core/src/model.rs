@@ -17,7 +17,7 @@ pub struct CppMetadata {
     pub definition_name: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum VueDeclaration {
     Method {
         template: bool,

@@ -736,6 +736,7 @@ type ProviderSnapshotOptions struct {
 	IndexTimings *IndexTimings
 	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
 	IndexFilesReused *int
+	IndexMisses      *[]IndexMiss
 	extraction       *indexExtraction
 	overlay          *bodyOverlay
 	NoNetwork        bool
@@ -1964,6 +1965,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return nil
 		}
 
+		options.recordIndexMiss(result, engine)
 		if collectRust {
 			decoded.paths[result.path] = result.path
 			for i := range result.symbols {

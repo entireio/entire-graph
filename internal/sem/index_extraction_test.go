@@ -1,44 +1,93 @@
 package sem
 
 import (
-	"encoding/json"
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
+// Each step starts from the previous step's index. The force build writes to
+// its own directory so it can never repair state needed by the next step.
 func TestIndexExtractionAcrossCommitsAndBranches(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo, dir := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "caller.go", "package app\ntype T struct{}\nfunc Identity[T any](v T) T { return v }\nvar Hook = Target\nfunc Caller() { Target() }\n")
 	write(t, repo, "target.go", "package app\nfunc Target() {}\n")
-	write(t, repo, "lib.ts", "export function greet() { return 1 }\n")
+	write(t, repo, "lib.ts", "export default function greet() { return 1 }\n")
+	write(t, repo, "editor.vue", `<script setup lang="ts">
+import greet from './lib'
+</script>
+<template><button @click="greet">Hello</button></template>
+`)
 	ancestorTestCommit(t, repo, "base")
 	git(t, repo, "branch", "alternate")
-	var reused int
-	index := func(force bool, want int, version string) []byte {
+	steps := []struct {
+		name   string
+		edit   func()
+		reused int
+	}{
+		{"base", nil, 0},
+		{"one-line edit", func() { write(t, repo, "target.go", "package app\nfunc Renamed() {}\n") }, 4},
+		{"rename", func() { git(t, repo, "mv", "target.go", "other.go") }, 4},
+		{"delete", func() { git(t, repo, "rm", "other.go") }, 4},
+		{"new file", func() { write(t, repo, "new.go", "package app\nfunc Target() {}\n") }, 4},
+		{"branch switch", func() {
+			git(t, repo, "checkout", "alternate")
+			write(t, repo, "app.go", "package app\nfunc Alpha() { Target() }\nfunc Beta() {}\n")
+		}, 3},
+	}
+	index := func(t *testing.T, cache, version string, force bool, want int) {
 		t.Helper()
-		opts := ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: force, IndexFilesReused: &reused}
-		snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, opts, dir)
+		var reused int
+		var misses []IndexMiss
+		opts := ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: force, IndexFilesReused: &reused, IndexMisses: &misses}
+		header, hit, err := PreindexProviderSummary(t.Context(), repo, version, opts, cache)
 		if err != nil || hit || reused != want {
 			t.Fatalf("force=%v hit=%v reused=%d want=%d err=%v", force, hit, reused, want, err)
 		}
-		data, err := json.Marshal(newCachedSearchSnapshot(version, snap.Header.Commit, snap.Header.Tree, opts, snap))
-		if err != nil {
-			t.Fatal(err)
+		if len(misses)+reused != header.Stats.Files {
+			t.Fatalf("%d files, %d reused, misses %v", header.Stats.Files, reused, misses)
 		}
-		return data
+		for _, m := range misses {
+			if m.Path == "" || m.Reason == "" || force && m.Reason != "forced rebuild" {
+				t.Fatalf("unexpected miss %+v", m)
+			}
+		}
 	}
-	index(false, 0, "test")
-	// A declaration change changes resolution even in the unchanged caller.
-	write(t, repo, "target.go", "package app\nfunc Renamed() {}\n")
-	ancestorTestCommit(t, repo, "rename target")
-	overlayEqual(t, index(false, 3, "test"), index(true, 0, "test"))
-	git(t, repo, "checkout", "alternate")
-	write(t, repo, "app.go", "package app\nfunc Alpha() { Target() }\nfunc Beta() {}\n")
-	ancestorTestCommit(t, repo, "change caller on alternate")
-	overlayEqual(t, index(false, 2, "test"), index(true, 0, "test"))
-	index(false, 0, "other-version")
+	for _, step := range steps {
+		if !t.Run(step.name, func(t *testing.T) {
+			if step.edit != nil {
+				step.edit()
+				ancestorTestCommit(t, repo, step.name)
+			}
+			index(t, dir, "test", false, step.reused)
+			fresh := t.TempDir()
+			index(t, fresh, "test", true, 0)
+			entries, err := filepath.Glob(filepath.Join(fresh, "search", "*", strings.Repeat("?", 64)+".json.gz"))
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("force entries %v: %v", entries, err)
+			}
+			rel, err := filepath.Rel(fresh, entries[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := func(root string) []byte {
+				b, err := os.ReadFile(filepath.Join(root, rel))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			if !bytes.Equal(read(dir), read(fresh)) {
+				t.Fatal("persisted snapshot differs from --force")
+			}
+		}) {
+			return
+		}
+	}
+	index(t, dir, "other-version", false, 0)
 }
 
 func TestIndexExtractionCorruptPack(t *testing.T) {

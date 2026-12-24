@@ -9,6 +9,12 @@ import (
 	"strings"
 )
 
+// IndexMiss explains why an indexed path did not reuse a prior extraction.
+type IndexMiss struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 // Pack the companion's input frames together to avoid an open and a rename
 // per source file. Each frame set is independently addressed by the exact
 // input bytes, including the path (symbol identities are path dependent).
@@ -19,11 +25,15 @@ type indexExtraction struct {
 	force          bool
 	previous, next map[string]declarationFrames
 	keys           map[string]string
+	misses         map[string]string
+	unavailable    string
 	reused         int
 	size           int
 }
 
 type declarationFrames struct {
+	Input    string
+	Excluded string
 	Language string
 	Rows     []byte
 	Facts    []byte
@@ -52,6 +62,8 @@ func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opt
 func (c *indexExtraction) start() {
 	c.next = make(map[string]declarationFrames)
 	c.keys = make(map[string]string)
+	c.misses = make(map[string]string)
+	c.unavailable = "no compatible extraction cache"
 	if c.force {
 		return
 	}
@@ -60,6 +72,7 @@ func (c *indexExtraction) start() {
 		return
 	}
 	defer f.Close()
+	c.unavailable = "unreadable extraction cache"
 	z, err := gzip.NewReader(f)
 	if err != nil {
 		return
@@ -68,6 +81,8 @@ func (c *indexExtraction) start() {
 	limited := &io.LimitedReader{R: z, N: 2 * maxExtractionBytes}
 	if decodeCacheValue(limited, &c.previous) != nil || limited.N == 0 {
 		c.previous = nil
+	} else {
+		c.unavailable = ""
 	}
 }
 
@@ -85,44 +100,62 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		return declarationFrames{}, false
 	}
 	h := sha256.New()
+	writeCacheKeyString(h, "namespace", c.entry.relative)
 	writeCacheKeyString(h, "path", r.path)
 	writeCacheKeyString(h, "language", r.language)
 	writeCacheKeyString(h, "source", r.source)
 	key := cacheDigest(h.Sum(nil)).String()
-	if (r.language == "Vue" || r.language == "JavaScript" || r.language == "TypeScript") && mayHaveVueDeclarations(r.path, r.source) {
-		return declarationFrames{}, false
-	}
 	c.keys[r.path] = key
-	d, ok := c.previous[key]
-	if !ok || d.Language == "" || d.checksum(key) != d.Digest {
-		return declarationFrames{}, false
+	path := rustWirePath(r.path)
+	d, ok := c.previous[path]
+	switch {
+	case c.force:
+		c.misses[r.path] = "forced rebuild"
+	case c.unavailable != "":
+		c.misses[r.path] = c.unavailable
+	case !ok:
+		c.misses[r.path] = "path absent from previous index"
+	case d.Input != key:
+		c.misses[r.path] = "content or language changed"
+	case d.Excluded != "":
+		c.misses[r.path] = d.Excluded
+	case d.Language == "" || d.checksum(key) != d.Digest:
+		c.misses[r.path] = "invalid cached extraction"
+	default:
+		c.next[path] = d
+		c.size += len(d.Rows) + len(d.Facts)
+		c.reused++
+		return d, true
 	}
-	c.next[key] = d
-	c.size += len(d.Rows) + len(d.Facts)
-	c.reused++
-	return d, true
+	return declarationFrames{}, false
+}
+
+func (c *indexExtraction) exclude(path, reason string) {
+	if key, ok := c.keys[path]; ok {
+		c.next[rustWirePath(path)] = declarationFrames{Input: key, Excluded: reason}
+	}
 }
 
 func (c *indexExtraction) capture(r providerFileResult, rows *bytes.Buffer) {
-	key, ok := c.keys[r.path]
-	if !ok || r.reused || c.size+rows.Len() > maxExtractionBytes {
+	if c.size+rows.Len() > maxExtractionBytes {
+		c.exclude(r.path, "extraction cache size limit")
 		return
 	}
-	d := declarationFrames{Language: r.language, Rows: rows.Bytes()}
+	key := c.keys[r.path]
+	d := declarationFrames{Input: key, Language: r.language, Rows: rows.Bytes()}
 	d.Digest = d.checksum(key)
-	c.next[key] = d
-	c.size += len(d.Rows) + len(d.Facts)
+	c.next[rustWirePath(r.path)] = d
+	c.size += len(d.Rows)
 }
 
 func (c *indexExtraction) addFacts(path string, facts []byte) {
-	key := c.keys[path]
-	d, ok := c.next[key]
-	if !ok || c.size+len(facts) > maxExtractionBytes {
+	d, ok := c.next[path]
+	if !ok || d.Excluded != "" || c.size+len(facts) > maxExtractionBytes {
 		return
 	}
 	d.Facts = facts
-	d.Digest = d.checksum(key)
-	c.next[key] = d
+	d.Digest = d.checksum(d.Input)
+	c.next[path] = d
 	c.size += len(facts)
 }
 
@@ -132,10 +165,33 @@ func (c *indexExtraction) publish(h SnapshotHeader) {
 	}
 	// Reparse diagnostic-producing files to preserve ordering and scope.
 	for _, f := range h.PartialFailures {
-		delete(c.next, c.keys[f.FilePath])
+		c.exclude(f.FilePath, "previous diagnostic "+f.Code)
 	}
 	for _, w := range h.Warnings {
-		delete(c.next, c.keys[w.FilePath])
+		c.exclude(w.FilePath, "previous warning "+w.Code)
 	}
 	_ = c.entry.write("extraction", c.next)
+}
+
+func (opts ProviderSnapshotOptions) recordIndexMiss(r providerFileResult, engine string) {
+	if opts.IndexMisses == nil || r.reused {
+		return
+	}
+	reason := "extraction cache unavailable"
+	switch {
+	case !r.parsed:
+		reason = "inventory only"
+		if len(r.failures) > 0 {
+			reason = r.failures[0].Code
+		}
+	case opts.ForceRebuild:
+		reason = "forced rebuild"
+	case engine == "":
+		reason = "rollback engine"
+	case opts.indexSpool.active():
+		reason = "memory-bounded build"
+	case opts.extraction != nil && opts.extraction.misses[r.path] != "":
+		reason = opts.extraction.misses[r.path]
+	}
+	*opts.IndexMisses = append(*opts.IndexMisses, IndexMiss{Path: r.path, Reason: reason})
 }

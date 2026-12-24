@@ -185,6 +185,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 // The private fields below are consumed by search, SCIP and SQLite caches.
 // They must never become part of the public SymbolRecord serialization.
 type rustSymbol struct {
+	Vue                           json.RawMessage `json:"Vue,omitempty"`
 	Symbol                        SymbolRecord
 	Local, Bodyless, Linkage      bool
 	Start, End, Line, Declaration int
@@ -248,6 +249,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		if r.file != nil {
 			var f struct {
 				ID, Language string
+				VueMetadata  bool `json:"vue_metadata"`
 				Unclassified bool
 				Count        *int
 			}
@@ -269,16 +271,23 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 			r.file.Language, r.language = f.Language, f.Language
 			var rows bytes.Buffer
 			encoder := json.NewEncoder(&rows)
-			cacheable := p.extraction != nil && r.parsed && !r.reused && f.Language != "Vue"
+			cacheable := p.extraction != nil && r.parsed && !r.reused
+			if cacheable && !f.VueMetadata && (f.Language == "Vue" || f.Language == "JavaScript" || f.Language == "TypeScript") {
+				p.extraction.exclude(r.path, "companion lacks Vue metadata")
+				cacheable = false
+			}
 			for i := 0; i < *f.Count; i++ {
 				var m rustSymbol
 				if err := p.decode(ctx, &m); err != nil {
 					return err
 				}
-				// Registration aliases depend on other files. Vue declarations
-				// also have private metadata absent from the companion protocol.
+				// Registration aliases depend on other files.
 				if cacheable {
-					if len(m.Symbol.Aliases) > 0 || encoder.Encode(m) != nil {
+					if len(m.Symbol.Aliases) > 0 {
+						p.extraction.exclude(r.path, "aliases depend on other files")
+						cacheable = false
+					} else if encoder.Encode(m) != nil {
+						p.extraction.exclude(r.path, "metadata encoding failed")
 						cacheable = false
 					}
 				}
@@ -365,7 +374,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			if p.extraction == nil || !p.full || finished != p.count {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust file facts")
 			}
-			p.extraction.addFacts(rustHostPath(row.Path), row.Facts)
+			p.extraction.addFacts(row.Path, row.Facts)
 		case "flow":
 			if !p.full || row.FlowFile <= finished || row.FlowFile > p.count || row.Type != "DATA_FLOWS" || row.FromID == "" || row.ToID == "" || len(row.Evidence) != 1 || row.EvidenceDropped != 0 {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust flow")
