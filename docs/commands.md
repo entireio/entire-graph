@@ -12,6 +12,11 @@ Pass `--repo .` (or a path) when running outside an Entire session.
 Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
+Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
+`def`, `explain`, `symbols`, `edges`, `snapshot`, `index`, `context`, `store`,
+`health`, `diff`, `commit`, `checkpoint` and `risk`) takes the same repeatable
+`--ignore-file` and `--include-file` inputs, so a command reads the index that
+was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
