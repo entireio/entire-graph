@@ -868,3 +868,27 @@ fn semicolon_free_module_code_reads_for_the_file() {
     );
     assert_eq!(rows, want(&["file:src/u.ts READS_FIELD LIMIT"]));
 }
+
+// A block-scoped local hides the constant only inside its block; the object
+// of `export default` is module code, not an export list.
+#[test]
+fn block_locals_and_default_exports_keep_their_reads() {
+    let rows = edges_shown(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\nexport const ROUTES = 2;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT, ROUTES } from \"./c\";\nexport function read() { { let LIMIT = 2; use(LIMIT); } return LIMIT; }\nexport function inner() { if (x) { const LIMIT = 3; return LIMIT; } return 0; }\nexport default {\n  routes: ROUTES,\n};\n",
+            ),
+        ],
+        true,
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "file:src/u.ts READS_FIELD src/c.ts:ROUTES",
+            "read READS_FIELD src/c.ts:LIMIT",
+        ])
+    );
+}

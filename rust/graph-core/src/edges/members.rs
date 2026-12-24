@@ -803,7 +803,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             let root = spelling.split('.').next().unwrap_or(&spelling);
             if scopes
                 .iter()
-                .any(|scope| shadowed(&self.masked, scope, root, &self.callables))
+                .any(|scope| covers(&shadowed(&self.masked, scope, root, &self.callables), at))
             {
                 continue;
             }
@@ -1122,9 +1122,12 @@ impl<'p, 'a> Pass<'p, 'a> {
                     "Java" | "C#" => self.member_constant(from, owner, name, m.start()),
                     // A parameter or local named like the import hides it.
                     _ if cursor.enclosing().any(|scope| {
-                        *hidden
-                            .entry((scope.id.as_str(), owner))
-                            .or_insert_with(|| shadowed(&masked, scope, owner, &callables))
+                        covers(
+                            hidden
+                                .entry((scope.id.as_str(), owner))
+                                .or_insert_with(|| shadowed(&masked, scope, owner, &callables)),
+                            m.start(),
+                        )
                     }) =>
                     {
                         continue;
@@ -1136,9 +1139,12 @@ impl<'p, 'a> Pass<'p, 'a> {
                 // function a closure captures from, can declare the name.
                 if lang == "PHP"
                     || cursor.enclosing().any(|scope| {
-                        *hidden
-                            .entry((scope.id.as_str(), name))
-                            .or_insert_with(|| shadowed(&masked, scope, name, &callables))
+                        covers(
+                            hidden
+                                .entry((scope.id.as_str(), name))
+                                .or_insert_with(|| shadowed(&masked, scope, name, &callables)),
+                            m.start(),
+                        )
                     })
                 {
                     continue;
@@ -1303,23 +1309,32 @@ fn decorator(s: &Symbol) -> bool {
 // Bindings inside a callable nested in `from` are that callable's own, so
 // occurrences within `nested` (absolute byte ranges) are skipped; a nested
 // callable's own name, at the start of its range, still counts.
-fn shadowed(masked: &str, from: &Symbol, name: &str, nested: &[(usize, usize)]) -> bool {
+fn shadowed(
+    masked: &str,
+    from: &Symbol,
+    name: &str,
+    nested: &[(usize, usize)],
+) -> Vec<(usize, usize)> {
+    let scope = (
+        from.source_start_byte,
+        from.source_end_byte.min(masked.len()),
+    );
     if from
         .parameter_names
         .as_ref()
         .is_some_and(|p| p.iter().any(|n| n == name))
     {
-        return true;
+        return vec![scope];
     }
-    let Some(body) = masked.get(from.source_start_byte..from.source_end_byte.min(masked.len()))
-    else {
-        return false;
+    let Some(body) = masked.get(scope.0..scope.1) else {
+        return Vec::new();
     };
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$';
-    body.match_indices(name).any(|(i, _)| {
+    let mut ranges = Vec::new();
+    for (i, _) in body.match_indices(name) {
         let b = body.as_bytes();
         if i > 0 && word(b[i - 1]) || b.get(i + name.len()).copied().is_some_and(word) {
-            return false;
+            continue;
         }
         // `nested` is sorted by start: only callables that start inside
         // `from` and before the occurrence can hold it.
@@ -1327,15 +1342,15 @@ fn shadowed(masked: &str, from: &Symbol, name: &str, nested: &[(usize, usize)]) 
         let lo = nested.partition_point(|&(start, _)| start <= from.source_start_byte);
         let hi = nested.partition_point(|&(start, _)| start < at);
         if nested[lo..hi.max(lo)].iter().any(|&(_, end)| at < end) {
-            return false;
+            continue;
         }
         let before = body[..i].trim_end();
         let after = body[i + name.len()..].trim_start();
-        let declared = ["const", "let", "var"].iter().any(|k| {
+        let keyword_before = |k: &str| {
             before
                 .strip_suffix(k)
                 .is_some_and(|p| !p.as_bytes().last().copied().is_some_and(word))
-        });
+        };
         // A typed local, `int LIMIT = 2;` or `for (int LIMIT : xs)`: a type
         // token before the name, and a declarator after it. A keyword before
         // the name, as in `return LIMIT;`, is a read.
@@ -1349,22 +1364,70 @@ fn shadowed(masked: &str, from: &Symbol, name: &str, nested: &[(usize, usize)]) 
             && !keyword(token)
             && (declarator || after.starts_with(':') && !after.starts_with("::"))
             || closes_type(before) && declarator;
-        // A parameter in the declaration's own header or a Go short
-        // variable declaration.
-        declared
+        // A parameter in the declaration's own header binds the whole
+        // callable; a binding position, not a default value: `(n = LIMIT)`
+        // reads the constant.
+        let parameter = i < body.find('{').unwrap_or(0)
+            && body[..i].contains('(')
+            && (before.ends_with('(')
+                || before.ends_with(',')
+                || before.ends_with("...")
+                // A typed parameter, `int LIMIT)`.
+                || !token.is_empty() && !keyword(token))
+            && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'));
+        if parameter || keyword_before("var") {
+            ranges.push(scope);
+        } else if keyword_before("const")
+            || keyword_before("let")
             || typed
             || after.starts_with(":=")
-            || i < body.find('{').unwrap_or(0)
-                && body[..i].contains('(')
-                // A binding position, not a default value: `(n = LIMIT)`
-                // reads the constant.
-                && (before.ends_with('(')
-                    || before.ends_with(',')
-                    || before.ends_with("...")
-                    // A typed parameter, `int LIMIT)`.
-                    || !token.is_empty() && !keyword(token))
-                && (after.starts_with(':') || after.starts_with(',') || after.starts_with(')'))
-    })
+        {
+            // A block-scoped binding hides the name from its declaration to
+            // the end of the innermost block around it.
+            ranges.push((at, block_end(masked.as_bytes(), scope, at)));
+        }
+    }
+    ranges
+}
+
+// The end of the innermost brace block around `at` inside `scope`, or the
+// end of the scope when `at` lies in none.
+fn block_end(b: &[u8], scope: (usize, usize), at: usize) -> usize {
+    let mut depth = 0usize;
+    let mut open = None;
+    for i in (scope.0..at).rev() {
+        match b[i] {
+            b'}' => depth += 1,
+            b'{' if depth > 0 => depth -= 1,
+            b'{' => {
+                open = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    if open.is_none() {
+        return scope.1;
+    }
+    let mut depth = 1usize;
+    for (i, &c) in b.iter().enumerate().take(scope.1).skip(at) {
+        match c {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    scope.1
+}
+
+// Whether `at` lies in one of the ranges where a binding hides a name.
+fn covers(ranges: &[(usize, usize)], at: usize) -> bool {
+    ranges.iter().any(|&(start, end)| start <= at && at < end)
 }
 
 // The trailing run of identifier bytes of `text`. Identifier bytes are ASCII,
@@ -1457,8 +1520,11 @@ fn module_import(masked: &str, at: usize) -> bool {
             b'{' if depth > 0 => depth -= 1,
             b'{' => {
                 let brace = floor + i;
+                // The braces of `import {` or `export {`, never the object
+                // of `export default {`.
                 let head = masked[..brace].rfind('\n').map_or(0, |i| i + 1);
-                return declares(masked[head.max(semi)..brace].trim_start());
+                let head = masked[head.max(semi)..brace].trim();
+                return word(head, "import") || head == "export";
             }
             _ => {}
         }
