@@ -105,6 +105,9 @@ var (
 // own incoming and outgoing edges, so it needs no second hop.
 // repo is the repository the verb loads.
 func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
+	if !focusableNames(flags.Symbol) {
+		return lookupFocus{}
+	}
 	types := []string{flags.Relation}
 	if flags.Relation == "CALLS" {
 		types = append(types, "CONSTRUCTS")
@@ -112,7 +115,7 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
 	return lookupFocus{
 		focus: sem.SnapshotFocus{
-			Names: normalFormSpellings(flags.Symbol),
+			Names: []string{flags.Symbol},
 			Hops:  []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}, testScopeHop},
 			File:  file,
 			Kind:  kind,
@@ -135,7 +138,7 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	// The two-hop sidecar view lacks incoming type and TESTS edges. An
 	// empty focus selects the full snapshot without allocating N hops.
-	if flags.deepImpact() {
+	if flags.deepImpact() || !focusableNames(flags.Symbol) {
 		return lookupFocus{}
 	}
 	hops := []sem.FocusHop{
@@ -157,7 +160,7 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	}
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
 	return lookupFocus{
-		focus: sem.SnapshotFocus{Names: normalFormSpellings(flags.Symbol), Hops: hops, Kinship: true, File: file, Kind: kind},
+		focus: sem.SnapshotFocus{Names: []string{flags.Symbol}, Hops: hops, Kinship: true, File: file, Kind: kind},
 		resolvesExactly: func(snapshot sem.ProviderSnapshot) bool {
 			return symbolResolvesExactly(snapshot, flags.Symbol, flags.File, flags.Line, flags.Kind)
 		},
@@ -169,11 +172,12 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 // members. One snapshot answers all the names, so it is kept only when every
 // one of them resolves exactly.
 func defLookupFocus(flags defFlags, names []string) lookupFocus {
+	if !focusableNames(names...) {
+		return lookupFocus{}
+	}
 	var forms []string
 	for _, name := range names {
-		for _, form := range defQualifiedNameForms(name) {
-			forms = append(forms, normalFormSpellings(form)...)
-		}
+		forms = append(forms, defQualifiedNameForms(name)...)
 	}
 	return lookupFocus{
 		focus: sem.SnapshotFocus{
