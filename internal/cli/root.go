@@ -575,6 +575,10 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if err != nil {
 		return err
 	}
+	flags.Workers, err = opts.Env.resolveWorkers(flags.Workers)
+	if err != nil {
+		return err
+	}
 	if len(rest) != 0 {
 		return unexpectedArgumentsError(mode, opts.Version, rest)
 	}
@@ -1144,8 +1148,6 @@ func parseProfile(value string) (sem.Profile, error) {
 	}
 }
 
-const envWorkers = "ENTIRE_GRAPH_WORKERS"
-
 func workerFlagValue(args []string, index int) (int, int, error) {
 	value, next, err := searchFlagValue(args, index)
 	if err != nil {
@@ -1163,11 +1165,9 @@ func parseWorkers(source, value string) (int, error) {
 	return n, nil
 }
 
-func resolveWorkers(flag int) (int, error) {
-	if flag == 0 {
-		if value := os.Getenv(envWorkers); value != "" {
-			return parseWorkers(envWorkers, value)
-		}
+func (env EntireEnv) resolveWorkers(flag int) (int, error) {
+	if flag == 0 && env.Workers != "" {
+		return parseWorkers(envWorkers, env.Workers)
 	}
 	return flag, nil
 }
@@ -1259,9 +1259,7 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 			rest = append(rest, args[i])
 		}
 	}
-	var err error
-	flags.Workers, err = resolveWorkers(flags.Workers)
-	return flags, rest, err
+	return flags, rest, nil
 }
 
 func parseCommonFlags(args []string) (commonFlags, []string, error) {

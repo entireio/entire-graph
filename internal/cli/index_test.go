@@ -218,14 +218,36 @@ func TestParseWorkerLimits(t *testing.T) {
 		{"", []string{"--workers", "many"}, 0, true},
 		{"", []string{"--workers"}, 0, true},
 	} {
-		t.Setenv(envWorkers, tc.env)
+		env := EntireEnv{Workers: tc.env}
 		index, rest, err := parseIndexFlags(tc.args)
+		if err == nil {
+			index.Workers, err = env.resolveWorkers(index.Workers)
+		}
 		if (err != nil) != tc.invalid || len(rest) != 0 || index.Workers != tc.want {
 			t.Errorf("index %+v: workers=%d rest=%v err=%v", tc, index.Workers, rest, err)
 		}
 		stream, rest, err := parseProviderFlags(tc.args)
+		if err == nil {
+			stream.Workers, err = env.resolveWorkers(stream.Workers)
+		}
 		if (err != nil) != tc.invalid || len(rest) != 0 || stream.Workers != tc.want {
 			t.Errorf("stream %+v: workers=%d rest=%v err=%v", tc, stream.Workers, rest, err)
+		}
+	}
+}
+
+func TestWorkerFlagNormalization(t *testing.T) {
+	t.Setenv(envWorkers, "3")
+	if got := EnvFromOS().Workers; got != "3" {
+		t.Fatalf("workers environment = %q", got)
+	}
+	for _, command := range []string{"index", "health", "snapshot", "symbols", "edges"} {
+		args, err := normalizeCommandArgs(command, []string{"--workers=4"})
+		if err != nil || len(args) != 2 || args[0] != "--workers" || args[1] != "4" {
+			t.Errorf("%s: normalized %q, err %v", command, args, err)
+		}
+		if _, err := normalizeCommandArgs(command, []string{"--workers=4", "--workers", "2"}); err == nil {
+			t.Errorf("%s accepted duplicate --workers", command)
 		}
 	}
 }

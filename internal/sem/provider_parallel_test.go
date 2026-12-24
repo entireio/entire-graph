@@ -9,14 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
 func writeProviderParallelFixture(t *testing.T) string {
@@ -39,17 +36,24 @@ func UseThing() string { return NewThing("ok").Value }
 }
 
 func TestSnapshotWorkerCount(t *testing.T) {
-	limit := min(runtime.GOMAXPROCS(0), runtime.NumCPU())
-	want := limit
-	if physical := physicalcpu.Count(); physical > 0 {
-		want = min(physical, limit)
-	}
-	if got := snapshotWorkerCount(0); got != want {
-		t.Fatalf("automatic workers = %d, want %d", got, want)
-	}
-	for _, n := range []int{1, limit, limit + 1} {
-		if got := snapshotWorkerCount(n); got != min(n, limit) {
-			t.Fatalf("explicit %d workers = %d, want %d", n, got, min(n, limit))
+	for _, tc := range []struct{ requested, procs, logical, physical, want int }{
+		{0, 32, 32, 16, 16},
+		{0, 32, 32, 0, 32},
+		{0, 4, 32, 16, 4},
+		{0, 64, 32, 0, 32},
+		{24, 32, 32, 16, 24},
+		{48, 64, 32, 16, 32},
+		{32, 8, 32, 16, 8},
+		{1, 32, 32, 16, 1},
+	} {
+		got := chooseWorkers(tc.requested, tc.procs, tc.logical, func() int {
+			if tc.requested > 0 {
+				t.Fatal("explicit worker count probed topology")
+			}
+			return tc.physical
+		})
+		if got != tc.want {
+			t.Errorf("%+v: got %d workers", tc, got)
 		}
 	}
 }
@@ -451,10 +455,13 @@ func TestProviderFilePipelineIsolatesPanic(t *testing.T) {
 		var seen []string
 		err := runProviderFilePipeline(t.Context(), nil, paths, workers,
 			func(_ context.Context, i int, path string) providerFileResult {
-				if i == 1 {
-					panic("bad input")
-				}
-				return providerFileResult{index: i, path: path, parsed: true}
+				sc := sourceContext{key: "test", read: func(path string) (string, bool) {
+					if path == "bad.ts" {
+						panic("bad input")
+					}
+					return "export function f() {}", true
+				}}
+				return readProviderFile(t.Context(), sc, profileSpec{}, 512, i, path, true)
 			},
 			func(r providerFileResult) error {
 				if r.index != len(seen) {
@@ -464,6 +471,11 @@ func TestProviderFilePipelineIsolatesPanic(t *testing.T) {
 				if r.index == 1 {
 					if r.parsed || len(r.failures) != 1 || r.failures[0].FilePath != r.path || r.failures[0].Code != "E_PARSE_ERROR" {
 						t.Fatalf("bad failure result: %+v", r)
+					}
+					failure := r.failures[0]
+					if r.file == nil || r.file.Path != r.path || r.file.ID != fileID("test", r.path) || r.file.Language != "TypeScript" ||
+						failure.Language != r.file.Language || failure.EffectScope != EffectScopeFile || failure.Detail != "file worker panicked: bad input" {
+						t.Fatalf("incomplete file or diagnostic: %+v %+v", r.file, failure)
 					}
 				} else if !r.parsed || len(r.failures) != 0 {
 					t.Fatalf("lost adjacent file: %+v", r)
@@ -483,6 +495,9 @@ func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
 	// oversized files on both readers, alongside normal parsed inputs.
 	for i := range 512 {
 		body := "export function f() {}\n"
+		if i == 1 || i == 2 {
+			body = "export function increment(value: number) { return value + 1 }\n"
+		}
 		if i%3 == 0 {
 			body += "// " + string(bytes.Repeat([]byte("large"), 100)) + "\n"
 		}
@@ -490,10 +505,10 @@ func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
 	}
 	git(t, repo, "add", ".")
 	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
-	run := func(workers int) []byte {
+	run := func(profile Profile, workers int) []byte {
 		var out bytes.Buffer
 		enc := json.NewEncoder(&out)
-		opts := ProviderSnapshotOptions{Workers: workers, MaxParseBytes: 128, Profile: ProfileSyntaxOnly}
+		opts := ProviderSnapshotOptions{Workers: workers, MaxParseBytes: 128, Profile: profile}
 		if err := StreamSnapshot(t.Context(), repo, "test", opts, func(row any) error {
 			if summary, ok := row.(SnapshotSummary); ok {
 				if summary.Stats.Files != 512 || len(summary.PartialFailures) != 171 {
@@ -511,7 +526,13 @@ func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
 		}
 		return out.Bytes()
 	}
-	if !bytes.Equal(run(1), run(8)) {
-		t.Fatal("committed snapshot changed with worker count")
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFull} {
+		serial := run(profile, 1)
+		if !bytes.Equal(serial, run(profile, 8)) {
+			t.Fatalf("%s committed snapshot changed with worker count", profile)
+		}
+		if profile == ProfileFull && !bytes.Contains(serial, []byte(`"SIMILAR_TO"`)) {
+			t.Fatal("full profile did not exercise similarity resolution")
+		}
 	}
 }

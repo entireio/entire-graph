@@ -35,6 +35,23 @@ only `--workers`. This limits parser concurrency on larger machines but
 does not isolate CPUs from other processes. Absolute hashes include the
 temporary repository path and commit, so compare them within one run.
 
+### Measurements on the development host
+
+These are median cold index times across three pairs on an Intel Xeon
+W-3245 (16 physical cores, 32 logical CPUs, 96 GiB RAM, macOS 26.6.2).
+The baseline used the pre-change build at `ab3d865b5`. The parallel runs
+used explicit worker counts before the physical-core default was added.
+
+| Rules per file | Baseline 1 | Baseline 8 | Baseline speedup | Parallel 1 | Parallel 8 | Speedup | Matching snapshots |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 96 | 6.219 s | 3.321 s | 1.87× | 4.791 s | 1.978 s | 2.42× | 10/10 |
+| 256 | 12.314 s | 5.383 s | 2.29× | 10.668 s | 3.376 s | 3.16× | 10/10 |
+
+Only the 256-rule fixture met the 3× target. The eight-worker runs used
+7.51 and 14.67 CPU seconds respectively. Both comparisons used the same
+machine with a concurrency limit, so repeat them on the target hardware
+before extrapolating to a dedicated eight-core host.
+
 ## Provenance of measurement citations in code comments
 
 Comments in `internal/sem/` justify shipped defaults with named measurements: "R30PUB

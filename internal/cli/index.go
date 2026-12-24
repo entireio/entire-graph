@@ -58,6 +58,10 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if err != nil {
 		return err
 	}
+	flags.Workers, err = opts.Env.resolveWorkers(flags.Workers)
+	if err != nil {
+		return err
+	}
 	if len(rest) != 0 {
 		command := "index"
 		if health {
@@ -366,7 +370,5 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 			rest = append(rest, args[index])
 		}
 	}
-	var err error
-	flags.Workers, err = resolveWorkers(flags.Workers)
-	return flags, rest, err
+	return flags, rest, nil
 }

@@ -32,14 +32,18 @@ type providerFileResult struct {
 // Prefer one parser per physical core. Explicit limits can use sibling
 // hardware threads, still subject to the process and memory budgets.
 func snapshotWorkerCount(requested int) int {
-	limit := min(runtime.GOMAXPROCS(0), runtime.NumCPU())
+	return chooseWorkers(requested, runtime.GOMAXPROCS(0), runtime.NumCPU(), physicalcpu.Count)
+}
+
+func chooseWorkers(requested, procs, logical int, physical func() int) int {
+	limit := min(procs, logical)
 	if requested <= 0 {
-		requested = physicalcpu.Count()
+		requested = physical()
 	}
-	if requested > 0 {
-		return min(requested, limit)
+	if requested <= 0 {
+		return limit
 	}
-	return limit
+	return min(requested, limit)
 }
 
 func defaultProviderWorkerCount() int {
@@ -81,8 +85,26 @@ func processProviderFile(
 	return readProviderFile(ctx, sc, spec, maxParseBytes, index, path, false)
 }
 
-func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string, forRust bool) providerFileResult {
-	result := providerFileResult{index: index, path: path}
+func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string, forRust bool) (result providerFileResult) {
+	result = providerFileResult{index: index, path: path}
+	// Preserve the inventory even on a panic before the content is available.
+	// Never send partially populated symbols or resolver inputs to the reducer.
+	file := FileRecord{RecordType: "file", Path: path}
+	defer func() {
+		if reason := recover(); reason != nil {
+			if file.ID == "" {
+				file.ID = fileID(sc.key, path)
+				if file.Language == "" {
+					file.Language = "Unknown"
+				}
+			}
+			result = providerFileResult{index: index, path: path, file: &file, language: file.Language, failures: []PartialFailure{{
+				Code: "E_PARSE_ERROR", Severity: "warning", FilePath: path, Language: file.Language,
+				EffectScope: EffectScopeFile, EffectOnCompleteness: "file worker failed; semantic facts may be missing",
+				Detail: fmt.Sprintf("file worker panicked: %v", reason),
+			}}}
+		}
+	}()
 	// The worker context carries both the caller's cancellation and the
 	// pipeline's own (a reduce error, or shutdown). Every stop below drops the
 	// file whole; the pipeline then returns the context's error, so nothing a
@@ -103,6 +125,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// kept one, so it does not fall through to "unsupported" purely because
 	// of its size.
 	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
+	file.Language = pathSpec.language
 	if !pathKnown {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
@@ -117,6 +140,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				}
 			}
 		}
+		file.Language = routedLanguage.language
 		if !routedLanguageOK {
 			if hint := unsupportedLanguageHint(path); hint != "" {
 				result.failures = append(result.failures, PartialFailure{
@@ -265,7 +289,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if language == "Go" && !goFileMatchesDefaultBuild(path, content) {
 		return result
 	}
-	file := FileRecord{
+	file = FileRecord{
 		RecordType: "file",
 		ID:         fileID(sc.key, path),
 		Path:       path,
@@ -449,17 +473,7 @@ func runProviderFilePipeline(
 		}
 	}
 	return runIndexedPipeline(ctx, len(paths), workers,
-		func(workerCtx context.Context, index int) (result providerFileResult) {
-			// Isolate only the per-file callback. Reducer and transport
-			// errors must still abort the snapshot.
-			defer func() {
-				if recover() != nil {
-					result = providerFileResult{index: index, path: paths[index], failures: []PartialFailure{{
-						Code: "E_PARSE_ERROR", Severity: "warning", FilePath: paths[index],
-						EffectOnCompleteness: "file omitted because its worker panicked",
-					}}}
-				}
-			}()
+		func(workerCtx context.Context, index int) providerFileResult {
 			return process(workerCtx, index, paths[index])
 		},
 		func(_ int, result providerFileResult) error { return reduceOne(result) },

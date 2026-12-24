@@ -1742,13 +1742,13 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
 	// Limit Git readers before opening the source, then check headroom
 	// again with the file inventory resident before launching the parser.
+	readers := 1
 	if engine == "" {
 		workers = boundedProviderWorkerCount(workers)
-		options.Workers = 1
 	} else {
-		options.Workers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
+		readers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
 	}
-	sc, err := prepareSource(ctx, repo, options)
+	sc, err := prepareSourceWithReaders(ctx, repo, options, readers)
 	if err != nil {
 		return err
 	}
@@ -2429,6 +2429,10 @@ type SnapshotSummary struct {
 // prepareSource resolves repository identity, lists the source files, and
 // builds a per-file content reader without loading any content.
 func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOptions) (sourceContext, error) {
+	return prepareSourceWithReaders(ctx, repo, options, 1)
+}
+
+func prepareSourceWithReaders(ctx context.Context, repo string, options ProviderSnapshotOptions, readers int) (sourceContext, error) {
 	absRepo, err := filepath.Abs(repo)
 	if err != nil {
 		return sourceContext{}, err
@@ -2453,7 +2457,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		committedRevision = commit
 	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
-		workers:          options.Workers,
+		readers:          readers,
 		ignoreFiles:      options.IgnoreFiles,
 		includeFiles:     options.IncludeFiles,
 		cachePolicy:      options.cachePolicy,
@@ -14345,7 +14349,7 @@ func externalParts(id string) (string, string) {
 
 // sourceOptions are the listing and reading bounds openSource enforces.
 type sourceOptions struct {
-	workers      int
+	readers      int
 	ignoreFiles  []string
 	includeFiles []string
 	cachePolicy  *capturedIgnorePolicy
@@ -14533,7 +14537,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		prime := func(paths []string) error {
 			// Amortize startup over at least 256 inputs per process. Keep
 			// Git process and descriptor use bounded even on large hosts.
-			for len(batches) < min(4, options.workers, len(paths)/256) {
+			for len(batches) < min(4, options.readers, len(paths)/256) {
 				b, err := gitutil.NewBatchFileReader(ctx, repo, committedRevision)
 				if err != nil {
 					// Extra readers are optional. The first can serve every path.

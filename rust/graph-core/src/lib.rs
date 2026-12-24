@@ -51,15 +51,36 @@ fn parse(file: &File) -> Parsed {
 fn populate(inv: &mut Inventory) {
     extern "C" {
         fn graph_physical_cores() -> std::os::raw::c_uint;
+        fn graph_available_bytes() -> u64;
     }
-    // SAFETY: the shared topology probe takes no arguments and returns a count.
-    let physical = unsafe { graph_physical_cores() } as usize;
-    let workers = if physical == 0 {
-        available_workers()
+    // SAFETY: both OS probes take no arguments and return scalar counts.
+    let (physical, bytes) = unsafe { (graph_physical_cores() as usize, graph_available_bytes()) };
+    let limit = available_workers();
+    let cores = if physical == 0 {
+        limit
     } else {
-        physical
+        physical.min(limit)
     };
-    populate_with_options(inv, workers, false)
+    populate_with_options(inv, standalone_workers(cores, bytes), false)
+}
+
+fn standalone_workers(cores: usize, available: u64) -> usize {
+    // As in the host, reserve four maximum-size inputs per worker for
+    // parsing and scratch. Keep the old cap if headroom is unknown.
+    let limit = if available == 0 {
+        8
+    } else {
+        (available / (4 * inventory::LIMIT as u64)).max(1)
+    };
+    (cores as u64).min(limit) as usize
+}
+
+#[test]
+fn standalone_limits_parse_memory() {
+    assert_eq!(standalone_workers(16, 0), 8);
+    assert_eq!(standalone_workers(16, 1), 1);
+    assert_eq!(standalone_workers(16, 48 << 20), 3);
+    assert_eq!(standalone_workers(16, 1 << 30), 16);
 }
 
 fn available_workers() -> usize {
@@ -139,7 +160,7 @@ fn populate_stream<R>(
 ) -> R {
     let key = &inv.key;
     let full = inv.full;
-    inv.workers = workers.clamp(1, available_workers());
+    inv.workers = workers.max(1);
     let grouped = inv.workers > 1;
     let mut retry = Vec::new();
     let mut warnings = Vec::new();

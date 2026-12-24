@@ -116,7 +116,7 @@ pub(crate) fn run() -> io::Result<()> {
     let mut manifests = std::collections::BTreeMap::new();
     crate::populate_stream(
         &mut inv,
-        req.workers,
+        req.workers.clamp(1, crate::available_workers()),
         syntax_only,
         |send| -> io::Result<()> {
             let mut index = 0;
@@ -191,32 +191,10 @@ pub(crate) fn run() -> io::Result<()> {
         if f.skip {
             continue;
         }
-        // The host caches declarations, but command nodes belong to the source view.
-        if !syntax_only && f.language == "PowerShell" {
-            f.powershell = crate::parse(f).powershell;
+        if let Some(err) = crate::process_guarded(f, |f| restore_cached(f, syntax_only).err()) {
+            return Err(err);
         }
-        if f.language == "Vue" {
-            let view = crate::fallback::vue::view(&f.content);
-            f.content = view.script;
-            f.script_sources = view.sources;
-        } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
-            crate::fallback::components::view(f).apply(f);
-        }
-        if !syntax_only {
-            if matches!(f.language.as_str(), "COBOL" | "Fortran") {
-                f.legacy = Some(crate::legacy::cached_references(f)?);
-            } else if f.language == "Solidity" {
-                // Import bindings and call sites are private to the AST walk,
-                // outside the provider's cached declaration metadata.
-                let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
-                f.solidity = parsed.solidity;
-                if f.solidity.is_none() {
-                    f.failures.extend(parsed.failures);
-                }
-            }
-            crate::syntax::js_scopes::check_truncation(f);
-            inv.failures.append(&mut f.failures);
-        }
+        inv.failures.append(&mut f.failures);
     }
     crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
@@ -296,4 +274,33 @@ pub(crate) fn run() -> io::Result<()> {
         serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings}),
     )?;
     out.flush()
+}
+
+fn restore_cached(f: &mut File, syntax_only: bool) -> io::Result<()> {
+    // The host caches declarations, but command nodes belong to the source view.
+    if !syntax_only && f.language == "PowerShell" {
+        f.powershell = crate::parse(f).powershell;
+    }
+    if f.language == "Vue" {
+        let view = crate::fallback::vue::view(&f.content);
+        f.content = view.script;
+        f.script_sources = view.sources;
+    } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
+        crate::fallback::components::view(f).apply(f);
+    }
+    if !syntax_only {
+        if matches!(f.language.as_str(), "COBOL" | "Fortran") {
+            f.legacy = Some(crate::legacy::cached_references(f)?);
+        } else if f.language == "Solidity" {
+            // Import bindings and call sites are private to the AST walk,
+            // outside the provider's cached declaration metadata.
+            let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
+            f.solidity = parsed.solidity;
+            if f.solidity.is_none() {
+                f.failures.extend(parsed.failures);
+            }
+        }
+        crate::syntax::js_scopes::check_truncation(f);
+    }
+    Ok(())
 }
