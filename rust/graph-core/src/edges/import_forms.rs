@@ -877,7 +877,7 @@ fn crate_in_a_binary_names_the_binary_root() {
         ),
         (
             "src/main.rs",
-            "fn start() {}\nfn main() { crate::start(); }",
+            "fn start() {}\nfn main() { crate::start(); }\nfn lib() { app::start(); }",
         ),
     ];
     let rows = snapshot(&files, true);
@@ -888,10 +888,78 @@ fn crate_in_a_binary_names_the_binary_root() {
         "src/main.rs:function:start",
     );
     absent(&rows, "CALLS", "function:main", "src/lib.rs:function:start");
+    // The package name in a binary is the library crate.
+    resolved(&rows, "CALLS", "function:lib", "src/lib.rs:function:start");
+    assert!(
+        edge(&rows, "CALLS", "function:lib", "src/main.rs:function:start")
+            .is_none_or(|r| r.resolution != "import_resolved")
+    );
     resolved(
         &rows,
         "CALLS",
         "function:lib_run",
         "src/lib.rs:function:start",
+    );
+}
+
+#[test]
+fn crate_in_a_separate_target_names_that_target() {
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", "pub fn start() {}\npub fn helper() {}"),
+        (
+            "src/bin/tool.rs",
+            "fn start() {}\nfn main() { crate::start(); crate::helper(); }",
+        ),
+        (
+            "tests/it.rs",
+            "fn helper() {}\n#[test]\nfn works() { crate::helper(); crate::start(); }",
+        ),
+    ];
+    let rows = snapshot(&files, true);
+    resolved(
+        &rows,
+        "CALLS",
+        "function:main",
+        "src/bin/tool.rs:function:start",
+    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:main",
+        "src/lib.rs:function:helper"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+    resolved(
+        &rows,
+        "CALLS",
+        "function:works",
+        "tests/it.rs:function:helper",
+    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:works",
+        "src/lib.rs:function:start"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+}
+
+#[test]
+fn crate_paths_resolve_without_a_manifest() {
+    let files = [
+        (
+            "src/lib.rs",
+            "mod jobs;\npub fn run() { crate::jobs::enqueue(); }",
+        ),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+        ("src/other.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    resolved(
+        &rows,
+        "CALLS",
+        "function:run",
+        "src/jobs.rs:function:enqueue",
     );
 }

@@ -197,9 +197,10 @@ impl Registry {
             let package = package.to_owned();
             if !current.is_empty() {
                 this.modules.entry(current.clone()).or_insert(i);
-                if current == package {
-                    this.crate_roots.insert(file.path.clone(), i);
-                }
+            }
+            // A binary, test, example or bench target is its own crate.
+            if current == package || this.separate_target(&file.path) {
+                this.crate_roots.insert(file.path.clone(), i);
             }
             let source = String::from_utf8_lossy(&file.content);
             // A file outside every source root has no module path to extend.
@@ -264,6 +265,17 @@ impl Registry {
         this
     }
 
+    // A file outside every library source root (tests/, examples/, benches/)
+    // or a binary root under src/bin/ is the root of its own crate.
+    fn separate_target(&self, path: &str) -> bool {
+        let rooted = path.starts_with("src/")
+            || self
+                .roots
+                .iter()
+                .any(|(root, _)| path.starts_with(root.as_str()));
+        !rooted || re!(r"(?:^|/)src/bin/(?:[^/]+\.rs|[^/]+/main\.rs)$").is_match(path)
+    }
+
     fn context(&self, path: &str) -> (String, &str) {
         let Some((rel, package)) = self
             .roots
@@ -313,6 +325,15 @@ impl Registry {
         // dependency key that renames a package means only that package.
         let renamed = self.renames.get(package).and_then(|r| r.get(head));
         let mut key = match head {
+            // In a separate target `crate` is that file; its submodules are
+            // not mapped, so an exact lookup below it has no answer.
+            "crate" if exact && self.separate_target(path) => {
+                return if rest.is_empty() {
+                    self.crate_roots.get(path).copied()
+                } else {
+                    None
+                };
+            }
             "crate" => join(package, rest),
             "self" | "super" if spec.contains("::") => relative(&current, spec),
             _ if !absolute
@@ -338,7 +359,9 @@ impl Registry {
         // prefix, finally remove an item name and try its enclosing module.
         for _ in 0..256 {
             if let Some(&i) = self.modules.get(&key) {
-                if key == package {
+                // Only `crate`, `self` or `super` name the importing root; the
+                // package name from main.rs is the library crate.
+                if key == package && matches!(head, "crate" | "self" | "super") {
                     if let Some(&own) = self.crate_roots.get(path) {
                         return Some(own);
                     }
