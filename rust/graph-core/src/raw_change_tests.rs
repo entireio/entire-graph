@@ -1939,6 +1939,22 @@ fn reordering_members_changes_the_container() {
             .map(|(_, _, k)| k.clone())
     };
     assert_ne!(container(&replies[0]), container(&replies[1]));
+    // The documented exception: renaming a member also changes the container,
+    // since the member's name marks its place.
+    let renamed = parse(
+        "Go",
+        "p.go",
+        &[go.to_owned(), go.replacen("\tA int", "\tC int", 1)],
+    );
+    assert_ne!(container(&renamed[0]), container(&renamed[1]));
+    // An edit inside a member's body leaves the container alone.
+    let java = "class T {\n    int m() {\n        return 1;\n    }\n}\n";
+    let edited = parse(
+        "Java",
+        "T.java",
+        &[java.to_owned(), java.replacen("return 1", "return 2", 1)],
+    );
+    assert_eq!(container(&edited[0]), container(&edited[1]));
 }
 
 // Many Svelte block tags scan in linear time.
