@@ -146,7 +146,13 @@ fn balanced_from(
             if regex && b == b'/' && last == b'}' {
                 return None;
             }
-            if regex && b == b'/' && (regex_may_start(last) || after_keyword(src, j)) {
+            // After a postfix `++` or `--` a `/` divides: nothing increments
+            // a regex.
+            let postfix = {
+                let before = src[..j].trim_ascii_end();
+                before.ends_with(b"++") || before.ends_with(b"--")
+            };
+            if regex && b == b'/' && !postfix && (regex_may_start(last) || after_keyword(src, j)) {
                 j = regex_end(src, j)?;
                 last = b'/';
                 continue;

@@ -2,6 +2,7 @@ package sem
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -167,5 +168,53 @@ func TestAnalyzeLabelsGeneratedFiles(t *testing.T) {
 		if strings.Contains(out.String(), "(Go, generated)") != tc.generated || strings.Contains(out.String(), GeneratedFileCode) {
 			t.Fatalf("%q: text output:\n%s", tc.header, out.String())
 		}
+	}
+}
+
+// A call to a function-like macro a repository header defines may stringify
+// its arguments, so its spacing counts; a function a header declares does not.
+func TestAnalyzeKeepsSpacingInRepositoryMacroCalls(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "include/render.h", "#define render(x) #x\nint helper(int a);\n")
+	base := "#include \"render.h\"\n\nconst char *f(int a, int b) {\n\treturn render(a + b);\n}\n\nint g(int a) {\n\treturn helper(a+1);\n}\n"
+	write(t, repo, "a.c", base)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	for _, tc := range []struct{ from, to, want string }{
+		{"render(a + b)", "render(a+b)", "body_changed function f"},
+		{"helper(a+1)", "helper(a + 1)", ""},
+	} {
+		write(t, repo, "a.c", strings.Replace(base, tc.from, tc.to, 1))
+		git(t, repo, "commit", "-am", tc.to)
+		result, err := AnalyzeGitRange(t.Context(), repo, "HEAD~1", "HEAD", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, file := range result.Files {
+			for _, change := range file.Changes {
+				got = append(got, change.Type+" "+change.Kind+" "+change.Name)
+			}
+		}
+		if strings.Join(got, "\n") != tc.want {
+			t.Errorf("%s -> %s: changes = %q, want %q", tc.from, tc.to, got, tc.want)
+		}
+		write(t, repo, "a.c", base)
+		git(t, repo, "commit", "-am", "restore")
+	}
+}
+
+func TestHeaderMacrosValue(t *testing.T) {
+	if got := headerMacrosValue([][]string{{"a", "b"}, {"b", "c"}}, nil); got != "a,b,c" {
+		t.Fatalf("value = %q", got)
+	}
+	if got := headerMacrosValue(nil, errors.New("grep failed")); got != "*" {
+		t.Fatalf("failed lookup = %q", got)
+	}
+	if got := headerMacrosValue([][]string{{strings.Repeat("m", maxHeaderMacrosBytes+1)}}, nil); got != "*" {
+		t.Fatalf("oversized list = %q", got)
 	}
 }

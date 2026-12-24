@@ -13,17 +13,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
 // changeParser is scoped to one pipeline, not one file. Each active worker
 // leases a pipe for one round trip. Processes start lazily, then serve later
 // files (including later metadata windows) until the ordered reducer joins.
 type changeParser struct {
-	binary      string
-	parent, ctx context.Context
-	cancel      context.CancelFunc
-	mu          sync.Mutex
-	idle        []*parsePipe
+	binary string
+	// headerMacros is handed to each worker as HeaderMacrosEnv: the
+	// function-like macros the repository's headers define, or "*".
+	headerMacros string
+	parent, ctx  context.Context
+	cancel       context.CancelFunc
+	mu           sync.Mutex
+	idle         []*parsePipe
 }
 
 func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, error) {
@@ -64,7 +69,7 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 	p.mu.Unlock()
 	if pipe == nil {
 		var err error
-		pipe, err = startParsePipe(p.ctx, p.binary)
+		pipe, err = startParsePipe(p.ctx, p.binary, p.headerMacros)
 		if err != nil {
 			return nil, "", ParseStatus{}, fmt.Errorf("start Rust change parser: %w", err)
 		}
@@ -116,8 +121,44 @@ type parsePipe struct {
 	sequence uint64
 }
 
-func startParsePipe(ctx context.Context, binary string) (*parsePipe, error) {
+// HeaderMacrosEnv names the function-like macros the repository's headers
+// define, comma separated, for the change worker: a call to one of them may
+// stringify its arguments, so their spacing counts. "*" means any unknown
+// callee may be one.
+const HeaderMacrosEnv = "ENTIRE_GRAPH_HEADER_MACROS"
+
+// maxHeaderMacrosBytes bounds the environment entry; a longer list is sent as
+// "*", which keeps every unknown callee's argument spacing.
+const maxHeaderMacrosBytes = 64 << 10
+
+// headerMacrosValue is the HeaderMacrosEnv value for macro names gathered
+// from both compared trees; a failed lookup keeps every callee's spacing.
+func headerMacrosValue(lists [][]string, err error) string {
+	if err != nil {
+		return "*"
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, list := range lists {
+		for _, name := range list {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+	}
+	value := strings.Join(names, ",")
+	if len(value) > maxHeaderMacrosBytes {
+		return "*"
+	}
+	return value
+}
+
+func startParsePipe(ctx context.Context, binary, headerMacros string) (*parsePipe, error) {
 	cmd := rustCommand(ctx, binary, true)
+	if headerMacros != "" {
+		cmd.Env = append(cmd.Env, HeaderMacrosEnv+"="+headerMacros)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -254,4 +295,18 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		status.contentKey = keys.Module
 	}
 	return entities, reply.Language, status, nil
+}
+
+// changesCFamily reports whether a diff touches a C, C++ or Objective-C file.
+func changesCFamily(files []gitutil.ChangedFile) bool {
+	for _, file := range files {
+		for _, path := range []string{file.Path, file.OldPath} {
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".c", ".h", ".cc", ".cpp", ".cxx", ".c++", ".hh", ".hpp", ".hxx", ".h++",
+				".inc", ".inl", ".ipp", ".tcc", ".m", ".mm":
+				return true
+			}
+		}
+	}
+	return false
 }

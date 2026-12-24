@@ -181,6 +181,13 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		return Result{}, err
 	}
 	defer parser.abort()
+	if changesCFamily(changed) {
+		// A call to a macro the repository's headers define may stringify its
+		// arguments, so the change worker keeps their spacing.
+		baseMacros, baseErr := gitutil.HeaderFunctionMacros(ctx, objectRepo, pinnedBase)
+		headMacros, headErr := gitutil.HeaderFunctionMacros(ctx, objectRepo, pinnedHead)
+		parser.headerMacros = headerMacrosValue([][]string{baseMacros, headMacros}, errors.Join(baseErr, headErr))
+	}
 	route := languageRouter(func() bool { return parser.binary != "" })
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)

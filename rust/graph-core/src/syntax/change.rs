@@ -833,6 +833,35 @@ const C_LIBRARY_FUNCTIONS: &[&str] = &[
     "exp",
 ];
 
+// The function-like macros the repository's headers define, as the host
+// lists them in ENTIRE_GRAPH_HEADER_MACROS (comma separated, or `*` when any
+// unknown callee may be one). None when the host sent no list.
+enum HeaderMacros {
+    Names(std::collections::HashSet<Vec<u8>>),
+    Any,
+}
+
+fn header_macros() -> Option<&'static HeaderMacros> {
+    static MACROS: std::sync::OnceLock<Option<HeaderMacros>> = std::sync::OnceLock::new();
+    MACROS
+        .get_or_init(|| {
+            let value = std::env::var_os("ENTIRE_GRAPH_HEADER_MACROS")?;
+            let value = value.to_string_lossy();
+            Some(if value == "*" {
+                HeaderMacros::Any
+            } else {
+                HeaderMacros::Names(
+                    value
+                        .split(',')
+                        .filter(|n| !n.is_empty())
+                        .map(|n| n.as_bytes().to_vec())
+                        .collect(),
+                )
+            })
+        })
+        .as_ref()
+}
+
 // Word parts of macros that commonly stringify their arguments (assertion,
 // test and precondition macros, `stringify`).
 const STRINGIFYING_WORDS: &[&str] = &[
@@ -1138,11 +1167,13 @@ impl Walk<'_> {
     // Whether a C-family argument list belongs to a call whose callee may be
     // a function-like macro that stringifies its arguments. Only a plain name
     // can be one (`a.f()`, `p->f()` and `ns::f()` cannot). A name counts when
-    // the file defines it as a macro, or when the file does not define or
+    // the file or a header in the repository defines it as a function-like
+    // macro (the host lists those), or when the file does not define or
     // declare it as a function and spells it like a macro (all capitals) or
     // like a stringifying one (`assert`, `ck_assert`, `g_return_if_fail`).
-    // Any other lowercase call is taken to be a function: a header may still
-    // define it as a stringifying macro, a limit the documentation states.
+    // Any other lowercase call is taken to be a function: a header outside
+    // the repository may still define it as one, a limit the documentation
+    // states.
     fn may_be_macro_call(&self, list: Node) -> bool {
         let Some(call) = list.parent() else {
             return false;
@@ -1154,8 +1185,14 @@ impl Walk<'_> {
             return false;
         }
         let name = trim(callee.text(self.src));
+        let declared = self.functions.iter().any(|f| f == name);
         self.macros.iter().any(|m| m == name)
-            || (!self.functions.iter().any(|f| f == name) && macro_like(name))
+            || match header_macros() {
+                Some(HeaderMacros::Names(names)) => names.contains(name),
+                Some(HeaderMacros::Any) => !declared,
+                None => false,
+            }
+            || (!declared && macro_like(name))
     }
 
     // The arguments of a possible macro call: a macro may stringify them, and
