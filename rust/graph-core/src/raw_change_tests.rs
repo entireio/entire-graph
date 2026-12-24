@@ -1022,6 +1022,34 @@ fn comment_lookalikes_in_markup_templates_groovy_dreammaker_and_fixed_fortran() 
         ("Fortran", "a.f", "C$OMP PARALLEL OLD\n      PROGRAM P\n      END\n"),
         ("Fortran", "a.f", "CDIR$ IVDEP OLD\n      PROGRAM P\n      END\n"),
         ("Fortran", "a.f", "      PROGRAM P\nD     PRINT *, OLD\n      END\n"),
+        ("Astro", "a.astro", "---\nconst a = `\n---\n<!-- OLD -->`;\nfunction m() { return a; }\n---\n<p>x</p>\n"),
+        ("Svelte", "a.svelte", "<script>\n  function m() { return 1; }\n</script>\n{@html \"<!-- OLD -->\"}\n"),
+        ("Svelte", "a.svelte", "<script>\n  function m() { return 1; }\n</script>\n<style>\n  /* OLD */ p { color: red; }\n</style>\n"),
+        ("Vue", "a.vue", "<template>\n  <p :title=\"'<!-- OLD -->'\">x</p>\n</template>\n<script setup lang=\"ts\">\nconst x: number = 1;\n</script>\n"),
+        ("Vue", "a.vue", "<template>\n  <p>x</p>\n</template>\n<script setup lang=\"ts\">\nconst x: string = '// OLD';\n</script>\n"),
+        ("Razor", "a.cshtml", "@code {\n    char c = '}';\n    string s = \"<!-- OLD -->\";\n}\n"),
+        ("Razor", "a.cshtml", "@code {\n    string s = $\"{x} <!-- OLD -->\";\n}\n"),
+        ("Razor", "a.cshtml", "@if (x)\n{\n    <p>it's</p>\n    var s = \"@* OLD *@\";\n}\n"),
+        ("Blade", "a.blade.php", "@section('one')\n  @if($x == '<!-- OLD -->') a @endif\n@endsection\n"),
+        ("Blade", "a.blade.php", "@section('one')\n  {!! '<!-- OLD -->' !!}\n@endsection\n"),
+        ("Liquid", "a.liquid", "{% capture one %}\n  {%- comment -%}a{%- endcomment -%}OLD\n{% endcapture %}\n"),
+        ("Liquid", "a.liquid", "{% capture one %}\n  {% liquid\n  # note\n  assign x = 'OLD'\n  %}\n{% endcapture %}\n"),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <TextBlock Text=\"{Binding OLD}\" />\n</Window>\n"),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <TextBlock Text=\"a&gt;OLD\" />\n</Window>\n"),
+        ("MSBuild Project", "a.csproj", "<Project>\n  <Target Name=\"A\" Condition=\"'$(X)' == 'OLD'\" />\n</Project>\n"),
+        ("MSBuild Project", "a.csproj", "<Project>\n  <ItemGroup><C Include=\"a;OLD\" /></ItemGroup>\n</Project>\n"),
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        return x ?/a // OLD/ : y\n    }\n}\n"),
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        return \"\"\"\n// OLD\n\"\"\"\n    }\n}\n"),
+        ("Groovy", "a.groovy", "#!/usr/bin/env OLD\nclass C {}\n"),
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        def s = \"${ '}' } // OLD\"\n        return s\n    }\n}\n"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn \"[ \"]\" ] // OLD\"\n"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn \"[f('x')] // OLD\"\n"),
+        ("DreamMaker", "a.dm", "/proc/f()\n\treturn \"a\\\" // OLD\"\n"),
+        ("DreamMaker", "a.dm", "/obj/item\n\tvar/name = \"// OLD\"\n"),
+        ("Fortran", "a.f", "      PROGRAM P\n      CHARACTER*20 S\n      S = 'IT''S ! OLD'\n      END\n"),
+        ("Fortran", "a.f", "      PROGRAM P\n      X = 1\n     &  + OLD\n      END\n"),
+        ("Fortran", "a.f", "*$OMP BARRIER OLD\n      PROGRAM P\n      END\n"),
+        ("Fortran", "a.f", "      PROGRAM P\n      PRINT 10\n   10 FORMAT (3H!AB, 'OLD')\n      END\n"),
     ];
     let mut failures = Vec::new();
     for &(language, path, base) in rows {
@@ -1055,4 +1083,70 @@ fn member_doc_comments_and_single_member_files_report_the_member_only() {
         );
         assert_eq!(changed(&replies[0], &replies[1]), vec![name], "{language}");
     }
+}
+
+// Review cases on markup, script regions, Groovy newlines and hostile input.
+#[test]
+fn markup_scripts_groovy_newlines_and_hostile_input() {
+    #[rustfmt::skip]
+    let real: &[(&str, &str, &str, (&str, &str))] = &[
+        // Template engines run code inside HTML comments.
+        ("Blade", "a.blade.php", "@section('one')\n  <!-- {{ $a }} -->\n@endsection\n", ("$a", "$b")),
+        ("Razor", "a.cshtml", "<p>x</p>\n<!-- @Model.A -->\n", ("Model.A", "Model.B")),
+        ("Liquid", "a.liquid", "{% capture one %}\n  <!-- {{ a }} -->\n{% endcapture %}\n", ("{{ a }}", "{{ b }}")),
+        // Statement boundaries in script regions.
+        ("Svelte", "a.svelte", "<script>\n  function f() { return 1; }\n</script>\n<p>x</p>\n", ("return 1;", "return\n1;")),
+        ("Vue", "a.vue", "<template>\n  <p>x</p>\n</template>\n<script>\nexport default { methods: { m() { a++\n b } } };\n</script>\n", ("a++\n b", "a\n ++b")),
+        // Whitespace between HTML text and tags renders.
+        ("Vue", "a.vue", "<template>\n  <p>Hello <b>world</b></p>\n</template>\n<script>\nexport default {};\n</script>\n", ("Hello <b>", "Hello<b>")),
+        ("Svelte", "a.svelte", "<p><span>a</span> <span>b</span></p>\n", ("</span> <span>", "</span><span>")),
+        // Comments a tool reads.
+        ("Vue", "a.vue", "<template>\n  <!--#include virtual=\"a.html\" -->\n</template>\n<script>\nexport default {};\n</script>\n", ("a.html", "b.html")),
+        ("XAML", "a.xaml", "<Window x:Class=\"A.Main\">\n  <!-- ko if: a -->\n  <Button />\n</Window>\n", ("if: a", "if: b")),
+        // Groovy ends statements at newlines.
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        return x\n    }\n}\n", ("return x", "return\n        x")),
+        ("Groovy", "a.groovy", "class C {\n    def m() {\n        a + b\n    }\n}\n", ("a + b", "a\n        + b")),
+    ];
+    for &(language, path, base, (from, to)) in real {
+        assert!(
+            reported(language, path, base, &base.replacen(from, to, 1)),
+            "{language}: {from:?} -> {to:?} changed no key"
+        );
+    }
+    // An inline comment inside MSBuild text joins the text around it.
+    let base =
+        "<Project>\n  <PropertyGroup>\n    <Data>ab</Data>\n  </PropertyGroup>\n</Project>\n";
+    let replies = parse(
+        "MSBuild Project",
+        "a.csproj",
+        &[base.to_owned(), base.replacen("ab", "a<!-- note -->b", 1)],
+    );
+    assert_eq!(replies[0].module, replies[1].module);
+    assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
+    // An empty script element is keyed and does not stall the scan.
+    for (language, path) in [
+        ("Vue", "a.vue"),
+        ("Svelte", "a.svelte"),
+        ("Astro", "a.astro"),
+    ] {
+        let source = "<script src=\"x.js\"></script>\n<p>x</p>\n";
+        assert!(
+            try_parse(language, path, &[source.to_owned()])[0].is_some(),
+            "{language}"
+        );
+    }
+    // Deep nesting and absurd Hollerith counts give no keys, not a crash.
+    let groovy = format!("class C {{ def s = \"{}\" }}\n", "${\"".repeat(20_000));
+    assert!(try_parse("Groovy", "a.groovy", &[groovy])[0].is_none());
+    let svelte = format!("<p>{{`{}`}}</p>\n", "${`".repeat(20_000));
+    assert!(try_parse("Svelte", "a.svelte", &[svelte])[0].is_none());
+    let fortran =
+        "      PROGRAM P\n      PRINT 10\n   10 FORMAT (18446744073709551615HX)\n      END\n";
+    assert!(try_parse("Fortran", "a.f", &[fortran.to_owned()])[0].is_none());
+    // A large XAML file with many tags keys in one pass.
+    let xaml = format!(
+        "<Window x:Class=\"A.Main\">\n{}</Window>\n",
+        "  <Button Content=\"a\" Tag=\"b\" />\n".repeat(20_000)
+    );
+    assert!(try_parse("XAML", "a.xaml", &[xaml])[0].is_some());
 }

@@ -95,6 +95,17 @@ fn quoted_end(src: &[u8], at: usize) -> Option<usize> {
 // its matching `close`, skipping quoted literals (and `${...}` inside
 // template literals) and line and block comments. None when it never closes.
 fn balanced_end(src: &[u8], at: usize, open: u8, close: u8) -> Option<usize> {
+    balanced_end_at(src, at, open, close, 0)
+}
+
+// Nesting beyond this many literal and interpolation levels is not read:
+// the file keeps the text comparison instead of exhausting the stack.
+const MAX_NESTING: usize = 64;
+
+fn balanced_end_at(src: &[u8], at: usize, open: u8, close: u8, level: usize) -> Option<usize> {
+    if level > MAX_NESTING {
+        return None;
+    }
     let mut depth = 0usize;
     let mut j = at;
     while j < src.len() {
@@ -108,7 +119,7 @@ fn balanced_end(src: &[u8], at: usize, open: u8, close: u8) -> Option<usize> {
             continue;
         }
         if b == b'"' || b == b'`' {
-            j = template_end(src, j)?;
+            j = template_end_at(src, j, level + 1)?;
             continue;
         }
         if b == b'\'' {
@@ -135,13 +146,20 @@ fn balanced_end(src: &[u8], at: usize, open: u8, close: u8) -> Option<usize> {
 // A double-quoted or template literal, including nested `${...}` and C#
 // `{...}` interpolation holes that hold their own literals.
 fn template_end(src: &[u8], at: usize) -> Option<usize> {
+    template_end_at(src, at, 0)
+}
+
+fn template_end_at(src: &[u8], at: usize, level: usize) -> Option<usize> {
+    if level > MAX_NESTING {
+        return None;
+    }
     let quote = src[at];
     let mut j = at + 1;
     while j < src.len() {
         match src[j] {
             b'\\' => j += 1,
             b'$' if quote == b'`' && src.get(j + 1) == Some(&b'{') => {
-                j = balanced_end(src, j + 1, b'{', b'}')?;
+                j = balanced_end_at(src, j + 1, b'{', b'}', level + 1)?;
                 continue;
             }
             b if b == quote => return Some(j + 1),
@@ -205,10 +223,22 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
     }
     while i < src.len() {
         let rest = &src[i..];
-        // XML and HTML comments; conditional comments are content.
+        // XML and HTML comments. Conditional comments and comments a tool
+        // reads (`<!--#include`, Knockout's `<!-- ko -->`, ESI) are content,
+        // and so is every HTML comment in Blade, Razor and Liquid, whose
+        // engines still run the template code written inside one.
         if rest.starts_with(b"<!--") {
             let end = find(&rest[4..], b"-->")? + i + 7;
-            if rest[4..].starts_with(b"[") || rest[4..].starts_with(b"<!") {
+            let inner = src[i + 4..end - 3].trim_ascii();
+            let read_by_tool = rest[4..].starts_with(b"[")
+                || rest[4..].starts_with(b"<!")
+                || rest[4..].starts_with(b"#")
+                || inner.starts_with(b"ko ")
+                || inner.starts_with(b"/ko")
+                || inner.starts_with(b"esi")
+                || super::tool_comment(inner);
+            let runs_template = matches!(flavor, Flavor::Blade | Flavor::Razor | Flavor::Liquid);
+            if read_by_tool || runs_template {
                 out.raw.push(i..end);
             } else {
                 out.drops.push(i..end);
@@ -254,7 +284,9 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                     || find_ci(tag, b"lang=\"typescript\"").is_some()
                     || flavor == Flavor::Astro;
                 if name == "script" && flavor.html() {
-                    out.scripts.push((i..body_end, ts));
+                    if body_end > i {
+                        out.scripts.push((i..body_end, ts));
+                    }
                 } else {
                     out.raw.push(i..body_end);
                 }

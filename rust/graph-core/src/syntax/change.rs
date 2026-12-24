@@ -107,43 +107,70 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
 #[path = "change_markup.rs"]
 mod markup;
 
-// How whitespace in markup text is keyed: kept byte for byte (template
-// output, raw elements), reduced to one separator (HTML text, tag
-// interiors), or dropped between two tags (XML).
+// How whitespace in markup is keyed: kept byte for byte (template output,
+// raw elements, code blocks), reduced to one separator (HTML text), reduced
+// to one separator unless it touches `=`, `/`, `<` or `>` (tag interiors),
+// or dropped between two tags (XML).
 #[derive(Clone, Copy, PartialEq)]
 enum Space {
     Verbatim,
     Separator,
+    Tag,
     BetweenTags,
 }
 
+// The index of the range in `list` (sorted by start, not overlapping) that
+// holds `at`.
+fn holding(list: &[Range<usize>], at: usize) -> Option<usize> {
+    let k = list.partition_point(|r| r.start <= at);
+    (k > 0 && at < list[k - 1].end).then(|| k - 1)
+}
+
 // Tokens of a markup file: dropped comments leave nothing, script regions
-// are keyed through their grammar, attribute values, raw regions and code
-// blocks keep every byte, and text follows the flavor's whitespace rule.
-// Whitespace on both sides of a dropped comment joins into one token.
+// are keyed through their grammar with its node structure, attribute values,
+// raw regions and code blocks keep every byte, and text follows the
+// flavor's whitespace rule. Text on both sides of a dropped comment joins:
+// whitespace into one run, and `a<!-- c -->b` into the one token `ab`.
 fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>, Vec<u8>)>> {
-    let scan = markup::scan(flavor, src)?;
+    let mut scan = markup::scan(flavor, src)?;
+    for list in [&mut scan.drops, &mut scan.raw, &mut scan.tags] {
+        list.retain(|r| !r.is_empty());
+        list.sort_by_key(|r| r.start);
+    }
+    scan.scripts.retain(|(r, _)| !r.is_empty());
+    let scripts: Vec<Range<usize>> = scan.scripts.iter().map(|(r, _)| r.clone()).collect();
+    // Every place where a token must end.
+    let mut bounds: Vec<usize> = [&scan.drops, &scan.raw, &scan.tags, &scripts]
+        .iter()
+        .flat_map(|list| list.iter().flat_map(|r| [r.start, r.end]))
+        .collect();
+    bounds.sort_unstable();
+    bounds.dedup();
     let text_space = match flavor {
         markup::Flavor::Xml => Space::BetweenTags,
         markup::Flavor::Vue | markup::Flavor::Svelte | markup::Flavor::Astro => Space::Separator,
         _ => Space::Verbatim,
     };
-    let inside =
-        |list: &[Range<usize>], at: usize| list.iter().position(|r| r.start <= at && at < r.end);
     let mut out: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
-    // Pending whitespace: where it started, its bytes, and its rule.
     let mut ws: Option<(usize, Vec<u8>, Space)> = None;
+    // The last token is text that a dropped comment ended, so text right
+    // after the comment continues it.
+    let mut glue = false;
     let flush = |out: &mut Vec<(Range<usize>, Vec<u8>)>,
                  ws: &mut Option<(usize, Vec<u8>, Space)>,
                  next: Option<u8>| {
         let Some((start, bytes, rule)) = ws.take() else {
             return;
         };
-        let at = start..start + 1;
+        let prev = out.last().and_then(|(_, t)| t.last().copied());
         match rule {
-            Space::Verbatim => out.push((at, bytes)),
+            Space::Verbatim => out.push((start..start + 1, bytes)),
             Space::Separator => {
-                let prev = out.last().and_then(|(_, t)| t.last().copied());
+                if !out.is_empty() {
+                    out.push((start..start, Vec::new()));
+                }
+            }
+            Space::Tag => {
                 let joins =
                     |b: Option<u8>| b.is_some_and(|b| matches!(b, b'=' | b'/' | b'>' | b'<'));
                 if !(joins(prev) || joins(next)) && !out.is_empty() {
@@ -151,106 +178,111 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
                 }
             }
             Space::BetweenTags => {
-                let prev = out.last().and_then(|(_, t)| t.last().copied());
                 if !(prev == Some(b'>') && matches!(next, Some(b'<') | None)) {
-                    out.push((at, bytes));
+                    out.push((start..start + 1, bytes));
                 }
             }
         }
     };
     let mut i = 0;
     while i < src.len() {
-        if let Some(d) = inside(&scan.drops, i) {
+        if let Some(d) = holding(&scan.drops, i) {
+            glue = ws.is_none() && out.last().is_some_and(|(_, t)| !t.is_empty());
             i = scan.drops[d].end;
             continue;
         }
-        if let Some(s) = scan.scripts.iter().position(|(r, _)| r.start == i) {
-            let (range, ts) = scan.scripts[s].clone();
+        if let Some(k) = holding(&scripts, i) {
+            let (range, ts) = scan.scripts[k].clone();
             flush(&mut out, &mut ws, None);
-            match script_tokens(src, range.clone(), ts) {
-                Some(tokens) => out.extend(owned(src, &tokens)),
-                None => verbatim(src, range.clone(), &mut out),
-            }
+            glue = false;
+            // A script region that does not parse may have ended in the
+            // wrong place (an Astro template literal holding `---`), which
+            // puts its code in markup: the file gets no keys.
+            out.extend(script_tokens(src, range.start.max(i)..range.end, ts)?);
             i = range.end;
             continue;
         }
-        let rule = if inside(&scan.raw, i).is_some() {
+        let raw = holding(&scan.raw, i);
+        let tag = holding(&scan.tags, i);
+        if let (Some(r), Some(_)) = (raw, tag) {
+            // A quoted attribute value or attribute expression is one token.
+            let end = scan.raw[r].end;
+            flush(&mut out, &mut ws, Some(src[i]));
+            glue = false;
+            out.push((i..end, src[i..end].to_vec()));
+            i = end;
+            continue;
+        }
+        let rule = if raw.is_some() {
             Space::Verbatim
-        } else if inside(&scan.tags, i).is_some() {
-            Space::Separator
+        } else if tag.is_some() {
+            Space::Tag
         } else {
             text_space
         };
-        if let Some(r) = inside(&scan.raw, i).filter(|_| inside(&scan.tags, i).is_some()) {
-            // A quoted attribute value or attribute expression is one token.
-            let r = scan.raw[r].clone();
-            flush(&mut out, &mut ws, Some(src[i]));
-            out.push((i..r.end, src[i..r.end].to_vec()));
-            i = r.end;
-            continue;
-        }
         let b = src[i];
         if b.is_ascii_whitespace() {
             match &mut ws {
                 Some((_, bytes, _)) => bytes.push(b),
                 None => ws = Some((i, vec![b], rule)),
             }
+            glue = false;
             i += 1;
             continue;
         }
         flush(&mut out, &mut ws, Some(b));
-        // A run of non-whitespace bytes up to the next region boundary.
         let start = i;
-        while i < src.len()
-            && !src[i].is_ascii_whitespace()
-            && (i == start
-                || (inside(&scan.drops, i).is_none()
-                    && !scan.scripts.iter().any(|(r, _)| r.start == i)
-                    && !scan.raw.iter().any(|r| r.start == i)
-                    && !scan.tags.iter().any(|r| r.start == i || r.end == i)
-                    && !scan.raw.iter().any(|r| r.end == i)))
-        {
+        i += 1;
+        while i < src.len() && !src[i].is_ascii_whitespace() && bounds.binary_search(&i).is_err() {
             i += 1;
         }
-        out.push((start..i, src[start..i].to_vec()));
+        match out.last_mut().filter(|_| glue) {
+            Some((range, text)) => {
+                range.end = i;
+                text.extend_from_slice(&src[start..i]);
+            }
+            None => out.push((start..i, src[start..i].to_vec())),
+        }
+        glue = false;
     }
     flush(&mut out, &mut ws, None);
     Some(out)
 }
 
-// Every byte of `range` as whitespace and non-whitespace runs.
-fn verbatim(src: &[u8], range: Range<usize>, out: &mut Vec<(Range<usize>, Vec<u8>)>) {
-    let mut i = range.start;
-    while i < range.end {
-        let space = src[i].is_ascii_whitespace();
-        let start = i;
-        while i < range.end && src[i].is_ascii_whitespace() == space {
-            i += 1;
-        }
-        out.push((start..i, src[start..i].to_vec()));
-    }
-}
-
 // Grammar tokens of a script region, in file coordinates: leaves and string
-// literals, comments a tool does not read dropped. None when the region does
-// not parse cleanly.
-fn script_tokens(src: &[u8], range: Range<usize>, ts: bool) -> Option<Vec<Range<usize>>> {
+// literals, each named node's type where it opens and a close marker where
+// it ends (so `return\n1` and `return 1` differ, as in the tree walk), and
+// comments a tool does not read dropped. None when the region does not parse
+// cleanly or holds text no node covers.
+fn script_tokens(
+    src: &[u8],
+    range: Range<usize>,
+    ts: bool,
+) -> Option<Vec<(Range<usize>, Vec<u8>)>> {
     let language = if ts { "TypeScript" } else { "JavaScript" };
-    let grammar = tree_grammar(
-        language,
-        if ts { "a.ts" } else { "a.js" },
-        &src[range.clone()],
-    )?;
-    let mut parser = Parser::new(grammar);
     let body = &src[range.clone()];
+    let grammar = tree_grammar(language, if ts { "a.ts" } else { "a.js" }, body)?;
+    let mut parser = Parser::new(grammar);
     let tree = parser.parse(body)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
         return None;
     }
+    let at = |p: usize| range.start + p;
     let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
+    enum Step {
+        Visit(Node),
+        Close(usize),
+    }
+    let mut stack = vec![Step::Visit(root)];
+    while let Some(step) = stack.pop() {
+        let n = match step {
+            Step::Close(end) => {
+                out.push((at(end)..at(end), vec![1]));
+                continue;
+            }
+            Step::Visit(n) => n,
+        };
         let (start, end) = (n.start(), n.end());
         if start == end {
             continue;
@@ -258,30 +290,33 @@ fn script_tokens(src: &[u8], range: Range<usize>, ts: bool) -> Option<Vec<Range<
         let ty = n.ty();
         if is_comment(ty) {
             if directive(n.text(body), start, body, language) {
-                out.push(range.start + start..range.start + end);
+                out.push((at(start)..at(end), n.text(body).to_vec()));
             }
             continue;
         }
         let children = n.all_children();
         if children.is_empty() || is_atomic(ty) {
             if !n.text(body).iter().all(u8::is_ascii_whitespace) {
-                out.push(range.start + start..range.start + end);
+                out.push((at(start)..at(end), n.text(body).to_vec()));
             }
             continue;
         }
-        let mut at = end;
+        if unsafe { ts_node_is_named(n) } && n.id != root.id {
+            out.push((at(start)..at(start), [&[2u8][..], ty].concat()));
+            stack.push(Step::Close(end));
+        }
+        let mut next = end;
         for child in children.iter().rev() {
-            if body[child.end()..at]
+            if body[child.end()..next]
                 .iter()
                 .any(|b| !b.is_ascii_whitespace())
             {
-                // Text no child covers is content, as in the tree walk.
                 return None;
             }
-            stack.push(*child);
-            at = child.start();
+            stack.push(Step::Visit(*child));
+            next = child.start();
         }
-        if body[start..at].iter().any(|b| !b.is_ascii_whitespace()) {
+        if body[start..next].iter().any(|b| !b.is_ascii_whitespace()) {
             return None;
         }
     }
@@ -1405,6 +1440,8 @@ pub(crate) mod lexical {
                 interpolation: Some(("${", b'}', b'{')),
                 interpolated: &["\"\"\"", "\"", "$/", "/"],
                 slashy: true,
+                // A newline ends a Groovy statement (`return\n x` returns null).
+                lines: true,
                 ..base
             },
             // "..." with [...] embedded expressions, {"..."} text documents,
@@ -1471,9 +1508,6 @@ pub(crate) mod lexical {
         None
     }
 
-    // The end of a literal whose body starts at `body`, or None when it is
-    // never closed (or breaks at a line end it may not span).
-
     // A literal's end, entering interpolation holes, which hold code with
     // literals of their own and nested brackets.
     fn literal_end_in(
@@ -1485,6 +1519,27 @@ pub(crate) mod lexical {
         hole: Option<(&str, u8, u8)>,
         strings: &[(&str, &str, bool)],
     ) -> Option<usize> {
+        literal_end_at(src, body, close, multiline, escape, hole, strings, 0)
+    }
+
+    // Nested literals beyond this depth are not read: the file keeps the text
+    // comparison instead of exhausting the stack.
+    const MAX_NESTING: usize = 64;
+
+    #[allow(clippy::too_many_arguments)]
+    fn literal_end_at(
+        src: &[u8],
+        body: usize,
+        close: &str,
+        multiline: bool,
+        escape: Escape,
+        hole: Option<(&str, u8, u8)>,
+        strings: &[(&str, &str, bool)],
+        level: usize,
+    ) -> Option<usize> {
+        if level > MAX_NESTING {
+            return None;
+        }
         let close = close.as_bytes();
         let mut j = body;
         while j < src.len() {
@@ -1498,7 +1553,16 @@ pub(crate) mod lexical {
                             .iter()
                             .find(|(o, _, _)| src[j..].starts_with(o.as_bytes()))
                         {
-                            j = literal_end_in(src, j + o.len(), c, *m, escape, hole, strings)?;
+                            j = literal_end_at(
+                                src,
+                                j + o.len(),
+                                c,
+                                *m,
+                                escape,
+                                hole,
+                                strings,
+                                level + 1,
+                            )?;
                             continue;
                         }
                         if b == nest {
@@ -1779,7 +1843,7 @@ pub(crate) mod lexical {
                 if matches!(src.get(i + digits), Some(b'H' | b'h')) {
                     // `nH` and the next n bytes form a Hollerith constant.
                     let n: usize = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
-                    let end = i + digits + 1 + n;
+                    let end = (i + digits + 1).checked_add(n)?;
                     if end > src.len() || src[i + digits + 1..end].contains(&b'\n') {
                         return None;
                     }
@@ -1802,6 +1866,8 @@ pub(crate) mod lexical {
                     && !bracket(src[i])
                     && !src[i].is_ascii_whitespace()
                     && literal(i).is_none()
+                    // Each Groovy `/` is weighed on its own: `?/a/` opens a slashy string.
+                    && !(syntax.slashy && src[i] == b'/' && i > start)
                     && syntax
                         .char_prefix
                         .is_none_or(|p| !src[i..].starts_with(p.as_bytes()))
