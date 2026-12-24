@@ -1,6 +1,7 @@
 //! Java class headers and static imports, read once from masked source so
 //! that comments, strings and annotations never declare a supertype or an
-//! import. Every Java caller that needs them uses this reader.
+//! import. Static-import binding, the static-import superclass walk and the
+//! INHERITS/IMPLEMENTS bases of a Java class all read them here.
 use super::*;
 
 // A class, interface, enum or record header with its supertype clauses.
@@ -56,7 +57,7 @@ fn skip_space(m: &[u8], mut i: usize) -> usize {
 
 // The type names of one clause: `A<B>, @Ann p.C` gives `A` and `p.C`.
 fn type_list(text: &str) -> Vec<String> {
-    let plain = strip_generics(text);
+    let plain = full_calls::strip_generics(text);
     let plain = re!(r"@[\w.$]+\s*(?:\([^)]*\))?").replace_all(&plain, " ");
     plain
         .split(',')
@@ -64,23 +65,6 @@ fn type_list(text: &str) -> Vec<String> {
             let item = re!(r"\s*\.\s*").replace_all(item.trim(), ".");
             let name = re!(r"^[A-Za-z_$][\w.$]*").find(&item)?.as_str().to_owned();
             Some(name)
-        })
-        .collect()
-}
-
-fn strip_generics(text: &str) -> String {
-    let mut depth = 0usize;
-    text.chars()
-        .filter(|ch| match ch {
-            '<' => {
-                depth += 1;
-                false
-            }
-            '>' => {
-                depth = depth.saturating_sub(1);
-                false
-            }
-            _ => depth == 0,
         })
         .collect()
 }

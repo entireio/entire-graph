@@ -8,7 +8,7 @@ pub(super) struct Base<'a> {
     confidence: f64,
 }
 
-pub(super) fn strip_generics(text: &str) -> String {
+pub(in crate::edges) fn strip_generics(text: &str) -> String {
     let mut depth = 0usize;
     text.chars()
         .filter(|ch| match ch {
@@ -63,7 +63,19 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
         }
     };
     match lang {
-        "Java" | "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
+        // Java headers come from the shared reader, which ends each clause
+        // at `permits` and skips annotations.
+        "Java" => {
+            if let Some(class) = java_header::java_class_header(&symbol.signature)
+                .classes
+                .into_iter()
+                .next()
+            {
+                add(&class.extends.join(","), true);
+                add(&class.implements.join(","), false);
+            }
+        }
+        "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
             let signature = strip_generics(&symbol.signature);
             if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
             {

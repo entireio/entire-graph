@@ -47,7 +47,10 @@ fn graph(files: &[(&str, &str)]) -> Vec<String> {
     };
     let mut rows = Vec::new();
     resolve(&inv, &mut |r| {
-        if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "IMPORTS") {
+        if matches!(
+            r.kind.as_str(),
+            "CALLS" | "CONSTRUCTS" | "IMPORTS" | "EXTENDS"
+        ) {
             rows.push(format!(
                 "{} {} -> {}",
                 r.kind,
@@ -1152,5 +1155,13 @@ fn java_sealed_class_supertypes_stop_at_permits() {
     assert_eq!(
         calls(&rows, "src/app/App.java:App.go"),
         ["CALLS src/app/App.java:App.go -> src/p/Parent.java:Parent.foo"]
+    ); // The class relation reads the same header: Parent, not `Parent permits Leaf`.
+    let extends: Vec<_> = rows.iter().filter(|r| r.starts_with("EXTENDS ")).collect();
+    assert_eq!(
+        extends,
+        [
+            "EXTENDS src/p/Child.java:Child -> src/p/Parent.java:Parent",
+            "EXTENDS src/p/Leaf.java:Leaf -> src/p/Child.java:Child",
+        ]
     );
 }
