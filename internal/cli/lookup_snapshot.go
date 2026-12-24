@@ -112,7 +112,7 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
 	return lookupFocus{
 		focus: sem.SnapshotFocus{
-			Names: []string{flags.Symbol},
+			Names: normalFormSpellings(flags.Symbol),
 			Hops:  []sem.FocusHop{{Types: types, In: flags.Direction != "out", Out: flags.Direction != "in"}, testScopeHop},
 			File:  file,
 			Kind:  kind,
@@ -157,7 +157,7 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	}
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
 	return lookupFocus{
-		focus: sem.SnapshotFocus{Names: []string{flags.Symbol}, Hops: hops, Kinship: true, File: file, Kind: kind},
+		focus: sem.SnapshotFocus{Names: normalFormSpellings(flags.Symbol), Hops: hops, Kinship: true, File: file, Kind: kind},
 		resolvesExactly: func(snapshot sem.ProviderSnapshot) bool {
 			return symbolResolvesExactly(snapshot, flags.Symbol, flags.File, flags.Line, flags.Kind)
 		},
@@ -171,7 +171,9 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 func defLookupFocus(flags defFlags, names []string) lookupFocus {
 	var forms []string
 	for _, name := range names {
-		forms = append(forms, defQualifiedNameForms(name)...)
+		for _, form := range defQualifiedNameForms(name) {
+			forms = append(forms, normalFormSpellings(form)...)
+		}
 	}
 	return lookupFocus{
 		focus: sem.SnapshotFocus{

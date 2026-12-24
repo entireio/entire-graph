@@ -1434,9 +1434,11 @@ impl<'a> Calls<'a> {
                         } else {
                             r"\s*\([^)]*\)\s*(?:->|\.)\s*([A-Za-z_]\w*)"
                         };
-                        let pattern =
-                            regex::Regex::new(&format!(r"{start}{}\s*\(", hop.repeat(depth + 1)))
-                                .unwrap();
+                        let pattern = regex::Regex::new(&crate::unicode::pattern(&format!(
+                            r"{start}{}\s*\(",
+                            hop.repeat(depth + 1)
+                        )))
+                        .unwrap();
                         patterns.push((depth, ctor, new, pattern));
                     }
                 }

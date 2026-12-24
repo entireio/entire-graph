@@ -10,8 +10,9 @@ mod structure;
 
 macro_rules! re {
     ($pattern:literal) => {{
-        static RE: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new($pattern).unwrap());
+        static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(&crate::unicode::pattern($pattern)).unwrap()
+        });
         &*RE
     }};
 }

@@ -761,6 +761,9 @@ fn parse_masked(
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
     let js = matches!(lang, Language::TypeScript | Language::JavaScript);
+    if !masked.is_ascii() {
+        mask::identifiers(masked.to_mut());
+    }
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(

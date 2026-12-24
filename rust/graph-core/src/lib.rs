@@ -11,6 +11,8 @@ mod hcl;
 mod inventory;
 mod legacy;
 mod model;
+#[cfg(test)]
+mod non_ascii_tests;
 mod pascal;
 mod provider;
 mod raw;
@@ -18,6 +20,7 @@ mod similarity;
 mod stream;
 mod symbols;
 mod syntax;
+mod unicode;
 mod yaml;
 use model::*;
 use std::collections::{BTreeMap, HashSet};

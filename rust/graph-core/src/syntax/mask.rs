@@ -26,6 +26,36 @@ pattern!(
     r"^&(#([xX][0-9a-fA-F]{1,6}|[0-9]{1,5})|[A-Za-z]{1,30});"
 );
 
+// Several pinned grammars accept only ASCII or Latin-1 identifiers. Replace
+// each other identifier character with ASCII letters of the same width, in
+// its case, so the tree keeps every name; extraction reads the original.
+pub(super) fn identifiers(src: &mut [u8]) {
+    let mut i = 0;
+    while i < src.len() {
+        if src[i].is_ascii() {
+            i += 1;
+            continue;
+        }
+        let len = match src[i] {
+            0xc0..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf7 => 4,
+            _ => 1,
+        };
+        let c = src
+            .get(i..i + len)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|text| text.chars().next());
+        let Some(c) = c.filter(|&c| unicode_ident::is_xid_continue(c)) else {
+            i += 1;
+            continue;
+        };
+        src[i] = if c.is_uppercase() { b'X' } else { b'x' };
+        src[i + 1..i + len].fill(b'x');
+        i += len;
+    }
+}
+
 pub(super) fn dart(input: &[u8]) -> Vec<u8> {
     // The pinned Dart grammar knows "abstract class", but newer class
     // modifiers (which can be stacked) require a position-preserving mask.

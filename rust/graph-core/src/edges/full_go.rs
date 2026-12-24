@@ -158,7 +158,7 @@ impl<'a> Index<'a> {
             for line in resolver::masked(&source).lines() {
                 if depth == 0 {
                     if let Some(cap) =
-                        re!(r"(?-u)^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line)
+                        re!(r"^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line)
                     {
                         let package = this.packages.get(dir).map_or(dir, String::as_str);
                         let key = format!("{}.{}", package, &cap[1]);
@@ -167,10 +167,9 @@ impl<'a> Index<'a> {
                             .and_modify(|slot| *slot = None)
                             .or_insert_with(|| Some((&f.path, cap[2].trim().to_owned())));
                     }
-                    if let Some(cap) = re!(
-                        r"(?-u)^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{"
-                    )
-                    .captures(line)
+                    if let Some(cap) =
+                        re!(r"^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{")
+                            .captures(line)
                     {
                         this.pkg_vars
                             .entry(dir)
@@ -392,7 +391,7 @@ impl<'a> Index<'a> {
             }
         }
         if let Some(s) = from {
-            let names: BTreeSet<_> = re!(r"(?-u)\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
+            let names: BTreeSet<_> = re!(r"\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
                 .captures_iter(&masked)
                 .map(|cap| cap.get(1).unwrap().as_str())
                 .collect();
