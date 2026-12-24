@@ -1066,6 +1066,9 @@ async function shadow(work){ work() }"#,
             ("pyall/app.py", "from allpkg import *\ndef allMain():\n    compute()\n    assist()\n    dynPublic()\n    hiddenAll()\n    _dynPrivate()\n    return _privateHelper()"),
             ("pyall/commented.py", "__all__ = [\n    \"_listedPrivate\",  # kept on purpose\n]\ndef _listedPrivate():\n    return 7"),
             ("pyall/usecomment.py", "from commented import *\ndef commentMain():\n    return _listedPrivate()"),
+            ("pyl/a.py", "def fnLocal():\n    return 1"),
+            ("pyl/facade.py", "def load():\n    from a import fnLocal\n    return fnLocal()\nclass Box:\n    from a import fnLocal as boxed"),
+            ("pyl/caller.py", "from facade import *\ndef localCaller():\n    return fnLocal()"),
             ("jss/a.js", "class Holder { static { var helperSB = 1; } }\nfunction runSB() { return helperSB(); }"),
             ("jss/b.js", "function helperSB() { return 2; }"),
             ("jsp/g.js", "function jcb() { return 1; }"),
@@ -1125,6 +1128,14 @@ async function shadow(work){ work() }"#,
                 !calls(
                     "caller.py:function:aliasCaller",
                     "pya/core.py:function:renamedOnly"
+                ),
+                "{full} {rows:?}"
+            );
+            // An import inside a function body is not a module re-export.
+            assert!(
+                !calls(
+                    "caller.py:function:localCaller",
+                    "pyl/a.py:function:fnLocal"
                 ),
                 "{full} {rows:?}"
             );

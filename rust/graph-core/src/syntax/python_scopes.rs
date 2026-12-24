@@ -125,6 +125,14 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
     out.all = all.filter(|_| known);
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
+        // An import inside a function or class body binds a local or class
+        // attribute, not a module attribute a star import can re-export.
+        if matches!(
+            node.ty(),
+            b"function_definition" | b"class_definition" | b"lambda"
+        ) {
+            continue;
+        }
         if node.ty() != b"import_from_statement" {
             stack.extend(node.children());
             continue;
