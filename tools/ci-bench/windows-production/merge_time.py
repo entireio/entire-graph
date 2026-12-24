@@ -12,6 +12,8 @@ import subprocess
 
 WINDOWS = "test (windows-latest)"
 MACOS = "test (macos-latest)"
+# Only these targets have shadow jobs. Linux must finish its full sharded
+# suite in both scenarios, so its aggregate stays in the required inputs.
 NATIVE = {WINDOWS, MACOS}
 # Shadow jobs replace only the heavy shard executions in the comparison.
 # Keep Rust, every other required check, native vet and non-heavy packages.

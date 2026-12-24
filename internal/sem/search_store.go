@@ -405,6 +405,19 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	if _, err := putMeta.ExecContext(ctx, "relation_type_counts", string(encodedCounts)); err != nil {
 		return err
 	}
+	if cache.ByteOrderMarksRecorded {
+		marked := cache.ByteOrderMarkedFiles
+		if marked == nil {
+			marked = []string{}
+		}
+		encodedMarked, err := json.Marshal(marked)
+		if err != nil {
+			return err
+		}
+		if _, err := putMeta.ExecContext(ctx, searchStoreByteOrderMarkedKey, string(encodedMarked)); err != nil {
+			return err
+		}
+	}
 
 	if _, err := tx.ExecContext(ctx, searchStoreFocusIndexes); err != nil {
 		return err
@@ -630,9 +643,28 @@ type rowScanner func(dest ...any) error
 // decoded byte for byte as the full snapshot's are. Each *Columns constant is
 // the column list its scanner reads, in order.
 
+// searchStoreByteOrderMarkedKey holds the JSON list of file IDs recorded as
+// starting with a byte-order mark. A store written without it leaves the marks
+// unknown, and search scans for them instead.
+const searchStoreByteOrderMarkedKey = "byte_order_marked_files"
+
 // readSearchStoreFiles appends every file row, in snapshot order, with its
-// line count restored into FileLines.
+// line count restored into FileLines and its byte-order-mark record.
 func readSearchStoreFiles(ctx context.Context, db *sql.DB, cache *cachedSearchSnapshot) error {
+	var encoded string
+	switch err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, searchStoreByteOrderMarkedKey).Scan(&encoded); {
+	case err == nil:
+		if err := json.Unmarshal([]byte(encoded), &cache.ByteOrderMarkedFiles); err != nil {
+			return err
+		}
+		if len(cache.ByteOrderMarkedFiles) == 0 {
+			// The cache entry omits an empty list; read it back the same way.
+			cache.ByteOrderMarkedFiles = nil
+		}
+		cache.ByteOrderMarksRecorded = true
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
 	return scanSearchStoreRows(ctx, db, `SELECT lines, record FROM files ORDER BY rowid`, func(scan rowScanner) error {
 		var record string
 		var lines int

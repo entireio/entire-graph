@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
@@ -131,45 +132,55 @@ func evalExistingPrefix(path string) string {
 // nothing a collaborator sees. An existing exclude entry that is not a regular
 // file (a planted symlink, say) is left alone rather than written through.
 func excludeCacheDirFromRepo(ctx context.Context, root, rel string) error {
+	pattern := "/" + escapeExcludePattern(rel) + "/"
+	_, _, err := appendInfoExclude(ctx, root, "# entire graph cache directory", pattern, strings.TrimSuffix(pattern, "/"))
+	return err
+}
+
+// appendInfoExclude appends comment and pattern to the info/exclude of the
+// repository at root unless one of equivalent is already a line there,
+// reporting the file and whether it was written. An existing exclude entry that
+// is not a regular file (a planted symlink, say) is left alone rather than
+// written through.
+func appendInfoExclude(ctx context.Context, root, comment string, pattern string, equivalent ...string) (string, bool, error) {
 	path, err := gitutil.InfoExcludePath(ctx, root)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", path)
+		return path, false, fmt.Errorf("%s is not a regular file", path)
 	} else if err != nil && !os.IsNotExist(err) {
-		return err
+		return path, false, err
 	}
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return path, false, err
 	}
-	pattern := "/" + escapeExcludePattern(rel) + "/"
 	for _, line := range strings.Split(string(existing), "\n") {
 		line = strings.TrimRight(line, "\r")
-		if line == pattern || line == strings.TrimSuffix(pattern, "/") {
-			return nil
+		if line == pattern || slices.Contains(equivalent, line) {
+			return path, false, nil
 		}
 	}
 	var entry bytes.Buffer
 	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
 		entry.WriteByte('\n')
 	}
-	entry.WriteString("# entire graph cache directory\n")
+	entry.WriteString(comment + "\n")
 	entry.WriteString(pattern)
 	entry.WriteByte('\n')
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return path, false, err
 	}
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return path, false, err
 	}
 	if _, err := file.Write(entry.Bytes()); err != nil {
 		_ = file.Close()
-		return err
+		return path, false, err
 	}
-	return file.Close()
+	return path, true, file.Close()
 }
 
 // escapeExcludePattern makes every byte of a path literal in a gitignore

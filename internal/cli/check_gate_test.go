@@ -86,11 +86,12 @@ type ciGoTest struct {
 	experiment string // the step's GOEXPERIMENT; "" when it sets none
 }
 
+// CI runs the full suite through the native shard harness. Its workflow
+// contract pins the aggregate, verifier and package timeout. Only the
+// supplemental tests below still appear as literal go test steps.
+const localFullSuite = "go test -timeout 30m ./..."
+
 var ciGoTests = []ciGoTest{
-	{
-		ci:   "go test -timeout 30m ./...",
-		mise: "go test -timeout 30m ./...",
-	},
 	{
 		ci:   "go test -race -count=1 -timeout 25m -run '^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$' ./internal/cli",
 		mise: `go test -race -count=1 -timeout 25m -run "^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$" ./internal/cli`,
@@ -172,6 +173,10 @@ func TestCheckRunsTheGoTestsCIRunsAndNoMore(t *testing.T) {
 			}
 		}
 	}
+	if experiment, ok := local[localFullSuite]; !ok || experiment != "" {
+		t.Errorf("check must run %q with the default GOEXPERIMENT", localFullSuite)
+	}
+	delete(local, localFullSuite)
 	for _, test := range ciGoTests {
 		experiment, ok := local[test.mise]
 		if !ok {

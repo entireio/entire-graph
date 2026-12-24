@@ -115,6 +115,9 @@ type SearchOptions struct {
 	// It is a prefilter only: the snapshot loader serves that selection from a
 	// complete snapshot or refuses it (coldCompletePolicy.required).
 	coldCompleteEligible bool
+	// byteOrderMarksRecorded says the complete preindex loaded for this query
+	// recorded which files start with a byte-order mark.
+	byteOrderMarksRecorded bool
 	// coldCompleteUnavailable marks the second attempt of a search whose
 	// cold-complete selection the loader refused (errColdCompleteUnavailable): it
 	// selects with the bounded content scan and does not attempt the complete
@@ -1322,6 +1325,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		!options.coldCompleteUnavailable
 	preindexLoadLatency := time.Since(indexStarted) + options.priorIndexLatency
 	preselectStarted := time.Now()
+	options.byteOrderMarksRecorded = preindexBinding.byteOrderMarksRecorded
 	selection, err := preselectSearchFiles(
 		ctx, repo, q, sparseQuery, options, baseSnapshotOptions, preindexedSnapshot, preindexCacheHit,
 	)
@@ -1578,14 +1582,18 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		defer closeSource()
 	}
 	queryReads := &searchContentReadTracker{read: read}
-	read = cachedContentReader(queryReads.Read)
+	read = cachedContentReader(decodedContentReader(queryReads.Read))
 	// The repository-wide literal lookup two blocks share. It reuses the per-term posting lists
 	// preselection already built, so it adds no corpus pass; see search_needle.go for the three
 	// sources and why it answers nothing when none of them is exact.
 	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations}
 	needleIndex.termFiles, needleIndex.termFileTotals = selection.termPostings.snapshot()
 	if selection.gitGrepUsable {
-		needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
+		if selection.byteOrderMarkedKnown {
+			needleIndex.grep = newSearchNeedleGrepWithMarks(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles, selection.byteOrderMarked, selection.byteOrderUnrecorded)
+		} else {
+			needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
+		}
 	}
 
 	// Search ranks the graph without the kinds it never ranks.
@@ -2351,6 +2359,19 @@ func searchDiagnosticsHeader(
 // index's content reader and therefore out of search blocks. Using the same matcher rather than
 // a second predicate keeps a caller's --include-file meaning the same thing on both routes.
 func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus []string) func(string) ([]string, bool) {
+	return newSearchNeedleGrepMarks(ctx, repoRoot, treeish, ignores, corpus, nil, corpus)
+}
+
+// newSearchNeedleGrepWithMarks is newSearchNeedleGrep for a corpus whose
+// byte-order-marked files the tree's snapshot already recorded: only the
+// unrecorded paths are scanned, usually none.
+func newSearchNeedleGrepWithMarks(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus, marked, unrecorded []string) func(string) ([]string, bool) {
+	return newSearchNeedleGrepMarks(ctx, repoRoot, treeish, ignores, corpus, marked, unrecorded)
+}
+
+// recorded are byte-order-marked files already known; scan are the corpus
+// paths still to be scanned for a mark.
+func newSearchNeedleGrepMarks(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus, recorded, scan []string) func(string) ([]string, bool) {
 	// Posting lists can answer without Git. Pay for at most one listing,
 	// and only if a needle actually needs the committed-tree grep.
 	exclude := sync.OnceValue(func() []string {
@@ -2373,8 +2394,36 @@ func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores 
 		}
 		return ignored
 	})
+	// A UTF-16 or UTF-32 source spells no needle in its bytes. Every corpus
+	// file holding a byte-order mark is a candidate too; callers read
+	// candidates decoded and count only real hits. One scan serves every
+	// needle, and it never lists the images and archives outside the corpus.
+	marked := sync.OnceValues(func() ([]string, error) {
+		if len(scan) == 0 {
+			return recorded, nil
+		}
+		if byteOrderMarkScanHook != nil {
+			byteOrderMarkScanHook()
+		}
+		var found []string
+		var err error
+		if treeish == "" {
+			found, err = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repoRoot, sourceByteOrderMarks, scan)
+		} else {
+			found, err = gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repoRoot, treeish, sourceByteOrderMarks, scan)
+		}
+		return append(append([]string(nil), recorded...), found...), err
+	})
 	return func(pattern string) ([]string, bool) {
 		paths, grepErr := gitutil.GrepFixedStringPathsExcluding(ctx, repoRoot, treeish, pattern, exclude())
+		if grepErr == nil {
+			var more []string
+			if more, grepErr = marked(); grepErr == nil && len(more) > 0 {
+				paths = append(paths, more...)
+				sort.Strings(paths)
+				paths = dedupeSortedStrings(paths)
+			}
+		}
 		// nil ledger: these paths come from Git's whole-tree grep, not from the
 		// corpus listing, so what is dropped here was never disclosed as corpus.
 		return filterIgnoredPaths(paths, ignores, nil), grepErr == nil
@@ -2713,6 +2762,13 @@ type searchFileSelection struct {
 	// run against — empty means the working tree, which is what a worktree search indexes.
 	gitGrepUsable  bool
 	gitGrepTreeish string
+	// byteOrderMarked lists the corpus files the tree's snapshot recorded as
+	// starting with a byte-order mark, byteOrderUnrecorded the corpus paths it
+	// cannot vouch for (byteOrderMarkCoverage); byteOrderMarkedKnown says the
+	// snapshot recorded marks at all, so only the unrecorded paths are scanned.
+	byteOrderMarked      []string
+	byteOrderUnrecorded  []string
+	byteOrderMarkedKnown bool
 	// repoIgnored is the listing's disclosure of what the repository's own ignore
 	// rules removed, carried through so every response shape can report it.
 	repoIgnored *RepoIgnoreReport
@@ -2800,6 +2856,10 @@ func preselectSearchFiles(
 	exactFullPreindex := preindexCacheHit &&
 		preindexedSnapshot.Header.Tree == source.tree &&
 		preindexedSnapshot.Header.RepoKey == source.key
+	if exactFullPreindex && options.byteOrderMarksRecorded {
+		selection.byteOrderMarked, selection.byteOrderUnrecorded = byteOrderMarkCoverage(preindexedSnapshot, source.paths)
+		selection.byteOrderMarkedKnown = true
+	}
 	// A cold query that will build the complete snapshot of this tree anyway
 	// (loadOrBuildSearchSnapshotPersisting, on a corpus within the cold-complete
 	// bound) derives its view from the same complete graph a warm query does, so
@@ -2813,12 +2873,38 @@ func preselectSearchFiles(
 	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string
 		var grepErr error
+		// A UTF-16 or UTF-32 source spells no term in its bytes, so its
+		// byte-order mark lists it for the scorer, which reads it decoded.
+		// The snapshot of this tree recorded those files when it was built;
+		// only a cold query, whose snapshot does not exist yet, scans for the
+		// marks. They are not UTF-8, which a case-folding grep refuses in a
+		// UTF-8 locale, so they get their own exact scan beside the term scan.
+		type markedScan struct {
+			paths []string
+			err   error
+		}
+		marked := make(chan markedScan, 1)
+		recorded, scanPaths := []string(nil), source.paths
+		if selection.byteOrderMarkedKnown {
+			recorded, scanPaths = selection.byteOrderMarked, selection.byteOrderUnrecorded
+		}
+		if len(scanPaths) == 0 {
+			marked <- markedScan{paths: recorded}
+		} else {
+			go func() {
+				if byteOrderMarkScanHook != nil {
+					byteOrderMarkScanHook()
+				}
+				paths, err := gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, source.commit, sourceByteOrderMarks, scanPaths)
+				marked <- markedScan{append(append([]string(nil), recorded...), paths...), err}
+			}()
+		}
 		// Only the plain fixed-string route below returns EVERY file containing a query term; the
 		// alias route selects by validated alias hits, a different term set, so it never claims
 		// exact corpus statistics.
 		matchesEveryTermFile := false
 		if len(q.inferredAbbreviations) > 0 {
-			validationRead := source.read
+			validationRead := decodedContentReader(source.read)
 			if limit := resolveMaxParseBytes(options.MaxParseBytes); limit > 0 && limit < defaultMaxParseBytes {
 				// Preindexed lexical results may exceed a caller-lowered parser
 				// limit. Validate conservative alias hits with the same bounded
@@ -2828,7 +2914,7 @@ func preselectSearchFiles(
 					return selection, err
 				}
 				defer closeRead()
-				validationRead = read
+				validationRead = decodedContentReader(read)
 			}
 			allowed := map[string]bool{}
 			for _, path := range source.paths {
@@ -2883,6 +2969,10 @@ func preselectSearchFiles(
 			matches, grepErr = gitutil.GrepTreePathsIncludingBinaryInFiles(ctx, source.absRepo, source.commit, grepPatterns, source.paths)
 			matchesEveryTermFile = true
 		}
+		if scan := <-marked; grepErr == nil {
+			grepErr = scan.err
+			matches = append(matches, scan.paths...)
+		}
 		if grepErr == nil {
 			// This branch deliberately keeps every matched file rather than
 			// honouring MaxIndexedFiles (see above), so the bridge gets its own
@@ -2892,6 +2982,10 @@ func preselectSearchFiles(
 			selection.sparseFiles = append([]string(nil), selection.files...)
 			selection.preselectionBackend = "git-tree-grep"
 			selection.coldCompleteRoute = !exactFullPreindex
+			// preselection_passes counts term scans. The byte-order-mark scan
+			// is not one, on any route: it reproduces what a warm query reads
+			// from the tree's snapshot, so cold and warm answers stay
+			// identical.
 			selection.preselectionPasses = 1
 			selection.preselectionFilesExamined = len(source.paths)
 			// Git scanned content but returned only paths, so the provider has no posting lists.
@@ -3065,6 +3159,32 @@ func preselectSearchFiles(
 				}
 			}
 		}
+		if grepErr == nil {
+			// Git's term scan cannot see the terms of a UTF-16 or UTF-32
+			// source, so a file with a byte-order mark is matched against
+			// every term on its decoded text.
+			// Not a term scan, so not a preselection pass (as on the
+			// committed-tree route).
+			if byteOrderMarkScanHook != nil {
+				byteOrderMarkScanHook()
+			}
+			var marked []string
+			marked, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, sourceByteOrderMarks, source.paths)
+			for _, filePath := range marked {
+				if grepErr != nil || !allowed[filePath] || fullyScanned[filePath] {
+					continue
+				}
+				content, ok := source.read(filePath)
+				if !ok {
+					continue
+				}
+				selection.filesContentRead++
+				if decoded := decodeSourceText(content); decoded != content {
+					grepErr = record(gitutil.GrepMatch{Path: filePath, Text: decoded})
+					fullyScanned[filePath] = true
+				}
+			}
+		}
 		tracked, trackedErr := gitutil.ListIndexFiles(ctx, source.absRepo)
 		if grepErr == nil && trackedErr == nil {
 			usedGitIndexPreselection = true
@@ -3151,6 +3271,7 @@ func preselectSearchFiles(
 			return searchFileCandidate{}, false
 		}
 		content, ok := source.read(filePath)
+		content = decodeSourceText(content)
 		contentReadMu.Lock()
 		if ok {
 			contentReads++

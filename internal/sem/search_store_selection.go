@@ -61,7 +61,7 @@ func openSearchSelectionStore(ctx context.Context, entry cacheEntry, absRepo, co
 	if storedKey != repositoryKey {
 		reader.rename = localIDRewriter(storedKey, repositoryKey)
 	}
-	return preloadedCompleteSnapshot{snapshot: bound.Snapshot, store: reader}, true
+	return preloadedCompleteSnapshot{snapshot: bound.Snapshot, store: reader, byteOrderMarksRecorded: cache.ByteOrderMarksRecorded}, true
 }
 
 // Pass paths, never the (potentially much larger) set of IDs, as one bind.

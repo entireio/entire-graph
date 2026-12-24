@@ -215,11 +215,19 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {
+		if d.Code == UndecodedSourceCode {
+			// The file was parsed as it is, as before decoding existed; its
+			// declarations compare like any complete parse.
+			continue
+		}
 		depth := d.Code == "E_PARSE_DEPTH_EXCEEDED"
 		status = ParseStatus{ParseError: true, Code: d.Code, Detail: d.Detail, Partial: depth || d.Code == "E_UNSUPPORTED_LANGUAGE",
 			DepthExceeded: depth || strings.Contains(d.Detail, "AST nesting also exceeded"),
 			GrammarGap:    d.Code == GoGrammarGapCode}
 	}
+	// The companion parses a UTF-16 or Windows-1252 source decoded, so its
+	// byte offsets index the decoded text (the same rule as DecodeSource).
+	decoded := decodeSourceText(content)
 	var entities []Entity
 	if len(reply.Entities) > 0 {
 		entities = make([]Entity, len(reply.Entities))
@@ -236,8 +244,8 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		if cpp := item.CPP; cpp != nil {
 			e.cLinkage, e.cPlusPlusOwners, e.cPlusPlusDefinitionName = cpp.CLinkage, cpp.Owners, cpp.DefinitionName
 		}
-		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(content) {
-			e.similaritySource = content[item.Start:item.End]
+		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(decoded) {
+			e.similaritySource = decoded[item.Start:item.End]
 		}
 		entities[i] = e
 	}
