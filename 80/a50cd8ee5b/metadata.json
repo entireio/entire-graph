@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "80a50cd8ee5b",
+  "strategy": "manual-commit",
+  "branch": "codex/3477-ignore-git-parity",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/ignore_inputs_test.go",
+    "internal/sem/analyze.go",
+    "internal/sem/provider.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/80/a50cd8ee5b/0/metadata.json",
+      "transcript": "/80/a50cd8ee5b/0/full.jsonl",
+      "compact_transcript": "/80/a50cd8ee5b/0/transcript.jsonl",
+      "content_hash": "/80/a50cd8ee5b/0/content_hash.txt",
+      "prompt": "/80/a50cd8ee5b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 43964,
+    "cache_read_tokens": 10334167,
+    "output_tokens": 20574,
+    "api_call_count": 32
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "e930a70b92771b5d1adf52126d5e58641ef0270a"
+  ]
+}
