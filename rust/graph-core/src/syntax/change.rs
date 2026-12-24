@@ -2196,12 +2196,16 @@ pub(crate) mod lexical {
     // braced variable names (`${a#b}` holds any byte), the stop-parsing token
     // `--%`, a here-string opener with text after it on its line, help
     // written as `#` comments (`# .SYNOPSIS`) and Authenticode signature
-    // blocks, both read by tools line by line, are not modelled. Text that
-    // is not UTF-8 is not either.
+    // blocks, both read by tools line by line, are not modelled. Neither is
+    // text that is not UTF-8, nor a carriage return without a line feed,
+    // which PowerShell reads as a line end.
     fn powershell_unmodelled(src: &[u8]) -> bool {
         let Ok(text) = std::str::from_utf8(src) else {
             return true;
         };
+        if src.windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n') || src.last() == Some(&b'\r') {
+            return true;
+        }
         if text.contains([
             '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}', '\u{201c}', '\u{201d}', '\u{201e}',
         ]) || text.contains("${")

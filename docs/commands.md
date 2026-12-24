@@ -268,12 +268,14 @@ Compared by bytes (the file falls back):
   here-string opener with text after it or a closing line after a backtick, a
   comment marker not after whitespace (`a#b`, `(#`, or after a
   backtick-escaped space or line end), help written as `#` comments (`# .SYNOPSIS`), an
-  Authenticode signature block, or text that is not UTF-8.
+  Authenticode signature block, a carriage return without a line feed, or
+  text that is not UTF-8.
 - Markdown comments, compared as text, in a file that opens another HTML block
   (`<div>`, `</p>`, `<?php`, `<!DOCTYPE`), names a raw-text element such as
   `<pre>`, `<script>` or `<textarea>`, holds `$$` math, opens a fence away
   from the margin (in a list item or quote), or holds a comment over several
-  lines in a place this rule does not accept; and Markdown that is not UTF-8.
+  lines in a place this rule does not accept, or ends a line with a carriage
+  return alone; and Markdown that is not UTF-8.
 - Java and Scala comments holding a `\u` escape; Groovy files with a `\u`
   escape, a `$` (GString interpolation, dollar-slashy strings) or a `/` outside
   a `//` or `/* */` comment (slashy strings and division read alike);

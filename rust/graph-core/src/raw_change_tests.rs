@@ -2122,6 +2122,9 @@ fn markdown_text_that_only_looks_like_a_comment_is_reported() {
         ("a.md", "---\nk: <!-- old -->\n---\n\n# T\n", "old", "new"),
         ("a.md", "---\nk: 1\n\n<!-- old -->\n\n---\n\n# T\n", "old", "new"),
         ("a.md", "# T\n\n$$\nx\n\n<!-- old -->\n\n$$\n", "old", "new"),
+        // A carriage return alone ends a line.
+        ("a.md", "# T\n\n- a\n\n  <!-- x\rold -->\n", "old", "new"),
+        ("a.md", "<!-- x -->\r- a\r\r  <!-- y\rold -->\r", "old", "new"),
         // Other dialects read comments their own way.
         ("a.mdx", "# T\n\n<!-- old -->\n", "old", "new"),
         // A comment a tool reads.
@@ -2204,6 +2207,8 @@ fn powershell_literal_and_escape_edits_are_reported() {
         ("function M {\n    <# outer <# inner #>\n    #> Write-Output old\n}\n", "old", "new"),
         ("Write-Output a`\r\n#old\r\nfunction M {\r\n    return 1\r\n}\r\n", "old", "new"),
         ("Write-Output a`\r\n<#old#>\r\nfunction M {\r\n    return 1\r\n}\r\n", "old", "new"),
+        // A carriage return alone ends a comment.
+        ("function M {\n    # note\r    Write-Output old\n}\n", "old", "new"),
         // Whitespace that separates command arguments.
         ("function M {\n    Write-Output a -b\n}\n", "a -b", "a-b"),
         ("function M {\n    Write-Output a .b\n}\n", "a .b", "a.b"),

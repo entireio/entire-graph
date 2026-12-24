@@ -124,7 +124,11 @@ fn comments(path: &str, src: &[u8]) -> Option<Vec<Range<usize>>> {
         return None;
     }
     let lowered = src.to_ascii_lowercase();
-    if contains(src, b"$$")
+    // A carriage return without a line feed also ends a line.
+    let lone_cr =
+        src.windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n') || src.last() == Some(&b'\r');
+    if lone_cr
+        || contains(src, b"$$")
         || RAW_TEXT
             .iter()
             .any(|t| contains(&lowered, format!("<{t}").as_bytes()))
