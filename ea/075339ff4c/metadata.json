@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ea075339ff4c",
+  "strategy": "manual-commit",
+  "branch": "codex/3452-diff-real-changes",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/commands.md",
+    "rust/graph-core/src/raw_change_tests.rs",
+    "rust/graph-core/src/syntax/change.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ea/075339ff4c/0/metadata.json",
+      "transcript": "/ea/075339ff4c/0/full.jsonl",
+      "compact_transcript": "/ea/075339ff4c/0/transcript.jsonl",
+      "content_hash": "/ea/075339ff4c/0/content_hash.txt",
+      "prompt": "/ea/075339ff4c/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 48847,
+    "cache_read_tokens": 13684836,
+    "output_tokens": 32280,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "0f80283f9db4122a89f37a18e43250a76d506138"
+  ]
+}
