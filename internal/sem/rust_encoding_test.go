@@ -235,3 +235,28 @@ func TestSearchNeedleGrepCountsByteOrderMarkedSources(t *testing.T) {
 		t.Fatalf("occurrences/files = %d/%d (complete %v), want 3/3", scan.occurrences, scan.files, scan.complete)
 	}
 }
+
+// A working tree large enough for Git's index preselection finds a
+// Windows-1252 source by a term with letters outside ASCII.
+func TestSearchLargeWorktreeFindsWindows1252SourceByAccentedTerm(t *testing.T) {
+	repo := t.TempDir()
+	initRepo(t, repo)
+	for index := 0; index < minGitGrepPreselectionFiles; index++ {
+		writeFile(t, repo, fmt.Sprintf("filler/file_%05d.go", index), "package filler\n")
+	}
+	writeFile(t, repo, "cp.py", string(windows1252(t, "def measure():\n    return 1  # Größe\n")))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "large worktree")
+	response, err := SearchRepository(t.Context(), repo, "test", "Größe", SearchOptions{
+		Worktree: true, Profile: ProfileSyntaxOnly, TopK: 5, MaxIndexedFiles: 2, DisableCache: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") {
+		t.Fatalf("expected the large worktree path: %+v", response.Stats)
+	}
+	if len(response.Results) == 0 || response.Results[0].FilePath != "cp.py" || !strings.Contains(response.Results[0].Snippet, "# Größe") {
+		t.Fatalf("results = %+v", response.Results)
+	}
+}

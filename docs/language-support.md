@@ -438,10 +438,8 @@ UTF-16 without a byte-order mark. Its ASCII identifiers survive; other text
 may be lost.
 
 Source quoted by `query`, `def`, `neighbors` and `impact` is decoded by the
-same rule, and `query` ranks the decoded text. In a working tree of 10,000 or
-more files, a query term with letters outside ASCII does not select a
-Windows-1252 file by its text, because Git's preselection compares UTF-8
-bytes. `ENTIRE_GRAPH_ENGINE=go` does not decode for parsing.
+same rule, and `query` ranks the decoded text. `ENTIRE_GRAPH_ENGINE=go` does
+not decode for parsing.
 
 ## Inventory-Only Languages
 
