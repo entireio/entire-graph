@@ -301,6 +301,7 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		{`def f(password=r"` + password + `", token=b'` + token + `'):`, `def f(password=r"<redacted>", token=b'<redacted>'):`},
 		{"# don't commit this: password = \"" + password + "\"", "# don't commit this: password = \"<redacted>\""},
 		{"// it's here " + dbURL(password), "// it's here <redacted>"},
+		{`def f(password=("` + password + `")):`, `def f(password=("<redacted>")):`},
 	} {
 		if got, changed := Source(testCase.in); !changed || got != testCase.want {
 			t.Errorf("Source(%q)\n got %q\nwant %q", testCase.in, got, testCase.want)
@@ -312,6 +313,8 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		`x = {"password": None, "user": "bob"}`,
 		"password = (\n    get_password()\n)",
 		`region = "eu"`,
+		`log("value")`,
+		`x = f("label")`,
 	} {
 		if got, changed := Source(kept); changed || got != kept {
 			t.Errorf("Source(%q) = %q, changed=%v", kept, got, changed)
@@ -325,6 +328,8 @@ func TestSourceSecondReviewRound(t *testing.T) {
 		heredocs.String(),
 		strings.Repeat("<|", 1<<19) + "\"x\"",
 		strings.Repeat(`"a"=`, 1<<18),
+		`x = "` + strings.Repeat(`\"`, 1<<19),
+		`x = '` + strings.Repeat(`\'`, 1<<19),
 	} {
 		if got, _ := Source(text); len(got) != len(text) {
 			t.Fatal("a pathological input changed length")

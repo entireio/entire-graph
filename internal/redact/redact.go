@@ -364,11 +364,20 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 		}
 		return i + 1, end, end + 1, true
 	case rest[0] == '"' || rest[0] == '\'':
+		if state.noCloser[rest[0]] > i {
+			return 0, 0, i + 1, false
+		}
 		end := closingQuote(text, i+1, rest[0], false)
 		if end < 0 {
-			// No later quote of this kind on the line can close either, so
-			// the rest of the line is still scanned without pairing up an
-			// apostrophe in prose.
+			// No later quote of this kind on the line can close either (an
+			// escaped one was consumed with its backslash by this scan), so
+			// the line end is remembered and the rest of the line is still
+			// scanned for other literals and tokens without rescanning.
+			lineEnd := strings.IndexByte(rest, '\n')
+			if lineEnd < 0 {
+				lineEnd = len(rest)
+			}
+			state.noCloser[rest[0]] = i + lineEnd
 			return 0, 0, i + 1, false
 		}
 		return i + 1, end, end + 1, true
@@ -418,6 +427,9 @@ type scanState struct {
 	// unclosed remembers openers that found no closing delimiter: none can
 	// close a later one either, so the scan stays linear.
 	unclosed map[string]bool
+	// noCloser holds, per quote byte, the end of the line on which an
+	// opener of that kind found no closer: no later opener before it can.
+	noCloser [256]int
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
@@ -478,8 +490,12 @@ func bindingPrefix(text string, i int) string {
 			}
 			p = trimmed[:open]
 			continue
-		case crossed:
-			return bindingWord(before)
+		case !crossed && strings.HasSuffix(trimmed, "("):
+			// A grouping parenthesis, password=("…"): read past it when an
+			// assignment precedes it; a call keeps its own prefix.
+			if head := strings.TrimRight(trimmed[:len(trimmed)-1], " \t\r\n"); strings.HasSuffix(head, "=") || strings.HasSuffix(head, ":") {
+				before = head + " "
+			}
 		}
 		return bindingWord(before)
 	}
