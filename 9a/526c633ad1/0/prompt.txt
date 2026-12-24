@@ -1,0 +1,1 @@
+Start implementing Phase 1 on trail 1299. Use sub-agents for all work. This thread is only for orchestration. Establish the performance baseline first so we can verify there's no regression for agent workflows.

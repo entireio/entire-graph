@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "01a2a574-0b07-71d3-ab2e-c4c503b84c53",
+  "agent_id": "01a2a574-0b07-71d3-ab2e-c4c503b84c53",
+  "subagent_type": "worker",
+  "files": [
+    "docs/adr/0006-reference-positions.md"
+  ],
+  "token_usage": {
+    "input_tokens": 143486,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5895000,
+    "output_tokens": 9298,
+    "api_call_count": 57
+  },
+  "started_at": "2026-12-23T16:29:36.625091-08:00",
+  "completed_at": "2026-12-23T17:21:07.156981-08:00"
+}
