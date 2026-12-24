@@ -285,7 +285,8 @@ place, so a killed run can leave one behind. The next command that writes the
 cache removes staging files older than 24 hours from the `search`, `records`
 and `stats` families. It runs only when the command refreshes the version
 directory's `last-used.marker`, which happens at most once per hour across
-every process sharing the cache, so a cache hit does not pay for the walk. A live writer keeps touching its staging file, so it is
+every process sharing the cache, so a cache hit does not pay for the walk.
+`index` sweeps on every run, whatever the marker says. A live writer keeps touching its staging file, so it is
 never that old.
 
 `entire graph cache prune` removes key-addressed artifacts no write has touched

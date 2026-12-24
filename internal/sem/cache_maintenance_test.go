@@ -331,3 +331,16 @@ func TestCacheMaintenanceSkipsDirectoriesThatAreNotGeneratedVersions(t *testing.
 		}
 	}
 }
+
+// The index path sweeps whatever the marker says; the hit path keeps the
+// marker's hourly limit.
+func TestIndexCacheVersionUseSweepsDespiteAFreshMarker(t *testing.T) {
+	cacheDir := t.TempDir()
+	version := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion)
+	plantCacheFile(t, version, cacheVersionUseMarkerName, time.Minute)
+	stale := plantCacheFile(t, version, testStagingName2, 72*time.Hour)
+	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+	assertCacheFile(t, stale, true)
+	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+	assertCacheFile(t, stale, false)
+}

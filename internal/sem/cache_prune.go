@@ -87,6 +87,18 @@ func noteCacheVersionReadAt(cacheDir, family, version string, now time.Time) boo
 // cross-process throttle, so a one-shot command served a hit does not walk the
 // cache, and the sweep writes no file of its own.
 func noteCacheVersionUse(cacheDir, family, version string) {
+	noteCacheVersionUseSweeping(cacheDir, family, version, false)
+}
+
+// noteIndexCacheVersionUse is noteCacheVersionUse for `index`, which sweeps
+// stale staging files every time, whatever the use marker says: `index` is the
+// explicit maintenance-time write that promises a clean cache, and it pays a
+// full build anyway, so the walk is not a hit-path cost.
+func noteIndexCacheVersionUse(cacheDir, family, version string) {
+	noteCacheVersionUseSweeping(cacheDir, family, version, true)
+}
+
+func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep bool) {
 	if cacheDir == "" {
 		return
 	}
@@ -95,7 +107,7 @@ func noteCacheVersionUse(cacheDir, family, version string) {
 	if cacheVersionMaintenanceDue("prune\x00"+cacheDir, now) {
 		PruneStaleCacheVersions(cacheDir)
 	}
-	if refreshed {
+	if refreshed || alwaysSweep {
 		sweepStaleCacheStaging(cacheDir, now)
 	}
 }

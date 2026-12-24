@@ -176,3 +176,22 @@ func TestDoctorReportsCacheLocationAndSize(t *testing.T) {
 		}
 	}
 }
+
+// One `index` removes a stale staging file even when an earlier command has
+// just refreshed the version use marker, which is what holds back the
+// hit-path sweep for an hour.
+func TestIndexSweepsStaleStagingAfterTheMarkerWasRefreshed(t *testing.T) {
+	repo := cacheLocationRepo(t)
+	cacheDir := t.TempDir()
+	runIndexJSON(t, EntireEnv{}, "--repo", repo, "--head", "--cache-dir", cacheDir, "--format", "json")
+	version := singleSubdir(t, filepath.Join(cacheDir, "search"))
+	// Another command recorded a use moments ago, as a query served a hit does.
+	plantAged(t, filepath.Join(cacheDir, "search", version, "last-used.marker"), time.Minute)
+	stale := filepath.Join(cacheDir, "search", version, ".index-"+strings.Repeat("0d", 16)+".json.gz")
+	plantAged(t, stale, 72*time.Hour)
+
+	runIndexJSON(t, EntireEnv{}, "--repo", repo, "--head", "--cache-dir", cacheDir, "--format", "json")
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Fatalf("a 72h-old staging file survived an index run within the marker interval: %v", err)
+	}
+}
