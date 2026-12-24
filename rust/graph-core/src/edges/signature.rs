@@ -346,9 +346,9 @@ fn type_parameter<'a>(
         Generics::Candidates(names) if candidate(names) => {
             let scan = || generics::scopes(&f.path, &f.language, &f.content);
             let scopes = if let Some(facts) = &f.facts {
-                facts.scopes.get_or_init(scan).clone()
+                crate::model::file_facts(&facts.scopes, scan).to_vec()
             } else {
-                scan()
+                scan().unwrap_or_default()
             };
             *state = Generics::Parsed(names.take(), scopes);
         }

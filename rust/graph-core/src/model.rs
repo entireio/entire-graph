@@ -90,6 +90,31 @@ pub(crate) struct LocalFacts {
     #[serde(with = "lazy_facts")]
     pub scopes: std::sync::OnceLock<Vec<crate::syntax::generics::Scope>>,
 }
+// A failed parse (including a timeout) must leave the cell uninitialized.
+// An empty successful scan, on the other hand, can be reused.
+pub(crate) fn file_facts<T>(
+    cell: &std::sync::OnceLock<Vec<T>>,
+    scan: impl FnOnce() -> Option<Vec<T>>,
+) -> &[T] {
+    if cell.get().is_none() {
+        if let Some(facts) = scan() {
+            let _ = cell.set(facts);
+        }
+    }
+    cell.get().map_or(&[], Vec::as_slice)
+}
+
+#[test]
+fn failed_scans_do_not_persist_as_empty_facts() {
+    let facts = LocalFacts::default();
+    assert!(file_facts(&facts.values, || None).is_empty());
+    assert!(file_facts(&facts.scopes, || Some(vec![])).is_empty());
+    let restored: LocalFacts =
+        serde_json::from_slice(&serde_json::to_vec(&facts).unwrap()).unwrap();
+    assert!(restored.values.get().is_none());
+    assert!(restored.scopes.get().unwrap().is_empty());
+}
+
 mod lazy_facts {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::sync::OnceLock;

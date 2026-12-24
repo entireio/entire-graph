@@ -166,7 +166,7 @@ pub(crate) fn candidates<'a>(language: &str, src: &'a [u8]) -> Option<HashSet<&'
     (!out.is_empty()).then_some(out)
 }
 
-pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
+pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope>> {
     let (grammar, mut masked) = unsafe {
         match language {
             "TypeScript" => {
@@ -192,13 +192,11 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
             "C++" => (tree_sitter_cpp(), c_family::masked(src)),
             "Swift" => (tree_sitter_swift(), mask::swift(src)),
             "Python" => (tree_sitter_python(), src.to_vec()),
-            _ => return Vec::new(),
+            _ => return None,
         }
     };
     let mut parser = Parser::new(grammar);
-    let Some(mut tree) = parser.parse(&masked) else {
-        return Vec::new();
-    };
+    let mut tree = parser.parse(&masked)?;
     // Recover Kotlin declarations read as annotated expressions, with the
     // same passes as the declaration parse.
     for _ in 0..4 {
@@ -207,10 +205,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
         {
             break;
         }
-        let Some(next) = parser.parse(&masked) else {
-            return Vec::new();
-        };
-        tree = next;
+        tree = parser.parse(&masked)?;
     }
     let root = unsafe { ts_tree_root_node(tree.0) };
     let assignments = if language == "Python" {
@@ -286,7 +281,7 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Vec<Scope> {
             assigned: true,
         });
     }
-    out
+    Some(out)
 }
 
 // The zero-based row where `n` starts or ends.

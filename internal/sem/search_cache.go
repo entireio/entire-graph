@@ -863,7 +863,11 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// A damaged frame or a companion that does not implement reuse
 		// cannot prevent a normal index. Never retry cancellation.
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
-			options.extraction = nil
+			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
+			options.extraction = &indexExtraction{entry: options.extraction.entry, retry: true}
+			if options.IndexTimings != nil {
+				*options.IndexTimings = IndexTimings{}
+			}
 			if options.IndexMisses != nil {
 				*options.IndexMisses = []IndexMiss{}
 			}
@@ -935,7 +939,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	serializeStart := time.Now()
 	cache := newCachedSearchSnapshot(providerVersion, commit, tree, options, snapshot, ctx)
-	storeErr, err := persistTimedSearchSnapshot(ctx, entry, cache, readPersistedDigest, options.IndexTimings)
+	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest, options.IndexTimings)
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("persist preindex snapshot: %w", err)
 	}
@@ -996,11 +1000,8 @@ func persistVerifiedSearchSnapshot(
 	entry cacheEntry,
 	cache cachedSearchSnapshot,
 	readPersistedDigest func(cacheEntry) (cacheDigest, error),
+	timings *IndexTimings,
 ) (storeErr, err error) {
-	return persistTimedSearchSnapshot(ctx, entry, cache, readPersistedDigest, nil)
-}
-
-func persistTimedSearchSnapshot(ctx context.Context, entry cacheEntry, cache cachedSearchSnapshot, readPersistedDigest func(cacheEntry) (cacheDigest, error), timings *IndexTimings) (storeErr, err error) {
 	if err := refuseTruncatedSnapshot(cache); err != nil {
 		return nil, err
 	}
@@ -2124,7 +2125,7 @@ func (note *cacheDamageNote) annotate(snapshot ProviderSnapshot) ProviderSnapsho
 	snapshot.Header.Warnings = append(warnings, ProviderWarning{
 		Code:                 CacheEntryRebuiltCode,
 		Severity:             "warning",
-		EffectOnCompleteness: "none: the cached snapshot for this tree could not be read, so it was rebuilt and this answer comes from the rebuild",
+		EffectOnCompleteness: "none: a cache entry could not be used, so this answer comes from a rebuild",
 		EffectScope:          DiagnosticEffectScope(CacheEntryRebuiltCode, ""),
 		Detail:               note.err.Error(),
 	})

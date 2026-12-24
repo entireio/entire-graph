@@ -19,32 +19,27 @@ pub(crate) struct Receiver {
     pub(crate) method: String,
 }
 
-pub(crate) fn collect(src: &str) -> Vec<Site> {
+pub(crate) fn collect(src: &str) -> Option<Vec<Site>> {
     let mut sites = Vec::new();
-    scan(src, |site| sites.push(site));
-    sites
+    scan(src, |site| sites.push(site))?;
+    Some(sites)
 }
 
-pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site)) {
+pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site)) -> Option<()> {
     static VAR: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?:^|[;\n]|\*/)\s*var\b").unwrap());
     static ARG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:[,(]|\*/|//[^\n]*\n)\s*[\pL_][\pL\p{Nd}_]*\s*(?:\.\s*[\pL_][\pL\p{Nd}_]*\s*)?\.\s*(?:/[*/]|[\pL_][\pL\p{Nd}_]*\s*(?:[,)]|/[*/]))").unwrap()
     });
     if !VAR.is_match(src) && !ARG.is_match(src) {
-        return;
+        return Some(());
     }
     let mut parser = Parser::new(unsafe { tree_sitter_go() });
-    let Some(tree) = parser.parse(src.as_bytes()) else {
-        return;
-    };
+    let tree = parser.parse(src.as_bytes())?;
     // A valid Go 1.26 new(expr) must not hide other references in the
     // file. Retry only the grammar gap already recognized during parsing.
     let tree = if unsafe { ts_tree_root_node(tree.0) }.has_error() {
-        let Some(retry) = go_gap::retry_new_expression(src.as_bytes()) else {
-            return;
-        };
-        retry
+        go_gap::retry_new_expression(src.as_bytes())?
     } else {
         tree
     };
@@ -223,4 +218,5 @@ pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site)) {
             }
         }
     }
+    Some(())
 }

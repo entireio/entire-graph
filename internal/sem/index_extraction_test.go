@@ -2,10 +2,12 @@ package sem
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Each step starts from the previous step's index. The force build writes to
@@ -116,4 +118,77 @@ func TestIndexExtractionCorruptPack(t *testing.T) {
 	write(t, repo, "other.go", "package app\nfunc Other() {}\n")
 	ancestorTestCommit(t, repo, "after repair")
 	run(2)
+}
+
+func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	var reused int
+	var misses []IndexMiss
+	var timings IndexTimings
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexMisses: &misses, IndexTimings: &timings}
+	run := func() SnapshotHeader {
+		t.Helper()
+		h, hit, err := PreindexProviderSummary(t.Context(), repo, "test", opts, dir)
+		if err != nil || hit {
+			t.Fatalf("hit=%v err=%v", hit, err)
+		}
+		return h
+	}
+	run()
+	optsKey, err := CaptureProviderCachePolicy(repo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), "test", optsKey)
+	c.start()
+	d, ok := c.previous["app.go"]
+	if !ok {
+		t.Fatal("missing app.go")
+	}
+	// A valid envelope and checksum, but the companion cannot decode this symbol.
+	d.Rows = []byte("{}\n")
+	d.Digest = d.checksum(d.Input)
+	c.previous["app.go"] = d
+	if err := c.entry.write("extraction", c.previous); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "extra.go", "package app\nfunc Extra() {}\n")
+	ancestorTestCommit(t, repo, "force retry")
+	h := run()
+	if reused != 0 || len(misses) != 2 || misses[0].Reason != "cached extraction rejected" || len(h.Warnings) != 1 || h.Warnings[0].Code != CacheEntryRebuiltCode {
+		t.Fatalf("reused=%d misses=%v warnings=%v", reused, misses, h.Warnings)
+	}
+	write(t, repo, "later.go", "package app\nfunc Later() {}\n")
+	ancestorTestCommit(t, repo, "after recapture")
+	h = run()
+	if reused != 2 || len(misses) != 1 || len(h.Warnings) != 0 {
+		t.Fatalf("reused=%d misses=%v warnings=%v", reused, misses, h.Warnings)
+	}
+	if MeasureCache(dir).Families["extraction"] == 0 {
+		t.Fatal("pack not measured")
+	}
+	if _, err := PruneCache(dir, CachePruneOptions{Now: time.Now().Add(48 * time.Hour), OlderThan: 24 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := c.entry.open(); err == nil {
+		f.Close()
+		t.Fatal("pack not pruned")
+	}
+}
+
+func TestIndexExtractionLegacyCompanion(t *testing.T) {
+	for _, lang := range []string{"Vue", "TypeScript", "JavaScript"} {
+		c := &indexExtraction{entry: cacheEntry{root: t.TempDir()}}
+		c.start()
+		r := providerFileResult{path: "a", file: &FileRecord{ID: "id"}, language: lang, parsed: true}
+		c.lookup(r)
+		p := rustProvider{count: 1, extraction: c, pending: []providerFileResult{r}, decoder: json.NewDecoder(strings.NewReader(`[2,1] {"id":"id","language":"` + lang + `","count":0}`))}
+		if err := p.files(t.Context(), func(providerFileResult) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if c.next["a"].Excluded != "companion lacks Vue metadata" {
+			t.Fatalf("cached incomplete %s metadata", lang)
+		}
+	}
 }

@@ -208,7 +208,7 @@ queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
 On a new tree, the native indexer can reuse declarations from the previous
-index across commits and branches. A local pack under `extraction/v1`
+index across commits and branches. A local pack under `extraction/v1-<identity revision>`
 matches each path, language and SHA-256 of the source bytes within the same
 repository, engine and index settings. It also retains type parameter scopes and Go
 value references before target lookup. Graph resolves relations against the current sources
@@ -218,7 +218,7 @@ skip this optimization. The pack has a 64 MiB payload budget.
 
 The text summary and JSON `files_reused` count reused files.
 `files_not_reused` lists the remaining paths and reasons, including files
-retained for inventory only. A complete hit reports all files and sets
+retained for inventory only. The terminal shows a bounded sample and points to JSON for the full list. A complete hit reports all files and sets
 `index_cache_hit`. Partial reuse leaves that flag false. `--force` bypasses
 both reads and refreshes the caches after a successful build.
 

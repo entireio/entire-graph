@@ -23,6 +23,7 @@ type IndexMiss struct {
 type indexExtraction struct {
 	entry          cacheEntry
 	force          bool
+	retry          bool
 	previous, next map[string]declarationFrames
 	keys           map[string]string
 	misses         map[string]string
@@ -40,6 +41,7 @@ type declarationFrames struct {
 	Digest   string
 }
 
+const extractionVersion = "v1-" + IdentityRevision
 const maxExtractionBytes = 64 << 20
 
 func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opts ProviderSnapshotOptions) *indexExtraction {
@@ -50,7 +52,7 @@ func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opt
 	h := sha256.New()
 	writeCacheKeyString(h, "variant", namespace)
 	writeCacheKeyString(h, "repository", key)
-	entry, err := newCacheEntry(dir, "extraction", "v1", cacheDigest(h.Sum(nil)).String())
+	entry, err := newCacheEntry(dir, "extraction", extractionVersion, cacheDigest(h.Sum(nil)).String())
 	if err != nil {
 		return nil
 	}
@@ -60,11 +62,12 @@ func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opt
 }
 
 func (c *indexExtraction) start() {
+	noteCacheVersionRead(c.entry.root, "extraction", extractionVersion)
 	c.next = make(map[string]declarationFrames)
 	c.keys = make(map[string]string)
 	c.misses = make(map[string]string)
 	c.unavailable = "no compatible extraction cache"
-	if c.force {
+	if c.force || c.retry {
 		return
 	}
 	f, err := c.entry.open()
@@ -109,6 +112,8 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 	path := rustWirePath(r.path)
 	d, ok := c.previous[path]
 	switch {
+	case c.retry:
+		c.misses[r.path] = "cached extraction rejected"
 	case c.force:
 		c.misses[r.path] = "forced rebuild"
 	case c.unavailable != "":

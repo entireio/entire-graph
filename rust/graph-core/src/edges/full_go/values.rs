@@ -119,13 +119,12 @@ impl<'a> Index<'a> {
             })
         };
         if let Some(facts) = &f.facts {
-            let sites = facts
-                .values
-                .get_or_init(|| crate::syntax::go_values::collect(src));
+            let sites =
+                crate::model::file_facts(&facts.values, || crate::syntax::go_values::collect(src));
             sites.iter().for_each(resolve);
         } else {
             let mut resolve = resolve;
-            crate::syntax::go_values::scan(src, |site| resolve(&site));
+            let _ = crate::syntax::go_values::scan(src, |site| resolve(&site));
         }
     }
 }

@@ -277,8 +277,12 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 	t := r.PhaseTimings
 	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
 	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
-	for _, miss := range r.FilesNotReused {
+	shownMisses := min(len(r.FilesNotReused), indexTextPartialFailures)
+	for _, miss := range r.FilesNotReused[:shownMisses] {
 		fmt.Fprintf(w, "    %s (%s)\n", termsafe.Line(miss.Path), termsafe.Line(miss.Reason))
+	}
+	if remaining := len(r.FilesNotReused) - shownMisses; remaining > 0 {
+		fmt.Fprintf(w, "    … %d more — run with --format json for every path and reason\n", remaining)
 	}
 	c := r.Counts
 	fmt.Fprintf(w, "  %s of %s files parsed · %s symbols · %s relations\n",
