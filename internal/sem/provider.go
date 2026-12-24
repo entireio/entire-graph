@@ -54,13 +54,33 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 39: Python, JavaScript and TypeScript default arguments that
-	// hold a credential-shaped string show a redaction marker in their
-	// signature, and HCL settings with a URL password containing `/`, a
-	// scheme-less DSN or a computed object key are redacted too. IDs are
-	// unchanged (the ID digest uses the signature as written), but cached
-	// snapshots of the same tree must not keep serving the credential values
-	// the old signatures carried.
+	// Revision 48: Python, JavaScript and TypeScript signatures (defaults,
+	// decorator arguments, recovered declarations) show a redaction marker in
+	// place of credential values: literals under a credential-named binding,
+	// key, pair or read fallback, or with a credential's shape. HCL settings
+	// with a URL password containing `/`, a scheme-less DSN, a computed key or
+	// a credential line in a heredoc are redacted too. IDs are unchanged (the
+	// ID digest uses the signature as written), but cached snapshots of the
+	// same tree must not keep serving the credential values the old
+	// signatures carried. Development builds of this change wrote caches under
+	// revision 39, which is therefore not reused.
+	//
+	// Revision 46: the Rust engine decodes UTF-16 and UTF-32 sources with a
+	// byte-order mark, and Windows-1252 sources, before parsing. Such files
+	// gain the symbols of their UTF-8 twin, Windows-1252 identifiers keep
+	// their accented letters (re-keying their IDs), and a source whose mark
+	// its bytes contradict reports E_UNSUPPORTED_ENCODING instead of a parse
+	// error. Search caches also record which files carry a byte-order mark.
+	// Development builds of this change wrote caches under revision 40, which
+	// is therefore not reused.
+	//
+	// Revision 42: Kotlin declarations that the grammar read as annotated
+	// expressions (stacked annotations, or one annotation in some contexts)
+	// are recovered, so their classes reappear and their former free
+	// functions become methods. PHP enums that declare a constant parse,
+	// keeping the enum's later members and publishing the constant as a
+	// variable. Unchanged source yields different symbols and IDs, so cached
+	// snapshots and records must not be served.
 	//
 	// Revision 38 invalidates cached Rust snapshots that list a MATLAB .m file
 	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
@@ -200,7 +220,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "39"
+	IdentityRevision     = "48"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -561,6 +581,10 @@ type FileRecord struct {
 	Language   string `json:"language,omitempty"`
 	Bytes      int    `json:"bytes"`
 	Lines      int    `json:"-"`
+	// ByteOrderMarked records that the file on disk starts with a UTF-16 or
+	// UTF-32 byte-order mark, whose terms Git grep cannot match in its bytes.
+	// Search caches carry it, so a warm query needs no scan to find them.
+	ByteOrderMarked bool `json:"-"`
 	// Generated marks a file whose opening comments carry a code generator's
 	// notice. Like Lines it stays off the public wire format; search caches
 	// and stores keep it for ranking.
