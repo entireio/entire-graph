@@ -1,0 +1,1 @@
+Shard the Linux tests like we do for Windows and macOS. Push to the same PR and check how CI times change.

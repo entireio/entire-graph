@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "4737eb805f21",
+  "strategy": "manual-commit",
+  "branch": "codex/github-hosted-runners",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "tools/ci-bench/windows-production/README.md",
+    "tools/ci-bench/windows-production/native_shadow.py",
+    "tools/ci-bench/windows-production/settings.linux-amd64.json",
+    "tools/ci-bench/windows-production/targets.py",
+    "tools/ci-bench/windows-production/tests/test_macos_target.py",
+    "tools/ci-bench/windows-production/tests/test_native_shadow.py",
+    "tools/ci-bench/windows-production/tests/test_runner_guarantees.py",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/47/37eb805f21/0/metadata.json",
+      "transcript": "/47/37eb805f21/0/full.jsonl",
+      "compact_transcript": "/47/37eb805f21/0/transcript.jsonl",
+      "content_hash": "/47/37eb805f21/0/content_hash.txt",
+      "prompt": "/47/37eb805f21/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46159,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3795591,
+    "output_tokens": 10730,
+    "api_call_count": 61
+  },
+  "redaction": {
+    "replacements": 115,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 102,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
