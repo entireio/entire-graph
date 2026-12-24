@@ -504,6 +504,33 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/app/FieldImport.java",
             "package app;\n\nimport consts.Parent;\nimport static consts.Constants.value;\n\npublic class FieldImport extends Parent {\n    public int go() {\n        return value();\n    }\n}\n",
         ),
+        // Without an inherited method, a field import takes no call: an
+        // unrelated workspace method of that name is a decoy.
+        (
+            "src/consts/Unrelated.java",
+            "package consts;\n\npublic class Unrelated {\n    public static int total() {\n        return 10;\n    }\n}\n",
+        ),
+        (
+            "src/consts/Totals.java",
+            "package consts;\n\npublic class Totals {\n    public static int total = 11;\n}\n",
+        ),
+        (
+            "src/app/FieldOnly.java",
+            "package app;\n\nimport static consts.Totals.total;\n\npublic class FieldOnly {\n    public int go() {\n        return total();\n    }\n}\n",
+        ),
+        // An inherited method shadows a static import of the same name.
+        (
+            "src/shadow/Tools.java",
+            "package shadow;\n\npublic class Tools {\n    public static int step() {\n        return 12;\n    }\n}\n",
+        ),
+        (
+            "src/shadow/Parent.java",
+            "package shadow;\n\npublic class Parent {\n    public int step() {\n        return 13;\n    }\n}\n",
+        ),
+        (
+            "src/app/Shadowed.java",
+            "package app;\n\nimport shadow.Parent;\nimport static shadow.Tools.step;\n\npublic class Shadowed extends Parent {\n    public int go() {\n        return step();\n    }\n}\n",
+        ),
     ]);
     assert!(
         !calls(&rows, "src/app/External.java:External.go")
@@ -536,6 +563,16 @@ fn java_static_import_binds_only_its_declaring_class() {
     assert_eq!(
         calls(&rows, "src/app/FieldImport.java:FieldImport.go"),
         ["CALLS src/app/FieldImport.java:FieldImport.go -> src/consts/Parent.java:Parent.value"]
+    );
+    assert!(
+        !calls(&rows, "src/app/FieldOnly.java:FieldOnly.go")
+            .iter()
+            .any(|r| r.contains("Unrelated")),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Shadowed.java:Shadowed.go"),
+        ["CALLS src/app/Shadowed.java:Shadowed.go -> src/shadow/Parent.java:Parent.step"]
     );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),
