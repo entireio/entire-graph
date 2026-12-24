@@ -115,14 +115,19 @@ read as JSON with comments and trailing commas, follow relative `extends`
 chains, and expand a leading `${configDir}`. A solution config (`"files": []`
 with no `include`, an empty one, or only invalid patterns) defers to the project in its `references` whose `files`,
 `include` and `exclude` list the file, following a referenced solution config
-to the projects it references. A config a source depends on that
+to the projects it references. As in TypeScript, a config with no `exclude`
+in its `extends` chain excludes its effective `outDir` and `declarationDir`.
+A config a source depends on that
 cannot be parsed produces an `E_TSCONFIG_PARSE` partial failure naming it.
 That includes a referenced project in or above the file's folder, because
 whether it lists the file cannot be told; its aliases are not used. A
 reference to a missing file is skipped, as TypeScript builds the other
 references. A config applies at most 256 `include` and 256 `exclude`
-patterns, each at most 256 bytes long; the rest are skipped and reported as
-an `E_TSCONFIG_PATTERN_LIMIT` partial failure naming the config.
+patterns, each at most 256 bytes long, and excludes an implicit `outDir` or
+`declarationDir` only when it is at most 256 bytes long; the rest are
+skipped. They are reported as an `E_TSCONFIG_PATTERN_LIMIT` partial failure
+naming the config when that config governs a source, or when a solution
+config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 

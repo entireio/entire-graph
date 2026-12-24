@@ -58,6 +58,11 @@ const (
 	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
 	// The Rust engine now reads the source of these shared extensions.
 	//
+	// Revision 37: HCL block signatures stop at the block header and
+	// secret-shaped top-level settings show a redaction marker. IDs are
+	// unchanged, but cached snapshots of the same tree must not keep serving
+	// the credential values the old signatures carried.
+	//
 	// Revision 36: the Rust engine names Go methods on generic receivers
 	// after the receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push`
 	// rather than `V.Push`, and `Box[T]` methods are `Box.Get` rather than
