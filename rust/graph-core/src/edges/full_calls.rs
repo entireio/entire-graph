@@ -970,6 +970,12 @@ async function shadow(work){ work() }"#,
             ("web/useload.js", "function useLoad() { return loadSibling(); }"),
             ("types/nshelp.ts", "namespace N2 {\n  export function helperInit() { return 1; }\n}"),
             ("types/nsinit.ts", "namespace N2 {\n  helperInit();\n}"),
+            ("py3/core.py", "def deepHelper():\n    return 1\ndef notReexported():\n    return 2"),
+            ("py3/bridge.py", "from core import deepHelper"),
+            ("py3/facade.py", "from bridge import deepHelper"),
+            ("py3/caller.py", "from facade import *\n\ndef deepCaller():\n    deepHelper()\n    return notReexported()"),
+            ("vue/Comp.vue", "<script lang=\"ts\">\nexport {};\ndeclare global {\n  function appSignal(): void;\n}\nfunction compLocal() {}\n</script>\n"),
+            ("vue/use.ts", "export function go() { appSignal(); compLocal(); }"),
             ("py/core.py", "def coreHelper():\n    return 1"),
             ("py/facade.py", "from core import coreHelper"),
             ("py/caller.py", "from facade import *\n\ndef caller():\n    return coreHelper()"),
@@ -1015,6 +1021,19 @@ async function shadow(work){ work() }"#,
             ] {
                 assert!(!calls(from, to), "{full} {from} -> {to} {rows:?}");
             }
+            // Only the followed name crosses the hops, and the rest of a
+            // Vue script stays local.
+            assert!(
+                !calls(
+                    "caller.py:function:deepCaller",
+                    "py3/core.py:function:notReexported"
+                ),
+                "{full} {rows:?}"
+            );
+            assert!(
+                !calls("use.ts:function:go", "Comp.vue:function:compLocal"),
+                "{full} {rows:?}"
+            );
             // A star import reaches only the names a package re-exports.
             assert!(
                 !calls("reexp.py:function:via", "core.py:function:private_core"),
@@ -1074,6 +1093,13 @@ async function shadow(work){ work() }"#,
                 ),
                 // A file-owned call inside the same namespace sees its members.
                 ("file:types/nsinit.ts", "nshelp.ts:function:helperInit"),
+                // Re-exports are followed through several named hops.
+                (
+                    "caller.py:function:deepCaller",
+                    "py3/core.py:function:deepHelper",
+                ),
+                // A Vue script's declare global function is global too.
+                ("use.ts:function:go", "Comp.vue:function:appSignal"),
                 // A file that declares its own require is not CommonJS.
                 ("usereq.js:function:useReq", "req.js:function:reqSibling"),
                 // A star import exposes what the module imports by name.

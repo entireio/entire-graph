@@ -433,9 +433,10 @@ impl Calls<'_> {
                     })
             }
             "JavaScript" | "TypeScript" => match s.language.as_str() {
-                // A component's script is always module scoped.
-                "Vue" | "Svelte" | "Astro" => false,
-                "JavaScript" | "TypeScript" => self.js_visible(from, s),
+                // A component's script is module scoped. A Vue script can
+                // still declare globals inside declare global.
+                "Svelte" | "Astro" => false,
+                "JavaScript" | "TypeScript" | "Vue" => self.js_visible(from, s),
                 _ => true,
             },
             _ => true,
@@ -458,7 +459,7 @@ impl Calls<'_> {
             if facts.globals.iter().any(|r| r.contains(&at)) {
                 return true;
             }
-            if facts.module || facts.hidden.iter().any(|r| r.contains(&at)) {
+            if facts.module || s.language == "Vue" || facts.hidden.iter().any(|r| r.contains(&at)) {
                 return false;
             }
             facts.namespace_at(at).to_owned()
@@ -497,7 +498,7 @@ impl Calls<'_> {
             .entry(path.to_owned())
             .or_insert_with(|| {
                 let file = self.modules.file(path)?;
-                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript") {
+                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
                     return None;
                 }
                 let mut failures = Vec::new();
@@ -521,40 +522,64 @@ impl Calls<'_> {
     /// import is also kept, so that a name it re-exports can be followed.
     fn star_imported(&self) -> PythonStars {
         let mut stars = PythonStars::default();
-        let mut pending = vec![self.source.path.clone()];
-        while let Some(path) = pending.pop() {
+        // A path walked for every name it exposes (None), or only for one
+        // name it re-exports by name (Some).
+        let mut pending: Vec<(String, Option<String>)> = vec![(self.source.path.clone(), None)];
+        let mut seen = HashSet::new();
+        while let Some((path, only)) = pending.pop() {
             let Some(file) = self.modules.file(&path) else {
                 continue;
             };
             let content = String::from_utf8_lossy(&file.content);
             let walked = path != self.source.path;
             imports::python_from(&content, |module, items, _| {
-                if items.trim() != "*" {
-                    // A star import also exposes the names a walked module
-                    // imports by name, such as from core import helper.
-                    if !walked {
+                let target = self
+                    .modules
+                    .resolve(&path, module)
+                    .map(|(i, ..)| self.modules.path(i));
+                if items.trim() == "*" {
+                    if let Some(name) = &only {
+                        // The followed name may come through a further star.
+                        if let Some(target) = target {
+                            stars
+                                .named
+                                .insert((python_stem(target).to_owned(), name.clone()));
+                            if seen.insert((python_stem(target).to_owned(), Some(name.clone()))) {
+                                pending.push((target.to_owned(), Some(name.clone())));
+                            }
+                        }
                         return;
                     }
-                    let Some((i, ..)) = self.modules.resolve(&path, module) else {
-                        return;
-                    };
-                    let target = python_stem(self.modules.path(i));
-                    for item in items
-                        .lines()
-                        .flat_map(|line| line.split('#').next().unwrap().split(','))
-                    {
-                        let (name, local) = imports::names(item.trim_matches(['(', ')']));
-                        if !name.is_empty() && name == local {
-                            stars.named.insert((target.to_owned(), name.to_owned()));
+                    stars.imports.push((path.to_string(), module.to_owned()));
+                    if let Some(target) = target {
+                        if stars.modules.insert(python_stem(target).to_owned()) {
+                            pending.push((target.to_owned(), None));
                         }
                     }
                     return;
                 }
-                stars.imports.push((path.to_string(), module.to_owned()));
-                if let Some((i, ..)) = self.modules.resolve(&path, module) {
-                    let target = self.modules.path(i);
-                    if stars.modules.insert(python_stem(target).to_owned()) {
-                        pending.push(target.to_owned());
+                // A star import also exposes the names a walked module
+                // imports by name, such as from core import helper, through
+                // any number of further named re-exports.
+                let Some(target) = target.filter(|_| walked) else {
+                    return;
+                };
+                for item in items
+                    .lines()
+                    .flat_map(|line| line.split('#').next().unwrap().split(','))
+                {
+                    let (name, local) = imports::names(item.trim_matches(['(', ')']));
+                    if name.is_empty()
+                        || name != local
+                        || only.as_ref().is_some_and(|only| only != name)
+                    {
+                        continue;
+                    }
+                    stars
+                        .named
+                        .insert((python_stem(target).to_owned(), name.to_owned()));
+                    if seen.insert((python_stem(target).to_owned(), Some(name.to_owned()))) {
+                        pending.push((target.to_owned(), Some(name.to_owned())));
                     }
                 }
             });
