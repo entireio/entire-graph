@@ -1505,6 +1505,40 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         pre,
         &pre.replacen("a  b", "a b", 1)
     ));
+    // preserveWhitespace counts only when set in <svelte:options>.
+    for off in [
+        "<svelte:options preserveWhitespace={false} />",
+        "<script>let s = 'preserveWhitespace';</script>",
+    ] {
+        let src = format!("{off}<p>a  b</p>\n");
+        let replies = parse(
+            "Svelte",
+            "a.svelte",
+            &[src.clone(), src.replacen("a  b", "a b", 1)],
+        );
+        assert_eq!(replies[0].module, replies[1].module, "{off}");
+    }
+    // A non-ASCII or vertical-tab operand before `++` cannot be classified.
+    for operand in ["café", "a\u{a0}", "a\x0b"] {
+        let src = format!("<p>{{{operand}++ / '/' + '}}' + '<!--' + f('x') + '-->'}}</p>\n");
+        assert!(
+            reported(
+                "Svelte",
+                "a.svelte",
+                &src,
+                &src.replacen("f('x')", "f('evil')", 1)
+            ),
+            "{operand:?}"
+        );
+    }
+    // Template code in a quoted Razor attribute may hold the quote.
+    let razor = "<input value=\"@(\"a  b\")\" />\n";
+    assert!(reported(
+        "Razor",
+        "a.cshtml",
+        razor,
+        &razor.replacen("a  b", "a b", 1)
+    ));
     // A Vue custom block is not HTML.
     let i18n = "<template>\n  <p>hi</p>\n</template>\n<i18n lang=\"json\">{\"en\":{\"message\":\"<!-- old -->\"}}</i18n>\n";
     assert!(reported(

@@ -167,6 +167,11 @@ fn balanced_from(
                     // After `)` (`if (c) ++x`) or a line break (a new
                     // statement) the `++` may be a prefix one: no keys.
                     let trimmed = operand.trim_ascii_end();
+                    // A non-ASCII name byte (`café`) or a vertical tab, which
+                    // JavaScript reads as whitespace, cannot be classified.
+                    if trimmed.last().is_some_and(|&c| c >= 0x80 || c == 0x0b) {
+                        return None;
+                    }
                     if trimmed.ends_with(b")")
                         || trimmed.ends_with(b"*/")
                         || operand[trimmed.len()..]
@@ -373,6 +378,21 @@ fn tag_end(src: &[u8], at: usize, flavor: Flavor, raw: &mut Vec<Range<usize>>) -
             b'"' | b'\'' => {
                 let quote = src[j];
                 let end = src[j + 1..].iter().position(|&c| c == quote)? + j + 2;
+                // Template code in a quoted value (`value="@("a b")"`) may
+                // hold the quote, which then does not end the value: no keys.
+                let value = &src[j + 1..end - 1];
+                let template = match flavor {
+                    Flavor::Razor => [&b"@("[..], b"@{", b"@\""]
+                        .iter()
+                        .any(|m| value.windows(m.len()).any(|w| w == *m)),
+                    Flavor::Blade | Flavor::Liquid => [&b"{{"[..], b"{%", b"{!!"]
+                        .iter()
+                        .any(|m| value.windows(m.len()).any(|w| w == *m)),
+                    _ => false,
+                };
+                if template {
+                    return None;
+                }
                 raw.push(j..end);
                 j = end;
                 continue;

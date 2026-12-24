@@ -140,6 +140,37 @@ enum Space {
 
 // The index of the range in `list` (sorted by start, not overlapping) that
 // holds `at`.
+// Whether a Svelte file's `<svelte:options>` sets `preserveWhitespace`
+// (bare or with a value other than false).
+fn svelte_preserves_whitespace(src: &[u8]) -> bool {
+    const TAG: &[u8] = b"<svelte:options";
+    const NAME: &[u8] = b"preserveWhitespace";
+    src.windows(TAG.len())
+        .enumerate()
+        .filter(|(_, w)| *w == TAG)
+        .any(|(at, _)| {
+            let tag = &src[at..];
+            let tag = &tag[..tag.iter().position(|&b| b == b'>').unwrap_or(tag.len())];
+            tag.windows(NAME.len()).enumerate().any(|(k, w)| {
+                if w != NAME {
+                    return false;
+                }
+                let rest = tag[k + NAME.len()..].trim_ascii_start();
+                match rest.strip_prefix(b"=") {
+                    None => true,
+                    Some(value) => {
+                        let value = value.trim_ascii_start();
+                        let end = value
+                            .iter()
+                            .position(|b| b.is_ascii_whitespace() || *b == b'/')
+                            .unwrap_or(value.len());
+                        !value[..end].windows(5).any(|v| v == b"false")
+                    }
+                }
+            })
+        })
+}
+
 fn holding(list: &[Range<usize>], at: usize) -> Option<usize> {
     let k = list.partition_point(|r| r.start <= at);
     (k > 0 && at < list[k - 1].end).then(|| k - 1)
@@ -170,9 +201,7 @@ fn markup_tokens(flavor: markup::Flavor, src: &[u8]) -> Option<Vec<(Range<usize>
         markup::Flavor::Xml if preserves_space(src) => Space::Verbatim,
         markup::Flavor::Xml => Space::BetweenTags,
         // Svelte's `preserveWhitespace` option keeps template whitespace.
-        markup::Flavor::Svelte if src.windows(18).any(|w| w == b"preserveWhitespace") => {
-            Space::Verbatim
-        }
+        markup::Flavor::Svelte if svelte_preserves_whitespace(src) => Space::Verbatim,
         markup::Flavor::Vue | markup::Flavor::Svelte | markup::Flavor::Astro => Space::Separator,
         _ => Space::Verbatim,
     };
