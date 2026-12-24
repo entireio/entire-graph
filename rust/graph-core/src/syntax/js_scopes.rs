@@ -1087,20 +1087,26 @@ impl<'a> LexicalScopes<'a> {
                             } else {
                                 let first = hidden.len();
                                 bindings(src, name, scope, &mut hidden);
-                                if name.is_some_and(|n| n.ty() == b"object_pattern")
-                                    && child
-                                        .field(b"value")
-                                        .filter(|v| v.ty() == b"await_expression")
-                                        .and_then(|v| {
-                                            v.children()
-                                                .into_iter()
-                                                .find(|n| n.ty() == b"call_expression")
-                                        })
+                                let value = child.field(b"value");
+                                let loader = value
+                                    .filter(|v| v.ty() == b"await_expression")
+                                    .and_then(|v| {
+                                        v.children()
+                                            .into_iter()
+                                            .find(|n| n.ty() == b"call_expression")
+                                    })
+                                    .and_then(|v| v.field(b"function"))
+                                    .is_some_and(|n| n.ty() == b"import")
+                                    || value
+                                        .filter(|v| v.ty() == b"call_expression")
                                         .and_then(|v| v.field(b"function"))
-                                        .is_some_and(|n| n.ty() == b"import")
-                                {
+                                        .is_some_and(|f| {
+                                            f.ty() == b"identifier" && text(src, f) == "require"
+                                        });
+                                if name.is_some_and(|n| n.ty() == b"object_pattern") && loader {
                                     // Retain the declaration offset so a destructured
-                                    // import can resolve only in its lexical scope.
+                                    // import or require can resolve only in its
+                                    // lexical scope.
                                     for (_, _, decl) in &mut hidden[first..] {
                                         *decl = Some(child.start());
                                     }

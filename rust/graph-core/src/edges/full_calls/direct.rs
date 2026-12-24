@@ -252,12 +252,48 @@ impl Calls<'_> {
             }
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
+        let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
+        if lang == "C#" {
+            // `using static T;` makes T's members callable unqualified. Every
+            // match must belong to one imported type; overloads share it.
+            let at = from.map_or(0, |s| s.source_start_byte);
+            let types: Vec<_> = self
+                .type_imports
+                .csharp_static_types(&self.source.path, at)
+                .collect();
+            if !types.is_empty() {
+                let members: Vec<_> = all
+                    .iter()
+                    .copied()
+                    .filter(eligible)
+                    .filter(|s| s.language == "C#")
+                    .filter_map(|s| Some((self.type_imports.type_path(&s.container_id)?, s)))
+                    .filter(|(owner, _)| types.contains(owner))
+                    .collect();
+                if members
+                    .first()
+                    .is_some_and(|(first, _)| members.iter().all(|(owner, _)| owner == first))
+                {
+                    return members
+                        .into_iter()
+                        .map(|(_, to)| {
+                            build(
+                                to,
+                                0.86,
+                                "C# call resolved through using static type",
+                                "module",
+                                "import_resolved",
+                            )
+                        })
+                        .collect();
+                }
+            }
+        }
         if binding.is_none() && self.stores.pinia(name) {
             // A shadowing parameter may have no declaration record. It still
             // prevents fallback to a same-named function in another file.
             return vec![];
         }
-        let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
         // Objective-C and Swift may use C definitions directly, including
         // from the file-level call scan, without a named import binding.
         let foreign = if matches!(lang, "Objective-C" | "Swift") {
@@ -354,6 +390,24 @@ impl Calls<'_> {
             // An explicit binding suppresses the workspace fallback, even
             // when only the external module is present.
             return vec![];
+        }
+        if !self.php_included.is_empty() {
+            let mut included = candidates.clone().filter(|s| {
+                s.kind == "function"
+                    && self
+                        .php_included
+                        .iter()
+                        .any(|&i| self.modules.path(i) == s.file_path)
+            });
+            if let (Some(to), None) = (included.next(), included.next()) {
+                return vec![build(
+                    to,
+                    0.86,
+                    "PHP function call resolved through included file",
+                    "module",
+                    "import_resolved",
+                )];
+            }
         }
         if matches!(lang, "Go" | "Dart") {
             let mut siblings = candidates.clone().filter(|s| {

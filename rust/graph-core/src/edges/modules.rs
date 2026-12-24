@@ -461,6 +461,46 @@ impl<'a> Modules<'a> {
             .copied()
     }
 
+    // PHP searches the include path, then the including file's directory.
+    // Without a configured include path, try that directory, then the root.
+    // A ./ or ../ path is relative to the including file only.
+    fn php_include(&self, path: &str, spec: &str) -> Option<usize> {
+        let spec = spec.trim();
+        let lower = spec.to_ascii_lowercase();
+        if !spec.contains('/')
+            && ![".php", ".inc", ".phtml"]
+                .iter()
+                .any(|e| lower.ends_with(e))
+        {
+            return None;
+        }
+        if spec.contains("://") || spec.starts_with('/') {
+            return None;
+        }
+        let near = self.local.file(&clean(directory(path), spec));
+        if spec.starts_with("./") || spec.starts_with("../") {
+            return near;
+        }
+        near.or_else(|| self.local.file(&clean("", spec)))
+    }
+
+    // The local file of the Rust module that a path names, if any.
+    pub(super) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.rust.resolve(path, spec)
+    }
+
+    // Files a PHP source includes. Their functions are global once loaded.
+    pub(super) fn php_included(&self, f: &File) -> Vec<usize> {
+        let content = String::from_utf8_lossy(&f.content);
+        let mut found: Vec<_> = imports::php_includes(&content)
+            .filter_map(|spec| self.php_include(&f.path, &spec))
+            .filter(|&i| self.inv.files[i].path != f.path)
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
         let ext = extension(path);
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
@@ -481,6 +521,11 @@ impl<'a> Modules<'a> {
             return Some((i, 0.95, "relative import resolved to local file"));
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
+        if ext == "php" {
+            if let Some(i) = self.php_include(path, spec).filter(different) {
+                return Some((i, 0.9, "PHP include resolved to local file"));
+            }
+        }
         match ext {
             "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
                 .packages_by_name

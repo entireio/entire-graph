@@ -89,7 +89,12 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
 }
 
 impl Calls<'_> {
-    pub(super) fn rust_paths(&self, from: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
+    pub(in crate::edges) fn rust_paths(
+        &self,
+        from: &Symbol,
+        block: &str,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
             let Some(bound) = self.bindings.get(&c[1]) else {
                 continue;
@@ -111,6 +116,70 @@ impl Calls<'_> {
                 evidence(&mut r, from, "call_site", &format!("{}::{}", &c[1], &c[2]));
                 emit(r);
             }
+        }
+        // A longer path, or one rooted at crate, self, super or a child
+        // module, names its module file. Resolve the item only there; an
+        // unresolved module leaves the call to the other resolvers.
+        for c in
+            re!(r"(?:^|[^\w:])((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(").captures_iter(block)
+        {
+            let segments: Vec<_> = c[1]
+                .split("::")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let head = segments[0];
+            let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
+            // The loop above resolves a bound module; a type path needs its type.
+            if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
+                continue;
+            }
+            let mut spec = segments.join("::");
+            if let Some(b) = bound {
+                spec.replace_range(..head.len(), &b.raw[0]);
+            }
+            let owner = spec
+                .rsplit("::")
+                .next()
+                .filter(|s| s.starts_with(char::is_uppercase));
+            let Some(file) = self
+                .modules
+                .rust_module(&from.file_path, &format!("{spec}::{}", &c[2]))
+            else {
+                continue;
+            };
+            let path = self.modules.path(file);
+            let mut targets = self.named(&c[2]).filter(|s| {
+                s.id != from.id
+                    && s.file_path == path
+                    && match owner {
+                        Some(ty) => {
+                            s.kind == "method"
+                                && s.qualified_name.rsplit_once('.').is_some_and(
+                                    |(container, _)| container.rsplit('.').next() == Some(ty),
+                                )
+                        }
+                        None => s.kind == "function",
+                    }
+            });
+            let (Some(to), None) = (targets.next(), targets.next()) else {
+                continue;
+            };
+            let mut r = resolved_call(
+                from,
+                to,
+                0.86,
+                "Rust path call resolved through module files",
+                scope(from, to),
+                "import_resolved",
+            );
+            evidence(
+                &mut r,
+                from,
+                "call_site",
+                &format!("{}::{}", segments.join("::"), &c[2]),
+            );
+            emit(r);
         }
     }
     pub(super) fn php_calls(

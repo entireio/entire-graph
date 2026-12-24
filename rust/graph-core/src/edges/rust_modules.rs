@@ -9,6 +9,11 @@ pub(super) struct Registry {
     default_crate: String,
     modules: HashMap<String, usize>,
     aliases: HashMap<String, String>,
+    // Out-of-line `mod name;` declarations per module. In Rust 2018 a use
+    // path may start with such a child module instead of `self::`.
+    children: HashMap<String, HashSet<String>>,
+    // Per crate: dependency name used in code -> package name.
+    renames: HashMap<String, HashMap<String, String>>,
 }
 
 fn join(base: &str, rest: &str) -> String {
@@ -18,10 +23,20 @@ fn join(base: &str, rest: &str) -> String {
     }
 }
 
-fn manifest(content: &str) -> (String, String) {
+fn crate_name(name: &str) -> String {
+    name.trim()
+        .trim_matches(['"', '\''])
+        .to_lowercase()
+        .replace('-', "_")
+}
+
+// The package name, the [lib] path, and renamed dependencies: a key that
+// differs from its `package = "..."` is the name the crate's code uses.
+fn manifest(content: &str) -> (String, String, HashMap<String, String>) {
     let mut section = "";
     let mut package = String::new();
     let mut lib = String::new();
+    let mut renames = HashMap::new();
     for line in content.lines() {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.starts_with('[') && line.ends_with(']') {
@@ -31,6 +46,28 @@ fn manifest(content: &str) -> (String, String) {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
+        let table = section.trim_matches(['[', ']']).trim();
+        let dependencies = |name: &str| {
+            name == "dependencies"
+                || name.ends_with("-dependencies")
+                || (name.starts_with("target.") && name.ends_with(".dependencies"))
+        };
+        if dependencies(table) {
+            // nick = { package = "real", ... }
+            if let Some(c) = re!(r#"\bpackage\s*=\s*["']([^"']+)["']"#).captures(value) {
+                renames.insert(crate_name(key), crate_name(&c[1]));
+            }
+            continue;
+        }
+        if key.trim() == "package" {
+            // [dependencies.nick] package = "real"
+            if let Some((parent, name)) = table.rsplit_once('.') {
+                if dependencies(parent) {
+                    renames.insert(crate_name(name), crate_name(value));
+                    continue;
+                }
+            }
+        }
         let value = value.trim().trim_matches(['"', '\'']);
         if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && package.is_empty() {
             package = value.to_lowercase().replace('-', "_");
@@ -38,7 +75,8 @@ fn manifest(content: &str) -> (String, String) {
             lib = value.to_owned();
         }
     }
-    (package, lib)
+    renames.retain(|alias, real| alias != real);
+    (package, lib, renames)
 }
 
 fn normalize(spec: &str) -> &str {
@@ -119,9 +157,12 @@ impl Registry {
             if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
                 continue;
             }
-            let (package, lib) = manifest(&String::from_utf8_lossy(content));
+            let (package, lib, renames) = manifest(&String::from_utf8_lossy(content));
             if package.is_empty() {
                 continue;
+            }
+            if !renames.is_empty() {
+                this.renames.insert(package.clone(), renames);
             }
             let dir = directory(path);
             let root = if lib.is_empty() {
@@ -148,6 +189,23 @@ impl Registry {
                 this.modules.entry(current.clone()).or_insert(i);
             }
             let source = String::from_utf8_lossy(&file.content);
+            // A file outside every source root has no module path to extend.
+            let rooted = file.path.starts_with("src/")
+                || this
+                    .roots
+                    .iter()
+                    .any(|(root, _)| file.path.starts_with(root));
+            let masked = (rooted && source.contains("mod ")).then(|| resolver::masked(&source));
+            for c in re!(
+                r"(?m)^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
+            )
+            .captures_iter(masked.as_deref().unwrap_or_default())
+            {
+                this.children
+                    .entry(current.clone())
+                    .or_default()
+                    .insert(c[1].to_owned());
+            }
             for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
                 let (target,_) = this.context(&clean(directory(&file.path),&c[1]));
                 if !target.is_empty() { this.aliases.insert(join(&current,&c[2]),target); }
@@ -211,7 +269,24 @@ impl Registry {
         let mut key = match spec.split_once("::").unwrap_or((spec, "")) {
             ("crate", rest) => join(package, rest),
             ("self" | "super", _) if spec.contains("::") => relative(&current, spec),
+            (head, rest)
+                if self
+                    .renames
+                    .get(package)
+                    .and_then(|renames| renames.get(head))
+                    .is_some_and(|real| self.crates.contains(real)) =>
+            {
+                join(&self.renames[package][head], rest)
+            }
             (head, _) if self.crates.contains(head) => spec.to_owned(),
+            (head, _)
+                if self
+                    .children
+                    .get(&current)
+                    .is_some_and(|children| children.contains(head)) =>
+            {
+                join(&current, spec)
+            }
             _ => return None,
         };
         let mut seen = HashSet::new();

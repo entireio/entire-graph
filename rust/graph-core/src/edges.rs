@@ -561,6 +561,11 @@ pub fn resolve_masked(
             children,
             bindings: &bindings,
             source: f,
+            php_included: if f.language == "PHP" {
+                modules.php_included(f)
+            } else {
+                Vec::new()
+            },
             py: (f.language == "Python"
                 && (inv.full
                     || source.contains("import")
@@ -910,6 +915,8 @@ struct Calls<'a> {
     global: &'a ByName<'a>,
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
+    // Files this PHP source includes. Their global functions are loaded.
+    php_included: Vec<usize>,
 }
 
 impl Calls<'_> {
@@ -1651,3 +1658,6 @@ import(unbound);
 
 #[cfg(test)]
 mod non_calls;
+
+#[cfg(test)]
+mod import_forms;

@@ -594,12 +594,17 @@ pub(super) fn declarations<'a>(
             });
         }
         _ if f.module_sites.is_some() => {
-            specs.extend(
-                f.module_sites
-                    .iter()
-                    .flat_map(|s| s.imports.iter())
-                    .map(|i| i.spec.clone()),
-            );
+            if let Some(sites) = &f.module_sites {
+                specs.extend(
+                    sites
+                        .imports
+                        .iter()
+                        .chain(&sites.exports)
+                        .map(|i| i.spec.clone())
+                        .chain(sites.parts.iter().cloned())
+                        .chain(sites.part_of.iter().cloned()),
+                );
+            }
         }
         "go" => {
             let mut in_block = false;
@@ -762,16 +767,17 @@ pub(super) fn declarations<'a>(
                     let require = c.name("require").is_some();
                     let tail = (require || c.name("namespace").is_some())
                         .then(|| &content[c.get(0).unwrap().end()..]);
+                    // The lexical scope walk reports a destructured name as a
+                    // local declaration at its pattern. Bind it there as well.
+                    let pattern = c.name("members").map(|m| m.start() - 1);
                     for item in c.get(1).unwrap().as_str().split(',') {
                         let (local, selected, named) =
                             loader_member(item, tail, require, &mut namespaces);
-                        bind_member(
-                            local,
-                            &c[2],
-                            selected,
-                            named,
-                            !require && tail.is_some() && selected.is_none(),
-                        );
+                        let module = !require && tail.is_some() && selected.is_none();
+                        bind_member(local, &c[2], selected, named, module);
+                        if let Some(pos) = pattern {
+                            pending.push((local, c[2].to_owned(), selected.unwrap_or(local), pos));
+                        }
                     }
                 }
             }
@@ -827,6 +833,7 @@ pub(super) fn declarations<'a>(
         ext => {
             if ext == "php" {
                 specs.extend(modules.type_imports.specs(&f.path).cloned());
+                specs.extend(php_includes(content));
             }
             let re = match ext {
                 "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
@@ -842,9 +849,6 @@ pub(super) fn declarations<'a>(
                 }
                 "lua" | "luau" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
-                "php" => {
-                    re!(r#"^\s*(?:include|require|include_once|require_once)\s+['"]?([^'";]+)"#)
-                }
                 "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
                 "rs" => re!(r"^\s*use\s+([^;]+);"),
@@ -872,6 +876,39 @@ pub(super) fn declarations<'a>(
             lines: import_lines,
         },
     )
+}
+
+// A PHP include names a file by a string literal, optionally after
+// __DIR__ or dirname(__FILE__). The directory form is relative to the
+// including file. Any other expression has no static target.
+pub(super) fn php_includes(content: &str) -> impl Iterator<Item = String> + '_ {
+    re!(r#"(?i)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")[ \t]*\)?[ \t]*(?:;|\?>)"#)
+        .captures_iter(content)
+        .filter_map(|c| {
+            // Only a statement position: not a method, a comment or a string.
+            let before = content[..c.get(0)?.start()].trim_end();
+            let statement = before.is_empty()
+                || before.ends_with([';', '{', '}', ')'])
+                || (before.ends_with(':') && !before.ends_with("::"))
+                || before.ends_with("<?php")
+                || before.ends_with("?>")
+                || before
+                    .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
+                    .next()
+                    .is_some_and(|word| word.eq_ignore_ascii_case("else"));
+            if !statement {
+                return None;
+            }
+            let path = c.get(2).or_else(|| c.get(3))?.as_str().trim();
+            if path.is_empty() {
+                return None;
+            }
+            Some(if c.get(1).is_some() {
+                format!("./{}", path.trim_start_matches('/'))
+            } else {
+                path.to_owned()
+            })
+        })
 }
 
 // PHP's namespace scanner expands groups into individual specs. Strip
@@ -973,6 +1010,8 @@ pub(super) fn emit_specs(
                 "csharp_csproj_namespace_import"
             }
             "C# namespace import resolved through local namespace" => "csharp_namespace_import",
+            "C# type import resolved through local type declaration" => "csharp_type_import",
+            "PHP include resolved to local file" => "php_include",
             "PHP namespace import resolved through composer PSR-4 autoload" => {
                 "composer_psr4_import"
             }

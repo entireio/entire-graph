@@ -383,6 +383,11 @@ impl Calls<'_> {
             for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
                 names.insert(c.get(1).unwrap().as_str(), false);
             }
+            // Emit path calls before bare names: the first edge to a target
+            // is the one kept, and a path names its module.
+            if let Some(from) = from {
+                self.rust_paths(from, &rust, emit);
+            }
         }
         if let Some(extra) = self
             .js
