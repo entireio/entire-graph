@@ -1751,6 +1751,12 @@ pub(crate) mod lexical {
                     j += open.len();
                     while depth > 0 {
                         let b = *src.get(j)?;
+                        // In a Groovy `${...}` hole a `/` may open a slashy
+                        // string or a comment, which reads differently: the
+                        // file gets no keys.
+                        if open == "${" && b == b'/' {
+                            return None;
+                        }
                         // A comment in the hole may hold the closing byte.
                         if src[j..].starts_with(b"//") {
                             j += src[j..].iter().position(|&c| c == b'\n')?;

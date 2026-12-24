@@ -1371,6 +1371,13 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         svelte,
         &svelte.replacen("old", "new", 1)
     ));
+    // A `/` in a Groovy interpolation hole gives the file no keys.
+    for groovy in [
+        "class C {\n    def m() {\n        return \"${ (/}/) + \" // old \" }\"\n    }\n}\n",
+        "class C {\n    def m() {\n        def a = \"${ u.replaceAll(/x:\\//, '') }\"\n        def r = /}/ + \" // x \"; old()\n    }\n}\n",
+    ] {
+        assert!(reported("Groovy", "a.groovy", groovy, &groovy.replacen("old", "new", 1)), "{groovy}");
+    }
     // A comment in a Groovy interpolation hole may hold a brace.
     let groovy =
         "class C {\n    def m() {\n        return \"${ /* } */ \" // old \" }\"\n    }\n}\n";
