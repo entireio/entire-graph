@@ -1,0 +1,80 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "a8e6c1f37b12",
+  "strategy": "manual-commit",
+  "branch": "codex/3472-signature-secrets",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "README.md",
+    "docs/commands.md",
+    "docs/language-support.md",
+    "docs/operations.md",
+    "internal/cli/def.go",
+    "internal/cli/health.go",
+    "internal/cli/help.go",
+    "internal/cli/impact_paths.go",
+    "internal/cli/impact_through_test.go",
+    "internal/cli/index.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/search.go",
+    "internal/cli/skipped_paths_test.go",
+    "internal/gitutil/git.go",
+    "internal/sem/cache_policy.go",
+    "internal/sem/diagnostic_scope.go",
+    "internal/sem/go_dispatch_test.go",
+    "internal/sem/ignore.go",
+    "internal/sem/ignore_unicode_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/search_cache.go",
+    "internal/sem/search_worktree.go",
+    "internal/sem/skipped_paths.go",
+    "internal/sem/skipped_paths_test.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "rust/graph-core/src/edges/modules.rs",
+    "rust/graph-core/src/edges/signature.rs",
+    "rust/graph-core/src/edges/signature/tests.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/shared/structure.rs",
+    "rust/graph-core/src/shared/syntax.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/c_family.rs",
+    "rust/graph-core/src/syntax/generics.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a8/e6c1f37b12/0/metadata.json",
+      "transcript": "/a8/e6c1f37b12/0/full.jsonl",
+      "compact_transcript": "/a8/e6c1f37b12/0/transcript.jsonl",
+      "content_hash": "/a8/e6c1f37b12/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 5603,
+    "cache_read_tokens": 1449127,
+    "output_tokens": 3056,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 138,
+    "layers": {
+      "betterleaks": 94,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 32,
+      "credentialed_uri": 52,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "e8cc3082a843ba609e5b20d3f4f34a85aa724ae3"
+  ]
+}
