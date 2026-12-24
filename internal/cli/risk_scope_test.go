@@ -314,11 +314,12 @@ func TestRustTestCallersAreTestsInNeighborsAndImpact(t *testing.T) {
 
 // Under a byte budget neighbors switches to its compact form, which has no
 // "Test callers:" header, so each test caller carries a [test] mark and comes
-// after the production callers.
+// after the production callers. The budget is below the full form of the two
+// production callers alone (about 470 bytes), so --exclude-tests is compact too.
 func TestRustTestCallersAreMarkedInCompactNeighbors(t *testing.T) {
 	repo := newRiskScopeRepo(t, rustTestScopeFiles)
 	for _, mode := range [][]string{{"--head"}, {}} {
-		args := append([]string{"neighbors", "--symbol", "target", "--direction", "in", "--format", "agent", "--max-context-bytes", "600"}, mode...)
+		args := append([]string{"neighbors", "--symbol", "target", "--direction", "in", "--format", "agent", "--max-context-bytes", "400"}, mode...)
 		text, err := runCLIInRepo(t, repo, args...)
 		if err != nil {
 			t.Fatal(err)
