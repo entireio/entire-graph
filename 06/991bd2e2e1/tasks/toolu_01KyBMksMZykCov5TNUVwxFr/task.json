@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KyBMksMZykCov5TNUVwxFr",
+  "agent_id": "a8a6f63c292e25f0a",
+  "subagent_type": "general-purpose",
+  "task_description": "Gap check lines chunk 0",
+  "token_usage": {
+    "input_tokens": 11,
+    "cache_creation_tokens": 97503,
+    "cache_read_tokens": 278033,
+    "output_tokens": 8065,
+    "api_call_count": 6
+  },
+  "started_at": "2026-12-24T00:16:36.274092-08:00",
+  "completed_at": "2026-12-24T00:17:33.844249-08:00"
+}
