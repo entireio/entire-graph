@@ -1,0 +1,1 @@
+Continue trail 3459: check CI on PR 507 (head fee57d745), findings, the three gating agent rows and mergeability; fix any real finding with a test; report GREEN as soon as it is.
