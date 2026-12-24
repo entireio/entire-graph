@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "33b0981f563e",
+  "strategy": "manual-commit",
+  "branch": "codex/3475-fixture-corpus",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/33/b0981f563e/0/metadata.json",
+      "transcript": "/33/b0981f563e/0/full.jsonl",
+      "compact_transcript": "/33/b0981f563e/0/transcript.jsonl",
+      "content_hash": "/33/b0981f563e/0/content_hash.txt",
+      "prompt": "/33/b0981f563e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 34386,
+    "cache_read_tokens": 5713852,
+    "output_tokens": 15747,
+    "api_call_count": 23
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b41e474275ae8cc668514305645c9231284f3da7"
+  ]
+}
