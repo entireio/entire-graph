@@ -218,20 +218,30 @@ func FirstParent(ctx context.Context, repo, rev string) (string, error) {
 // output for that, and it is an answer rather than a failure. Callers pass resolved commit IDs;
 // --end-of-options still keeps a caller-supplied label from being read as an option.
 func MergeBases(ctx context.Context, repo, a, b string) ([]string, error) {
-	args := []string{"merge-base", "--all", "--end-of-options", a, b}
+	stdout, ok, err := runMergeBase(ctx, repo, "--all", "--end-of-options", a, b)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return strings.Fields(stdout), nil
+}
+
+// runMergeBase runs `git merge-base args...`. A silent exit 1 is merge-base's "no" (no common
+// ancestor, not an ancestor) and returns ok=false with no error; any other failure is an error.
+func runMergeBase(ctx context.Context, repo string, args ...string) (stdout string, ok bool, err error) {
+	args = append([]string{"merge-base"}, args...)
 	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
 	if err != nil {
 		var exitError *exec.ExitError
 		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
-			return nil, nil
+			return "", false, nil
 		}
 		msg := strings.TrimSpace(stderr)
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		return "", false, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 	}
-	return strings.Fields(stdout), nil
+	return stdout, true, nil
 }
 
 // OnFirstParentChain reports whether commit is on tip's first-parent history: tip itself, its
@@ -291,20 +301,8 @@ func BringingMerge(ctx context.Context, repo, tip, commit string) (string, error
 
 // IsAncestor reports whether ancestor is reachable from descendant (or is it).
 func IsAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error) {
-	args := []string{"merge-base", "--is-ancestor", "--end-of-options", ancestor, descendant}
-	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
-	if err != nil {
-		var exitError *exec.ExitError
-		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
-			return false, nil
-		}
-		msg := strings.TrimSpace(stderr)
-		if msg == "" {
-			msg = err.Error()
-		}
-		return false, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
-	}
-	return true, nil
+	_, ok, err := runMergeBase(ctx, repo, "--is-ancestor", "--end-of-options", ancestor, descendant)
+	return ok, err
 }
 
 // IsShallow reports whether repo is a shallow clone, whose history stops at grafted
