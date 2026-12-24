@@ -573,6 +573,28 @@ auto-generated notes on
   shell suite (`sh scripts/entire-graph-statusline_test.sh`) died at its second
   line with exit 2. The pin changes checkout only, never committed content, and
   no CI runner could see the problem because all of them check out LF.
+- `impact` no longer says "no callers" for a method called only through its
+  base type or interface, or for a class called only through its methods. A
+  method's callers now include those of every method it overrides or
+  implements, marked `through base`, and a type's include those of its
+  methods, marked `through member`. A caller reached through a partial hop is
+  no longer labelled confirmed. The Rust engine now emits `OVERRIDES` to a
+  grandparent's method when the parent does not redeclare it, links calls
+  through an interface to its implementations at lower confidence in Java,
+  Kotlin, C#, Python and TypeScript (with two or more implementers, not only
+  one), and resolves a Java or Kotlin interface default method called on an
+  implementing class.
+
+- `risk` names the files the graph could not fully read, once per report and
+  whatever the size of the diff, in text under `PARTIAL FAILURES` and in JSON
+  as `partial_failures` (capped at ten, with `partial_failures_omitted`). An
+  entity carries the "evidence may be incomplete" limitation only when a
+  failed file shares its language family or is related to its file; other
+  failures are reported as repository-wide instead of qualifying every entity.
+  The C++ parser now accepts `typedef Array(void) Array;`, a function-like
+  macro in type position, as the C parser does, so tree-sitter's vendored
+  `array.h` headers no longer report `E_PARSE_ERROR`. The streamed snapshot
+  header marks its empty totals with `totals_in_summary: true`.
 
 ## [0.5.0] - 2026-10-23
 

@@ -1448,6 +1448,7 @@ func deriveSelectiveSearchSnapshot(
 		Health:    calculateGraphHealth(selective.Files, failures, selective.Header.Stats),
 	}
 	selective.Header.Stats.CompletenessLevel = selective.Header.Completeness.Health.Status
+	selective.Header.TotalsInSummary = false
 	return selective, nil
 }
 
