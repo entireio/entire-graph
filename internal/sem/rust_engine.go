@@ -12,6 +12,11 @@ import (
 	"sync"
 )
 
+// UnsupportedEncodingCode is the companion's partial failure for a source file
+// that is neither UTF-8 nor an encoding it decodes (UTF-16 or UTF-32 with a
+// byte-order mark, Windows-1252). The file record stays; its symbols do not.
+const UnsupportedEncodingCode = "E_UNSUPPORTED_ENCODING"
+
 // Only release builds carry an embedded copy for single-file plugin installers.
 var releaseCompanion func() (string, error)
 var releaseDigest []byte

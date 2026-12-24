@@ -415,6 +415,20 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
 
+## Source encodings
+
+The default Rust engine parses UTF-8. Before parsing, it decodes a source file
+that starts with a UTF-16 or UTF-32 byte-order mark, and a file that is not
+UTF-8 and contains no NUL bytes, as Windows-1252. Either yields the symbols of
+its UTF-8 twin. Line numbers are unchanged, and the file record keeps the size
+and digest of the bytes on disk. A file that is mostly UTF-8 with a few
+malformed bytes is parsed as UTF-8.
+A source that is neither UTF-8 nor decodable produces an
+`E_UNSUPPORTED_ENCODING` partial failure naming the file, with a file record
+and no symbols. Examples are UTF-16 without a byte-order mark and text with a
+byte Windows-1252 leaves unassigned. Source displayed by `query` and `def`
+still shows the bytes on disk. `ENTIRE_GRAPH_ENGINE=go` does not decode.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as

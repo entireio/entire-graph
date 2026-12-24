@@ -34,6 +34,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"E_PARSE_ERROR":                  true,
 	"E_PARSE_TIMEOUT":                true,
 	"E_UNSUPPORTED_LANGUAGE":         true,
+	UnsupportedEncodingCode:          true,
 	"W_ANALYSIS_BUDGET_EXCEEDED":     true,
 	GoGrammarGapCode:                 true,
 	"W_UNSUPPORTED_FILE":             true,
