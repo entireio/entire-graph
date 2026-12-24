@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "11aa3cc273a3",
+  "session_id": "5fcd70ea-79ea-4e02-a69e-d69f835ccb0e",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-24T12:49:22.293122Z",
+  "branch": "codex/3544-secret-redaction",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/callsite.go",
+    "internal/cli/search_redact.go",
+    "internal/redact/redact.go",
+    "internal/redact/redact_test.go",
+    "internal/redact/testdata/secret-cases.json",
+    "rust/graph-core/src/syntax/secrets.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "b3565fcde1f3",
+  "previous_checkpoint_id": "e89c9df07d77",
+  "checkpoint_transcript_start": 3898,
+  "transcript_lines_at_start": 3898,
+  "compact_transcript_start": 475,
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 21076,
+    "cache_read_tokens": 9338256,
+    "output_tokens": 15232,
+    "api_call_count": 12
+  },
+  "session_token_usage": {
+    "input_tokens": 960,
+    "cache_creation_tokens": 776412,
+    "cache_read_tokens": 203583614,
+    "output_tokens": 388686,
+    "api_call_count": 480
+  },
+  "redaction": {
+    "replacements": 390,
+    "layers": {
+      "betterleaks": 248,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 107,
+      "credentialed_uri": 43,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
