@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=7 relations=18 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=7 relations=14 partial_failures=0 completeness=ok
 languages Python=semantic
 file "pkg/__init__.py" Python
 file "pkg/a.py" Python
@@ -13,11 +13,7 @@ symbol Python:pkg/base.py:function:todo3 3-4 "def todo3()"
 symbol Python:pkg/errors.py:class:NotImplementedError 1-2 "class NotImplementedError(Exception)"
 symbol Python:pkg/errors.py:class:Other 4-5 "class Other(Exception)"
 symbol Python:pkg/errors.py:function:open 7-8 "def open()"
-CALLS Python:pkg/a.py:function:op -> Python:pkg/errors.py:function:open name_only 0.68 workspace/symbol
-CONSTRUCTS Python:pkg/a.py:function:todo -> Python:pkg/errors.py:class:NotImplementedError name_only 0.68 workspace/symbol
 CONSTRUCTS Python:pkg/b.py:function:todo2 -> Python:pkg/errors.py:class:NotImplementedError import_resolved 0.86 module/symbol
-CONSTRUCTS Python:pkg/base.py:function:todo3 -> Python:pkg/errors.py:class:NotImplementedError name_only 0.68 workspace/symbol
-DATA_FLOWS Python:pkg/errors.py:function:open -> Python:pkg/a.py:function:op name_only 0.68 workspace/symbol
 DEFINES file:pkg/a.py -> Python:pkg/a.py:function:op exact 1 file/symbol
 DEFINES file:pkg/a.py -> Python:pkg/a.py:function:todo exact 1 file/symbol
 DEFINES file:pkg/b.py -> Python:pkg/b.py:function:todo2 exact 1 file/symbol
@@ -31,4 +27,4 @@ IMPORTS file:pkg/b.py -> file:pkg/errors.py import_resolved 0.88 module/file
 IMPORTS file:pkg/base.py -> file:pkg/errors.py import_resolved 0.88 module/file
 INHERITS Python:pkg/errors.py:class:NotImplementedError -> external:type:Exception name_only 0.8 external/external
 INHERITS Python:pkg/errors.py:class:Other -> external:type:Exception name_only 0.8 external/external
-records sha256 0dce9dd5c39fe21180b4053ce5b71f1e318c1b0ce2094850cf51b703bc8b15b1
+records sha256 58ec59a13732a95afea10d89e65c3deee8b2b59f175a4399afc1923678a21163

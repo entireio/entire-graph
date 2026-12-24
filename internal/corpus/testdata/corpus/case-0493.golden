@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=17 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=15 partial_failures=0 completeness=ok
 languages C++=semantic
 file "u.cpp" C++
 symbol C++:u.cpp:union:Value 1-1 "union Value"
@@ -10,8 +10,6 @@ symbol C++:u.cpp:field:Point.x 2-2 "x int" qualified "Point.x" in C++:u.cpp:stru
 symbol C++:u.cpp:type:Anon 3-3 "typedef union { int a; int b; } Anon"
 symbol C++:u.cpp:field:Anon.a 3-3 "a int" qualified "Anon.a" in C++:u.cpp:type:Anon
 symbol C++:u.cpp:field:Anon.b 3-3 "b int" qualified "Anon.b" in C++:u.cpp:type:Anon
-CALLS C++:u.cpp:field:Value.f -> C++:u.cpp:method:Value.get#sig:e3a5642a610a4524 exact 0.92 file/symbol
-CALLS C++:u.cpp:field:Value.i -> C++:u.cpp:method:Value.get#sig:e3a5642a610a4524 exact 0.92 file/symbol
 CONTAINS C++:u.cpp:struct:Point -> C++:u.cpp:field:Point.x exact 1 file/symbol
 CONTAINS C++:u.cpp:type:Anon -> C++:u.cpp:field:Anon.a exact 1 file/symbol
 CONTAINS C++:u.cpp:type:Anon -> C++:u.cpp:field:Anon.b exact 1 file/symbol
@@ -27,4 +25,4 @@ DEFINES file:u.cpp -> C++:u.cpp:method:Value.get#sig:e3a5642a610a4524 exact 1 fi
 DEFINES file:u.cpp -> C++:u.cpp:struct:Point exact 1 file/symbol
 DEFINES file:u.cpp -> C++:u.cpp:type:Anon exact 1 file/symbol
 DEFINES file:u.cpp -> C++:u.cpp:union:Value exact 1 file/symbol
-records sha256 01567d0e42d4d0b056d15497faf9cbd1efc355b4ab1e6a17f45f7f324700f1b9
+records sha256 753ce6d4abe19d970cd985a4b4470b9b9f037e3cefd303e74f3fd2137af085d4

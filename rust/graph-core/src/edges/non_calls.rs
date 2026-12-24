@@ -289,7 +289,8 @@ fn python_method_default_uses_class_binding_without_a_second_owner() {
 
 #[test]
 fn python_local_class_method_header_is_not_a_global_call() {
-    let code = "def outer():\n    class Local:\n        def run(self, value=build()): pass\n    return Local\n";
+    // Both names are imported, so a header read as a call would resolve.
+    let code = "from main import build, run\ndef outer():\n    class Local:\n        def run(self, value=build()): pass\n    return Local\n";
     let rows = edges(
         true,
         "Python",
