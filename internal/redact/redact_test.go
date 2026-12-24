@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -477,16 +478,68 @@ func encodeCase(text, encoding string) []byte {
 	panic("unknown encoding " + encoding)
 }
 
-// A comment opener at the edge of the window a literal run looks ahead in
-// must neither panic nor split the value: every gap width around the bound.
-func TestLiteralRunWindowEdge(t *testing.T) {
-	for gap := maxBinding - 4; gap <= maxBinding+4; gap++ {
-		for _, comment := range []string{"/* note */", "// note\n"} {
-			text := `function f(url = "postgres://app:"` + strings.Repeat(" ", gap) + comment + ` "` + password + `@db.example.invalid/x") {}`
-			got, _ := SourceIn("a.js", text)
-			if gap < maxBinding-len(comment) && strings.Contains(got, password) {
-				t.Errorf("gap %d %q: the joined value survives: %s", gap, comment, got)
+// No window decides whether a literal belongs to a run: a comment of any
+// length between the pieces of a credential URL keeps them one value.
+func TestLiteralRunAcrossAnyGap(t *testing.T) {
+	for _, gap := range []int{0, 1, maxBinding - 1, maxBinding, maxBinding + 1, 4096, 100_000} {
+		for _, comment := range []func(int) string{
+			func(n int) string { return "/*" + strings.Repeat(" ", n) + "*/" },
+			func(n int) string { return "//" + strings.Repeat(" ", n) + "\n" },
+			func(n int) string { return strings.Repeat(" ", n) },
+		} {
+			text := `function f(url = "postgres://app:" + ` + comment(gap) + ` "` + password + `@db.example.invalid/x") {}`
+			if got, _ := SourceIn("a.js", text); strings.Contains(got, password) {
+				t.Errorf("gap %d: the joined value survives", gap)
 			}
 		}
+	}
+}
+
+// Source stays linear on inputs shaped against each part of the run scan:
+// many literals each followed by a long blank gap and no next piece, by an
+// unclosed block comment, by a line comment, and one run longer than
+// maxRunPieces. A quadratic step makes the 16-times-larger input take about
+// 256 times as long; the test allows 64, far above linear noise.
+func TestSourceRunScanIsLinear(t *testing.T) {
+	shapes := map[string]func(n int) string{
+		"blank gaps": func(n int) string {
+			return strings.Repeat(`x = "a"`+strings.Repeat(" ", 64)+"; ", n)
+		},
+		"unclosed comment": func(n int) string {
+			return strings.Repeat(`x = "a" /* `, n)
+		},
+		"line comments": func(n int) string {
+			return strings.Repeat(`x = "a" // note`+"\n", n)
+		},
+		"long run": func(n int) string {
+			return "x = " + strings.Repeat(`"a" + /* c */ `, n) + `"b"`
+		},
+	}
+	elapsed := func(text string) time.Duration {
+		start := time.Now()
+		SourceIn("a.js", text)
+		return time.Since(start)
+	}
+	for name, shape := range shapes {
+		small, large := shape(4_000), shape(64_000)
+		base := elapsed(small)
+		for range 2 { // the fastest of three runs, against scheduler noise
+			base = min(base, elapsed(small))
+		}
+		big := elapsed(large)
+		for range 2 {
+			big = min(big, elapsed(large))
+		}
+		if base > 0 && big > 64*base && big > 50*time.Millisecond {
+			t.Errorf("%s: %v for 16x the input of %v: not linear", name, big, base)
+		}
+	}
+}
+
+// A run longer than maxRunPieces is masked whole: the bound fails closed.
+func TestLongRunFailsClosed(t *testing.T) {
+	text := "x = " + strings.Repeat(`"a" `, maxRunPieces) + `"` + password + `"`
+	if got, _ := SourceIn("a.py", text); strings.Contains(got, password) || strings.Contains(got, `"a"`) {
+		t.Errorf("a run past maxRunPieces is not masked whole")
 	}
 }

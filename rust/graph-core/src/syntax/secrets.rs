@@ -337,7 +337,7 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
                          spans: &mut Vec<std::ops::Range<usize>>| {
                 if !run.is_empty() {
                     let joined: String = run.iter().map(|(_, _, t)| t.as_str()).collect();
-                    if judged(named, &joined) {
+                    if run.len() > MAX_RUN_PIECES || judged(named, &joined) {
                         spans.push(run[0].0..run[run.len() - 1].1);
                     }
                     run.clear();
@@ -487,22 +487,25 @@ fn auth_call(n: Node, src: &[u8]) -> Option<Vec<Node>> {
     )
 }
 
-// Callees whose first string argument is a key being read and whose later
-// arguments are its fallback.
-const READERS: [&[u8]; 12] = [
-    b"get",
-    b"getenv",
-    b"get_env",
-    b"getOrDefault",
-    b"fetch",
-    b"getProperty",
-    b"getString",
-    b"env",
-    b"get_secret",
-    b"getSecret",
-    b"read_secret",
-    b"readSecret",
-];
+// The reader list, shared with the Go quoted-source rule (redact.readerName):
+// a call whose first string argument is, by its API, the name of a key being
+// read. Case and underscores are ignored: getenv, Getenv, get_env,
+// get_secret, GetSecret, read_secret and env read a name wherever they are
+// called; get, getOrDefault, getProperty and getString only as a method
+// (os.environ.get, config.get, secrets.get); fetch only as ENV.fetch.
+fn reader_name(name: &[u8], receiver: Option<&[u8]>) -> bool {
+    let name: Vec<u8> = name
+        .iter()
+        .filter(|&&b| b != b'_')
+        .map(u8::to_ascii_lowercase)
+        .collect();
+    match &name[..] {
+        b"getenv" | b"getsecret" | b"readsecret" | b"env" => true,
+        b"get" | b"getordefault" | b"getproperty" | b"getstring" => receiver.is_some(),
+        b"fetch" => receiver.is_some_and(|r| r == b"ENV"),
+        _ => false,
+    }
+}
 
 // A call that reads a key: its key argument and the fallback arguments
 // (positional, or a `default=` keyword).
@@ -511,12 +514,21 @@ fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>)> {
         return None;
     }
     let function = n.field(b"function")?;
-    let callee = match function.ty() {
-        b"attribute" => function.field(b"attribute")?,
-        b"member_expression" => function.field(b"property")?,
-        _ => function,
+    let (callee, receiver) = match function.ty() {
+        b"attribute" => (function.field(b"attribute")?, function.field(b"object")),
+        b"member_expression" => (function.field(b"property")?, function.field(b"object")),
+        _ => (function, None),
     };
-    if !READERS.contains(&trim(callee.text(src))) {
+    // The receiver's own name: ENV in ENV.fetch, environ in os.environ.get.
+    let receiver = receiver.map(|r| {
+        let text = trim(r.text(src));
+        let start = text
+            .iter()
+            .rposition(|&b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'$'))
+            .map_or(0, |at| at + 1);
+        &text[start..]
+    });
+    if !reader_name(trim(callee.text(src)), receiver) {
         return None;
     }
     let args: Vec<_> = n
@@ -663,24 +675,38 @@ pub(super) fn redact_decorators(node: Node, src: &[u8], e: &mut Entity) {
     }
 }
 
+/// How many literals one run joins; the Go quoted-source rule uses the same
+/// bound (redact.maxRunPieces). A longer run is masked whole: the bound
+/// fails closed.
+pub(crate) const MAX_RUN_PIECES: usize = 4096;
+
+// The joined text string_run reports for a run it could not finish: past
+// MAX_RUN_PIECES literals, or past MAX_RUN_NODES nodes of structure. judged
+// masks it whatever its name.
+const RUN_OVERFLOW: &str = "\u{0}run-overflow";
+
 // The joined content of a string literal or a run of them: adjacent
 // literals (Python implicit concatenation), `+`-joined literals, either in
-// parentheses. None when any part is not a literal, or past MAX_RUN_NODES.
-// Iterative, leftmost part first, so a deep `+` chain neither recurses nor
-// costs more than one pass.
+// parentheses, comments between them read past. None when any part is not a
+// literal; RUN_OVERFLOW when the run is longer than the bounds, so it is
+// masked rather than judged piece by piece. Iterative, leftmost part first,
+// so a deep `+` chain neither recurses nor costs more than one pass.
 fn string_run(node: Node, src: &[u8]) -> Option<String> {
-    const MAX_RUN_NODES: usize = 4096;
+    const MAX_RUN_NODES: usize = 4 * MAX_RUN_PIECES;
     let mut joined = String::new();
     let mut stack = vec![node];
-    let mut visited = 0;
+    let (mut visited, mut pieces) = (0, 0);
     while let Some(n) = stack.pop() {
         visited += 1;
         if visited > MAX_RUN_NODES {
-            return None;
+            return Some(RUN_OVERFLOW.to_owned());
         }
         match n.ty() {
             b"string" | b"template_string" | b"encapsed_string" | b"string_literal" => {
-                joined.push_str(&literal_content(n.text(src)))
+                pieces += 1;
+                if pieces <= MAX_RUN_PIECES {
+                    joined.push_str(&literal_content(n.text(src)));
+                }
             }
             b"concatenated_string" => stack.extend(n.children().into_iter().rev()),
             // A comment between the pieces ("u:"  # note\n "pw@h") adds
@@ -707,13 +733,19 @@ fn string_run(node: Node, src: &[u8]) -> Option<String> {
             _ => return None,
         }
     }
+    if pieces > MAX_RUN_PIECES {
+        return Some(RUN_OVERFLOW.to_owned());
+    }
     Some(joined)
 }
 
 // Whether a string run is replaced: it is under a credential name, or its
 // joined text has a credential's shape or holds a credential line.
 fn judged(named: bool, joined: &str) -> bool {
-    (named && !joined.is_empty()) || secret_text(joined.as_bytes()) || secret_lines(joined)
+    (named && !joined.is_empty())
+        || joined.contains(RUN_OVERFLOW)
+        || secret_text(joined.as_bytes())
+        || secret_lines(joined)
 }
 
 fn is_plus(node: Node, src: &[u8]) -> bool {

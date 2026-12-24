@@ -373,8 +373,9 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		// first literal's binding, and its joined text is judged for shape.
 		pieces := [][2]int{{from, to}}
 		var comments [][2]int
+		overflow := false
 		if text[i] != '<' {
-			pieces, next, comments = literalRun(text, pieces, next, state)
+			pieces, next, comments, overflow = literalRun(text, pieces, next, state)
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
@@ -391,7 +392,10 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 		if authPassword(text, i, closes) {
 			before = "password = "
 		}
-		readKey := isReadKey(text, i)
+		// The key being read, and the key of an object entry
+		// ({"primary": …} under credentials=), is a name: it is masked by
+		// its shape only, as the Rust engine judges a pair's key.
+		readKey := isReadKey(text, i) || state.objectKey(text, i, after)
 		labelled := state.labelNamesAttribute(before)
 		if readKey {
 			before = ""
@@ -402,7 +406,8 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 			state.carry, state.carryDepth = true, len(state.stack)
 		}
 		enclosed := !readKey && (state.enclosingNamed() || state.carry || labelled)
-		masked := maskRun(text, before, enclosed, pieces)
+		// A run longer than maxRunPieces is masked whole (fail closed).
+		masked := maskRun(text, before, enclosed || overflow, pieces)
 		// A comment the run was joined across is masked on its own terms.
 		for _, c := range comments {
 			if body, commentChanged, _ := source(text[c[0]:c[1]], commentSyntax{}); commentChanged {
@@ -768,6 +773,17 @@ func (state *scanState) bindsCredential(k int) bool {
 	return secretKey(prefix + string(operator) + " ")
 }
 
+// objectKey reports whether the literal at i, followed by after, is the key
+// of an object or dictionary entry: it opens an entry of the innermost
+// brace ({ or , before it) and a ':' follows it.
+func (state *scanState) objectKey(text string, i int, after string) bool {
+	if after == "" || after[0] != ':' || len(state.stack) == 0 || text[state.openers[state.stack[len(state.stack)-1]].pos] != '{' {
+		return false
+	}
+	before := strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n")
+	return strings.HasSuffix(before, "{") || strings.HasSuffix(before, ",")
+}
+
 func (state *scanState) endCarry(depth int) {
 	if depth <= state.carryDepth {
 		state.carry = false
@@ -830,23 +846,48 @@ func openerBinding(text string, pos int) bool {
 	return secretKey(prefix + " ")
 }
 
-// readers are callees whose first string argument is a key being read and
-// whose later arguments are its fallback; the Rust engine uses the same list
-// (secrets::READERS).
-var readers = []string{"get", "getenv", "get_env", "getOrDefault", "fetch", "getProperty", "getString", "env",
-	"get_secret", "getSecret", "read_secret", "readSecret"}
-
-// readerCall reports whether prefix ends with a call opener `….get(`.
+// readerCall reports whether prefix ends with a call opener of a reader:
+// a call whose first string argument is, by its API, the name of a key being
+// read, and whose later arguments are its fallback. Any other call keeps no
+// argument readable by position (password=fetch("…") is masked).
 func readerCall(prefix string) bool {
 	head, ok := strings.CutSuffix(strings.TrimRight(prefix, " \t"), "(")
 	if !ok {
 		return false
 	}
-	name := trailingIdentifier(strings.TrimRight(head, " \t"))
-	for _, reader := range readers {
-		if name == reader {
-			return true
+	head = strings.TrimRight(head, " \t")
+	name := trailingIdentifier(head)
+	if name == "" {
+		return false
+	}
+	before := strings.TrimRight(head[:len(head)-len(name)], " \t")
+	member := false
+	for _, access := range []string{".", "->", "::", "?."} {
+		if rest, ok := strings.CutSuffix(before, access); ok {
+			before, member = strings.TrimRight(rest, " \t"), true
+			break
 		}
+	}
+	receiver := ""
+	if member {
+		receiver = trailingIdentifier(before)
+	}
+	return readerName(name, receiver, member)
+}
+
+// readerName is the reader list, shared with the Rust engine
+// (secrets::reader_name). Case and underscores are ignored: getenv, Getenv,
+// get_env, get_secret, GetSecret, read_secret and env read a name wherever
+// they are called; get, getOrDefault, getProperty and getString only as a
+// method (os.environ.get, config.get, secrets.get); fetch only as ENV.fetch.
+func readerName(name, receiver string, member bool) bool {
+	switch strings.ReplaceAll(strings.ToLower(name), "_", "") {
+	case "getenv", "getsecret", "readsecret", "env":
+		return true
+	case "get", "getordefault", "getproperty", "getstring":
+		return member
+	case "fetch":
+		return member && receiver == "ENV"
 	}
 	return false
 }
@@ -1180,64 +1221,77 @@ func bindingWord(prefix string) string {
 	return prefix
 }
 
-// maxRunPieces bounds how many literals one run joins.
-const maxRunPieces = 64
+// maxRunPieces bounds how many literals one run joins; the Rust engine uses
+// the same bound (secrets::MAX_RUN_PIECES). A longer run is still consumed
+// whole, so the scan stays linear, and is masked whole: the bound fails
+// closed.
+const maxRunPieces = 4096
 
 // literalRun extends a run of string literals from the literal ending at
 // next: the following literal joins it when only whitespace, line breaks,
 // comments and at most one '+' separate them (a Python string prefix may lead
 // it). It returns the pieces' content spans, the bodies of the comments the
-// run was joined across, and the index just past the run.
-func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]int, int, [][2]int) {
+// run was joined across, the index just past the run, and whether the run
+// exceeded maxRunPieces.
+//
+// No window bounds the gap between two pieces, so a long comment cannot
+// split a value. The scan stays linear: the gap after a piece is read once
+// here and once more by Source's own loop when no piece follows, and a gap
+// precedes at most one piece; an unclosed block comment is remembered
+// (state.unclosed) so it is searched for once.
+func literalRun(text string, pieces [][2]int, next int, state *scanState) ([][2]int, int, [][2]int, bool) {
 	var comments [][2]int
-	for len(pieces) < maxRunPieces {
+	for {
 		j, plus := next, false
-		limit := min(len(text), next+maxBinding)
 		var gap [][2]int // comments in this gap, kept only if a piece follows
-		for j < limit {
+	scan:
+		for j < len(text) {
 			switch {
 			case text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || text[j] == '\n':
 				j++
-				continue
 			case text[j] == '+' && !plus && (j+1 >= len(text) || text[j+1] != '+' && text[j+1] != '='):
 				plus = true
 				j++
-				continue
-			case state.syntax.slashes && j+2 <= limit && strings.HasPrefix(text[j:], "/*"):
+			case state.syntax.slashes && strings.HasPrefix(text[j:], "/*") && !state.unclosed["/*"]:
 				// A comment between the pieces, "u:" + /* note */ "pw@h".
-				if end := strings.Index(text[j+2:limit], "*/"); end >= 0 {
-					gap = append(gap, [2]int{j + 2, j + 2 + end})
-					j += 2 + end + 2
-					continue
+				end := strings.Index(text[j+2:], "*/")
+				if end < 0 {
+					state.unclosed["/*"] = true
+					break scan
 				}
+				gap = append(gap, [2]int{j + 2, j + 2 + end})
+				j += 2 + end + 2
 			case state.syntax.slashes && strings.HasPrefix(text[j:], "//") || state.syntax.hash && !state.syntax.guess && text[j] == '#':
 				body := j + 1
 				if text[j] == '/' {
 					body = j + 2
 				}
-				if end := strings.IndexByte(text[j:limit], '\n'); end >= 0 && body <= j+end {
-					gap = append(gap, [2]int{body, j + end})
-					j += end
-					continue
+				end := strings.IndexByte(text[j:], '\n')
+				if end < 0 {
+					break scan // the comment runs to the end: no piece follows
 				}
+				gap = append(gap, [2]int{body, j + end})
+				j += end
+			default:
+				break scan
 			}
-			break
 		}
 		k := j
 		for k < len(text) && k-j < 2 && strings.IndexByte("rbfuRBFU", text[k]) >= 0 {
 			k++
 		}
-		if k >= len(text) || strings.IndexByte("\"'`", text[k]) < 0 || (j == next && k == j) {
-			return pieces, next, comments
+		// Adjacent literals with nothing between them join only in Python
+		// ("a""b"); elsewhere a doubled quote is an escape ('it''s').
+		if k >= len(text) || strings.IndexByte("\"'`", text[k]) < 0 || (j == next && k == j && !state.syntax.fstrings) {
+			return pieces, next, comments, len(pieces) > maxRunPieces
 		}
 		from, to, after, ok := literalAt(text, k, state)
 		if !ok {
-			return pieces, next, comments
+			return pieces, next, comments, len(pieces) > maxRunPieces
 		}
 		pieces, next = append(pieces, [2]int{from, to}), after
 		comments = append(comments, gap...)
 	}
-	return pieces, next, comments
 }
 
 type maskedPiece struct {

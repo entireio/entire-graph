@@ -337,9 +337,16 @@ inside it. The deciding name may also be the key a read uses for the literal
 it falls back to (`os.environ.get("DB_PASSWORD", …)`, `getenv`, `config.get`,
 `ENV.fetch`, `process.env.DB_PASSWORD || …`, `??`, `or`), or the label of an
 HCL `variable` or `output` block for its `default` or `value`. The key read is
-a name and stays readable, for secret readers too (`get_secret("db-name")`,
-`secrets.get`, `read_secret`); only the literals that are values are replaced,
-so `token=os.environ["TOKEN"]` or an empty `password=""` keep their text. A
+a name and stays readable only for calls whose first argument is a name by
+their API: `getenv`, `get_env`, `get_secret`, `read_secret` and `env` in any
+case (`os.Getenv`, `GetSecret`), `get`, `getOrDefault`, `getProperty` and
+`getString` as methods (`os.environ.get`, `config.get`, `secrets.get`), and
+`ENV.fetch`. Any other call under a credential name, a bare `fetch("…")`
+included, has its literals replaced. Only the literals that are values are
+replaced, so `token=os.environ["TOKEN"]` or an empty `password=""` keep their
+text. A run is joined across blanks, `+` and comments of any length; a
+comment that holds a credential is masked on its own, and a run of more than
+4,096 literals is replaced whole. A
 two-element `(user, password)` tuple or list bound to `auth`, `basic_auth` or
 `http_auth` (`auth=("admin", …)`, `'auth' => [...]`) has its second element
 replaced, as does the second argument of a basic-auth constructor or setter
