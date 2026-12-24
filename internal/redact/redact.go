@@ -533,7 +533,7 @@ func literalAt(text string, i int, state *scanState) (from, to, next int, ok boo
 			// No template closer (an unbalanced interpolation, or no
 			// templates in this language): the next backtick closes it.
 			if end < 0 {
-				end = closingBacktick(text, i+1)
+				end = closingBacktick(text, i+1, state.syntax.templates)
 			}
 		}
 		if end < 0 {
@@ -1418,9 +1418,8 @@ func closingTriple(text string, from int, delim string) int {
 }
 
 // closingQuote returns the index of the quote that closes a literal opened
-// just before from, skipping backslash escapes, or -1 when the text ends
-// first. Unless multiline, a newline ends the search too, so an unbalanced
-// quote on one line is left alone.
+// just before from, skipping backslash escapes, or -1 when the line or the
+// text ends first, so an unbalanced quote on one line is left alone.
 func closingQuote(text string, from int, quote byte) int {
 	for i := from; i < len(text); i++ {
 		switch text[i] {
@@ -1436,13 +1435,16 @@ func closingQuote(text string, from int, quote byte) int {
 }
 
 // closingBacktick returns the index of the backtick that closes a backtick
-// string opened just before from, across lines, skipping backslash escapes,
-// or -1.
-func closingBacktick(text string, from int) int {
+// string opened just before from, across lines, or -1. escapes says a
+// backslash escapes the next byte (a JavaScript template); a Go raw string
+// has no escapes (`dir\`).
+func closingBacktick(text string, from int, escapes bool) int {
 	for i := from; i < len(text); i++ {
 		switch text[i] {
 		case '\\':
-			i++
+			if escapes {
+				i++
+			}
 		case '`':
 			return i
 		}
