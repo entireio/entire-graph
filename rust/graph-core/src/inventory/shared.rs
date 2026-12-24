@@ -37,7 +37,7 @@ fn matlab(text: &str) -> bool {
 // F# string or comment does not count. Otherwise any F# declaration keeps
 // the default, and GLSL or Forth needs a marker of its own.
 fn fs_alternative(text: &str) -> Option<&'static str> {
-    if re!(r"\A(?:\s|//[^\n]*|/\*(?s:.*?)\*/)*#[ \t]*version\b")
+    if re!(r"\A(?:\s|//[^\n]*(?:\n|\z)|/\*(?s:.*?)\*/)*#[ \t]*version\b")
         .is_match(text.trim_start_matches('\u{feff}'))
     {
         return Some("GLSL");
@@ -133,6 +133,9 @@ mod tests {
                 None,
             ),
             ("(*\n#version 330\n*)\nlet x = 1\n", None),
+            // A line comment is whole: a version line quoted in it does not count.
+            ("// Every shader starts with #version 330 core.\nmodule Game.Shaders\nlet compile (src: string) = src.Length\n", None),
+            ("// #version 1.2\nnamespace Lib\ntype T = A | B\n", None),
             // GLSL comments may precede the version line.
             (
                 "// License\n/* MIT\n * text */\n\n#version 450\nvoid main() {}\n",
