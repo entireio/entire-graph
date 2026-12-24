@@ -1168,6 +1168,22 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
         let replies = parse(language, path, &[base.to_owned(), edited]);
         assert_eq!(replies[0].module, replies[1].module, "{language}");
     }
+    // A regex in a Svelte block tag's expression is read as one.
+    let svelte = "{#if /[}]/.test('}') && value === '<!-- old -->'}<p>x</p>{/if}\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        svelte,
+        &svelte.replacen("old", "new", 1)
+    ));
+    // Liquid trim markers on a comment change the output.
+    let liquid = "{% capture one %}\nA {% comment %}ignored{% endcomment %} B\n{% endcapture %}\n";
+    let trimmed = liquid.replacen(
+        "{% comment %}ignored{% endcomment %}",
+        "{%- comment -%}ignored{%- endcomment -%}",
+        1,
+    );
+    assert!(reported("Liquid", "a.liquid", liquid, &trimmed));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

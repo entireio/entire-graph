@@ -116,10 +116,24 @@ fn balanced_end_at(
     level: usize,
     regex: bool,
 ) -> Option<usize> {
+    balanced_from(src, at, 0, open, close, level, regex)
+}
+
+// The end of a balanced region, scanning from `at` with `depth` brackets
+// already open.
+fn balanced_from(
+    src: &[u8],
+    at: usize,
+    depth: usize,
+    open: u8,
+    close: u8,
+    level: usize,
+    regex: bool,
+) -> Option<usize> {
     if level > MAX_NESTING {
         return None;
     }
-    let mut depth = 0usize;
+    let mut depth = depth;
     let mut j = at;
     // The last byte that is not whitespace, to tell a regex from division.
     let mut last = b'(';
@@ -487,8 +501,15 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                         .take_while(|b| b.is_ascii_alphanumeric() || **b == b'#')
                         .copied()
                         .collect();
+                    // `{%-` and `-%}` trim the whitespace around a tag, so a
+                    // comment written with them still changes the output.
+                    let trims = |tag: &[u8]| tag.starts_with(b"{%-") || tag.ends_with(b"-%}");
                     if word.first() == Some(&b'#') {
-                        out.drops.push(i..end);
+                        if trims(&src[i..end]) {
+                            out.raw.push(i..end);
+                        } else {
+                            out.drops.push(i..end);
+                        }
                         i = end;
                     } else if word == b"comment" || word == b"raw" {
                         let closing = if word == b"comment" {
@@ -503,7 +524,12 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                         {
                             return None;
                         }
-                        if word == b"comment" {
+                        let end_tag_start =
+                            src[..close].iter().rposition(|&b| b == b'{').unwrap_or(i);
+                        if word == b"comment"
+                            && !trims(&src[i..end])
+                            && !trims(&src[end_tag_start..close])
+                        {
                             out.drops.push(i..close);
                         } else {
                             out.raw.push(i..close);
@@ -551,7 +577,23 @@ pub(crate) fn scan(flavor: Flavor, src: &[u8]) -> Option<Scan> {
                         }
                     }
                     let end = if block_tag {
-                        balanced_end(src, i, b'{', b'}')?
+                        // Past the sigil and keyword (and `else if`), the
+                        // rest of a block tag is a JavaScript expression.
+                        let mut k = i + 2;
+                        for _ in 0..2 {
+                            k += src[k..]
+                                .iter()
+                                .take_while(|b| b.is_ascii_alphabetic())
+                                .count();
+                            k += src[k..]
+                                .iter()
+                                .take_while(|b| b.is_ascii_whitespace())
+                                .count();
+                            if !src[i + 2..k].starts_with(b"else") || !src[k..].starts_with(b"if") {
+                                break;
+                            }
+                        }
+                        balanced_from(src, k, 1, b'{', b'}', 0, true)?
                     } else {
                         js_expression_end(src, i)?
                     };
