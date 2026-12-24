@@ -82,6 +82,10 @@ func writeLegacy(root *os.Root, names []string) error {
 		if ea == nil && eb == nil && os.SameFile(a, b) {
 			continue
 		}
+		// A redirect already in place is not rewritten: a second setup keeps its inode.
+		if current, err := readContainedFile(root, name, int64(len(legacyRedirect))); err == nil && string(current) == legacyRedirect {
+			continue
+		}
 		if err := writeContainedFile(root, name, []byte(legacyRedirect), 0644); err != nil {
 			return err
 		}
@@ -91,46 +95,86 @@ func writeLegacy(root *os.Root, names []string) error {
 
 // Context gives explicit roots precedence over the host root; otherwise it finds
 // the nearest Git root without invoking Git. Explicit roots can be non-Git projects.
+// The home folder is never taken as the root unless passed explicitly; see ResolveRoot.
 func Context(explicit, host string) (string, error) {
-	p := explicit
-	if p == "" {
-		p = host
+	root, _, err := ResolveRoot(explicit, host)
+	return root, err
+}
+
+// ResolveRoot is Context that also reports the home folder it refused: skippedHome is that folder
+// when the host root or the nearest Git root was the user's home, which then yields root "". A home
+// folder under version control (dotfiles) is not a project: taking it would write the guides and
+// the Claude settings into the home folder whenever setup ran in a subfolder that is not a
+// repository itself. Only an explicit root (--repo) may name it.
+func ResolveRoot(explicit, host string) (root, skippedHome string, err error) {
+	if explicit != "" {
+		root, err := statRoot(explicit)
+		return root, "", err
 	}
-	if p != "" {
-		abs, err := filepath.Abs(p)
+	if host != "" {
+		root, err := statRoot(host)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			return "", err
+		if isHomeFolder(root) {
+			return "", root, nil
 		}
-		if !info.IsDir() {
-			return "", fmt.Errorf("project root is not a directory: %s", abs)
-		}
-		return abs, nil
+		return root, "", nil
 	}
 	p, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	ceilings := gitCeilingDirectories()
 	for {
 		_, err := os.Lstat(filepath.Join(p, ".git"))
 		if err == nil {
-			return p, nil
+			if isHomeFolder(p) {
+				return "", p, nil
+			}
+			return p, "", nil
 		}
 		if !os.IsNotExist(err) {
-			return "", err
+			return "", "", err
 		}
 		// The starting directory is examined even when it is itself a
 		// ceiling, as git does; the walk never steps UP into one.
 		parent := filepath.Dir(p)
 		if parent == p || isGitCeiling(parent, ceilings) {
-			return "", nil
+			return "", "", nil
 		}
 		p = parent
 	}
+}
+
+func statRoot(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("project root is not a directory: %s", abs)
+	}
+	return abs, nil
+}
+
+// isHomeFolder reports whether dir is the user's home folder, compared as files so a home reached
+// through a symlink (or spelled with different case on a case-insensitive volume) still matches.
+func isHomeFolder(dir string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	homeInfo, err := os.Stat(home)
+	if err != nil {
+		return false
+	}
+	dirInfo, err := os.Stat(dir)
+	return err == nil && os.SameFile(homeInfo, dirInfo)
 }
 
 // safeKey permits only Brain's normalized repository-key components.

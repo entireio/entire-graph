@@ -49,6 +49,9 @@ type Options struct {
 	// interactive stands in for "stdin and stdout are both terminals" when non-nil: whether setup
 	// may ask before installing the status line. Tests set it to answer the prompt through Stdin.
 	interactive func() bool
+	// claudeHookProbe stands in for setup's check of the registered Claude Code hook command when
+	// non-nil (claudeHookProblem): it returns the problem to report, or "".
+	claudeHookProbe func(ctx context.Context, root string) string
 }
 
 // claudeConfigDir is Claude Code's config directory, found as Claude Code finds it:

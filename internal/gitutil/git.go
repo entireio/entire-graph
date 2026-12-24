@@ -84,6 +84,26 @@ func InfoExcludePath(ctx context.Context, repo string) (string, error) {
 	return filepath.Abs(path)
 }
 
+// PathIgnored reports whether an ignore rule matches path (relative to repo),
+// as `git check-ignore --no-index` decides it: whether the path is tracked does
+// not matter. Exit status 1 is "not ignored"; any other failure is an error.
+// core.excludesFile is not read (see newCmd), so a rule that lives only there
+// is not seen.
+func PathIgnored(ctx context.Context, repo, path string) (bool, error) {
+	_, stderr, err := runWithStderr(ctx, repo, "git", "check-ignore", "-q", "--no-index", "--", path)
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && stderr == "" {
+		return false, nil
+	}
+	if stderr != "" {
+		return false, fmt.Errorf("git check-ignore: %s", stderr)
+	}
+	return false, fmt.Errorf("git check-ignore: %w", err)
+}
+
 // RepoPrefix reports cwd's path from the repository root, including Git's
 // trailing slash when non-empty. Git is authoritative here: linked worktrees,
 // submodules, and unusual path bytes must use the same coordinate system as

@@ -262,8 +262,14 @@ these rules existed misses instead of re-emitting the paths it named.
   in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry
   (skipped with `--no-claude-hook`) and, only when the user chooses it at the
   prompt or with `--statusline`, a `statusLine` into the per-user
-  `.claude/settings.local.json`; that path is never followed through a symlink
-  or hard link. To decide whether a status line is already set, it only reads
+  `.claude/settings.local.json` (the main checkout's, in a linked worktree,
+  as Claude Code reads it); that path is never followed through a symlink
+  or hard link. When that file exists and no repository ignore rule matches it,
+  `setup` appends one anchored line for it to the repository-local
+  `.git/info/exclude`, and only after the same Git metadata preflight other Git
+  subprocesses pass. When the Entire CLI started `setup`, it runs the
+  registered hook command `entire graph hook claude-subagent-start` once
+  through `PATH`, bounded to 10 seconds, to report a hook that answers nothing. To decide whether a status line is already set, it only reads
   `.claude/settings.local.json` and `.claude/settings.json` (under the same
   symlink, hard-link and regular-file refusals) and the user's
   `settings.json` (`$CLAUDE_CONFIG_DIR/settings.json` when that is set, else
