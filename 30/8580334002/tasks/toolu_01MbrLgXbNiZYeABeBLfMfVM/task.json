@@ -1,0 +1,20 @@
+{
+  "tool_use_id": "toolu_01MbrLgXbNiZYeABeBLfMfVM",
+  "agent_id": "a4016001fae49f558",
+  "subagent_type": "Explore",
+  "task_description": "Map source display read sites",
+  "files": [
+    "internal/sem/source_encoding.go",
+    "internal/sem/source_encoding_test.go",
+    "internal/sem/testdata/source_encodings.json"
+  ],
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 55310,
+    "cache_read_tokens": 710426,
+    "output_tokens": 7421,
+    "api_call_count": 19
+  },
+  "started_at": "2026-12-23T20:54:04.424167-08:00",
+  "completed_at": "2026-12-23T20:55:32.739029-08:00"
+}
