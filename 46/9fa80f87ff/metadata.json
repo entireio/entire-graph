@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "469fa80f87ff",
+  "strategy": "manual-commit",
+  "branch": "codex/3487-non-ascii-identifiers",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/dynamic.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/extensions.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/idioms.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/swift.rs",
+    "rust/graph-core/src/edges/full_calls/variables.rs",
+    "rust/graph-core/src/edges/ruby.rs",
+    "rust/graph-core/src/edges/signature.rs",
+    "rust/graph-core/src/edges/type_imports.rs",
+    "rust/graph-core/src/edges/vue/templates.rs",
+    "rust/graph-core/src/non_ascii_tests.rs",
+    "rust/graph-core/src/syntax/python_scopes.rs",
+    "rust/graph-core/src/syntax/vue.rs",
+    "rust/graph-core/src/unicode.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/46/9fa80f87ff/0/metadata.json",
+      "transcript": "/46/9fa80f87ff/0/full.jsonl",
+      "compact_transcript": "/46/9fa80f87ff/0/transcript.jsonl",
+      "content_hash": "/46/9fa80f87ff/0/content_hash.txt",
+      "prompt": "/46/9fa80f87ff/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 51868,
+    "cache_read_tokens": 25247250,
+    "output_tokens": 27952,
+    "api_call_count": 34
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3879c512fbaf5428b6be4e0af1996ed81ae90c35"
+  ]
+}
