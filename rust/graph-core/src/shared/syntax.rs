@@ -238,6 +238,10 @@ enum Kind {
 const BODYLESS: u32 = 1;
 const LOCAL: u32 = 2;
 const METHOD_FIELD: u32 = 4;
+// One element of a multi-element declaration node: `adjust` gives each its
+// own span, so per-row metadata must not cost the whole node.
+#[cfg(feature = "standalone")]
+const ELEMENT: u32 = 1 << 30;
 
 #[repr(C)]
 struct Row {

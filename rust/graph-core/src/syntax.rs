@@ -406,7 +406,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
         }
         entity.body_hash = hash(&ty);
         entity.fingerprint = hash(&normalize(&entity.signature));
-    } else {
+    } else if row.flags & ELEMENT == 0 {
         let block = String::from_utf8_lossy(n.text(src));
         entity.signature = n.signature(src);
         entity.body_hash = hash(&normalize(&block));

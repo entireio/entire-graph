@@ -563,6 +563,19 @@ fn php_const_elements(n: Node, src: &[u8]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+// Element spans of masked PHP enum constants, by node start and decoded
+// name. `walk` splits each statement once and records them; `adjust`, which
+// runs right after it on the same thread, looks each row up. The work per
+// row stays bounded by its element, not by the statement.
+type ElementSpans = std::collections::HashMap<(usize, String), (usize, usize, usize)>;
+thread_local! {
+    static PHP_ELEMENTS: std::cell::RefCell<ElementSpans> = std::cell::RefCell::default();
+}
+
+fn php_const_span(n: Node, name: &str) -> Option<(usize, usize, usize)> {
+    PHP_ELEMENTS.with(|spans| spans.borrow().get(&(n.start(), name.to_owned())).copied())
+}
+
 fn php_const_name(src: &[u8], start: usize) -> &[u8] {
     let len = src[start..]
         .iter()
@@ -667,6 +680,7 @@ struct Context {
 
 pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
     use Kind::*;
+    PHP_ELEMENTS.with(|spans| spans.borrow_mut().clear());
     let mut out = Declarations::default();
     let mut r_chains = RChains::new();
     let mut stack = vec![(root, 0, Context::default())];
@@ -688,9 +702,19 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         // The PHP mask parses an enum constant as one bare case. Publish
         // each of its elements as the class constant it is.
         if lang == Language::Php && n.ty() == b"enum_case" && php_enum_const(n, src) {
-            for (start, _) in php_const_elements(n, src) {
-                out.emit(n, Variable, ctx.owner, php_const_name(src, start), 0);
-            }
+            PHP_ELEMENTS.with(|spans| {
+                let mut spans = spans.borrow_mut();
+                let mut line = unsafe { ts_node_start_point(n).row as usize + 1 };
+                let mut at = n.start();
+                for (start, end) in php_const_elements(n, src) {
+                    line += src[at..start].iter().filter(|&&b| b == b'\n').count();
+                    at = start;
+                    let name = php_const_name(src, start);
+                    let key = (n.start(), String::from_utf8_lossy(name).into_owned());
+                    spans.insert(key, (start, end, line));
+                    out.emit(n, Variable, ctx.owner, name, ELEMENT);
+                }
+            });
             continue;
         }
         if ctx.owner.is_some() {
@@ -978,19 +1002,12 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
             // The name was decoded lossily: compare decoded names, never a
             // byte length of the raw one.
             let name = e.name.rsplit_once('.').map_or(e.name.as_str(), |(_, n)| n);
-            let Some((start, end)) = php_const_elements(n, src)
-                .into_iter()
-                .find(|&(start, _)| String::from_utf8_lossy(php_const_name(src, start)) == name)
-            else {
+            let Some((start, end, line)) = php_const_span(n, name) else {
                 return e;
             };
             let text = &src[start..end];
             let block = String::from_utf8_lossy(text);
-            e.start_line = unsafe { ts_node_start_point(n).row as usize + 1 }
-                + src[n.start()..start]
-                    .iter()
-                    .filter(|&&b| b == b'\n')
-                    .count();
+            e.start_line = line;
             e.end_line = e.start_line + text.iter().filter(|&&b| b == b'\n').count();
             e.source_start_byte = start;
             e.source_end_byte = end;

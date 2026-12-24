@@ -1139,13 +1139,7 @@ fn php_blank(text: &[u8], code: bool, mut in_php: bool) -> Vec<u8> {
                 in_php = false;
                 continue;
             }
-            quote @ (b'\'' | b'"' | b'`') => {
-                let mut j = i + 1;
-                while j < out.len() && out[j] != quote {
-                    j += if out[j] == b'\\' { 2 } else { 1 };
-                }
-                ((j + 1).min(out.len()), true)
-            }
+            b'\'' | b'"' | b'`' => (php_quoted_end(&out, i), true),
             b'<' if out[i..].starts_with(b"<<<") => match php_heredoc_end(&out, i) {
                 Some(end) => (end, true),
                 None => {
@@ -1176,6 +1170,49 @@ fn php_blank(text: &[u8], code: bool, mut in_php: bool) -> Vec<u8> {
         i = end;
     }
     out
+}
+
+// The end of the quoted string starting at `start`. A double-quoted or
+// backtick string can interpolate `{$...}` or `${...}`, whose code holds
+// braces and strings of its own. An explicit stack keeps deep nesting off
+// the call stack, and each byte is read once.
+fn php_quoted_end(text: &[u8], start: usize) -> usize {
+    // Each entry: the quote, and the brace depth of an open interpolation.
+    let mut stack = vec![(text[start], 0usize)];
+    let mut j = start + 1;
+    while j < text.len() {
+        let (quote, depth) = stack.last_mut().unwrap();
+        let c = text[j];
+        if *depth == 0 {
+            if c == b'\\' {
+                j += 2;
+                continue;
+            }
+            if c == *quote {
+                stack.pop();
+                j += 1;
+                if stack.is_empty() {
+                    return j;
+                }
+                continue;
+            }
+            let next = text.get(j + 1).copied();
+            if *quote != b'\'' && matches!((c, next), (b'{', Some(b'$')) | (b'$', Some(b'{'))) {
+                *depth = 1;
+                j += 2;
+                continue;
+            }
+        } else {
+            match c {
+                b'{' => *depth += 1,
+                b'}' => *depth -= 1,
+                b'\'' | b'"' | b'`' => stack.push((c, 0)),
+                _ => {}
+            }
+        }
+        j += 1;
+    }
+    text.len()
 }
 
 // The end of a heredoc or nowdoc starting at `<<<`: past its closing
@@ -1258,8 +1295,9 @@ fn php_enum_const(
     };
     pattern!(ELEMENT, r"^\s*[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*=");
     let value = at + cap.get(0).unwrap().end();
-    // Never rewrite across a close tag into inline HTML.
-    if comments[at..code.len()].windows(2).any(|w| w == b"?>") {
+    // Never rewrite across a close tag into inline HTML. Search the view
+    // with strings blanked: `?>` inside a string closes nothing.
+    if code[at..].windows(2).any(|w| w == b"?>") {
         return;
     }
     // Each element is `NAME = value` with a value: the strings are blank in

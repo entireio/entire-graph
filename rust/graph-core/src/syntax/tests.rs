@@ -1216,3 +1216,52 @@ fn php_enum_constant_with_invalid_utf8_name_does_not_panic() {
         b"b\xe9 = 2"
     );
 }
+
+#[test]
+fn php_enum_mask_skips_interpolated_strings_and_string_close_tags() {
+    // Quotes inside `{$...}` or `${...}` belong to the interpolation, not
+    // to the end of the string.
+    for src in [
+        &b"<?php $s = \"{$x[\"enum E { const A = 1\"]}\"; function f() {}\n"[..],
+        b"<?php $s = \"${x['enum E { const A = 1']}\"; function f() {}\n",
+        b"<?php $s = `{$x[\"enum E { const A = 1\"]}`; function f() {}\n",
+    ] {
+        assert_eq!(
+            super::mask::php(src),
+            src,
+            "{}",
+            String::from_utf8_lossy(src)
+        );
+        let p = parse("I.php", "PHP", src);
+        assert!(p.failures.is_empty(), "{p:?}");
+        tests::lookup(&p, "function", "f");
+    }
+    // A close tag inside a string value closes nothing.
+    let src = b"<?php\nenum E {\n    const URL = 'a?>b';\n    public function f() {}\n}\n";
+    let p = parse("U.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    assert_eq!(
+        tests::lookup(&p, "variable", "E.URL").signature,
+        "URL = 'a?>b'"
+    );
+    tests::lookup(&p, "method", "E.f");
+    // Deep interpolation nesting is no recursion.
+    let deep = [&b"<?php $s = "[..], &b"\"{$a[".repeat(100_000)].concat();
+    assert_eq!(super::mask::php(&deep), deep);
+}
+
+#[test]
+fn php_enum_constant_elements_cost_linear_time() {
+    // Each element used to re-hash and re-split the whole statement.
+    let elements: Vec<String> = (0..60_000).map(|i| format!("A{i}=1")).collect();
+    let src = format!("<?php\nenum E {{\n    const {};\n}}\n", elements.join(","));
+    let started = std::time::Instant::now();
+    let p = parse("M.php", "PHP", src.as_bytes());
+    assert!(p.failures.is_empty());
+    assert_eq!(p.entities.len(), 60_001);
+    assert_eq!(
+        tests::lookup(&p, "variable", "E.A59999").signature,
+        "A59999=1"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+}
