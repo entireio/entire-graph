@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "14a066eaddf9",
+  "strategy": "manual-commit",
+  "branch": "codex/3464-parallel-parsing",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/provider_parallel_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/14/a066eaddf9/0/metadata.json",
+      "transcript": "/14/a066eaddf9/0/full.jsonl",
+      "compact_transcript": "/14/a066eaddf9/0/transcript.jsonl",
+      "content_hash": "/14/a066eaddf9/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 21056,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4272885,
+    "output_tokens": 4549,
+    "api_call_count": 32
+  },
+  "redaction": {
+    "replacements": 444,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 442,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "ea566b1b4ef1e4f502da3ffbb2832ef782ed1669"
+  ]
+}
