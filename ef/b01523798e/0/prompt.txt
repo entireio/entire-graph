@@ -1,0 +1,40 @@
+<task-notification>
+<task-id>b9pc4qqjn</task-id>
+<tool-use-id>toolu_01BuAwn3KVMdcHuqd58k5EyA</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b9pc4qqjn.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI with until-loop" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3459 again (head bc452cb4, green for the bare-call part; no regressions found by the reviewer). The owner decided a trail must deliver its WHOLE intent, with no push limit. The reviewer checked every done-when item and five still fail on the branch exactly as on `main`; each is an open medium finding. Finish them on this trail, all in the Rust engine (never the frozen Go engine):
+- 01MAK7NB7RRH: Go inline interface: `S.r` and `Use` still link to `b.go:Read` (resolution `package`).
+- 01MAK7NDSHTP: Go builtin `max` and a `cb()` parameter call still link `name_only` into an unimported package.
+- 01MAK7NG4V0Z: Objective-C `__attribute__((objc_root_class))` becomes a class symbol `objc_root_class`.
+- 01MAK7NJE76E: a Swift local `let` inside a method is a field symbol (`P.f.local`).
+- 01MAK7NN1M6R: Python star imports must honour `__all__` and skip `_private` names.
+Read `entire trail show 3459` again for the exact wording of each item and its control cases. Each fix needs a positive row, a control that keeps a correct edge or symbol, and a reproduction against a build of current `origin/main` (build it yourself). Treat each as a class, not a case: Go builtins = the whole builtin list and shadowing by a local definition; parameters and locals called as functions in every language the bare-call rule covers; attributes/annotations that are not declarations in Objective-C, C and C++; locals in Swift closures, `guard let`, `if let`, `for`, `switch` bindings.
+`IdentityRevision`: removing or renaming symbols (the Objective-C and Swift items) changes records for an unchanged tree, so a bump is needed. The orchestrator assigns this trail **41** (`origin/main` is at 37; 38, 39 and 40 are held by open trails #3468, #3544, #3543: use exactly 41, describe in the note what 41 changed, regenerate goldens with ALL owning tests). When one of those trails merges you will conflict on that line: merge `origin/main` (rerere off) and keep 41.
+Update "This change covers" so every done-when item reads met. Keep going until green (all checks passed, 0 open findings, three gating agents false, no conflict), fixing each real new finding with a test; while CI runs, attack your own change with adversarial fixtures before the agents do. No credential-shaped literals; no CHANGELOG.md edit; session checks before each commit.
+Report (at most 40 lines): RESULT: GREEN or NOT-GREEN (why); head; each done-when item met / not met; tests; findings; the three gating agent rows; proposed changelog line for the whole change; "Graph faults met"; your session id; `entire trail sessions 3459`.
+
+---
+
+<task-notification>
+<task-id>bx2ngksg8</task-id>
+<tool-use-id>toolu_01TYv3Wp5XHMD2yuUZhWrBCF</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/bx2ngksg8.output</output-file>
+<status>completed</status>
+<summary>Background command "Build current origin/main in cache dir" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b88s8skog</task-id>
+<tool-use-id>toolu_018trNUVCcs9YAhzcvXrUtr5</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/c6919fda-7a33-4a3b-b200-ea377e114042/tasks/b88s8skog.output</output-file>
+<status>completed</status>
+<summary>Background command "Mutation batch over all new rules" completed (exit code 0)</summary>
+</task-notification>
