@@ -134,6 +134,15 @@ impl Calls<'_> {
             if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
                 continue;
             }
+            // In an inline module a relative path starts from that module,
+            // which has no file of its own: only `crate::` resolves there.
+            if head != "crate"
+                && self
+                    .modules
+                    .rust_in_inline_module(&from.file_path, from.source_start_byte)
+            {
+                continue;
+            }
             let mut spec = segments.join("::");
             if let Some(b) = bound {
                 spec.replace_range(..head.len(), &b.raw[0]);
@@ -164,12 +173,9 @@ impl Calls<'_> {
                         None => {
                             s.kind == "function"
                                 && s.container_id.is_empty()
-                                && !self.modules.file(path).is_some_and(|f| {
-                                    modules::in_inline_module(
-                                        &String::from_utf8_lossy(&f.content),
-                                        s.source_start_byte,
-                                    )
-                                })
+                                && !self
+                                    .modules
+                                    .rust_in_inline_module(path, s.source_start_byte)
                         }
                     }
             });

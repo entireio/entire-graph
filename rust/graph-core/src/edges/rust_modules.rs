@@ -17,6 +17,9 @@ pub(super) struct Registry {
     // Crate root files (lib.rs, main.rs) by path. Both map to the package's
     // module key, but `crate` in each names its own root.
     crate_roots: HashMap<String, usize>,
+    // Byte spans of inline `mod name { ... }` blocks per file. Items there
+    // belong to that module, and relative paths in them start from it.
+    inline: HashMap<String, Vec<std::ops::Range<usize>>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
 }
@@ -151,30 +154,6 @@ pub(in crate::edges) fn rust_bindings(content: &str, bind: &mut dyn FnMut(&str, 
     }
 }
 
-// Whether `offset` lies inside an inline `mod name { ... }` block, whose
-// items belong to that module rather than to the file's.
-pub(in crate::edges) fn in_inline_module(content: &str, offset: usize) -> bool {
-    if !content.contains("mod ") {
-        return false;
-    }
-    let masked = resolver::masked(content);
-    let mut blocks: Vec<bool> = vec![];
-    for c in re!(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{|[{}]").captures_iter(&masked) {
-        let m = c.get(0).unwrap();
-        if m.start() >= offset {
-            break;
-        }
-        match m.as_str() {
-            "{" => blocks.push(false),
-            "}" => {
-                blocks.pop();
-            }
-            _ => blocks.push(true),
-        }
-    }
-    blocks.contains(&true)
-}
-
 fn relative(current: &str, mut spec: &str) -> String {
     let mut parent = current;
     while let Some(tail) = spec.strip_prefix("super::") {
@@ -239,21 +218,29 @@ impl Registry {
             // without the use statement's lexical module, so it stays unresolved.
             let mut top = HashSet::new();
             let mut nested = HashSet::new();
-            let mut blocks: Vec<bool> = vec![];
+            // Each open brace, with the start of an inline module it opens.
+            let mut blocks: Vec<Option<usize>> = vec![];
+            let mut spans = vec![];
             for c in re!(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])|[{}]")
                 .captures_iter(masked.as_deref().unwrap_or_default())
             {
-                let inline = blocks.iter().any(|&module| module);
+                let inline = blocks.iter().any(Option::is_some);
+                let at = c.get(0).unwrap();
                 match (c.get(1), &c[0]) {
                     (Some(name), _) if &c[2] == ";" => {
                         if inline { &mut nested } else { &mut top }.insert(name.as_str());
                     }
-                    (Some(_), _) => blocks.push(true),
-                    (None, "{") => blocks.push(false),
+                    (Some(_), _) => blocks.push(Some(at.start())),
+                    (None, "{") => blocks.push(None),
                     _ => {
-                        blocks.pop();
+                        if let Some(Some(start)) = blocks.pop() {
+                            spans.push(start..at.end());
+                        }
                     }
                 }
+            }
+            if !spans.is_empty() {
+                this.inline.insert(file.path.clone(), spans);
             }
             for name in top.difference(&nested) {
                 this.children
@@ -324,6 +311,13 @@ impl Registry {
                 package
             },
         )
+    }
+
+    // Whether `offset` in `path` lies inside an inline `mod` block.
+    pub fn in_inline_module(&self, path: &str, offset: usize) -> bool {
+        self.inline
+            .get(path)
+            .is_some_and(|spans| spans.iter().any(|span| span.contains(&offset)))
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {

@@ -1240,3 +1240,42 @@ namespace App {
         );
     }
 }
+
+#[test]
+fn a_rust_relative_path_inside_an_inline_module_stays_unresolved() {
+    let lib = "mod jobs;\nmod inner {\n    mod jobs;\n    fn run() { self::jobs::enqueue(); jobs::enqueue(); }\n}\nfn top() { self::jobs::enqueue(); }";
+    let files = [
+        ("Cargo.toml", CARGO),
+        ("src/lib.rs", lib),
+        ("src/jobs.rs", "pub fn enqueue() {}"),
+        ("src/inner/jobs.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:run",
+        "src/jobs.rs:function:enqueue"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+    resolved(
+        &rows,
+        "CALLS",
+        "function:top",
+        "src/jobs.rs:function:enqueue",
+    );
+}
+
+#[test]
+fn php_namespace_lookup_follows_transitive_includes() {
+    let page = "<?php\nnamespace App;\nrequire 'global.php';\nrequire 'loader.php';\nfunction page() { work(); }";
+    let files = [
+        ("page.php", page),
+        ("global.php", "<?php\nfunction work() {}"),
+        ("loader.php", "<?php\nrequire 'app_fns.php';"),
+        ("app_fns.php", "<?php\nnamespace App;\nfunction work() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    resolved(&rows, "CALLS", "function:page", "app_fns.php:function:work");
+    absent(&rows, "CALLS", "function:page", "global.php:function:work");
+}

@@ -11,13 +11,29 @@ pub(in crate::edges) fn csharp_local_declares(file: &File, from: &Symbol, name: 
         return false;
     };
     let code = resolver::masked(&text);
-    let name = regex::escape(name);
+    let word = |c: char| c.is_alphanumeric() || c == '_';
     // `Type name` followed by `=`, `;`, `,`, `)` or `in`, or a lambda
     // parameter `name =>` / `(a, name) =>`.
-    regex::Regex::new(&format!(
-        r"(?:[\w>\]?]\s+{name}\s*(?:[=;,)]|\bin\b))|(?:(?:^|[(,\s]){name}\s*(?:\)\s*)?=>)"
-    ))
-    .is_ok_and(|re| re.is_match(&code))
+    code.match_indices(name).any(|(at, _)| {
+        let before = &code[..at];
+        let after = &code[at + name.len()..];
+        if before.ends_with(word) || after.starts_with(word) {
+            return false;
+        }
+        let rest = after.trim_start();
+        let typed = before.len() > before.trim_end().len()
+            && before
+                .trim_end()
+                .ends_with(|c: char| word(c) || matches!(c, '>' | ']' | '?'));
+        let declared = rest.starts_with(['=', ';', ',', ')']) && !rest.starts_with("==")
+            || rest.starts_with("in") && !rest[2..].starts_with(word);
+        let lambda = rest.starts_with("=>")
+            || rest
+                .strip_prefix(')')
+                .is_some_and(|r| r.trim_start().starts_with("=>"));
+        let open = before.trim_end().is_empty() || before.trim_end().ends_with(['(', ',']);
+        typed && declared || lambda && (open || typed)
+    })
 }
 
 impl Calls<'_> {

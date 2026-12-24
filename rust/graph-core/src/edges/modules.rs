@@ -10,7 +10,7 @@ mod module_calls;
 mod packages;
 #[path = "rust_modules.rs"]
 mod rust_modules;
-pub(super) use rust_modules::{in_inline_module, mask_codegen, rust_bindings};
+pub(super) use rust_modules::{mask_codegen, rust_bindings};
 
 // Scan masked source at statement boundaries. Re-exports with a following
 // "from" cannot make a same-named private declaration visible.
@@ -491,21 +491,38 @@ impl<'a> Modules<'a> {
             .or_else(|| self.csharp.resolve(spec))
     }
 
+    pub(super) fn rust_in_inline_module(&self, path: &str, offset: usize) -> bool {
+        self.rust.in_inline_module(path, offset)
+    }
+
     // The local file of the Rust module that a whole path names, if any.
     pub(super) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
         self.rust.module(path, spec)
     }
 
     // Files a PHP source includes. Their functions are global once loaded.
+    // Includes are followed transitively, with cycle detection and a bound,
+    // so a namespaced function loaded through another file is not missed.
     pub(super) fn php_included(&self, f: &File) -> Vec<usize> {
-        let content = String::from_utf8_lossy(&f.content);
-        let mut found: Vec<_> = imports::php_includes(&content)
-            .into_iter()
-            .filter_map(|spec| self.php_include(&f.path, &spec))
-            .filter(|&i| self.inv.files[i].path != f.path)
-            .collect();
+        let mut found = vec![];
+        let mut seen = HashSet::new();
+        let mut queue = vec![(f.path.as_str(), f.content.as_slice())];
+        while let Some((path, content)) = queue.pop() {
+            if found.len() >= 256 {
+                break;
+            }
+            for spec in imports::php_includes(&String::from_utf8_lossy(content)) {
+                let Some(i) = self.php_include(path, &spec) else {
+                    continue;
+                };
+                let file = &self.inv.files[i];
+                if file.path != f.path && seen.insert(i) {
+                    found.push(i);
+                    queue.push((file.path.as_str(), file.content.as_slice()));
+                }
+            }
+        }
         found.sort_unstable();
-        found.dedup();
         found
     }
 
