@@ -1383,3 +1383,49 @@ fn rust_inline_module_children_and_table_form_workspace_renames() {
         "storage/src/lib.rs:function:connect",
     );
 }
+
+#[test]
+fn rust_generic_parameters_and_scoped_inline_children() {
+    let lib = "mod wrap;\nuse crate::wrap::Wrapper;\nfn make<Wrapper: Default>() { Wrapper::build(); }\nfn real() { Wrapper::build(); }\nmod inner {\n    mod jobs;\n}\nmod other {\n    fn run() { jobs::enqueue(); }\n}\nfn top() { jobs::enqueue(); }";
+    let files = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"jobs\"]\n",
+        ),
+        ("src/lib.rs", lib),
+        (
+            "src/wrap.rs",
+            "pub struct Wrapper;\nimpl Wrapper { pub fn build() -> Self { Wrapper } }",
+        ),
+        ("src/inner/jobs.rs", "pub fn enqueue() {}"),
+        ("jobs/Cargo.toml", "[package]\nname = \"jobs\"\n"),
+        ("jobs/src/lib.rs", "pub fn enqueue() {}"),
+    ];
+    let rows = snapshot(&files, true);
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:make",
+        "src/wrap.rs:method:Wrapper.build"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
+    resolved(
+        &rows,
+        "CALLS",
+        "function:real",
+        "src/wrap.rs:method:Wrapper.build",
+    );
+    // inner's `mod jobs;` does not hide the crate in `other` or at file level.
+    resolved(
+        &rows,
+        "CALLS",
+        "function:run",
+        "jobs/src/lib.rs:function:enqueue",
+    );
+    resolved(
+        &rows,
+        "CALLS",
+        "function:top",
+        "jobs/src/lib.rs:function:enqueue",
+    );
+}

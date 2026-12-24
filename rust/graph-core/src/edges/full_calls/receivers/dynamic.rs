@@ -88,6 +88,41 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
     props
 }
 
+// The type parameters a Rust function signature declares, e.g. `T` and
+// `Wrapper` in `fn make<'a, T: Clone, Wrapper: Default>(...)`.
+fn rust_generics(signature: &str) -> impl Iterator<Item = &str> {
+    let open = signature.find("fn ").and_then(|fun| {
+        let rest = &signature[fun..];
+        let lt = rest.find('<')?;
+        (lt < rest.find('(').unwrap_or(usize::MAX)).then_some(fun + lt + 1)
+    });
+    let list = open.and_then(|start| {
+        let mut depth = 0usize;
+        signature[start..]
+            .char_indices()
+            .find_map(|(i, c)| match c {
+                '<' => {
+                    depth += 1;
+                    None
+                }
+                '>' if depth == 0 => Some(&signature[start..start + i]),
+                '>' => {
+                    depth -= 1;
+                    None
+                }
+                _ => None,
+            })
+    });
+    list.into_iter()
+        .flat_map(|list| list.split(','))
+        .filter_map(|p| {
+            let p = p.trim().strip_prefix("const ").unwrap_or(p.trim());
+            p.split([':', '=', ' '])
+                .next()
+                .filter(|n| !n.is_empty() && !n.starts_with('\''))
+        })
+}
+
 impl Calls<'_> {
     pub(in crate::edges) fn rust_paths(
         &self,
@@ -147,11 +182,21 @@ impl Calls<'_> {
                     "crate" => {}
                     "super" if depth == 1 => segments[0] = "self",
                     "self" | "super" => continue,
-                    _ if bound.is_some() || self.modules.rust_is_child(&from.file_path, head) => {
+                    _ if bound.is_some()
+                        || self.modules.rust_is_child(
+                            &from.file_path,
+                            head,
+                            from.source_start_byte,
+                        ) =>
+                    {
                         continue
                     }
                     _ => {}
                 }
+            }
+            // A generic parameter of the caller hides an imported type.
+            if bound.is_some() && rust_generics(&from.signature).any(|g| g == head) {
+                continue;
             }
             let mut spec = segments.join("::");
             if let Some(b) = bound {

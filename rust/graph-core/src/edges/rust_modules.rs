@@ -21,7 +21,7 @@ pub(super) struct Registry {
     // belong to that module, and relative paths in them start from it.
     inline: HashMap<String, Vec<std::ops::Range<usize>>>,
     // Module names declared by `mod name;` inside a brace of a file.
-    nested_children: HashMap<String, HashSet<String>>,
+    nested_children: HashMap<String, Vec<(std::ops::Range<usize>, String)>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
 }
@@ -291,24 +291,35 @@ impl Registry {
             let mut top = HashSet::new();
             let mut nested = HashSet::new();
             // Each open brace, with the start of an inline module it opens.
-            let mut blocks: Vec<Option<usize>> = vec![];
+            // Each open brace: its start, whether it opens an inline module,
+            // and the modules declared directly inside it.
+            let mut blocks: Vec<(usize, bool, Vec<String>)> = vec![];
             let mut spans = vec![];
+            let mut scoped = vec![];
             for c in re!(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])|[{}]")
                 .captures_iter(masked.as_deref().unwrap_or_default())
             {
                 // Only a declaration outside every brace is file-level; one
                 // inside a function or an inline module is local to it.
-                let inline = !blocks.is_empty();
                 let at = c.get(0).unwrap();
                 match (c.get(1), &c[0]) {
-                    (Some(name), _) if &c[2] == ";" => {
-                        if inline { &mut nested } else { &mut top }.insert(name.as_str());
-                    }
-                    (Some(_), _) => blocks.push(Some(at.start())),
-                    (None, "{") => blocks.push(None),
+                    (Some(name), _) if &c[2] == ";" => match blocks.last_mut() {
+                        Some((_, _, names)) => {
+                            nested.insert(name.as_str());
+                            names.push(name.as_str().to_owned());
+                        }
+                        None => {
+                            top.insert(name.as_str());
+                        }
+                    },
+                    (Some(_), _) => blocks.push((at.start(), true, vec![])),
+                    (None, "{") => blocks.push((at.start(), false, vec![])),
                     _ => {
-                        if let Some(Some(start)) = blocks.pop() {
-                            spans.push(start..at.end());
+                        if let Some((start, inline, names)) = blocks.pop() {
+                            if inline {
+                                spans.push(start..at.end());
+                            }
+                            scoped.extend(names.into_iter().map(|n| (start..at.end(), n)));
                         }
                     }
                 }
@@ -316,11 +327,8 @@ impl Registry {
             if !spans.is_empty() {
                 this.inline.insert(file.path.clone(), spans);
             }
-            if !nested.is_empty() {
-                this.nested_children.insert(
-                    file.path.clone(),
-                    nested.iter().map(|n| (*n).to_owned()).collect(),
-                );
+            if !scoped.is_empty() {
+                this.nested_children.insert(file.path.clone(), scoped);
             }
             for name in top.difference(&nested) {
                 this.children
@@ -400,13 +408,17 @@ impl Registry {
         })
     }
 
-    // Whether the file declares a module of this name anywhere, at file
-    // level or inside a brace.
-    pub fn is_child(&self, path: &str, head: &str) -> bool {
-        [&self.children, &self.nested_children].iter().any(|map| {
-            map.get(path)
-                .is_some_and(|children| children.contains(head))
-        })
+    // Whether a module of this name is in scope at `offset`: declared at
+    // file level, or inside a brace that encloses `offset`.
+    pub fn is_child(&self, path: &str, head: &str, offset: usize) -> bool {
+        self.children
+            .get(path)
+            .is_some_and(|children| children.contains(head))
+            || self.nested_children.get(path).is_some_and(|scoped| {
+                scoped
+                    .iter()
+                    .any(|(span, name)| name == head && span.contains(&offset))
+            })
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
