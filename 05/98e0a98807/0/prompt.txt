@@ -1,0 +1,48 @@
+<task-notification>
+<task-id>bhem0skuf</task-id>
+<tool-use-id>toolu_01C61deEgtgYdaS91SME6Eeo</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/bhem0skuf.output</output-file>
+<status>completed</status>
+<summary>Background command "python3 scripts/graph-core.py test 2&gt;&amp;1 | grep -E "test result: ok. [0-9]{3}|FAILED|panicked|^warning"; python3 scripts/graph-core.py build &gt;/dev/null 2&gt;&amp;1; go build -o entire-graph ./cmd/entire-graph; for a in adv adv2 adv3 adv4 adv5 adv6; do python3 /tmp/3452/$a.py ./standalone-graph | grep -E "HIDDEN|SAME|^hidden"; done; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; go test -race -timeout 10m ./internal/sem -run 'TestAnalyzeReports|TestAnalyzeKeeps|TestAnalyzeLabels|TestIsGenerated|TestAnalyzeGitRangeSurfacesModuleScopeChange|WireShape|EffectScope' 2&gt;&amp;1 | grep -E "^(--- FAIL|FAIL|ok)|_test.go:"; echo $CLAUDE_CODE_SESSION_ID; git rev-parse --show-toplevel; git branch --show-current; entire session info $CLAUDE_CODE_SESSION_ID 2&gt;&amp;1 | grep -i worktree; git status --short; git add -A &amp;&amp; git commit -q -F - &lt;&lt;'EOF'
+Svelte components are not raw elements; xml:space parsed with spacing
+
+- In Vue, Svelte and Astro, raw elements match by their lowercase spelling
+  only, so a capitalised component such as `&lt;Script&gt;` holds template text,
+  not a script (01MAKHFAKCMB). HTML output templates keep case-insensitive
+  matching.
+- Every `xml:space` attribute is parsed with whitespace allowed around `=`;
+  any value other than `default`, or one that cannot be read, keeps XML
+  whitespace verbatim (01MAKHFAK0H4, 01MAKHABC8FY, 01MAKHA4S7WN).
+- The cgo_preamble doc comment is back above its function (01MAKHA3G51T).
+- Tests: the Svelte component and spaced xml:space cases.
+
+Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;
+EOF
+ok=""; for n in $(seq 1 15); do git push -q 2&gt;&amp;1 | tail -1; r=$(git ls-remote origin refs/heads/codex/3452-diff-real-changes 2&gt;/dev/null | cut -c1-9); if [ "$r" = "$(git rev-parse --short=9 HEAD)" ]; then ok=1; echo "remote=$r"; break; fi; sleep 40; done; entire trail sessions 3452 2&gt;&amp;1 | grep -v mise
+if [ -n "$ok" ]; then S=$(git rev-parse --short HEAD); r(){ entire trail finding resolve "$1" -m "$2" 2&gt;&amp;1 | grep -v mise; }
+r 01MAKHFAKCMB "Fixed in $S: in Vue, Svelte and Astro raw elements match only their lowercase spelling, so &lt;Script&gt; is a component holding template text and the old -&gt; new edit is reported. Test: Svelte component case."
+r 01MAKHFAK0H4 "Fixed in $S: xml:space attributes are parsed with optional whitespace around =; xml:space = \"preserve\" keeps whitespace verbatim. Test: spaced xml:space case."
+r 01MAKHABC8FY "Fixed in $S: same parser (name, optional whitespace, =, quoted value); any value but default, or an unreadable one, preserves."
+r 01MAKHA4S7WN "Fixed in $S: same parser; xml:space = \"preserve\" now keeps whitespace significant."
+r 01MAKHA3G51T "Fixed in $S: the cgo_preamble doc comment sits above cgo_preamble again."; fi" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b8h5egtkk</task-id>
+<tool-use-id>toolu_016aKQbYiaVhZ72RLT2fn5MS</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/b8h5egtkk.output</output-file>
+<status>completed</status>
+<summary>Background command "for n in $(seq 1 25); do git push -q 2&gt;&amp;1 | tail -1; r=$(git ls-remote origin refs/heads/codex/3452-diff-real-changes 2&gt;/dev/null | cut -c1-9); if [ "$r" = "$(git rev-parse --short=9 HEAD)" ]; then echo "remote=$r after $n"; break; fi; sleep 60; done" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bubtpxryy</task-id>
+<tool-use-id>toolu_01DbXHnotxF3S65QJccDX3Sd</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/bubtpxryy.output</output-file>
+<status>completed</status>
+<summary>Background command "end=$((SECONDS+1780)); while [ $SECONDS -lt $end ]; do c=$(gh pr checks 509 2&gt;&amp;1 | grep -v "Entire Gates"); f=$(entire trail finding 3452 2&gt;&amp;1); if echo "$f" | grep -q "21fe6faa" &amp;&amp; ! echo "$c" | grep -qE "pending|in_progress|queued" &amp;&amp; ! echo "$f" | grep -qE " (queued|running|in_progress|pending) "; then break; fi; sleep 60; done; echo "$c" | awk -F'\t' '{print $2}' | sort | uniq -c; echo "$c" | grep -vE "\tpass\t|\tskipping\t"; echo "$f" | grep -v mise | sed -n '/Open findings/,/^Actions/p'; gh pr view 509 --json mergeable -q .mergeable" completed (exit code 0)</summary>
+</task-notification>
