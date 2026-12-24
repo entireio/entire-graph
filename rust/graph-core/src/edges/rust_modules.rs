@@ -38,13 +38,23 @@ fn crate_name(name: &str) -> String {
         .replace('-', "_")
 }
 
+#[derive(Default)]
+struct Manifest {
+    package: String,
+    lib: String,
+    // Dependency key used in code -> package name, where they differ.
+    renames: HashMap<String, String>,
+    // The same for [workspace.dependencies], which members inherit.
+    workspace_renames: HashMap<String, String>,
+    // Keys declared `name.workspace = true` or `name = { workspace = true }`.
+    inherited: HashSet<String>,
+}
+
 // The package name, the [lib] path, and renamed dependencies: a key that
 // differs from its `package = "..."` is the name the crate's code uses.
-fn manifest(content: &str) -> (String, String, HashMap<String, String>) {
+fn manifest(content: &str) -> Manifest {
     let mut section = "";
-    let mut package = String::new();
-    let mut lib = String::new();
-    let mut renames = HashMap::new();
+    let mut m = Manifest::default();
     for line in content.lines() {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.starts_with('[') && line.ends_with(']') {
@@ -60,10 +70,25 @@ fn manifest(content: &str) -> (String, String, HashMap<String, String>) {
                 || name.ends_with("-dependencies")
                 || (name.starts_with("target.") && name.ends_with(".dependencies"))
         };
-        if dependencies(table) {
+        let workspace = |name: &str| name == "workspace.dependencies";
+        if dependencies(table) || workspace(table) {
+            let renames = if workspace(table) {
+                &mut m.workspace_renames
+            } else {
+                &mut m.renames
+            };
             // nick = { package = "real", ... }
             if let Some(c) = re!(r#"\bpackage\s*=\s*["']([^"']+)["']"#).captures(value) {
                 renames.insert(crate_name(key), crate_name(&c[1]));
+            }
+            // nick.workspace = true, or nick = { workspace = true }
+            let key = key.trim();
+            let inline = re!(r"\bworkspace\s*=\s*true\b").is_match(value);
+            let dotted = key.strip_suffix(".workspace").map(str::trim);
+            if let Some(name) = dotted.filter(|_| value.trim() == "true") {
+                m.inherited.insert(crate_name(name));
+            } else if inline && dependencies(table) {
+                m.inherited.insert(crate_name(key));
             }
             continue;
         }
@@ -71,20 +96,28 @@ fn manifest(content: &str) -> (String, String, HashMap<String, String>) {
             // [dependencies.nick] package = "real"
             if let Some((parent, name)) = table.rsplit_once('.') {
                 if dependencies(parent) {
-                    renames.insert(crate_name(name), crate_name(value));
+                    m.renames.insert(crate_name(name), crate_name(value));
+                    continue;
+                }
+                if workspace(parent) {
+                    m.workspace_renames
+                        .insert(crate_name(name), crate_name(value));
                     continue;
                 }
             }
         }
         let value = value.trim().trim_matches(['"', '\'']);
-        if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && package.is_empty() {
-            package = value.to_lowercase().replace('-', "_");
-        } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && lib.is_empty() {
-            lib = value.to_owned();
+        if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && m.package.is_empty()
+        {
+            m.package = value.to_lowercase().replace('-', "_");
+        } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && m.lib.is_empty()
+        {
+            m.lib = value.to_owned();
         }
     }
-    renames.retain(|alias, real| alias != real);
-    (package, lib, renames)
+    m.renames.retain(|alias, real| alias != real);
+    m.workspace_renames.retain(|alias, real| alias != real);
+    m
 }
 
 fn normalize(spec: &str) -> &str {
@@ -166,28 +199,56 @@ fn relative(current: &str, mut spec: &str) -> String {
 impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
-        for (path, content) in manifest_sources(inv) {
-            if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
-                continue;
-            }
-            let (package, lib, renames) = manifest(&String::from_utf8_lossy(content));
+        let manifests: Vec<_> = manifest_sources(inv)
+            .filter(|(path, _)| *path == "Cargo.toml" || path.ends_with("/Cargo.toml"))
+            .map(|(path, content)| (path, manifest(&String::from_utf8_lossy(content))))
+            .collect();
+        // A member inherits a renamed key from the nearest enclosing
+        // workspace manifest that declares it.
+        let workspace_rename = |dir: &str, name: &str| {
+            manifests
+                .iter()
+                .filter(|(path, m)| {
+                    let root = directory(path);
+                    !m.workspace_renames.is_empty()
+                        && (root.is_empty()
+                            || dir == root
+                            || dir.strip_prefix(root).is_some_and(|r| r.starts_with('/')))
+                })
+                .max_by_key(|(path, _)| path.len())
+                .and_then(|(_, m)| m.workspace_renames.get(name).cloned())
+        };
+        for (path, m) in &manifests {
+            let Manifest {
+                package,
+                lib,
+                renames,
+                inherited,
+                ..
+            } = m;
             if package.is_empty() {
                 continue;
+            }
+            let dir = directory(path);
+            let mut renames = renames.clone();
+            for name in inherited {
+                if let Some(real) = workspace_rename(dir, name) {
+                    renames.entry(name.clone()).or_insert(real);
+                }
             }
             if !renames.is_empty() {
                 this.renames.insert(package.clone(), renames);
             }
-            let dir = directory(path);
             let root = if lib.is_empty() {
                 clean(dir, "src")
             } else {
-                directory(&clean(dir, &lib)).to_owned()
+                directory(&clean(dir, lib)).to_owned()
             };
             if dir.is_empty() {
                 this.default_crate = package.clone();
             }
             this.crates.insert(package.clone());
-            this.roots.push((format!("{root}/"), package));
+            this.roots.push((format!("{root}/"), package.clone()));
         }
         this.roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
         // Inventory paths are sorted. When both lib.rs and main.rs declare

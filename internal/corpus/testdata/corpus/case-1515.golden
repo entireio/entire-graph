@@ -37,11 +37,11 @@ CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:function:compute exact 0.9
 CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:function:open exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Cache.get type_inferred 0.77 file/symbol
 CALLS Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Frame.from#sig:6edefe39fc9071d9 name_only 0.62 file/symbol
-CALLS Rust:src/lib.rs:function:top -> Rust:src/parser/lex.rs:function:scan name_only 0.68 workspace/symbol
-CALLS Rust:src/lib.rs:function:top -> Rust:src/worker.rs:function:run name_only 0.68 workspace/symbol
+CALLS Rust:src/lib.rs:function:top -> Rust:src/parser/lex.rs:function:scan import_resolved 0.86 module/symbol
+CALLS Rust:src/lib.rs:function:top -> Rust:src/worker.rs:function:run import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:method:Cache.new -> Rust:src/lib.rs:method:Cache.get exact 0.92 file/symbol
 CALLS Rust:src/worker.rs:function:run -> Rust:src/worker.rs:function:helper exact 0.92 file/symbol
-CALLS Rust:tests/it.rs:function:it -> Rust:src/lib.rs:function:top name_only 0.68 workspace/symbol
+CALLS Rust:tests/it.rs:function:it -> Rust:src/lib.rs:function:top import_resolved 0.86 module/symbol
 CALLS Rust:tests/it.rs:function:it -> Rust:src/worker.rs:function:run import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
@@ -80,4 +80,4 @@ READS_FIELD Rust:src/lib.rs:method:Cache.new -> Rust:src/lib.rs:field:Cache.v ty
 SIMILAR_TO Rust:src/lib.rs:method:Cache.get -> Rust:src/lib.rs:method:Cache.new pattern 1 workspace/symbol
 TESTS Rust:src/lib.rs:function:t -> Rust:src/lib.rs:function:top exact 0.92 file/symbol
 TESTS Rust:src/lib.rs:function:t -> file:src/lib.rs exact 1 module/file
-records sha256 5c5caecc44f5d51ccf6ceed472075a3a988d23ff9d556d2dc8596decdc577e90
+records sha256 21aaf8ca06dd1288a10356f132bf8195b42ca65606da2120aff790696d68301e

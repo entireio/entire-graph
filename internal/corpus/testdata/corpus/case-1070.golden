@@ -1,4 +1,4 @@
-stats files=11 parsed=11 symbols=23 relations=57 partial_failures=0 completeness=ok
+stats files=11 parsed=11 symbols=23 relations=59 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "core/Cargo.toml" TOML
@@ -42,7 +42,9 @@ symbol Rust:server/src/handler.rs:function:handle 2-2 "pub fn handle() -> ApiErr
 symbol Rust:server/src/lib.rs:enum:Parts 3-3 "pub enum Parts"
 symbol Rust:server/src/lib.rs:struct:Value 4-4 "pub struct Value"
 symbol Rust:server/src/lib.rs:method:Value.from_str 5-5 "pub fn from_str(s: &str) -> Value" qualified "Value.from_str" in Rust:server/src/lib.rs:struct:Value
+CALLS Rust:core/src/client.rs:function:calls -> Rust:core/src/api.rs:method:ApiError.new import_resolved 0.86 module/symbol
 CALLS Rust:example/src/lib.rs:function:handler -> Rust:server/src/lib.rs:method:Value.from_str name_only 0.68 workspace/symbol
+CALLS Rust:server/src/handler.rs:function:handle -> Rust:server/src/error.rs:method:ApiError.new import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:members -> external:config:toml/members pattern 0.7 external/config
 CONFIGURES TOML:core/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
@@ -99,4 +101,4 @@ USES_TYPE Rust:example/src/lib.rs:function:handler -> Rust:server/src/lib.rs:str
 USES_TYPE Rust:server/src/error.rs:method:ApiError.new -> Rust:server/src/error.rs:struct:ApiError exact 0.85 file/symbol
 USES_TYPE Rust:server/src/handler.rs:function:handle -> Rust:server/src/error.rs:struct:ApiError import_resolved 0.85 module/symbol
 USES_TYPE Rust:server/src/lib.rs:method:Value.from_str -> Rust:server/src/lib.rs:struct:Value exact 0.85 file/symbol
-records sha256 3616f2362ba50a1889495c03ed8323ee694845a02055e1194a3d88fe904d9b31
+records sha256 e685613ca5d9c55a73ba3cd4d9906018d3dade7608a9ac69f017de3adde3424a

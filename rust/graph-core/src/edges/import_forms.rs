@@ -1330,3 +1330,25 @@ namespace App {
     // A comparison is not a declaration.
     resolved(&rows, "CALLS", "method:User.D", "L.cs:method:Logger.Log");
 }
+
+#[test]
+fn rust_workspace_inherited_renames_resolve() {
+    let files = [
+        ("Cargo.toml", "[workspace]\nmembers = [\"storage\", \"app\"]\n[workspace.dependencies]\nwsdb = { path = \"storage\", package = \"internal-storage\" }\n"),
+        ("app/Cargo.toml", "[package]\nname = \"app\"\n[dependencies]\nwsdb.workspace = true\n"),
+        ("app/src/main.rs", "use wsdb::connect;\nfn inherited() { connect(); }\nfn main() {}"),
+        ("storage/Cargo.toml", "[package]\nname = \"internal-storage\"\n"),
+        ("storage/src/lib.rs", "pub fn connect() -> u32 { 1 }"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "app/src/main.rs"),
+        ["file:storage/src/lib.rs"]
+    );
+    resolved(
+        &rows,
+        "CALLS",
+        "function:inherited",
+        "storage/src/lib.rs:function:connect",
+    );
+}
