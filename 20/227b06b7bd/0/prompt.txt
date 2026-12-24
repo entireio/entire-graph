@@ -1,0 +1,47 @@
+<task-notification>
+<task-id>bgbysxp7q</task-id>
+<tool-use-id>toolu_01QC97Sx1mNmqxoqCbDYHeBW</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/bgbysxp7q.output</output-file>
+<status>completed</status>
+<summary>Background command "export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; go test -timeout 12m ./internal/corpus &gt; bench/.cache/corpus.log 2&gt;&amp;1; tail -2 bench/.cache/corpus.log; grep -c -- "    --- FAIL" bench/.cache/corpus.log" completed (exit code 1: No matches found)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bgk5w4iq2</task-id>
+<tool-use-id>toolu_0197CjwFf7hxyoysVtLxMb99</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/bgk5w4iq2.output</output-file>
+<status>completed</status>
+<summary>Background command "until [ -s /private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/bgbysxp7q.output ] &amp;&amp; grep -qE "^(ok|FAIL)" bench/.cache/corpus.log; do sleep 15; done; tail -2 bench/.cache/corpus.log; grep -c -- "    --- FAIL" bench/.cache/corpus.log" completed (exit code 1: No matches found)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bmt2u5tld</task-id>
+<tool-use-id>toolu_01Vc4BMhcHpbzAHZ2Vr5iAhX</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/bmt2u5tld.output</output-file>
+<status>completed</status>
+<summary>Background command "python3 scripts/graph-core.py test &gt; bench/.cache/rtest.log 2&gt;&amp;1; echo exit=$? &gt;&gt; bench/.cache/rtest.log; python3 scripts/graph-core.py build &gt; bench/.cache/build2.log 2&gt;&amp;1; echo built=$? &gt;&gt; bench/.cache/build2.log; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; go test -timeout 14m ./internal/corpus &gt; bench/.cache/corpus.log 2&gt;&amp;1; echo corpus=$? &gt;&gt; bench/.cache/corpus.log" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b7iqg0y6i</task-id>
+<tool-use-id>toolu_01LHHbM5823H6kJhqNz3azq1</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/b7iqg0y6i.output</output-file>
+<status>completed</status>
+<summary>Background command "export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; : &gt; bench/.cache/shards.log; for n in 00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do go test -timeout 8m ./internal/corpus -run "^TestCorpus$n\$" &gt;&gt; bench/.cache/shards.log 2&gt;&amp;1; echo "shard $n exit=$?" &gt;&gt; bench/.cache/shards.log; done; go test -timeout 5m ./internal/corpus -run 'TestGapNotesStillHold|TestCorpusInventory|TestStoredFixturesAreDistinct|TestPlainPathMatchesGitPath' &gt;&gt; bench/.cache/shards.log 2&gt;&amp;1; echo "rest exit=$?" &gt;&gt; bench/.cache/shards.log" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3378ritj</task-id>
+<tool-use-id>toolu_01LEHxB1fnm4Mcdv2zYpNVau</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/b3378ritj.output</output-file>
+<status>completed</status>
+<summary>Background command "until grep -q "^rest exit=" bench/.cache/shards.log 2&gt;/dev/null; do sleep 20; done; grep -E "exit=|--- FAIL|harness_test" bench/.cache/shards.log | head -30" completed (exit code 0)</summary>
+</task-notification>
