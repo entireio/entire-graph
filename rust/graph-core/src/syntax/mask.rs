@@ -816,6 +816,317 @@ pub(super) fn kotlin(src: &[u8], script: bool) -> Vec<u8> {
     out
 }
 
+// In statement position the pinned Kotlin grammar can read annotations
+// before a declaration as annotated expressions, with no error node: the
+// declaration disappears and its members become free functions. Two or more
+// annotations before `class` or `interface` do, and so can one, depending on
+// what follows. Find each annotated expression that starts inside a run of
+// annotations and swallows the declaration the run leads into. Blank the
+// run's annotations after the first; once only the first is left, blank it
+// too. A declaration without annotations parses. Nothing reads annotation
+// nodes from the Kotlin tree, and declarations that already parse are left
+// alone. Returns whether the input changed, so the caller parses it again.
+pub(super) fn kotlin_lost(root: Node, masked: &mut [u8]) -> bool {
+    if !masked.contains(&b'@') {
+        return false;
+    }
+    let annotated = |n: Node| {
+        n.ty() == b"prefix_expression"
+            && n.all_children()
+                .first()
+                .is_some_and(|c| c.ty() == b"annotation")
+    };
+    let mut lost = std::collections::HashMap::new();
+    let mut pending = vec![(root, 0)];
+    while let Some((node, depth)) = pending.pop() {
+        if depth >= super::LIMIT {
+            continue;
+        }
+        let children = node.all_children();
+        if annotated(node) {
+            // An annotation can also wrap a declaration the grammar did
+            // parse; that declaration is extracted and stays as it is.
+            let mut operand = node;
+            while annotated(operand) {
+                let Some(&last) = operand.all_children().last() else {
+                    break;
+                };
+                operand = last;
+            }
+            if operand.ty().ends_with(b"_declaration") {
+                pending.push((operand, depth + 1));
+                continue;
+            }
+            // Inner expressions are checked again after the next parse.
+            lost.insert(node.start(), node.end());
+            continue;
+        }
+        pending.extend(children.into_iter().map(|c| (c, depth + 1)));
+    }
+    if lost.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for (run, keyword) in kotlin_runs(masked) {
+        // The expression starts at one of the run's annotations and must
+        // swallow the declaration itself, not just an annotation the
+        // grammar split off before a declaration it parsed.
+        if !run
+            .iter()
+            .any(|a| lost.get(&a.start).is_some_and(|&end| keyword < end))
+        {
+            continue;
+        }
+        let rest = &run[1..];
+        let range = match rest.first() {
+            Some(first) => first.start..rest.last().unwrap().end,
+            None => run[0].clone(),
+        };
+        blank(&mut masked[range]);
+        changed = true;
+    }
+    changed
+}
+
+// Runs of annotations that lead, past modifiers, into a declaration
+// keyword, with the keyword's offset.
+pub(super) fn kotlin_runs(src: &[u8]) -> Vec<(Vec<std::ops::Range<usize>>, usize)> {
+    const MODIFIERS: &[&[u8]] = &[
+        b"public",
+        b"private",
+        b"protected",
+        b"internal",
+        b"abstract",
+        b"final",
+        b"open",
+        b"sealed",
+        b"data",
+        b"enum",
+        b"annotation",
+        b"inner",
+        b"value",
+        b"inline",
+        b"override",
+        b"lateinit",
+        b"const",
+        b"suspend",
+        b"tailrec",
+        b"operator",
+        b"infix",
+        b"external",
+        b"expect",
+        b"actual",
+        b"companion",
+    ];
+    const DECLARATIONS: &[&[u8]] = &[
+        b"class",
+        b"interface",
+        b"object",
+        b"fun",
+        b"val",
+        b"var",
+        b"typealias",
+    ];
+    let ident = |c: u8| c == b'_' || c.is_ascii_alphanumeric() || c >= 0x80;
+    let code = crate::c::strip(src);
+    let skip_space = |mut at: usize| {
+        while code.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1
+        }
+        at
+    };
+    let name_end = |mut at: usize| {
+        while code.get(at).copied().is_some_and(ident) {
+            at += 1
+        }
+        at
+    };
+    // Annotation arguments are constants (string contents are stripped),
+    // so a brace or semicolon ends the search before a closing bracket.
+    let balanced = |at: usize, open: u8, close: u8| {
+        let mut depth = 0usize;
+        for (i, &c) in code[at..].iter().enumerate() {
+            if matches!(c, b'{' | b'}' | b';') || (open == b'<' && c == b'\n') {
+                return None;
+            }
+            if c == open {
+                depth += 1
+            } else if c == close {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at + i + 1);
+                }
+            }
+        }
+        None
+    };
+    // One annotation starting at "@": an optional use-site target, then a
+    // bracketed group or a dotted name with optional immediate arguments.
+    let annotation = |at: usize| -> Option<usize> {
+        let mut i = at + 1;
+        let end = name_end(i);
+        if end > i && code.get(end) == Some(&b':') {
+            i = end + 1
+        }
+        if code.get(i) == Some(&b'[') {
+            return balanced(i, b'[', b']');
+        }
+        let mut end = name_end(i);
+        if end == i || code[i].is_ascii_digit() {
+            return None;
+        }
+        while code.get(end) == Some(&b'.') && name_end(end + 1) > end + 1 {
+            end = name_end(end + 1)
+        }
+        if code.get(end) == Some(&b'<') {
+            end = balanced(end, b'<', b'>')?
+        }
+        if code.get(end) == Some(&b'(') {
+            end = balanced(end, b'(', b')')?
+        }
+        Some(end)
+    };
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < code.len() {
+        if code[i] != b'@' || (i > 0 && ident(code[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let mut run = Vec::new();
+        let mut at = i;
+        while code.get(at) == Some(&b'@') {
+            let Some(end) = annotation(at) else { break };
+            run.push(at..end);
+            at = skip_space(end);
+        }
+        if run.is_empty() {
+            i += 1;
+            continue;
+        }
+        i = run.last().unwrap().end;
+        let mut next = at;
+        loop {
+            let end = name_end(next);
+            let w = &code[next..end];
+            if MODIFIERS.contains(&w) {
+                next = skip_space(end);
+                continue;
+            }
+            if DECLARATIONS.contains(&w) {
+                runs.push((run, next));
+            }
+            break;
+        }
+    }
+    runs
+}
+
+// The pinned PHP grammar allows no constant in an enum body: the enum ends
+// in an error at `const` and every member after it is lost. Parse a
+// single-element constant as a bare case instead. Extraction sees the
+// original keyword and publishes the member as the class constant it is.
+// Other forms (several elements, a declared type) keep their parse error.
+pub(super) fn php(src: &[u8]) -> Vec<u8> {
+    pattern!(
+        ENUM,
+        r"(?i)\benum\s+[A-Za-z_\x80-\xff][\w\x80-\xff]*[^{;]*\{"
+    );
+    pattern!(
+        CONST,
+        r"(?i)^((?:(?:final|public|protected|private)\s+)*const)\s+[A-Za-z_\x80-\xff][\w\x80-\xff]*\s*="
+    );
+    let mut code = crate::c::strip(src);
+    // The C stripper leaves `#` line comments, which may hold a semicolon.
+    let mut i = 0;
+    while i < code.len() {
+        if code[i] == b'#' && code.get(i + 1) != Some(&b'[') {
+            let end = code[i..]
+                .iter()
+                .position(|&c| c == b'\n')
+                .map_or(code.len(), |n| i + n);
+            code[i..end].fill(b' ');
+            i = end;
+        }
+        i += 1;
+    }
+    let mut out = src.to_vec();
+    for m in ENUM.find_iter(&code) {
+        if m.start() > 0 && matches!(code[m.start() - 1], b'$' | b'>' | b':') {
+            continue;
+        }
+        let (mut depth, mut nested, mut stmt) = (1usize, 0usize, m.end());
+        for i in m.end()..code.len() {
+            match code[i] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    match depth {
+                        0 => break,
+                        1 => (stmt, nested) = (i + 1, 0),
+                        _ => {}
+                    }
+                }
+                b'(' | b'[' => nested += 1,
+                b')' | b']' => nested = nested.saturating_sub(1),
+                b';' if depth == 1 => {
+                    php_enum_const(&code[..i], stmt, nested, &CONST, &mut out);
+                    stmt = i + 1;
+                    nested = 0;
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+// Rewrite the enum member from `at` to the end of `code` when it is a
+// constant with a single element: no comma outside brackets after the
+// keyword.
+fn php_enum_const(code: &[u8], mut at: usize, nested: usize, re: &Regex, out: &mut [u8]) {
+    while at < code.len() && code[at].is_ascii_whitespace() {
+        at += 1
+    }
+    // Skip attribute groups; the grammar accepts them on a case.
+    while code[at..].starts_with(b"#[") {
+        let mut depth = 0usize;
+        let Some(close) = code[at + 1..].iter().position(|&c| {
+            depth = match c {
+                b'[' => depth + 1,
+                b']' => depth - 1,
+                _ => depth,
+            };
+            depth == 0
+        }) else {
+            return;
+        };
+        at += close + 2;
+        while at < code.len() && code[at].is_ascii_whitespace() {
+            at += 1
+        }
+    }
+    let Some(cap) = re.captures(&code[at..]) else {
+        return;
+    };
+    let mut depth = 0usize;
+    for &c in &code[at + cap.get(0).unwrap().end()..] {
+        match c {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => return,
+            _ => {}
+        }
+    }
+    if nested == 0 {
+        // A case value must be a string or integer literal, so blank the
+        // value: the member parses as a bare case up to its semicolon.
+        let value = at + cap.get(0).unwrap().end() - 1;
+        pad(&mut out[at..at + cap.get(1).unwrap().end()], b"case");
+        blank(&mut out[value..code.len()]);
+    }
+}
+
 /// The F# grammar supports ordinary interpolation, but rejects verbatim,
 /// multi-dollar and escaped-brace variants. Remove their sigils, leaving
 /// verbatim escaping and all source spans intact.

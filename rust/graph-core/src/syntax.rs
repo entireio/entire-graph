@@ -171,10 +171,10 @@ fn receiver_tree(
     source: &str,
     budget: Option<&(u64, String)>,
 ) -> Result<Tree, Diagnostic> {
-    let grammar = unsafe {
+    let (grammar, masked) = unsafe {
         match file.language.as_str() {
-            "Java" => tree_sitter_java(),
-            "PHP" => tree_sitter_php(),
+            "Java" => (tree_sitter_java(), None),
+            "PHP" => (tree_sitter_php(), Some(mask::php(source.as_bytes()))),
             _ => unreachable!(),
         }
     };
@@ -182,7 +182,8 @@ fn receiver_tree(
     if let Some((micros, _)) = budget {
         unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
     }
-    parser.parse(source.as_bytes()).ok_or_else(|| {
+    let input = masked.as_deref().unwrap_or(source.as_bytes());
+    parser.parse(input).ok_or_else(|| {
         let duration = budget.map_or("5s", |(_, label)| label.as_str());
         let mut d = diagnostic(
             &file.path,
@@ -669,6 +670,7 @@ fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
         Language::Kotlin => std::borrow::Cow::Owned(mask::kotlin(src, path.ends_with(".kts"))),
+        Language::Php => std::borrow::Cow::Owned(mask::php(src)),
         Language::Swift => std::borrow::Cow::Owned(mask::swift(src)),
         Language::OCaml if path.ends_with(".mli") => {
             std::borrow::Cow::Owned(mask::ocaml_interface(src))
@@ -775,6 +777,9 @@ fn parse_masked(
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
+            continue;
+        }
+        if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
             continue;
         }
         parsed.call_exclusions = call_sites::collect(root, src, lang);

@@ -789,3 +789,259 @@ fn valid_syntax_retains_original_source_ranges() {
         b"int next() => value + 1;"
     );
 }
+
+// The fixture of the report: the pinned grammar reads Both, Swapped and
+// Multiline as annotated expressions, without an error node.
+const KOTLIN_ANNOTATED: &str = "package p
+
+annotation class Tag(val v: String)
+annotation class Other
+
+@Tag(\"x\") @Other class Both {
+    fun go(): Int = helper()
+}
+
+@Tag(\"x\") class OneArg {
+    fun go1(): Int = helper()
+}
+
+@Other class OneBare {
+    fun go2(): Int = helper()
+}
+
+@Other @Tag(\"x\") class Swapped {
+    fun go3(): Int = helper()
+}
+
+@Tag(\"x\")
+@Other
+class Multiline {
+    fun go4(): Int = helper()
+}
+
+class Plain {
+    fun go5(): Int = helper()
+}
+
+fun helper(): Int = 1
+";
+
+// Start offsets of annotated expressions in the unrecovered parse.
+fn kotlin_lost_starts(src: &[u8]) -> Vec<usize> {
+    let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
+    let tree = parser.parse(&super::mask::kotlin(src, false)).unwrap();
+    let mut starts = Vec::new();
+    let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
+    while let Some(node) = pending.pop() {
+        let children = node.all_children();
+        if node.ty() == b"prefix_expression"
+            && children.first().is_some_and(|c| c.ty() == b"annotation")
+        {
+            starts.push(node.start());
+            continue;
+        }
+        pending.extend(children);
+    }
+    starts.sort_unstable();
+    starts
+}
+
+// One recovery pass over a fresh parse, as parse_masked runs it.
+fn kotlin_recovery_pass(src: &[u8]) -> Vec<u8> {
+    let mut masked = super::mask::kotlin(src, false);
+    let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
+    let tree = parser.parse(&masked).unwrap();
+    super::mask::kotlin_lost(unsafe { ts_tree_root_node(tree.0) }, &mut masked);
+    masked
+}
+
+#[test]
+fn kotlin_stacked_annotations_keep_their_declaration() {
+    let src = KOTLIN_ANNOTATED.as_bytes();
+    assert_eq!(kotlin_lost_starts(src).len(), 3);
+    let p = parse("A.kt", "Kotlin", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    for (class, method, start, end) in [
+        ("Both", "Both.go", 6, 8),
+        ("OneArg", "OneArg.go1", 10, 12),
+        ("OneBare", "OneBare.go2", 14, 16),
+        ("Swapped", "Swapped.go3", 18, 20),
+        ("Multiline", "Multiline.go4", 22, 26),
+        ("Plain", "Plain.go5", 28, 30),
+    ] {
+        let c = tests::lookup(&p, "class", class);
+        // The span still starts at the first annotation.
+        assert_eq!((c.start_line, c.end_line), (start, end), "{class}");
+        tests::lookup(&p, "method", method);
+    }
+    assert_eq!(
+        tests::lookup(&p, "class", "Both").signature,
+        "@Tag(\"x\") @Other class Both"
+    );
+    let functions: Vec<_> = p.entities.iter().filter(|e| e.kind == "function").collect();
+    assert_eq!(functions.len(), 1, "{functions:?}");
+}
+
+#[test]
+fn kotlin_lone_lost_annotation_is_recovered() {
+    // One annotation can also be lost, depending on what follows it: the
+    // grammar reads both classes as one annotated expression.
+    let src = b"package p\n@A(1) public class V\n@T class O {\n    fun g() {}\n}\n";
+    assert_eq!(kotlin_lost_starts(src), vec![10]);
+    let p = parse("S.kt", "Kotlin", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    tests::lookup(&p, "class", "V");
+    let o = tests::lookup(&p, "class", "O");
+    assert_eq!((o.start_line, o.end_line), (3, 5));
+    tests::lookup(&p, "method", "O.g");
+    assert_eq!(
+        kotlin_recovery_pass(src),
+        b"package p\n      public class V\n@T class O {\n    fun g() {}\n}\n"
+    );
+}
+
+#[test]
+fn kotlin_declaration_swallowed_from_a_later_annotation_is_recovered() {
+    // The first annotation stands alone and the expression that swallows
+    // the class starts at the second one.
+    let src = b"package p\n\nimport q.A\n\n@TargetClass(A::class)\n@Delete\nclass TargetA\n\n@TargetClass(B::class)\n@Delete\nclass TargetB\n\n@TargetClass(C::class)\nclass TargetC {\n  @Substitute\n  fun find(): Int = 1\n}\n";
+    assert!(!kotlin_lost_starts(src).is_empty());
+    let p = parse("G.kt", "Kotlin", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    let a = tests::lookup(&p, "class", "TargetA");
+    assert_eq!((a.start_line, a.end_line), (5, 7));
+    tests::lookup(&p, "class", "TargetB");
+    tests::lookup(&p, "class", "TargetC");
+    tests::lookup(&p, "method", "TargetC.find");
+}
+
+#[test]
+fn kotlin_recovery_leaves_parsed_annotations_alone() {
+    for src in [
+        // An annotated expression is not a declaration.
+        &b"fun f() {\n    @Suppress(\"x\") @Other foo()\n}\n"[..],
+        // Declarations that already parse keep every annotation.
+        b"@Tag(\"x\") class One\n@A @B data class D(val x: Int)\n",
+        b"class Outer {\n    @A @B fun m() {}\n    @A @B class Inner\n}\n",
+        // The grammar wraps this parsed class in one annotated expression.
+        b"import org.robolectric.annotation.Config\n\n@SuppressLint(\"NewApi\")\n@SuppressSignatureCheck\n@RunWith(RobolectricTestRunner::class)\n@Config(\n  sdk = [37],\n  shadows = [\n    ShadowNetwork::class,\n  ],\n)\nclass AndroidTest {\n  private val x = 1\n}\n",
+        // File annotations precede a package header.
+        b"@file:JvmName(\"A\")\n@file:Suppress(\"x\")\npackage p\n",
+        // Labels and qualified this are not annotations.
+        b"fun f() { loop@ for (i in 0..1) { this@Outer.g() } }\n",
+    ] {
+        assert_eq!(
+            kotlin_recovery_pass(src),
+            super::mask::kotlin(src, false),
+            "{}",
+            String::from_utf8_lossy(src)
+        );
+    }
+    // The annotated expression in a body stays one.
+    let src = b"fun f() {\n    @Suppress(\"x\") @Other foo()\n}\n";
+    assert_eq!(kotlin_lost_starts(src).len(), 1);
+}
+
+#[test]
+fn kotlin_annotation_runs_lead_into_declarations() {
+    let src = b"@A(\"(\") @get:B @[C D] @e.F<G> public class X\n@Suppress(\"x\") foo()\n@A(1 @B class Y {}\n";
+    let runs = super::mask::kotlin_runs(src);
+    let text: Vec<Vec<&[u8]>> = runs
+        .iter()
+        .map(|(run, _)| run.iter().map(|r| &src[r.clone()]).collect())
+        .collect();
+    // The call is no declaration, and an unterminated argument list ends
+    // its annotation without swallowing the next declaration's run.
+    assert_eq!(
+        text,
+        vec![
+            vec![&b"@A(\"(\")"[..], b"@get:B", b"@[C D]", b"@e.F<G>"],
+            vec![b"@B"]
+        ]
+    );
+}
+
+#[test]
+fn kotlin_recovery_keeps_the_first_annotation_first() {
+    // The first pass blanks the annotations after the first with offsets
+    // preserved, so the declaration span still starts at the first one.
+    let src = KOTLIN_ANNOTATED.as_bytes();
+    let masked = String::from_utf8(kotlin_recovery_pass(src)).unwrap();
+    let want = KOTLIN_ANNOTATED
+        .replace(
+            "@Tag(\"x\") @Other class Both",
+            "@Tag(\"x\")        class Both",
+        )
+        .replace(
+            "@Other @Tag(\"x\") class Swapped",
+            "@Other           class Swapped",
+        )
+        .replace(
+            "@Tag(\"x\")\n@Other\nclass Multiline",
+            "@Tag(\"x\")\n      \nclass Multiline",
+        );
+    assert_eq!(masked, want);
+}
+
+#[test]
+fn php_enum_constant_keeps_the_enum_and_its_members() {
+    let src = b"<?php\nenum Status: string {\n    case Active = 'active';\n    const LABELS = ['active' => 'On'];\n    final public const DEFAULT = self::Active;\n    public function nameFor(): string { return helper($this->value); }\n}\nclass Box {\n    const LIMIT = 3;\n}\nfunction helper(string $v): string { return $v; }\n";
+    let p = parse("Status.php", "PHP", src);
+    assert!(p.failures.is_empty(), "{p:?}");
+    tests::lookup(&p, "enum", "Status");
+    tests::lookup(&p, "field", "Status.Active");
+    tests::lookup(&p, "method", "Status.nameFor");
+    tests::lookup(&p, "function", "helper");
+    // An enum constant has the shape of a class constant.
+    let limit = tests::lookup(&p, "variable", "Box.LIMIT");
+    assert_eq!(limit.signature, "LIMIT = 3");
+    let labels = tests::lookup(&p, "variable", "Status.LABELS");
+    assert_eq!(labels.signature, "LABELS = ['active' => 'On']");
+    assert_eq!(labels.start_line, 4);
+    assert_eq!(
+        &src[labels.source_start_byte..labels.source_end_byte],
+        b"LABELS = ['active' => 'On']"
+    );
+    let default = tests::lookup(&p, "variable", "Status.DEFAULT");
+    assert_eq!(default.signature, "DEFAULT = self::Active");
+    assert!(
+        !p.entities
+            .iter()
+            .any(|e| e.kind == "field" && e.name != "Status.Active"),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn php_enum_mask_rewrites_only_single_enum_constants() {
+    for src in [
+        // A class constant already parses.
+        &b"<?php\nclass Box {\n    const LIMIT = 3;\n}\n"[..],
+        // Several elements cannot become one case: keep the parse error.
+        b"<?php\nenum E {\n    const A = 1, B = 2;\n}\n",
+        // A variable named $enum is not a declaration.
+        b"<?php\n$enum = new X(); if ($enum) { const_fn(); }\n",
+        // A semicolon in a line comment ends no member.
+        b"<?php\nenum E {\n    # note; const X = 1\n    case A;\n}\n",
+        // Constants in a method body of an enum are not members.
+        b"<?php\nenum E {\n    case A;\n    public function f() { $x = [1, 2]; }\n}\n",
+    ] {
+        assert_eq!(
+            super::mask::php(src),
+            src,
+            "{}",
+            String::from_utf8_lossy(src)
+        );
+    }
+    let p = parse(
+        "E.php",
+        "PHP",
+        b"<?php\nenum E {\n    const A = 1, B = 2;\n    public function f() {}\n}\n",
+    );
+    assert_eq!(p.failures[0].code, "E_PARSE_ERROR", "{p:?}");
+    let masked = super::mask::php(b"<?php\nenum E {\n    #[A([1])] public const X = [1, 2];\n}\n");
+    assert_eq!(
+        masked,
+        b"<?php\nenum E {\n    #[A([1])] case         X         ;\n}\n"
+    );
+}

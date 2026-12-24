@@ -295,6 +295,9 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"anonymous_initializer" if lang == Language::Kotlin => return Some((Method, b"init")),
         b"const_element" if lang == Language::Php => Variable,
+        b"enum_case" if lang == Language::Php && php_enum_const(n, src) => {
+            return Some((Variable, n.ident(src)))
+        }
         b"protocol_declaration" if lang == Language::Swift => Protocol,
         b"typealias_declaration" | b"associatedtype_declaration" if lang == Language::Swift => Type,
         b"protocol_function_declaration" if lang == Language::Swift => {
@@ -517,6 +520,14 @@ fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
     Some((kind, name))
 }
 
+// The PHP mask parses a constant in an enum body as a case. Its original
+// text starts with `const` or a modifier instead of the `case` keyword.
+fn php_enum_const(n: Node, src: &[u8]) -> bool {
+    !n.text(src)
+        .get(..4)
+        .is_some_and(|k| k.eq_ignore_ascii_case(b"case"))
+}
+
 fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
     match n.ty() {
         b"field_declaration" if matches!(lang, Language::Java | Language::CSharp) => {
@@ -529,7 +540,9 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
                 .filter(|s| !s.is_empty())
                 .collect();
         }
-        b"enum_case" if lang == Language::Php => return vec![n.ident(src)],
+        b"enum_case" if lang == Language::Php && !php_enum_const(n, src) => {
+            return vec![n.ident(src)]
+        }
         b"enum_member_declaration" if lang == Language::CSharp => return vec![n.ident(src)],
         b"enum_entry" if matches!(lang, Language::Kotlin | Language::Swift) => {
             return n
@@ -701,6 +714,7 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                     b"enum_constant"
                         | b"companion_object"
                         | b"const_element"
+                        | b"enum_case"
                         | b"associatedtype_declaration"
                         | b"typealias_declaration"
                         | b"delegate_declaration"
@@ -908,6 +922,24 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
             }
         }
         Language::Hcl => return super::hcl::adjust(row, src, e),
+        Language::Php if n.ty() == b"enum_case" && row.kind == Kind::Variable => {
+            // Publish the span a class constant's const_element would have:
+            // from the name through the value, which the mask blanked.
+            let Some(name) = n.child(b"name") else {
+                return e;
+            };
+            let text = &src[name.start()..n.end()];
+            let text = text.strip_suffix(b";").unwrap_or(text).trim_ascii_end();
+            let block = String::from_utf8_lossy(text);
+            e.start_line = unsafe { ts_node_start_point(name).row as usize + 1 };
+            e.end_line = e.start_line + text.iter().filter(|&&b| b == b'\n').count();
+            e.source_start_byte = name.start();
+            e.source_end_byte = name.start() + text.len();
+            e.signature = normalize(&block).trim().to_owned();
+            e.body_hash = hash(&normalize(&block));
+            e.fingerprint = fingerprint(&e, &block);
+            return e;
+        }
         Language::Cue => {
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
