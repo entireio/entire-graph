@@ -497,7 +497,14 @@ impl Calls<'_> {
                         );
                         evidence(&mut r, from, "call_site", name);
                         if let Some(output) = self.sites {
-                            julia::record(self.source, output, &r, name, offset, block, false);
+                            julia::record(
+                                self.source,
+                                output,
+                                std::slice::from_ref(&r),
+                                name,
+                                offset,
+                                block,
+                            );
                         }
                         emit(r);
                         continue;
@@ -575,17 +582,7 @@ impl Calls<'_> {
                         output.omit(first, omitted);
                     }
                 } else if lang == "Julia" {
-                    if let Some(r) = targets.iter().find(|r| r.kind == "CALLS") {
-                        julia::record(
-                            self.source,
-                            output,
-                            r,
-                            name,
-                            offset,
-                            block,
-                            targets.len() > 1,
-                        );
-                    }
+                    julia::record(self.source, output, &targets, name, offset, block);
                 } else {
                     for r in &targets {
                         if callback_only && r.kind == "CONSTRUCTS" {

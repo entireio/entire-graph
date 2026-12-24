@@ -70,3 +70,36 @@ fn erlang_ambiguous_arity_siblings_do_not_share_sites() {
     assert!(rows[0]["sites"].as_array().unwrap().is_empty());
     assert_eq!(rows[0]["sites_omitted"], 2);
 }
+
+#[test]
+fn julia_nearest_overload_is_a_native_hint_only() {
+    let source = "target(x) = x\ntarget(x,y) = x+y\nrun(x) = target(x) + target(x,x) # target(x)\n";
+    let files = [("main.jl", "Julia", source)];
+    let native = super::provider(&files, false);
+    let calls: Vec<_> = native.iter().filter(|row| row["type"] == "CALLS").collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["resolution"], "name_only");
+    assert_eq!(calls[0]["relation_scope"], "file");
+    let rows = measured(&files);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["to_id"], calls[0]["to_id"]);
+    assert_eq!(rows[0]["sites_omitted"], 2);
+    assert!(rows[0]["sites"].as_array().unwrap().is_empty());
+
+    // Module overloads are blocked before any native relation exists.
+    let module = format!("module Example\n{source}end\n");
+    let files = [("main.jl", "Julia", module.as_str())];
+    assert!(!super::provider(&files, false)
+        .iter()
+        .any(|r| r["type"] == "CALLS"));
+    assert!(measured(&files).is_empty());
+}
+
+#[test]
+fn julia_globally_unique_name_only_calls_keep_their_sites() {
+    let rows = measured(&[
+        ("main.jl", "Julia", "run(x) = target(x)\n"),
+        ("other.jl", "Julia", "target(x) = x\n"),
+    ]);
+    check(&rows, "target", &[[0, 9, 0, 15]]);
+}

@@ -266,6 +266,12 @@ omitted. Where a specialist scanner finds competing targets for one
 spelling, it can withhold and count the ambiguous applications while
 preserving the native edges.
 
+For example, Julia's native resolver can select the nearest same-file
+overload by name alone. The [Julia regression tests](../../rust/graph-core/tests/scip_positions/specialists.rs)
+cover two calls with different arities that share this hint. SCIP keeps
+both ranges out of the index and counts two omitted sites. A globally
+unique target in another file still gets a measured reference.
+
 The [decoded Phase 2 fixtures](../../internal/cli/scip_families_test.go)
 matched all 100 labeled references, with zero missing or misplaced. The
 set includes 54 call, value and template examples, two calls through a
@@ -276,7 +282,7 @@ receiver calls are omitted. These checks supplement the 62 Phase 1
 direct-call labels. Repository-wide recall remains unknown. A precise
 position does not establish that the resolver chose the right target.
 
-On the repository at `87b41c928`, the reviewed release build (SHA-256
+On the repository at `87b41c928`, the `ecac896b3` release build (SHA-256
 prefixes `b2d9d28d2ba5` for Go and `da2c51ee82a0` for Rust) emitted
 78,963 references versus 64,134 in the unmodified export. Its SCIP bytes
 matched the earlier Phase 2 build at `a1d630940` on this input.
@@ -294,6 +300,11 @@ criterion. Both builds reported 753 relations without a target. The v2
 note counted 560 omitted sites, 5,173 duplicate sites and zero truncated
 sites. A relation can represent several calls, so counting relations
 without positions cannot tell us how many individual tokens were missed.
+
+After the Julia overload fix, the Rust companion (`cc1c015b05cf`)
+produced byte-identical SCIP and v2 omission output on this pinned
+repository. On the Julia fixture, two incorrect references became two
+omitted sites and the native call edge stayed the same.
 
 In a [separate full SCIP export test](../../bench/scip/profile.md) at
 `a1d630940`, a single Go file with 32,768 calls on one edge took
@@ -319,8 +330,9 @@ took 20.17 → 21.93 seconds (+8.7% against a 39.0% noise threshold).
 Both builds fell back to 384 files for worktree queries. This limited
 sample cannot exclude a smaller regression on large repositories.
 
-The [reviewed build](../../bench/scip/integrated.md#verification-after-review)
-matched main on all 108 additional agent response pairs after timing
+The [follow-up timings](../../bench/scip/integrated.md#verification-after-review)
+compare `ecac896b3` with `87b41c928` and predate the Julia overload fix.
+All 108 additional agent response pairs matched after timing
 fields were stripped. All six cold index pairs matched on cache and store
 bytes. This check covered the repeated-call fixture and Prometheus.
 The initial incoming-call p95 flag cleared on 20 pairs. Prometheus
