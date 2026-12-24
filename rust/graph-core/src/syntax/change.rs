@@ -1088,7 +1088,7 @@ impl Walk<'_> {
         // Each leaf, and whether it is one of the list's own outer
         // parentheses or top-level commas: stringification trims only the
         // ends of each argument, so only whitespace beside those is free.
-        let mut leaves: Vec<(Range<usize>, bool, Option<Node>)> = Vec::new();
+        let mut leaves: Vec<(Range<usize>, bool)> = Vec::new();
         let mut stack = vec![(list, false)];
         while let Some((n, top)) = stack.pop() {
             let (start, end) = (n.start(), n.end());
@@ -1101,20 +1101,14 @@ impl Walk<'_> {
             let clipped = start.max(window.start)..end.min(window.end);
             if is_comment(n.ty()) {
                 if directive(n.text(self.src), start, self.src, self.language) {
-                    leaves.push((clipped, false, None));
+                    leaves.push((clipped, false));
                 }
-                continue;
-            }
-            if n.ty() == b"lambda_expression" {
-                // A lambda's body is code, not a stringified argument: it is
-                // walked like any other code.
-                leaves.push((clipped, true, Some(n)));
                 continue;
             }
             let children = n.all_children();
             if children.is_empty() || is_atomic(n.ty()) {
                 let edge = top && matches!(n.text(self.src), b"(" | b")" | b",");
-                leaves.push((clipped, edge, None));
+                leaves.push((clipped, edge));
             } else {
                 let direct = n.id == list.id;
                 stack.extend(children.into_iter().rev().map(|c| (c, direct)));
@@ -1122,16 +1116,13 @@ impl Walk<'_> {
         }
         let src = self.src;
         let mut previous: Option<(usize, bool)> = None;
-        for (leaf, edge, lambda) in &leaves {
+        for (leaf, edge) in &leaves {
             if let Some((previous_end, previous_edge)) = previous {
                 if previous_end < leaf.start && !previous_edge && !edge {
                     self.out.extend_from_slice(&[3, 0]);
                 }
             }
-            match lambda {
-                Some(node) => self.node(*node, leaf),
-                None => self.token(&src[leaf.clone()]),
-            }
+            self.token(&src[leaf.clone()]);
             previous = Some((leaf.end, *edge));
         }
     }
@@ -1572,6 +1563,21 @@ pub(crate) mod lexical {
         Doubled,
     }
 
+    const VERILOG_DIRECTIVES: &[&str] = &[
+        "begin_keywords",
+        "default_nettype",
+        "define",
+        "elsif",
+        "ifdef",
+        "ifndef",
+        "include",
+        "line",
+        "pragma",
+        "timescale",
+        "undef",
+        "unconnected_drive",
+    ];
+
     pub(crate) struct Syntax {
         pub line: &'static [&'static str],
         pub block: &'static [(&'static str, &'static str)],
@@ -1584,6 +1590,9 @@ pub(crate) mod lexical {
         pub line_at_start: bool,
         /// Newlines separate statements.
         pub lines: bool,
+        /// Backtick directives that run to their line end (a line ending
+        /// in `\` continues one): only those line ends are kept.
+        pub directives: &'static [&'static str],
         /// Leading indentation is structure.
         pub indent: bool,
         /// Two or more spaces separate cells.
@@ -1668,6 +1677,7 @@ pub(crate) mod lexical {
             escape: Escape::Backslash,
             line_at_start: false,
             lines: false,
+            directives: &[],
             indent: false,
             cells: false,
             not_brackets: b"",
@@ -1698,7 +1708,7 @@ pub(crate) mod lexical {
                 strings: &[("\"\"\"", "\"\"\"", true), ("\"", "\"", false)],
                 escaped_identifiers: true,
                 // A compiler directive (`define, `include) runs to its line end.
-                lines: true,
+                directives: VERILOG_DIRECTIVES,
                 ..base
             },
             // "..." and |...| (both backslash), #\x characters; ; and nesting
@@ -2021,6 +2031,8 @@ pub(crate) mod lexical {
         let mut i = 0;
         let mut line_start = true;
         let mut cell_start = true;
+        // The line holds a directive that runs to its line end.
+        let mut directive_line = false;
         // A run of newlines (blank lines included) is one token.
         let mut newline: Option<usize> = None;
         // Whitespace (or a dropped comment) since the last token.
@@ -2071,12 +2083,14 @@ pub(crate) mod lexical {
             let rest = &src[i..];
             let b = src[i];
             if b == b'\n' {
-                if syntax.lines && !out.is_empty() && newline.is_none() {
+                let kept = syntax.lines || directive_line;
+                if kept && !out.is_empty() && newline.is_none() {
                     newline = Some(i);
                 }
-                if !syntax.lines {
+                if !kept {
                     space = true;
                 }
+                directive_line = directive_line && src[..i].trim_ascii_end().last() == Some(&b'\\');
                 line_start = true;
                 cell_start = true;
                 i += 1;
@@ -2110,6 +2124,16 @@ pub(crate) mod lexical {
             let at_start = line_start || cell_start;
             line_start = false;
             cell_start = false;
+            if b == b'`' && !directive_line {
+                let word = rest[1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+                    .count();
+                directive_line = syntax
+                    .directives
+                    .iter()
+                    .any(|d| d.as_bytes() == &rest[1..1 + word]);
+            }
             if line_marker(i).is_some() && (!syntax.line_at_start || at_start) {
                 let start = i;
                 while i < src.len() && src[i] != b'\n' {
