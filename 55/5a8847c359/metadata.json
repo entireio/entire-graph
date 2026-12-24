@@ -1,0 +1,79 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "555a8847c359",
+  "strategy": "manual-commit",
+  "branch": "codex/3475-fixture-corpus",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/cases/graphignore-negation.golden",
+    "internal/corpus/testdata/cases/kotlin-two-annotations.gap",
+    "internal/corpus/testdata/cases/kotlin-two-annotations.golden",
+    "internal/corpus/testdata/cases/matlab-as-objc.golden",
+    "internal/corpus/testdata/cases/php-enum-const.gap",
+    "internal/corpus/testdata/cases/php-enum-const.golden",
+    "internal/corpus/testdata/corpus/case-0006.golden",
+    "internal/corpus/testdata/corpus/case-0028.golden",
+    "internal/corpus/testdata/corpus/case-0072.gap",
+    "internal/corpus/testdata/corpus/case-0072.golden",
+    "internal/corpus/testdata/corpus/case-0073.gap",
+    "internal/corpus/testdata/corpus/case-0073.golden",
+    "internal/corpus/testdata/corpus/case-0074.golden",
+    "internal/corpus/testdata/corpus/case-0077.golden",
+    "internal/corpus/testdata/corpus/case-0099.golden",
+    "internal/corpus/testdata/corpus/case-0121.golden",
+    "internal/corpus/testdata/corpus/case-0133.golden",
+    "internal/corpus/testdata/corpus/case-0154.golden",
+    "internal/corpus/testdata/corpus/case-0168.golden",
+    "internal/corpus/testdata/corpus/case-0564.golden",
+    "internal/corpus/testdata/corpus/case-0610.golden",
+    "internal/corpus/testdata/corpus/case-0704.golden",
+    "internal/corpus/testdata/corpus/case-0759.golden",
+    "internal/corpus/testdata/corpus/case-1330.golden",
+    "internal/corpus/testdata/corpus/case-1335.golden",
+    "internal/corpus/testdata/corpus/case-1367.golden",
+    "internal/corpus/testdata/corpus/case-1387.golden",
+    "internal/corpus/testdata/corpus/case-1434.golden",
+    "internal/corpus/testdata/corpus/case-1505.golden",
+    "internal/corpus/testdata/corpus/case-1549.golden",
+    "internal/corpus/testdata/corpus/case-1578.golden",
+    "internal/corpus/testdata/corpus/case-1579.golden",
+    "internal/corpus/testdata/corpus/case-1659.gap",
+    "internal/corpus/testdata/corpus/case-1659.golden",
+    "internal/corpus/testdata/corpus/case-1661.gap",
+    "internal/corpus/testdata/corpus/case-1661.golden",
+    "mise.toml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/55/5a8847c359/0/metadata.json",
+      "transcript": "/55/5a8847c359/0/full.jsonl",
+      "compact_transcript": "/55/5a8847c359/0/transcript.jsonl",
+      "content_hash": "/55/5a8847c359/0/content_hash.txt",
+      "prompt": "/55/5a8847c359/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 77,
+    "cache_creation_tokens": 640688,
+    "cache_read_tokens": 23182684,
+    "output_tokens": 23477,
+    "api_call_count": 39
+  },
+  "redaction": {
+    "replacements": 34,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 28,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "abe742354b913e4adefaddefc4fb14da29207de0"
+  ]
+}
