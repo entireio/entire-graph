@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "4f47ce989b39",
+  "strategy": "manual-commit",
+  "branch": "codex/3475-fixture-corpus",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/harness_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/4f/47ce989b39/0/metadata.json",
+      "transcript": "/4f/47ce989b39/0/full.jsonl",
+      "compact_transcript": "/4f/47ce989b39/0/transcript.jsonl",
+      "content_hash": "/4f/47ce989b39/0/content_hash.txt",
+      "prompt": "/4f/47ce989b39/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 8551,
+    "cache_read_tokens": 3883695,
+    "output_tokens": 5167,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 34,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 28,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "fb932f17ab6bdd4ad655603f959f0746e96ea342"
+  ]
+}
