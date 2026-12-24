@@ -30,8 +30,11 @@ pattern!(
 // each other identifier character with ASCII letters of the same width, in
 // its case, so the tree keeps every name; extraction reads the original. A
 // character literal (`'é'`, Ruby and Elixir `?é`) holds exactly one
-// character, so it is left alone.
-pub(super) fn identifiers(src: &mut [u8]) {
+// character, so it is left alone. Layout-sensitive grammars (Haskell, Scala 3
+// indentation) measure columns in characters, so with `columns` each
+// character becomes one letter those grammars accept, of the same UTF-8
+// width and case, keeping both byte offsets and character columns.
+pub(super) fn identifiers(src: &mut [u8], columns: bool) {
     let mut i = 0;
     while i < src.len() {
         if src[i].is_ascii() {
@@ -64,8 +67,21 @@ pub(super) fn identifiers(src: &mut [u8]) {
             i += len;
             continue;
         }
-        src[i] = if c.is_uppercase() { b'X' } else { b'x' };
-        src[i + 1..i + len].fill(b'x');
+        let upper = c.is_uppercase();
+        if columns {
+            let letter = match (len, upper) {
+                (2, false) => '\u{e9}',
+                (2, true) => '\u{c9}',
+                (3, false) => '\u{ff41}',
+                (3, true) => '\u{ff21}',
+                (_, false) => '\u{10428}',
+                (_, true) => '\u{10400}',
+            };
+            letter.encode_utf8(&mut src[i..i + len]);
+        } else {
+            src[i] = if upper { b'X' } else { b'x' };
+            src[i + 1..i + len].fill(b'x');
+        }
         i += len;
     }
 }
@@ -1569,4 +1585,27 @@ fn fsharp_scan(input: &[u8], calls: bool, remaining: u8) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod identifier_tests {
+    // Layout-sensitive grammars read columns in characters: with `columns`,
+    // every line keeps its byte length and its character count.
+    #[test]
+    fn column_mask_keeps_bytes_and_character_columns() {
+        let src = "run = (\"\u{e9}\", do putStrLn \"a\"\n               putStrLn \"b\")\n\u{5408}\u{8ba1} \u{c9}cran \u{1d41a}x = 1\n";
+        let mut masked = src.as_bytes().to_vec();
+        super::identifiers(&mut masked, true);
+        let masked = String::from_utf8(masked).expect("the mask writes whole characters");
+        assert_ne!(masked, src);
+        for (before, after) in src.lines().zip(masked.lines()) {
+            assert_eq!(before.len(), after.len(), "{after}");
+            assert_eq!(before.chars().count(), after.chars().count(), "{after}");
+        }
+        assert!(masked.contains("\u{c9}cran"), "{masked}");
+        assert!(
+            !masked.contains('\u{5408}') && !masked.contains('\u{1d41a}'),
+            "{masked}"
+        );
+    }
 }

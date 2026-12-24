@@ -776,3 +776,43 @@ fn character_literals_outside_ascii_still_parse() {
         );
     }
 }
+
+// Haskell layout and Scala 3 indentation count columns in characters. The
+// mask must not widen a name and shift an aligned continuation line.
+#[test]
+fn layout_columns_survive_non_ascii_names() {
+    for (path, code, names) in [
+        (
+            "Layout.hs",
+            "module Layout where\n\nrun = (\"\u{e9}\", do putStrLn \"a\"\n               putStrLn \"b\")\n\n\u{5408}\u{8ba1} :: Int\n\u{5408}\u{8ba1} = let x = 1\n         in x\n",
+            &["run", "\u{5408}\u{8ba1}"][..],
+        ),
+        (
+            "Layout.hs",
+            "module Layout where\n\nf = do\n  \u{5408}\u{8ba1} <- pure 1\n  \u{1d41a} <- pure 2\n  pure (\u{5408}\u{8ba1} + \u{1d41a})\n\ng :: Int\ng = 1\n",
+            &["f", "g"][..],
+        ),
+        (
+            "Indent.scala",
+            "object Indent:\n  def \u{5408}\u{8ba1}: Int =\n    val x = 1\n    x\n  def run: Int =\n    \u{5408}\u{8ba1}\n",
+            &["Indent.\u{5408}\u{8ba1}", "Indent.run"][..],
+        ),
+    ] {
+        let mut inv = crate::inventory::fixture_files(&[(path.into(), code.into())]);
+        crate::populate(&mut inv);
+        let file = &inv.files[0];
+        assert!(
+            file.failures.is_empty() && inv.failures.is_empty(),
+            "{path}: {:?} {:?}",
+            file.failures,
+            inv.failures
+        );
+        for name in names {
+            assert!(
+                file.symbols.iter().any(|s| s.qualified_name == *name),
+                "{path}: no {name} in {:?}",
+                file.symbols.iter().map(|s| &s.qualified_name).collect::<Vec<_>>()
+            );
+        }
+    }
+}

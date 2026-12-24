@@ -776,7 +776,8 @@ fn parse_masked(
             | Language::Ruby
     );
     if narrow && !masked.is_ascii() {
-        mask::identifiers(masked.to_mut());
+        let columns = matches!(lang, Language::Haskell | Language::Scala);
+        mask::identifiers(masked.to_mut(), columns);
     }
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {

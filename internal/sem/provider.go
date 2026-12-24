@@ -60,8 +60,9 @@ const (
 	// Kotlin, Scala, Ruby constants) no longer drop or mangle declarations
 	// such as `CREATE TABLE 订单` or `let café_total`, and phantom symbols
 	// left by those parse errors disappear. ASCII and already-correct
-	// non-ASCII IDs are unchanged. Development builds of this change wrote
-	// caches under revision 45, which is therefore not reused.
+	// non-ASCII IDs are unchanged. Revisions 47 to 50 identify other parser
+	// changes, and 45 identified earlier builds of this one, so neither is
+	// reused here.
 	//
 	// Revision 46: the Rust engine decodes UTF-16 and UTF-32 sources with a
 	// byte-order mark, and Windows-1252 sources, before parsing. Such files
