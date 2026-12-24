@@ -805,7 +805,11 @@ fn parse_masked(
         parsed.entities = out
             .rows
             .iter()
-            .map(|row| extra::adjust(row, src, lang, metadata(row, &out.names, src)))
+            .enumerate()
+            .map(|(i, row)| {
+                let e = metadata(row, &out.names, src);
+                extra::adjust(row, src, lang, e, out.elements.get(&i).copied())
+            })
             .collect();
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
             if lang == Language::Python {
