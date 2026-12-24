@@ -25,6 +25,7 @@ use parameters::{parameter_names, signature_types};
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
+pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};

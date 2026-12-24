@@ -998,3 +998,20 @@ fn call_arguments_read_and_nested_patterns_bind() {
     );
     assert_eq!(rows, want(&["h READS_FIELD LIMIT", "k READS_FIELD LIMIT"]));
 }
+
+// The three reproductions the scope table answers: array arguments in arrow
+// bodies read the constant, and a nested destructuring pattern binds it.
+#[test]
+fn scope_table_reproductions() {
+    let rows = edges(
+        "TypeScript",
+        &[
+            ("src/c.ts", "export const LIMIT = 1;\n"),
+            (
+                "src/u.ts",
+                "import { LIMIT } from \"./c\";\nexport const a = (xs: number[]) => xs.concat([LIMIT]);\nexport const b = (x: any) => f([LIMIT], { a: 1 });\nexport function n(o: any) { const { a: { LIMIT } } = o; return LIMIT; }\n",
+            ),
+        ],
+    );
+    assert_eq!(rows, want(&["a READS_FIELD LIMIT", "b READS_FIELD LIMIT"]));
+}
