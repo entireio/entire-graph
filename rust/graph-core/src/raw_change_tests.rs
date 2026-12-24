@@ -1355,6 +1355,22 @@ fn markup_scripts_groovy_newlines_and_hostile_input() {
     let c = "#define S(x) #x\nconst char *f(void) {\n    return S((a) + b);\n}\nconst char *g(void) {\n    return S(h(a, b));\n}\n";
     assert!(reported("C", "a.c", c, &c.replacen("(a) + b", "(a)+b", 1)));
     assert!(reported("C", "a.c", c, &c.replacen("h(a, b)", "h(a,b)", 1)));
+    // COBOL with a decimal comma is not read with certainty.
+    let cobol = "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. DEMO.\n       ENVIRONMENT DIVISION.\n       CONFIGURATION SECTION.\n       SPECIAL-NAMES. DECIMAL-POINT IS COMMA.\n       PROCEDURE DIVISION.\n       MAIN-PARA.\n           DISPLAY 1,5.\n";
+    assert!(reported(
+        "COBOL",
+        "a.cob",
+        cobol,
+        &cobol.replacen("1,5", "1, 5", 1)
+    ));
+    // A regex after a keyword is read as a regex in a Svelte expression.
+    let svelte = "<p>{typeof /[}]/ === 'object' ? '<!-- old -->' : ''}</p>\n";
+    assert!(reported(
+        "Svelte",
+        "a.svelte",
+        svelte,
+        &svelte.replacen("old", "new", 1)
+    ));
     // Dollar-slashy escapes keep a Groovy literal whole.
     let groovy = "class C {\n    def m() {\n        return $/a $/$$ // old /$\n    }\n}\n";
     assert!(reported(

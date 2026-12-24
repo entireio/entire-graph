@@ -141,7 +141,7 @@ fn balanced_from(
         let b = src[j];
         if !b.is_ascii_whitespace() && !src[j..].starts_with(b"//") && !src[j..].starts_with(b"/*")
         {
-            if regex && b == b'/' && regex_may_start(last) {
+            if regex && b == b'/' && (regex_may_start(last) || after_keyword(src, j)) {
                 j = regex_end(src, j)?;
                 last = b'/';
                 continue;
@@ -184,6 +184,36 @@ fn balanced_from(
         j += 1;
     }
     None
+}
+
+// Whether the word before `at` (past whitespace) is a JavaScript keyword
+// after which `/` opens a regex (`typeof /x/`, `return /x/`).
+fn after_keyword(src: &[u8], at: usize) -> bool {
+    let end = src[..at]
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(0, |p| p + 1);
+    let start = src[..end]
+        .iter()
+        .rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$'))
+        .map_or(0, |p| p + 1);
+    [
+        &b"typeof"[..],
+        b"return",
+        b"in",
+        b"of",
+        b"instanceof",
+        b"new",
+        b"delete",
+        b"void",
+        b"throw",
+        b"case",
+        b"do",
+        b"else",
+        b"yield",
+        b"await",
+    ]
+    .contains(&&src[start..end])
 }
 
 // After these bytes a JavaScript `/` opens a regex literal, not division.

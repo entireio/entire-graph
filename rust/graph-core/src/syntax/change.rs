@@ -1475,6 +1475,13 @@ pub(crate) mod lexical {
             .any(|w| w[0] == b'@' && matches!(w[1], b'"' | b'{' | b'\''))
     }
 
+    // COBOL with `DECIMAL-POINT IS COMMA` writes `1,5` for one number, so a
+    // comma there is not the separator this table reads it as.
+    fn cobol_ambiguous(src: &[u8]) -> bool {
+        let upper = src.to_ascii_uppercase();
+        upper.windows(13).any(|w| w == b"DECIMAL-POINT")
+    }
+
     // Robot Framework: a backslash escapes spaces and `#`, which moves cell
     // and comment boundaries in ways this table does not model.
     fn robot_ambiguous(src: &[u8]) -> bool {
@@ -1578,6 +1585,7 @@ pub(crate) mod lexical {
                 escape: Escape::Doubled,
                 lines: true,
                 word_extra: b"-",
+                ambiguous: cobol_ambiguous,
                 ..base
             },
             // "..." with doubled quotes; ' comments (REM is left as code).
