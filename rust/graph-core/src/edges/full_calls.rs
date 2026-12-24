@@ -681,6 +681,68 @@ async function shadow(work){ work() }"#,
         assert_eq!(targets, ["file:src/real.ts"; 3]);
     }
 
+    // A referenced project with no exclude leaves its outDir to the sibling
+    // project that includes it, so that sibling's aliases apply there.
+    #[test]
+    fn a_project_out_dir_belongs_to_the_sibling_that_includes_it() {
+        let util = "export function util() {}";
+        let main = "import {util} from '@x/util';\nexport function main(){util()}";
+        for (exclude, want) in [("", "gen/util.ts"), (r#""exclude":[],"#, "src/lib/util.ts")] {
+            let app = format!(
+                r#"{{"include":["src"],{exclude}"compilerOptions":{{"outDir":"src/generated","paths":{{"@x/*":["./src/lib/*"]}}}}}}"#
+            );
+            let rows = snapshot(
+                &[
+                    (
+                        "tsconfig.json",
+                        r#"{"files":[],"references":[{"path":"./tsconfig.app.json"},{"path":"./tsconfig.gen.json"}]}"#,
+                    ),
+                    ("tsconfig.app.json", app.as_str()),
+                    (
+                        "tsconfig.gen.json",
+                        r#"{"include":["src/generated"],"compilerOptions":{"paths":{"@x/*":["./gen/*"]}}}"#,
+                    ),
+                    ("src/lib/util.ts", util),
+                    ("gen/util.ts", util),
+                    ("src/generated/main.ts", main),
+                    (
+                        "src/app.ts",
+                        "import {util} from '@x/util';\nexport function app(){util()}",
+                    ),
+                ],
+                true,
+            );
+            let imports: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == "IMPORTS" && r.from_id == "file:src/generated/main.ts")
+                .map(|r| (r.to_id.as_str(), r.resolution.as_str()))
+                .collect();
+            assert_eq!(
+                imports,
+                [(format!("file:{want}").as_str(), "import_resolved")],
+                "{exclude}"
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    "main.ts:function:main",
+                    &format!("{want}:function:util")
+                ),
+                "{exclude}: {rows:?}"
+            );
+            assert!(
+                has_edge(
+                    &rows,
+                    "CALLS",
+                    "app.ts:function:app",
+                    "src/lib/util.ts:function:util"
+                ),
+                "{rows:?}"
+            );
+        }
+    }
+
     #[test]
     fn deferred_selectors_keep_late_and_conditional_imports() {
         for full in [false, true] {
