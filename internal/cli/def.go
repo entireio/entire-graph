@@ -218,12 +218,23 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// endsLine tracks whether the text written so far ends a line, so the warning lines after it start
 	// one even when a tiny budget cut the last answer mid-line.
 	endsLine := true
+	// drift collects the --head drift warnings of every answer, for the text and agent cards'
+	// once-per-invocation warning lines below.
+	var drift []sem.ProviderWarning
+	driftSeen := map[string]bool{}
 	for position, symbol := range symbols {
 		query := flags
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
 		if len(response.Declarations) == 0 {
 			response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, symbol)
+		}
+		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, answerFilePaths(response))
+		for _, warning := range response.Warnings {
+			if warning.Code == sem.HeadWorktreeDiffersCode && !driftSeen[warning.FilePath] {
+				driftSeen[warning.FilePath] = true
+				drift = append(drift, warning)
+			}
 		}
 		response.Overlay = snapshot.Overlay
 		response.IndexCacheHit = cacheHit
@@ -289,7 +300,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// The text and agent cards report a store this run could not write the way explain's text does: once
 	// per invocation, after every answer and outside --max-context-bytes, which bounds the answers. A
 	// budget that dropped the warning would drop a failure silently. JSON carries it in each answer.
-	if warnings := explainWarnings(snapshot.Header.Warnings); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
+	if warnings := append(explainWarnings(snapshot.Header.Warnings), drift...); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
 		var lines []byte
 		if !endsLine {
 			lines = append(lines, '\n')

@@ -195,6 +195,14 @@ for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
+A `--head` answer from `query`, `def`, `explain`, `neighbors` or `impact`
+names each file it located or quoted that differs in the working tree, with
+the run warning `W_HEAD_WORKTREE_DIFFERS` (one per file, in `warnings`, and
+printed after the text or agent answer). The code shown for such a file is
+the committed version. The check hashes the raw bytes as working-tree
+verification does: it runs no Git status or conversion filter, and a
+line-ending-only difference does not count.
+
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
 

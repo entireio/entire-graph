@@ -330,8 +330,13 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 							if _, err := io.WriteString(replayOut, searchEchoHeader(flags.Query, state.Query)); err != nil {
 								return err
 							}
-							_, err := io.WriteString(replayOut, state.Payload)
-							return err
+							if _, err := io.WriteString(replayOut, state.Payload); err != nil {
+								return err
+							}
+							// The stored payload quotes the committed tree as it was; a file edited since
+							// is named now, as on a live --head answer, outside the stored bytes.
+							drift := withHeadDriftWarnings(ctx, repo, finalScope.Tree, nil, state.PayloadPaths)
+							return writeRunWarningLines(opts.Stdout, []byte(state.Payload), drift)
 						}
 					}
 					// The candidate passed the first identity bracket but failed either path
@@ -399,6 +404,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	}
 	if err := response.Validate(); err != nil {
 		return err
+	}
+	if !flags.Worktree {
+		response.Warnings = withHeadDriftWarnings(ctx, response.RepoRoot, response.Tree, response.Warnings, sem.SearchResponsePaths(response))
 	}
 	// With a session active the payload is teed, so the echo replays the exact bytes this call
 	// handed the agent — the stored answer is the rendered output, not a re-render of the response.

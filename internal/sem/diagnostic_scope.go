@@ -36,6 +36,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"E_UNSUPPORTED_LANGUAGE":         true,
 	"W_ANALYSIS_BUDGET_EXCEEDED":     true,
 	GoGrammarGapCode:                 true,
+	HeadWorktreeDiffersCode:          true,
 	"W_UNSUPPORTED_FILE":             true,
 }
 
