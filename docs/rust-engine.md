@@ -136,13 +136,14 @@ git diff -- internal/sem/testdata
 The fixture corpus in `internal/corpus/testdata` holds about 1,800 small
 fixtures, each exercising one behaviour, with a golden rendering of the
 committed-tree snapshot beside each and a `.gap` note where the recorded
-output is known to be wrong. `TestCorpus` runs it in `go test`. A parser or
-resolver change that moves a fixture's output fails it until the golden is
-regenerated and reviewed; see that directory's README.
+output is known to be wrong. `TestCorpus00` to `TestCorpus15` run it in
+`go test`, one top-level test per CI shard. A parser or resolver change that
+moves a fixture's output fails it until the golden is regenerated and
+reviewed; see that directory's README.
 
 ```sh
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/corpus \
-  -run 'TestCorpus/corpus/case-0239$' -update
+  -run 'TestCorpus[0-9]+/corpus/case-0239$' -update
 ```
 
 ## Component support

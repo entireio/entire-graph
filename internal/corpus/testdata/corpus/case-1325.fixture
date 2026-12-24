@@ -1,5 +1,0 @@
-fixture-archive v1
-file "a.py" 22
-def a():
-    return 1
-

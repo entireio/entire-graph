@@ -1,37 +1,58 @@
 package corpus_test
 
 import (
-	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/corpus"
-	"github.com/entireio/entire-graph/internal/sem"
 )
 
-// A missing companion fails the build for a reason that has nothing to do
-// with the fixture; runFixture must stop on it rather than record it.
-func TestEngineFailureIsNotFixtureOutput(t *testing.T) {
-	dir := t.TempDir()
-	if err := corpus.WriteDir(dir, []corpus.File{{Path: "a.py", Data: []byte("def f():\n    pass\n")}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeRepo(dir, []corpus.File{{Path: "a.py", Data: []byte("def f():\n    pass\n")}}); err != nil {
-		t.Fatal(err)
+// A companion that is missing, present but not a program, or a program that
+// exits at once must stop the corpus before any fixture is compared or any
+// golden written: none of those failures may read as a fixture's output.
+func TestBrokenEngineStopsTheCorpus(t *testing.T) {
+	real := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
+	if real == "" {
+		t.Fatal("set ENTIRE_GRAPH_RUST_BINARY to the standalone-graph companion")
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing-standalone-graph"))
-	_, err := sem.BuildProviderSnapshotWithOptions(t.Context(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{})
-	if err == nil {
-		t.Fatal("build succeeded without a companion")
+	bin := t.TempDir()
+	notAProgram := filepath.Join(bin, "garbage-standalone-graph")
+	if runtime.GOOS == "windows" {
+		notAProgram += ".exe"
 	}
-	if !engineFailure(err) {
-		t.Fatalf("engineFailure(%q) = false; -update would record it as the fixture's output", err)
+	if err := os.WriteFile(notAProgram, []byte("this is not an executable\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	// Control: a fixture's own refusal is output, not an engine failure.
-	if engineFailure(os.ErrInvalid) {
-		t.Fatal("an unrelated error was taken for an engine failure")
+	broken := map[string]string{
+		"missing":       filepath.Join(bin, "missing-standalone-graph"),
+		"not a program": notAProgram,
+	}
+	if runtime.GOOS != "windows" {
+		exits := filepath.Join(bin, "exits-standalone-graph")
+		if err := os.WriteFile(exits, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		broken["exits at once"] = exits
+	}
+	for name, path := range broken {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_RUST_BINARY", path)
+			err := probeEngine(t.TempDir())
+			if err == nil {
+				t.Fatal("the probe built a repository with a broken companion")
+			}
+			if fixtureRefusal(err) {
+				t.Fatalf("%v would be recorded as a fixture's output", err)
+			}
+		})
+	}
+	// Control: the real companion passes the probe.
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", real)
+	if err := probeEngine(t.TempDir()); err != nil {
+		t.Fatalf("probe with the real companion: %v", err)
 	}
 }
 
@@ -66,41 +87,5 @@ func TestFixtureCommitIgnoresUserGitFiles(t *testing.T) {
 	raw := git(t, dir, "cat-file", "-s", "HEAD:crlf.cs")
 	if raw != "12" {
 		t.Fatalf("crlf.cs committed as %s bytes, want its 12 bytes unconverted", raw)
-	}
-}
-
-// Byte-identical fixtures produce the same output, so they must agree on
-// whether that output is a known gap: otherwise one copy records as correct
-// what the other records as wrong.
-func TestIdenticalFixturesAgreeOnGaps(t *testing.T) {
-	byContent := map[[32]byte][]string{}
-	for _, name := range listFixtures(t) {
-		data, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)+".fixture"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(data)
-		byContent[sum] = append(byContent[sum], name)
-	}
-	twins := 0
-	for _, names := range byContent {
-		if len(names) < 2 {
-			continue
-		}
-		twins++
-		var with, without []string
-		for _, name := range names {
-			if _, err := os.Stat(filepath.Join("testdata", filepath.FromSlash(name)+".gap")); err == nil {
-				with = append(with, name)
-			} else {
-				without = append(without, name)
-			}
-		}
-		if len(with) > 0 && len(without) > 0 {
-			t.Errorf("identical fixtures disagree: %v record a gap, %v do not", with, without)
-		}
-	}
-	if twins == 0 {
-		t.Fatal("non-vacuity: no identical fixtures found")
 	}
 }

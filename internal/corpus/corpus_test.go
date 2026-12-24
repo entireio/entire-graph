@@ -1,6 +1,7 @@
 package corpus_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/corpus"
@@ -37,25 +39,33 @@ var (
 // keeps a count and a digest of every line, so a change still fails the test.
 const maxSectionLines = 500
 
-func TestCorpus(t *testing.T) {
+// corpusShards is how many top-level tests the corpus is split into, so CI's
+// native shard planner can spread it across runners (it places top-level
+// tests, never subtests). TestCorpus00 to TestCorpus15 in shards_test.go each
+// replay every corpusShards-th fixture; locally `go test` runs them all.
+const corpusShards = 16
+
+var (
+	packOnce   sync.Once
+	engineOnce sync.Once
+	engineErr  error
+)
+
+func runCorpusShard(t *testing.T, shard int) {
 	if *pack != "" {
-		packFixtures(t, *pack, filepath.Join("testdata", *packTo))
-	}
-	// Without the companion every fixture would fail to build, and -update
-	// would record that failure as each fixture's output.
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Fatal("set ENTIRE_GRAPH_RUST_BINARY to the absolute path of the standalone-graph companion (mise run build:rust builds it)")
-	}
-	fixtures := listFixtures(t)
-	if len(fixtures) < 1800 {
-		t.Fatalf("found %d fixtures under testdata, want the whole corpus of at least 1800", len(fixtures))
+		packOnce.Do(func() { packFixtures(t, *pack, filepath.Join("testdata", *packTo)) })
 	}
 	// The reference output comes from the maintained Rust engine.
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	requireEngine(t)
+	fixtures := listFixtures(t)
 	// Every fixture starts a few Git processes and a companion. More of them
 	// at once than the provider's own worker bound only adds contention.
 	slots := make(chan struct{}, min(runtime.GOMAXPROCS(0), 8))
-	for _, name := range fixtures {
+	for i, name := range fixtures {
+		if i%corpusShards != shard {
+			continue
+		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			slots <- struct{}{}
@@ -63,6 +73,105 @@ func TestCorpus(t *testing.T) {
 			runFixture(t, name)
 		})
 	}
+}
+
+// requireEngine builds one small known-good repository before any fixture
+// runs. Without a working companion every fixture would fail to build, and
+// -update would record that failure as each fixture's output; a companion
+// that is present but cannot start, or exits at once, fails here instead.
+func requireEngine(t *testing.T) {
+	t.Helper()
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		t.Fatal("set ENTIRE_GRAPH_RUST_BINARY to the absolute path of the standalone-graph companion (mise run build:rust builds it)")
+	}
+	engineOnce.Do(func() { engineErr = probeEngine(t.TempDir()) })
+	if engineErr != nil {
+		t.Fatalf("the Rust engine cannot build a one-file repository, so no fixture can be compared: %v", engineErr)
+	}
+}
+
+func probeEngine(dir string) error {
+	files := []corpus.File{{Path: "probe.py", Data: []byte("def probe():\n    return 1\n")}}
+	if err := corpus.WriteDir(dir, files); err != nil {
+		return err
+	}
+	if err := writeRepo(dir, files); err != nil {
+		return err
+	}
+	snapshot, err := sem.BuildProviderSnapshotWithOptions(context.Background(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{})
+	if err != nil {
+		return err
+	}
+	if len(snapshot.Symbols) != 1 || snapshot.Symbols[0].Name != "probe" {
+		return fmt.Errorf("probe repository produced %d symbols, want the one function probe", len(snapshot.Symbols))
+	}
+	return nil
+}
+
+// TestCorpusInventory checks the corpus as delivered is complete: every name
+// is either stored or an alias of a stored fixture, and no golden or gap file
+// is orphaned (listFixtures).
+func TestCorpusInventory(t *testing.T) {
+	fixtures := listFixtures(t)
+	aliases := readAliases(t)
+	stored := map[string]bool{}
+	for _, name := range fixtures {
+		stored[name] = true
+	}
+	for alias, target := range aliases {
+		if stored[alias] {
+			t.Errorf("alias %s is also stored as a fixture", alias)
+		}
+		if !stored[target] {
+			t.Errorf("alias %s names %s, which is not a stored fixture", alias, target)
+		}
+	}
+	if total := len(fixtures) + len(aliases); total != 1806 {
+		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1806", len(fixtures), len(aliases), total)
+	}
+}
+
+// TestStoredFixturesAreDistinct keeps one archive per distinct content: an
+// identical fixture is recorded in aliases.txt instead, so it is neither
+// replayed twice nor able to disagree with its twin about a known gap.
+func TestStoredFixturesAreDistinct(t *testing.T) {
+	seen := map[[32]byte]string{}
+	for _, name := range listFixtures(t) {
+		data, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)+".fixture"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		if other, ok := seen[sum]; ok {
+			t.Errorf("testdata/%s.fixture is identical to testdata/%s.fixture; record it in aliases.txt instead", name, other)
+		}
+		seen[sum] = name
+	}
+}
+
+// readAliases parses testdata/aliases.txt: "<alias> <stored name>" per line.
+func readAliases(t *testing.T) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "aliases.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliases := map[string]string{}
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			t.Fatalf("testdata/aliases.txt:%d: want \"<alias> <stored fixture>\", got %q", i+1, line)
+		}
+		if _, dup := aliases[fields[0]]; dup {
+			t.Fatalf("testdata/aliases.txt:%d: %s listed twice", i+1, fields[0])
+		}
+		aliases[fields[0]] = fields[1]
+	}
+	return aliases
 }
 
 // listFixtures returns every fixture under testdata by its slash-separated
@@ -88,7 +197,7 @@ func listFixtures(t *testing.T) []string {
 		case ".golden", ".gap":
 			others[rel] = name
 		default:
-			if rel != "README.md" {
+			if rel != "README.md" && rel != "aliases.txt" {
 				return fmt.Errorf("unexpected file testdata/%s", rel)
 			}
 		}
@@ -138,8 +247,8 @@ func runFixture(t *testing.T, name string) {
 	var got string
 	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{})
 	if err != nil {
-		if engineFailure(err) {
-			t.Fatalf("the Rust engine is unavailable, so there is no output to compare: %v", err)
+		if !fixtureRefusal(err) {
+			t.Fatalf("build failed for a reason that is not the fixture's own input, so there is no output to compare: %v", err)
 		}
 		got = "error " + newCleaner(dir).quote(err.Error()) + "\n"
 	} else {
@@ -164,7 +273,7 @@ func runFixture(t *testing.T, name string) {
 		}
 		t.Fatalf("output for testdata/%s.fixture differs from its golden file.\n"+
 			"Review the difference (a records digest that differs alone means a field not spelled out line by line changed,\n"+
-			"such as a relation's reason or evidence); if it is intended, run\n\tgo test ./internal/corpus -run 'TestCorpus/%s$' -update\n%s\n%s",
+			"such as a relation's reason or evidence); if it is intended, run\n\tgo test ./internal/corpus -run 'TestCorpus[0-9]+/%s$' -update\n%s\n%s",
 			name, name, gap, lineDiff(string(want), got))
 	}
 }
@@ -186,11 +295,12 @@ func commitFixture(t *testing.T, dir string, files []corpus.File) {
 	git(t, dir, "commit", "-q", "--allow-empty", "-m", "fixture")
 }
 
-// engineFailure reports whether a build failed because the engine itself
-// could not be started, which says nothing about the fixture.
-func engineFailure(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "Rust graph engine") || strings.Contains(msg, "ENTIRE_GRAPH_RUST_BINARY")
+// fixtureRefusal reports whether a failed build is the provider refusing the
+// fixture's own input as a whole, which is output worth recording. Anything
+// else (a companion that cannot start or crashes, a Git failure) fails the
+// test rather than becoming a golden.
+func fixtureRefusal(err error) bool {
+	return strings.HasPrefix(err.Error(), "read ignore file ")
 }
 
 func git(t *testing.T, dir string, args ...string) string {
