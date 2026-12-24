@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=24 relations=51 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=23 relations=48 partial_failures=0 completeness=ok
 languages C++=semantic Kotlin=semantic Ruby=semantic Scala=semantic Swift=semantic
 file "a.cpp" C++
 file "a.kt" Kotlin
@@ -28,11 +28,9 @@ symbol Swift:a.swift:class:Base 2-4 "class Base"
 symbol Swift:a.swift:method:Base.go 3-3 "func go()" qualified "Base.go" in Swift:a.swift:class:Base
 symbol Swift:a.swift:class:Kid 5-9 "class Kid: Base, Shape"
 symbol Swift:a.swift:method:Kid.run 6-8 "func run()" qualified "Kid.run" in Swift:a.swift:class:Kid
-symbol Swift:a.swift:field:Kid.run.b 7-7 "b" qualified "Kid.run.b" in Swift:a.swift:method:Kid.run
 CONSTRUCTS C++:a.cpp:method:Kid.run -> C++:a.cpp:class:Base exact 0.92 file/symbol
 CONSTRUCTS Kotlin:a.kt:method:Kid.run -> Kotlin:a.kt:class:Base exact 0.92 file/symbol
 CONSTRUCTS Scala:a.scala:method:Kid.run -> Scala:a.scala:class:Base exact 0.92 file/symbol
-CONSTRUCTS Swift:a.swift:field:Kid.run.b -> Swift:a.swift:class:Base exact 0.92 file/symbol
 CONSTRUCTS Swift:a.swift:method:Kid.run -> Swift:a.swift:class:Base exact 0.92 file/symbol
 CONTAINS C++:a.cpp:class:Base -> C++:a.cpp:method:Base.go#sig:1c5264bf6848bd4a exact 1 file/symbol
 CONTAINS C++:a.cpp:class:Kid -> C++:a.cpp:method:Kid.run exact 1 file/symbol
@@ -44,7 +42,6 @@ CONTAINS Scala:a.scala:class:Base -> Scala:a.scala:method:Base.go exact 1 file/s
 CONTAINS Scala:a.scala:class:Kid -> Scala:a.scala:method:Kid.run exact 1 file/symbol
 CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.go exact 1 file/symbol
 CONTAINS Swift:a.swift:class:Kid -> Swift:a.swift:method:Kid.run exact 1 file/symbol
-CONTAINS Swift:a.swift:method:Kid.run -> Swift:a.swift:field:Kid.run.b exact 1 file/symbol
 DEFINES file:a.cpp -> C++:a.cpp:class:Base exact 1 file/symbol
 DEFINES file:a.cpp -> C++:a.cpp:class:Kid exact 1 file/symbol
 DEFINES file:a.cpp -> C++:a.cpp:method:Base.go#sig:1c5264bf6848bd4a exact 1 file/symbol
@@ -65,7 +62,6 @@ DEFINES file:a.scala -> Scala:a.scala:method:Kid.run exact 1 file/symbol
 DEFINES file:a.scala -> Scala:a.scala:trait:Shape exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:class:Base exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:class:Kid exact 1 file/symbol
-DEFINES file:a.swift -> Swift:a.swift:field:Kid.run.b exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:method:Base.go exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:method:Kid.run exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:protocol:Shape exact 1 file/symbol
@@ -80,4 +76,4 @@ INHERITS C++:a.cpp:class:Kid -> C++:a.cpp:class:Base exact 0.9 file/symbol
 INHERITS Kotlin:a.kt:class:Kid -> Kotlin:a.kt:class:Base exact 0.9 file/symbol
 INHERITS Scala:a.scala:class:Kid -> Scala:a.scala:class:Base exact 0.9 file/symbol
 INHERITS Swift:a.swift:class:Kid -> Swift:a.swift:class:Base exact 0.9 file/symbol
-records sha256 750f25071a27aac3ada2b4a7d7d65b3874303955beabf0f5ecb32e391402223f
+records sha256 a1023dd56259584ddee6021057b920c3dabc02b26faa457175e409f7745198bc

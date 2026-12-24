@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=14 relations=45 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=14 relations=44 partial_failures=0 completeness=ok
 languages Java=semantic
 file "p/Ann.java" Java
 file "p/Err.java" Java
@@ -21,7 +21,6 @@ symbol Java:p/Use.java:method:Use.twrVar 8-8 "void twrVar()" qualified "Use.twrV
 symbol Java:p/Use.java:method:Use.each 9-9 "void each(List<Foo> xs)" qualified "Use.each" in Java:p/Use.java:class:Use
 symbol Java:p/Use.java:method:Use.caught 10-10 "void caught()" qualified "Use.caught" in Java:p/Use.java:class:Use
 symbol Java:p/Use.java:method:Use.arr 11-11 "void arr(Foo[] fs)" qualified "Use.arr" in Java:p/Use.java:class:Use
-CALLS Java:p/Foo.java:method:Foo.close -> Java:p/Foo.java:method:Foo.go exact 0.92 file/symbol
 CALLS Java:p/Use.java:method:Use.twrVar -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
 CALLS Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
 CALLS Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
@@ -66,4 +65,4 @@ SIMILAR_TO Java:p/Foo.java:method:Foo.close -> Java:p/Foo.java:method:Foo.go pat
 USES_TYPE Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE Java:p/Use.java:method:Use.each -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
-records sha256 9208c1f35e70964333bc9ebdbd5b52462276e4bdc1f28131e2569ef29e9b7f71
+records sha256 3093f7082ceea82eb710b9beaa8da427f51cc47150833e899f183736ed277e34
