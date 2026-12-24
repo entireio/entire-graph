@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "01a2a5a2-1823-7a61-8891-7a39fb771900",
+  "agent_id": "01a2a5a2-1823-7a61-8891-7a39fb771900",
+  "files": [
+    "docs/adr/0006-reference-positions.md"
+  ],
+  "token_usage": {
+    "input_tokens": 865494,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 44384365,
+    "output_tokens": 56226,
+    "api_call_count": 332
+  },
+  "completed_at": "2026-12-24T06:53:52.183421-08:00"
+}

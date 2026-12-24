@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "221aed24dd3a",
+  "strategy": "manual-commit",
+  "branch": "rfd/reference-positions",
+  "checkpoints_count": 13,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "internal/cli/root.go",
+    "internal/cli/scip_sites_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/scip_sites.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/22/1aed24dd3a/0/metadata.json",
+      "transcript": "/22/1aed24dd3a/0/full.jsonl",
+      "compact_transcript": "/22/1aed24dd3a/0/transcript.jsonl",
+      "content_hash": "/22/1aed24dd3a/0/content_hash.txt",
+      "prompt": "/22/1aed24dd3a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 80976,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 15072402,
+    "output_tokens": 14646,
+    "api_call_count": 147,
+    "subagent_tokens": {
+      "input_tokens": 1521551,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 79841001,
+      "output_tokens": 101502,
+      "api_call_count": 599
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1068,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1068,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3f932226833e04cf44042ef85774ce7af1e65526"
+  ]
+}
