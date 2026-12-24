@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "9a432d1663f7",
+  "strategy": "manual-commit",
+  "branch": "codex/3469-cache-location",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "docs/trust-and-security.md",
+    "internal/cli/cache_location.go",
+    "internal/cli/cache_location_test.go",
+    "internal/cli/statusline.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9a/432d1663f7/0/metadata.json",
+      "transcript": "/9a/432d1663f7/0/full.jsonl",
+      "compact_transcript": "/9a/432d1663f7/0/transcript.jsonl",
+      "content_hash": "/9a/432d1663f7/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 48372,
+    "cache_read_tokens": 3898169,
+    "output_tokens": 16339,
+    "api_call_count": 32
+  },
+  "redaction": {
+    "replacements": 17,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 15,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "18fbdd005651fdd9670fb0ba5ef1ed2f273fc1b8"
+  ]
+}
