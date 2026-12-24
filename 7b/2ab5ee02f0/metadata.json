@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7b2ab5ee02f0",
+  "strategy": "manual-commit",
+  "branch": "codex/3472-signature-secrets",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/syntax/hcl.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/7b/2ab5ee02f0/0/metadata.json",
+      "transcript": "/7b/2ab5ee02f0/0/full.jsonl",
+      "compact_transcript": "/7b/2ab5ee02f0/0/transcript.jsonl",
+      "content_hash": "/7b/2ab5ee02f0/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 33019,
+    "cache_read_tokens": 4090848,
+    "output_tokens": 10902,
+    "api_call_count": 23
+  },
+  "redaction": {
+    "replacements": 107,
+    "layers": {
+      "betterleaks": 78,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 29,
+      "credentialed_uri": 30,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "ae71c6bb56517dc64557bba905319f8fb0a243a6"
+  ]
+}
