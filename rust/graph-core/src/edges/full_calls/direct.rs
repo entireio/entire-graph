@@ -251,7 +251,8 @@ impl Calls<'_> {
         supers
     }
     // Whether a Java member of one of the supertypes is inherited: a private
-    // member is not, and of an interface only a default method is.
+    // member is not, nor is an interface's static method. Its abstract and
+    // default methods are, even into an abstract class.
     fn java_member_of(&self, member: &Symbol, supers: &HashMap<String, bool>) -> bool {
         let head = member.signature.split('(').next().unwrap_or_default();
         if re!(r"\bprivate\b").is_match(head) {
@@ -268,7 +269,7 @@ impl Calls<'_> {
         };
         supers
             .get(&owner)
-            .is_some_and(|&interface| !interface || re!(r"\bdefault\b").is_match(head))
+            .is_some_and(|&interface| !interface || !re!(r"\bstatic\b").is_match(head))
     }
     pub(super) fn bound_targets(
         &self,

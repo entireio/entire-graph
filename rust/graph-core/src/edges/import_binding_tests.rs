@@ -575,6 +575,19 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/app/Polite.java",
             "package app;\n\nimport iface.Greeter;\nimport iface.Statics;\nimport static iface.Words.hello;\nimport static iface.Words.bye;\n\npublic class Polite implements Greeter, Statics {\n    public int go() {\n        return hello();\n    }\n    public int leave() {\n        return bye();\n    }\n}\n",
         ),
+        // An abstract interface method is in scope in an abstract class.
+        (
+            "src/iface/Runner.java",
+            "package iface;\n\npublic interface Runner {\n    int sprint();\n}\n",
+        ),
+        (
+            "src/iface/Moves.java",
+            "package iface;\n\npublic class Moves {\n    public static int sprint() {\n        return 22;\n    }\n}\n",
+        ),
+        (
+            "src/app/Athlete.java",
+            "package app;\n\nimport iface.Runner;\nimport static iface.Moves.sprint;\n\npublic abstract class Athlete implements Runner {\n    public int go() {\n        return sprint();\n    }\n}\n",
+        ),
     ]);
     assert!(
         !calls(&rows, "src/app/External.java:External.go")
@@ -635,6 +648,10 @@ fn java_static_import_binds_only_its_declaring_class() {
     assert_eq!(
         calls(&rows, "src/app/Polite.java:Polite.leave"),
         ["CALLS src/app/Polite.java:Polite.leave -> src/iface/Words.java:Words.bye"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Athlete.java:Athlete.go"),
+        ["CALLS src/app/Athlete.java:Athlete.go -> src/iface/Runner.java:Runner.sprint"]
     );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),
