@@ -51,10 +51,39 @@ fn manifest(content: &str) -> (String, String, Vec<String>, Vec<&'static str>) {
     let mut lib = String::new();
     let mut targets = vec![];
     let mut undiscovered = vec![];
-    for line in content.lines() {
+    // A target declared by name alone has Cargo's default path; offer both
+    // layouts, of which only an existing file is used.
+    let mut target: Option<(String, String)> = None;
+    let mut flush = |section: &str, target: &mut Option<(String, String)>| {
+        let Some((name, path)) = target.take() else {
+            return;
+        };
+        if !path.is_empty() {
+            targets.push(path);
+            return;
+        }
+        let dir = match section {
+            "[[bin]]" => "src/bin",
+            "[[test]]" => "tests",
+            "[[example]]" => "examples",
+            _ => "benches",
+        };
+        if !name.is_empty() {
+            targets.push(format!("{dir}/{name}.rs"));
+            targets.push(format!("{dir}/{name}/main.rs"));
+        }
+    };
+    for line in content.lines().chain(std::iter::once("[]")) {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.starts_with('[') && line.ends_with(']') {
+            flush(section, &mut target);
             section = line;
+            if matches!(
+                section,
+                "[[bin]]" | "[[test]]" | "[[example]]" | "[[bench]]"
+            ) {
+                target = Some(Default::default());
+            }
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
@@ -74,15 +103,15 @@ fn manifest(content: &str) -> (String, String, Vec<String>, Vec<&'static str>) {
                 _ => continue,
             };
             undiscovered.push(kind);
-        } else if matches!(
-            section,
-            "[[bin]]" | "[[test]]" | "[[example]]" | "[[bench]]"
-        ) && key.trim().eq_ignore_ascii_case("path")
-            && value.ends_with(".rs")
-        {
-            targets.push(value.to_owned());
+        } else if let Some((name, path)) = target.as_mut() {
+            match key.trim() {
+                "name" => *name = value.to_owned(),
+                "path" if value.ends_with(".rs") => *path = value.to_owned(),
+                _ => {}
+            }
         }
     }
+    drop(flush);
     (package, lib, targets, undiscovered)
 }
 
@@ -262,16 +291,27 @@ impl Registry {
             while let Some((key, file, base)) = stack.pop() {
                 let source = String::from_utf8_lossy(&inv.files[file].content);
                 let masked = resolver::masked(&source);
+                // `#[path = "actual.rs"] mod util;` names its file, relative to
+                // the declaring file's directory.
+                let attributed: HashMap<String, String> = re!(
+                    r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#
+                )
+                .captures_iter(&source)
+                .map(|c| (c[2].to_owned(), clean(directory(&inv.files[file].path), &c[1])))
+                .collect();
                 for c in re!(
                     r"(?m)^(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*;"
                 )
                 .captures_iter(&masked)
                 {
                     let name = &c[1];
-                    let child = [format!("{name}.rs"), format!("{name}/mod.rs")]
-                        .iter()
-                        .map(|rel| clean(&base, rel))
-                        .find_map(|path| Some((index.get(path.as_str()).copied()?, path)));
+                    let child = match attributed.get(name) {
+                        Some(path) => index.get(path.as_str()).map(|&j| (j, path.clone())),
+                        None => [format!("{name}.rs"), format!("{name}/mod.rs")]
+                            .iter()
+                            .map(|rel| clean(&base, rel))
+                            .find_map(|path| Some((index.get(path.as_str()).copied()?, path))),
+                    };
                     let Some((j, child)) = child else {
                         continue;
                     };
@@ -283,6 +323,7 @@ impl Registry {
                     this.modules.insert(child_key.clone(), j);
                     let next = match child.strip_suffix("/mod.rs") {
                         Some(dir) => dir.to_owned(),
+                        None if attributed.contains_key(name) => directory(&child).to_owned(),
                         None => child.strip_suffix(".rs").unwrap_or(&child).to_owned(),
                     };
                     stack.push((child_key, j, next));

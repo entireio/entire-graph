@@ -1068,3 +1068,36 @@ fn rust_auto_discovery_flags_and_nested_declared_modules() {
         ["CALLS checks/deep.rs:deep -> checks/util/inner.rs:g"]
     );
 }
+
+#[test]
+fn rust_name_only_targets_and_path_attributes_in_declared_roots() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\nautotests = false\n\n[[test]]\nname = \"smoke\"\n\n[[bin]]\nname = \"tool\"\npath = \"src/tool.rs\"\n",
+        ),
+        ("src/lib.rs", "pub mod common;\npub mod util;\n"),
+        ("src/common.rs", "pub fn setup() -> i32 {\n    1\n}\n"),
+        ("src/util.rs", "pub fn f() -> i32 {\n    2\n}\n"),
+        ("src/actual.rs", "pub fn f() -> i32 {\n    3\n}\n"),
+        // Declared by name only: Cargo's default path tests/smoke.rs.
+        ("tests/common/mod.rs", "pub fn setup() -> i32 {\n    4\n}\n"),
+        (
+            "tests/smoke.rs",
+            "mod common;\nuse crate::common::setup;\n#[test]\nfn smoke() {\n    setup();\n}\n",
+        ),
+        // `#[path]` names the module's file.
+        (
+            "src/tool.rs",
+            "#[path = \"actual.rs\"]\nmod util;\nuse crate::util::f;\nfn main() {\n    f();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "tests/smoke.rs:smoke"),
+        ["CALLS tests/smoke.rs:smoke -> tests/common/mod.rs:setup"]
+    );
+    assert_eq!(
+        calls(&rows, "src/tool.rs:main"),
+        ["CALLS src/tool.rs:main -> src/actual.rs:f"]
+    );
+}
