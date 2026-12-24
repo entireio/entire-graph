@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "14881d3902c9",
+  "strategy": "manual-commit",
+  "branch": "codex/3544-secret-redaction",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/trust-and-security.md",
+    "internal/cli/callsite.go",
+    "internal/cli/def.go",
+    "internal/cli/impact.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/secret_redaction_test.go",
+    "internal/redact/redact.go",
+    "internal/redact/redact_test.go",
+    "internal/redact/testdata/secret-cases.json",
+    "internal/sem/search_store.go",
+    "rust/graph-core/src/syntax/secrets.rs",
+    "scripts/entire-graph-prompt-context.py",
+    "scripts/entire-graph-prompt-context_test.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/14/881d3902c9/0/metadata.json",
+      "transcript": "/14/881d3902c9/0/full.jsonl",
+      "compact_transcript": "/14/881d3902c9/0/transcript.jsonl",
+      "content_hash": "/14/881d3902c9/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 28168,
+    "cache_read_tokens": 10999038,
+    "output_tokens": 17915,
+    "api_call_count": 20
+  },
+  "redaction": {
+    "replacements": 291,
+    "layers": {
+      "betterleaks": 170,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 86,
+      "credentialed_uri": 41,
+      "entropy": 18,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5c7ff775d533e74a980eca40fa23a7e1cc0abf1c"
+  ]
+}
