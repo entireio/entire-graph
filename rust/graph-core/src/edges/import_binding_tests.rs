@@ -531,6 +531,32 @@ fn java_static_import_binds_only_its_declaring_class() {
             "src/app/Shadowed.java",
             "package app;\n\nimport shadow.Parent;\nimport static shadow.Tools.step;\n\npublic class Shadowed extends Parent {\n    public int go() {\n        return step();\n    }\n}\n",
         ),
+        // A private superclass method is not inherited: the import applies.
+        (
+            "src/priv/Helper.java",
+            "package priv;\n\npublic class Helper {\n    public static int calc() {\n        return 14;\n    }\n}\n",
+        ),
+        (
+            "src/priv/Hidden.java",
+            "package priv;\n\npublic class Hidden {\n    private int calc() {\n        return 15;\n    }\n}\n",
+        ),
+        (
+            "src/app/Private.java",
+            "package app;\n\nimport priv.Hidden;\nimport static priv.Helper.calc;\n\npublic class Private extends Hidden {\n    public int go() {\n        return calc();\n    }\n}\n",
+        ),
+        // Inherited overloads still shadow the import.
+        (
+            "src/over/Ops.java",
+            "package over;\n\npublic class Ops {\n    public static int mix() {\n        return 16;\n    }\n}\n",
+        ),
+        (
+            "src/over/Base.java",
+            "package over;\n\npublic class Base {\n    public int mix() {\n        return 17;\n    }\n    public int mix(int x) {\n        return x;\n    }\n}\n",
+        ),
+        (
+            "src/app/Overloads.java",
+            "package app;\n\nimport over.Base;\nimport static over.Ops.mix;\n\npublic class Overloads extends Base {\n    public int go() {\n        return mix();\n    }\n}\n",
+        ),
     ]);
     assert!(
         !calls(&rows, "src/app/External.java:External.go")
@@ -573,6 +599,16 @@ fn java_static_import_binds_only_its_declaring_class() {
     assert_eq!(
         calls(&rows, "src/app/Shadowed.java:Shadowed.go"),
         ["CALLS src/app/Shadowed.java:Shadowed.go -> src/shadow/Parent.java:Parent.step"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Private.java:Private.go"),
+        ["CALLS src/app/Private.java:Private.go -> src/priv/Helper.java:Helper.calc"]
+    );
+    assert!(
+        !calls(&rows, "src/app/Overloads.java:Overloads.go")
+            .iter()
+            .any(|r| r.contains("Ops.mix")),
+        "{rows:#?}"
     );
     assert_eq!(
         calls(&rows, "src/app/Inherits.java:Inherits.go"),

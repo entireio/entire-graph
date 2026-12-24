@@ -230,19 +230,22 @@ impl Calls<'_> {
         }
         supers
     }
-    // Whether a Java member belongs to one of the qualified class names.
+    // Whether a Java member of one of the qualified superclass names is
+    // inherited: a private member is not.
     fn java_member_of(&self, member: &Symbol, classes: &HashSet<String>) -> bool {
-        member
-            .qualified_name
-            .rsplit_once('.')
-            .is_some_and(|(owner, _)| {
-                let package = self.type_imports.namespace(&member.file_path, 0);
-                classes.contains(&if package.is_empty() {
-                    owner.to_owned()
-                } else {
-                    format!("{package}.{owner}")
+        let head = member.signature.split('(').next().unwrap_or_default();
+        !re!(r"\bprivate\b").is_match(head)
+            && member
+                .qualified_name
+                .rsplit_once('.')
+                .is_some_and(|(owner, _)| {
+                    let package = self.type_imports.namespace(&member.file_path, 0);
+                    classes.contains(&if package.is_empty() {
+                        owner.to_owned()
+                    } else {
+                        format!("{package}.{owner}")
+                    })
                 })
-            })
     }
     pub(super) fn bound_targets(
         &self,
@@ -364,7 +367,7 @@ impl Calls<'_> {
             });
         if let Some(bound) = binding {
             // A method the enclosing Java class inherits shadows a static
-            // import of the same name.
+            // import of the same name, even when overloads leave it open.
             if lang == "Java" {
                 let owner = from
                     .and_then(|f| f.qualified_name.rsplit_once('.'))
@@ -372,17 +375,22 @@ impl Calls<'_> {
                 if let Some(owner) = owner {
                     let files = HashSet::from([self.source.path.as_str()]);
                     let supers = self.java_supers(owner, &files);
-                    let mut inherited = candidates
+                    let inherited: Vec<_> = candidates
                         .clone()
-                        .filter(|s| self.java_member_of(s, &supers));
-                    if let (Some(to), None) = (inherited.next(), inherited.next()) {
-                        return vec![build(
-                            to,
-                            0.68,
-                            "Java call resolved to a method the enclosing class inherits",
-                            "module",
-                            "name_only",
-                        )];
+                        .filter(|s| self.java_member_of(s, &supers))
+                        .collect();
+                    match inherited[..] {
+                        [] => {}
+                        [to] => {
+                            return vec![build(
+                                to,
+                                0.68,
+                                "Java call resolved to a method the enclosing class inherits",
+                                "module",
+                                "name_only",
+                            )]
+                        }
+                        _ => return vec![],
                     }
                 }
             }
