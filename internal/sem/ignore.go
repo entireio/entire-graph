@@ -1794,6 +1794,13 @@ func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
 // a path it re-includes keeps the per-path verdict.
 func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
 	rel = cleanIgnorePath(rel)
+	if len(levels) == 0 && len(m.nested) == 0 && !m.hasReinclusion() {
+		// With every rule an exclusion, a rule naming an ancestor already
+		// excludes the path in the per-path verdict, so the ancestor pass could
+		// only repeat it. This is the common case: the built-in rules negate
+		// nothing.
+		return m.levelRule(rel, isDir, levels, walk, gitOnly, false)
+	}
 	for i := 0; i < len(rel); i++ {
 		if rel[i] != '/' {
 			continue
@@ -1806,6 +1813,17 @@ func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreL
 		}
 	}
 	return m.levelRule(rel, isDir, levels, walk, gitOnly, false)
+}
+
+// hasReinclusion reports whether any root rule re-includes: a `!` negation, or
+// an include-file line.
+func (m ignoreMatcher) hasReinclusion() bool {
+	for _, rule := range m.rules {
+		if !rule.ignore {
+			return true
+		}
+	}
+	return false
 }
 
 // levelRule combines the root rules with the nested ignore files for one path.
