@@ -266,7 +266,16 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 	}
 	rust := func() bool { return RustEngineEnabled() }
 	for _, p := range sc.paths {
-		if _, ok := languageForPathWithEngine(p, rust); ok || unsupportedLanguageHint(p) != "" {
+		if spec, ok := languageForPathWithEngine(p, rust); ok {
+			// The companion declines a shared script suffix (.cl, .resource)
+			// whose content is not that language, and indexes nothing for it.
+			if RustEngineEnabled() && sharedScriptExtension(p, spec.language) && !sharedScriptIndexed(sc, p, spec.language) {
+				skipped = append(skipped, SkippedPath{Path: p, Reason: SkipUnrecognizedExtension,
+					Detail: "content is not " + spec.language + ", the parser registered for this suffix"})
+			}
+			continue
+		}
+		if unsupportedLanguageHint(p) != "" {
 			continue
 		}
 		if complete && shebangRouted(sc, p) {
@@ -284,6 +293,18 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 		}
 	}
 	return skipped, sc, nil
+}
+
+// sharedScriptIndexed mirrors the companion's content check for a shared
+// script suffix, as readProviderFile does for an oversized one.
+func sharedScriptIndexed(sc sourceContext, path, language string) bool {
+	if content, ok := sc.read(path); ok {
+		return scriptContentMatches(path, language, content)
+	}
+	if over, isOversize := sc.oversizeAt(path); isOversize {
+		return over.Prefix == "" || scriptPrefixMatches(path, language, over.Prefix, over.Bytes)
+	}
+	return true
 }
 
 // shebangRouted reports whether the provider would route path by its #! line,

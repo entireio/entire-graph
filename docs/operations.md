@@ -420,7 +420,8 @@ leaves out, with `total`, counts in `by_reason`, and a `paths` list of `path`,
 `reason` and `detail`. The reasons are `submodule`, `symlink`,
 `nested_repository` (an untracked clone inside the checkout),
 `builtin_directory_rule` (`vendor`, `node_modules`, `third_party` and the other
-built-in dependency directories), `unrecognized_extension`, `size` and
+built-in dependency directories), `unrecognized_extension` (also a shared
+suffix such as `.cl` whose content is not the registered language), `size` and
 `minified`. Each path is counted once. Apart from size and minified skips, which
 keep a file record, and paths the ignore rules exclude (credential stores among
 them, which are never named), every committed tree entry is either a file

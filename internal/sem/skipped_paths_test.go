@@ -187,6 +187,39 @@ func TestPlainFileLinkCheckoutMatches(t *testing.T) {
 	}
 }
 
+func TestFlaggedLinkDeclinesWorktreeReuse(t *testing.T) {
+	repo := cacheTestRepo(t)
+	write(t, repo, "include/real.h", "int real(void);\n")
+	write(t, repo, "include/other.h", "int other(void);\n")
+	if err := os.Symlink("include/real.h", filepath.Join(repo, "link.h")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	requireGitSymlinks(t, repo)
+	ancestorTestCommit(t, repo, "linked")
+	_, tree, err := resolveCommittedHEAD(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		if out, err := exec.Command("git", "-C", repo, "update-index", flag, "link.h").CombinedOutput(); err != nil {
+			t.Fatalf("update-index %s: %v: %s", flag, err, out)
+		}
+		if err := os.Remove(filepath.Join(repo, "link.h")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("include/other.h", filepath.Join(repo, "link.h")); err != nil {
+			t.Fatal(err)
+		}
+		// Git now reports the retargeted link unchanged; the check must not.
+		if worktreeLinksMatch(t.Context(), repo, tree) {
+			t.Fatalf("a link flagged %s and retargeted still matched", flag)
+		}
+		if out, err := exec.Command("git", "-C", repo, "update-index", "--no"+flag[1:], "link.h").CombinedOutput(); err != nil {
+			t.Fatalf("clear %s: %v: %s", flag, err, out)
+		}
+	}
+}
+
 // requireGitSymlinks skips unless Git in repo stores symlinks as links; with
 // core.symlinks=false (the Windows default) it commits them as plain files.
 func requireGitSymlinks(t *testing.T, repo string) {

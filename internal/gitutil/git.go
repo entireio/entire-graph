@@ -563,6 +563,39 @@ func ChangedFromTree(ctx context.Context, repo, tree string, paths []string) ([]
 	return changed, nil
 }
 
+// IndexFlaggedPaths returns which of paths carry an index bit that makes Git
+// skip comparing them with the working tree: assume-unchanged (a lowercase
+// `git ls-files -v` tag) or skip-worktree (S). A comparison through Git is
+// not evidence for such a path.
+func IndexFlaggedPaths(ctx context.Context, repo string, paths []string) ([]string, error) {
+	var flagged []string
+	for start := 0; start < len(paths); {
+		args := []string{"--no-optional-locks", "ls-files", "-v", "-z", "--"}
+		size := 0
+		end := start
+		for end < len(paths) && (end == start || size+len(paths[end]) < 64*1024) {
+			args = append(args, ":(literal)"+paths[end])
+			size += len(paths[end]) + len(":(literal)") + 1
+			end++
+		}
+		out, err := run(ctx, repo, "git", args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range strings.Split(out, "\x00") {
+			tag, path, ok := strings.Cut(entry, " ")
+			if !ok || len(tag) != 1 {
+				continue
+			}
+			if c := tag[0]; c == 'S' || (c >= 'a' && c <= 'z') {
+				flagged = append(flagged, path)
+			}
+		}
+		start = end
+	}
+	return flagged, nil
+}
+
 // ListUntrackedNestedRepositories lists the untracked, not-ignored directories
 // of the working tree that hold their own Git repository (a `.git` directory
 // or file), such as a clone made inside the checkout. Git never descends into

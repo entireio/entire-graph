@@ -786,6 +786,37 @@ mod alias_tests {
     }
 
     #[test]
+    fn symlink_alias_keeps_c_include_suffix_unambiguous() {
+        let mut inv = Inventory::default();
+        for (path, language, src) in [
+            ("src/include/foo.h", "C", "int foo(void);\n"),
+            (
+                "main.c",
+                "C",
+                "#include <include/foo.h>\nint main(void) { return foo(); }\n",
+            ),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.aliases
+            .insert("mirror/include/foo.h".into(), "src/include/foo.h".into());
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut out = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" {
+                out.push(r.to_id)
+            }
+        });
+        assert_eq!(out, ["file:src/include/foo.h"]);
+    }
+
+    #[test]
     fn symlink_alias_resolves_import_to_target() {
         assert_eq!(
             imports(&[("pkg/link.ts", "src/real.ts")]),

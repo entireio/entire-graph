@@ -376,7 +376,7 @@ func (c *blobComparison) stable() bool {
 }
 
 // worktreeLinksMatch reports whether every committed symlink is unchanged in
-// the working tree, by Git's own comparison: it already knows how a link is
+// the working tree, by Git's own comparison of the unflagged index entries: it already knows how a link is
 // checked out on this platform, including as a plain file when
 // core.symlinks=false.
 func worktreeLinksMatch(ctx context.Context, repo, tree string) bool {
@@ -392,6 +392,11 @@ func worktreeLinksMatch(ctx context.Context, repo, tree string) bool {
 	}
 	if len(paths) == 0 {
 		return true
+	}
+	// Git skips comparing a path flagged assume-unchanged or skip-worktree,
+	// so a flagged link cannot be shown unchanged; decline reuse.
+	if flagged, err := gitutil.IndexFlaggedPaths(ctx, repo, paths); err != nil || len(flagged) != 0 {
+		return false
 	}
 	changed, err := gitutil.ChangedFromTree(ctx, repo, tree, paths)
 	return err == nil && len(changed) == 0

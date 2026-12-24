@@ -43,6 +43,9 @@ func skipFixture(t *testing.T) string {
 	// secret rules and must never be named, nor searched for a name.
 	write(t, repo, "vendor/x/.env", "SECRET_TOKEN=Vend\n")
 	write(t, repo, "expert.mq5", "int OnInit() { return 0; }\n")
+	// .cl is Common Lisp's suffix; the companion declines an OpenCL kernel.
+	write(t, repo, "kernel.cl", "__kernel void scale(__global float *x) { x[0] *= 2; }\n")
+	write(t, repo, "tools.cl", "(defun tool () 1)\n")
 	write(t, repo, "app.min.js", "var a=1;"+strings.Repeat("a=a+1;", 4000)+"\n")
 	write(t, repo, "big.go", "package main\n\n"+strings.Repeat("// padding line\n", 300000))
 	git(t, repo, "add", "-A")
@@ -100,6 +103,7 @@ func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
 		"inner":               "nested_repository",
 		"scratch/clone":       "nested_repository",
 		"expert.mq5":          "unrecognized_extension",
+		"kernel.cl":           "unrecognized_extension",
 		"app.min.js":          "minified",
 		"big.go":              "size",
 	}
@@ -125,7 +129,7 @@ func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
 	}
 	text := runGraph(t, repo, "health")
 	for _, line := range []string{
-		"  Skipped paths: 11 (builtin_directory_rule: 3, minified: 1, nested_repository: 2, size: 1, submodule: 1, symlink: 2, unrecognized_extension: 1)",
+		"  Skipped paths: 12 (builtin_directory_rule: 3, minified: 1, nested_repository: 2, size: 1, submodule: 1, symlink: 2, unrecognized_extension: 2)",
 		"  expert.mq5 (unrecognized_extension)",
 		"  lib (submodule)",
 		"  inner (nested_repository)",
@@ -138,7 +142,7 @@ func TestHealthReportsEverySkippedPathByReason(t *testing.T) {
 		}
 	}
 	index := runGraph(t, repo, "index", "--format", "text")
-	if !strings.Contains(index, "11 path(s) skipped (builtin_directory_rule: 3,") {
+	if !strings.Contains(index, "12 path(s) skipped (builtin_directory_rule: 3,") {
 		t.Fatalf("index text missing skip summary:\n%s", index)
 	}
 }
@@ -229,6 +233,19 @@ func TestCommittedSymlinkImportResolvesToTarget(t *testing.T) {
 	}
 }
 
+// runGraphMiss is runGraph for a lookup expected to find nothing: the miss
+// is a no-match error, and the answer is still written to stdout.
+func runGraphMiss(t *testing.T, repo string, args ...string) string {
+	t.Helper()
+	var out, stderr bytes.Buffer
+	cache := filepath.Join(t.TempDir(), "cache")
+	err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}, Stdout: &out, Stderr: &stderr}, args)
+	if err == nil || !strings.Contains(err.Error(), "no ") {
+		t.Fatalf("%v: want a no-match error, got %v\n%s", args, err, stderr.String())
+	}
+	return out.String()
+}
+
 func TestLookupMissNamesSkippedFiles(t *testing.T) {
 	repo := skipFixture(t)
 	for _, args := range [][]string{
@@ -237,14 +254,14 @@ func TestLookupMissNamesSkippedFiles(t *testing.T) {
 		{"query", "--repo", repo, "--head", "--format", "agent", "--query"},
 	} {
 		t.Run(args[0], func(t *testing.T) {
-			text := runGraph(t, repo, append(args, "Vend")...)
+			text := runGraphMiss(t, repo, append(args, "Vend")...)
 			for _, want := range []string{`"Vend" appears in 3 file(s) the graph skips at HEAD`, "  vendor/x/v.go (builtin_directory_rule)"} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("miss output missing %q:\n%s", want, text)
 				}
 			}
 			// A name defined nowhere gets no mention.
-			if text := runGraph(t, repo, append(args, "Nowhere")...); strings.Contains(text, "the graph skips at HEAD") {
+			if text := runGraphMiss(t, repo, append(args, "Nowhere")...); strings.Contains(text, "the graph skips at HEAD") {
 				t.Fatalf("unrelated miss named skipped files:\n%s", text)
 			}
 		})
