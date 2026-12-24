@@ -1459,6 +1459,45 @@ class Base { function hit(){} private Wrong $client; }",
     }
 
     #[test]
+    fn unparsed_python_star_imports_are_reported_and_not_followed() {
+        let filler = "x = 1\n".repeat(4000);
+        let body = format!("from lib import *\n{filler}def caller():\n    return libFn()\n");
+        let mut caller = file("app.py", "Python", &body);
+        function(&mut caller, "caller", 4002);
+        let mut lib = file("lib.py", "Python", "def libFn():\n    return 1\n");
+        function(&mut lib, "libFn", 1);
+        let inv = Inventory {
+            files: vec![caller, lib],
+            full: true,
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        let mut calls = Vec::new();
+        let failures = resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push(r.to_id)
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        // The star import is not followed, and that is reported once.
+        assert!(!calls.iter().any(|to| to.ends_with("libFn")), "{calls:?}");
+        let reported: Vec<_> = failures
+            .iter()
+            .filter(|d| {
+                d.effect_on_semantic_completeness
+                    .contains("star imports of this file are not followed")
+            })
+            .collect();
+        assert_eq!(reported.len(), 1, "{failures:?}");
+        assert_eq!(reported[0].file_path, "app.py");
+        assert_eq!(reported[0].code, "E_PARSE_TIMEOUT");
+    }
+
+    #[test]
     fn unparsed_script_reports_its_unbound_call_fallback() {
         let body = format!("function bigHelper() {{}}\n{}", "var x = 1;\n".repeat(4000));
         let mut target = file("big.js", "JavaScript", &body);

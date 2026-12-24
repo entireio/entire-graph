@@ -1051,6 +1051,8 @@ async function shadow(work){ work() }"#,
             ("py4/caller.py", "pass; from lib import *\ndef semiCaller():\n    return semiHelper()"),
             ("nsx/outer.ts", "namespace NSO {\n  export function outerFn() { return 1; }\n}\nnamespace NSD.deep {\n  export function deepFn() { return 2; }\n}"),
             ("nsx/inner.ts", "namespace NSO.inner {\n  export function innerCall() { return outerFn(); }\n}\nnamespace NSD {\n  export function shallowCall() { return deepFn(); }\n}"),
+            ("nsx/spaced.ts", "namespace NSS . inner {\n  export function spacedHelper() { return 1; }\n}"),
+            ("nsx/unspaced.ts", "namespace NSS.inner {\n  export function spacedRun() { return spacedHelper(); }\n}"),
             ("pyc/a.py", "from b import *\ndef cycCaller():\n    return cycTarget()"),
             ("pyc/b.py", "from a import *\ndef cycTarget():\n    return 1"),
             ("pyn/x.py", "from y import loopName"),
@@ -1203,6 +1205,11 @@ async function shadow(work){ work() }"#,
                 ),
                 // A namespace nested in NSO sees NSO's members.
                 ("inner.ts:function:innerCall", "outer.ts:function:outerFn"),
+                // Whitespace around a namespace dot names the same path.
+                (
+                    "unspaced.ts:function:spacedRun",
+                    "spaced.ts:function:spacedHelper",
+                ),
                 // A star-import cycle terminates and still resolves.
                 ("a.py:function:cycCaller", "pyc/b.py:function:cycTarget"),
                 // A file that declares its own require is not CommonJS.

@@ -1642,7 +1642,8 @@ impl Scan {
                             if !inner.is_empty() {
                                 inner.push('.');
                             }
-                            inner.push_str(text(src, name));
+                            // namespace A . B is the same path as A.B.
+                            inner.extend(text(src, name).chars().filter(|c| !c.is_whitespace()));
                             facts
                                 .namespaces
                                 .push((inner.clone(), body.start()..body.end()));
