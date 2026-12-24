@@ -25,6 +25,9 @@ type indexFlags struct {
 	// Force rebuilds the committed-tree snapshot from scratch and overwrites the
 	// cache entry even when a valid one already exists for this tree.
 	Force bool
+	// Strict turns any structural failure into exit status ExitIncomplete,
+	// after the partial graph has been cached and reported as usual.
+	Strict bool
 }
 
 type indexResponse struct {
@@ -41,6 +44,9 @@ type indexResponse struct {
 	Warnings        []sem.ProviderWarning  `json:"warnings"`
 	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
 	Completeness    sem.CompletenessReport `json:"completeness"`
+	// SkippedPaths counts and lists, by reason, the committed paths the graph
+	// leaves out, including those with no partial failure of their own.
+	SkippedPaths sem.SkipReport `json:"skipped_paths"`
 }
 
 func runIndex(ctx context.Context, opts Options, args []string) error {
@@ -131,7 +137,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		bar.clear()
 	}
 	if err != nil {
-		return err
+		return explainMissingHead(ctx, repo, err)
 	}
 	warnings := header.Warnings
 	if warnings == nil {
@@ -156,8 +162,27 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		PartialFailures: partialFailures,
 		Completeness:    header.Completeness,
 	}
+	// The skip report is an account of the index, not part of it: a failure
+	// to list it is a warning, so the index result still reaches the caller.
+	response.SkippedPaths, err = sem.CommittedSkipReport(ctx, repo, header.Commit, snapOptions, partialFailures)
+	if err != nil {
+		response.SkippedPaths = sem.SkipReport{ByReason: map[string]int{}, Paths: []sem.SkippedPath{}}
+		response.Warnings = append(response.Warnings, sem.ProviderWarning{
+			Code:                 "W_SKIP_REPORT_UNAVAILABLE",
+			Severity:             "warning",
+			EffectOnCompleteness: "skipped paths could not be listed; skipped_paths may be incomplete",
+			Detail:               err.Error(),
+		})
+	}
+	command := "index"
 	if health {
-		return writeHealth(opts.Stdout, response, outputText, flags.Force)
+		command = "health"
+	}
+	if health {
+		if err := writeHealth(opts.Stdout, response, outputText, flags.Force); err != nil {
+			return err
+		}
+		return strictIndexOutcome(command, flags.Strict, response)
 	}
 	if flags.Report != "" {
 		// writeOutputFile, not os.WriteFile: --report names a path anywhere on the
@@ -170,11 +195,42 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		}
 	}
 	if outputText {
-		return writeIndexText(opts.Stdout, response, flags.Report)
+		err = writeIndexText(opts.Stdout, response, flags.Report)
+	} else {
+		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
+		encoder.SetEscapeHTML(false)
+		err = encoder.Encode(response)
 	}
-	encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
-	encoder.SetEscapeHTML(false)
-	return encoder.Encode(response)
+	if err != nil {
+		return err
+	}
+	return strictIndexOutcome(command, flags.Strict, response)
+}
+
+// strictIndexOutcome is the --strict verdict on a graph that has already been
+// built, cached and reported: any file the graph tried and failed to analyze,
+// or a health status other than "ok", is a structural failure. Intentional
+// skips (oversized or minified files the graph chose not to open) are not.
+func strictIndexOutcome(command string, strict bool, response indexResponse) error {
+	if !strict {
+		return nil
+	}
+	failed := make(map[string]bool)
+	for _, failure := range response.PartialFailures {
+		if !sem.IsIntentionalSkip(failure.Code) {
+			failed[failure.FilePath] = true
+		}
+	}
+	status := response.Completeness.Health.Status
+	if len(failed) == 0 && (status == "" || status == "ok") {
+		return nil
+	}
+	if status == "" {
+		status = "unknown"
+	}
+	return &ResultError{Code: ExitIncomplete, Reason: termsafe.Line(fmt.Sprintf(
+		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)",
+		command, status, len(failed)))}
 }
 
 // indexTextPartialFailures caps how many unparsed files the summary names before it defers the rest
@@ -252,6 +308,19 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)
 		}
 	}
+	if n := r.SkippedPaths.Total; n > 0 {
+		fmt.Fprintf(w, "  %d path(s) skipped%s:\n", n, skipReasonCounts(r.SkippedPaths))
+		shown := r.SkippedPaths.Paths
+		if len(shown) > indexTextPartialFailures {
+			shown = shown[:indexTextPartialFailures]
+		}
+		for _, skipped := range shown {
+			fmt.Fprintf(w, "      %s (%s)\n", termsafe.Line(skipped.Path), termsafe.Line(skipped.Reason))
+		}
+		if remaining := n - len(shown); remaining > 0 {
+			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)
+		}
+	}
 	if reportPath != "" {
 		fmt.Fprintf(w, "  report written to %s\n", reportPath)
 	}
@@ -307,6 +376,8 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 			flags.Format, index = value, next
 		case "--force":
 			flags.Force = true
+		case "--strict":
+			flags.Strict = true
 		case "--head", "--no-network":
 			// Indexing is always local-only and always targets committed HEAD.
 		case "--worktree":

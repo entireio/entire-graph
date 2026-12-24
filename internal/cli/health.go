@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
@@ -19,7 +20,7 @@ func runHealth(ctx context.Context, opts Options, args []string) error {
 			indexArgs = append(indexArgs, "--format", "json")
 		case "--refresh":
 			indexArgs = append(indexArgs, "--force")
-		case "--head", "--no-network":
+		case "--head", "--no-network", "--strict":
 			indexArgs = append(indexArgs, args[i])
 		case "--repo", "--profile", "--cache-dir", "--format", "--ignore-file", "--include-file":
 			value, next, err := searchFlagValue(args, i)
@@ -93,6 +94,7 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 	fmt.Fprintf(out, "  Revision: %s; tree: %s; profile: %s\n", termsafe.Line(r.Commit), termsafe.Line(r.Tree), termsafe.Line(r.Profile))
 	fmt.Fprintf(out, "  Cache freshness: %s (%d ms)\n", r.CacheFreshness, r.IndexLatencyMS)
 	fmt.Fprintf(out, "  Intentional source skips: %d\n", h.IntentionalSkippedFiles)
+	fmt.Fprintf(out, "  Skipped paths: %d%s\n", r.SkippedPaths.Total, skipReasonCounts(r.SkippedPaths))
 	fmt.Fprintln(out, "Languages (eligible source files):")
 	languages := make([]string, 0, len(h.Languages))
 	for language := range h.Languages {
@@ -126,6 +128,17 @@ func writeHealth(out io.Writer, index indexResponse, text, refresh bool) error {
 	for _, failure := range r.IntentionalSkips {
 		writeHealthDiagnostic(out, failure)
 	}
+	fmt.Fprintln(out, "Skipped paths:")
+	shown := r.SkippedPaths.Paths
+	if len(shown) > healthTextSkippedPaths {
+		shown = shown[:healthTextSkippedPaths]
+	}
+	for _, skipped := range shown {
+		writeSkippedPath(out, skipped)
+	}
+	if remaining := r.SkippedPaths.Total - len(shown); remaining > 0 {
+		fmt.Fprintf(out, "  %d more — run with --json for the list\n", remaining)
+	}
 	for _, warning := range r.Warnings {
 		fmt.Fprintf(out, "  Warning %s %s: %s %s\n", termsafe.Line(warning.Code), termsafe.Line(warning.FilePath), termsafe.Line(warning.EffectOnCompleteness), termsafe.Line(warning.Detail))
 	}
@@ -136,5 +149,61 @@ func writeHealthDiagnostic(out io.Writer, failure sem.PartialFailure) {
 	fmt.Fprintf(out, "  %s (%s): %s\n", termsafe.Line(failure.FilePath), termsafe.Line(failure.Code), termsafe.Line(failure.EffectOnCompleteness))
 	if failure.Detail != "" {
 		fmt.Fprintf(out, "    %s\n", termsafe.Line(failure.Detail))
+	}
+}
+
+// healthTextSkippedPaths caps the skipped paths health text names; the
+// counts by reason above it cover every one.
+const healthTextSkippedPaths = 50
+
+// skipReasonCounts renders " (reason: n, ...)" in reason order, or "" when
+// nothing was skipped.
+func skipReasonCounts(report sem.SkipReport) string {
+	if report.Total == 0 {
+		return ""
+	}
+	reasons := make([]string, 0, len(report.ByReason))
+	for reason := range report.ByReason {
+		reasons = append(reasons, reason)
+	}
+	sort.Strings(reasons)
+	parts := make([]string, len(reasons))
+	for i, reason := range reasons {
+		parts[i] = fmt.Sprintf("%s: %d", reason, report.ByReason[reason])
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
+}
+
+func writeSkippedPath(out io.Writer, skipped sem.SkippedPath) {
+	fmt.Fprintf(out, "  %s (%s)", termsafe.Line(skipped.Path), termsafe.Line(skipped.Reason))
+	if skipped.Detail != "" {
+		fmt.Fprintf(out, ": %s", termsafe.Line(skipped.Detail))
+	}
+	fmt.Fprintln(out)
+}
+
+// skippedMentions is the best-effort hint for a lookup that matched nothing:
+// the skipped committed files that contain name. A failure to compute it
+// leaves the answer as it was.
+func skippedMentions(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, name string) []sem.SkippedPath {
+	mentions, err := sem.SkippedNameMentions(ctx, repo, sem.ProviderSnapshotOptions{
+		NoNetwork:    true,
+		IgnoreFiles:  ignoreFiles,
+		IncludeFiles: includeFiles,
+		Profile:      profile,
+	}, name)
+	if err != nil {
+		return nil
+	}
+	return mentions
+}
+
+func writeSkippedMentions(out io.Writer, name string, mentions []sem.SkippedPath) {
+	if len(mentions) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "%q appears in %d file(s) the graph skips at HEAD, so it may be defined there:\n", termsafe.Line(name), len(mentions))
+	for _, m := range mentions {
+		fmt.Fprintf(out, "  %s (%s)\n", termsafe.Line(m.Path), termsafe.Line(m.Reason))
 	}
 }

@@ -85,6 +85,15 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	if p.scip != nil {
 		header["scip_sites"] = true
 	}
+	// Committed symlinks to listed files, so imports through a link resolve to
+	// the file it names. Omitted when there are none.
+	if len(sc.aliases) > 0 {
+		aliases := make(map[string]string, len(sc.aliases))
+		for link, target := range sc.aliases {
+			aliases[rustWirePath(link)] = rustWirePath(target)
+		}
+		header["aliases"] = aliases
+	}
 	if err := enc.Encode(header); err != nil {
 		return err
 	}
@@ -292,6 +301,16 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 	return append(merged, cached...)
 }
 
+// TSConfigParseCode is the partial failure the Rust engine reports for a
+// tsconfig or jsconfig that a source depends on but that is not valid JSON
+// with comments. Its aliases are lost for every source the config governs.
+const TSConfigParseCode = "E_TSCONFIG_PARSE"
+
+// TSConfigPatternLimitCode is the partial failure the Rust engine reports for
+// a tsconfig or jsconfig whose include or exclude patterns exceed the limits;
+// the patterns over them are not applied.
+const TSConfigPatternLimitCode = "E_TSCONFIG_PATTERN_LIMIT"
+
 type rustDiagnostics struct {
 	Failures []PartialFailure
 	Warnings []ProviderWarning
@@ -391,10 +410,13 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths, dartPaths []string
+	var goPaths, rustPaths, dartPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
+		}
+		if jsImporterExtension(filepath.Ext(r.path)) {
+			jsPaths = append(jsPaths, r.path)
 		}
 		switch r.language {
 		case "Go":
@@ -409,5 +431,5 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			selected[r.path] = true
 		}
 	}
-	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, selected, read, send)
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, jsPaths, selected, read, send)
 }

@@ -129,6 +129,8 @@ pub struct Inventory {
     pub scope_timeout: Option<(u64, String)>,
     pub full: bool,
     pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Committed symlinks the host resolved to a listed file: link -> target.
+    pub aliases: std::collections::BTreeMap<String, String>,
     pub root: String,
     pub key: String,
     pub commit: String,

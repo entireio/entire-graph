@@ -146,6 +146,9 @@ type defResponse struct {
 	IndexLatencyMS   int64                  `json:"index_latency_ms"`
 	QueryLatencyMS   int64                  `json:"query_latency_ms"`
 	TotalLatencyMS   int64                  `json:"total_latency_ms"`
+	// SkippedMentions names skipped files that contain the asked-for name
+	// when no declaration matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
 }
 
 func runDef(ctx context.Context, opts Options, args []string) error {
@@ -209,6 +212,9 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// not need go to the names after it.
 	jsonRemaining := flags.MaxContextBytes
 	var jsonUnfit []string
+	// outcome is the exit status the answers add up to: the first miss, else the first ambiguous name.
+	var outcome error
+	outcomeCode := 0
 	// endsLine tracks whether the text written so far ends a line, so the warning lines after it start
 	// one even when a tiny budget cut the last answer mid-line.
 	endsLine := true
@@ -216,11 +222,19 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		query := flags
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
+		if len(response.Declarations) == 0 {
+			response.SkippedMentions = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, symbol)
+		}
 		response.Overlay = snapshot.Overlay
 		response.IndexCacheHit = cacheHit
 		response.IndexLatencyMS = indexLatency.Milliseconds()
 		response.QueryLatencyMS = time.Since(queryStarted).Milliseconds()
 		response.TotalLatencyMS = time.Since(totalStarted).Milliseconds()
+		if err := symbolLookupOutcome("def", symbol, response.DeclarationTotal, response.FuzzyMatchKind != ""); err != nil {
+			if code := ExitCode(err); outcome == nil || (code == ExitNoMatch && outcomeCode != ExitNoMatch) {
+				outcome, outcomeCode = err, code
+			}
+		}
 		switch flags.Format {
 		case "json":
 			share := nameBudget
@@ -288,7 +302,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		return fmt.Errorf("def --max-context-bytes %d left no room for the JSON answer to %d of %d names (%s); the others were written. Raise it, ask for fewer names, or pass 0 for no limit",
 			flags.MaxContextBytes, len(jsonUnfit), len(symbols), termsafe.Line(strings.Join(jsonUnfit, ", ")))
 	}
-	return nil
+	return outcome
 }
 
 // defEndsLine reports whether output written after `written` starts a line; an empty write leaves
@@ -1252,6 +1266,7 @@ func renderDefText(response defResponse, limit int) []byte {
 	var buffer strings.Builder
 	if len(response.Declarations) == 0 {
 		writeNoFocusMatch(&buffer, response.Query, "", 0)
+		writeSkippedMentions(&buffer, response.Query, response.SkippedMentions)
 		return []byte(buffer.String())
 	}
 	// A fuzzy answer says so, once, above the cards. Silently returning a different symbol's

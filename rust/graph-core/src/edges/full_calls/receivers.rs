@@ -12,6 +12,7 @@ use variables::{Source, Variables};
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
+const INTERFACE_IMPL: &str = "interface-typed receiver call carried to an implementing method";
 // Both scans operate on byte-preserving masked text. A dot before a
 // receiver selects a property (including optional access), except for spread.
 fn selector_prefix(prefix: &str) -> bool {
@@ -88,25 +89,141 @@ impl<'a> Index<'a> {
         None
     }
     fn implementation(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
+        match self.descendant_methods(owner, name, 1, |_| true)[..] {
+            [only] => Some(only),
+            _ => None,
+        }
+    }
+    /// Every distinct method a call through the interface `owner` can
+    /// dispatch to, excluding `declared`. Empty past the fan-out cap, where
+    /// a guess at the target is worth less than no edge, and for a static
+    /// method, which does not dispatch.
+    fn implementations(
+        &self,
+        owner: &str,
+        name: &str,
+        declared: Option<&Symbol>,
+    ) -> Vec<&'a Symbol> {
+        if declared.is_some_and(is_static) {
+            return Vec::new();
+        }
+        let mut result = self.descendant_methods(owner, name, INTERFACE_FANOUT_CAP, |m| {
+            declared.is_none_or(|d| d.id != m.id) && !m.bodyless && !is_static(m)
+        });
+        if result.len() > INTERFACE_FANOUT_CAP {
+            return Vec::new();
+        }
+        result.sort_by(|a, b| a.id.cmp(&b.id));
+        result
+    }
+    /// The distinct methods named `name` that the subtypes of `owner`
+    /// declare or inherit and `keep` accepts. The walk stops at the first
+    /// one past `limit`, so a caller that rejects more than `limit` targets
+    /// pays for `limit + 1` of them, however many subtypes there are.
+    fn descendant_methods(
+        &self,
+        owner: &str,
+        name: &str,
+        limit: usize,
+        keep: impl Fn(&Symbol) -> bool,
+    ) -> Vec<&'a Symbol> {
         let mut stack = vec![(owner, 0)];
         let mut seen = HashSet::new();
-        let mut result: Option<&Symbol> = None;
+        let mut ids = HashSet::new();
+        let mut result: Vec<&Symbol> = Vec::new();
         while let Some((o, depth)) = stack.pop() {
             if depth > 16 || !seen.insert(o) {
                 continue;
             }
             for &child in self.children.get(o).into_iter().flatten() {
+                #[cfg(test)]
+                DESCENDANT_LOOKUPS.with(|n| n.set(n.get() + 1));
                 if let Some((m, _)) = self.lookup(child, name) {
-                    if result.is_some_and(|s| s.id != m.id) {
-                        return None;
+                    if keep(m) && ids.insert(m.id.as_str()) {
+                        result.push(m);
+                        if result.len() > limit {
+                            return result;
+                        }
                     }
-                    result = Some(m);
                 }
                 stack.push((child, depth + 1));
             }
         }
         result
     }
+    /// A Java or Kotlin interface method with a body that `owner` inherits
+    /// without redefining it. Only the most specific declarations count, so
+    /// an abstract redeclaration in a subinterface hides the default it
+    /// overrides; exactly one remaining default resolves.
+    fn interface_default(&self, owner: &str, name: &str) -> Option<&'a Symbol> {
+        let mut queue = std::collections::VecDeque::from([(owner, 0)]);
+        let mut seen = HashSet::new();
+        let mut declared: Vec<(&str, &Symbol)> = Vec::new();
+        while let Some((o, depth)) = queue.pop_front() {
+            if depth > 32 || !seen.insert(o) {
+                continue;
+            }
+            if depth > 0 && self.interfaces.contains(o) {
+                if let Some(m) = self
+                    .methods
+                    .get(o)
+                    .and_then(|m| m.get(name))
+                    .filter(|m| !is_static(m))
+                {
+                    declared.push((o, *m));
+                    continue;
+                }
+            }
+            for &next in self.supers.get(o).into_iter().flatten() {
+                queue.push_back((next, depth + 1));
+            }
+        }
+        let specific: Vec<_> = declared
+            .iter()
+            .filter(|(o, _)| {
+                !declared
+                    .iter()
+                    .any(|(other, _)| other != o && self.extends(other, o))
+            })
+            .map(|(_, m)| *m)
+            .collect();
+        let [only] = specific[..] else {
+            return None;
+        };
+        let default = match only.language.as_str() {
+            "Java" => re!(r"\bdefault\s").is_match(&only.signature),
+            _ => !only.bodyless,
+        };
+        default.then_some(only)
+    }
+    /// Whether `ancestor` is a supertype of `owner`, at any distance.
+    fn extends(&self, owner: &str, ancestor: &str) -> bool {
+        let mut stack = vec![(owner, 0)];
+        let mut seen = HashSet::new();
+        while let Some((o, depth)) = stack.pop() {
+            if depth > 32 || !seen.insert(o) {
+                continue;
+            }
+            for &next in self.supers.get(o).into_iter().flatten() {
+                if next == ancestor {
+                    return true;
+                }
+                stack.push((next, depth + 1));
+            }
+        }
+        false
+    }
+}
+// Past this many implementations an interface call is left at the
+// interface method, as the Go resolver does.
+const INTERFACE_FANOUT_CAP: usize = 8;
+#[cfg(test)]
+thread_local! {
+    // Subtypes examined by descendant_methods, so tests can bound its work.
+    pub(super) static DESCENDANT_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+fn is_static(method: &Symbol) -> bool {
+    re!(r"(?:^|\s)static\s").is_match(&method.signature)
 }
 #[derive(Clone, Copy)]
 struct Site<'a> {
@@ -948,6 +1065,30 @@ impl<'a> Calls<'a> {
                     .map(|m| (m, false));
                 confidence = confidence.min(0.72);
                 reason = UNIQUE_IMPL;
+                // TypeScript records no method for an interface member, so a
+                // call through it can only land on the implementations.
+                if resolved.is_none() && idx.interfaces.contains(container) {
+                    let targets = idx.implementations(container, call.method, None);
+                    for &to in targets.iter().filter(|to| to.id != from.id) {
+                        emit(call.call(
+                            from,
+                            to,
+                            confidence.min(0.7),
+                            INTERFACE_IMPL,
+                            "type_inferred",
+                        ));
+                    }
+                    if !targets.is_empty() {
+                        call.resolved = true;
+                        continue;
+                    }
+                }
+            }
+            if resolved.is_none() && matches!(from.language.as_str(), "Java" | "Kotlin") {
+                if let Some(default) = idx.interface_default(container, call.method) {
+                    resolved = Some((default, true));
+                    reason = "method call resolved to an interface default method";
+                }
             }
             let Some((method, inherited)) = resolved else {
                 continue;
@@ -963,6 +1104,23 @@ impl<'a> Calls<'a> {
                 reason = &inherited_reason;
             }
             emit(call.call(from, method, confidence, reason, "type_inferred"));
+            if matches!(
+                from.language.as_str(),
+                "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
+            ) && idx.interfaces.contains(container)
+            {
+                for to in idx.implementations(container, call.method, Some(method)) {
+                    if to.id != from.id {
+                        emit(call.call(
+                            from,
+                            to,
+                            confidence.min(0.7),
+                            INTERFACE_IMPL,
+                            "type_inferred",
+                        ));
+                    }
+                }
+            }
             if from.language == "TypeScript" && method.signature.trim().starts_with("abstract ") {
                 if let Some(imp) = idx
                     .implementation(container, call.method)
@@ -1477,3 +1635,5 @@ mod tests {
 
 #[cfg(test)]
 mod declared_tests;
+#[cfg(test)]
+mod dispatch_tests;

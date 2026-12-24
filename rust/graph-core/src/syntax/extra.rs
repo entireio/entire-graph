@@ -907,6 +907,7 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
                 return e;
             }
         }
+        Language::Hcl => return super::hcl::adjust(row, src, e),
         Language::Cue => {
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))

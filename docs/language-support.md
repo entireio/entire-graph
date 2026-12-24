@@ -108,12 +108,65 @@ including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
 and hashes; genuinely malformed files still surface as partial failures.
 
+With the default Rust engine, JavaScript, TypeScript and Vue imports resolve
+path aliases and `baseUrl` from the nearest `tsconfig.json` above each source
+file, or `jsconfig.json` when that folder has no `tsconfig.json`. Configs are
+read as JSON with comments and trailing commas, follow relative `extends`
+chains, and expand a leading `${configDir}`. A solution config (`"files": []`
+with no `include`, an empty one, or only invalid patterns) defers to the project in its `references` whose `files`,
+`include` and `exclude` list the file, following a referenced solution config
+to the projects it references. As in TypeScript, a config with no `exclude`
+in its `extends` chain excludes its effective `outDir` and `declarationDir`.
+A config a source depends on that
+cannot be parsed produces an `E_TSCONFIG_PARSE` partial failure naming it.
+That includes a referenced project in or above the file's folder, because
+whether it lists the file cannot be told; its aliases are not used. A
+reference to a missing file is skipped, as TypeScript builds the other
+references. A config applies at most 256 `include` and 256 `exclude`
+patterns, each at most 256 bytes long, and excludes an implicit `outDir` or
+`declarationDir` only when it is at most 256 bytes long; the rest are
+skipped. They are reported as an `E_TSCONFIG_PATTERN_LIMIT` partial failure
+naming the config when that config governs a source, or when a solution
+config governing a source references it.
+`extends` from a package in `node_modules` is not followed. The Go fallback
+reads only the repository-root config.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
+
+With the default Rust engine, in the full profile, signature type edges
+(`USES_TYPE`, `PARAM_TYPE` and `RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
+one enclosing it, in TypeScript, Java, C#, Go, Rust, Kotlin, Scala, C++, Swift
+and Python. This covers Go receiver type arguments such as `Queue[K, V]`,
+C++ `template` parameters and Python `TypeVar` names. Names hidden from a
+nested declaration still resolve: a Java static member, a type declared inside
+the declaration, a Python class's own member in its methods, a qualified
+`module.T` and a TypeScript `typeof T`. A name is the parameter only where the
+parameter is in scope: the base type of a Go receiver `Box[Box]`, a TypeScript
+variable annotation before a generic initializer, and a Python annotation
+before the `TypeVar` assignment name the real type. Go methods on generic
+types are named after the receiver type, such as `Queue.Push`. The frozen Go
+engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
+
+## Overrides and interface calls
+
+In the full profile, a method that redefines a method of a supertype gets an
+`OVERRIDES` edge to the nearest declaration up the hierarchy, even when an
+intermediate class does not redeclare it (confidence 0.8, against 0.85 for a
+direct supertype). A call through a receiver typed as an interface links to
+the interface method and also, at confidence 0.7 or less, to each implementing
+method. This applies in Java, Kotlin, C# and Python, where a class based on
+`Protocol`, `ABC` or `metaclass=ABCMeta` counts as an interface, and in
+TypeScript, which records no method for an interface member, so the call links
+only to the implementations. Go already did this. Above eight implementations
+no implementation edge is emitted. A call through a concrete base class links
+only to the base method. In Java and Kotlin, a call on a class that inherits an
+interface default method links to that method when exactly one supertype
+supplies it.
 
 ## Astro and Svelte
 

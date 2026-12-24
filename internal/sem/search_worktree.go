@@ -78,7 +78,12 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	}
 	ignores.nested = vendor.byDir
 	headLedger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
-	paths = filterIgnoredPaths(filterVendoredPaths(paths, vendor), ignores, headLedger)
+	paths = filterIgnoredPaths(filterVendoredPaths(paths, anyReincludes{vendor, ignores}), ignores, headLedger)
+	// A committed symlink can resolve an import (see resolveTreeLinks), so a
+	// link retargeted or removed in the worktree must decline reuse.
+	if !worktreeLinksMatch(ctx, abs, tree) {
+		return nil
+	}
 	if _, warnings := capSourceFiles(paths, options.MaxFiles); len(warnings) != 0 {
 		return nil
 	}
@@ -105,9 +110,10 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 
 	check := blobComparison{route: newLanguageRouter(), ctx: ctx, root: root, blobs: blobs, remaining: maxVerificationBytes,
 		seen: make(map[string]os.FileInfo), buf: make([]byte, 64<<10), edited: make(map[string]string)}
-	var goFiles, rustFiles, cargoFiles, dartFiles []string
+	var goFiles, rustFiles, cargoFiles, dartFiles, jsFiles []string
 	for _, path := range paths {
 		if jsImporterExtension(filepath.Ext(path)) {
+			jsFiles = append(jsFiles, path)
 			var source bytes.Buffer
 			if blobs[path].Size > maxVerificationInputBytes || !check.source(path, &source) ||
 				!check.scriptInputs(path, source.String()) {
@@ -149,7 +155,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		}
 	}
 	if !check.optional(".gitignore") || !check.optional(graphIgnoreFileName) ||
-		!check.manifests(goFiles, rustFiles, cargoFiles, dartFiles) {
+		!check.manifests(goFiles, rustFiles, cargoFiles, dartFiles, jsFiles) {
 		return nil
 	}
 
@@ -312,7 +318,7 @@ func (c *blobComparison) scriptInputs(path, source string) bool {
 	return true
 }
 
-func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles []string) bool {
+func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles, jsFiles []string) bool {
 	valid := true
 	read := func(path string) (string, bool) {
 		if !valid || c.ctx.Err() != nil {
@@ -331,7 +337,7 @@ func (c *blobComparison) manifests(goFiles, rustFiles, cargoFiles, dartFiles []s
 	// The Rust import resolver probes crate roots even when excluded from
 	// the source list. Their pub use aliases can redirect an included call.
 	// Decline tracked exclusions and check missing paths again in stable.
-	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, dartFiles, nil, read, func(path, data string) error {
+	err := visitManifestInputs(c.ctx, goFiles, rustFiles, cargoFiles, dartFiles, jsFiles, nil, read, func(path, data string) error {
 		if !valid || filepath.Base(path) != "Cargo.toml" || parseCargoPackageName(data) == "" {
 			return nil
 		}
@@ -367,4 +373,31 @@ func (c *blobComparison) stable() bool {
 		}
 	}
 	return c.ctx.Err() == nil
+}
+
+// worktreeLinksMatch reports whether every committed symlink is unchanged in
+// the working tree, by Git's own comparison of the unflagged index entries: it already knows how a link is
+// checked out on this platform, including as a plain file when
+// core.symlinks=false.
+func worktreeLinksMatch(ctx context.Context, repo, tree string) bool {
+	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree)
+	if err != nil {
+		return false
+	}
+	var paths []string
+	for _, link := range links {
+		if !link.Submodule {
+			paths = append(paths, link.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return true
+	}
+	// Git skips comparing a path flagged assume-unchanged or skip-worktree,
+	// so a flagged link cannot be shown unchanged; decline reuse.
+	if flagged, err := gitutil.IndexFlaggedPaths(ctx, repo, paths); err != nil || len(flagged) != 0 {
+		return false
+	}
+	changed, err := gitutil.ChangedFromTree(ctx, repo, tree, paths)
+	return err == nil && len(changed) == 0
 }
