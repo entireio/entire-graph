@@ -25,6 +25,9 @@ type setupMark int
 const (
 	setupMarkDone setupMark = iota
 	setupMarkSkipped
+	// setupMarkWarn settles a row that needs the person's attention: setup did its part, but
+	// something it found will keep the step from working or has cost them something.
+	setupMarkWarn
 )
 
 // setupTitleWidth fits the widest phase title, "agent instructions".
@@ -63,6 +66,8 @@ func (u *setupUI) glyph(mark setupMark) string {
 	switch mark {
 	case setupMarkSkipped:
 		plain, ascii, color = "−", "-", palette.Muted
+	case setupMarkWarn:
+		plain, ascii, color = "!", "!", palette.Warning
 	default:
 		plain, ascii, color = "✓", "+", palette.Success
 	}

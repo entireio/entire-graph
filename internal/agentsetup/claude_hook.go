@@ -72,8 +72,8 @@ exit 0`
 const subagentHookTimeoutSeconds = 10
 
 // ClaudeLocalSettings is where setup registers the hook. settings.local.json, not
-// settings.json: it is intended to stay per-user and untracked. The installer
-// does not change gitignore policy; docs/agents.md explains how to ignore it.
+// settings.json: it is intended to stay per-user and untracked, and setup adds it
+// to the repository's info/exclude when no ignore rule matches it.
 const ClaudeLocalSettings = ".claude/settings.local.json"
 
 // maxClaudeSettingsBytes bounds the settings read. A settings file is a few KiB.
