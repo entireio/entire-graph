@@ -148,14 +148,13 @@ func openSnapshotLineReader(
 		} else {
 			content, ok, readErr = batch.ReadFile(relPath)
 		}
-		if readErr != nil || !ok || strings.IndexByte(content, 0) >= 0 {
+		if readErr != nil || !ok {
 			cache[relPath] = nil
 			return nil, false
 		}
-
-		lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+		lines, ok := sourceLines([]byte(content))
 		cache[relPath] = lines
-		return lines, true
+		return lines, ok
 	}
 	closeReaders := func() error {
 		return errors.Join(batch.Close(), limited.Close())
@@ -264,10 +263,21 @@ func readRepoFileLines(repoRoot, relPath string) ([]string, bool) {
 	// Bound the read by the same ceiling rather than trusting the stat: the file
 	// can grow between the two calls.
 	content, err := io.ReadAll(io.LimitReader(file, callSiteMaxFileBytes+1))
-	if err != nil || int64(len(content)) > callSiteMaxFileBytes || bytes.IndexByte(content, 0) >= 0 {
+	if err != nil || int64(len(content)) > callSiteMaxFileBytes {
 		return nil, false
 	}
-	return strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n"), true
+	return sourceLines(content)
+}
+
+// sourceLines decodes a file the way the parser did (sem.DecodeSource), so a
+// quoted UTF-16 or Windows-1252 body reads as its symbols do. A file that
+// cannot be decoded, or holds NUL bytes once decoded, is binary: no lines.
+func sourceLines(content []byte) ([]string, bool) {
+	text, err := sem.DecodeSource(content)
+	if err != nil || bytes.IndexByte(text, 0) >= 0 {
+		return nil, false
+	}
+	return strings.Split(strings.ReplaceAll(string(text), "\r\n", "\n"), "\n"), true
 }
 
 // Tag locations are exact, including kebab-case components and multiline

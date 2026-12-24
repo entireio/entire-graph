@@ -171,6 +171,42 @@ mod tests {
             .collect()
     }
 
+    // The Go host decodes displayed source by the same rule and runs the
+    // same cases (TestDecodeSourceSharedCases).
+    #[test]
+    fn shared_cases_match_the_host() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            input_hex: String,
+            want: Option<String>,
+            error: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Cases {
+            cases: Vec<Case>,
+        }
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../internal/sem/testdata/source_encodings.json"
+        ))
+        .unwrap();
+        assert!(cases.cases.len() > 10);
+        for case in cases.cases {
+            let input: Vec<u8> = (0..case.input_hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&case.input_hex[i..i + 2], 16).unwrap())
+                .collect();
+            match (decode(&input), &case.want, &case.error) {
+                (Ok(None), None, None) => {}
+                (Ok(Some(got)), Some(want), None) => {
+                    assert_eq!(String::from_utf8(got).unwrap(), *want, "{}", case.name)
+                }
+                (Err(got), None, Some(want)) => assert!(got.contains(want), "{}: {got}", case.name),
+                (got, _, _) => panic!("{}: {got:?}", case.name),
+            }
+        }
+    }
+
     #[test]
     fn utf16_with_a_byte_order_mark_decodes_to_its_utf8_twin() {
         for le in [true, false] {

@@ -150,3 +150,29 @@ func TestRustDiffDecodesSourceEncodings(t *testing.T) {
 		t.Errorf("warnings = %+v, want %s for unassigned.py", result.Warnings, UnsupportedEncodingCode)
 	}
 }
+
+// A working tree large enough for Git's index preselection still finds a
+// UTF-16 source by its decoded terms: Git cannot match them in its bytes.
+func TestSearchLargeWorktreeFindsByteOrderMarkedSource(t *testing.T) {
+	repo := t.TempDir()
+	initRepo(t, repo)
+	for index := 0; index < minGitGrepPreselectionFiles; index++ {
+		writeFile(t, repo, fmt.Sprintf("filler/file_%05d.go", index), "package filler\n")
+	}
+	source := "class LeBox:\n    def measure_le(self):  # Größe €\n        return 1\n"
+	writeFile(t, repo, "le.py", string(utf16WithMark(source, binary.LittleEndian)))
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "large worktree")
+	response, err := SearchRepository(t.Context(), repo, "test", "measure_le", SearchOptions{
+		Worktree: true, Profile: ProfileSyntaxOnly, TopK: 5, MaxIndexedFiles: 2, DisableCache: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") {
+		t.Fatalf("expected the large worktree path: %+v", response.Stats)
+	}
+	if len(response.Results) == 0 || response.Results[0].FilePath != "le.py" || !strings.Contains(response.Results[0].Snippet, "# Größe €") {
+		t.Fatalf("results = %+v", response.Results)
+	}
+}

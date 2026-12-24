@@ -1571,7 +1571,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		defer closeSource()
 	}
 	queryReads := &searchContentReadTracker{read: read}
-	read = cachedContentReader(queryReads.Read)
+	read = cachedContentReader(decodedContentReader(queryReads.Read))
 	// The repository-wide literal lookup two blocks share. It reuses the per-term posting lists
 	// preselection already built, so it adds no corpus pass; see search_needle.go for the three
 	// sources and why it answers nothing when none of them is exact.
@@ -2791,6 +2791,11 @@ func preselectSearchFiles(
 	coldCompleteFollows := options.coldCompleteEligible && source.commit != "" &&
 		coldCompleteSnapshotFits(len(source.paths))
 	grepPatterns, grepSafe := searchGitGrepPatterns(q.terms)
+	if grepSafe {
+		// A UTF-16 or UTF-32 source spells no term in these bytes; its
+		// byte-order mark makes Git list it, and the scorer reads it decoded.
+		grepPatterns = append(grepPatterns, sourceByteOrderMarks...)
+	}
 	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string
 		var grepErr error
@@ -2799,7 +2804,7 @@ func preselectSearchFiles(
 		// exact corpus statistics.
 		matchesEveryTermFile := false
 		if len(q.inferredAbbreviations) > 0 {
-			validationRead := source.read
+			validationRead := decodedContentReader(source.read)
 			if limit := resolveMaxParseBytes(options.MaxParseBytes); limit > 0 && limit < defaultMaxParseBytes {
 				// Preindexed lexical results may exceed a caller-lowered parser
 				// limit. Validate conservative alias hits with the same bounded
@@ -2809,7 +2814,7 @@ func preselectSearchFiles(
 					return selection, err
 				}
 				defer closeRead()
-				validationRead = read
+				validationRead = decodedContentReader(read)
 			}
 			allowed := map[string]bool{}
 			for _, path := range source.paths {
@@ -3046,6 +3051,28 @@ func preselectSearchFiles(
 				}
 			}
 		}
+		if grepErr == nil {
+			// Git's term scan cannot see the terms of a UTF-16 or UTF-32
+			// source, so a file with a byte-order mark is matched against
+			// every term on its decoded text.
+			gitIndexPasses++
+			var marked []string
+			marked, grepErr = gitutil.GrepWorktreePathsIncludingBinary(ctx, source.absRepo, sourceByteOrderMarks)
+			for _, filePath := range marked {
+				if grepErr != nil || !allowed[filePath] || fullyScanned[filePath] {
+					continue
+				}
+				content, ok := source.read(filePath)
+				if !ok {
+					continue
+				}
+				selection.filesContentRead++
+				if decoded := decodeSourceText(content); decoded != content {
+					grepErr = record(gitutil.GrepMatch{Path: filePath, Text: decoded})
+					fullyScanned[filePath] = true
+				}
+			}
+		}
 		tracked, trackedErr := gitutil.ListIndexFiles(ctx, source.absRepo)
 		if grepErr == nil && trackedErr == nil {
 			usedGitIndexPreselection = true
@@ -3132,6 +3159,7 @@ func preselectSearchFiles(
 			return searchFileCandidate{}, false
 		}
 		content, ok := source.read(filePath)
+		content = decodeSourceText(content)
 		contentReadMu.Lock()
 		if ok {
 			contentReads++

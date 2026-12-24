@@ -54,6 +54,12 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 40: the Rust engine decodes UTF-16 and UTF-32 sources with a
+	// byte-order mark, and Windows-1252 sources, before parsing. Such files
+	// gain the symbols of their UTF-8 twin, Windows-1252 identifiers keep
+	// their accented letters (re-keying their IDs), and an undecodable source
+	// reports E_UNSUPPORTED_ENCODING instead of a parse error.
+	//
 	// Revision 37: HCL block signatures stop at the block header and
 	// secret-shaped top-level settings show a redaction marker. IDs are
 	// unchanged, but cached snapshots of the same tree must not keep serving
@@ -188,7 +194,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "37"
+	IdentityRevision     = "40"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

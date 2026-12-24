@@ -426,8 +426,9 @@ malformed bytes is parsed as UTF-8.
 A source that is neither UTF-8 nor decodable produces an
 `E_UNSUPPORTED_ENCODING` partial failure naming the file, with a file record
 and no symbols. Examples are UTF-16 without a byte-order mark and text with a
-byte Windows-1252 leaves unassigned. Source displayed by `query` and `def`
-still shows the bytes on disk. `ENTIRE_GRAPH_ENGINE=go` does not decode.
+byte Windows-1252 leaves unassigned. Source quoted by `query`, `def`,
+`neighbors` and `impact` is decoded by the same rule, and `query` ranks
+the decoded text. `ENTIRE_GRAPH_ENGINE=go` does not decode for parsing.
 
 ## Inventory-Only Languages
 

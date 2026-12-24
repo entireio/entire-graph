@@ -1079,6 +1079,13 @@ func GrepTreePathsCaseSensitiveIncludingBinary(ctx context.Context, repo, treeis
 	return grepTreePaths(ctx, repo, treeish, patterns, false, true)
 }
 
+// GrepWorktreePathsIncludingBinary returns every tracked working-tree file
+// containing any of the exact, case-sensitive patterns, binary files
+// included. Search uses it to find sources a byte-order mark says to decode.
+func GrepWorktreePathsIncludingBinary(ctx context.Context, repo string, patterns []string) ([]string, error) {
+	return grepTreePaths(ctx, repo, "", patterns, false, true)
+}
+
 // GrepFixedStringPaths returns every file containing one exact, case-sensitive string. An empty
 // treeish greps the working tree (what a worktree search indexes); a non-empty one greps that
 // immutable tree.
