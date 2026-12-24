@@ -106,9 +106,7 @@ pub(crate) fn scopes(
             }
         } else {
             rust_node(n, &mut out, &text);
-            if matches!(n.ty(), b"block" | b"declaration_list" | b"source_file") {
-                inner = span;
-            }
+            let _ = &mut inner;
         }
         for c in n.children().into_iter().rev() {
             pending.push((c, inner.clone()));
@@ -190,36 +188,31 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
     }
 }
 
+// A Rust path head (`jobs::run()`, `Wrapper::build()`) resolves in the type
+// and module namespace, where locals, parameters and `fn`/`const`/`static`
+// items do not live. Record only that namespace: generics, and the
+// struct, enum, union, trait, type and module items of a block or an
+// inline module body. A block-level `use` is itself the binding, which the
+// file's use scan supplies, so it does not shadow.
 fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
     let span = n.start()..n.end();
-    let ty = n.ty();
-    // Type parameters and parameters are visible in their item.
     if let Some(params) = n.field(b"type_parameters") {
         for p in params.children() {
-            if let Some(name) = name_of(p) {
-                out.decls.push((span.clone(), text(name)));
+            // Lifetimes are not type names.
+            if let Some(name) = name_of(p).map(text).filter(|n| !n.starts_with('\'')) {
+                out.decls.push((span.clone(), name));
             }
         }
     }
-    match ty {
-        b"function_item" | b"closure_expression" => {
-            let params = n.field(b"parameters").or_else(|| {
+    let body = match n.ty() {
+        b"block" => Some(n),
+        b"mod_item" => {
+            let body = n.field(b"body").or_else(|| {
                 n.children()
                     .into_iter()
-                    .find(|c| c.ty() == b"closure_parameters")
+                    .find(|c| c.ty() == b"declaration_list")
             });
-            for p in params.into_iter().flat_map(|p| p.children()) {
-                let pattern = p.field(b"pattern").unwrap_or(p);
-                pattern_names(pattern, &mut |name| {
-                    out.decls.push((span.clone(), text(name)))
-                });
-            }
-        }
-        b"mod_item"
-            if n.field(b"body").is_some()
-                || n.children().iter().any(|c| c.ty() == b"declaration_list") =>
-        {
-            if let Some(name) = name_of(n) {
+            if let (Some(_), Some(name)) = (body, name_of(n)) {
                 out.containers.push(Container {
                     span: span.clone(),
                     name: text(name),
@@ -227,80 +220,23 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     module: true,
                 });
             }
+            body
         }
-        _ => {}
-    }
-    // Items, `use` bindings and `let` patterns declared directly in a block
-    // or an inline module body are visible in that whole body.
-    if matches!(ty, b"block" | b"declaration_list") {
-        let module_body = ty == b"declaration_list";
-        for item in n.children() {
-            match item.ty() {
-                b"struct_item" | b"enum_item" | b"union_item" | b"function_item" | b"mod_item"
-                | b"type_item" | b"trait_item" | b"const_item" | b"static_item" => {
-                    if let Some(name) = name_of(item) {
-                        out.decls.push((span.clone(), text(name)));
-                    }
-                }
-                b"use_declaration" => {
-                    use_names(item, &mut |name| out.decls.push((span.clone(), name)), text);
-                }
-                b"let_declaration" if !module_body => {
-                    if let Some(pattern) = item.field(b"pattern") {
-                        let scope = item.start()..span.end;
-                        pattern_names(pattern, &mut |name| {
-                            out.decls.push((scope.clone(), text(name)))
-                        });
-                    }
-                }
-                _ => {}
+        _ => None,
+    };
+    for item in body.into_iter().flat_map(|b| b.children()) {
+        if matches!(
+            item.ty(),
+            b"struct_item"
+                | b"enum_item"
+                | b"union_item"
+                | b"mod_item"
+                | b"type_item"
+                | b"trait_item"
+        ) {
+            if let Some(name) = name_of(item) {
+                out.decls.push((span.clone(), text(name)));
             }
-        }
-    }
-}
-
-// The binding identifiers of a Rust pattern: not paths, types or field names.
-fn pattern_names(n: Node, visit: &mut dyn FnMut(Node)) {
-    match n.ty() {
-        b"identifier" => visit(n),
-        b"scoped_identifier" | b"type_identifier" | b"primitive_type" | b"generic_type"
-        | b"reference_type" | b"tuple_type" | b"array_type" => {}
-        b"field_pattern" => {
-            if let Some(p) = n.field(b"pattern") {
-                pattern_names(p, visit);
-            } else if let Some(name) = n.field(b"name") {
-                visit(name);
-            }
-        }
-        _ => {
-            for c in n.children() {
-                if matches!(c.ty(), b"type_identifier" | b"scoped_type_identifier") {
-                    continue;
-                }
-                pattern_names(c, visit);
-            }
-        }
-    }
-}
-
-// The local names a Rust `use` declaration binds: each leaf or its alias.
-fn use_names(n: Node, visit: &mut dyn FnMut(String), text: &dyn Fn(Node) -> String) {
-    let mut pending = n.children();
-    while let Some(c) = pending.pop() {
-        match c.ty() {
-            b"use_as_clause" => {
-                if let Some(alias) = c.field(b"alias") {
-                    visit(text(alias));
-                }
-            }
-            b"scoped_identifier" => {
-                if let Some(name) = c.field(b"name") {
-                    visit(text(name));
-                }
-            }
-            b"identifier" => visit(text(c)),
-            b"use_list" | b"scoped_use_list" => pending.extend(c.children()),
-            _ => {}
         }
     }
 }
@@ -338,16 +274,19 @@ mod tests {
     }
 
     #[test]
-    fn rust_block_items_locals_generics_and_modules() {
-        let src = "mod m { mod jobs; fn f() {} }\nimpl<W: Default> Holder<W> { fn run<T>(a: u32, (b, c): (u8, u8)) { let d = 1; struct S; fn h() {} use x::Y; let cl = |z| z; Wrapper::build(); } }\nfn other() { Wrapper::build(); }";
+    fn rust_type_namespace_items_generics_and_modules() {
+        let src = "mod m { mod jobs; struct Job; fn f() {} }\nimpl<'a, W: Default> Holder<W> { fn run<T>(a: u32) { let d = 1; struct S; fn h() {} use x::Y; Wrapper::build(); } }\nfn other() { Wrapper::build(); }";
         let s = scopes_of("Rust", "a.rs", src);
         let at = src.find("Wrapper::build();").unwrap();
-        for name in ["W", "T", "a", "b", "c", "d", "S", "h", "Y", "cl"] {
+        for name in ["W", "T", "S"] {
             assert!(s.declares(name, at), "{name}");
         }
-        assert!(!s.declares("Wrapper", at));
+        // Values and use bindings live elsewhere.
+        for name in ["a", "d", "h", "Y", "Wrapper", "'a"] {
+            assert!(!s.declares(name, at), "{name}");
+        }
         let in_mod = src.find("fn f").unwrap();
-        assert!(s.declares("jobs", in_mod));
+        assert!(s.declares("jobs", in_mod) && s.declares("Job", in_mod));
         assert_eq!(s.enclosing(in_mod).filter(|c| c.module).count(), 1);
         let other = src.rfind("Wrapper::build").unwrap();
         assert!(!s.declares("S", other) && !s.declares("jobs", other));

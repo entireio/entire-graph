@@ -17,10 +17,6 @@ pub(super) struct Registry {
     // Crate root files (lib.rs, main.rs) by path. Both map to the package's
     // module key, but `crate` in each names its own root.
     crate_roots: HashMap<String, usize>,
-    // Byte spans of inline `mod name { ... }` blocks per file. Items there
-    // belong to that module, and relative paths in them start from it.
-    inline: HashMap<String, Vec<std::ops::Range<usize>>>,
-    // Module names declared by `mod name;` inside a brace of a file.
     // Every file-level `mod name;`, including names that are ambiguous for
     // the line-based use scan and so left out of `children`.
     top_modules: HashMap<String, HashSet<String>>,
@@ -346,9 +342,6 @@ impl Registry {
                         .or_default()
                         .insert(c[1].to_owned());
                 }
-            }
-            if !spans.is_empty() {
-                this.inline.insert(file.path.clone(), spans);
             }
             if !top.is_empty() || !inline_top.is_empty() {
                 this.top_modules.insert(

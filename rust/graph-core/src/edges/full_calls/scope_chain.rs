@@ -22,9 +22,17 @@ impl Calls<'_> {
         };
         let scopes = file.and_then(|f| {
             let source = String::from_utf8_lossy(&f.content);
-            lexical::scopes(f, &source, self.scope_timeout)
-                .ok()
-                .map(Rc::new)
+            match lexical::scopes(f, &source, self.scope_timeout) {
+                Ok(scopes) => Some(Rc::new(scopes)),
+                Err(mut d) => {
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls and Rust path calls through imports in this file get no import-resolved edge".into();
+                    self.scope_failures
+                        .borrow_mut()
+                        .entry(path.to_owned())
+                        .or_insert(d);
+                    None
+                }
+            }
         });
         self.lexical
             .borrow_mut()
@@ -97,7 +105,8 @@ impl Calls<'_> {
     }
 
     /// Whether a block, item or inline module around a Rust call site at
-    /// `at` declares `name` (a local, parameter, generic or item).
+    /// `at` declares `name` in the type and module namespace (a generic or
+    /// a struct, enum, union, trait, type or module item).
     pub(in crate::edges) fn rust_scope_declares(&self, path: &str, name: &str, at: usize) -> bool {
         self.lexical(path)
             .is_none_or(|scopes| scopes.declares(name, at))

@@ -1708,32 +1708,40 @@ mod inner {
     );
 }
 
-// Locals and parameters named like a bound module head hide it, too.
+// A path head resolves in the type and module namespace: a local or a
+// parameter of the same name does not hide the module, and a block-level
+// `use` is the binding itself.
 #[test]
-fn rust_scope_chain_locals_and_parameters_hide_a_module_head() {
+fn rust_locals_parameters_and_block_uses_keep_a_module_head() {
     let lib = "mod jobs;
+mod wrap;
 use crate::jobs as j;
-fn local() { let j = Runner; j::start(); }
-fn parameter(j: Runner) { j::start(); }
+fn local() { let j = 1; j::start(); }
+fn parameter(j: u32) { j::start(); }
+fn block_use() {
+    use crate::wrap::Wrapper;
+    Wrapper::build();
+}
 fn control() { j::start(); }";
     let files = [
         ("Cargo.toml", CARGO),
         ("src/lib.rs", lib),
         ("src/jobs.rs", "pub fn start() {}"),
+        (
+            "src/wrap.rs",
+            "pub struct Wrapper;\nimpl Wrapper { pub fn build() -> Self { Wrapper } }",
+        ),
+        ("src/other.rs", "pub fn start() {}"),
     ];
     let rows = snapshot(&files, true);
-    for from in ["function:local", "function:parameter"] {
-        assert!(
-            edge(&rows, "CALLS", from, "src/jobs.rs:function:start")
-                .is_none_or(|r| r.resolution != "import_resolved"),
-            "{from}"
-        );
+    for from in ["function:local", "function:parameter", "function:control"] {
+        resolved(&rows, "CALLS", from, "src/jobs.rs:function:start");
     }
     resolved(
         &rows,
         "CALLS",
-        "function:control",
-        "src/jobs.rs:function:start",
+        "function:block_use",
+        "src/wrap.rs:method:Wrapper.build",
     );
 }
 
@@ -1751,4 +1759,14 @@ fn csharp_enclosing_partial_member_hides_a_static_import() {
     {
         assert!(!r.to_id.ends_with("L.cs:method:Logger.Write"), "{r:?}");
     }
+}
+
+// Only a top-level `function require` replaces the loader; one nested in
+// another function, or mentioned in a comment, does not.
+#[test]
+fn a_nested_or_commented_require_function_keeps_the_loader() {
+    let main = "const { foo } = require('./lib');\n// function require(p) {}\nfunction run() { return foo(); }\nfunction other() { function require(p) { return p; } return require('x'); }";
+    let lib = "function foo() {}\nmodule.exports = { foo };";
+    let rows = snapshot(&[("main.js", main), ("lib.js", lib)], true);
+    resolved(&rows, "CALLS", "function:run", "lib.js:function:foo");
 }
