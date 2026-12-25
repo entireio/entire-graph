@@ -338,6 +338,7 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             (name, h.finalize())
         })
         .collect();
+    let rust_target = crate::edges::rust_targets(inv);
     let mut inputs = Vec::with_capacity(declarations.len());
     for (f, declarations) in inv.files.iter().filter(|f| replayable(f)).zip(declarations) {
         // Over-approximate candidates with the scanner's identifier alphabet.
@@ -345,11 +346,29 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         // synthetic lookups made by the naming-convention TESTS pass.
         let words = match f.resolution.as_deref() {
             Some(old) => std::borrow::Cow::Borrowed(old.words.as_slice()),
-            None => std::borrow::Cow::Owned(lookup_names_for_source(&f.content, &f.symbols)),
+            None => {
+                let mut words = lookup_names_for_source(&f.content, &f.symbols);
+                if f.language == "Rust" {
+                    // The prefix is outside the identifier alphabet.
+                    words.extend(
+                        crate::edges::rust_import_names(&f.content)
+                            .into_iter()
+                            .map(|spec| format!("\0use:{spec}")),
+                    );
+                }
+                std::borrow::Cow::Owned(words)
+            }
         };
         let mut h = env.shared.clone();
         for word in words.iter() {
             field(&mut h, word.as_bytes());
+            if let Some(spec) = word.strip_prefix("\0use:") {
+                field(
+                    &mut h,
+                    rust_target(&f.path, spec).unwrap_or_default().as_bytes(),
+                );
+                continue;
+            }
             field(&mut h, names.get(word).map_or(&[][..], |d| &d[..]));
             if f.language == "Go" {
                 field(&mut h, indirect.get(word).map_or(&[][..], |d| &d[..]));
@@ -492,6 +511,40 @@ mod tests {
         prepare(&inv, Sha256::new()).apply(&mut inv);
         inv.files[0].cached = true;
         inv
+    }
+
+    #[test]
+    fn decomposed_lookup_tracks_added_and_removed_nfc_candidate() {
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "caller.go".into(),
+            language: "Go".into(),
+            content: "package app\nfunc Use(){ Cafe\u{301}() }\n"
+                .as_bytes()
+                .to_vec(),
+            ..Default::default()
+        });
+        let refresh = |inv: &mut Inventory| {
+            prepare(inv, Sha256::new()).apply(inv);
+            reused(&inv.files[0])
+        };
+        assert!(!refresh(&mut inv));
+        inv.files[0].cached = true;
+        assert!(refresh(&mut inv));
+        inv.files.push(File {
+            path: "defs.go".into(),
+            language: "Go".into(),
+            symbols: vec![Symbol {
+                kind: "function".into(),
+                name: "Café".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        assert!(!refresh(&mut inv));
+        assert!(refresh(&mut inv));
+        inv.files.pop();
+        assert!(!refresh(&mut inv));
     }
 
     #[test]

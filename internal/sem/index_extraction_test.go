@@ -486,7 +486,10 @@ func TestIndexResolutionPackageTarget(t *testing.T) {
 	write(t, repo, "go.mod", "module example.com/m\n")
 	write(t, repo, "main.go", "package app\nimport _ \"example.com/m/pkg\"\n")
 	write(t, repo, "pkg/b.go", "package pkg\n")
-	step := func(msg, target string, cold bool) {
+	write(t, repo, "Cargo.toml", "[package]\nname = \"example\"\nversion = \"0.1.0\"\n")
+	write(t, repo, "src/main.rs", "pub fn foo() {}\n")
+	write(t, repo, "src/consumer.rs", "use crate::foo;\nfn run(){foo();}\n")
+	step := func(msg, target, rustTarget string, cold bool) {
 		t.Helper()
 		ancestorTestCommit(t, repo, msg)
 		fresh := t.TempDir()
@@ -496,11 +499,17 @@ func TestIndexResolutionPackageTarget(t *testing.T) {
 		if err != nil || hit || stats.ResolutionFallback != cold {
 			t.Fatalf("%s hit=%v stats=%+v err=%v", msg, hit, stats, err)
 		}
-		var got string
+		var got, rustGot string
 		for _, r := range snap.Relations {
+			if r.Type == "IMPORTS" && strings.HasSuffix(r.FromID, ":file:src/consumer.rs") {
+				rustGot = r.ToID
+			}
 			if r.Type == "IMPORTS" && strings.HasSuffix(r.FromID, ":file:main.go") {
 				got = r.ToID
 			}
+		}
+		if !strings.HasSuffix(rustGot, ":file:src/"+rustTarget) {
+			t.Fatalf("%s Rust import target=%q, want %s", msg, rustGot, rustTarget)
 		}
 		if !strings.HasSuffix(got, ":file:pkg/"+target) {
 			t.Fatalf("%s import target=%q, want %s", msg, got, target)
@@ -511,10 +520,14 @@ func TestIndexResolutionPackageTarget(t *testing.T) {
 		}
 		compareIndexWithForce(t, dir, fresh)
 	}
-	step("base", "b.go", true)
+	step("base", "b.go", "main.rs", true)
+	write(t, repo, "src/lib.rs", " \n")
+	step("empty Rust library becomes crate root", "b.go", "lib.rs", false)
 	write(t, repo, "pkg/a.go", "package pkg\n")
-	step("earlier package member", "a.go", false)
+	step("earlier package member", "a.go", "lib.rs", false)
 	git(t, repo, "rm", "pkg/a.go")
 	write(t, repo, "pkg/aaa_test.go", "package pkg\n")
-	step("prefer non-test member", "b.go", false)
+	step("prefer non-test member", "b.go", "lib.rs", false)
+	git(t, repo, "rm", "src/lib.rs")
+	step("remove library", "b.go", "main.rs", false)
 }

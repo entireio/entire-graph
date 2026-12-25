@@ -144,6 +144,32 @@ pub(super) fn go_package(roots: &HashMap<&str, &str>, dir: &str) -> Option<Strin
     }
 }
 
+// Include both the line-based IMPORTS spelling and the expanded CALLS
+// bindings. A crate item can bind to its enclosing module, including
+// through a re-export. Tracking only the last path component misses that.
+pub(crate) fn rust_import_names(content: &[u8]) -> std::collections::BTreeSet<String> {
+    let text = String::from_utf8_lossy(content);
+    let mut specs = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        if let Some(c) = re!(r"^\s*use\s+([^;]+);").captures(line) {
+            specs.insert(c[1].trim().to_owned());
+        }
+    }
+    rust_bindings(&text, &mut |_, spec| {
+        specs.insert(spec.to_owned());
+    });
+    specs
+}
+
+pub(crate) fn rust_targets<'a>(inv: &'a Inventory) -> impl Fn(&str, &str) -> Option<&'a str> {
+    let registry = rust_modules::Registry::new(inv);
+    move |path, spec| {
+        registry
+            .resolve(path, spec)
+            .map(|i| inv.files[i].path.as_str())
+    }
+}
+
 // File IMPORTS edges use the first package member in inventory order,
 // preferring a non-test file. Cache validation must use exactly that choice.
 pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
