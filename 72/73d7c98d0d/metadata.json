@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7273d7c98d0d",
+  "strategy": "manual-commit",
+  "branch": "codex/3585-helm-templates",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/diagnostics.md",
+    "rust/graph-core/src/yaml.rs",
+    "rust/graph-core/src/yaml/resources.rs",
+    "rust/graph-core/src/yaml/resources/controllers.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/72/73d7c98d0d/0/metadata.json",
+      "transcript": "/72/73d7c98d0d/0/full.jsonl",
+      "compact_transcript": "/72/73d7c98d0d/0/transcript.jsonl",
+      "content_hash": "/72/73d7c98d0d/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 26128,
+    "cache_read_tokens": 3790063,
+    "output_tokens": 16463,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "bc4cd4dca116d44f077a9b599d96e02f7d34e991"
+  ]
+}
