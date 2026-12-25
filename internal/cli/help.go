@@ -355,7 +355,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Where execution enters: routes, main functions, jobs",
 		usage:   []string{"entire graph entry-points --repo . [--kind route,tool,main,job] [--limit 100] [--exclude-tests] [--format text|json]"},
-		long:    "Lists entry points from records the parsers produce: routes (HANDLES_ROUTE, HANDLES_GRPC, HANDLES_GRAPHQL and HANDLES_TRPC relations with their handlers, and route endpoints no handler reaches), tools (HANDLES_TOOL), main functions (a function or method named exactly main), and jobs (CI workflow jobs, and Kubernetes Job and CronJob resources). Exit status 2 when none is recorded. JSON answers carry next_steps.",
+		long:    "Lists entry points from records the parsers produce: routes (HANDLES_ROUTE, HANDLES_GRPC, HANDLES_GRAPHQL and HANDLES_TRPC relations with their handlers, file-based routes such as Next.js and SvelteKit route files with the function that handles them, and route endpoints no handler reaches), tools (HANDLES_TOOL relations and tool symbols), main functions (a function or method named exactly main), and jobs (CI workflow jobs, and Kubernetes Job and CronJob resources). Exit status 2 when none is recorded. JSON answers carry next_steps.",
 		flags: append([]flagDoc{
 			{name: "--kind", arg: "route,tool,main,job", desc: "Entry point kinds to list (default: all)"},
 			{name: "--limit", arg: "n", def: "100", desc: "Max entry points listed"},
@@ -660,7 +660,6 @@ var commandDocs = []commandDoc{
 	},
 }
 
-// providerFlagDocs are shared by the snapshot/symbols/edges bulk-stream commands.
 // graphLookupFlagDocs are the flags the whole-graph lookups share
 // (graphLookupFlags).
 var graphLookupFlagDocs = []flagDoc{
@@ -674,6 +673,7 @@ var graphLookupFlagDocs = []flagDoc{
 	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 }
 
+// providerFlagDocs are shared by the snapshot/symbols/edges bulk-stream commands.
 var providerFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson", def: "ndjson", desc: "Required output format"},

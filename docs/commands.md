@@ -105,14 +105,14 @@ and the reason.
 
 These read the full graph of the working tree by default, or the committed
 tree with `--head`, through the same cache as `neighbors`. Each takes
-`--format text|json` (default text), `--limit`, `--profile`, `--cache-dir`,
+`--format text|json` (default text), `--limit` (except `path`, bounded by `--max-depth`), `--profile`, `--cache-dir`,
 `--no-cache` and the policy files.
 
 | Command | What it does |
 | --- | --- |
 | `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
 | `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`; `--undirected` crosses relations either way. Exit 2 when no path is recorded within `--max-depth` (default 8). |
-| `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`) with their handlers, tools (`HANDLES_TOOL`), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
+| `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names

@@ -140,7 +140,12 @@ func runRelationDiff(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	response := buildRelationDiff(base, head, flags)
-	response.NextSteps = relationDiffNextSteps(response, flags)
+	response.Warnings = lookupWarnings(base, head)
+	headIsHEAD := false
+	if commit, _, err := gitutil.HeadCommitAndTree(ctx, repo); err == nil && flags.Head != "" {
+		headIsHEAD = commit == head.Header.Commit
+	}
+	response.NextSteps = relationDiffNextSteps(response, flags, headIsHEAD)
 	if flags.Format == "json" {
 		err = writeLookupJSON(opts.Stdout, response)
 	} else {
@@ -313,19 +318,25 @@ func sortRelationDiffEntries(entries []relationDiffEntry) {
 	})
 }
 
-func relationDiffNextSteps(response relationDiffResponse, flags relationDiffFlags) []nextStep {
-	var repoArgs []string
-	if flags.Repo != "" {
-		repoArgs = []string{"--repo", flags.Repo}
+// relationDiffNextSteps suggests impact on a symbol the head side gained a
+// relation to, read from the view the head side was: the working tree, or
+// the committed tree when --head named HEAD's commit. impact cannot read any
+// other commit, so a diff ending there suggests nothing.
+func relationDiffNextSteps(response relationDiffResponse, flags relationDiffFlags, headIsHEAD bool) []nextStep {
+	view := flags.view()
+	switch {
+	case flags.Head == "":
+		view.Worktree = true
+	case headIsHEAD:
+		view.Worktree = false
+	default:
+		return nil
 	}
-	for _, list := range [][]relationDiffEntry{response.Removed, response.Added} {
-		for _, entry := range list {
-			if entry.To.External || entry.To.FilePath == "" || entry.To.StartLine == 0 {
-				continue
-			}
-			return []nextStep{newNextStep("blast radius of the first symbol whose relations changed",
-				append([]string{"impact", "--symbol", symbolSelectorArg(entry.To)}, repoArgs...)...)}
+	for _, entry := range response.Added {
+		if entry.To.External || entry.To.FilePath == "" || entry.To.StartLine == 0 {
+			continue
 		}
+		return []nextStep{suggest("blast radius of the first symbol that gained a relation", "impact", entry.To, view)}
 	}
 	return nil
 }

@@ -376,12 +376,21 @@ func TestJSONAnswersCarryNextSteps(t *testing.T) {
 	for _, step := range steps {
 		verbs = append(verbs, step.Args[0])
 	}
-	if !slices.Equal(verbs, []string{"neighbors", "file"}) || steps[1].Command != "entire graph file pkg/a/a.go" {
+	if !slices.Equal(verbs, []string{"neighbors", "file"}) || steps[1].Command != "entire graph file pkg/a/a.go" ||
+		steps[0].Command != "entire graph neighbors --symbol Start --file pkg/a/a.go --line 5 --kind function --direction in --depth 2 --format agent" {
 		t.Fatalf("impact next steps: %+v", steps)
 	}
 	def := decodeLookup[defResponse](t, mustLookup(t, repo, "def", "Leaf", "--format", "json"))
-	if len(def.NextSteps) != 2 || def.NextSteps[0].Command != "entire graph impact --symbol pkg/b/b.go:3" {
+	if len(def.NextSteps) != 2 || def.NextSteps[0].Command != "entire graph impact --symbol Leaf --file pkg/b/b.go --line 3 --kind function" {
 		t.Fatalf("def next steps: %+v", def.NextSteps)
+	}
+	// A hint reads the view the answer read: the committed tree, the profile
+	// and the policy files go with it.
+	ignore := filepath.Join(t.TempDir(), "ignore")
+	write(t, filepath.Dir(ignore), "ignore", "deploy/\n")
+	scoped := decodeLookup[defResponse](t, mustLookup(t, repo, "def", "Leaf", "--format", "json", "--head", "--profile", "fast", "--ignore-file", ignore))
+	if want := []string{"impact", "--symbol", "Leaf", "--file", "pkg/b/b.go", "--line", "3", "--kind", "function", "--head", "--profile", "fast", "--ignore-file", ignore}; len(scoped.NextSteps) == 0 || !slices.Equal(scoped.NextSteps[0].Args, want) {
+		t.Fatalf("scoped def next steps: %+v", scoped.NextSteps)
 	}
 	// No hint names a command this binary does not dispatch.
 	for _, step := range append(steps, def.NextSteps...) {
@@ -423,11 +432,134 @@ func TestLookupsReadManifestDependencyRecords(t *testing.T) {
 	out, code := runLookup(t, repo, "path", "--from", "pad", "--to", "left-pad", "--relation", "CALLS,IMPORTS", "--format", "json")
 	response := decodeLookup[pathResponse](t, out)
 	if code != ExitNoMatch || response.Found || !response.DependencyEnd || len(response.NextSteps) != 1 ||
-		!slices.Equal(response.NextSteps[0].Args[:5], []string{"impact", "--symbol", "package.json:4", "--kind", "dependency"}) {
+		!slices.Equal(response.NextSteps[0].Args, []string{"impact", "--symbol", "left-pad", "--file", "package.json", "--line", "4", "--kind", "dependency"}) {
 		t.Fatalf("path to a dependency record: exit %d %+v", code, response)
 	}
 	// Control: a path between code symbols in the same files is found.
 	if found := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "pad", "--to", "util", "--format", "json")); !found.Found || found.Hops != 1 || found.DependencyEnd {
 		t.Fatalf("control path: %+v", found)
+	}
+}
+
+func TestSeveralSymbolsShareTheBudgetAndReportTheFirstMiss(t *testing.T) {
+	repo := newLookupFixture(t)
+	// Text: the headers and both answers fit the one budget.
+	text, code := runLookup(t, repo, "impact", "--symbol", "Start", "--symbol", "Helper", "--max-context-bytes", "400")
+	if code != 0 || len(text) > 400 || !strings.Contains(text, "== Start ==") || !strings.Contains(text, "== Helper ==") {
+		t.Fatalf("shared budget: exit %d, %d bytes\n%s", code, len(text), text)
+	}
+	// A budget too small for the headers and a byte per name is refused.
+	var stdout, stderr bytes.Buffer
+	err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}, Stdout: &stdout, Stderr: &stderr},
+		[]string{"impact", "--symbol", "Start", "--symbol", "Helper", "--max-context-bytes", "20"})
+	if ExitCode(err) != ExitError || stdout.Len() != 0 {
+		t.Fatalf("tiny budget: %v, %q", err, stdout.String())
+	}
+	// JSON: one object per name.
+	out := mustLookup(t, repo, "impact", "--symbol", "Start", "--symbol", "Helper", "--format", "json")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 || decodeLookup[impactResponse](t, lines[1]).Query != "Helper" {
+		t.Fatalf("JSON answers: %s", out)
+	}
+	// Exit status: a miss outranks an ambiguous name, whatever the order.
+	for _, order := range [][]string{{"Run", "NoSuchSymbol"}, {"NoSuchSymbol", "Run"}} {
+		if _, code := runLookup(t, repo, "impact", "--symbol", order[0], "--symbol", order[1]); code != ExitNoMatch {
+			t.Fatalf("%v: exit %d, want %d", order, code, ExitNoMatch)
+		}
+	}
+	if _, code := runLookup(t, repo, "impact", "--symbol", "Run", "--symbol", "Start"); code != ExitAmbiguous {
+		t.Fatalf("ambiguous and found: exit %d, want %d", code, ExitAmbiguous)
+	}
+}
+
+func TestEntryPointsListFileBasedRoutes(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"package.json":                 "{\n  \"name\": \"web\"\n}\n",
+		"src/app/api/hello/route.ts":   "export async function GET() {\n  return new Response(\"hi\");\n}\n",
+		"src/app/api/hello/helpers.ts": "export function format(s: string) {\n  return s;\n}\n",
+	})
+	response := decodeLookup[entryPointResponse](t, mustLookup(t, repo, "entry-points", "--kind", "route", "--format", "json"))
+	if response.Total != 1 || response.EntryPoints[0].Handler.Name != "GET" || response.EntryPoints[0].Handler.FilePath != "src/app/api/hello/route.ts" || response.EntryPoints[0].Name != "/api/hello" {
+		t.Fatalf("file-based route: %+v", response)
+	}
+}
+
+func TestPathRejectsLimitAndLookupsKeepProviderWarnings(t *testing.T) {
+	repo := newLookupFixture(t)
+	var stdout, stderr bytes.Buffer
+	err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}, Stdout: &stdout, Stderr: &stderr},
+		[]string{"path", "--from", "main", "--to", "Leaf", "--limit", "3"})
+	if err == nil || !strings.Contains(err.Error(), "--max-depth") {
+		t.Fatalf("path --limit: %v", err)
+	}
+	// A truncated inventory is reported by W_FILE_LIMIT alone; every lookup
+	// keeps it, in JSON and in text.
+	t.Setenv("ENTIRE_GRAPH_MAX_FILES", "2")
+	has := func(warnings []sem.ProviderWarning) bool {
+		for _, warning := range warnings {
+			if warning.Code == "W_FILE_LIMIT" {
+				return true
+			}
+		}
+		return false
+	}
+	card, _ := runLookup(t, repo, "file", "go.mod", "--format", "json")
+	paths, _ := runLookup(t, repo, "path", "--from", "main", "--to", "Leaf", "--format", "json")
+	entries, _ := runLookup(t, repo, "entry-points", "--format", "json")
+	diff, _ := runLookup(t, repo, "relation-diff", "--format", "json")
+	if !has(decodeLookup[fileCardResponse](t, card).Warnings) || !has(decodeLookup[pathResponse](t, paths).Warnings) ||
+		!has(decodeLookup[entryPointResponse](t, entries).Warnings) || !has(decodeLookup[relationDiffResponse](t, diff).Warnings) {
+		t.Fatalf("W_FILE_LIMIT dropped:\n%s\n%s\n%s\n%s", card, paths, entries, diff)
+	}
+	if text, _ := runLookup(t, repo, "entry-points"); !strings.Contains(text, "W_FILE_LIMIT") {
+		t.Fatalf("text drops W_FILE_LIMIT:\n%s", text)
+	}
+}
+
+func TestRelationDiffReportsChangedFiltersByFileAndLimits(t *testing.T) {
+	symbol := func(name, file string, line int) sem.SymbolRecord {
+		return sem.SymbolRecord{ID: "r:Go:" + file + ":function:" + name, Name: name, QualifiedName: name, Kind: "function", FilePath: file, StartLine: line}
+	}
+	caller, callee, other := symbol("Caller", "a.go", 1), symbol("Callee", "b.go", 1), symbol("Other", "c.go", 1)
+	call := func(from, to sem.SymbolRecord, confidence float64, resolution string) sem.RelationRecord {
+		return sem.RelationRecord{FromID: from.ID, ToID: to.ID, Type: "CALLS", Confidence: confidence, Resolution: resolution}
+	}
+	files := []sem.FileRecord{{ID: "r:file:a.go", Path: "a.go"}, {ID: "r:file:b.go", Path: "b.go"}, {ID: "r:file:c.go", Path: "c.go"}}
+	base := sem.ProviderSnapshot{Files: files, Symbols: []sem.SymbolRecord{caller, callee, other}, Relations: []sem.RelationRecord{
+		call(caller, callee, 0.68, "name_only"),
+	}}
+	head := sem.ProviderSnapshot{Files: files, Symbols: []sem.SymbolRecord{caller, callee, other}, Relations: []sem.RelationRecord{
+		call(caller, callee, 0.84, "import_resolved"),
+		call(other, callee, 0.92, "exact"),
+		call(other, caller, 0.92, "exact"),
+	}}
+	flags := relationDiffFlags{graphLookupFlags: newGraphLookupFlags(10), Base: "HEAD"}
+	response := buildRelationDiff(base, head, flags)
+	if response.ChangedTotal != 1 || response.Changed[0].Resolution != "import_resolved" || response.Changed[0].BaseResolution != "name_only" ||
+		response.Changed[0].BaseConfidence == nil || *response.Changed[0].BaseConfidence != 0.68 || response.AddedTotal != 2 {
+		t.Fatalf("changed: %+v", response)
+	}
+	// --file keeps relations with an end in the file.
+	flags.Files = []string{"a.go"}
+	if scoped := buildRelationDiff(base, head, flags); scoped.AddedTotal != 1 || scoped.Added[0].To.ID != caller.ID || scoped.ChangedTotal != 1 {
+		t.Fatalf("--file: %+v", scoped)
+	}
+	// --limit truncates each list and says so.
+	flags.Files, flags.Limit = nil, 1
+	if limited := buildRelationDiff(base, head, flags); len(limited.Added) != 1 || limited.AddedTotal != 2 || !limited.Truncated {
+		t.Fatalf("--limit: %+v", limited)
+	}
+	// The hint reads the head side: a working-tree diff suggests a
+	// working-tree impact, a diff ending at another commit suggests nothing.
+	steps := relationDiffNextSteps(response, flags, false)
+	if len(steps) != 1 || slices.Contains(steps[0].Args, "--head") {
+		t.Fatalf("working-tree hint: %+v", steps)
+	}
+	flags.Head = "HEAD~1"
+	if steps := relationDiffNextSteps(response, flags, false); steps != nil {
+		t.Fatalf("hint for a commit impact cannot read: %+v", steps)
+	}
+	if steps := relationDiffNextSteps(response, flags, true); len(steps) != 1 || !slices.Contains(steps[0].Args, "--head") {
+		t.Fatalf("HEAD hint: %+v", steps)
 	}
 }

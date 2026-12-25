@@ -15,8 +15,10 @@ import (
 // parsers already produce:
 //
 //   - route: a HANDLES_ROUTE, HANDLES_GRPC, HANDLES_GRAPHQL or HANDLES_TRPC
-//     relation (handler -> route), and any route endpoint no handler reaches;
-//   - tool: a HANDLES_TOOL relation;
+//     relation (handler -> route), a route symbol (a file-based route, handled
+//     by its container), and any route endpoint no handler reaches;
+//   - tool: a HANDLES_TOOL relation, or a tool symbol (handled by its
+//     container);
 //   - main: a function or method the parser named exactly `main`;
 //   - job: a CI workflow job (symbol kind job), or a Kubernetes Job or CronJob
 //     resource (the parser qualifies those `<kind>.<name>`).
@@ -120,6 +122,15 @@ func runEntryPoints(ctx context.Context, opts Options, args []string) error {
 	}
 	response := buildEntryPoints(snapshot, flags)
 	response.NextSteps = entryPointNextSteps(response, flags)
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), lookupWarnings(snapshot), func() []string {
+		var paths []string
+		for _, entry := range response.EntryPoints {
+			if entry.Handler.FilePath != "" {
+				paths = append(paths, entry.Handler.FilePath)
+			}
+		}
+		return paths
+	})
 	if flags.Format == "json" {
 		err = writeLookupJSON(opts.Stdout, response)
 	} else {
@@ -170,8 +181,31 @@ func buildEntryPoints(snapshot sem.ProviderSnapshot, flags entryPointFlags) entr
 			}
 		}
 	}
+	// Relation-backed entries, by kind, name and handler, so a route symbol a
+	// relation already reported is not listed twice.
+	listed := map[string]bool{}
+	for _, entry := range entries {
+		listed[entry.Kind+"\x00"+entry.Name+"\x00"+entry.Handler.ID] = true
+	}
 	for _, symbol := range snapshot.Symbols {
 		switch {
+		case (wanted["route"] && symbol.Kind == "route") || (wanted["tool"] && symbol.Kind == "tool"):
+			// A file-based route (Next.js, SvelteKit, Remix) or a tool is a
+			// symbol whose container is the code that handles it.
+			handler, ok := endpoints[symbol.ContainerID]
+			if !ok {
+				handler = endpoints[symbol.ID]
+			}
+			key := symbol.Kind + "\x00" + symbol.QualifiedName + "\x00" + handler.ID
+			if listed[key] {
+				continue
+			}
+			listed[key] = true
+			protocol := "http"
+			if symbol.Kind == "tool" {
+				protocol = "tool"
+			}
+			entries = append(entries, entryPoint{Kind: symbol.Kind, Protocol: protocol, Name: symbol.QualifiedName, Handler: handler})
 		case wanted["main"] && symbol.Name == "main" && (symbol.Kind == "function" || symbol.Kind == "method"):
 			entries = append(entries, entryPoint{Kind: "main", Name: symbol.QualifiedName, Handler: endpoints[symbol.ID]})
 		case wanted["job"] && symbol.Kind == "job":
@@ -226,8 +260,7 @@ func entryPointNextSteps(response entryPointResponse, flags entryPointFlags) []n
 		if entry.Handler.External || entry.Handler.FilePath == "" || entry.Handler.StartLine == 0 {
 			continue
 		}
-		return []nextStep{newNextStep("what the first entry point calls",
-			append([]string{"neighbors", "--symbol", symbolSelectorArg(entry.Handler), "--direction", "out"}, lookupRepoArgs(flags.Repo, flags.Worktree)...)...)}
+		return []nextStep{suggest("what the first entry point calls", "neighbors", entry.Handler, flags.view(), "--direction", "out")}
 	}
 	return nil
 }

@@ -105,8 +105,9 @@ func runFileCard(ctx context.Context, opts Options, args []string) error {
 	var outcome error
 	for position, query := range flags.Paths {
 		response := buildFileCard(snapshot, endpoints, query, flags.Limit)
+		response.Warnings = lookupWarnings(snapshot)
 		if response.Found {
-			response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), nil, func() []string { return []string{response.Path} })
+			response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return []string{response.Path} })
 			response.NextSteps = fileCardNextSteps(response, flags.graphLookupFlags)
 		} else if outcome == nil {
 			outcome = noMatchError("file", "no indexed file %q", query)
@@ -257,14 +258,12 @@ func fileCardCandidates(snapshot sem.ProviderSnapshot, query string, limit int) 
 }
 
 func fileCardNextSteps(response fileCardResponse, flags graphLookupFlags) []nextStep {
-	repoArgs := lookupRepoArgs(flags.Repo, flags.Worktree)
 	var steps []nextStep
 	for _, symbol := range response.Symbols {
 		if symbol.Depth != 0 {
 			continue
 		}
-		steps = append(steps, newNextStep("blast radius of the file's first top-level symbol",
-			append([]string{"impact", "--symbol", symbolSelectorArg(symbol.neighborEndpoint)}, repoArgs...)...))
+		steps = append(steps, suggest("blast radius of the file's first top-level symbol", "impact", symbol.neighborEndpoint, flags.view()))
 		break
 	}
 	return steps
@@ -339,10 +338,19 @@ func writeTruncationLine(out io.Writer, shown, total int) {
 	}
 }
 
-// appendLookupWarnings writes the answer's warnings, one per line, after it.
+// appendLookupWarnings writes, after the text answer, the warnings that bear
+// on it: run warnings, such as a --head answer's drift, and repository-wide
+// ones, such as W_FILE_LIMIT. Per-file diagnostics stay in the JSON answer.
 func appendLookupWarnings(out io.Writer, warnings []sem.ProviderWarning) {
-	if len(warnings) == 0 {
+	var shown []sem.ProviderWarning
+	for _, warning := range warnings {
+		// W_WORKTREE_SNAPSHOT only restates the default view the answer read.
+		if sem.IsRunWarning(warning.Code) || (warning.FilePath == "" && warning.Code != "W_WORKTREE_SNAPSHOT") {
+			shown = append(shown, warning)
+		}
+	}
+	if len(shown) == 0 {
 		return
 	}
-	out.Write(appendWarningLines([]byte{'\n'}, warnings))
+	out.Write(appendWarningLines([]byte{'\n'}, shown))
 }

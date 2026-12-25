@@ -14,7 +14,7 @@ import (
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
-// The whole-graph lookups (file, path, unresolved, entry-points) share one
+// The whole-graph lookups (file, path, entry-points) share one
 // flag set and one load: each reads every relation of some family, so none of
 // them can be served by a focused subgraph, and each answers from the full
 // snapshot a cached lookup already keeps.
@@ -111,6 +111,25 @@ func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLooku
 	return snapshot, repo, err
 }
 
+// lookupWarnings is a fresh copy of the snapshots' own warnings, without
+// repeats, so an answer keeps diagnostics such as W_FILE_LIMIT that say its
+// records may be incomplete. The slice is fresh because a cached snapshot's
+// header may share its backing array.
+func lookupWarnings(snapshots ...sem.ProviderSnapshot) []sem.ProviderWarning {
+	var warnings []sem.ProviderWarning
+	seen := map[string]bool{}
+	for _, snapshot := range snapshots {
+		for _, warning := range snapshot.Header.Warnings {
+			key := warning.Code + "\x00" + warning.FilePath + "\x00" + warning.Detail
+			if !seen[key] {
+				seen[key] = true
+				warnings = append(warnings, warning)
+			}
+		}
+	}
+	return warnings
+}
+
 // graphEndpoints maps every file, symbol and external ID of a snapshot to the
 // endpoint neighbors reports for it.
 func graphEndpoints(snapshot sem.ProviderSnapshot) map[string]neighborEndpoint {
@@ -203,26 +222,73 @@ func newNextStep(reason string, args ...string) nextStep {
 	return step
 }
 
-// symbolSelectorArg is the `--symbol` value that selects one definition: its
-// <file>:<line> address when it has one, else its name.
-func symbolSelectorArg(endpoint neighborEndpoint) string {
-	if endpoint.FilePath != "" && endpoint.StartLine > 0 && !endpoint.External {
-		return endpoint.FilePath + ":" + strconv.Itoa(endpoint.StartLine)
+// symbolSelectorArgs selects one definition in a suggested command: its name
+// with --file, --line and --kind, the spelling the ambiguity listing prints.
+// The bare <file>:<line> form would select every definition on that line.
+// An endpoint without a location is selected by name alone.
+func symbolSelectorArgs(endpoint neighborEndpoint) []string {
+	name := endpoint.Name
+	if name == "" {
+		name = endpointDisplayName(endpoint)
 	}
-	return endpointDisplayName(endpoint)
-}
-
-// lookupRepoArgs carries --repo and --head into a suggested command, so the
-// suggestion reads the same repository view the answer did.
-func lookupRepoArgs(repo string, worktree bool) []string {
-	args := []string{"--repo", repo}
-	if repo == "" {
-		args = nil
+	if endpoint.External || endpoint.FilePath == "" || endpoint.StartLine <= 0 {
+		return []string{"--symbol", endpointDisplayName(endpoint)}
 	}
-	if !worktree {
-		args = append(args, "--head")
+	args := []string{"--symbol", name, "--file", endpoint.FilePath, "--line", strconv.Itoa(endpoint.StartLine)}
+	if endpoint.Kind != "" {
+		args = append(args, "--kind", endpoint.Kind)
 	}
 	return args
+}
+
+// lookupView is the repository view an answer read: the repository, the
+// tree (working or committed), and the index variant (profile, cache
+// directory and policy files).
+type lookupView struct {
+	Repo        string
+	Worktree    bool
+	Profile     string
+	CacheDir    string
+	IgnoreFile  []string
+	IncludeFile []string
+}
+
+// args carries the view into a suggested command, so following the
+// suggestion reads the same index the answer came from.
+func (view lookupView) args() []string {
+	var args []string
+	if view.Repo != "" {
+		args = append(args, "--repo", view.Repo)
+	}
+	if !view.Worktree {
+		args = append(args, "--head")
+	}
+	// full is the default of every command a suggestion names.
+	if view.Profile != "" && view.Profile != "full" {
+		args = append(args, "--profile", view.Profile)
+	}
+	if view.CacheDir != "" {
+		args = append(args, "--cache-dir", view.CacheDir)
+	}
+	for _, file := range view.IgnoreFile {
+		args = append(args, "--ignore-file", file)
+	}
+	for _, file := range view.IncludeFile {
+		args = append(args, "--include-file", file)
+	}
+	return args
+}
+
+func (flags graphLookupFlags) view() lookupView {
+	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+}
+
+// suggest is newNextStep for a command about one definition: verb, the
+// definition's selector, extra arguments, then the view.
+func suggest(reason, verb string, endpoint neighborEndpoint, view lookupView, extra ...string) nextStep {
+	args := append([]string{verb}, symbolSelectorArgs(endpoint)...)
+	args = append(append(args, extra...), view.args()...)
+	return newNextStep(reason, args...)
 }
 
 // writeLookupJSON writes one JSON answer the way the other lookups do.

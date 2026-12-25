@@ -74,6 +74,10 @@ type pathResponse struct {
 func parsePathFlags(args []string) (pathFlags, error) {
 	flags := pathFlags{graphLookupFlags: newGraphLookupFlags(1), MaxDepth: defaultPathMaxDepth}
 	for index := 0; index < len(args); index++ {
+		if args[index] == "--limit" {
+			// A path is one chain; there is no list to limit.
+			return flags, errors.New("path does not take --limit; bound the search with --max-depth")
+		}
 		next, ok, err := flags.parseShared(args, index)
 		if err != nil {
 			return flags, err
@@ -142,8 +146,9 @@ func runPath(ctx context.Context, opts Options, args []string) error {
 	}
 	response := buildPathResponse(snapshot, flags, readSource)
 	response.NextSteps = pathNextSteps(response, flags)
+	response.Warnings = lookupWarnings(snapshot)
 	if response.Found {
-		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), nil, func() []string {
+		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string {
 			var paths []string
 			for _, step := range response.Steps {
 				paths = append(paths, step.From.FilePath, step.To.FilePath)
@@ -171,31 +176,28 @@ func runPath(ctx context.Context, opts Options, args []string) error {
 }
 
 func pathNextSteps(response pathResponse, flags pathFlags) []nextStep {
-	repoArgs := lookupRepoArgs(flags.Repo, flags.Worktree)
+	view := flags.view()
 	switch {
 	case len(response.FromMatches) == 0 || len(response.ToMatches) == 0:
 		return nil
 	case !response.Found && response.DependencyEnd:
 		for _, end := range append(append([]neighborEndpoint{}, response.ToMatches...), response.FromMatches...) {
 			if end.Kind == "dependency" {
-				return []nextStep{newNextStep("the files that import the package",
-					append([]string{"impact", "--symbol", symbolSelectorArg(end), "--kind", "dependency"}, repoArgs...)...)}
+				return []nextStep{suggest("the files that import the package", "impact", end, view)}
 			}
 		}
 		return nil
 	case !response.Found && !flags.Undirected:
 		return []nextStep{newNextStep("look for a connection in either direction",
-			append([]string{"path", "--from", flags.From, "--to", flags.To, "--undirected", "--relation", strings.Join(flags.Relations, ",")}, repoArgs...)...)}
+			append([]string{"path", "--from", flags.From, "--to", flags.To, "--undirected", "--relation", strings.Join(flags.Relations, ",")}, view.args()...)...)}
 	case !response.Found:
-		return []nextStep{newNextStep("what the start calls, to see where the recorded chain stops",
-			append([]string{"neighbors", "--symbol", symbolSelectorArg(response.FromMatches[0]), "--direction", "out", "--format", "agent"}, repoArgs...)...)}
+		return []nextStep{suggest("what the start calls, to see where the recorded chain stops", "neighbors", response.FromMatches[0], view, "--direction", "out", "--format", "agent")}
 	}
 	last := response.Steps
 	if len(last) == 0 {
 		return nil
 	}
-	return []nextStep{newNextStep("blast radius of the path's end",
-		append([]string{"impact", "--symbol", symbolSelectorArg(last[len(last)-1].To)}, repoArgs...)...)}
+	return []nextStep{suggest("blast radius of the path's end", "impact", last[len(last)-1].To, view)}
 }
 
 // pathHasDependencyEnd reports whether an end of the path is a manifest

@@ -96,7 +96,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"path": {
-		values:     append([]string{"--from", "--to", "--relation", "--max-depth"}, graphLookupValueFlags...),
+		values:     []string{"--from", "--to", "--relation", "--max-depth", "--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"},
 		repeatable: append([]string{"--relation"}, policyFlags...),
 		json:       jsonViaFormat,
 	},

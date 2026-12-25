@@ -2733,10 +2733,6 @@ func resolveMaxParseBytes(requested int) int {
 	return defaultMaxParseBytes
 }
 
-// resolveCommittedHEAD binds a repository view to one immutable commit. The
-// tree is resolved from that exact object rather than from a second moving
-// HEAD expression, preventing mixed commit/tree provenance if HEAD advances
-// between subprocesses.
 // resolveCommittedRevision binds a repository view to the commit a revision
 // names, as resolveCommittedHEAD does for HEAD.
 func resolveCommittedRevision(ctx context.Context, repo, revision string) (string, string, error) {
@@ -2767,6 +2763,10 @@ func BuildProviderSnapshotAtRevision(ctx context.Context, repo, providerVersion,
 	return BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
 }
 
+// resolveCommittedHEAD binds a repository view to one immutable commit. The
+// tree is resolved from that exact object rather than from a second moving
+// HEAD expression, preventing mixed commit/tree provenance if HEAD advances
+// between subprocesses.
 func resolveCommittedHEAD(ctx context.Context, repo string) (string, string, error) {
 	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
 		err := gitMetadataRefusalError(repo)

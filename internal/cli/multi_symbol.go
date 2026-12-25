@@ -51,17 +51,36 @@ func runPerSymbol(ctx context.Context, opts Options, args []string, command, def
 	if len(symbols) < 2 {
 		return run(ctx, opts, args)
 	}
-	if budgetGiven {
-		if budget > 0 && budget < len(symbols) {
-			return fmt.Errorf("%s --max-context-bytes %d cannot allocate one byte to each of %d names", command, budget, len(symbols))
+	// Text answers are separated by a header per name; its bytes come out of
+	// the shared budget first, so the whole call stays within it.
+	headers := make([][]byte, len(symbols))
+	headerBytes := 0
+	for position, symbol := range symbols {
+		if format == "json" {
+			continue
 		}
+		var header bytes.Buffer
+		if position > 0 {
+			header.WriteByte('\n')
+		}
+		fmt.Fprintf(&header, "== %s ==\n", termsafe.Line(symbol))
+		headers[position] = header.Bytes()
+		headerBytes += header.Len()
+	}
+	answerBudget := budget - headerBytes
+	if budgetGiven && budget > 0 && answerBudget < len(symbols) {
+		return fmt.Errorf("%s --max-context-bytes %d cannot allocate one byte to each of %d names after their %d header bytes", command, budget, len(symbols), headerBytes)
 	}
 	var outcome error
 	outcomeCode := 0
 	for position, symbol := range symbols {
 		perSymbol := append([]string{"--symbol", symbol}, rest...)
 		if budgetGiven {
-			perSymbol = append(perSymbol, "--max-context-bytes", strconv.Itoa(defNameBudget(budget, len(symbols))))
+			share := 0 // 0 stays unbounded
+			if budget > 0 {
+				share = defNameBudget(answerBudget, len(symbols))
+			}
+			perSymbol = append(perSymbol, "--max-context-bytes", strconv.Itoa(share))
 		}
 		var answer bytes.Buffer
 		answerOpts := opts
@@ -73,15 +92,8 @@ func runPerSymbol(ctx context.Context, opts Options, args []string, command, def
 			// The first miss, else the first ambiguous name, as def reports.
 			outcome, outcomeCode = err, code
 		}
-		if format != "json" {
-			var header bytes.Buffer
-			if position > 0 {
-				header.WriteByte('\n')
-			}
-			fmt.Fprintf(&header, "== %s ==\n", termsafe.Line(symbol))
-			if _, err := opts.Stdout.Write(header.Bytes()); err != nil {
-				return err
-			}
+		if _, err := opts.Stdout.Write(headers[position]); err != nil {
+			return err
 		}
 		if _, err := opts.Stdout.Write(answer.Bytes()); err != nil {
 			return err

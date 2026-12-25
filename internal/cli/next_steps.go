@@ -6,39 +6,32 @@ package cli
 // question about the symbol found. They never repeat the query just answered.
 
 func neighborNextSteps(response neighborResponse, flags neighborFlags) []nextStep {
-	repoArgs := lookupRepoArgs(flags.Repo, flags.Worktree)
+	view := lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 	if len(response.Matches) == 0 {
 		return nil
 	}
 	first := response.Matches[0].Symbol
-	selector := symbolSelectorArg(first)
 	if response.DisambiguationRequired || response.FuzzyMatch {
-		return []nextStep{newNextStep("narrow the answer to the first definition listed",
-			append([]string{"neighbors", "--symbol", selector, "--relation", flags.Relation, "--direction", flags.Direction}, repoArgs...)...)}
+		return []nextStep{suggest("narrow the answer to the first definition listed", "neighbors", first, view, "--relation", flags.Relation, "--direction", flags.Direction)}
 	}
-	steps := []nextStep{newNextStep("the full blast radius of changing this symbol",
-		append([]string{"impact", "--symbol", selector}, repoArgs...)...)}
-	return steps
+	return []nextStep{suggest("the full blast radius of changing this symbol", "impact", first, view)}
 }
 
 func impactNextSteps(response impactResponse, flags impactFlags) []nextStep {
-	repoArgs := lookupRepoArgs(flags.Repo, flags.Worktree)
+	view := lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 	if response.Focus == nil {
 		if len(response.Definitions) == 0 {
 			return nil
 		}
-		return []nextStep{newNextStep("narrow the answer to the first definition listed",
-			append([]string{"impact", "--symbol", symbolSelectorArg(response.Definitions[0])}, repoArgs...)...)}
+		return []nextStep{suggest("narrow the answer to the first definition listed", "impact", response.Definitions[0], view)}
 	}
-	selector := symbolSelectorArg(*response.Focus)
 	var steps []nextStep
 	if response.Callers.Total > 0 {
-		steps = append(steps, newNextStep("trace callers two hops out with their call sites",
-			append([]string{"neighbors", "--symbol", selector, "--direction", "in", "--depth", "2", "--format", "agent"}, repoArgs...)...))
+		steps = append(steps, suggest("trace callers two hops out with their call sites", "neighbors", *response.Focus, view, "--direction", "in", "--depth", "2", "--format", "agent"))
 	}
 	if response.Focus.FilePath != "" {
 		steps = append(steps, newNextStep("what else the focus's file defines and imports",
-			append([]string{"file", response.Focus.FilePath}, repoArgs...)...))
+			append([]string{"file", response.Focus.FilePath}, view.args()...)...))
 	}
 	return steps
 }
@@ -47,13 +40,11 @@ func defNextSteps(response defResponse, flags defFlags) []nextStep {
 	if len(response.Declarations) == 0 {
 		return nil
 	}
-	repoArgs := lookupRepoArgs(flags.Repo, flags.Worktree)
+	view := lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 	first := response.Declarations[0]
-	selector := symbolSelectorArg(neighborEndpoint{Name: first.Name, QualifiedName: first.QualifiedName, FilePath: first.FilePath, StartLine: first.StartLine})
+	declaration := neighborEndpoint{Name: first.Name, QualifiedName: first.QualifiedName, Kind: first.Kind, FilePath: first.FilePath, StartLine: first.StartLine}
 	return []nextStep{
-		newNextStep("the blast radius of changing the first declaration",
-			append([]string{"impact", "--symbol", selector}, repoArgs...)...),
-		newNextStep("what else its file defines and imports",
-			append([]string{"file", first.FilePath}, repoArgs...)...),
+		suggest("the blast radius of changing the first declaration", "impact", declaration, view),
+		newNextStep("what else its file defines and imports", append([]string{"file", first.FilePath}, view.args()...)...),
 	}
 }
