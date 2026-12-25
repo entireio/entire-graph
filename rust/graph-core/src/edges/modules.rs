@@ -144,6 +144,51 @@ pub(super) fn go_package(roots: &HashMap<&str, &str>, dir: &str) -> Option<Strin
     }
 }
 
+// Include both the line-based IMPORTS spelling and the expanded CALLS
+// bindings. A crate item can bind to its enclosing module, including
+// through a re-export. Tracking only the last path component misses that.
+pub(crate) fn rust_import_names(content: &[u8]) -> std::collections::BTreeSet<String> {
+    let text = String::from_utf8_lossy(content);
+    let mut specs = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        if let Some(c) = imports::rust_use_pattern().captures(line) {
+            specs.insert(c[1].trim().to_owned());
+        }
+    }
+    rust_bindings(&text, &mut |_, spec| {
+        specs.insert(spec.to_owned());
+    });
+    specs
+}
+
+pub(crate) fn rust_targets<'a>(inv: &'a Inventory) -> impl Fn(&str, &str) -> Option<&'a str> {
+    let registry = rust_modules::Registry::new(inv);
+    move |path, spec| {
+        registry
+            .resolve(path, spec)
+            .map(|i| inv.files[i].path.as_str())
+    }
+}
+
+// File IMPORTS edges use the first package member in inventory order,
+// preferring a non-test file. Cache validation must use exactly that choice.
+pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
+    let roots = go_roots(inv);
+    let mut go = HashMap::new();
+    for (i, f) in inv.files.iter().enumerate() {
+        if f.path.ends_with(".go") {
+            if let Some(key) = go_package(&roots, directory(&f.path)) {
+                let key = crate::unicode::nfc(&key).into_owned();
+                let old = go.entry(key).or_insert(i);
+                if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
+                    *old = i;
+                }
+            }
+        }
+    }
+    go
+}
+
 // A selective inventory may omit a manifest while retaining sources whose
 // imports depend on it. The host supplies these as validated side inputs.
 // Iterate them only for configuration lookups, never as graph endpoints.
@@ -202,7 +247,7 @@ impl<'a> Modules<'a> {
             declared: HashMap::new(),
             pubspecs: HashMap::new(),
             inv,
-            go: HashMap::new(),
+            go: go_targets(inv),
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
@@ -218,7 +263,6 @@ impl<'a> Modules<'a> {
             named_exports: HashMap::new(),
             local_exports: HashMap::new(),
         };
-        let roots = go_roots(inv);
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
             if f.language == "Python" && stem(&f.path).ends_with("/__init__") {
@@ -249,16 +293,6 @@ impl<'a> Modules<'a> {
                     while let Some((_, rest)) = key.split_once('/') {
                         this.python_suffixes.insert(rest);
                         key = rest;
-                    }
-                }
-            }
-            let dir = directory(&f.path);
-            if f.path.ends_with(".go") {
-                if let Some(key) = go_package(&roots, dir) {
-                    let key = crate::unicode::nfc(&key).into_owned();
-                    let old = this.go.entry(key).or_insert(i);
-                    if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
-                        *old = i;
                     }
                 }
             }

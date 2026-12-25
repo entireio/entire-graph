@@ -9,6 +9,7 @@ mod edges;
 mod encoding;
 mod fallback;
 mod hcl;
+mod incremental;
 mod inventory;
 mod legacy;
 mod model;
@@ -162,6 +163,12 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
                 let mut retry = Vec::new();
                 for (i, f) in files.iter_mut().enumerate().filter(|(_, f)| !f.skip) {
                     if f.cached {
+                        if !f.declaration_frame.is_empty()
+                            && provider::restore_declarations(f).is_err()
+                        {
+                            f.cached = false;
+                            continue;
+                        }
                         // Keep cached declarations. Recover only the call-site
                         // information that is absent from private symbol rows.
                         if !syntax_only {
@@ -172,7 +179,19 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
                                 f.failures.extend(parsed.failures);
                             } else {
                                 f.module_sites = syntax::module_sites::rebuild(f);
-                                syntax::call_sites::restore(f, full);
+                                // Decode with the existing extraction workers. A
+                                // rejected fragment triggers the full resolver.
+                                if !f.resolution_frame.is_empty() {
+                                    let frame = std::mem::take(&mut f.resolution_frame);
+                                    f.resolution = incremental::decode(&frame, f.content.len());
+                                }
+                                if let Some(state) = &f.resolution {
+                                    f.call_exclusions = syntax::call_sites::Exclusions::Native(
+                                        state.exclusions.clone(),
+                                    );
+                                } else {
+                                    syntax::call_sites::restore(f, full);
+                                }
                             }
                         }
                         continue;
@@ -460,6 +479,7 @@ fn resolve_with_sites(
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
+    incremental::check_routes(inv, &routes.handled);
     let failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);

@@ -3,10 +3,11 @@ use super::*;
 pub(crate) mod sites;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Dispatch {
     pub dot_imports: HashMap<String, HashSet<String>>,
     pub package_types: HashSet<String>,
+    #[serde(with = "globals")]
     pub globals: HashMap<(String, String, String), Option<(String, Receiver)>>,
     pub embedded: HashMap<String, Vec<String>>,
     // Keep generic embedding separate from dispatch, which cannot
@@ -21,7 +22,7 @@ pub(crate) struct Dispatch {
     pub packages: HashMap<String, String>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Plan {
     incomplete: bool,
     pub flat: HashSet<String>,
@@ -30,12 +31,13 @@ pub(crate) struct Plan {
 
 // Fits the padding previously occupied by the flat flag. A field token
 // follows its operand and dot, so byte zero cannot be a selector offset.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Selector {
     pub flat: bool,
     pub offset: Option<std::num::NonZeroU32>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Receiver {
     pub root: String,
     pub factory: bool,
@@ -789,4 +791,23 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
         _ => {}
     }
     Default::default()
+}
+
+// JSON objects cannot use the tuple (directory, package, name) as a key.
+mod globals {
+    use super::*;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    type Key = (String, String, String);
+    type Value = Option<(String, Receiver)>;
+    pub(super) fn serialize<S: Serializer>(
+        m: &HashMap<Key, Value>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        m.iter().collect::<Vec<_>>().serialize(s)
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<Key, Value>, D::Error> {
+        Ok(Vec::<(Key, Value)>::deserialize(d)?.into_iter().collect())
+    }
 }

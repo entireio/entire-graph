@@ -24,7 +24,7 @@ mod flows;
 mod fsharp;
 pub(crate) mod full_c;
 mod full_calls;
-mod full_go;
+pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
@@ -80,6 +80,7 @@ fn append_evidence(edge: &mut Relation, item: Evidence) {
 }
 mod js_maps;
 mod modules;
+pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
 pub(crate) mod routes;
@@ -469,6 +470,18 @@ pub(crate) fn resolve_masked_with_sites(
             powershell.resolve(original, emit);
             continue;
         }
+        // Replay before the ordinary observers, in the same file slot.
+        // The pending-flow flush above must also run for an empty replay.
+        let mut file_rows = crate::incremental::rows(original, 0);
+        if crate::incremental::replay(original, &mut file_rows, &mut |mut r| {
+            if r.flow_file != 0 {
+                pending.reposition(index_file, &mut r);
+            }
+            emit(r)
+        }) {
+            continue;
+        }
+        let emit = &mut |r| crate::incremental::capture(&mut file_rows, emit, r);
         let scope = original
             .svelte_module
             .as_ref()

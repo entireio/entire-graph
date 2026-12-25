@@ -120,7 +120,7 @@ fn failed_scans_do_not_persist_as_empty_facts() {
     assert!(restored.scopes.get().unwrap().is_empty());
 }
 
-mod lazy_facts {
+pub(crate) mod lazy_facts {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::sync::OnceLock;
 
@@ -141,6 +141,12 @@ mod lazy_facts {
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub(crate) declaration_frame: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) resolution_frame: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
     #[serde(skip)]
     pub(crate) facts: Option<Box<LocalFacts>>,
     #[serde(skip)]
@@ -330,11 +336,13 @@ impl Serialize for Symbol {
         row.end()
     }
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Relation {
     // One-based ordinal on private provider frames only.
     #[serde(skip_serializing_if = "zero")]
     pub flow_file: usize,
+    #[serde(skip_deserializing)]
     pub record_type: &'static str,
     pub from_id: String,
     pub to_id: String,
@@ -366,7 +374,8 @@ fn zero(n: &usize) -> bool {
     *n == 0
 }
 
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Evidence {
     pub kind: String,
     #[serde(skip_serializing_if = "String::is_empty")]

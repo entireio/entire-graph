@@ -103,7 +103,7 @@ pub(super) fn returns(from: &Symbol) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
-fn subject(name: &str) -> Option<&str> {
+pub(crate) fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
         .or_else(|| name.strip_prefix("test"))
         .filter(|rest| crate::unicode::capitalised(rest))
@@ -514,6 +514,9 @@ pub(crate) fn resolve_with_sites<'a>(
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
+            if crate::incremental::reused(f) {
+                return Default::default();
+            }
             let text = String::from_utf8_lossy(&f.content);
             let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
             // Even one module-level import may be shadowed before a later
@@ -547,6 +550,11 @@ pub(crate) fn resolve_with_sites<'a>(
                             emit: &mut dyn FnMut(Relation),
                             site_sink: Option<&scip::Sink<'_>>| {
             let f = files[i];
+            let mut pass_rows = crate::incremental::rows(f, pass + 1);
+            if crate::incremental::replay(f, &mut pass_rows, emit) {
+                return;
+            }
+            let emit = &mut |r| crate::incremental::capture(&mut pass_rows, emit, r);
             let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.
             // Keep the independent TESTS convention pass.

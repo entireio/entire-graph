@@ -8,6 +8,10 @@ use std::io::{self, BufRead, Write};
 struct Request {
     #[serde(default)]
     capture_facts: bool,
+    #[serde(default)]
+    capture_resolution: bool,
+    #[serde(default)]
+    compact_relations: bool,
     version: u32,
     key: String,
     profile: String,
@@ -31,6 +35,8 @@ struct Source {
     // metadata one symbol at a time after the source bytes.
     cached: Option<usize>,
     facts: Option<Box<LocalFacts>>,
+    #[serde(default)]
+    resolution_size: usize,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +59,16 @@ struct Cached {
     linkage: bool,
     owners: Option<Vec<String>>,
     definition: String,
+}
+
+// Restore declaration frames on the same bounded workers as the parse misses.
+pub(crate) fn restore_declarations(f: &mut File) -> serde_json::Result<()> {
+    let data = std::mem::take(&mut f.declaration_frame);
+    for line in data.split_inclusive(|&b| b == b'\n') {
+        f.symbols
+            .push(serde_json::from_slice::<Cached>(line)?.restore());
+    }
+    Ok(())
 }
 
 impl Cached {
@@ -102,6 +118,41 @@ struct Metadata<'a> {
     definition: &'a str,
 }
 
+// The private index transport can avoid JSON field discovery for the
+// common case. NUL separates fields, LF ends the frame. Use ordinary JSON
+// for arbitrary source text containing either delimiter or for rich rows.
+fn index_relation(out: &mut impl Write, r: &Relation, buf: &mut Vec<u8>) -> io::Result<()> {
+    if !r.warning_codes.is_empty() || r.evidence_dropped != 0 || r.evidence.len() > 1 {
+        return row(out, r);
+    }
+    buf.clear();
+    write!(
+        buf,
+        "\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
+        r.flow_file,
+        r.from_id,
+        r.to_id,
+        r.kind,
+        r.confidence,
+        r.reason,
+        r.relation_scope,
+        r.resolution,
+        r.target_kind
+    )?;
+    if let Some(e) = r.evidence.first() {
+        write!(
+            buf,
+            "\0{}\0{}\0{}\0{}\0{}",
+            e.kind, e.file_path, e.start_line, e.end_line, e.detail
+        )?;
+    }
+    if buf.contains(&b'\n') || buf.iter().filter(|&&b| b == 0).count() != 9 + 5 * r.evidence.len() {
+        return row(out, r);
+    }
+    buf.push(b'\n');
+    out.write_all(buf)
+}
+
 fn row(out: &mut impl Write, value: impl Serialize) -> io::Result<()> {
     serde_json::to_writer(&mut *out, &value)?;
     out.write_all(b"\n")
@@ -127,6 +178,7 @@ pub(crate) fn run() -> io::Result<()> {
         aliases: req.aliases,
         ..Default::default()
     };
+    let mut raw = sha2::Sha256::default();
     let mut cached = Vec::new();
     loop {
         line.clear();
@@ -141,6 +193,11 @@ pub(crate) fn run() -> io::Result<()> {
         } else {
             // Cached declarations were parsed from the same decoding, so
             // their byte offsets still match the decoded source.
+            if req.capture_resolution
+                && (src.skip || !crate::incremental::supports_language(&src.language))
+            {
+                crate::incremental::raw_input(&mut raw, &src.path, &content);
+            }
             let mut failures = Vec::new();
             if !src.skip {
                 match crate::encoding::decode(&content) {
@@ -156,17 +213,37 @@ pub(crate) fn run() -> io::Result<()> {
             }
             let undecodable = !failures.is_empty();
             let mut symbols = Vec::new();
+            let mut declaration_frame = Vec::new();
             if let Some(count) = src.cached {
                 if !undecodable {
                     cached.push(inv.files.len());
                 }
                 for _ in 0..count {
+                    if src.resolution_size > 0 {
+                        input.read_until(b'\n', &mut declaration_frame)?;
+                        continue;
+                    }
                     line.clear();
                     input.read_line(&mut line)?;
                     let row: Cached = serde_json::from_str(&line)?;
                     if !undecodable {
                         symbols.push(row.restore());
                     }
+                }
+            }
+            let mut resolution_frame = Vec::new();
+            if src.resolution_size > 0 {
+                if !req.capture_resolution
+                    || !inv.full
+                    || src.cached.is_none()
+                    || src.skip
+                    || undecodable
+                {
+                    return Err(io::Error::other("unexpected resolution frame"));
+                }
+                input.read_until(b'\n', &mut resolution_frame)?;
+                if resolution_frame.len().checked_sub(1) != Some(src.resolution_size) {
+                    return Err(io::Error::other("invalid resolution frame"));
                 }
             }
             // Preserve frame order through the file response. An unclassified
@@ -195,6 +272,8 @@ pub(crate) fn run() -> io::Result<()> {
                 crate::inventory::classify_content(&src.path, &src.language, &content).to_owned()
             };
             inv.files.push(File {
+                declaration_frame,
+                resolution_frame,
                 facts: (req.capture_facts && inv.full && !src.skip)
                     .then(|| src.facts.unwrap_or_default()),
                 symbols,
@@ -221,6 +300,9 @@ pub(crate) fn run() -> io::Result<()> {
     // parser was skipped. Diagnostics for cached parses stay with the host.
     for &index in &cached {
         let f = &mut inv.files[index];
+        if !f.cached {
+            return Err(io::Error::other("invalid cached declarations"));
+        }
         // The host caches declarations, but command nodes belong to the source view.
         if !syntax_only && f.language == "PowerShell" {
             f.powershell = crate::parse(f).powershell;
@@ -257,25 +339,126 @@ pub(crate) fn run() -> io::Result<()> {
     } else {
         row(&mut out, (2, inv.files.len(), cached.len()))?;
     }
+    // Validate cached dependencies while the host consumes declaration
+    // rows. Complete both before changing the inventory or resolving edges.
+    let capture = req.capture_resolution && inv.full && !req.scip_sites;
+    let plan = if capture && !cached.is_empty() && inv.workers > 1 {
+        std::thread::scope(|scope| -> io::Result<_> {
+            let task = scope.spawn(|| crate::incremental::prepare(&inv, raw));
+            declarations(&inv, &mut out)?;
+            Ok(Some(task.join().unwrap()))
+        })?
+    } else {
+        declarations(&inv, &mut out)?;
+        capture.then(|| crate::incremental::prepare(&inv, raw))
+    };
+    inv.files.retain(|f| !f.language.is_empty());
     for f in &mut inv.files {
         if syntax_only {
             f.content = Vec::new();
         }
+        for s in &mut f.symbols {
+            s.release_wire_fields();
+        }
+    }
+    let mut summary = plan.map(|plan| plan.apply(&mut inv));
+    let mut captured = std::collections::BTreeMap::new();
+    let mut stream = Records {
+        out: &mut out,
+        status: Ok(()),
+        compact: (req.compact_relations && capture).then(Vec::new),
+    };
+    if syntax_only {
+        crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
+    } else {
+        if req.scip_sites {
+            // Both synchronous callbacks write to the same stream. Only the
+            // opt-in export needs a second callback or a checked borrow.
+            let writer = std::cell::RefCell::new(&mut stream);
+            crate::resolve_with_sites(
+                &mut inv,
+                |r| writer.borrow_mut().relation(r),
+                Some(&|frame| writer.borrow_mut().send(frame)),
+            );
+        } else {
+            crate::resolve_base_relations(&mut inv, |r| stream.relation(r));
+        }
+        if inv.full {
+            // Propagate a partial write before emitting any cache frames or
+            // installing the similarity sink.
+            if stream.status.is_err() {
+                return stream.status;
+            }
+            if req.capture_facts {
+                for f in &mut inv.files {
+                    if let Some(facts) = f.facts.take() {
+                        if !f.cached
+                            && (facts.values.get().is_some() || facts.scopes.get().is_some())
+                        {
+                            captured.insert(f.path.clone(), facts);
+                        }
+                    }
+                }
+            }
+            if let Some(summary) = &mut summary {
+                summary.files_resolved = inv
+                    .files
+                    .iter()
+                    .filter(|f| !f.skip && !crate::incremental::reused(f))
+                    .count();
+                #[derive(Serialize)]
+                struct Frame<'a> {
+                    record_type: &'static str,
+                    path: &'a str,
+                    resolution_data: Option<&'a crate::incremental::Resolution>,
+                }
+                for f in &inv.files {
+                    if let Some(state) = f.resolution.as_ref().filter(|s| !s.reused) {
+                        stream.send(Frame {
+                            record_type: "resolution",
+                            path: &f.path,
+                            resolution_data: (!state.overflowed()).then_some(state),
+                        });
+                    }
+                }
+            }
+            // The provider only needs diagnostics after similarity.
+            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut |r| {
+                stream.relation(r)
+            });
+        }
+    }
+    stream.status?;
+    for (path, facts) in captured {
+        row(
+            &mut out,
+            serde_json::json!({"record_type":"facts","path":path,"facts":facts}),
+        )?;
+    }
+    row(
+        &mut out,
+        serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings,"resolution_stats":summary}),
+    )?;
+    out.flush()
+}
+
+fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
+    for f in &inv.files {
         if f.language.is_empty() {
             row(
-                &mut out,
+                out,
                 serde_json::json!({"id":f.id,"unclassified":true,"count":0}),
             )?;
             continue;
         }
         row(
-            &mut out,
+            out,
             serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
         )?;
-        for s in &mut f.symbols {
+        for s in &f.symbols {
             let cpp = s.cpp.as_deref();
             row(
-                &mut out,
+                out,
                 Metadata {
                     symbol: s,
                     vue: s.vue.as_deref(),
@@ -295,66 +478,15 @@ pub(crate) fn run() -> io::Result<()> {
                     definition: cpp.map_or("", |c| c.definition_name.as_str()),
                 },
             )?;
-            s.release_wire_fields();
         }
     }
-    inv.files.retain(|f| !f.language.is_empty());
-    out.flush()?;
-    let mut captured = std::collections::BTreeMap::new();
-    let mut stream = Records {
-        out: &mut out,
-        status: Ok(()),
-    };
-    if syntax_only {
-        crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
-    } else {
-        if req.scip_sites {
-            // Both synchronous callbacks write to the same stream. Only the
-            // opt-in export needs a second callback or a checked borrow.
-            let writer = std::cell::RefCell::new(&mut stream);
-            crate::resolve_with_sites(
-                &mut inv,
-                |r| writer.borrow_mut().relation(r),
-                Some(&|frame| writer.borrow_mut().send(frame)),
-            );
-        } else {
-            crate::resolve_base_relations(&mut inv, |r| stream.relation(r));
-        }
-        if inv.full {
-            if req.capture_facts {
-                for f in &mut inv.files {
-                    if let Some(facts) = f.facts.take() {
-                        if !f.cached
-                            && (facts.values.get().is_some() || facts.scopes.get().is_some())
-                        {
-                            captured.insert(f.path.clone(), facts);
-                        }
-                    }
-                }
-            }
-            // The provider only needs diagnostics after similarity.
-            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut |r| {
-                stream.relation(r)
-            });
-        }
-    }
-    stream.status?;
-    for (path, facts) in captured {
-        row(
-            &mut out,
-            serde_json::json!({"record_type":"facts","path":path,"facts":facts}),
-        )?;
-    }
-    row(
-        &mut out,
-        serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings}),
-    )?;
     out.flush()
 }
 
 struct Records<W> {
     out: W,
     status: io::Result<()>,
+    compact: Option<Vec<u8>>,
 }
 
 impl<W: Write> Records<W> {
@@ -370,6 +502,12 @@ impl<W: Write> Records<W> {
             return;
         }
         r.record_type = if r.flow_file > 0 { "flow" } else { "relation" };
-        self.send(r);
+        if let Some(buf) = &mut self.compact {
+            if self.status.is_ok() {
+                self.status = index_relation(&mut self.out, &r, buf);
+            }
+        } else {
+            self.send(r);
+        }
     }
 }

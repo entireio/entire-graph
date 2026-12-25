@@ -210,13 +210,30 @@ queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
 On a new tree, the native indexer can reuse declarations from the previous
-index across commits and branches. A local pack under `extraction/v1-<identity revision>`
+index across commits and branches. A local pack under `extraction/v2-<identity revision>`
 matches each path, language and SHA-256 of the source bytes within the same
 repository, engine and index settings. It also retains type parameter scopes and Go
-value references before target lookup. Graph resolves relations against the current sources
-and refreshes commit history. Files with diagnostics, registration aliases
-or unsupported private metadata may need a fresh parse. Spooling builds
-skip this optimization. The pack has a 64 MiB payload budget.
+value references before target lookup. Files with diagnostics, registration aliases
+or unsupported private metadata may need a fresh parse. Spooling builds skip
+this optimization. Each repository and engine/settings variant keeps one
+uncompressed pack with up to 192 MiB of payload plus framing. Allow room
+for a second copy during atomic replacement. The previous 64 MiB pack
+used gzip, so disk usage can grow by more than three times. Cache pruning
+removes old variants.
+
+For a full native index, the pack also stores outgoing relations in file and
+pass order. Go and Rust edits can reuse unchanged files when their declaration
+and lookup digests match. The lookup digest includes names with no candidates.
+Shared inputs such as method sets and module metadata can invalidate multiple
+files. An unchanged Python or Markdown file can replay its file passes while
+the other languages stay unchanged. Editing a language outside Go and Rust
+requires full resolution. Global passes, the ordered reducer and commit
+history still use the current inventory.
+
+`files_resolved` counts parsed files whose file passes ran. It includes files
+outside the replay set. `resolution_fallback` reports full resolution when
+the pack is missing, incompatible or bypassed, including on a cold or forced
+build. A complete snapshot hit reports zero files resolved and no fallback.
 
 The text summary and JSON `files_reused` count reused files.
 `files_not_reused` lists the remaining paths and reasons, including files
@@ -230,8 +247,8 @@ of the snapshot and extraction pack including verification, and SQLite
 store publication or repair. Setup, inventory and finalization are outside
 these intervals. Run `python3 scripts/benchmark-commit-index.py` after
 `mise run build` to compare a one-line commit and a branch switch against
-forced builds in a disposable clone. The edit must take at most two thirds
-of the cold index time. Its store publication must take less than one fifth
+forced builds in a disposable clone. Both cases must take less than a quarter
+of the cold index time. Store publication after the edit must take less than one fifth
 of the corresponding forced publication.
 
 The index summary reports SQLite publication in `store_publication`. A

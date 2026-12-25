@@ -59,6 +59,9 @@ func ValidateToken(token string) bool { return token != "" }
 	}
 
 	second := run()
+	if first.FilesResolved != 1 || !first.ResolutionFallback || second.FilesResolved != 0 || second.ResolutionFallback {
+		t.Fatalf("resolution cold=%+v hit=%+v", first.IndexResolutionStats, second.IndexResolutionStats)
+	}
 	if len(first.FilesNotReused) != 1 || first.FilesNotReused[0].Path != "auth.go" || first.FilesNotReused[0].Reason == "" || len(second.FilesNotReused) != 0 {
 		t.Fatalf("unexpected misses cold=%v warm=%v", first.FilesNotReused, second.FilesNotReused)
 	}

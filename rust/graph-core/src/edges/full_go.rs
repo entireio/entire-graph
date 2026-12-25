@@ -42,6 +42,45 @@ pub(super) struct Index<'a> {
     pkg_vars: HashMap<&'a str, HashMap<String, (String, String)>>,
 }
 
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PackageFacts {
+    imports: Imports,
+    aliases: Vec<(String, String)>,
+    variables: HashMap<String, (String, String)>,
+}
+
+// Only the scan is file-local. Merge in the current package and path order.
+fn package_facts(f: &File) -> PackageFacts {
+    let source = String::from_utf8_lossy(&f.content);
+    let mut facts = PackageFacts {
+        imports: aliases(&source),
+        ..Default::default()
+    };
+    // Package-level var blocks have parentheses, while braces nest
+    // functions and literals. Strip comments and strings before counting.
+    let mut depth = 0isize;
+    for line in resolver::masked(&source).lines() {
+        if depth == 0 {
+            if let Some(cap) = re!(r"^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line) {
+                facts
+                    .aliases
+                    .push((cap[1].to_owned(), cap[2].trim().to_owned()));
+            }
+            if let Some(cap) =
+                re!(r"^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{")
+                    .captures(line)
+            {
+                facts
+                    .variables
+                    .insert(cap[1].to_owned(), (cap[2].to_owned(), cap[3].to_owned()));
+            }
+        }
+        depth = (depth + line.matches('{').count() as isize - line.matches('}').count() as isize)
+            .max(0);
+    }
+    facts
+}
+
 fn aliases(source: &str) -> Imports {
     let mut imports = Imports::new();
     let mut group = false;
@@ -176,36 +215,23 @@ impl<'a> Index<'a> {
                     this.packages.insert(dir, package);
                 }
             }
-            let source = String::from_utf8_lossy(&f.content);
-            this.imports.insert(&f.path, aliases(&source));
-            // Package-level var blocks have parentheses, while braces nest
-            // functions and literals. Strip comments and strings before counting.
-            let mut depth = 0isize;
-            for line in resolver::masked(&source).lines() {
-                if depth == 0 {
-                    if let Some(cap) =
-                        re!(r"^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line)
-                    {
-                        let package = this.packages.get(dir).map_or(dir, String::as_str);
-                        let key = format!("{}.{}", package, &cap[1]);
-                        this.type_aliases
-                            .entry(key)
-                            .and_modify(|slot| *slot = None)
-                            .or_insert_with(|| Some((&f.path, cap[2].trim().to_owned())));
-                    }
-                    if let Some(cap) =
-                        re!(r"^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{")
-                            .captures(line)
-                    {
-                        this.pkg_vars
-                            .entry(dir)
-                            .or_default()
-                            .insert(cap[1].to_owned(), (cap[2].to_owned(), cap[3].to_owned()));
-                    }
-                }
-                depth = (depth + line.matches('{').count() as isize
-                    - line.matches('}').count() as isize)
-                    .max(0);
+            let facts = match &f.resolution {
+                Some(state) => state.package.get_or_init(|| package_facts(f)).clone(),
+                None => package_facts(f),
+            };
+            this.imports.insert(&f.path, facts.imports);
+            for (alias, target) in facts.aliases {
+                let package = this.packages.get(dir).map_or(dir, String::as_str);
+                this.type_aliases
+                    .entry(format!("{package}.{alias}"))
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some((&f.path, target)));
+            }
+            if !facts.variables.is_empty() {
+                this.pkg_vars
+                    .entry(dir)
+                    .or_default()
+                    .extend(facts.variables);
             }
             for s in &f.symbols {
                 if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
