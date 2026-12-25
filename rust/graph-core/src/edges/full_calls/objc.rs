@@ -115,7 +115,12 @@ impl<'a> Methods<'a> {
             };
             let mut found = on(&self.methods, selector);
             if found.is_empty() && !first.is_empty() {
+                // A Swift method answers a selector with one colon per
+                // parameter, so `reload()` never answers `reload:`. The
+                // parser records no parameter names for an empty list.
+                let arity = selector.matches(':').count();
                 found = on(&self.swift, first);
+                found.retain(|s| s.parameter_names.as_ref().map_or(0, |p| p.len()) == arity);
             }
             if !found.is_empty() {
                 found.sort_unstable_by(|a, b| a.id.cmp(&b.id));
@@ -541,6 +546,25 @@ void instSend(Bridge *b) { [b reload]; [b move:1 to:2]; [b refresh]; }
                 ("instSend", "-Bridge.reload"),
                 ("instSend", "-Bridge.move"),
             ])
+        );
+    }
+
+    #[test]
+    fn a_swift_method_answers_only_a_selector_with_its_parameter_count() {
+        let swift = "import Foundation
+@objc class Bridge: NSObject {
+    @objc func reload() {}
+    @objc func load(_ a: Int) {}
+}
+";
+        let user = "void extra(Bridge *b, int x) { [b reload:x]; }
+void missing(Bridge *b) { [b load]; }
+void unary(Bridge *b) { [b reload]; }
+void keyword(Bridge *b, int x) { [b load:x]; }
+";
+        assert_eq!(
+            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
+            pairs(&[("unary", "-Bridge.reload"), ("keyword", "-Bridge.load")])
         );
     }
 
