@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bw0btnx5m</task-id>
+<tool-use-id>toolu_01Jcw9RAexipuJY7gZdPqAn5</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/960b0fac-ce40-464d-8772-816daa205ad6/tasks/bw0btnx5m.output</output-file>
+<status>completed</status>
+<summary>Background command "for i in $(seq 1 9); do sleep 60; p=$(gh pr checks 528 2&gt;/dev/null | awk -F'\t' '$2=="pending"' | grep -v -e "Entire Gates" | wc -l); f=$(gh pr checks 528 2&gt;/dev/null | awk -F'\t' '$2=="fail"' | grep -v "Entire Gates" | wc -l); echo "$i $(date -u +%H:%M) pending=$p fail=$f"; [ "$f" -gt 0 ] &amp;&amp; break; [ "$i" -gt 7 ] &amp;&amp; [ "$p" -eq 0 ] &amp;&amp; break; done 2&gt;&amp;1 | grep -v mise" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3478 (head 72ca0cd6). The reviewer's second look: the Rust ruling is fixed, your namespace claim is right, the two lows are dismissed, no edge lost. ONE finding reopened, medium, REQUIRED: 01MAMYG856ST is NOT fixed in the shipped binary. `edges --profile full` still emits the false `CALLS Inner.Run -> Logger.Write` (import_resolved) on the reviewer's fixture AND on a copy of your own test's files (A.cs, P.cs, L.cs from `csharp_enclosing_partial_member_hides_a_static_import`), while that unit test passes: the unit harness and the real pipeline disagree.
+1. Find out why (the harness builds scope differently from the indexing pipeline: partial parts in other files not loaded? a different profile path? the scope chain not wired into the `full` profile?) and fix the pipeline.
+2. Close the gap for good: every scope-chain case (C# and Rust, shadowed and control) also runs END TO END through the real companion binary / the same entry point the CLI uses, from files on disk, and asserts on emitted edges. A test that only exercises a helper is not evidence. Say in the report which of your existing tests were harness-only and are now end to end.
+3. Fix the doc comment the reviewer called overstated ("parsed once per resolution pass") to say what the code does.
+4. Merge `origin/main` (6d84e604 or later; merge commit, rerere off): you are 95 commits behind; `main` has `IdentityRevision` 54 and store v9: take `main`'s, bump nothing. Regenerate goldens through their generator; corpus goldens by cause. Open trail #3460 edits `full_calls.rs`, `modules.rs`, `rust_modules.rs` too and may merge before or after you: if it lands first, merge again and keep both behaviours (its `rust_mod_decls` helper and target-crate mapping; your scope chain).
+Fix further real agent findings with a test; exotic forms outside the done-when get a reply and stay for the reviewer. Stop when: all checks passed, no medium or high finding open, no conflict.
+Report (at most 10 lines): RESULT; head; why harness and pipeline disagreed; which tests are now end to end; findings; the three gating agent rows.
