@@ -21,4 +21,4 @@ DEFINES file:Thing.m -> Objective-C:Thing.m:method:Thing.name exact 1 file/symbo
 DEFINES file:Thing.m -> Objective-C:Thing.m:method:Thing.run exact 1 file/symbol
 EXTENDS Objective-C:Thing.m:class:Thing#sig:f02987d293e266f7 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Thing.m:class:Thing#sig:f02987d293e266f7 -> external:type:NSObject name_only 0.8 external/external
-records sha256 31474deba44c6b7b96ba9392b7ae71486fbf0800935174b58025b634e628119d
+records sha256 ee38f10eab85bd89dbb958585c2577f5d112221090a4afc7eeee6841d99d0df0

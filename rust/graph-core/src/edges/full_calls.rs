@@ -8,6 +8,7 @@ mod hierarchy;
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
 mod nominal;
+mod objc;
 mod python_calls;
 mod receivers;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
+    objc: objc::Methods<'a>,
     // Kotlin class members and function-body bindings read from each file's
     // syntax tree, parsed once and only for files that are asked about.
     kotlin_facts:

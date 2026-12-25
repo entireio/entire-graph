@@ -668,6 +668,7 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            objc: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -928,6 +929,9 @@ pub(crate) fn resolve_masked_with_sites(
                     } else {
                         call_block
                     };
+                    if f.language == "Objective-C" {
+                        calls.objc_messages(extra, from, range.clone(), emit);
+                    }
                     let owners = vue.owners(from);
                     if owners.is_empty() {
                         if f.language == "Vue" {
@@ -1111,6 +1115,8 @@ struct Calls<'a> {
     scope_timeout: Option<&'a (u64, String)>,
     scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
+    // Objective-C message facts of this source file, parsed on first use.
+    objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
 }
 
 impl Calls<'_> {
