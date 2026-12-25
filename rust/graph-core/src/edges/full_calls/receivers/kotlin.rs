@@ -104,11 +104,19 @@ pub(in crate::edges::full_calls) fn shadows(
         (None, Init::Constructor(n)) => n.clone(),
         _ => String::new(),
     };
+    // Whether file byte `at` lies outside the class around the function,
+    // where neither the class's members nor the function's parameters are
+    // in scope.
+    let before_class = |at: usize| class.is_some_and(|c| at < c);
     // A bare name is the innermost value of that name visible here (its
     // annotation or the class it constructs, else unknown), then a
     // parameter, then a class property, then a value captured from outside
     // the class; with none of these it names the object of that name.
+    // Read outside the class, only what is visible there counts.
     let value = |name: &str, at: usize| -> Option<String> {
+        if before_class(at) {
+            return innermost(name, at, false, true).map(|b| typed(b));
+        }
         if let Some(b) = innermost(name, at, false, false) {
             return Some(typed(b));
         }
@@ -152,6 +160,9 @@ pub(in crate::edges::full_calls) fn shadows(
                 }
                 // `make()` invoking a value named `make`.
                 Some(_) => String::new(),
+                // Outside the class around the function, its members are
+                // not in scope: what the call names there is not known.
+                None if before_class(b.at) => String::new(),
                 None if params.iter().any(|p| p.1 == name) => String::new(),
                 None => call(None, name),
             },

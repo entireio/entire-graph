@@ -1148,6 +1148,20 @@ fun outerClass(Fallback: Other) {
         fun r() = Fallback.icon()
     }
 }
+fun aliasing(X: Other) {
+    val Fallback = X
+    class P2(val X: Third) {
+        fun p2() = Fallback.icon()
+    }
+}
+fun make(): Third = Third()
+fun factoryOutside() {
+    val Fallback = make()
+    class P3 {
+        fun make(): Other = Other()
+        fun p3() = Fallback.icon()
+    }
+}
 ";
     let all = relations(&[("A.kt", source)]);
     let icons = |caller: &str| {
@@ -1167,6 +1181,15 @@ fun outerClass(Fallback: Other) {
     // function's parameter; without one, the captured parameter decides.
     assert_eq!(icons("P.p"), ["CALLS P.p -> Third.icon"]);
     assert_eq!(icons("R.r"), ["CALLS R.r -> Other.icon"]);
+    // A captured binding's initializer is read where it is declared: the
+    // class's property of the same name and its member factory are not in
+    // scope there (the factory's result is then unknown, never the member).
+    assert_eq!(icons("P2.p2"), ["CALLS P2.p2 -> Other.icon"]);
+    assert!(
+        icons("P3.p3").iter().all(|r| !r.ends_with("Other.icon")),
+        "{:?}",
+        icons("P3.p3")
+    );
     // A captured local typed by the outer type parameter keeps its bound.
     assert_eq!(icons("inner"), ["CALLS inner -> Third.icon"]);
 }
