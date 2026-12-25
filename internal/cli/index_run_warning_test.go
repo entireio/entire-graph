@@ -45,3 +45,14 @@ func TestIndexTextBoundsMisses(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestIndexTextStorePublication(t *testing.T) {
+	var out bytes.Buffer
+	r := indexResponse{Store: sem.IndexStoreStats{Mode: "incremental", Written: 3, Kept: 127, Deleted: 1}}
+	if err := writeIndexText(&out, r, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "store incremental · 3 records written · 127 kept · 1 deleted") {
+		t.Fatal(out.String())
+	}
+}
