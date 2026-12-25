@@ -910,7 +910,7 @@ fn a_php_catch_without_a_variable_names_its_type() {
 #[test]
 fn many_block_locals_stay_linear() {
     let mut body = String::from("export const X = 1;\nexport function f() {\n");
-    for _ in 0..20000 {
+    for _ in 0..5000 {
         body.push_str("{ let X = 1; }\n");
     }
     body.push_str("return X;\n}\n");

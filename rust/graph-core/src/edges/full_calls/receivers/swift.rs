@@ -46,7 +46,7 @@ pub(in crate::edges::full_calls) fn swift_annotations(
         // existential such as (any Delegate)? falls through to label matching.
         let raw = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
         let ty = raw.trim_end_matches(['?', '!']).rsplit('.').next().unwrap();
-        if ty.starts_with(char::is_uppercase) {
+        if crate::unicode::capitalised(ty) {
             props.insert(c[1].to_owned(), ty.to_owned());
         }
     }
@@ -189,11 +189,7 @@ impl Calls<'_> {
                     ty = idx.swift_field(Some(ty), hop).unwrap_or_default()
                 }
             }
-            if ty.contains('.')
-                && ty
-                    .split('.')
-                    .all(|p| p.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
-            {
+            if ty.contains('.') && ty.split('.').all(crate::unicode::capitalised) {
                 nested.insert(c.get(1).unwrap().as_str(), ty);
             }
         }

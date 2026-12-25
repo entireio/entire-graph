@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=16 relations=27 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=16 relations=28 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/App.tsx" TypeScript
 file "src/Widget.tsx" TypeScript
@@ -23,6 +23,7 @@ symbol TypeScript:src/div.tsx:function:div 1-1 "function div()"
 symbol TypeScript:src/div.tsx:function:Host 2-2 "function Host()"
 CALLS TypeScript:src/App.tsx:function:A1 -> TypeScript:src/Widget.tsx:function:Widget import_resolved 0.95 module/symbol
 CALLS TypeScript:src/App.tsx:function:A2 -> TypeScript:src/Widget.tsx:class:Panel import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:A3 -> TypeScript:src/Widget.tsx:function:Écran import_resolved 0.95 module/symbol
 CALLS TypeScript:src/App.tsx:function:A4 -> TypeScript:src/Widget.tsx:function:_Under import_resolved 0.95 module/symbol
 CALLS TypeScript:src/App.tsx:function:A5 -> TypeScript:src/Widget.tsx:function:$Dollar import_resolved 0.95 module/symbol
 CALLS TypeScript:src/App.tsx:function:A6 -> TypeScript:src/Widget.tsx:function:Wrap import_resolved 0.95 module/symbol
@@ -48,4 +49,4 @@ EXTENDS TypeScript:src/Widget.tsx:class:Panel -> external:type:Component name_on
 IMPORTS file:src/App.tsx -> file:src/Widget.tsx import_resolved 0.95 module/file
 IMPORTS file:src/Widget.tsx -> external:import:react name_only 0.8 external/external
 INHERITS TypeScript:src/Widget.tsx:class:Panel -> external:type:Component name_only 0.8 external/external
-records sha256 6c10d77d27f7d90dac74a6e33cd438b7eaeed2d2c36ec21841ebc8b5e0d99044
+records sha256 3e633c2d3a93c54e5901ec528150c6d2f22dd3abc9af451b1df1e1eff92a9ad4

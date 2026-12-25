@@ -5,7 +5,7 @@ use crate::syntax::generics;
 use std::collections::BTreeSet;
 
 pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+    text.split(|c: char| !(resolver::name_char(c) || c == '$'))
         .filter(|n| {
             if n.is_empty() {
                 return false;
@@ -17,8 +17,20 @@ pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
         })
         .collect()
 }
+// Whether the character before byte `i` or at byte `i` of `text` continues
+// a name, by the same rule the call scanner uses.
+fn name_before(text: &str, i: usize, dollar: bool) -> bool {
+    text.get(..i)
+        .and_then(|head| head.chars().next_back())
+        .is_some_and(|c| resolver::name_char(c) || dollar && c == '$')
+}
+fn name_at(text: &str, i: usize, dollar: bool) -> bool {
+    text.get(i..)
+        .and_then(|tail| tail.chars().next())
+        .is_some_and(|c| resolver::name_char(c) || dollar && c == '$')
+}
 pub(super) fn likely_type(n: &str) -> bool {
-    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    if n.is_empty() || !n.chars().all(resolver::name_char) {
         return false;
     }
     if n.contains('$') || n.as_bytes()[0].is_ascii_digit() {
@@ -94,7 +106,7 @@ pub(super) fn returns(from: &Symbol) -> Vec<String> {
 fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
         .or_else(|| name.strip_prefix("test"))
-        .filter(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
+        .filter(|rest| crate::unicode::capitalised(rest))
         .or_else(|| name.strip_prefix("test_"))
         .or_else(|| name.strip_suffix("Tests"))
         .or_else(|| name.strip_suffix("Test"))
@@ -151,11 +163,11 @@ fn qualified<'a, 'b>(
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
     for (name, spelling) in qualifiers(sig, bindings) {
-        let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
         let bare = sig.match_indices(name).any(|(i, _)| {
             let prev = sig.as_bytes().get(i.wrapping_sub(1));
-            !prev.is_some_and(|c| word(c) || matches!(*c, b'.' | b':'))
-                && !sig.as_bytes().get(i + name.len()).is_some_and(word)
+            !name_before(sig, i, false)
+                && !prev.is_some_and(|c| matches!(*c, b'.' | b':'))
+                && !name_at(sig, i + name.len(), false)
         });
         if !bare {
             result.entry(name).or_default().push(spelling);
@@ -167,8 +179,6 @@ fn qualified<'a, 'b>(
 // `x::name`, such as a class in a same-file namespace, or the C++
 // root-qualified `::name`. Such a path is never the bare type parameter.
 fn member(text: &str, name: &str, cpp: bool) -> bool {
-    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
-    let bytes = text.as_bytes();
     text.match_indices(name).any(|(i, _)| {
         let before = text[..i].trim_end();
         // A TypeScript spread `...name` has no qualifier, and a Rust 2018
@@ -178,25 +188,20 @@ fn member(text: &str, name: &str, cpp: bool) -> bool {
             .strip_suffix('.')
             .or_else(|| before.strip_suffix("::"))
             .map(str::trim_end);
-        let qualified = qualifier.is_some_and(|q| {
-            q.as_bytes().last().is_some_and(word) || (cpp && before.ends_with("::"))
-        });
-        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
-            && !bytes.get(i + name.len()).is_some_and(word)
-            && qualified
+        let qualified = qualifier
+            .is_some_and(|q| name_before(q, q.len(), true) || (cpp && before.ends_with("::")));
+        !name_before(text, i, true) && !name_at(text, i + name.len(), true) && qualified
     })
 }
 // Whether `text` holds the TypeScript type query `typeof name`.
 fn type_query(text: &str, name: &str) -> bool {
-    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
-    let bytes = text.as_bytes();
     text.match_indices("typeof").any(|(i, kw)| {
         let rest = &text[i + kw.len()..];
         let operand = rest.trim_start();
-        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+        !name_before(text, i, true)
             && operand.len() < rest.len()
             && operand.starts_with(name)
-            && !operand.as_bytes().get(name.len()).is_some_and(word)
+            && !name_at(operand, name.len(), true)
     })
 }
 // A single signature can use several different types with the same leaf.
@@ -204,7 +209,7 @@ fn type_query(text: &str, name: &str) -> bool {
 fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str> {
     if php {
         return text
-            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\')))
+            .split(|c: char| !(resolver::name_char(c) || matches!(c, '$' | '\\')))
             .filter(|path| {
                 !path.is_empty() && (!types || likely_type(path.rsplit('\\').next().unwrap()))
             })
@@ -442,14 +447,12 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
             return None;
         }
     }
-    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
-    let bytes = text.as_bytes();
     Some(
         text.match_indices(name)
             .filter(|(i, _)| {
                 let before = text[..*i].trim_end();
-                !bytes.get(i.wrapping_sub(1)).is_some_and(word)
-                    && !bytes.get(i + name.len()).is_some_and(word)
+                !name_before(text, *i, true)
+                    && !name_at(text, i + name.len(), true)
                     && !before.ends_with('.')
                     && !before.ends_with("::")
                     && !before.ends_with('\\')

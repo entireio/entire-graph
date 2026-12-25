@@ -269,8 +269,7 @@ fn stores(
             && name
                 .text(src)
                 .strip_prefix(b"use")
-                .and_then(|s| s.first())
-                .is_some_and(u8::is_ascii_uppercase)
+                .is_some_and(crate::unicode::capitalised)
     };
     let mut arrows = Vec::new();
     let mut owners = HashMap::new();

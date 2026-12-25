@@ -113,7 +113,12 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
         }
     }
     let mut parser = Parser::new(unsafe { tree_sitter_sql() });
-    let Some(tree) = parser.parse(&src) else {
+    // Parse the identifier-masked copy; names are read from src.
+    let mut masked = src.clone();
+    if !masked.is_ascii() {
+        crate::syntax::mask::identifiers(&mut masked, crate::syntax::mask::Names::Sql);
+    }
+    let Some(tree) = parser.parse(&masked) else {
         return Err(reference_timeout(&f.path));
     };
     let root = unsafe { ts_tree_root_node(tree.0) };

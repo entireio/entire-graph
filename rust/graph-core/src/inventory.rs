@@ -852,6 +852,30 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
     Ok(inv)
 }
 
+// Classifies in-memory files exactly as load does, without a repository.
+#[cfg(test)]
+pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
+    let mut inv = Inventory {
+        full: true,
+        key: "fixture".into(),
+        ..Default::default()
+    };
+    let mut files = files.to_vec();
+    files.sort();
+    for (path, code) in files {
+        include(
+            &mut inv,
+            &path,
+            Contents {
+                data: code.as_bytes().to_vec(),
+                size: code.len(),
+                digest: None,
+            },
+        );
+    }
+    inv
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
