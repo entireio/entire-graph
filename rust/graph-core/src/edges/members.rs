@@ -774,6 +774,12 @@ impl<'p, 'a> Pass<'p, 'a> {
                 names
             }
             // Other languages read the type from the signature.
+            // A Rust path resolves through a `use` of its root or not at all;
+            // other languages read the type from the signature.
+            "Rust" => match s.signature.trim().split_once(char::is_whitespace) {
+                Some((_, ty)) => type_paths(ty),
+                None => return,
+            },
             _ => match s.signature.trim().split_once(char::is_whitespace) {
                 Some((_, ty)) => type_names(ty),
                 None => return,
@@ -922,7 +928,8 @@ impl<'p, 'a> Pass<'p, 'a> {
                     };
                     let mut seen = HashSet::new();
                     for (at, t) in self.declared_type_spans(s) {
-                        for name in type_names(t) {
+                        // A path resolves through a `use` of its root or not at all.
+                        for name in type_paths(t) {
                             if seen.insert(name) {
                                 self.hold(s, &scope, name, at, emit);
                             }
@@ -995,7 +1002,19 @@ impl<'p, 'a> Pass<'p, 'a> {
             // A Python annotation keeps its module path, resolved through
             // the module import.
             let names: Vec<&str> = if self.f.language == "Python" {
-                type_paths(text)
+                // A path through an import resolves through it; any other,
+                // such as a nested class, by its last name.
+                let mut names = Vec::new();
+                for path in type_paths(text) {
+                    let root = path.split('.').next().unwrap_or(path).trim();
+                    let leaf = path.rsplit('.').next().unwrap_or(path).trim();
+                    names.push(if root != leaf && self.bindings().contains_key(root) {
+                        path
+                    } else {
+                        leaf
+                    });
+                }
+                names
             } else if self.f.language == "PHP" {
                 re!(r"\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*")
                     .find_iter(text)
@@ -1605,30 +1624,48 @@ impl<'p, 'a> Pass<'p, 'a> {
     }
 
     // A bare Go name reads a constant of its own package.
-    fn package_constant(&self, name: &str) -> Option<(&'a Symbol, &'static str)> {
+    fn package_constant(&mut self, name: &str) -> Option<(&'a Symbol, &'static str)> {
         let dir = directory(&self.f.path);
         let test = self.f.path.ends_with("_test.go");
         let micros = self.budget.map(|(micros, _)| *micros);
+        let budget = self.budget;
         let (files, packages) = (self.go_files?, self.go_packages?);
-        let package = |path: &str| -> Option<String> {
+        let mut timed_out = Vec::new();
+        let mut package = |path: &str| -> Option<String> {
             let file = *files.get(path)?;
             packages
                 .borrow_mut()
                 .entry(file.path.as_str())
-                .or_insert_with(|| crate::syntax::local_bindings::go_package(file, micros))
+                .or_insert_with(|| {
+                    crate::syntax::local_bindings::go_package(file, micros).unwrap_or_else(|| {
+                        // A parse out of time names no package: reported once.
+                        timed_out.push(scope_timeout(&file.path, budget, "package constant reads"));
+                        None
+                    })
+                })
                 .clone()
         };
-        let own = package(&self.f.path)?;
-        let mut candidates = self.constants.get(name)?.iter().copied().filter(|c| {
-            c.language == "Go"
-                && directory(&c.file_path) == dir
-                && (test || !c.file_path.ends_with("_test.go"))
-                && package(&c.file_path).as_deref() == Some(own.as_str())
-        });
-        let first = candidates.next()?;
-        if candidates.next().is_some() {
+        let own = package(&self.f.path);
+        let candidates: Vec<&'a Symbol> = match &own {
+            Some(own) => self
+                .constants
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|c| {
+                    c.language == "Go"
+                        && directory(&c.file_path) == dir
+                        && (test || !c.file_path.ends_with("_test.go"))
+                        && package(&c.file_path).as_deref() == Some(own.as_str())
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        self.failures.extend(timed_out);
+        let [first] = candidates[..] else {
             return None;
-        }
+        };
         Some((
             first,
             if first.file_path == self.f.path {

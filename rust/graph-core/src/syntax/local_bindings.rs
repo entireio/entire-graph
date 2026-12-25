@@ -344,21 +344,23 @@ enum Lang {
     Python,
 }
 
-/// The package a Go file's `package` clause names, read from its tree.
-pub(crate) fn go_package(file: &File, timeout_us: Option<u64>) -> Option<String> {
+/// The package a Go file's `package` clause names, read from its tree:
+/// None when the parse runs out of `timeout_us`, Some(None) when the file
+/// names no package.
+pub(crate) fn go_package(file: &File, timeout_us: Option<u64>) -> Option<Option<String>> {
     if file.language != "Go" {
-        return None;
+        return Some(None);
     }
     let tree = parse(file, Lang::Go, timeout_us)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let clause = root
+    let name = root
         .children()
         .into_iter()
-        .find(|n| n.ty() == b"package_clause")?;
-    let name = clause.children().into_iter().next()?;
-    std::str::from_utf8(name.text(&file.content))
-        .ok()
-        .map(str::to_owned)
+        .find(|n| n.ty() == b"package_clause")
+        .and_then(|clause| clause.children().into_iter().next())
+        .and_then(|name| std::str::from_utf8(name.text(&file.content)).ok())
+        .map(str::to_owned);
+    Some(name)
 }
 
 /// The file's tree as the scope table reads it, for Go, JavaScript,
@@ -1095,7 +1097,7 @@ function w() { return { LIMIT }; }\n";
                 content: src.as_bytes().to_vec(),
                 ..Default::default()
             };
-            go_package(&file, None)
+            go_package(&file, None).unwrap()
         };
         assert_eq!(
             read("// doc\n/* more */\npackage p_test\n").as_deref(),
@@ -1103,6 +1105,18 @@ function w() { return { LIMIT }; }\n";
         );
         assert_eq!(read("\u{feff}package p\n").as_deref(), Some("p"));
         assert_eq!(read("func f() {}\n"), None);
+        // A parse out of time is told apart from a file with no clause.
+        let mut big = String::from("package p\n");
+        for i in 0..20000 {
+            big.push_str(&format!("func f{i}() {{}}\n"));
+        }
+        let file = File {
+            path: "p.go".into(),
+            language: "Go".into(),
+            content: big.into_bytes(),
+            ..Default::default()
+        };
+        assert_eq!(go_package(&file, Some(1)), None);
     }
 
     // A select case's receive and a type switch's alias bind in their case.

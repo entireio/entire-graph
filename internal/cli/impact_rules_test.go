@@ -158,6 +158,15 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			others:  []string{"Order"},
 		},
 		{
+			fixture: "rust-path", args: []string{"--symbol", "Customer", "--file", "src/lib.rs"},
+			holders: []string{"Local"},
+			others:  []string{"Order"},
+		},
+		{
+			fixture: "py-nested", args: []string{"--symbol", "Status"},
+			holders: []string{"Line"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
