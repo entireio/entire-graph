@@ -31,6 +31,7 @@ def benchmark(directory):
             raise RuntimeError("expected a new tree at the current commit")
         print(data["commit"], "force" if flags else "index", "ms",
               {k: round(v, 2) for k, v in data["phase_timings_ms"].items()}, flush=True)
+        print(data["store_publication"], flush=True)
         return data
 
     def snapshots():
@@ -53,6 +54,14 @@ def benchmark(directory):
         entry, = snapshots() - before
         saved = entry.read_bytes()
         forced = index("--force")
+        delta = result["store_publication"]
+        full = forced["store_publication"]
+        if delta["mode"] != "incremental" or full["mode"] != "full":
+            raise RuntimeError(f"{branch} unexpected store publication modes")
+        if not delta["records_kept"] or (
+            delta["records_written"] + delta["records_kept"] != full["records_written"]
+        ):
+            raise RuntimeError(f"{branch} inconsistent store record counts")
         misses = result["files_not_reused"]
         for miss in misses:
             print("  ", miss["path"], miss["reason"])
@@ -66,7 +75,10 @@ def benchmark(directory):
         print(f"{branch} {ms} ms, reused {result['files_reused']} of "
               f"{result['counts']['parsed_files']}, identical snapshot", flush=True)
         if branch == "edit":
-            passed = ms <= limit
+            store_ms = result["phase_timings_ms"]["store_publication"]
+            store_limit = forced["phase_timings_ms"]["store_publication"] / 5
+            print(f"store publication {store_ms:.2f} ms, target < {store_limit:.2f} ms")
+            passed = ms <= limit and store_ms < store_limit
     return passed
 
 

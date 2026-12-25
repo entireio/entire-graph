@@ -105,8 +105,13 @@ repository-local entry.
 
 On macOS/Linux the hook uses a POSIX shell wrapper. On Windows it explicitly
 selects PowerShell, with syntax supported by PowerShell 5.1 and later, so it does
-not require Git Bash. Both wrappers suppress an unavailable/older Graph binary's
-error and return success. See Claude's [hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
+not require Git Bash. The PowerShell wrapper starts `entire.exe` without a
+console window. For a command shim it runs PowerShell without a window and
+invokes the resolved shim there. Rerunning setup upgrades the previous
+generated PowerShell command in place and leaves custom commands alone.
+Both wrappers suppress errors from missing or older Graph binaries and
+return success. See [Windows verification](windows-verification.md) and
+[Claude’s hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
 
 The status line command setup writes, when chosen, is the bare
 `entire graph statusline` on every OS, with no `shell` key and no wrapper: on

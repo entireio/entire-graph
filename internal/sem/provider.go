@@ -769,6 +769,7 @@ type IndexTimings struct {
 
 type ProviderSnapshotOptions struct {
 	IndexTimings *IndexTimings
+	IndexStore   *IndexStoreStats
 	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
 	IndexFilesReused *int
 	IndexMisses      *[]IndexMiss
