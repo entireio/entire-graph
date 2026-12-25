@@ -103,7 +103,8 @@ type cachedCPPSymbol struct {
 }
 
 type cachedSearchSnapshot struct {
-	publication *storePublication
+	encodeContext context.Context // Only set during explicit, verified publication.
+	publication   *storePublication
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
@@ -1044,6 +1045,7 @@ func persistVerifiedSearchSnapshot(
 	if err := refuseTruncatedSnapshot(cache); err != nil {
 		return nil, err
 	}
+	cache.encodeContext = ctx
 	var verifyErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		written, err := entry.writeDigest("snapshot", cache)

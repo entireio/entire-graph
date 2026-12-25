@@ -2,7 +2,9 @@ package sem
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -399,7 +401,7 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 // A large preindex uses the same JSON envelope and row bytes as the
 // ordinary cache. Include HTML-sensitive characters and a short final run.
 func TestIndexBatchedEncoding(t *testing.T) {
-	cache := cachedSearchSnapshot{publication: &storePublication{}, CacheVersion: "test"}
+	cache := cachedSearchSnapshot{encodeContext: t.Context(), CacheVersion: "test"}
 	for i := range 4131 {
 		if i%2 == 0 {
 			cache.Snapshot.Symbols = append(cache.Snapshot.Symbols, SymbolRecord{ID: fmt.Sprint(i), Signature: "List<T> & ok"})
@@ -415,5 +417,11 @@ func TestIndexBatchedEncoding(t *testing.T) {
 	}
 	if !bytes.Equal(ordinary.Bytes(), batched.Bytes()) {
 		t.Fatalf("batched JSON diverged (%d vs %d bytes)", batched.Len(), ordinary.Len())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cache.encodeContext = ctx
+	if err := encodePersistedCacheValue(&batched, cache); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled encoding: %v", err)
 	}
 }
