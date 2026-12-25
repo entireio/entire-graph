@@ -225,9 +225,13 @@ impl<'a> Calls<'a> {
             return false;
         };
         let lines = (class.start_line, class.end_line);
-        let Some(decl) = all.iter().find(|m| {
-            m.class_decl && m.name == class.name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1
-        }) else {
+        let Some(decl) = all
+            .iter()
+            .filter(|m| {
+                m.class_decl && m.name == class.name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1
+            })
+            .min_by_key(|m| m.binding)
+        else {
             return false;
         };
         let scope = crate::syntax::kotlin_members::scope_type_parameters(
@@ -312,7 +316,12 @@ impl<'a> Calls<'a> {
                     owner = &t.id
                 }
                 for name in resolver::scan_names(block, false, false, false).into_keys() {
-                    if name == from.name || !self.targets(Some(from), name, false).is_empty() {
+                    // A bounded type-parameter receiver is known exactly: its
+                    // bound decides before a same-named free target does.
+                    let bounded = bound.as_deref().is_some_and(|b| !b.is_empty());
+                    if name == from.name
+                        || (!bounded && !self.targets(Some(from), name, false).is_empty())
+                    {
                         continue;
                     }
                     let (to, why) = if let Some((m, _)) = idx.lookup(owner, name) {

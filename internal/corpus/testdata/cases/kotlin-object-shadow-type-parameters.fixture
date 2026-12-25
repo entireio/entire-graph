@@ -1,6 +1,7 @@
 fixture-archive v1
-file "TypeParameters.kt" 1529
+file "TypeParameters.kt" 1664
 package ui
+import lib.Bound
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
 class Third { fun icon() = 4 }
@@ -30,5 +31,14 @@ class Box2<Fallback : Other> { fun take(): Fallback = error("x") }
 fun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }
 open class GenericBase<Fallback : Other>(val Fallback: Fallback)
 class GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }
+fun <Fallback : Bound> Fallback.bounded() = boundOnly()
+fun f(x: Fallback) {
+    fun <Fallback> f() {}
+    x.icon()
+}
 fun control() = Fallback.icon()
+
+file "lib/Lib.kt" 48
+package lib
+class Bound { fun boundOnly() = 1 }
 

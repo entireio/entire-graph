@@ -57,6 +57,9 @@ pub(crate) struct Member {
     pub(crate) class_decl: bool,
     /// An `inner` class, which sees its enclosing class's type parameters.
     pub(crate) inner: bool,
+    /// A function declaration: `owner` is `fun NAME` and `binding` its start
+    /// byte, which its own type parameters' `class` names.
+    pub(crate) function_decl: bool,
 }
 
 fn text(n: Node, src: &[u8]) -> &str {
@@ -199,6 +202,7 @@ fn local(p: Node, src: &[u8]) -> Option<Member> {
         type_parameter: false,
         class_decl: false,
         inner: false,
+        function_decl: false,
     })
 }
 
@@ -229,6 +233,7 @@ fn type_parameters_of(n: Node, part: Node, owner: &str, src: &[u8], out: &mut Ve
                 type_parameter: true,
                 class_decl: false,
                 inner: false,
+                function_decl: false,
             });
         }
         return;
@@ -319,6 +324,22 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 .find(|c| c.ty() == b"simple_identifier")
                 .map_or_else(String::new, |c| text(c, src).to_owned());
             let owner = format!("fun {name}");
+            out.push(Member {
+                class: usize::MAX,
+                owner: owner.clone(),
+                name,
+                lines: (line(src, n.start()), line(src, n.end())),
+                private: false,
+                property: false,
+                ty: None,
+                init: Init::None,
+                local: false,
+                binding: n.start(),
+                type_parameter: false,
+                class_decl: false,
+                inner: false,
+                function_decl: true,
+            });
             for part in n.all_children() {
                 if matches!(part.ty(), b"type_parameters" | b"type_constraints") {
                     type_parameters_of(n, part, &owner, src, &mut out);
@@ -351,6 +372,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 type_parameter: false,
                 class_decl: true,
                 inner,
+                function_decl: false,
             });
             inside = Some((n.start(), owner.clone()));
             let name_end = n
@@ -399,6 +421,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 type_parameter: false,
                                 class_decl: false,
                                 inner: false,
+                                function_decl: false,
                             });
                         }
                     }
@@ -446,6 +469,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 type_parameter: false,
                                 class_decl: false,
                                 inner: false,
+                                function_decl: false,
                             });
                         }
                     }
@@ -525,15 +549,28 @@ pub(crate) fn scope_type_parameters(
         }
     };
     if let Some((name, lines)) = function {
+        // The declaring function is the outermost one of that name within
+        // its lines; a nested function of the same name declares its own.
         let owner = format!("fun {name}");
-        add(&|m: &Member| m.owner == owner && lines.0 <= m.lines.0 && m.lines.1 <= lines.1);
+        let declaring = members
+            .iter()
+            .filter(|m| {
+                m.function_decl && m.owner == owner && m.lines.0 <= lines.1 && lines.0 <= m.lines.1
+            })
+            .map(|m| m.binding)
+            .min();
+        if let Some(declaring) = declaring {
+            add(&|m: &Member| m.owner == owner && m.class == declaring);
+        }
     }
     let Some((name, lines)) = class else {
         return out;
     };
+    // The outermost class of that name over those lines is the declaring one.
     let mut current = members
         .iter()
-        .find(|m| m.class_decl && m.name == name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1);
+        .filter(|m| m.class_decl && m.name == name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1)
+        .min_by_key(|m| m.binding);
     for _ in 0..32 {
         let Some(decl) = current else {
             break;
