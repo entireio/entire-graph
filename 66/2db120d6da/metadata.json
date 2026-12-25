@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "662db120d6da",
+  "strategy": "manual-commit",
+  "branch": "codex/3490-graph-lookups",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "internal/cli/argnorm.go",
+    "internal/cli/entry_points.go",
+    "internal/cli/file_card.go",
+    "internal/cli/graph_lookups_test.go",
+    "internal/cli/help.go",
+    "internal/cli/lookup_common.go",
+    "internal/cli/multi_symbol.go",
+    "internal/cli/next_steps.go",
+    "internal/cli/relation_diff.go",
+    "internal/cli/symbol_path.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_revision_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/66/2db120d6da/0/metadata.json",
+      "transcript": "/66/2db120d6da/0/full.jsonl",
+      "compact_transcript": "/66/2db120d6da/0/transcript.jsonl",
+      "content_hash": "/66/2db120d6da/0/content_hash.txt",
+      "prompt": "/66/2db120d6da/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 51931,
+    "cache_read_tokens": 13444865,
+    "output_tokens": 25786,
+    "api_call_count": 26
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1350cf6ad4781d3b1762a0ed76e4e5b26c8d55bb"
+  ]
+}
