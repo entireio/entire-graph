@@ -1244,7 +1244,7 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
 		}
 	}
-	// Rust recognizes additional nominal bases and embedded Go types.
+	// Rust recognizes additional nominal bases, embedded Go types and Gradle relations.
 	// Advertise them only for the active engine. The shared support table
 	// also drives the Go resolver and must stay independent of this choice.
 	if RustEngineEnabled() {
@@ -1254,7 +1254,8 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
 			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
 			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
-			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "CONFIGURES", "RESOURCE_DEPENDS_ON"},
+			"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
 			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 		} {

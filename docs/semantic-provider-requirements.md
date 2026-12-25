@@ -400,10 +400,14 @@ Relation vocabulary:
   and `*_override.tf` files declare nothing of their own.
   In `build.gradle` and `build.gradle.kts`, literal project dependencies link
   the build files of modules included by the nearest Gradle settings file,
-  using the default directory layout. Literal `tasks.register` declarations
+  using the default directory layout. A leading colon selects the build root.
+  Other paths start at the declaring module. Competing settings scripts
+  suppress project links. Literal `tasks.register` declarations
   define `task` symbols. Their `dependsOn` edges target local task symbols or
   module-scoped external config nodes for names such as `compileJava`.
-  The provider neither runs Gradle nor resolves library coordinates.
+  Qualified task paths containing a colon are skipped. The root module uses
+  `.` as its external task namespace. The provider neither runs Gradle nor
+  resolves library coordinates.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project

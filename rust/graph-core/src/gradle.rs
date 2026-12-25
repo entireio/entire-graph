@@ -90,6 +90,31 @@ struct Script<'a> {
     dependencies: Vec<(usize, &'a str, &'a str)>,
 }
 
+// Consume only this declaration's optional version and apply clauses.
+// Scanning to the next id would absorb an intervening Kotlin accessor.
+fn applied(ts: &[Token], mut i: usize) -> bool {
+    if at(ts, i) == ")" {
+        i += 1;
+    }
+    if at(ts, i) == "." {
+        i += 1;
+    }
+    if at(ts, i) == "version" {
+        i += 1;
+        if at(ts, i) == "(" {
+            i += 1;
+        }
+        i += 1;
+        if at(ts, i) == ")" {
+            i += 1;
+        }
+        if at(ts, i) == "." {
+            i += 1;
+        }
+    }
+    at(ts, i) != "apply" || at(ts, i + 1 + usize::from(at(ts, i + 1) == "(")) != "false"
+}
+
 fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
     let mut out = Script::default();
     let mut depth = 0usize;
@@ -186,20 +211,16 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
                 && (matches!(at(ts, i.saturating_sub(1)), "{" | ";" | ")")
                     || ts[i - 1].line < t.line) =>
             {
-                out.plugins.push((t.line, name.trim_matches('`')));
+                if applied(ts, i + 1) {
+                    out.plugins.push((t.line, name.trim_matches('`')));
+                }
             }
             "id" if depth == 1 && block == "plugins" => {
                 let j = i + 1 + usize::from(next == "(");
                 let Some(name) = literal(at(ts, j)) else {
                     continue;
                 };
-                let mut k = j + 1;
-                while k < ts.len() && !matches!(at(ts, k), "id" | ";" | "}" | "apply") {
-                    k += 1;
-                }
-                if at(ts, k) != "apply"
-                    || at(ts, k + 1 + usize::from(at(ts, k + 1) == "(")) != "false"
-                {
+                if applied(ts, j + 1) {
                     out.plugins.push((t.line, name));
                 }
             }
@@ -282,7 +303,12 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     );
                 }
             }
-            settings.insert(dir, included);
+            // Two competing settings scripts are ambiguous. Retain the
+            // build boundary but do not bind to either inclusion list.
+            settings
+                .entry(dir)
+                .and_modify(|set: &mut HashSet<String>| set.clear())
+                .or_insert(included);
         }
     }
     for f in inv.files.iter().filter(|f| !f.skip && build(&f.path)) {
@@ -300,7 +326,12 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     kind: kind.into(),
                     confidence: if external { 0.9 } else { 1.0 },
                     reason: "Gradle literal declaration".into(),
-                    relation_scope: if external { "external" } else { "module" }.into(),
+                    relation_scope: match target {
+                        "file" => "workspace",
+                        "symbol" => "file",
+                        _ => "external",
+                    }
+                    .into(),
                     resolution: if external { "pattern" } else { "exact" }.into(),
                     target_kind: target.into(),
                     provenance: "EXTRACTED".into(),
@@ -324,20 +355,27 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             .filter(|s| s.kind == "task")
             .map(|s| (s.name.as_str(), &s.id))
             .collect();
+        let dir = split(&f.path).0;
+        let module = if dir.is_empty() { "." } else { dir };
         for (line, owner, name) in parsed.dependencies {
+            // A task path names a project as well as a task. Never attach
+            // it to the local task namespace.
+            if name.contains(':') {
+                continue;
+            }
             let Some(from) = tasks.get(owner) else {
                 continue;
             };
             let (to, target) = match tasks.get(name) {
                 Some(id) => ((*id).clone(), "symbol"),
                 None => (
-                    format!("external:config:gradle:task:{}:{name}", split(&f.path).0),
+                    format!("external:config:gradle:task:{module}:{name}"),
                     "config",
                 ),
             };
             edge(from, to, "RESOURCE_DEPENDS_ON", target, line, name);
         }
-        let mut root = split(&f.path).0;
+        let mut root = dir;
         while !root.is_empty() && !settings.contains_key(root) {
             root = split(root).0;
         }
@@ -345,8 +383,14 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             continue;
         };
         for (line, name) in parsed.projects {
-            let path = name.trim_start_matches(':');
-            if !included.contains(path) || path.contains('/') {
+            let project = dir.strip_prefix(root).unwrap().trim_start_matches('/');
+            let path = match name.strip_prefix(':') {
+                Some(absolute) => absolute.to_owned(),
+                None if project.is_empty() => name.to_owned(),
+                None => format!("{}:{name}", project.replace('/', ":")),
+            };
+            if !included.contains(&path) || path.contains('/') || path.split(':').any(str::is_empty)
+            {
                 continue;
             }
             let dir = path.replace(':', "/");
@@ -381,8 +425,8 @@ mod tests {
                 "include ':app', ':rates'",
                 r#"plugins { id 'java-library' }
 dependencies { implementation project(':rates') }
-tasks.register('invoiceReport') { dependsOn 'compileJava' }
-tasks.register('allReports') { dependsOn 'invoiceReport' }
+tasks.register('invoice.report') { dependsOn 'compileJava' }
+tasks.register('allReports') { dependsOn 'invoice.report' }
 "#,
             ),
             (
@@ -390,8 +434,8 @@ tasks.register('allReports') { dependsOn 'invoiceReport' }
                 r#"include(":app", ":rates")"#,
                 r#"plugins { id("java-library") }
 dependencies { implementation(project(":rates")) }
-tasks.register("invoiceReport") { dependsOn("compileJava") }
-tasks.register<Copy>("allReports") { dependsOn("invoiceReport") }
+tasks.register("invoice.report") { dependsOn("compileJava") }
+tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
 "#,
             ),
         ] {
@@ -412,30 +456,98 @@ tasks.register<Copy>("allReports") { dependsOn("invoiceReport") }
                     .find(|s| s.kind == "task" && s.name == name)
                     .unwrap()
             };
-            let report = task("invoiceReport");
+            let report = task("invoice.report");
             assert_eq!(report.start_line, 3);
-            let has = |from: &str, kind: &str, to: &str| {
-                edges
-                    .iter()
-                    .any(|r| r.from_id == from && r.kind == kind && r.to_id == to)
+            let has = |from: &str, kind: &str, to: &str, scope: &str| {
+                edges.iter().any(|r| {
+                    r.from_id == from
+                        && r.kind == kind
+                        && r.to_id == to
+                        && r.relation_scope == scope
+                })
             };
             assert!(has(
                 &app.id,
                 "CONFIGURES",
-                "external:config:gradle:plugin:java-library"
+                "external:config:gradle:plugin:java-library",
+                "external"
             ));
-            assert!(has(&app.id, "RESOURCE_DEPENDS_ON", &rates.id));
+            assert!(has(&app.id, "RESOURCE_DEPENDS_ON", &rates.id, "workspace"));
             assert!(has(
                 &report.id,
                 "RESOURCE_DEPENDS_ON",
-                "external:config:gradle:task:app:compileJava"
+                "external:config:gradle:task:app:compileJava",
+                "external"
             ));
             assert!(has(
                 &task("allReports").id,
                 "RESOURCE_DEPENDS_ON",
-                &report.id
+                &report.id,
+                "file"
             ));
         }
+    }
+
+    #[test]
+    fn relative_projects_and_competing_settings() {
+        let mut inv = crate::inventory::fixture_files(&[
+            (
+                "nested/settings.gradle".into(),
+                "include ':app', ':rates', ':app:rates'".into(),
+            ),
+            (
+                "nested/app/build.gradle".into(),
+                "dependencies { implementation project('rates') }".into(),
+            ),
+            ("nested/app/rates/build.gradle".into(), "plugins {}".into()),
+            ("nested/rates/build.gradle".into(), "plugins {}".into()),
+        ]);
+        crate::populate(&mut inv);
+        let targets = |inv: &Inventory| {
+            let mut ids = vec![];
+            resolve(inv, &mut |r| ids.push(r.to_id));
+            ids
+        };
+        let target = inv
+            .files
+            .iter()
+            .find(|f| f.path == "nested/app/rates/build.gradle")
+            .unwrap();
+        assert_eq!(targets(&inv), [target.id.clone()]);
+        inv.files.push(File {
+            path: "nested/settings.gradle.kts".into(),
+            content: b"include(\":app:rates\")".to_vec(),
+            ..Default::default()
+        });
+        assert!(targets(&inv).is_empty());
+        inv.files.reverse();
+        assert!(targets(&inv).is_empty());
+    }
+
+    #[test]
+    fn plugin_application_is_local_to_each_declaration() {
+        let ts = tokens(
+            r#"plugins {
+            id("kept") version "1"
+            `java-library` apply false
+            application.apply(false)
+            id("disabled").version("2").apply(false)
+            java
+        }"#,
+        );
+        assert_eq!(script(&ts).plugins, [(2, "kept"), (6, "java")]);
+    }
+
+    #[test]
+    fn root_task_namespace_excludes_project_paths() {
+        let mut inv = crate::inventory::fixture_files(&[(
+            "build.gradle".into(),
+            "tasks.register('report') { dependsOn 'compileJava', ':rates:compileJava', 'lib:test' }".into(),
+        )]);
+        crate::populate(&mut inv);
+        let mut targets = vec![];
+        resolve(&inv, &mut |r| targets.push(r.to_id));
+        assert_eq!(targets, ["external:config:gradle:task:.:compileJava"]);
     }
 
     #[test]
