@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bagmsnrzx</task-id>
+<tool-use-id>toolu_01XxYPjjn6neDUd9SMtBA5G1</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bagmsnrzx.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 1793e87c" completed (exit code 0)</summary>
+</task-notification>
