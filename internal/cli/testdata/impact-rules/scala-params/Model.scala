@@ -15,3 +15,12 @@ case class Pair(repo: Repo, account: Account)
 class Holder {
   val buyer: other.Customer = null
 }
+
+object Order {
+  class Status
+}
+
+// A nested type through its enclosing object resolves by its name.
+class Line {
+  val status: Order.Status = null
+}

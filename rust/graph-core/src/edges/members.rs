@@ -899,17 +899,34 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
                 return;
             }
-            // Scala fields and class parameters come from the parse tree; a
-            // qualified type resolves through an import of its root or not
-            // at all.
+            // Scala fields and class parameters come from the parse tree. A
+            // qualified type resolves through an import of its root; one
+            // whose root is a declared type, `Order.Status`, by its last
+            // name; any other, such as a package path, not at all.
             "Scala" => {
                 let scope = Symbol {
                     id: String::new(),
                     ..s.clone()
                 };
                 let mut seen = HashSet::new();
+                let all = self.all;
                 for (at, t) in self.declared_type_spans(s) {
-                    for name in type_paths(t) {
+                    let mut names = Vec::new();
+                    for path in type_paths(t) {
+                        let root = path.split('.').next().unwrap_or(path).trim();
+                        let leaf = path.rsplit('.').next().unwrap_or(path).trim();
+                        let nested = all
+                            .get(root)
+                            .is_some_and(|v| v.iter().any(|ty| is_type(ty)));
+                        names.push(
+                            if root != leaf && nested && !self.bindings().contains_key(root) {
+                                leaf
+                            } else {
+                                path
+                            },
+                        );
+                    }
+                    for name in names {
                         if seen.insert(name) {
                             self.hold(s, &scope, name, at, emit);
                         }
