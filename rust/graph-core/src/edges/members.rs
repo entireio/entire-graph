@@ -859,9 +859,9 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 }
             }
-            // Python class-body annotations come from the parse tree: a
-            // path through an import resolves through it, any other by its
-            // last name.
+            // Python class-body annotations come from the parse tree. A
+            // dotted annotation resolves through an import of its root or not
+            // at all.
             "Python" => {
                 let scope = Symbol {
                     id: String::new(),
@@ -870,15 +870,8 @@ impl<'p, 'a> Pass<'p, 'a> {
                 let mut seen = HashSet::new();
                 for (at, t) in self.declared_type_spans(s) {
                     for path in type_paths(t) {
-                        let root = path.split('.').next().unwrap_or(path).trim();
-                        let leaf = path.rsplit('.').next().unwrap_or(path).trim();
-                        let name = if root != leaf && self.bindings().contains_key(root) {
-                            path
-                        } else {
-                            leaf
-                        };
-                        if seen.insert(name) {
-                            self.hold(s, &scope, name, at, emit);
+                        if seen.insert(path) {
+                            self.hold(s, &scope, path, at, emit);
                         }
                     }
                 }
@@ -900,35 +893,18 @@ impl<'p, 'a> Pass<'p, 'a> {
                 return;
             }
             // Scala fields and class parameters come from the parse tree. A
-            // qualified type resolves through an import of its root; one
-            // whose root is a declared type, `Order.Status`, by its last
-            // name; any other, such as a package path, not at all.
+            // qualified type resolves through an import of its root or not at
+            // all.
             "Scala" => {
                 let scope = Symbol {
                     id: String::new(),
                     ..s.clone()
                 };
                 let mut seen = HashSet::new();
-                let all = self.all;
                 for (at, t) in self.declared_type_spans(s) {
-                    let mut names = Vec::new();
                     for path in type_paths(t) {
-                        let root = path.split('.').next().unwrap_or(path).trim();
-                        let leaf = path.rsplit('.').next().unwrap_or(path).trim();
-                        let nested = all
-                            .get(root)
-                            .is_some_and(|v| v.iter().any(|ty| is_type(ty)));
-                        names.push(
-                            if root != leaf && nested && !self.bindings().contains_key(root) {
-                                leaf
-                            } else {
-                                path
-                            },
-                        );
-                    }
-                    for name in names {
-                        if seen.insert(name) {
-                            self.hold(s, &scope, name, at, emit);
+                        if seen.insert(path) {
+                            self.hold(s, &scope, path, at, emit);
                         }
                     }
                 }

@@ -194,7 +194,7 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "py-nested", args: []string{"--symbol", "Status"},
-			holders: []string{"Line"},
+			others: []string{"Line"},
 		},
 		{
 			fixture: "py-literal", args: []string{"--symbol", "Customer"},
@@ -246,7 +246,7 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "scala-params", args: []string{"--symbol", "Status"},
-			holders: []string{"Line"},
+			others: []string{"Line"},
 		},
 		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},

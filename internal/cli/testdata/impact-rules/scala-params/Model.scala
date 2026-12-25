@@ -20,7 +20,7 @@ object Order {
   class Status
 }
 
-// A nested type through its enclosing object resolves by its name.
+// A path through no import is not resolved: no edge.
 class Line {
   val status: Order.Status = null
 }
