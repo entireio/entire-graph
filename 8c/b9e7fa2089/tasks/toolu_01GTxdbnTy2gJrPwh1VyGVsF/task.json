@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GTxdbnTy2gJrPwh1VyGVsF",
+  "agent_id": "af11f552ea706a31a",
+  "subagent_type": "general-purpose",
+  "task_description": "Compare commands.md with --help",
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 50682,
+    "cache_read_tokens": 106255,
+    "output_tokens": 2861,
+    "api_call_count": 4
+  },
+  "started_at": "2026-12-24T20:16:48.43051-08:00",
+  "completed_at": "2026-12-24T20:17:18.80378-08:00"
+}
