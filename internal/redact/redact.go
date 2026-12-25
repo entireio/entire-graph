@@ -1226,10 +1226,11 @@ func fallbackName(text string, i int) (string, bool) {
 	return quotedContent(first)
 }
 
-// readAhead returns the name of the read that follows the literal ending at
-// next in a ||, ?? or or chain, past any further literal operands, within
-// maxBinding bytes: "…" or os.getenv("DB_PASSWORD"), "a" || "b" ||
-// process.env.API_TOKEN.
+// readAhead returns the name of a credential read that follows the literal
+// ending at next in the same ||, ?? or or chain, past any other operands,
+// within maxBinding bytes: "…" or os.getenv("DB_PASSWORD"), "a" || cached ||
+// process.env.API_TOKEN. The Rust engine names every operand of such a
+// chain (secrets::or_chain).
 func readAhead(text string, next int) (string, bool) {
 	window := text[next:min(len(text), next+maxBinding)]
 	for {
@@ -1255,12 +1256,13 @@ func readAhead(text string, next int) (string, bool) {
 			continue
 		}
 		k := 0
-		for k < len(window) && (isAlnum(window[k]) || strings.IndexByte("_$.", window[k]) >= 0) {
+		for k < len(window) && (isAlnum(window[k]) || strings.IndexByte("_$.", window[k]) >= 0 || window[k] >= utf8.RuneSelf) {
 			k++
 		}
 		if k == 0 {
 			return "", false
 		}
+		operand := window[:k]
 		if k < len(window) && (window[k] == '(' || window[k] == '[') {
 			closeAt, depth := -1, 0
 			for at := k; at < len(window) && closeAt < 0; at++ {
@@ -1280,9 +1282,12 @@ func readAhead(text string, next int) (string, bool) {
 			if closeAt < 0 {
 				return "", false
 			}
-			return readName(window[:closeAt+1])
+			operand = window[:closeAt+1]
 		}
-		return readName(window[:k])
+		if name, ok := readName(operand); ok && SecretName(name) {
+			return name, true
+		}
+		window = window[len(operand):]
 	}
 }
 
@@ -2065,9 +2070,12 @@ func annotatedSplit(param string, colon int, found bool) (string, bool) {
 	return trailingIdentifier(name), name != ""
 }
 
+// trailingIdentifier returns the identifier that ends text, letters outside
+// ASCII included (passwordé, clé_password): SecretName folds them away as
+// the Rust engine's secret_name does.
 func trailingIdentifier(text string) string {
 	i := len(text)
-	for i > 0 && (isAlnum(text[i-1]) || text[i-1] == '_' || text[i-1] == '-' || text[i-1] == '$') {
+	for i > 0 && (isAlnum(text[i-1]) || text[i-1] == '_' || text[i-1] == '-' || text[i-1] == '$' || text[i-1] >= utf8.RuneSelf) {
 		i--
 	}
 	return text[i:]

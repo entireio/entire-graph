@@ -373,25 +373,24 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             continue;
         }
         // A chain of ||, ?? or or that holds a credential-named read names
-        // every operand, on either side of the read: os.getenv("DB_PASSWORD")
-        // or "…", and "…" or os.getenv("DB_PASSWORD"). A reader's key stays
-        // a name (read_call).
-        if let Some(operands) = or_chain(n, src) {
-            if operands
-                .iter()
-                .any(|&o| read_name(o, src).is_some_and(|name| secret_name(&name)))
-            {
-                stack.extend(operands.into_iter().rev().map(|o| (o, true, depth + 1)));
-                continue;
-            }
-        }
-        if let Some((left, right)) = fallback(n, src) {
-            let name = read_name(left, src).unwrap_or_default();
-            stack.push((right, named || secret_name(&name), depth + 1));
-            // The left side stays under the enclosing name: a reader's
-            // fallback inside it (password=os.getenv("DB_PASS", "…") or None)
-            // is a value there, while read_call keeps the key a name.
-            stack.push((left, named, depth + 1));
+        // every operand, on either side of the read and past other operands:
+        // os.getenv("DB_PASSWORD") or x or "…", "…" or x or
+        // os.getenv("DB_PASSWORD"). Otherwise its operands stay under the
+        // enclosing name (password=os.getenv("DB_PASS", "…") or None). A
+        // reader's key stays a name (read_call). The chain is flattened once,
+        // here at its outermost link, and its operands are pushed directly,
+        // so no nested link is flattened again.
+        if let Some((operands, overflow)) = or_chain(n, src) {
+            let credential = overflow
+                || operands
+                    .iter()
+                    .any(|&o| read_name(o, src).is_some_and(|name| secret_name(&name)));
+            stack.extend(
+                operands
+                    .into_iter()
+                    .rev()
+                    .map(|o| (o, named || credential, depth + 1)),
+            );
             continue;
         }
         if let Some((object, index)) = subscript(n) {
@@ -597,8 +596,12 @@ fn read_call(n: Node, src: &[u8]) -> Option<(Node, Vec<Node>, bool)> {
 }
 
 // The operands of a chain of ||, ?? and Python or at n, in source order,
-// read through nested links of the chain; None when n is no such link.
-fn or_chain(n: Node, src: &[u8]) -> Option<Vec<Node>> {
+// read through nested links of the chain; None when n is no such link. Past
+// MAX_RUN_NODES links the rest is returned unread and overflow is set: the
+// caller masks the chain rather than judging it (fail closed), and each
+// unread part is a separate chain, so every link is read once.
+fn or_chain(n: Node, src: &[u8]) -> Option<(Vec<Node>, bool)> {
+    const MAX_RUN_NODES: usize = 4 * MAX_RUN_PIECES;
     let link = |n: Node| {
         matches!(n.ty(), b"binary_expression" | b"boolean_operator")
             && n.field(b"operator")
@@ -607,32 +610,23 @@ fn or_chain(n: Node, src: &[u8]) -> Option<Vec<Node>> {
     if !link(n) {
         return None;
     }
-    let mut operands = Vec::new();
-    let mut stack = vec![n];
+    let (mut operands, mut stack, mut visited) = (Vec::new(), vec![n], 0);
     while let Some(at) = stack.pop() {
-        if link(at) && operands.len() < MAX_RUN_PIECES {
-            stack.push(at.field(b"right")?);
-            stack.push(at.field(b"left")?);
-        } else {
+        visited += 1;
+        if visited > MAX_RUN_NODES {
             operands.push(at);
+            operands.extend(stack.drain(..).rev());
+            return Some((operands, true));
+        }
+        match (link(at), at.field(b"left"), at.field(b"right")) {
+            (true, Some(left), Some(right)) => {
+                stack.push(right);
+                stack.push(left);
+            }
+            _ => operands.push(at),
         }
     }
-    Some(operands)
-}
-
-// `left || right`, `left ?? right` or Python `left or right` whose left
-// side is a read (read_name).
-fn fallback(n: Node, src: &[u8]) -> Option<(Node, Node)> {
-    if !matches!(n.ty(), b"binary_expression" | b"boolean_operator") {
-        return None;
-    }
-    let operator = trim(n.field(b"operator")?.text(src));
-    if !matches!(operator, b"||" | b"??" | b"or") {
-        return None;
-    }
-    let left = n.field(b"left")?;
-    read_name(left, src)?;
-    Some((left, n.field(b"right")?))
+    Some((operands, false))
 }
 
 // The name a read uses: process.env.NAME, env.NAME, env["NAME"],
@@ -1559,6 +1553,10 @@ mod tests {
                 "(".repeat(2_000),
                 ")".repeat(2_000)
             ),
+            // || and or chains with no credential read: flattened once, not
+            // once per link.
+            format!("function f(x = {}a) {{}}\n", "a || ".repeat(50_000)),
+            format!("def f(x={}a):\n    pass\n", "a or ".repeat(50_000)),
             // A recovered default export followed, on its own line, by many
             // small functions: one match per entity, not one per function.
             format!(
