@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=14 relations=29 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=14 relations=31 partial_failures=0 completeness=ok
 languages Go=semantic Java=semantic JavaScript=semantic
 file "Svc.java" Java
 file "app.js" JavaScript
@@ -43,8 +43,10 @@ DEFINES file:svc.go -> Go:svc.go:variable:svc2 exact 1 file/symbol
 DEFINES file:svc.js -> JavaScript:svc.js:class:Service exact 1 file/symbol
 DEFINES file:svc.js -> JavaScript:svc.js:method:Service.run exact 1 file/symbol
 IMPORTS file:app.js -> file:svc.js import_resolved 0.95 module/file
+READS_FIELD Java:Svc.java:method:AppJ.handler -> Java:Svc.java:field:AppJ.SERVICE exact 0.85 file/symbol
 RETURNS_TYPE Go:svc.go:function:NewService -> Go:svc.go:type:Service exact 0.85 file/symbol
 USES_TYPE Go:svc.go:function:NewService -> Go:svc.go:type:Service exact 0.85 file/symbol
 USES_TYPE Go:svc.go:method:Service.Run -> Go:svc.go:type:Service exact 0.85 file/symbol
+USES_TYPE Java:Svc.java:class:AppJ -> Java:Svc.java:class:ServiceJ exact 0.85 file/symbol
 USES_TYPE file:svc.go -> Go:svc.go:type:Service exact 0.9 file/symbol
-records sha256 819c3e52c5c665fed2fca655366c1c9e9e54bc6c949a2a97b529d7f630553ba4
+records sha256 e21d4d2811bfae5c8344f2b7ce8589cede2c3b634335f5543c060ec3a0dd6bdd

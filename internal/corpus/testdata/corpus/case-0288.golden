@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=5 relations=15 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=5 relations=17 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "db.ts" TypeScript
 file "repo.ts" TypeScript
@@ -23,4 +23,6 @@ DEFINES file:svc.ts -> TypeScript:svc.ts:function:getUser exact 1 file/symbol
 DEFINES file:svc.ts -> TypeScript:svc.ts:function:mk exact 1 file/symbol
 IMPORTS file:repo.ts -> file:db.ts import_resolved 0.95 module/file
 IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95 module/file
-records sha256 c9c80118f85728ddffd38d6140cebbb30316ffef7ce500d33f41a890ebde1929
+READS_FIELD TypeScript:svc.ts:function:getUser -> TypeScript:repo.ts:variable:userRepo import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:svc.ts:function:mk -> TypeScript:repo.ts:variable:userRepo import_resolved 0.85 module/symbol
+records sha256 5e2a481faa7e075650000e703721d0cbd9a7924cb1c87cca1a1708649a4affde

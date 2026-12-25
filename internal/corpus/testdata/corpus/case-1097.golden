@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=12 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=15 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "a.swift" Swift
 symbol Swift:a.swift:struct:Session 1-1 "struct Session"
@@ -21,4 +21,7 @@ DEFINES file:a.swift -> Swift:a.swift:field:Holder.s exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:struct:Config exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:struct:Holder exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:struct:Session exact 1 file/symbol
-records sha256 ebe41962923143b63dab13da2a92d194f97ecc990e9c260591dcb1f94d44d131
+USES_TYPE Swift:a.swift:enum:Event -> Swift:a.swift:struct:Config exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:enum:Event -> Swift:a.swift:struct:Session exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:struct:Holder -> Swift:a.swift:struct:Session exact 0.85 file/symbol
+records sha256 4dad9aec226a921e5a607929230a542fdee362bb66ed8594da9f5cda7e0cd504

@@ -1934,7 +1934,7 @@ impl Scan {
 
     // The scope walk and lazily resolved spec exports must see the same
     // position-preserving grammar input and relation-phase time limit.
-    fn parse_tree(file: &File, timeout_us: Option<u64>) -> Option<super::Tree> {
+    pub(super) fn parse_tree(file: &File, timeout_us: Option<u64>) -> Option<super::Tree> {
         let src = &file.content;
         let flow = file.language == "JavaScript" && super::flow::detected(src);
         let mut parser = Parser::new(unsafe {

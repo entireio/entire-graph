@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=7 relations=20 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=7 relations=21 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/home.ts" TypeScript
 file "src/service.test.ts" TypeScript
@@ -30,4 +30,5 @@ IMPORTS file:src/home.ts -> file:src/service.ts import_resolved 0.95 module/file
 IMPORTS file:src/service.test.ts -> file:src/service.ts import_resolved 0.95 module/file
 READS_FIELD TypeScript:src/home.ts:method:Home.ready -> TypeScript:src/home.ts:field:Home.auth type_inferred 0.9 file/symbol
 TESTS file:src/service.test.ts -> TypeScript:src/service.ts:function:formatName import_resolved 0.9 module/symbol
-records sha256 e1de1fc9ac1e0bb504a9290560d61e6cd4fe26dce48ba6715eee1309af70bd05
+USES_TYPE TypeScript:src/home.ts:class:Home -> TypeScript:src/service.ts:class:AuthService import_resolved 0.85 module/symbol
+records sha256 f687229c6494072146c79556b1013aa5fafc128dc48af5e02c7b10712b4833cf

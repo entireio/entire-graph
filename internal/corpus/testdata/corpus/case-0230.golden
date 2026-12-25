@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=24 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 symbol C#:a.cs:class:Client 2-2 "public class Client"
@@ -32,5 +32,7 @@ DEFINES file:a.cs -> C#:a.cs:method:Factory.Build exact 1 file/symbol
 DEFINES file:a.cs -> C#:a.cs:method:Factory.Next exact 1 file/symbol
 DEFINES file:a.cs -> C#:a.cs:method:Service.Run exact 1 file/symbol
 RETURNS_TYPE C#:a.cs:method:Factory.Build -> C#:a.cs:class:Client import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Service -> C#:a.cs:class:Cache import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Service -> C#:a.cs:class:Client import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Factory.Build -> C#:a.cs:class:Client import_resolved 0.85 module/symbol
-records sha256 ef5be861ed37b3cbdb2f4b621901a514bad29326680c0515fd8ad76101cffd2a
+records sha256 97fe7bd47f4ae2e6d3d4ffeb45926c607a84540448eab5dbbc813c1a84c20995

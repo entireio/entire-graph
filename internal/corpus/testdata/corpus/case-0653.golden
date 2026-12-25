@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=11 relations=28 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=11 relations=29 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/AuditLog.java" Java
 file "src/PaymentGateway.java" Java
@@ -40,6 +40,7 @@ DEFINES file:src/Runner.java -> Java:src/Runner.java:method:Runner.run2 exact 1 
 DEFINES file:src/Runner.java -> Java:src/Runner.java:method:Runner.run3 exact 1 file/symbol
 PARAM_TYPE Java:src/Runner.java:method:Runner.run2 -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85 module/symbol
 PARAM_TYPE Java:src/Runner.java:method:Runner.run -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Runner.java:class:Runner -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85 module/symbol
 USES_TYPE Java:src/Runner.java:method:Runner.run2 -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85 module/symbol
 USES_TYPE Java:src/Runner.java:method:Runner.run -> Java:src/PaymentGateway.java:class:PaymentGateway import_resolved 0.85 module/symbol
-records sha256 e53a476d02b0867d45728be6468cfafe3b0536d574774aad22c1a0138977c62f
+records sha256 4e10a9672c075b9821dfa5295c7b98a1d708c0c31e6699477674c2539f0b6de0

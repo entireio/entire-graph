@@ -1540,12 +1540,13 @@ impl<'a> Calls<'a> {
                     send(call, r, emit)
                 }
             }
-            if !found && count == 1 {
+            let unique = single.filter(|to| count == 1 && importable(&from.language, &to.language));
+            if let (false, Some(to)) = (found, unique) {
                 send(
                     call,
                     call.call(
                         from,
-                        single.unwrap(),
+                        to,
                         0.84,
                         "receiver call resolved through imported module path",
                         "import_resolved",

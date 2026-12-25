@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=33 relations=82 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=33 relations=84 partial_failures=0 completeness=ok
 languages C++=semantic C=semantic Julia=semantic Objective-C=semantic Scala=semantic
 file "A.h" Objective-C
 file "A.m" Objective-C
@@ -115,12 +115,14 @@ RETURNS_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppArg exact 0.85 f
 RETURNS_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppBox exact 0.85 file/symbol
 RETURNS_TYPE C:c.c:function:c_make -> C:c.c:type:CRect exact 0.85 file/symbol
 RETURNS_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScRet exact 0.85 file/symbol
+USES_TYPE C++:p.cpp:class:CppImpl -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
 USES_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
 USES_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppBox exact 0.85 file/symbol
 USES_TYPE C:c.c:function:c_make -> C:c.c:type:CRect exact 0.85 file/symbol
 USES_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlArg exact 0.85 file/symbol
 USES_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlImpl exact 0.85 file/symbol
 USES_TYPE Objective-C:A.m:method:OcImpl.run: -> Objective-C:A.m:class:OcArg exact 0.85 file/symbol
+USES_TYPE Scala:s.scala:class:ScImpl -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
 USES_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
 USES_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScRet exact 0.85 file/symbol
-records sha256 1122eb21b64acec10b6ef40b3d413f4e0d5bcd24330e0f4b30ef30cc0966cb62
+records sha256 127598b099af58a265fe5cd11dbdd6b607895fdda308f1bc4b633622b9d66d97
