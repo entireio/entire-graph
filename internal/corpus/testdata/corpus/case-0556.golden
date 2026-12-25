@@ -16,4 +16,4 @@ DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.greet exact 1 fil
 DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.run exact 1 file/symbol
 EXTENDS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8 external/external
-records sha256 dc005c44d3d385e18fc721bcf98770484662f06b81bea906de04ae99a78562ad
+records sha256 de7da59d2c196e11ef64989ce73bb8db89ffe4a621897946c6312e974b911a64

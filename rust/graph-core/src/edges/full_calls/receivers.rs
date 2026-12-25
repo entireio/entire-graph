@@ -231,7 +231,7 @@ fn is_static(method: &Symbol) -> bool {
 struct Site<'a> {
     receiver: &'a str,
     method: &'a str,
-    // Byte offset of the opening parenthesis or Objective-C message bracket.
+    // Byte offset of the opening parenthesis.
     arg_open: Option<usize>,
     resolved: bool,
 }
@@ -532,7 +532,7 @@ impl<'a> Calls<'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         if is_type(from)
-            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin" | "Objective-C")
+            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin")
                 && !block.contains('.')
                 && !block.contains("->")
                 && !(matches!(from.language.as_str(), "Rust" | "PHP") && block.contains("::")))
@@ -919,39 +919,27 @@ impl<'a> Calls<'a> {
             }
         }
         let mut setters = HashSet::new();
-        if matches!(from.language.as_str(), "Dart" | "Objective-C") {
-            let dart = from.language == "Dart";
-            let pattern = if dart {
-                re!(r"\b([A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_$]*)\s*=")
-            } else {
-                re!(r"\[\s*([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)")
-            };
+        // Objective-C message sends are bound from the syntax tree by
+        // objc_messages, which reads the full selector and receiver.
+        if from.language == "Dart" {
+            let pattern = re!(r"\b([A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_$]*)\s*=");
             for c in pattern.captures_iter(&stripped) {
                 let whole = c.get(0).unwrap();
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if dart {
-                    if stripped[whole.end()..].starts_with(['=', '>'])
-                        || stripped[..whole.start()]
-                            .trim_end_matches([' ', '\t'])
-                            .ends_with('.')
-                    {
-                        continue;
-                    }
-                    setters.insert((receiver, method));
-                } else if matches!(
-                    method,
-                    "alloc" | "class" | "copy" | "init" | "new" | "superclass"
-                ) {
+                if stripped[whole.end()..].starts_with(['=', '>'])
+                    || stripped[..whole.start()]
+                        .trim_end_matches([' ', '\t'])
+                        .ends_with('.')
+                {
                     continue;
                 }
-                if (!dart && vars.shadows.contains_key(receiver))
-                    || first((receiver, method, None), &c)
-                {
+                setters.insert((receiver, method));
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
-                        arg_open: (!dart).then_some(whole.start()),
+                        arg_open: None,
                         resolved: false,
                     });
                 }

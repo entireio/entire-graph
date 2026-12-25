@@ -16,7 +16,7 @@ symbol Objective-C:A.m:class:OcBase 2-3 "@implementation OcBase @end"
 symbol Objective-C:A.m:class:OcArg 4-5 "@implementation OcArg @end"
 symbol Objective-C:A.m:class:OcImpl 6-9 "@implementation OcImpl - (NSString *)name { return @\"a\"; } - (OcArg *)run:(OcArg *)a { return a; } @end"
 symbol Objective-C:A.m:method:OcImpl.name 7-7 "- (NSString *)name" qualified "OcImpl.name" in Objective-C:A.m:class:OcImpl
-symbol Objective-C:A.m:method:OcImpl.run 8-8 "- (OcArg *)run:(OcArg *)a" qualified "OcImpl.run" in Objective-C:A.m:class:OcImpl
+symbol Objective-C:A.m:method:OcImpl.run: 8-8 "- (OcArg *)run:(OcArg *)a" qualified "OcImpl.run:" in Objective-C:A.m:class:OcImpl
 symbol Julia:a.jl:type:JlShape 1-1 "abstract type JlShape end"
 symbol Julia:a.jl:struct:JlArg 2-4 "struct JlArg"
 symbol Julia:a.jl:struct:JlImpl 5-7 "struct JlImpl <: JlShape"
@@ -50,7 +50,7 @@ CONTAINS C++:p.cpp:class:CppImpl -> C++:p.cpp:method:CppImpl.run exact 1 file/sy
 CONTAINS C:c.c:type:CRect -> C:c.c:field:CRect.h exact 1 file/symbol
 CONTAINS C:c.c:type:CRect -> C:c.c:field:CRect.w exact 1 file/symbol
 CONTAINS Objective-C:A.m:class:OcImpl -> Objective-C:A.m:method:OcImpl.name exact 1 file/symbol
-CONTAINS Objective-C:A.m:class:OcImpl -> Objective-C:A.m:method:OcImpl.run exact 1 file/symbol
+CONTAINS Objective-C:A.m:class:OcImpl -> Objective-C:A.m:method:OcImpl.run: exact 1 file/symbol
 CONTAINS Scala:s.scala:class:ScImpl -> Scala:s.scala:method:ScImpl.name exact 1 file/symbol
 CONTAINS Scala:s.scala:class:ScImpl -> Scala:s.scala:method:ScImpl.run exact 1 file/symbol
 CONTAINS Scala:s.scala:trait:ScNamed -> Scala:s.scala:method:ScNamed.name exact 1 file/symbol
@@ -64,7 +64,7 @@ DEFINES file:A.m -> Objective-C:A.m:class:OcArg exact 1 file/symbol
 DEFINES file:A.m -> Objective-C:A.m:class:OcBase exact 1 file/symbol
 DEFINES file:A.m -> Objective-C:A.m:class:OcImpl exact 1 file/symbol
 DEFINES file:A.m -> Objective-C:A.m:method:OcImpl.name exact 1 file/symbol
-DEFINES file:A.m -> Objective-C:A.m:method:OcImpl.run exact 1 file/symbol
+DEFINES file:A.m -> Objective-C:A.m:method:OcImpl.run: exact 1 file/symbol
 DEFINES file:a.jl -> Julia:a.jl:function:jl_run exact 1 file/symbol
 DEFINES file:a.jl -> Julia:a.jl:struct:JlArg exact 1 file/symbol
 DEFINES file:a.jl -> Julia:a.jl:struct:JlImpl exact 1 file/symbol
@@ -109,7 +109,7 @@ OVERRIDES Scala:s.scala:method:ScImpl.name -> Scala:s.scala:method:ScNamed.name 
 PARAM_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
 PARAM_TYPE C:c.c:function:c_make -> C:c.c:type:CRect exact 0.85 file/symbol
 PARAM_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlArg exact 0.85 file/symbol
-PARAM_TYPE Objective-C:A.m:method:OcImpl.run -> Objective-C:A.m:class:OcArg exact 0.85 file/symbol
+PARAM_TYPE Objective-C:A.m:method:OcImpl.run: -> Objective-C:A.m:class:OcArg exact 0.85 file/symbol
 PARAM_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
 RETURNS_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
 RETURNS_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppBox exact 0.85 file/symbol
@@ -121,8 +121,8 @@ USES_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppBox exact 0.85 file
 USES_TYPE C:c.c:function:c_make -> C:c.c:type:CRect exact 0.85 file/symbol
 USES_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlArg exact 0.85 file/symbol
 USES_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlImpl exact 0.85 file/symbol
-USES_TYPE Objective-C:A.m:method:OcImpl.run -> Objective-C:A.m:class:OcArg exact 0.85 file/symbol
+USES_TYPE Objective-C:A.m:method:OcImpl.run: -> Objective-C:A.m:class:OcArg exact 0.85 file/symbol
 USES_TYPE Scala:s.scala:class:ScImpl -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
 USES_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
 USES_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScRet exact 0.85 file/symbol
-records sha256 b2a197693496a5859fbc8854dcf83115c7f69fe874ef72001dd74ed4aa6c9989
+records sha256 127598b099af58a265fe5cd11dbdd6b607895fdda308f1bc4b633622b9d66d97

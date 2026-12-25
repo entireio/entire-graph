@@ -17,4 +17,4 @@ DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo._setup exact 1 file/symbol
 DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo.helper exact 1 file/symbol
 DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo.other exact 1 file/symbol
 DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo.setup exact 1 file/symbol
-records sha256 8e59b8c4ed55be5715526a0cc14b36bb53ad6d2f0f2b0ae408ab5f2ee1e1e777
+records sha256 a717f98c3796f247de25498e4ccc62418ec79ec00df098728c9c23d67e53c1fe

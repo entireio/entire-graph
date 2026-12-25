@@ -5,14 +5,14 @@ file "Painter.m" Objective-C
 file "Types.h" Objective-C
 external external:type:NSObject type "NSObject"
 symbol Objective-C:Painter.m:class:Painter 2-4 "@implementation Painter - (void)paint:(MYColor)c { if (c == MYColorRed) { } } @end"
-symbol Objective-C:Painter.m:method:Painter.paint 3-3 "- (void)paint:(MYColor)c" qualified "Painter.paint" in Objective-C:Painter.m:class:Painter
+symbol Objective-C:Painter.m:method:Painter.paint: 3-3 "- (void)paint:(MYColor)c" qualified "Painter.paint:" in Objective-C:Painter.m:class:Painter
 symbol Objective-C:Types.h:type:PlainKind 10-10 "typedef enum { PlainA, PlainB } PlainKind"
 symbol Objective-C:Types.h:class:Painter 11-13 "@interface Painter : NSObject - (void)paint:(MYColor)c; @end"
-CONTAINS Objective-C:Painter.m:class:Painter -> Objective-C:Painter.m:method:Painter.paint exact 1 file/symbol
+CONTAINS Objective-C:Painter.m:class:Painter -> Objective-C:Painter.m:method:Painter.paint: exact 1 file/symbol
 DEFINES file:Painter.m -> Objective-C:Painter.m:class:Painter exact 1 file/symbol
-DEFINES file:Painter.m -> Objective-C:Painter.m:method:Painter.paint exact 1 file/symbol
+DEFINES file:Painter.m -> Objective-C:Painter.m:method:Painter.paint: exact 1 file/symbol
 DEFINES file:Types.h -> Objective-C:Types.h:class:Painter exact 1 file/symbol
 DEFINES file:Types.h -> Objective-C:Types.h:type:PlainKind exact 1 file/symbol
 EXTENDS Objective-C:Types.h:class:Painter -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Types.h:class:Painter -> external:type:NSObject name_only 0.8 external/external
-records sha256 99a292bef99b11c93d83d809dc8c6077c8b1ce00557be86f4b78376a97be094c
+records sha256 dd7db347840c64ba8038de9ca0a665388fb14fb13ab5f9c591df44a33d7fe91b
