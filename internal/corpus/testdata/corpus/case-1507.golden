@@ -1,7 +1,8 @@
-stats files=1 parsed=1 symbols=21 relations=55 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=21 relations=57 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Shapes.cs" C#
 external external:import:System import "System"
+external external:import:System.Math import "System.Math"
 symbol C#:Shapes.cs:interface:IShape 5-5 "public interface IShape"
 symbol C#:Shapes.cs:method:IShape.Area 5-5 "double Area()" qualified "IShape.Area" in C#:Shapes.cs:interface:IShape
 symbol C#:Shapes.cs:interface:INamed 6-6 "public interface INamed : IShape"
@@ -68,6 +69,8 @@ IMPLEMENTS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:interface:INamed exact 0.7 
 IMPLEMENTS C#:Shapes.cs:interface:INamed -> C#:Shapes.cs:interface:IShape exact 0.7 file/symbol
 IMPLEMENTS C#:Shapes.cs:struct:Point -> C#:Shapes.cs:interface:IShape exact 0.7 file/symbol
 IMPORTS file:Shapes.cs -> external:import:System name_only 0.8 external/external
+IMPORTS file:Shapes.cs -> external:import:System.Math name_only 0.8 external/external
+IMPORTS file:Shapes.cs -> file:Shapes.cs import_resolved 0.86 module/file
 INHERITS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:class:Base exact 0.7 file/symbol
 OVERRIDES C#:Shapes.cs:method:Circle.Area -> C#:Shapes.cs:method:IShape.Area exact 0.8 module/symbol
 OVERRIDES C#:Shapes.cs:method:Point.Area -> C#:Shapes.cs:method:IShape.Area exact 0.85 module/symbol
@@ -78,4 +81,4 @@ SIMILAR_TO C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:method:Widget.Spin pa
 USES_TYPE C#:Shapes.cs:class:Circle -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:Shapes.cs:method:Circle.Take -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
-records sha256 2458a15c9009285d2578debf9d44bdd30f6bb7ef0107883ce7cb5a912815fec2
+records sha256 2e1b3653921871a319311a27bc9c03f8a9ebbb4c38f9b4d538d6ea0141d6b6ed

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=16 relations=36 partial_failures=1 completeness=unsafe
+stats files=3 parsed=3 symbols=16 relations=38 partial_failures=1 completeness=unsafe
 languages Dart=semantic YAML=semantic
 failure E_PARSE_ERROR "lib/shop.dart"  "tree-sitter syntax error nodes present: error ERROR at line 11 column 32 near \"(String, int) asRecord() => (sku, qty);\"; missing Function at line 11 column 32 near \"static const int maxQty = 99;\""
 file "lib/shop.dart" Dart
@@ -51,9 +51,11 @@ DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:method:Cart.total exact
 DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:method:StrX.shout exact 1 file/symbol
 DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:type:StrX exact 1 file/symbol
 IMPLEMENTS Dart:lib/shop.dart:class:Order -> Dart:lib/shop.dart:trait:Loggable exact 0.9 file/symbol
+IMPORTS file:lib/shop.dart -> file:lib/src/cart.dart import_resolved 0.9 module/file
+IMPORTS file:lib/src/cart.dart -> file:lib/shop.dart import_resolved 0.9 module/file
 RETURNS_TYPE Dart:lib/shop.dart:method:Order.first -> Dart:lib/shop.dart:class:Item exact 0.85 file/symbol
 USES_TYPE Dart:lib/shop.dart:method:Item.empty -> Dart:lib/shop.dart:class:Item exact 0.85 file/symbol
 USES_TYPE Dart:lib/shop.dart:method:Order.first -> Dart:lib/shop.dart:class:Item exact 0.85 file/symbol
 USES_TYPE Dart:lib/src/cart.dart:class:Cart -> Dart:lib/shop.dart:class:Item name_only 0.75 module/symbol
 USES_TYPE Dart:lib/src/cart.dart:function:count -> Dart:lib/shop.dart:class:Item name_only 0.75 module/symbol
-records sha256 a50e14a8c6657af4a180bd6e53bc08dcdd278cbded6dff41830b302d6d7ed031
+records sha256 173b089dc0227d8178fbb895f19cf7eef29ace5b4ef793c0cfcab434d4f888d2

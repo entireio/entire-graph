@@ -1,5 +1,42 @@
 use super::*;
 
+// Whether the caller spells a call to `name` bare (`name(`) and/or rooted
+// (`\name(`). A namespace-qualified spelling (`A\name(`) counts as neither.
+fn php_call_spellings(file: &File, from: Option<&Symbol>, name: &str) -> (bool, bool) {
+    let range = from.map_or(0..file.content.len(), |s| {
+        s.source_start_byte..s.source_end_byte
+    });
+    let Some(text) = file.content.get(range).map(String::from_utf8_lossy) else {
+        return (false, false);
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let (mut bare, mut rooted) = (false, false);
+    for (at, _) in text.match_indices(name) {
+        let after = &text[at + name.len()..];
+        if after.starts_with(word) || !after.trim_start().starts_with('(') {
+            continue;
+        }
+        let before = &text[..at];
+        match before.chars().next_back() {
+            Some(c) if word(c) || matches!(c, '$' | '>' | ':') => {}
+            Some('\\') => {
+                let qualifier = before[..before.len() - 1].chars().next_back();
+                if qualifier.is_some_and(word) {
+                    continue;
+                }
+                rooted = true;
+            }
+            _ => {
+                // `function name(` declares, it does not call.
+                if !before.trim_end().ends_with("function") {
+                    bare = true;
+                }
+            }
+        }
+    }
+    (bare, rooted)
+}
+
 impl Calls<'_> {
     /// Resolve a direct call in the same order used for call, async and flow
     /// sites. Return the target metadata before the caller adds its evidence.
@@ -252,12 +289,53 @@ impl Calls<'_> {
             }
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
+        let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
+        if lang == "C#" {
+            // `using static T;` makes T's static members callable unqualified.
+            // Every match must belong to one imported type; overloads share it.
+            let at = from.map_or(0, |s| s.source_start_byte);
+            let types: Vec<_> = self
+                .type_imports
+                .csharp_static_types(&self.source.path, at)
+                .collect();
+            // The scope chain first: locals and parameters, then members of
+            // the enclosing types, their partial parts and bases. Built only
+            // when a static import exists.
+            if !types.is_empty() && !from.is_some_and(|f| self.csharp_scope_declares(f, name)) {
+                let members: Vec<_> = all
+                    .iter()
+                    .copied()
+                    .filter(eligible)
+                    .filter(|s| {
+                        s.language == "C#" && s.signature.split_whitespace().any(|w| w == "static")
+                    })
+                    .filter_map(|s| Some((self.type_imports.type_path(&s.container_id)?, s)))
+                    .filter(|(owner, _)| types.contains(owner))
+                    .collect();
+                if members
+                    .first()
+                    .is_some_and(|(first, _)| members.iter().all(|(owner, _)| owner == first))
+                {
+                    return members
+                        .into_iter()
+                        .map(|(_, to)| {
+                            build(
+                                to,
+                                0.86,
+                                "C# call resolved through using static type",
+                                "module",
+                                "import_resolved",
+                            )
+                        })
+                        .collect();
+                }
+            }
+        }
         if binding.is_none() && self.stores.pinia(name) {
             // A shadowing parameter may have no declaration record. It still
             // prevents fallback to a same-named function in another file.
             return vec![];
         }
-        let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
         // Objective-C and Swift may use C definitions directly, including
         // from the file-level call scan, without a named import binding.
         let foreign = if matches!(lang, "Objective-C" | "Swift") {
@@ -354,6 +432,72 @@ impl Calls<'_> {
             // An explicit binding suppresses the workspace fallback, even
             // when only the external module is present.
             return vec![];
+        }
+        if !self.php_included.is_empty() {
+            // Including a file does not import its namespace. A bare call
+            // in namespace N names N\f, else the global f.
+            let caller = self
+                .type_imports
+                .namespace(&self.source.path, from.map_or(0, |s| s.source_start_byte));
+            let namespace = |s: &Symbol| {
+                self.type_imports
+                    .namespace(&s.file_path, s.source_start_byte)
+            };
+            let included: Vec<_> = candidates
+                .clone()
+                .filter(|s| {
+                    s.kind == "function"
+                        && self
+                            .php_included
+                            .iter()
+                            .any(|&i| self.modules.path(i) == s.file_path)
+                })
+                .filter(|s| namespace(s).eq_ignore_ascii_case(caller) || namespace(s).is_empty())
+                .collect();
+            let local: Vec<_> = included
+                .iter()
+                .copied()
+                .filter(|s| !caller.is_empty() && namespace(s).eq_ignore_ascii_case(caller))
+                .collect();
+            // With both N\f and a global f included, the call site decides:
+            // `f()` names N\f, `\f()` the global f. Read the caller's own
+            // spellings; when both appear, do not guess.
+            let global: Vec<_> = included
+                .iter()
+                .copied()
+                .filter(|s| namespace(s).is_empty())
+                .collect();
+            let (bare, rooted) = php_call_spellings(self.source, from, name);
+            let mut included = if local.is_empty() {
+                if bare || rooted {
+                    included
+                } else {
+                    vec![]
+                }
+            } else if global.is_empty() {
+                // Only a bare `f()` names N\f; `\Other\f()` names neither.
+                if bare && !rooted {
+                    local
+                } else {
+                    vec![]
+                }
+            } else {
+                match (bare, rooted) {
+                    (true, false) => local,
+                    (false, true) => global,
+                    _ => vec![],
+                }
+            }
+            .into_iter();
+            if let (Some(to), None) = (included.next(), included.next()) {
+                return vec![build(
+                    to,
+                    0.86,
+                    "PHP function call resolved through included file",
+                    "module",
+                    "import_resolved",
+                )];
+            }
         }
         if matches!(lang, "Go" | "Dart") {
             let mut siblings = candidates.clone().filter(|s| {

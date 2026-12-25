@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=7 relations=10 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=7 relations=11 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Holder.cs" C#
 file "Other.cs" C#
@@ -20,4 +20,5 @@ DEFINES file:Other.cs -> C#:Other.cs:class:Job exact 1 file/symbol
 DEFINES file:Other.cs -> C#:Other.cs:method:Job.Run exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:class:U exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:method:U.Go exact 1 file/symbol
-records sha256 3f7782213c5e1ad6eaabf363c170729940bd0efcbd9188d067c70b58913c4a9e
+IMPORTS file:U.cs -> file:Holder.cs import_resolved 0.86 module/file
+records sha256 15c774f9101df8e1f32c9fd64c3c1a008388438593f889eaa572082321461519

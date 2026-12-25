@@ -25,6 +25,7 @@ use parameters::{parameter_names, signature_types};
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
+pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
@@ -110,7 +111,7 @@ extern "C" {
 }
 
 struct Parser(*mut c_void);
-struct Tree(*mut c_void);
+pub(crate) struct Tree(*mut c_void);
 
 impl Drop for Parser {
     fn drop(&mut self) {
@@ -177,6 +178,8 @@ fn receiver_tree(
         match file.language.as_str() {
             "Java" => (tree_sitter_java(), None),
             "PHP" => (tree_sitter_php(), Some(mask::php(source.as_bytes()))),
+            "C#" => (tree_sitter_c_sharp(), None),
+            "Rust" => (tree_sitter_rust(), None),
             _ => unreachable!(),
         }
     };
@@ -554,6 +557,18 @@ pub fn supports(language: &str) -> bool {
 pub fn parse(path: &str, language: &str, src: &[u8]) -> Parsed {
     parse_source(path, language, src, false)
 }
+
+/// As `parse`, and when `keep` is given it receives the tree of `src` itself
+/// (no masked or recovered bytes, no syntax error), so the change keys can
+/// read it instead of parsing the file again.
+pub(crate) fn parse_keeping(
+    path: &str,
+    language: &str,
+    src: &[u8],
+    keep: Option<&mut Option<Tree>>,
+) -> Parsed {
+    parse_tree(path, language, src, ParseMode::Source, keep)
+}
 pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: bool) -> Parsed {
     parse_mode(
         path,
@@ -632,6 +647,16 @@ fn grammar_for(
 }
 
 fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed {
+    parse_tree(path, language, src, mode, None)
+}
+
+fn parse_tree(
+    path: &str,
+    language: &str,
+    src: &[u8],
+    mode: ParseMode,
+    keep: Option<&mut Option<Tree>>,
+) -> Parsed {
     if language == "Apex" {
         return apex::parse(path, src);
     }
@@ -655,7 +680,15 @@ fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed
             invalid_hint,
             tree,
         } = sql::prepare(src);
-        let mut parsed = parse_masked(path, src, (masked.into(), tree), lang, grammar, 0, mode);
+        let mut parsed = parse_masked(
+            path,
+            src,
+            (masked.into(), tree),
+            (lang, grammar),
+            0,
+            mode,
+            keep,
+        );
         if let Some(at) = invalid_hint.filter(|_| parsed.failures.is_empty()) {
             parsed.failures.push(diagnostic(
                 path,
@@ -686,7 +719,7 @@ fn parse_mode(path: &str, language: &str, src: &[u8], mode: ParseMode) -> Parsed
         Language::ObjectiveC => std::borrow::Cow::Owned(mask::objc(src)),
         _ => module_sites::masked(lang, src),
     };
-    parse_masked(path, src, (masked, None), lang, grammar, 0, mode)
+    parse_masked(path, src, (masked, None), (lang, grammar), 0, mode, keep)
 }
 
 // A local function binds from the opening brace of its enclosing block,
@@ -725,10 +758,10 @@ pub(crate) fn razor_members(path: &str, src: &[u8]) -> Parsed {
         path,
         src,
         (mask::csharp(src).into(), None),
-        Language::CSharp,
-        unsafe { tree_sitter_c_sharp() },
+        (Language::CSharp, unsafe { tree_sitter_c_sharp() }),
         1,
         ParseMode::Source,
+        None,
     )
 }
 
@@ -737,10 +770,10 @@ pub fn validate_yaml(path: &str, src: &[u8], masked: &[u8]) -> Parsed {
         path,
         src,
         (masked.into(), None),
-        Language::Yaml,
-        unsafe { tree_sitter_yaml() },
+        (Language::Yaml, unsafe { tree_sitter_yaml() }),
         0,
         ParseMode::Source,
+        None,
     )
 }
 
@@ -749,10 +782,10 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
         path,
         src,
         (masked.into(), None),
-        Language::Proto,
-        unsafe { tree_sitter_proto() },
+        (Language::Proto, unsafe { tree_sitter_proto() }),
         line_offset,
         ParseMode::Source,
+        None,
     )
 }
 
@@ -760,10 +793,10 @@ fn parse_masked(
     path: &str,
     src: &[u8],
     (mut masked, mut initial): (std::borrow::Cow<[u8]>, Option<Tree>),
-    lang: Language,
-    grammar: *const c_void,
+    (lang, grammar): (Language, *const c_void),
     line_offset: usize,
     mode: ParseMode,
+    keep: Option<&mut Option<Tree>>,
 ) -> Parsed {
     let inline = mode == ParseMode::InlineVue;
     let mut parser = Parser::new(grammar);
@@ -783,6 +816,10 @@ fn parse_masked(
             ));
             return parsed;
         };
+        // A clean first tree of unmasked bytes is the tree of `src` itself;
+        // recovery and the retries below only ever change a tree with errors.
+        let clean =
+            keep.is_some() && *masked == *src && !unsafe { ts_tree_root_node(tree.0) }.has_error();
         // Node and Row are borrowed from this tree. Materialize all data
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
@@ -895,6 +932,9 @@ fn parse_masked(
                 .push(diagnostic(path, "E_PARSE_ERROR", detail));
         } else if out.exceeded {
             parsed.failures.push(diagnostic(path,"E_PARSE_DEPTH_EXCEEDED",format!("AST nesting exceeded the {LIMIT}-level walk limit; declarations nested deeper than that were not extracted")));
+        }
+        if let Some(keep) = keep.filter(|_| clean) {
+            *keep = Some(tree);
         }
         break;
     }

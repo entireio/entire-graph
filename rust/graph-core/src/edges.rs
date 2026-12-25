@@ -574,6 +574,12 @@ pub fn resolve_masked(
             scope_failures: &scope_failures,
             python_imports: &python_imports,
             source: f,
+            lexical: Default::default(),
+            php_included: if f.language == "PHP" {
+                modules.php_included(f)
+            } else {
+                Vec::new()
+            },
             py: (f.language == "Python"
                 && (inv.full
                     || source.contains("import")
@@ -960,6 +966,11 @@ struct Calls<'a> {
     global: &'a ByName<'a>,
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
+    // Files this PHP source includes. Their global functions are loaded.
+    php_included: Vec<usize>,
+    // Lexical scopes of C# and Rust files, parsed on first use.
+    lexical:
+        std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
@@ -1787,3 +1798,6 @@ import(unbound);
 
 #[cfg(test)]
 mod non_calls;
+
+#[cfg(test)]
+mod import_forms;

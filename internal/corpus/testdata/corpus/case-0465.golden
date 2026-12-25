@@ -18,11 +18,11 @@ symbol Rust:src/m1.rs:function:f1 2-2 "pub fn f1() -> u32"
 symbol Rust:src/m2.rs:function:f2 2-2 "pub fn f2() -> u32"
 symbol Rust:src/m3.rs:function:f3 2-2 "pub fn f3() -> u32"
 symbol Rust:src/m4.rs:function:f4 2-2 "pub fn f4() -> u32"
-CALLS Rust:src/m0.rs:function:f0 -> Rust:src/m1.rs:function:f1 name_only 0.68 workspace/symbol
-CALLS Rust:src/m1.rs:function:f1 -> Rust:src/m2.rs:function:f2 name_only 0.68 workspace/symbol
-CALLS Rust:src/m2.rs:function:f2 -> Rust:src/m3.rs:function:f3 name_only 0.68 workspace/symbol
-CALLS Rust:src/m3.rs:function:f3 -> Rust:src/m4.rs:function:f4 name_only 0.68 workspace/symbol
-CALLS Rust:src/m4.rs:function:f4 -> Rust:src/m0.rs:function:f0 name_only 0.68 workspace/symbol
+CALLS Rust:src/m0.rs:function:f0 -> Rust:src/m1.rs:function:f1 import_resolved 0.84 module/symbol
+CALLS Rust:src/m1.rs:function:f1 -> Rust:src/m2.rs:function:f2 import_resolved 0.84 module/symbol
+CALLS Rust:src/m2.rs:function:f2 -> Rust:src/m3.rs:function:f3 import_resolved 0.84 module/symbol
+CALLS Rust:src/m3.rs:function:f3 -> Rust:src/m4.rs:function:f4 import_resolved 0.84 module/symbol
+CALLS Rust:src/m4.rs:function:f4 -> Rust:src/m0.rs:function:f0 import_resolved 0.84 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
@@ -39,4 +39,4 @@ IMPORTS file:src/m1.rs -> file:src/m2.rs import_resolved 0.88 module/file
 IMPORTS file:src/m2.rs -> file:src/m3.rs import_resolved 0.88 module/file
 IMPORTS file:src/m3.rs -> file:src/m4.rs import_resolved 0.88 module/file
 IMPORTS file:src/m4.rs -> file:src/m0.rs import_resolved 0.88 module/file
-records sha256 d177b8a2cef1e99ec14dca2a0624be29043e49b576b72b3027ac034c892ec5e0
+records sha256 2ce918ac2f9586b1810ea5859367f4d51084d94c742dfe60534fe6e92042771c

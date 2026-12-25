@@ -6,6 +6,11 @@ use std::{collections::HashMap, ops::Range};
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub imports: Vec<Import>,
+    // Dart library directives: re-exported libraries with their show/hide
+    // combinators, part files, and the library a part belongs to.
+    pub exports: Vec<Import>,
+    pub parts: Vec<String>,
+    pub part_of: Option<String>,
     pub calls: Vec<Call>,
     pub locals: HashMap<String, Vec<Local>>,
     pub clauses: HashMap<usize, std::ops::RangeInclusive<usize>>,
@@ -228,6 +233,40 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                                 function: Some(head.start()),
                             });
                     }
+                }
+            }
+            (Dart, b"library_export") => {
+                if let Some(spec) = n.find(&[b"string_literal"]).map(text).and_then(literal) {
+                    let filters = n
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"combinator")
+                        .map(|combinator| {
+                            let names = combinator
+                                .children()
+                                .into_iter()
+                                .filter(|c| c.ty() == b"identifier")
+                                .map(|c| text(c).to_owned())
+                                .collect();
+                            (text(combinator).starts_with("show"), names)
+                        })
+                        .collect();
+                    sites.exports.push(Import {
+                        spec: spec.to_owned(),
+                        filters,
+                        alias: String::new(),
+                        scope: 0..0,
+                    });
+                }
+            }
+            (Dart, b"part_directive") => {
+                if let Some(spec) = n.find(&[b"string_literal"]).map(text).and_then(literal) {
+                    sites.parts.push(spec.to_owned());
+                }
+            }
+            (Dart, b"part_of_directive") => {
+                if let Some(spec) = n.find(&[b"string_literal"]).map(text).and_then(literal) {
+                    sites.part_of = Some(spec.to_owned());
                 }
             }
             (Dart, b"import_specification") => {

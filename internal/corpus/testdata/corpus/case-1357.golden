@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=49 relations=124 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=49 relations=125 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/audit.rs" Rust
@@ -65,6 +65,7 @@ symbol Rust:src/telemetry.rs:struct:Telemetry 1-1 "pub struct Telemetry"
 symbol Rust:src/telemetry.rs:method:Telemetry.new 3-3 "pub fn new() -> Telemetry" qualified "Telemetry.new" in Rust:src/telemetry.rs:struct:Telemetry
 symbol Rust:src/telemetry.rs:method:Telemetry.run_started 4-4 "pub fn run_started(&mut self, n: u32)" qualified "Telemetry.run_started" in Rust:src/telemetry.rs:struct:Telemetry
 CALLS Rust:src/calls.rs:function:c02_typed_param -> Rust:src/draft.rs:method:Draft.run_started type_inferred 0.83 module/symbol
+CALLS Rust:src/calls.rs:function:c05_ctor -> Rust:src/draft.rs:method:Draft.new import_resolved 0.86 module/symbol
 CALLS Rust:src/calls.rs:function:c05_ctor -> Rust:src/draft.rs:method:Draft.run_started type_inferred 0.77 module/symbol
 CALLS Rust:src/calls.rs:function:c06_literal -> Rust:src/draft.rs:method:Draft.run_started type_inferred 0.85 module/symbol
 CALLS Rust:src/calls.rs:function:c11_letelse -> Rust:src/draft.rs:function:prepare_draft import_resolved 0.86 module/symbol
@@ -188,4 +189,4 @@ USES_TYPE Rust:src/draft.rs:method:Draft.new -> Rust:src/draft.rs:struct:Draft e
 USES_TYPE Rust:src/state.rs:struct:AppState -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/state.rs:struct:Session -> Rust:src/state.rs:struct:AppState exact 0.85 file/symbol
 USES_TYPE Rust:src/telemetry.rs:method:Telemetry.new -> Rust:src/telemetry.rs:struct:Telemetry exact 0.85 file/symbol
-records sha256 91e13fe18b38db6eff4865fecbaf83334fa869f428593c3a4ea8b8aaedf0f604
+records sha256 97a0a19750443aac95dd41a201494873b612ed0c1974e1276e4a406d2bd5623f

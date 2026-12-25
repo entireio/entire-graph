@@ -20,9 +20,9 @@ symbol Rust:src/de.rs:function:local_de 1-1 "pub fn local_de()"
 symbol Rust:src/dev.rs:struct:SystemRunner 1-1 "pub struct SystemRunner"
 symbol Rust:src/dev.rs:function:start 2-2 "pub fn start()"
 symbol Rust:src/util.rs:function:helper 1-1 "pub fn helper()"
-CALLS Rust:src/bin/b.rs:function:main -> Rust:src/dev.rs:function:start name_only 0.68 workspace/symbol
+CALLS Rust:src/bin/b.rs:function:main -> Rust:src/dev.rs:function:start import_resolved 0.84 module/symbol
 CALLS Rust:src/c.rs:function:c -> Rust:src/dev.rs:function:start name_only 0.68 workspace/symbol
-CALLS Rust:src/c.rs:function:c -> Rust:src/util.rs:function:helper name_only 0.68 workspace/symbol
+CALLS Rust:src/c.rs:function:c -> Rust:src/util.rs:function:helper import_resolved 0.84 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
@@ -39,4 +39,4 @@ IMPORTS file:src/bin/b.rs -> file:src/dev.rs import_resolved 0.88 module/file
 IMPORTS file:src/c.rs -> external:import:serde::de::{self} name_only 0.8 external/external
 IMPORTS file:src/c.rs -> file:src/dev.rs import_resolved 0.88 module/file
 IMPORTS file:src/c.rs -> file:src/util.rs import_resolved 0.88 module/file
-records sha256 13feceb55dde46ba21d9859d071935a10459c787deafae2cc66aa6244f16238a
+records sha256 670c81be16e2926c25d8cc057516cd1c87a8c25132932ec1e2012bc88e88db3e
