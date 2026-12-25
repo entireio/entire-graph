@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "03462980fc82",
+  "strategy": "manual-commit",
+  "branch": "codex/3484-setup-dry-run-doctor",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/setup_dryrun_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/03/462980fc82/0/metadata.json",
+      "transcript": "/03/462980fc82/0/full.jsonl",
+      "compact_transcript": "/03/462980fc82/0/transcript.jsonl",
+      "content_hash": "/03/462980fc82/0/content_hash.txt",
+      "prompt": "/03/462980fc82/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 7892,
+    "cache_read_tokens": 2026604,
+    "output_tokens": 3087,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "599ac734dec7df55e5389eb5a0b5164967d72a99"
+  ]
+}
