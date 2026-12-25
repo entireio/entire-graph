@@ -85,7 +85,11 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
                     block|data|end|integer|real|complex|logical|character|double|precision|
                     recursive|pure|impure|elemental|external|dimension|abstract)$"
                 )
-                .is_match(statement.rsplit([';', ')']).next().unwrap_or_default())
+                .is_match(
+                    statement
+                        .rsplit_once([';', ')'])
+                        .map_or(statement.as_str(), |p| p.1),
+                )
             {
                 statement.push(' ');
             }
@@ -532,7 +536,8 @@ fn declare_objects(
             }
             // Scan bounds, lengths and initializers, excluding the
             // declared name itself (work(width()) only calls width).
-            expression_calls(&field[name.get(1).map_or(0, |m| m.end())..], line, src);
+            let declared = name.get(1).expect("group 1 is required by the pattern");
+            expression_calls(&field[declared.end()..], line, src);
             if let Some(public) = visibility {
                 src.refs
                     .access

@@ -223,8 +223,11 @@ fn template_end<'a>(
                     i += 2;
                     continue;
                 }
-                if let Some(m) = re!(r"^<([A-Za-z_$][\w$.:\-]*)[\s/>]").captures(rest) {
-                    let name = m.get(1).map_or("", |g| g.as_str());
+                if let Some(name) = re!(r"^<([A-Za-z_$][\w$.:\-]*)[\s/>]")
+                    .captures(rest)
+                    .and_then(|m| m.get(1))
+                    .map(|g| g.as_str())
+                {
                     let attrs = &rest[1 + name.len()..];
                     // Attribute scanning collects no JSX tags, so this call
                     // cannot recurse further.

@@ -11,6 +11,8 @@ mod edges;
 mod encoding;
 mod fallback;
 mod hcl;
+#[cfg(test)]
+mod hostile_input_tests;
 mod inventory;
 mod legacy;
 mod model;

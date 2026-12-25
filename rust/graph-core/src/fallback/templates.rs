@@ -490,7 +490,10 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
         } else if let Some(d) =
             re!(r"^@(using|inject|model)[ \t]+([\w.]+)(?:<[^>\n]*>)?(?:[ \t]+(\w+))?").captures(s)
         {
-            let target = d.get(2).map_or("", |m| m.as_str());
+            let target = d
+                .get(2)
+                .expect("group 2 is required by the pattern")
+                .as_str();
             match &d[1] {
                 "using" => visit(pos, Site::Using(target)),
                 "model" => visit(pos, Site::Type(target, "Model")),
@@ -531,7 +534,11 @@ fn liquid<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
             re!(r#"^(render|include|section)\s+(?:'([\w./-]+)'|"([\w./-]+)")(?:\s|,|$)"#)
                 .captures(body)
         {
-            let name = d.get(2).or(d.get(3)).map_or("", |m| m.as_str());
+            let name = d
+                .get(2)
+                .or(d.get(3))
+                .expect("one of the two quoted forms matched")
+                .as_str();
             let site = if &d[1] == "section" {
                 Site::Section(name)
             } else {

@@ -123,9 +123,8 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         }
         let head = t[i + 1]
             .text
-            .rsplit(':')
-            .next()
-            .unwrap_or_default()
+            .rsplit_once(':')
+            .map_or(&*t[i + 1].text, |p| p.1)
             .to_ascii_lowercase();
         // Descend into executable top-level wrappers in source order.
         // The scan ignores closing tokens, so this needs no recursion.

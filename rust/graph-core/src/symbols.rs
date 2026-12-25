@@ -212,7 +212,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
-            (owner, e.name.rsplit('.').next().unwrap_or_default())
+            (
+                owner,
+                e.name.rsplit_once('.').map_or(e.name.as_str(), |p| p.1),
+            )
         };
         let container_id = owner
             .map(|j| {

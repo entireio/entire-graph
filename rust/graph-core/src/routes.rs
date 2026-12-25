@@ -490,7 +490,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             || unknown.contains(recv)
             || chained.is_none()
                 && recv.contains('.')
-                && !fields.contains(recv.rsplit('.').next().unwrap_or_default())
+                && !fields.contains(recv.rsplit_once('.').map_or(recv, |p| p.1))
         {
             continue;
         }

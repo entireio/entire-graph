@@ -478,7 +478,7 @@ impl Scope {
                     .chars()
                     .filter(|c| !c.is_whitespace() && !matches!(c, '[' | ']'))
                     .collect();
-                let first = name.split('.').next().unwrap_or_default();
+                let first = name.split_once('.').map_or(name.as_str(), |p| p.0);
                 if stack.iter().any(|(_, names)| names.contains(first)) {
                     continue;
                 }

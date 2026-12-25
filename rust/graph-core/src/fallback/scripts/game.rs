@@ -146,9 +146,8 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         return;
     }
     let stem = path
-        .rsplit('/')
-        .next()
-        .unwrap_or(path)
+        .rsplit_once('/')
+        .map_or(path, |p| p.1)
         .rsplit_once('.')
         .map_or(path, |p| p.0);
     let (line, name) = code
@@ -212,11 +211,12 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             class = out.define("class", &qualified, s, line);
             classes.push((indent, class));
         }
-        if let Some(c) =
+        if let Some(name) =
             re!(r#"^\s*(?:(?:class_name|class)\s+\w+\s+)?extends\s+["']?([\w.]+| +)["']?"#)
                 .captures(masked)
+                .and_then(|c| c.get(1))
+                .map(|m| &raw[m.range()])
         {
-            let name = c.get(1).map_or("", |m| &raw[m.range()]);
             if name.ends_with(".gd") {
                 out.imports.push((name.into(), line))
             }
@@ -225,7 +225,9 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         let declaration = re!(r"^\s*(?:const|var)\s+(\w+)").captures(masked);
         let mut binding = None;
         for c in re!(r#"\b(?:preload|load)\s*\(\s*["']( *)["']"#).captures_iter(masked) {
-            let path = c.get(1).map_or("", |m| &raw[m.range()]);
+            let Some(path) = c.get(1).map(|m| &raw[m.range()]) else {
+                continue;
+            };
             if !path.ends_with(".gd") {
                 continue;
             }
@@ -244,10 +246,10 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             out.imports.push((path.into(), line));
         }
         if function.is_some() {
-            if let Some(decl) = declaration {
+            if let Some(decl) = declaration.and_then(|d| d.get(1)) {
                 locals.push(Local {
                     indent,
-                    name: decl.get(1).map_or("", |m| m.as_str()),
+                    name: decl.as_str(),
                     import: binding,
                 });
             }
@@ -347,7 +349,9 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         }
         let path = format!("{prefix}/{}", c[1].trim_matches('/'));
         if let Some((_, tail)) = s.split_once('(') {
-            let (base, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+            let (base, name) = path
+                .rsplit_once('/')
+                .expect("the path is formatted with a '/' before its last segment");
             let (owner, kind) = if let Some(t) = base.strip_suffix("/verb") {
                 (t, "verb")
             } else {

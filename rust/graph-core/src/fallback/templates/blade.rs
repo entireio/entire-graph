@@ -135,8 +135,11 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         } else if s.starts_with("<!--") {
             suppress_tags_until = vue::comment(text, pos);
             pos += 4;
-        } else if let Some(open) = re!(r"^<([A-Za-z][\w.-]*)(?:\s|/?>)").captures(s) {
-            let name = open.get(1).map_or("", |m| m.as_str());
+        } else if let Some(name) = re!(r"^<([A-Za-z][\w.-]*)(?:\s|/?>)")
+            .captures(s)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str())
+        {
             if let Some(component) = name.strip_prefix("x-") {
                 visit(pos, Site::Component(component));
             }

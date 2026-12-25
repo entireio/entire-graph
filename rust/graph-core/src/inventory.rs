@@ -610,7 +610,7 @@ pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
         .ok()?
         .lines()
         .enumerate()
-        .map(|(i, line)| (i + 1, line.split("//").next().unwrap_or_default().trim()))
+        .map(|(i, line)| (i + 1, line.split_once("//").map_or(line, |p| p.0).trim()))
         .filter(|(_, text)| !text.is_empty());
     let (mut line, declaration) = lines.find_map(|(i, text)| {
         text.strip_prefix("module")
@@ -734,7 +734,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
 // contents from Git. A credentials/ source package is not itself a store.
 fn credential(path: &str) -> bool {
     let path = path.to_lowercase();
-    let base = path.rsplit('/').next().unwrap_or_default();
+    let base = path.rsplit_once('/').map_or(path.as_str(), |p| p.1);
     if matches!(
         base,
         "credentials"

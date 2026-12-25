@@ -16,9 +16,8 @@ fn workflow(path: &str) -> bool {
 }
 fn compose(path: &str) -> bool {
     matches!(
-        path.rsplit('/')
-            .next()
-            .unwrap_or_default()
+        path.rsplit_once('/')
+            .map_or(path, |p| p.1)
             .to_ascii_lowercase()
             .as_str(),
         "compose.yml" | "compose.yaml" | "docker-compose.yml" | "docker-compose.yaml"
@@ -104,7 +103,7 @@ fn mask(src: &str) -> String {
             let key = prefix.trim();
             let key = key.strip_prefix("- ").unwrap_or(key).trim();
             if key.len() != unquote(key).len() {
-                let start = prefix.find(key).unwrap_or_default();
+                let start = prefix.find(key).expect("key is a substring of prefix");
                 out.push_str(&line[..start + 1]);
                 out.push_str("key");
                 out.push_str(&line[start + key.len() - 1..]);

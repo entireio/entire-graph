@@ -82,7 +82,7 @@ pub(super) fn relations(
             }
             match key {
                 "environment" => {
-                    let v = unquote(value.split('=').next().unwrap_or_default());
+                    let v = unquote(value.split_once('=').map_or(value, |p| p.0));
                     if !v.is_empty() {
                         env.insert(v);
                     }
@@ -177,12 +177,6 @@ pub(super) fn relations(
 }
 
 fn reference(value: &str) -> &str {
-    unquote(
-        value
-            .strip_prefix("service:")
-            .unwrap_or(value)
-            .split(':')
-            .next()
-            .unwrap_or_default(),
-    )
+    let value = value.strip_prefix("service:").unwrap_or(value);
+    unquote(value.split_once(':').map_or(value, |p| p.0))
 }

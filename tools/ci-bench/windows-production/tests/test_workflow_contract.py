@@ -40,9 +40,7 @@ H = "tools/ci-bench/windows-production"
 # which release: a version bump (Dependabot's or anyone's) is not a change to the
 # test path. `<sha>` accepts only a 40-character commit SHA, never a tag or a
 # branch, which can be moved to other code after review; every action in the
-# repository is pinned so (scripts/check-action-pins.py). `<version>` would
-# also accept a full release tag (`v7.0.1`); no step uses it any more.
-VERSION = "<version>"
+# repository is pinned so (scripts/check-action-pins.py).
 SHA = "<sha>"
 CHECKOUT = f"actions/checkout@{SHA}"
 SETUP_GO = f"actions/setup-go@{SHA}"
@@ -51,7 +49,6 @@ UPLOAD = f"actions/upload-artifact@{SHA}"
 DOWNLOAD = f"actions/download-artifact@{SHA}"
 CACHE = SHA
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
-RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")
 UNIT_TESTS = f'python -B -m unittest discover -s {H}/tests -p "test_*.py" -v'
 AGGREGATE_RUNNER = "ubuntu-latest"
 
@@ -507,7 +504,7 @@ def uses_differences(expected, actual, where):
     """A step's action: the same action, pinned at least as firmly as the contract asks."""
     if expected.startswith("./") and actual == expected:
         return []
-    name, _, pin = expected.partition("@")
+    name = expected.partition("@")[0]
     if not isinstance(actual, str) or "@" not in actual:
         return [f"{where}: {actual!r}, want {expected!r}"]
     actual_name, _, ref = actual.partition("@")
@@ -515,11 +512,7 @@ def uses_differences(expected, actual, where):
         return [f"{where}: {actual!r} is not the action {name!r}"]
     if COMMIT_SHA.fullmatch(ref):
         return []
-    if pin == SHA:
-        return [f"{where}: {actual!r} must be pinned to a 40-character commit SHA"]
-    if pin == VERSION and RELEASE_TAG.fullmatch(ref):
-        return []
-    return [f"{where}: {actual!r} must name a full release tag (vX.Y.Z) or a commit SHA"]
+    return [f"{where}: {actual!r} must be pinned to a 40-character commit SHA"]
 
 
 def differences(expected, actual, where):
