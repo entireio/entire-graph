@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Factories.kt" 1683
+file "Factories.kt" 2398
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -57,5 +57,32 @@ class Defaults(val Fallback: Other = makeOther()) {
 }
 class DefaultsThird(val Fallback: Third = Third()) {
     fun def() = Fallback.icon()
+}
+open class BaseMaker { fun make(): Other = Other() }
+class Inherits : BaseMaker() {
+    fun inherited(): Int {
+        val Fallback = make()
+        return Fallback.icon()
+    }
+}
+class Cycle {
+    val A = B.f()
+    val B = A.g()
+    val Fallback = A.g()
+    fun cycle() = Fallback.icon()
+}
+class Wrapper { val b = Factory }
+fun dottedValue(a: Wrapper) { val Fallback = a.b.create(); Fallback.icon() }
+object OtherFactory { fun create(): Third = Third() }
+fun twoReceivers(flag: Boolean): Int {
+    if (flag) {
+        val f = Factory
+        val Fallback = f.create()
+        return Fallback.icon()
+    } else {
+        val f = OtherFactory
+        val Fallback = f.create()
+        return Fallback.icon()
+    }
 }
 

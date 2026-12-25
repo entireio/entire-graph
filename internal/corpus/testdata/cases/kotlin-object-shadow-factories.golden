@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=44 relations=115 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=59 relations=150 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Factories.kt" Kotlin
 symbol Kotlin:Factories.kt:class:Fallback 2-2 "object Fallback"
@@ -45,6 +45,21 @@ symbol Kotlin:Factories.kt:class:DefaultsThird 56-58 "class DefaultsThird(val Fa
 symbol Kotlin:Factories.kt:field:DefaultsThird.Fallback 56-56 "Fallback Third" qualified "DefaultsThird.Fallback" in Kotlin:Factories.kt:class:DefaultsThird
 symbol Kotlin:Factories.kt:method:DefaultsThird.constructor 56-56 "(val Fallback: Third = Third())" qualified "DefaultsThird.constructor" in Kotlin:Factories.kt:class:DefaultsThird
 symbol Kotlin:Factories.kt:method:DefaultsThird.def 57-57 "fun def()" qualified "DefaultsThird.def" in Kotlin:Factories.kt:class:DefaultsThird
+symbol Kotlin:Factories.kt:class:BaseMaker 59-59 "open class BaseMaker"
+symbol Kotlin:Factories.kt:method:BaseMaker.make 59-59 "fun make(): Other" qualified "BaseMaker.make" in Kotlin:Factories.kt:class:BaseMaker
+symbol Kotlin:Factories.kt:class:Inherits 60-65 "class Inherits : BaseMaker()"
+symbol Kotlin:Factories.kt:method:Inherits.inherited 61-64 "fun inherited(): Int" qualified "Inherits.inherited" in Kotlin:Factories.kt:class:Inherits
+symbol Kotlin:Factories.kt:class:Cycle 66-71 "class Cycle"
+symbol Kotlin:Factories.kt:field:Cycle.A 67-67 "A" qualified "Cycle.A" in Kotlin:Factories.kt:class:Cycle
+symbol Kotlin:Factories.kt:field:Cycle.B 68-68 "B" qualified "Cycle.B" in Kotlin:Factories.kt:class:Cycle
+symbol Kotlin:Factories.kt:field:Cycle.Fallback 69-69 "Fallback" qualified "Cycle.Fallback" in Kotlin:Factories.kt:class:Cycle
+symbol Kotlin:Factories.kt:method:Cycle.cycle 70-70 "fun cycle()" qualified "Cycle.cycle" in Kotlin:Factories.kt:class:Cycle
+symbol Kotlin:Factories.kt:class:Wrapper 72-72 "class Wrapper"
+symbol Kotlin:Factories.kt:field:Wrapper.b 72-72 "b" qualified "Wrapper.b" in Kotlin:Factories.kt:class:Wrapper
+symbol Kotlin:Factories.kt:function:dottedValue 73-73 "fun dottedValue(a: Wrapper)"
+symbol Kotlin:Factories.kt:class:OtherFactory 74-74 "object OtherFactory"
+symbol Kotlin:Factories.kt:method:OtherFactory.create 74-74 "fun create(): Third" qualified "OtherFactory.create" in Kotlin:Factories.kt:class:OtherFactory
+symbol Kotlin:Factories.kt:function:twoReceivers 75-85 "fun twoReceivers(flag: Boolean): Int"
 CALLS Kotlin:Factories.kt:field:Defaults.Fallback -> Kotlin:Factories.kt:function:makeOther exact 0.92 file/symbol
 CALLS Kotlin:Factories.kt:field:Props.Fallback -> Kotlin:Factories.kt:method:Factory.create exact 0.82 file/symbol
 CALLS Kotlin:Factories.kt:field:PropsGeneric.Fallback -> Kotlin:Factories.kt:function:same exact 0.92 file/symbol
@@ -70,6 +85,7 @@ CALLS Kotlin:Factories.kt:function:untyped -> Kotlin:Factories.kt:function:noTyp
 CALLS Kotlin:Factories.kt:method:Defaults.constructor -> Kotlin:Factories.kt:function:makeOther exact 0.92 file/symbol
 CALLS Kotlin:Factories.kt:method:Defaults.def -> Kotlin:Factories.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:Factories.kt:method:DefaultsThird.def -> Kotlin:Factories.kt:method:Third.icon type_inferred 0.8 file/symbol
+CALLS Kotlin:Factories.kt:method:Inherits.inherited -> Kotlin:Factories.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Factories.kt:method:Props.prop -> Kotlin:Factories.kt:method:Other.icon type_inferred 0.8 file/symbol
 CONSTRUCTS Kotlin:Factories.kt:field:DefaultsThird.Fallback -> Kotlin:Factories.kt:class:Third exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Factories.kt:field:PropsGeneric.Fallback -> Kotlin:Factories.kt:class:Other exact 0.92 file/symbol
@@ -79,8 +95,15 @@ CONSTRUCTS Kotlin:Factories.kt:function:makeThird -> Kotlin:Factories.kt:class:T
 CONSTRUCTS Kotlin:Factories.kt:function:noType -> Kotlin:Factories.kt:class:Other exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Factories.kt:function:pick#sig:16686e3aa5905efe -> Kotlin:Factories.kt:class:Third exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Factories.kt:function:pick#sig:5d63af9a58586a42 -> Kotlin:Factories.kt:class:Other exact 0.92 file/symbol
+CONSTRUCTS Kotlin:Factories.kt:method:BaseMaker.make -> Kotlin:Factories.kt:class:Other exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Factories.kt:method:DefaultsThird.constructor -> Kotlin:Factories.kt:class:Third exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Factories.kt:method:Factory.create -> Kotlin:Factories.kt:class:Other exact 0.92 file/symbol
+CONSTRUCTS Kotlin:Factories.kt:method:OtherFactory.create -> Kotlin:Factories.kt:class:Third exact 0.92 file/symbol
+CONTAINS Kotlin:Factories.kt:class:BaseMaker -> Kotlin:Factories.kt:method:BaseMaker.make exact 1 file/symbol
+CONTAINS Kotlin:Factories.kt:class:Cycle -> Kotlin:Factories.kt:field:Cycle.A exact 1 file/symbol
+CONTAINS Kotlin:Factories.kt:class:Cycle -> Kotlin:Factories.kt:field:Cycle.B exact 1 file/symbol
+CONTAINS Kotlin:Factories.kt:class:Cycle -> Kotlin:Factories.kt:field:Cycle.Fallback exact 1 file/symbol
+CONTAINS Kotlin:Factories.kt:class:Cycle -> Kotlin:Factories.kt:method:Cycle.cycle exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:DefaultsThird -> Kotlin:Factories.kt:field:DefaultsThird.Fallback exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:DefaultsThird -> Kotlin:Factories.kt:method:DefaultsThird.constructor exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:DefaultsThird -> Kotlin:Factories.kt:method:DefaultsThird.def exact 1 file/symbol
@@ -89,6 +112,8 @@ CONTAINS Kotlin:Factories.kt:class:Defaults -> Kotlin:Factories.kt:method:Defaul
 CONTAINS Kotlin:Factories.kt:class:Defaults -> Kotlin:Factories.kt:method:Defaults.def exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:Factory -> Kotlin:Factories.kt:method:Factory.create exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:Fallback -> Kotlin:Factories.kt:method:Fallback.icon exact 1 file/symbol
+CONTAINS Kotlin:Factories.kt:class:Inherits -> Kotlin:Factories.kt:method:Inherits.inherited exact 1 file/symbol
+CONTAINS Kotlin:Factories.kt:class:OtherFactory -> Kotlin:Factories.kt:method:OtherFactory.create exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:Other -> Kotlin:Factories.kt:method:Other.icon exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:PropsGeneric -> Kotlin:Factories.kt:field:PropsGeneric.Fallback exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:PropsGeneric -> Kotlin:Factories.kt:method:PropsGeneric.gen exact 1 file/symbol
@@ -99,24 +124,35 @@ CONTAINS Kotlin:Factories.kt:class:PropsUntyped -> Kotlin:Factories.kt:method:Pr
 CONTAINS Kotlin:Factories.kt:class:Props -> Kotlin:Factories.kt:field:Props.Fallback exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:Props -> Kotlin:Factories.kt:method:Props.prop exact 1 file/symbol
 CONTAINS Kotlin:Factories.kt:class:Third -> Kotlin:Factories.kt:method:Third.icon exact 1 file/symbol
+CONTAINS Kotlin:Factories.kt:class:Wrapper -> Kotlin:Factories.kt:field:Wrapper.b exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:BaseMaker exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Cycle exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Defaults exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:DefaultsThird exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Factory exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Fallback exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Inherits exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Other exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:OtherFactory exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Props exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:PropsGeneric exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:PropsOverloaded exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:PropsUntyped exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Third exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:class:Wrapper exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:Cycle.A exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:Cycle.B exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:Cycle.Fallback exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:Defaults.Fallback exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:DefaultsThird.Fallback exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:Props.Fallback exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:PropsGeneric.Fallback exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:PropsOverloaded.Fallback exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:PropsUntyped.Fallback exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:field:Wrapper.b exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:chained exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:control exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:dottedValue exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:genericLocal exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:makeOther exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:makeThird exact 1 file/symbol
@@ -130,34 +166,48 @@ DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:pick#sig:5d63af9a58586
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:qualifiedFactory exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:same exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:twoLocals exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:twoReceivers exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:untyped exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:BaseMaker.make exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Cycle.cycle exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Defaults.constructor exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Defaults.def exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:DefaultsThird.constructor exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:DefaultsThird.def exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Factory.create exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Fallback.icon exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Inherits.inherited exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Other.icon exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:OtherFactory.create exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Props.prop exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:PropsGeneric.gen exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:PropsOverloaded.over exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:PropsUntyped.untyped exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:method:Third.icon exact 1 file/symbol
+EXTENDS Kotlin:Factories.kt:class:Inherits -> Kotlin:Factories.kt:class:BaseMaker exact 0.9 file/symbol
+INHERITS Kotlin:Factories.kt:class:Inherits -> Kotlin:Factories.kt:class:BaseMaker exact 0.9 file/symbol
+PARAM_TYPE Kotlin:Factories.kt:function:dottedValue -> Kotlin:Factories.kt:class:Wrapper exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Factories.kt:method:Defaults.constructor -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Factories.kt:method:DefaultsThird.constructor -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
+READS_FIELD Kotlin:Factories.kt:function:dottedValue -> Kotlin:Factories.kt:field:Wrapper.b type_inferred 0.83 file/symbol
 RETURNS_TYPE Kotlin:Factories.kt:function:makeOther -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Factories.kt:function:makeThird -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Factories.kt:function:maybe -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Factories.kt:function:pick#sig:16686e3aa5905efe -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Factories.kt:function:pick#sig:5d63af9a58586a42 -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:Factories.kt:method:BaseMaker.make -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Factories.kt:method:Factory.create -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:Factories.kt:method:OtherFactory.create -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 SIMILAR_TO Kotlin:Factories.kt:method:Defaults.def -> Kotlin:Factories.kt:method:DefaultsThird.def pattern 1 workspace/symbol
+USES_TYPE Kotlin:Factories.kt:function:dottedValue -> Kotlin:Factories.kt:class:Wrapper exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:makeOther -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:makeThird -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:maybe -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:pick#sig:16686e3aa5905efe -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:pick#sig:5d63af9a58586a42 -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Factories.kt:method:BaseMaker.make -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:method:Defaults.constructor -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:method:DefaultsThird.constructor -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:method:Factory.create -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
-records sha256 83ec1c06d91bde2bee6c385557f25ac4f9c4bb0c82e0fd5d370854ab33e97c5d
+USES_TYPE Kotlin:Factories.kt:method:OtherFactory.create -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
+records sha256 4dc595f872eaeb13f397e702da0d95e738f9c7d9770ba05d2b4d57a03e09ca28

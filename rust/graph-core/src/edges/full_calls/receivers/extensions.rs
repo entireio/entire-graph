@@ -65,21 +65,57 @@ impl<'a> Calls<'a> {
     /// here.
     pub(super) fn kotlin_call_type(
         &self,
+        idx: &Index<'_>,
         context: &str,
         receiver: Option<&str>,
         name: &str,
     ) -> String {
-        let mut candidates = self.named(name).filter(|s| {
-            s.language == "Kotlin"
-                && matches!(s.kind.as_str(), "function" | "method")
-                && match receiver {
-                    Some(owner) => s
-                        .qualified_name
+        let callable = |s: &&Symbol| {
+            s.language == "Kotlin" && matches!(s.kind.as_str(), "function" | "method")
+        };
+        // Unqualified, the nearest of the context class and its ancestors
+        // that declares the name decides; top-level functions come last.
+        let candidates: Vec<&Symbol> = match receiver {
+            Some(owner) => self
+                .named(name)
+                .filter(callable)
+                .filter(|s| {
+                    s.qualified_name
                         .rsplit_once('.')
-                        .is_some_and(|(o, _)| o.rsplit('.').next() == Some(owner)),
-                    None => s.container_id == context || !s.qualified_name.contains('.'),
+                        .is_some_and(|(o, _)| o.rsplit('.').next() == Some(owner))
+                })
+                .collect(),
+            None => {
+                let mut level = Vec::new();
+                let mut owner = context;
+                for _ in 0..32 {
+                    if owner.is_empty() {
+                        break;
+                    }
+                    level = self
+                        .named(name)
+                        .filter(callable)
+                        .filter(|s| s.container_id == owner)
+                        .collect();
+                    if !level.is_empty() {
+                        break;
+                    }
+                    let Some(parent) = idx.parent.get(owner) else {
+                        break;
+                    };
+                    owner = parent;
                 }
-        });
+                if level.is_empty() {
+                    level = self
+                        .named(name)
+                        .filter(callable)
+                        .filter(|s| !s.qualified_name.contains('.'))
+                        .collect();
+                }
+                level
+            }
+        };
+        let mut candidates = candidates.into_iter();
         let (Some(function), None) = (candidates.next(), candidates.next()) else {
             return String::new();
         };
@@ -201,7 +237,7 @@ impl<'a> Calls<'a> {
                 }) {
                     vars.properties.entry(m.name.clone()).or_insert((
                         crate::syntax::kotlin_members::resolved_type(all, m, &|r, n| {
-                            self.kotlin_call_type(&from.container_id, r, n)
+                            self.kotlin_call_type(idx, &from.container_id, r, n)
                         }),
                         Source::Property,
                     ));
@@ -266,7 +302,7 @@ impl<'a> Calls<'a> {
                         || field_type(field).unwrap_or_default().to_owned(),
                         |(all, m)| {
                             crate::syntax::kotlin_members::resolved_type(all, m, &|r, n| {
-                                self.kotlin_call_type(&field.container_id, r, n)
+                                self.kotlin_call_type(idx, &field.container_id, r, n)
                             })
                         },
                     );

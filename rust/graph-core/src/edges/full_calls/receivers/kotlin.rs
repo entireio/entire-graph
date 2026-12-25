@@ -209,7 +209,8 @@ pub(in crate::edges::full_calls) fn shadows(
         add(name, ty, 0..text.len(), Source::Parameter);
     }
     // The type of a local under the fail-safe rule, read from this binding's
-    // own initializer in the syntax tree, never from a function-wide map: its
+    // own initializer in the syntax tree (a value it names is looked up by
+    // name only when the body declares that name once): its
     // annotation; the class a constructor call builds; the type of the value
     // a bare name refers to, resolved through the same scope (a parameter,
     // property or local of that name first, the object otherwise); or, for
@@ -229,10 +230,20 @@ pub(in crate::edges::full_calls) fn shadows(
                 .map(|p| p.2.to_owned())
                 .or_else(|| properties.get(name).map(|(t, _)| t.clone()))
                 .or_else(|| {
-                    methods
-                        .get(name)
-                        .filter(|(_, s)| matches!(s, Source::Local | Source::Parameter))
-                        .map(|(t, _)| t.clone())
+                    // The function-wide map knows a local only by name, so
+                    // it answers only for a name the body declares once.
+                    let declared = re!(r"\b(?:val|var)\s+([A-Za-z_]\w*)")
+                        .captures_iter(block)
+                        .filter(|c| &c[1] == name)
+                        .count();
+                    (declared <= 1)
+                        .then(|| {
+                            methods
+                                .get(name)
+                                .filter(|(_, s)| matches!(s, Source::Local | Source::Parameter))
+                                .map(|(t, _)| t.clone())
+                        })
+                        .flatten()
                 })
         };
         match tree(offset + at) {

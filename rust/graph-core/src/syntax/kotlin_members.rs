@@ -123,12 +123,25 @@ fn init(n: Node, src: &[u8]) -> Init {
             match name {
                 Some(name) if suffix && capitalized(&name) => Init::Constructor(name),
                 Some(name) if suffix => {
-                    // The receiver of `a.b.fn(...)`, if any, is `a.b`'s last name.
+                    // A receiver is one name, or a type path starting with an
+                    // uppercase name (`ui.Factory` is not, `Outer.Factory` is);
+                    // any other dotted value path is unknown.
                     let callee = text(children[0], src);
-                    let receiver = callee
-                        .rsplit_once('.')
-                        .map(|(r, _)| r.rsplit('.').next().unwrap().trim().to_owned());
-                    Init::Call { receiver, name }
+                    match callee.rsplit_once('.') {
+                        None => Init::Call {
+                            receiver: None,
+                            name,
+                        },
+                        Some((r, _)) if !r.contains('.') => Init::Call {
+                            receiver: Some(r.trim().to_owned()),
+                            name,
+                        },
+                        Some((r, _)) if r.split('.').all(|p| capitalized(p.trim())) => Init::Call {
+                            receiver: Some(r.rsplit('.').next().unwrap().trim().to_owned()),
+                            name,
+                        },
+                        Some(_) => Init::Unknown,
+                    }
                 }
                 _ => Init::Unknown,
             }
@@ -332,11 +345,31 @@ pub(crate) fn resolved_type(
     member: &Member,
     call: &dyn Fn(Option<&str>, &str) -> String,
 ) -> String {
+    resolve(members, member, call, &mut 8)
+}
+
+// One budget for every hop, so members that refer to or call through each
+// other in a cycle end as unknown.
+fn resolve(
+    members: &[Member],
+    member: &Member,
+    call: &dyn Fn(Option<&str>, &str) -> String,
+    budget: &mut usize,
+) -> String {
     let mut current = member;
-    for _ in 0..8 {
+    loop {
+        if *budget == 0 {
+            return String::new();
+        }
+        *budget -= 1;
         if let Some(ty) = &current.ty {
             return ty.clone();
         }
+        let same = |name: &str, current: &Member| {
+            members
+                .iter()
+                .find(|m| m.class == current.class && m.name == name && !std::ptr::eq(*m, current))
+        };
         match &current.init {
             Init::Constructor(name) => return name.clone(),
             Init::Call { receiver, name } => {
@@ -345,10 +378,8 @@ pub(crate) fn resolved_type(
                 // a value of unknown type.
                 let owner = match receiver {
                     None => None,
-                    Some(r) => match members.iter().find(|m| {
-                        m.class == current.class && m.name == *r && !std::ptr::eq(*m, current)
-                    }) {
-                        Some(value) => Some(resolved_type(members, value, call)),
+                    Some(r) => match same(r, current) {
+                        Some(value) => Some(resolve(members, value, call, budget)),
                         None if capitalized(r) => Some(r.clone()),
                         None => return String::new(),
                     },
@@ -359,16 +390,7 @@ pub(crate) fn resolved_type(
                 return call(owner.as_deref(), name);
             }
             Init::Reference { name, qualified } => {
-                let local = (!qualified)
-                    .then(|| {
-                        members.iter().find(|m| {
-                            m.class == current.class
-                                && m.name == *name
-                                && !std::ptr::eq(*m, current)
-                        })
-                    })
-                    .flatten();
-                match local {
+                match (!qualified).then(|| same(name, current)).flatten() {
                     Some(next) => current = next,
                     None => return name.clone(),
                 }
@@ -376,7 +398,6 @@ pub(crate) fn resolved_type(
             Init::None | Init::Unknown => return String::new(),
         }
     }
-    String::new()
 }
 
 #[cfg(test)]
@@ -427,5 +448,24 @@ mod tests {
         assert_eq!(resolved_type(&members, b, &none), "Third");
         let e = find(&members, "E", "Fallback", (4, 4)).unwrap();
         assert_eq!(resolved_type(&members, e, &none), "Other");
+    }
+
+    #[test]
+    fn members_that_call_through_each_other_end_unknown() {
+        let src = b"class C { val A = B.f(); val B = A.g(); val D = D.h(); fun m() = A.g() }\nclass E { val X = a.b.make(); val Y = Outer.Inner.make() }\n";
+        let members = members("A.kt", src).unwrap();
+        let typed = |_: Option<&str>, n: &str| format!("T{n}");
+        let get = |name: &str| members.iter().find(|m| m.name == name).unwrap();
+        // The cycle is cut by the budget instead of overflowing the stack.
+        assert_eq!(resolved_type(&members, get("A"), &typed), "");
+        assert_eq!(resolved_type(&members, get("D"), &typed), "Th");
+        assert_eq!(get("X").init, Init::Unknown);
+        assert_eq!(
+            get("Y").init,
+            Init::Call {
+                receiver: Some("Inner".into()),
+                name: "make".into()
+            }
+        );
     }
 }
