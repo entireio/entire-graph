@@ -598,6 +598,7 @@ void after(Worker *item, int n) { switch (n) { case 0: { Wrong *item = nil; } } 
     @objc(fetch:error:) func fetch(_ a: Int) throws {}
     @objc func wait() async {}
     @objc func signIn() {}
+    @objc func keep(_ value: NSObject?) throws {}
 }
 class Hidden: NSObject {
     func reload() {}
@@ -619,6 +620,7 @@ class Hidden: NSObject {
     [s fetch:1 error:e];
     [s tAndReturnError:e];
     [s signIn];
+    [s keep:nil error:e];
 }
 void wrong(Bridge *s, Hidden *h, NSError **e) {
     [s run:1 with:2];
@@ -630,6 +632,7 @@ void wrong(Bridge *s, Hidden *h, NSError **e) {
     [Bridge reload];
     [s t];
     [s wait];
+    [s keep:nil];
     [h reload];
     [h plain:1];
 }
@@ -648,6 +651,7 @@ void wrong(Bridge *s, Hidden *h, NSError **e) {
                 ("sends", "Bridge.fetch"),
                 ("sends", "Bridge.t"),
                 ("sends", "Bridge.signIn"),
+                ("sends", "Bridge.keep"),
             ])
         );
     }
@@ -733,6 +737,20 @@ void wrong(Bridge *b, Plain *p) { [b load:1]; [b secret]; [p reload]; }
         );
         assert_eq!(
             selector("@objc func go(_ c: @escaping () -> Void) throws {}"),
+            None
+        );
+        // An optional object is no closure: the error part goes at the end.
+        assert_eq!(
+            selector("@objc func load(_ value: NSObject?) throws {}"),
+            Some(("load:error:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func save(_ x: Int, name: String?) throws {}"),
+            Some(("save:name:error:".into(), false))
+        );
+        // An optional trailing closure is not derived.
+        assert_eq!(
+            selector("@objc func run(_ x: Int, done: (() -> Void)?) throws {}"),
             None
         );
         assert_eq!(

@@ -139,6 +139,20 @@ fn swift_modifiers(n: Node, src: &[u8]) -> (Vec<(Vec<u8>, Node)>, Vec<Vec<u8>>) 
     (attributes, words)
 }
 
+/// Whether a Swift type node is, or wraps, a function type, as an optional
+/// closure `(() -> Void)?` does.
+fn holds_function_type(n: Node) -> bool {
+    let mut pending = vec![n];
+    for _ in 0..64 {
+        let Some(n) = pending.pop() else { break };
+        if n.ty() == b"function_type" {
+            return true;
+        }
+        pending.extend(n.children());
+    }
+    false
+}
+
 /// Whether a Swift class declaration is marked `@objcMembers`, which exposes
 /// its members to Objective-C without a per-member `@objc`.
 pub(crate) fn swift_objc_members(decl: &[u8]) -> bool {
@@ -230,7 +244,10 @@ pub(crate) fn swift_selector(decl: &[u8], implicit: bool) -> Option<(String, boo
         let label = String::from_utf8_lossy(trim(names.first()?.text(&src))).into_owned();
         closure = (
             children.iter().any(|c| c.ty() == b"function_type"),
-            children.iter().any(|c| c.ty() == b"optional_type"),
+            children
+                .iter()
+                .filter(|c| c.ty() == b"optional_type")
+                .any(|c| holds_function_type(*c)),
         );
         if label == "_" {
             parts.push(if parts.is_empty() {
