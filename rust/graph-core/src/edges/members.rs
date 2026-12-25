@@ -15,14 +15,16 @@ pub(super) fn resolve<'a>(
     emit: &mut dyn FnMut(Relation),
 ) -> Vec<Diagnostic> {
     let (constants, mut failures) = constants(inv);
-    // Each Go file's package, so a constant matches only its own package,
-    // not an external test package in the same directory.
-    let go_packages: HashMap<&str, &str> = inv
+    // Go files by path and each one's package, read from its tree on first
+    // need, so a constant matches only its own package, not an external
+    // test package in the same directory.
+    let go_files: HashMap<&str, &File> = inv
         .files
         .iter()
         .filter(|f| f.language == "Go")
-        .filter_map(|f| Some((f.path.as_str(), go_package(&f.content)?)))
+        .map(|f| (f.path.as_str(), f))
         .collect();
+    let go_packages: std::cell::RefCell<HashMap<&str, Option<String>>> = Default::default();
     // Every declared member by (container ID, name), for lookups that stop
     // at the nearest type declaring a name.
     let mut declared: HashMap<(&str, &str), Vec<&Symbol>> = HashMap::new();
@@ -56,6 +58,7 @@ pub(super) fn resolve<'a>(
     for f in files {
         let mut pass = Pass::new(f, modules, all, annotations, &constants);
         pass.declared = Some(&declared);
+        pass.go_files = Some(&go_files);
         pass.go_packages = Some(&go_packages);
         failures.extend(pass.run(inv.scope_timeout.as_ref(), emit));
     }
@@ -76,32 +79,6 @@ fn innermost_type<'a>(
         .get(from.container_id.as_str())
         .copied()
         .filter(|owner| is_type(owner))
-}
-
-// The package a Go file declares: the clause Go requires before anything
-// but comments.
-fn go_package(content: &[u8]) -> Option<&str> {
-    let text = std::str::from_utf8(content).ok()?;
-    let mut rest = text;
-    loop {
-        rest = rest.trim_start();
-        if let Some(after) = rest.strip_prefix("//") {
-            rest = after.split_once('\n').map_or("", |p| p.1);
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map_or("", |p| p.1);
-        } else {
-            break;
-        }
-    }
-    let name = rest.strip_prefix("package")?;
-    if !name.starts_with(char::is_whitespace) {
-        return None;
-    }
-    let name = name.trim_start();
-    let end = name
-        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .unwrap_or(name.len());
-    (end > 0).then(|| &name[..end])
 }
 
 fn supported(language: &str) -> bool {
@@ -244,8 +221,9 @@ struct Pass<'p, 'a> {
     members: Option<HashMap<(&'a str, &'a str), &'a Symbol>>,
     // Every declared member by (container ID, name).
     declared: Option<&'p HashMap<(&'a str, &'a str), Vec<&'a Symbol>>>,
-    // Each Go file's package name.
-    go_packages: Option<&'p HashMap<&'a str, &'a str>>,
+    // Go files by path, and each one's package name read on first need.
+    go_files: Option<&'p HashMap<&'a str, &'a File>>,
+    go_packages: Option<&'p std::cell::RefCell<HashMap<&'a str, Option<String>>>>,
     scopes: Option<Option<crate::syntax::lexical::Scopes>>,
     budget: Option<&'a (u64, String)>,
     failures: Vec<Diagnostic>,
@@ -285,6 +263,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             field_index: HashMap::new(),
             members: None,
             declared: None,
+            go_files: None,
             go_packages: None,
             scopes: None,
             budget: None,
@@ -1013,7 +992,11 @@ impl<'p, 'a> Pass<'p, 'a> {
             };
             // A PHP type keeps its namespace, leading backslash included,
             // which the PHP type resolver reads.
-            let names: Vec<&str> = if self.f.language == "PHP" {
+            // A Python annotation keeps its module path, resolved through
+            // the module import.
+            let names: Vec<&str> = if self.f.language == "Python" {
+                type_paths(text)
+            } else if self.f.language == "PHP" {
                 re!(r"\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*")
                     .find_iter(text)
                     .map(|m| m.as_str())
@@ -1625,14 +1608,22 @@ impl<'p, 'a> Pass<'p, 'a> {
     fn package_constant(&self, name: &str) -> Option<(&'a Symbol, &'static str)> {
         let dir = directory(&self.f.path);
         let test = self.f.path.ends_with("_test.go");
-        let package = |path: &str| self.go_packages.and_then(|p| p.get(path).copied());
-        let own = package(&self.f.path);
+        let micros = self.budget.map(|(micros, _)| *micros);
+        let (files, packages) = (self.go_files?, self.go_packages?);
+        let package = |path: &str| -> Option<String> {
+            let file = *files.get(path)?;
+            packages
+                .borrow_mut()
+                .entry(file.path.as_str())
+                .or_insert_with(|| crate::syntax::local_bindings::go_package(file, micros))
+                .clone()
+        };
+        let own = package(&self.f.path)?;
         let mut candidates = self.constants.get(name)?.iter().copied().filter(|c| {
             c.language == "Go"
                 && directory(&c.file_path) == dir
                 && (test || !c.file_path.ends_with("_test.go"))
-                && own.is_some()
-                && package(&c.file_path) == own
+                && package(&c.file_path).as_deref() == Some(own.as_str())
         });
         let first = candidates.next()?;
         if candidates.next().is_some() {

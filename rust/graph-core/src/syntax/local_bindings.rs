@@ -344,6 +344,23 @@ enum Lang {
     Python,
 }
 
+/// The package a Go file's `package` clause names, read from its tree.
+pub(crate) fn go_package(file: &File, timeout_us: Option<u64>) -> Option<String> {
+    if file.language != "Go" {
+        return None;
+    }
+    let tree = parse(file, Lang::Go, timeout_us)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let clause = root
+        .children()
+        .into_iter()
+        .find(|n| n.ty() == b"package_clause")?;
+    let name = clause.children().into_iter().next()?;
+    std::str::from_utf8(name.text(&file.content))
+        .ok()
+        .map(str::to_owned)
+}
+
 /// The file's tree as the scope table reads it, for Go, JavaScript,
 /// TypeScript, Vue, Java and C#; None for another language or a parse that
 /// runs out of `timeout_us`.
@@ -618,6 +635,12 @@ impl Lang {
                         bind(left, Level::Block, n.end());
                     }
                 }
+                // `case v := <-ch:` in a select binds in its case.
+                b"receive_statement" => {
+                    if let Some(left) = n.field(b"left") {
+                        bind(left, Level::Block, n.end());
+                    }
+                }
                 _ => {}
             },
             Self::Java => match ty {
@@ -799,6 +822,12 @@ impl Lang {
                 _ => {}
             },
             Self::Go => {
+                // `switch v := x.(type)` binds v in every case.
+                if ty == b"type_switch_statement" {
+                    if let Some(alias) = n.field(b"alias") {
+                        bind(alias, Level::Block, alias.end());
+                    }
+                }
                 if matches!(
                     ty,
                     b"function_declaration" | b"method_declaration" | b"func_literal"
@@ -1052,6 +1081,37 @@ function w() { return { LIMIT }; }\n";
         // lines 25 and 27 the local of `enclosing`. Lines 11, 18, 22 and 30
         // assign.
         let want = uses_on(src, "tracked", &[11, 15, 18, 22, 25, 27, 30]);
+        assert_eq!(got, want);
+    }
+
+    // The package clause is read from the tree, past comments and a
+    // byte-order mark.
+    #[test]
+    fn go_package_comes_from_the_tree() {
+        let read = |src: &str| {
+            let file = File {
+                path: "p.go".into(),
+                language: "Go".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            go_package(&file, None)
+        };
+        assert_eq!(
+            read("// doc\n/* more */\npackage p_test\n").as_deref(),
+            Some("p_test")
+        );
+        assert_eq!(read("\u{feff}package p\n").as_deref(), Some("p"));
+        assert_eq!(read("func f() {}\n"), None);
+    }
+
+    // A select case's receive and a type switch's alias bind in their case.
+    #[test]
+    fn go_receive_and_type_switch_aliases_hide() {
+        let go = "package m\n\nconst Limit = 1\n\nfunc r(ch chan int) int {\n\tselect {\n\tcase Limit := <-ch:\n\t\treturn Limit\n\t}\n\treturn Limit\n}\n\nfunc s(x any) any {\n\tswitch Limit := x.(type) {\n\tcase int:\n\t\treturn Limit\n\t}\n\treturn Limit\n}\n";
+        let got = hidden_in("Go", "m.go", go, "Limit");
+        // Lines 10 and 18 read the constant after each statement.
+        let want = uses_on(go, "Limit", &[7, 8, 14, 16]);
         assert_eq!(got, want);
     }
 

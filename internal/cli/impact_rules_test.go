@@ -1,6 +1,9 @@
 package cli
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 // TestImpactFollowsLookupRules runs impact end to end over the
 // testdata/impact-rules fixtures for two rules.
@@ -140,6 +143,21 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			nobody:  []string{"read"},
 		},
 		{
+			fixture: "go-select", args: []string{"--symbol", "Limit", "--file", "m/m.go", "--line", "3"},
+			readers: []string{"Plain"},
+			nobody:  []string{"Received", "Switched"},
+		},
+		{
+			fixture: "py-qualified", args: []string{"--symbol", "Customer", "--file", "models.py"},
+			holders: []string{"Order"},
+			others:  []string{"Local"},
+		},
+		{
+			fixture: "py-qualified", args: []string{"--symbol", "Customer", "--file", "svc.py"},
+			holders: []string{"Local"},
+			others:  []string{"Order"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
@@ -249,4 +267,24 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			readers: []string{"Cap"},
 		},
 	})
+}
+
+// A Go file may start with a byte-order mark; its package clause is still
+// read, so a same-package constant read keeps its edge. The file is written
+// here because gofmt rejects a fixture that starts with one.
+func TestImpactReadsGoFilesWithAByteOrderMark(t *testing.T) {
+	t.Parallel()
+	repo := filepath.Join(t.TempDir(), "repo")
+	write(t, repo, "go.mod", "module example.invalid/bom\n\ngo 1.22\n")
+	write(t, repo, "p/p.go", "package p\n\nconst Limit = 1\n")
+	write(t, repo, "p/read.go", "\ufeffpackage p\n\nfunc Read() int { return Limit }\n")
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Fixture Test")
+	git(t, repo, "config", "user.email", "fixture@example.invalid")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "fixture")
+	got := impactMembersJSON(t, repo, "Limit")
+	if got.Readers == nil || !impactSectionHas(*got.Readers, "Read", "in") {
+		t.Fatalf("no reader Read: %+v", got.Readers)
+	}
 }
