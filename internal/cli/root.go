@@ -551,7 +551,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 
 	// Where the cache lives and how big it is: a cache is derivative state, and
 	// one entry can be many times the size of the source it was built from.
-	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, "", cacheFlag))
+	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag))
 	report["cache"] = cache
 	if !asJSON {
 		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))

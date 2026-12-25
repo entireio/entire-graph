@@ -200,6 +200,68 @@ func mergeSubagentHook(existing []byte) ([]byte, bool, error) {
 	return append(rendered, '\n'), true, nil
 }
 
+// RegisteredSubagentHookCommands returns the SubagentStart commands in root's
+// .claude/settings.local.json that count as the installed hook (those mergeSubagentHook treats as
+// installed), in order, read through the installer's refusals. A group or entry that is not the
+// documented shape is skipped, as mergeSubagentHook skips it.
+func RegisteredSubagentHookCommands(root string) ([]string, error) {
+	repo, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer repo.Close()
+	state, err := readClaudeSettings(repo)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := parseSettingsObject(ClaudeLocalSettings, state.content)
+	if err != nil {
+		return nil, err
+	}
+	var hooks map[string]json.RawMessage
+	var groups []json.RawMessage
+	if json.Unmarshal(settings["hooks"], &hooks) != nil || json.Unmarshal(hooks["SubagentStart"], &groups) != nil {
+		return nil, nil
+	}
+	var commands []string
+	for _, group := range groups {
+		var fields map[string]json.RawMessage
+		var entries []map[string]json.RawMessage
+		if json.Unmarshal(group, &fields) != nil || json.Unmarshal(fields["hooks"], &entries) != nil {
+			continue
+		}
+		for _, entry := range entries {
+			var command string
+			if json.Unmarshal(entry["command"], &command) == nil && strings.Contains(command, SubagentHookCommand) {
+				commands = append(commands, command)
+			}
+		}
+	}
+	return commands, nil
+}
+
+// SubagentHookProgram is the program a registered hook command runs: "entire", through PATH, for
+// every command setup writes or has written, and the executable a user spelled in its place, such
+// as /opt/bin/entire. ok is false when the words before SubagentHookCommand are not one plain
+// executable path (a wrapper, an environment assignment, a shell construct): what runs cannot be
+// told, and a caller must not guess.
+func SubagentHookProgram(command string) (program string, ok bool) {
+	for _, ours := range []string{subagentShellCommand("linux"), subagentShellCommand("windows"), legacyWindowsHook} {
+		if command == ours {
+			return "entire", true
+		}
+	}
+	index := strings.Index(command, SubagentHookCommand)
+	if index < 0 {
+		return "", false
+	}
+	words, ok := shellWords(command[:index+len("entire")])
+	if !ok || len(words) != 1 || (words[0] != "entire" && !filepath.IsAbs(words[0])) {
+		return "", false
+	}
+	return words[0], true
+}
+
 // parseSettingsObject decodes a Claude Code settings document, naming it in errors. Empty content
 // is an empty object; anything that is not a JSON object is refused, never repaired.
 func parseSettingsObject(name string, content []byte) (map[string]json.RawMessage, error) {

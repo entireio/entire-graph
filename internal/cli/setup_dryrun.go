@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
+	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 // setupPlan is what setup --dry-run reports: every path a real run would create or change, as an
@@ -85,7 +86,9 @@ func (p *setupPlan) report(out io.Writer, statusLine statusLinePlan) error {
 		if write.Create {
 			verb = "create"
 		}
-		if _, err := fmt.Fprintf(out, "  %s %s\n", verb, write.Path); err != nil {
+		// A path can carry a symlink's landing name from the repository; escape it as setup's
+		// rows do.
+		if _, err := fmt.Fprintf(out, "  %s %s\n", verb, termsafe.Line(write.Path)); err != nil {
 			return err
 		}
 	}
@@ -95,7 +98,7 @@ func (p *setupPlan) report(out io.Writer, statusLine statusLinePlan) error {
 			agentsetup.ClaudeLocalSettings+" (pass --statusline or --no-statusline to decide here)")
 	}
 	for _, note := range notes {
-		if _, err := fmt.Fprintln(out, note); err != nil {
+		if _, err := fmt.Fprintln(out, termsafe.Line(note)); err != nil {
 			return err
 		}
 	}

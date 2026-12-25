@@ -31,12 +31,13 @@ type RustEngineStatus struct {
 	// Protocol is the provider request version the companion completed.
 	Protocol int `json:"protocol,omitempty"`
 	// Bundled compares the companion with the one a release build carries: "matches" or
-	// "differs"; empty for a build that bundles none.
+	// "differs"; empty for a build that bundles none, and under an ENTIRE_GRAPH_RUST_BINARY
+	// override.
 	Bundled string `json:"bundled,omitempty"`
 }
 
 // ProbeRustEngine is doctor's check of the companion. It selects the binary the way a snapshot
-// does (rustEnginePath), refuses one that differs from the build this release bundles, and starts
+// does (rustEnginePath), refuses a bundled one that differs from the build this release carries, and starts
 // it through rustCommand for one empty provider exchange of the version this host speaks: a
 // missing, non-executable or foreign binary, one that exits at once, and one that does not speak
 // this protocol all fail here rather than as a broken pipe in the next command.
@@ -47,16 +48,13 @@ func ProbeRustEngine(ctx context.Context) (RustEngineStatus, error) {
 		return status, err
 	}
 	status.Path = path
-	if releaseDigest != nil {
-		content, err := os.ReadFile(path)
+	// An explicit ENTIRE_GRAPH_RUST_BINARY is a supported override that snapshots run without a
+	// digest pin (pinnedCompanionDigest), so only the bundled companion is held to the digest.
+	if releaseDigest != nil && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		bundled, err := compareBundledDigest(path, releaseDigest)
+		status.Bundled = bundled
 		if err != nil {
-			return status, fmt.Errorf("Rust graph engine: %w", err)
-		}
-		sum := sha256.Sum256(content)
-		status.Bundled = "matches"
-		if !bytes.Equal(sum[:], releaseDigest) {
-			status.Bundled = "differs"
-			return status, fmt.Errorf("Rust graph engine %q is not the build this entire-graph bundles (sha256 %x, want %x)", path, sum, releaseDigest)
+			return status, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, rustEngineProbeTimeout)
@@ -103,6 +101,20 @@ func ProbeRustEngine(ctx context.Context) (RustEngineStatus, error) {
 	}
 	status.Protocol = rustProviderProtocol
 	return status, nil
+}
+
+// compareBundledDigest reports whether the companion at path is the one a release build bundles:
+// "matches", or "differs" with an error.
+func compareBundledDigest(path string, digest []byte) (string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("Rust graph engine: %w", err)
+	}
+	sum := sha256.Sum256(content)
+	if !bytes.Equal(sum[:], digest) {
+		return "differs", fmt.Errorf("Rust graph engine %q is not the build this entire-graph bundles (sha256 %x, want %x)", path, sum, digest)
+	}
+	return "matches", nil
 }
 
 // probeBuffer keeps the first maxRustEngineProbeOutput bytes and reports every write as complete,

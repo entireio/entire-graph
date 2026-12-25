@@ -309,3 +309,78 @@ func TestEntireBinariesOnPathUsesPathExtOnWindows(t *testing.T) {
 		t.Fatalf("entireBinariesOnPath on windows = %v, want %v", got, want)
 	}
 }
+
+// TestDoctorRepoTakesTheRepoFlagEverywhere: --repo=DIR is accepted like every other command's
+// --repo, and a relative --cache-dir is resolved in that repository, not the caller's.
+func TestDoctorRepoTakesTheRepoFlagEverywhere(t *testing.T) {
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		t.Skip("ENTIRE_GRAPH_RUST_BINARY is not set")
+	}
+	t.Parallel()
+	home := tempHome(t)
+	caller := realGitRepoForTest(t, canonicalTempDir(t))
+	target := realGitRepoForTest(t, canonicalTempDir(t))
+	runSetupForTest(t, home, target, "--no-statusline")
+	opts := Options{Env: EntireEnv{RepoRoot: caller}, homeDir: home, claudeHookProbe: healthyHook}
+	out, err := runDoctorForTest(t, opts, "--repo="+target, "--cache-dir", "graphcache", "--json")
+	if err != nil {
+		t.Fatalf("doctor --repo=DIR: %v\n%s", err, out)
+	}
+	var report struct {
+		RepoRoot string `json:"repo_root"`
+		Cache    struct {
+			Dir string `json:"dir"`
+		} `json:"cache"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.RepoRoot != target {
+		t.Fatalf("repo_root = %s, want %s", report.RepoRoot, target)
+	}
+	if want := filepath.Join(target, "graphcache"); report.Cache.Dir != want {
+		t.Fatalf("cache dir = %s, want %s (the --repo repository's, not the caller's)", report.Cache.Dir, want)
+	}
+}
+
+// TestDoctorRunsTheRegisteredHookProgram: a hook rewritten to an absolute path is checked at that
+// path, not by running whatever `entire` PATH finds first, and one whose program cannot be told is
+// reported as unverified instead of passing.
+func TestDoctorRunsTheRegisteredHookProgram(t *testing.T) {
+	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		t.Skip("ENTIRE_GRAPH_RUST_BINARY is not set")
+	}
+	t.Parallel()
+	home := tempHome(t)
+	repo := realGitRepoForTest(t, canonicalTempDir(t))
+	runSetupForTest(t, home, repo, "--no-statusline")
+	settings := func(command string) {
+		encoded, err := json.Marshal(command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeLocalSettings(t, repo, `{"hooks":{"SubagentStart":[{"matcher":"*","hooks":[{"type":"command","command":`+string(encoded)+`}]}]}}`+"\n")
+	}
+	missing := filepath.Join(t.TempDir(), "bin", "entire")
+	settings(missing + " " + strings.TrimPrefix(agentsetup.SubagentHookCommand, "entire ") + " 2>/dev/null || true")
+	// The probe seam answers healthy, as PATH's entire would: the missing program must still fail.
+	opts := Options{homeDir: home, claudeHookProbe: healthyHook}
+	if out, err := runDoctorForTest(t, opts, "--repo", repo); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("doctor --repo with the hook's program missing: err %v\n%s", err, out)
+	}
+
+	settings("env X=1 " + agentsetup.SubagentHookCommand)
+	out, err := runDoctorForTest(t, opts, "--repo", repo, "--json")
+	var report struct {
+		Hook     string   `json:"claude_hook"`
+		Warnings []string `json:"warnings"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &report) != nil || report.Hook != "unverified" || len(report.Warnings) == 0 {
+		t.Fatalf("doctor --repo with a wrapped hook: err %v, report %+v\n%s", err, report, out)
+	}
+
+	settings(agentsetup.SubagentHookCommand)
+	if out, err := runDoctorForTest(t, opts, "--repo", repo); err != nil {
+		t.Fatalf("control: a plain entire hook: %v\n%s", err, out)
+	}
+}

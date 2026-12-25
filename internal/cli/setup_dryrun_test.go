@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ func touchedPaths(before, after map[string]treeEntry) map[string]bool {
 	return touched
 }
 
-// sameTree reports the paths whose entries differ at all, directory mtimes included.
+// treeDifferences reports the paths whose entries differ at all, directory mtimes included.
 func treeDifferences(before, after map[string]treeEntry) []string {
 	var differ []string
 	for path, next := range after {
@@ -340,4 +341,21 @@ func quietGitRepoForTest(t *testing.T, dir string) string {
 	gitForTest(t, dir, "config", "gc.autoDetach", "false")
 	gitForTest(t, dir, "commit", "-q", "--allow-empty", "-m", "init")
 	return dir
+}
+
+// TestSetupDryRunEscapesRepositoryPaths: a listed path can be a symlink's landing name, which the
+// repository chooses, so it is escaped before it reaches the terminal.
+func TestSetupDryRunEscapesRepositoryPaths(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names cannot hold control characters")
+	}
+	home := tempHome(t)
+	repo := quietGitRepoForTest(t, canonicalTempDir(t))
+	symlinkOrSkip(t, "\x1b]52;c;aGk=\x07AGENTS.md", filepath.Join(repo, "AGENTS.md"))
+	var out bytes.Buffer
+	_ = Run(context.Background(), Options{Stdout: &out, Stderr: &out, homeDir: home}, []string{"setup", "--repo", repo, "--dry-run", "--no-statusline"})
+	if strings.ContainsAny(out.String(), "\x1b\x07") {
+		t.Fatalf("--dry-run printed a raw control character from the repository: %q", out.String())
+	}
 }
