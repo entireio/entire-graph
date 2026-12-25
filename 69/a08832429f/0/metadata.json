@@ -1,0 +1,83 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "69a08832429f",
+  "session_id": "12b383a1-f44c-43d5-aca8-aa17fd9bd0f8",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T05:20:15.739369Z",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "internal/cli/impact_rules_test.go",
+    "internal/cli/impact_scope_test.go",
+    "internal/cli/testdata/impact-rules/csharp/Alias.cs",
+    "internal/cli/testdata/impact-rules/csharp/Outer.cs",
+    "internal/cli/testdata/impact-rules/go/go.mod",
+    "internal/cli/testdata/impact-rules/go/model/model.go",
+    "internal/cli/testdata/impact-rules/go/order/order.go",
+    "internal/cli/testdata/impact-rules/java/p/Base.java",
+    "internal/cli/testdata/impact-rules/java/p/MethodBase.java",
+    "internal/cli/testdata/impact-rules/java/p/Outer.java",
+    "internal/cli/testdata/impact-rules/kotlin/a/Marker.kt",
+    "internal/cli/testdata/impact-rules/kotlin/a/Plain.kt",
+    "internal/cli/testdata/impact-rules/kotlin/b/M.kt",
+    "internal/cli/testdata/impact-rules/kotlin/b/Use.kt",
+    "internal/cli/testdata/impact-rules/kotlin/c/Plain.kt",
+    "internal/cli/testdata/impact-rules/kotlin/c/Use.kt",
+    "internal/cli/testdata/impact-rules/php/K.php",
+    "internal/cli/testdata/impact-rules/phpalias/src/Audited.php",
+    "internal/cli/testdata/impact-rules/phpalias/src/Mark.php",
+    "internal/cli/testdata/impact-rules/phpalias/src/Order.php",
+    "internal/cli/testdata/impact-rules/python/deco.py",
+    "internal/cli/testdata/impact-rules/python/svc.py",
+    "internal/cli/testdata/impact-rules/python/tools.py",
+    "internal/cli/testdata/impact-rules/rust/src/decoy.rs",
+    "internal/cli/testdata/impact-rules/rust/src/lib.rs",
+    "internal/cli/testdata/impact-rules/rust/src/model.rs",
+    "internal/cli/testdata/impact-rules/rust/src/order.rs",
+    "internal/cli/testdata/impact-rules/ts/barrel.ts",
+    "internal/cli/testdata/impact-rules/ts/deco.ts",
+    "internal/cli/testdata/impact-rules/ts/local.ts",
+    "internal/cli/testdata/impact-rules/ts/logged.ts",
+    "internal/cli/testdata/impact-rules/ts/svc.ts",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/syntax/field_types.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "555fdd0209b4",
+  "previous_checkpoint_id": "313348dcb1d4",
+  "checkpoint_transcript_start": 7946,
+  "transcript_lines_at_start": 7946,
+  "compact_transcript_start": 933,
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 83382,
+    "cache_read_tokens": 19684013,
+    "output_tokens": 52249,
+    "api_call_count": 46
+  },
+  "session_token_usage": {
+    "input_tokens": 1818,
+    "cache_creation_tokens": 1414942,
+    "cache_read_tokens": 397570995,
+    "output_tokens": 644031,
+    "api_call_count": 909
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 14
+  }
+}

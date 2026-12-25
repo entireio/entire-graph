@@ -1,0 +1,25 @@
+<task-notification>
+<task-id>bio63j0sx</task-id>
+<tool-use-id>toolu_019YoeeUQhgGfiJzbgFmW49v</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bio63j0sx.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 01764087" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bb77mb39r</task-id>
+<tool-use-id>toolu_01T2z6Z7fNhdrbhsLp1sPyAG</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bb77mb39r.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 95fd338f" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3479 (head 95fd338f, up to date with `main`). Good stop. Two findings, both real false edges; fix each as a RULE, then report:
+1. 01MANRBMEFEE: a Java nested class's own non-constant field still resolves to an enclosing class's constant. Rule: bare-name constant lookup walks outward through enclosing types and STOPS at the nearest type that declares ANY member of that name (field, constant, method does not count for a field read; say what counts per language), reading members from the tree/symbol records. Apply and test it for every language whose constant-read path walks enclosing types (Java, C#, Kotlin, TS namespaces/classes, PHP, Swift, …: list them); inherited members of a nearer type count too where the language says so.
+2. 01MANRBMDYS6: a TS decorator import alias (`import { instrument as tracked }`) is resolved by the local name. Rule: every edge kind this trail adds (field types, annotations/decorators, attributes, constant reads) resolves a name through the file's import bindings FIRST (alias to imported name, default imports, namespace imports `ns.X`, re-exports where the engine already follows them), using the existing import-binding table, in every language that has aliases (TS/JS, Python `as`, Kotlin `as`, C# `using X = `, Rust `use … as`, PHP `use … as`, Swift none): list which already did and which you fixed.
+Tests END TO END for each language touched, with a control. Before pushing, try ten adversarial pairs of your own against both rules and fix what you find. Your reviewer takes a second look at 95fd338f in parallel and writes no code. Merge `origin/main` only on conflict. At most TWO pushes, then report.
+Report (at most 8 lines): RESULT; head; the two rules and languages covered; tests; findings; the three gating agent rows.
