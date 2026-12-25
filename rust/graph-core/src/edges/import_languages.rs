@@ -3,6 +3,21 @@
 // binding exactly as it is when no file of that name exists (#3581).
 use super::*;
 
+// The classified language of each fixture file. A header holding
+// Objective-C is classified Objective-C, as content classification does.
+fn language(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "py" | "pyi" => "Python",
+        "ts" => "TypeScript",
+        "js" => "JavaScript",
+        "c" => "C",
+        "h" if path.contains("objc") => "Objective-C",
+        "h" => "C",
+        "rb" => "Ruby",
+        _ => "",
+    }
+}
+
 fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
     let mut inv = Inventory {
         full,
@@ -12,9 +27,7 @@ fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
             .map(|(path, text)| File {
                 id: format!("file:{path}"),
                 path: (*path).into(),
-                language: crate::inventory::path_language(path)
-                    .unwrap_or_default()
-                    .into(),
+                language: language(path).into(),
                 content: text.as_bytes().to_vec(),
                 ..Default::default()
             })
@@ -286,41 +299,55 @@ fn a_python_and_a_typescript_module_of_one_name_each_keep_their_importers() {
 
 #[test]
 fn importable_languages_follow_the_importer() {
-    let can = imports::importable;
-    assert!(can("use.py", "models.py"));
-    assert!(can("use.py", "models.pyi"));
-    // Native extension modules.
-    assert!(can("use.py", "models.c"));
-    assert!(can("use.py", "models.cpp"));
-    assert!(!can("use.py", "models.ts"));
-    assert!(!can("use.py", "models.js"));
-    assert!(!can("use.py", "models.rb"));
-    // A file of no known language is not a Python module.
-    assert!(!can("use.py", "models.unknownext"));
+    let can = full_calls::importable;
+    assert!(can("Python", "Python"));
+    // Native extension modules, whatever the header was classified as.
+    for native in ["C", "C++", "Objective-C", "Objective-C++"] {
+        assert!(can("Python", native), "{native}");
+        assert!(can("Go", native), "{native}");
+        assert!(can("Swift", native), "{native}");
+    }
+    assert!(!can("Python", "TypeScript"));
+    assert!(!can("Python", "JavaScript"));
+    assert!(!can("Python", "Ruby"));
+    // A file of no classified language is not a Python module.
+    assert!(!can("Python", ""));
 
-    assert!(can("use.ts", "models.ts"));
-    assert!(can("use.ts", "models.js"));
-    assert!(can("use.js", "models.ts"));
-    assert!(can("Use.vue", "models.ts"));
-    assert!(!can("use.ts", "models.py"));
-    assert!(!can("use.js", "models.py"));
-    assert!(!can("use.jsx", "models.go"));
+    assert!(can("TypeScript", "JavaScript"));
+    assert!(can("JavaScript", "TypeScript"));
+    assert!(can("Vue", "TypeScript"));
+    assert!(!can("TypeScript", "Python"));
+    assert!(!can("JavaScript", "Python"));
+    assert!(!can("JavaScript", "Go"));
 
-    assert!(can("main.go", "models/models.go"));
-    assert!(can("main.go", "native.c"));
-    assert!(!can("main.go", "app/models.py"));
+    assert!(can("Go", "Go"));
+    assert!(!can("Go", "Python"));
+    assert!(can("Kotlin", "Java"));
+    assert!(can("Java", "Kotlin"));
+    assert!(!can("Java", "Python"));
+    assert!(can("Swift", "Swift"));
+    assert!(!can("Swift", "Python"));
 
-    assert!(can("Use.kt", "com/acme/Models.java"));
-    assert!(can("Use.java", "com/acme/Models.kt"));
-    assert!(!can("Use.java", "com/acme/Models.py"));
+    // An importer outside the table keeps every path match.
+    assert!(can("Ruby", "Python"));
+    assert!(can("Elixir", "Erlang"));
+}
 
-    assert!(can("Use.swift", "Models.h"));
-    assert!(can("Use.swift", "Models.m"));
-    assert!(can("Use.swift", "Models.swift"));
-    assert!(!can("Use.swift", "Models.py"));
-
-    // An importer outside the table keeps the path match.
-    assert!(can("use.rb", "models.py"));
+#[test]
+fn a_python_import_binds_a_header_classified_objective_c() {
+    // The rule reads the classified language, and C-family code stays
+    // reachable from Python whatever a header was classified as.
+    let app = "from shim import compute\ndef run():\n    return compute(1)\n";
+    let header = "int compute(int value) { return value + 1; }\n";
+    for full in [false, true] {
+        let rows = snapshot(&[("objc/shim.h", header), ("objc/app.py", app)], full);
+        resolved(
+            &rows,
+            "CALLS",
+            "app.py:function:run",
+            "shim.h:function:compute",
+        );
+    }
 }
 
 #[test]

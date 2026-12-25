@@ -99,8 +99,16 @@ pub(super) fn php_bare_call(text: &str, site: usize) -> bool {
             .is_some_and(|word| word.eq_ignore_ascii_case("new"))
 }
 
+fn jvm(language: &str) -> bool {
+    matches!(language, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure")
+}
+
+fn native(language: &str) -> bool {
+    matches!(language, "C" | "C++" | "Objective-C" | "Objective-C++")
+}
+
+// Same-family languages: a candidate of one of them is preferred.
 fn compatible(source: &str, target: &str) -> bool {
-    let jvm = |s: &str| matches!(s, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure");
     source == target
         || (js(source) && js(target))
         || (jvm(source) && jvm(target))
@@ -112,6 +120,22 @@ fn compatible(source: &str, target: &str) -> bool {
                 | ("Swift", "Objective-C" | "C" | "C++")
                 | ("Objective-C", "Swift" | "C")
         )
+}
+
+// Whether a file of the target language can be the module an import names,
+// asked only of a unique path match that `compatible` did not already
+// accept. Both languages are the classified file languages. An importer
+// listed here loads only the languages beside it, so a same-named file in
+// any other language is a different module. An importer not listed keeps
+// every path match, as before this table existed.
+pub(super) fn importable(source: &str, target: &str) -> bool {
+    match source {
+        // Native extension modules and cgo reach C-family code.
+        "Python" | "Go" | "Swift" => source == target || native(target),
+        _ if js(source) => js(target),
+        _ if jvm(source) => jvm(target),
+        _ => true,
+    }
 }
 
 impl Calls<'_> {
