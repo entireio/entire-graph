@@ -189,3 +189,13 @@ func TestSearchAccentedFilesKeepsTextAndAttributeBinaryOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchAccentFoldTermsSkipOneLetterTerms(t *testing.T) {
+	t.Parallel()
+	if terms := searchAccentFoldTerms(buildSearchQuery("x")); len(terms) != 0 {
+		t.Errorf("one-letter query folds %q", terms)
+	}
+	if terms := searchAccentFoldTerms(buildSearchQuery("pi")); !slices.Equal(terms, []string{"pi"}) {
+		t.Errorf("pi folds %q", terms)
+	}
+}
