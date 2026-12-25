@@ -1,12 +1,13 @@
-stats files=1 parsed=1 symbols=3 relations=4 partial_failures=1 completeness=unsafe
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
 languages Lua=semantic
-failure E_PARSE_ERROR "src/mod.lua"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 24 near \": number\"; error ERROR at line 2 column 35 near \": number\"; error ERROR at line 4 column 17 near \": number, b: number\"; error ERROR at line 4 column 18 near \"number\"; error ERROR at line 4 column 26 near \"b\""
 file "src/mod.lua" Lua
 symbol Lua:src/mod.lua:function:M.add 3-6 "function M.add(a: number, b: number): number" qualified "M.add"
-symbol Lua:src/mod.lua:function:helper<T> 6-9 "local function helper<T>(v: T): T"
+symbol Lua:src/mod.lua:function:helper 6-9 "local function helper<T>(v: T): T"
 symbol Lua:src/mod.lua:function:M.run 9-19 "function M.run(p: Point): number" qualified "M.run"
 CALLS Lua:src/mod.lua:function:M.run -> Lua:src/mod.lua:function:M.add exact 0.92 file/symbol
+CALLS Lua:src/mod.lua:function:M.run -> Lua:src/mod.lua:function:helper exact 0.92 file/symbol
+DATA_FLOWS Lua:src/mod.lua:function:M.run -> Lua:src/mod.lua:function:helper exact 0.7 file/symbol
 DEFINES file:src/mod.lua -> Lua:src/mod.lua:function:M.add exact 1 file/symbol
 DEFINES file:src/mod.lua -> Lua:src/mod.lua:function:M.run exact 1 file/symbol
-DEFINES file:src/mod.lua -> Lua:src/mod.lua:function:helper<T> exact 1 file/symbol
-records sha256 39c5b8d2c8ea47490114358b7823f3bd0830708e830e823d2068c04d61fd7c5c
+DEFINES file:src/mod.lua -> Lua:src/mod.lua:function:helper exact 1 file/symbol
+records sha256 259296842ca8b645146e1caf39ae6ff03ba9047747ba384c13d1498231704e90

@@ -7,7 +7,7 @@ mod bindings;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
-mod dialect;
+pub(crate) mod dialect;
 mod extra;
 mod flow;
 pub(crate) mod generics;

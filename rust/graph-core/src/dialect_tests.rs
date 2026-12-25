@@ -260,3 +260,143 @@ fn luau_module_sites_rebuild_like_a_cold_parse() {
     );
     assert_eq!(cold, sites(&syntax::module_sites::rebuild(file)));
 }
+
+fn dialect_parsed(source: &str) -> bool {
+    syntax::dialect::DIALECT_PARSES
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|seen| seen == source.as_bytes())
+}
+
+// Files the TypeScript or Lua grammar accepts never reach a dialect grammar,
+// through any of the parses a full index runs, cold or cached.
+#[test]
+fn valid_files_are_never_parsed_by_a_dialect_grammar() {
+    let pin = |name: &str| {
+        std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/testdata/grammar-pin")
+                .join(name),
+        )
+        .unwrap()
+    };
+    let (ts, lua) = (pin("typescript.ts"), pin("lua.lua"));
+    // Plain TypeScript in an .ets file and plain Lua in a .luau file.
+    let ets = "// valid-files-never-projected\nexport class Store<T> { items: T[] = []; add(x: T): void { this.items.push(x) } }\n";
+    let luau = "-- valid-files-never-projected\nlocal api = require('./api')\nlocal function run(v) return api.ping(v) end\nreturn run\n";
+    let mut inv = inventory(&[
+        ("TypeScript", "app.ts", &ts),
+        ("Lua", "app.lua", &lua),
+        ("TypeScript", "store.ets", ets),
+        ("Lua", "run.luau", luau),
+    ]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    calls(&inv);
+    for file in &mut inv.files {
+        syntax::module_sites::rebuild(file);
+    }
+    for source in [ts.as_str(), lua.as_str(), ets, luau] {
+        assert!(!dialect_parsed(source), "{source}");
+    }
+    // Control: the projected fixture does reach the Luau grammar.
+    inventory(&[("Lua", "control.lua", LUAU_MODULE)]);
+    assert!(dialect_parsed(LUAU_MODULE));
+}
+
+// Source the dialect grammar rejects is read exactly as without dialects:
+// the same declarations, lines, names and diagnostics.
+#[test]
+fn rejected_source_reads_exactly_as_without_dialects() {
+    for (path, language, source) in [
+        (
+            "Broken.ets",
+            "TypeScript",
+            "@Component\nstruct Broken {\n  build() { Text('x')\n",
+        ),
+        (
+            "loop.luau",
+            "Lua",
+            "local function f<T>(v: T): T\n  for i: number = 1, 3 do end\n  return v\nend\nfunction g() return f(1) end\n",
+        ),
+        ("broken.lua", "Lua", "function f(a: number\nend\nlocal function h<T>() end\n"),
+    ] {
+        let read = || {
+            let parsed = syntax::parse(path, language, source.as_bytes());
+            format!(
+                "{:?}\n{:?}",
+                parsed
+                    .entities
+                    .iter()
+                    .map(|e| (&e.name, &e.kind, e.start_line, e.end_line, &e.signature))
+                    .collect::<Vec<_>>(),
+                parsed
+                    .failures
+                    .iter()
+                    .map(|f| (&f.code, &f.detail))
+                    .collect::<Vec<_>>()
+            )
+        };
+        let with = read();
+        syntax::dialect::WITHOUT_DIALECTS.set(true);
+        let without = read();
+        syntax::dialect::WITHOUT_DIALECTS.set(false);
+        assert!(dialect_parsed(source), "{path}: the dialect grammar was not asked");
+        assert_eq!(with, without, "{path}");
+    }
+}
+
+// Erased syntax right before a function (a type alias, an annotation ending
+// a statement) must not become part of the function's head: the function
+// keeps its name, and its calls stay in their own file.
+#[test]
+fn erased_syntax_before_a_function_keeps_its_declaration() {
+    let typed = "type Point = { x: number, y: number }
+
+local function add(a: number, b: number): number
+\treturn a + b
+end
+
+local limit: number
+local function first<T>(xs: { T }): T
+\treturn xs[1]
+end
+
+local function run(): number
+\tlocal total = 0
+\ttotal += add(1, 2)
+\treturn first({ total }) :: number
+end
+
+return run
+";
+    let plain = "local function add(a, b)\n\treturn a + b\nend\n\nreturn add\n";
+    let inv = inventory(&[("Lua", "typed.luau", typed), ("Lua", "plain.lua", plain)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    assert_eq!(
+        symbols(&inv, "typed.luau"),
+        ["function add", "function first", "function run"]
+    );
+    let lines: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.qualified_name.as_str(), s.declaration_line))
+        .collect();
+    assert_eq!(lines, [("add", 3), ("first", 8), ("run", 12)]);
+    let add = &inv.files[0].symbols[0];
+    assert_eq!(
+        (add.start_line, add.signature.as_str()),
+        (3, "local function add(a: number, b: number): number")
+    );
+    let mut from_run = Vec::new();
+    edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" && r.from_id.ends_with("typed.luau:function:run") {
+            from_run.push(r.to_id.rsplit_once(":Lua:").unwrap().1.to_owned());
+        }
+    });
+    from_run.sort();
+    assert_eq!(
+        from_run,
+        ["typed.luau:function:add", "typed.luau:function:first"]
+    );
+}

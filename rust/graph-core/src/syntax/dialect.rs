@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Dialect {
+pub(crate) enum Dialect {
     ArkTs,
     Luau,
 }
@@ -26,6 +26,10 @@ type Edits = Vec<(Range<usize>, Fill)>;
 
 impl Dialect {
     pub(super) fn of(lang: Language, path: &str) -> Option<Self> {
+        #[cfg(test)]
+        if WITHOUT_DIALECTS.get() {
+            return None;
+        }
         match lang {
             // Luau files keep the .lua extension as often as .luau.
             Language::Lua => Some(Self::Luau),
@@ -69,6 +73,8 @@ impl Dialect {
     /// `out` untouched; otherwise whether anything was rewritten.
     pub(super) fn project(self, src: &[u8], out: &mut [u8]) -> Option<bool> {
         debug_assert_eq!(src.len(), out.len());
+        #[cfg(test)]
+        DIALECT_PARSES.lock().unwrap().push(src.to_vec());
         let tree = Parser::new(self.grammar()).parse(src)?;
         let root = unsafe { ts_tree_root_node(tree.0) };
         if root.has_error() {
@@ -89,6 +95,18 @@ impl Dialect {
         Some(!edits.is_empty())
     }
 }
+
+// Every source the dialect grammars parsed, so tests can prove that files
+// the base grammar accepts never reach them.
+#[cfg(test)]
+thread_local! {
+    // Parses on this thread take the path main took: no dialect at all.
+    pub(crate) static WITHOUT_DIALECTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) static DIALECT_PARSES: std::sync::Mutex<Vec<Vec<u8>>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// Parse `text`, and when the tree has errors and the file is written in a
 /// dialect, project `text` and parse it again. For the parses outside the
