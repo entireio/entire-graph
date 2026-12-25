@@ -126,6 +126,39 @@ fn java_masked(source: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A Java type's declaration header as written. The stored signature
+/// collapses line breaks, so a `//` comment inside the header would swallow
+/// every clause after it. The header is the source span from the symbol's
+/// start holding as many non-whitespace characters as the signature; when
+/// the source does not yield that span, the signature is the fallback.
+pub(super) fn java_header_source<'a>(content: &'a [u8], symbol: &'a Symbol) -> &'a str {
+    let want = symbol
+        .signature
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .count();
+    let Some(text) = content
+        .get(symbol.source_start_byte..symbol.source_end_byte)
+        .and_then(|b| std::str::from_utf8(b).ok())
+    else {
+        return &symbol.signature;
+    };
+    let mut seen = 0;
+    for (j, c) in text.char_indices() {
+        if seen == want {
+            return &text[..j];
+        }
+        if !c.is_whitespace() {
+            seen += 1;
+        }
+    }
+    if seen == want {
+        text
+    } else {
+        &symbol.signature
+    }
+}
+
 pub(super) fn java_class_header(source: &str) -> JavaHeader {
     let masked = java_masked(source);
     let m = masked.as_bytes();
@@ -143,8 +176,15 @@ pub(super) fn java_class_header(source: &str) -> JavaHeader {
             member: (member != "*").then(|| member.to_owned()),
         });
     }
+    // Each header scan runs forward from its keyword; a keyword inside a
+    // span an earlier scan already read is skipped, so an unclosed `<` or
+    // clause costs one pass over the file in total, not one per match.
+    let mut scanned = 0;
     for c in re!(r"\b(class|interface|enum|record)\s+([\p{L}_$][\w$]*)").captures_iter(&masked) {
         let keyword = c.get(1).unwrap();
+        if keyword.start() < scanned {
+            continue;
+        }
         // `Foo.class` is an expression, not a declaration.
         let before = masked[..keyword.start()].trim_end();
         if before.ends_with('.') {
@@ -207,6 +247,7 @@ pub(super) fn java_class_header(source: &str) -> JavaHeader {
             }
             clause.extend(type_list(&masked[list_start..i]));
         }
+        scanned = i;
         header.classes.push(class);
     }
     header
@@ -329,5 +370,38 @@ mod tests {
             (child.extends.as_slice(), child.permits.as_slice()),
             (&["Parent".to_owned()][..], &["Leaf".to_owned()][..])
         );
+    }
+
+    #[test]
+    fn an_unclosed_header_is_read_once() {
+        // Each unclosed `<` runs to the end of the source; the headers inside
+        // that span are not scanned again, so the work stays linear.
+        let header = java_class_header(&"class A< ".repeat(200_000));
+        assert_eq!(header.classes.len(), 1);
+        let header =
+            java_class_header("class A<T> extends B { class C extends D {} }\nclass E<F {");
+        let names: Vec<_> = header.classes.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["A", "C", "E"]);
+    }
+
+    #[test]
+    fn the_header_source_keeps_line_comments_apart() {
+        let source =
+            "package p;\npublic class Child // note\n    extends Parent implements Runnable {\n}\n";
+        let start = source.find("public").unwrap();
+        let symbol = Symbol {
+            signature: crate::model::normalize(&source[start..source.find('{').unwrap()]),
+            source_start_byte: start,
+            source_end_byte: source.len(),
+            ..Default::default()
+        };
+        let text = java_header_source(source.as_bytes(), &symbol);
+        assert_eq!(text, source[start..source.find('{').unwrap()].trim_end());
+        let header = java_class_header(text);
+        assert_eq!(header.classes[0].extends, ["Parent"]);
+        assert_eq!(header.classes[0].implements, ["Runnable"]);
+        assert!(java_class_header(&symbol.signature).classes[0]
+            .extends
+            .is_empty());
     }
 }

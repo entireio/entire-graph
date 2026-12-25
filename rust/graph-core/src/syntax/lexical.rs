@@ -35,25 +35,13 @@ pub(crate) struct Scopes {
     top_modules: Vec<String>,
     /// Java: each method declaration's span and its modifiers.
     methods: Vec<(Range<usize>, JavaModifiers)>,
-    /// Java: each type declaration's span, and whether it is an interface
-    /// (whose methods are implicitly public).
-    types: Vec<(Range<usize>, bool)>,
 }
 
-/// A Java method's `static` modifier and declared access.
+/// Whether a Java method is declared `static` and whether `private`.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) struct JavaModifiers {
     pub(crate) is_static: bool,
-    pub(crate) access: JavaAccess,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(crate) enum JavaAccess {
-    Private,
-    #[default]
-    Package,
-    Protected,
-    Public,
+    pub(crate) is_private: bool,
 }
 
 impl Scopes {
@@ -83,25 +71,13 @@ impl Scopes {
         found.into_iter()
     }
 
-    /// The modifiers of the innermost Java method declaration around `at`;
-    /// a method of an interface is public unless declared private.
+    /// The modifiers of the innermost Java method declaration around `at`.
     pub(crate) fn java_method(&self, at: usize) -> Option<JavaModifiers> {
-        let (span, mut modifiers) = self
-            .methods
+        self.methods
             .iter()
             .filter(|(span, _)| span.contains(&at))
             .min_by_key(|(span, _)| span.len())
-            .cloned()?;
-        let interface = self
-            .types
-            .iter()
-            .filter(|(t, _)| t.contains(&span.start))
-            .min_by_key(|(t, _)| t.len())
-            .is_some_and(|(_, interface)| *interface);
-        if interface && modifiers.access != JavaAccess::Private {
-            modifiers.access = JavaAccess::Public;
-        }
-        Some(modifiers)
+            .map(|(_, modifiers)| *modifiers)
     }
 
     /// Whether a Rust file declares module `name` at its top level.
@@ -296,21 +272,12 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
     }
 }
 
-// A Java type declaration, or a method declaration with its modifiers.
-// The modifier keywords are the `modifiers` node's unnamed tokens: its text
-// outside the named children (annotations and comments).
+// A Java method declaration with its modifiers. The modifier keywords are
+// the `modifiers` node's unnamed tokens: its text outside the named
+// children (annotations and comments).
 fn java_node(n: Node, out: &mut Scopes, source: &str) {
-    match n.ty() {
-        b"class_declaration" | b"enum_declaration" | b"record_declaration" => {
-            out.types.push((n.start()..n.end(), false));
-            return;
-        }
-        b"interface_declaration" | b"annotation_type_declaration" => {
-            out.types.push((n.start()..n.end(), true));
-            return;
-        }
-        b"method_declaration" => {}
-        _ => return,
+    if n.ty() != b"method_declaration" {
+        return;
     }
     let mut modifiers = JavaModifiers::default();
     for m in n.children().into_iter().filter(|c| c.ty() == b"modifiers") {
@@ -325,9 +292,7 @@ fn java_node(n: Node, out: &mut Scopes, source: &str) {
         for keyword in keywords.split_whitespace() {
             match keyword {
                 "static" => modifiers.is_static = true,
-                "public" => modifiers.access = JavaAccess::Public,
-                "protected" => modifiers.access = JavaAccess::Protected,
-                "private" => modifiers.access = JavaAccess::Private,
+                "private" => modifiers.is_private = true,
                 _ => {}
             }
         }
@@ -458,7 +423,7 @@ mod tests {
 
     #[test]
     fn java_static_methods_come_from_their_modifiers() {
-        let src = "class A {\n    public static int s() { return 1; }\n    int i() { return 2; }\n    @Deprecated static synchronized int t() { Runnable r = new Runnable() { public void run() {} }; return 3; }\n    String doc = \"static\";\n}\ninterface I { static int u() { return 4; } default int v() { return 5; } int w(); }\n";
+        let src = "class A {\n    public static int s() { return 1; }\n    int i() { return 2; }\n    @Deprecated static synchronized int t() { Runnable r = new Runnable() { public void run() {} }; return 3; }\n    String doc = \"static\";\n}\ninterface I { static int u() { return 4; } default int v() { return 5; } int w(); private static int p() { return 6; } }\n";
         let s = scopes_of("Java", "A.java", src);
         for (name, want) in [
             ("s()", true),
@@ -475,14 +440,9 @@ mod tests {
                 "{name}"
             );
         }
-        let access = |name: &str| s.java_method(src.find(name).unwrap()).unwrap().access;
-        assert_eq!(access("s()"), JavaAccess::Public);
-        assert_eq!(access("i()"), JavaAccess::Package);
-        assert_eq!(
-            access("u()"),
-            JavaAccess::Public,
-            "interface methods are public"
-        );
+        let private = |name: &str| s.java_method(src.find(name).unwrap()).unwrap().is_private;
+        assert!(!private("s()") && !private("u()"));
+        assert!(private("p()"));
     }
 
     #[test]

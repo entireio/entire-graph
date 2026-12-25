@@ -4,6 +4,9 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Registry {
+    // Files parsed and declarations read by all declared-root walks.
+    #[cfg(test)]
+    walked: (usize, usize),
     crates: HashSet<String>,
     roots: Vec<(String, String)>,
     default_crate: String,
@@ -399,6 +402,17 @@ fn rust_masked(source: &str) -> String {
 // not followed, and the walk stops after reading this many declarations.
 const MODULE_DEPTH: usize = 32;
 const MODULE_DECLS: usize = 65_536;
+// All walks of one registry together read at most this many declarations.
+const WALK_DECLS: usize = 1 << 20;
+
+// What every module walk of one registry shares: each file is parsed at most
+// once, and the walks together stop after WALK_DECLS declarations.
+#[derive(Default)]
+pub(super) struct Walks {
+    parsed: HashMap<usize, std::rc::Rc<Vec<ModDecl>>>,
+    pub parses: usize,
+    pub declarations: usize,
+}
 
 // What a declared root's module walk read: modules found, files entered
 // and declarations read.
@@ -418,6 +432,7 @@ pub(super) struct ModuleWalk {
 fn declared_modules(
     inv: &Inventory,
     index: &HashMap<&str, usize>,
+    walks: &mut Walks,
     root: usize,
     krate: &str,
 ) -> ModuleWalk {
@@ -431,12 +446,22 @@ fn declared_modules(
     let mut stack = vec![(krate.to_owned(), root, directory(path).to_owned(), 0usize)];
     'walk: while let Some((key, file, base, depth)) = stack.pop() {
         walk.files += 1;
-        let source = String::from_utf8_lossy(&inv.files[file].content);
-        for decl in rust_mod_decls(&source).into_iter().filter(|d| !d.nested) {
-            if walk.declarations >= MODULE_DECLS {
+        let decls = walks
+            .parsed
+            .entry(file)
+            .or_insert_with(|| {
+                walks.parses += 1;
+                let source = String::from_utf8_lossy(&inv.files[file].content);
+                let decls = rust_mod_decls(&source).into_iter();
+                std::rc::Rc::new(decls.filter(|d| !d.nested).collect())
+            })
+            .clone();
+        for decl in decls.iter() {
+            if walk.declarations >= MODULE_DECLS || walks.declarations >= WALK_DECLS {
                 break 'walk;
             }
             walk.declarations += 1;
+            walks.declarations += 1;
             let child = match &decl.path {
                 Some(rel) => {
                     let path = clean(directory(&inv.files[file].path), rel);
@@ -662,18 +687,23 @@ impl Registry {
             .enumerate()
             .map(|(i, f)| (f.path.as_str(), i))
             .collect();
+        let mut walks = Walks::default();
         for (package, path) in declared {
             // tests/x.rs and src/bin/x.rs are already roots, and the library's
-            // own lib.rs or main.rs stays the package.
+            // own lib.rs or main.rs stays the package. A path declared again,
+            // by any manifest, keeps its first crate and is walked once.
             let Some(&i) = index.get(path.as_str()) else {
                 continue;
             };
+            if this.explicit.contains_key(&path) {
+                continue;
+            }
             if this.target(&path).is_some() || this.context(&path).0 == package {
                 continue;
             }
             let krate = format!("{package}#{path}");
             this.modules.entry(krate.clone()).or_insert(i);
-            for (key, file) in declared_modules(inv, &index, i, &krate).modules {
+            for (key, file) in declared_modules(inv, &index, &mut walks, i, &krate).modules {
                 this.modules.entry(key.clone()).or_insert(file);
                 let reached = inv.files[file].path.clone();
                 match this.reached.get(&reached) {
@@ -702,7 +732,7 @@ impl Registry {
                 }
                 let (current, _) = this.context(&file.path);
                 if this.crates.contains(&current) {
-                    let walk = declared_modules(inv, &index, i, &current);
+                    let walk = declared_modules(inv, &index, &mut walks, i, &current);
                     library.extend(walk.modules.into_iter().map(|(_, j)| j));
                 }
             }
@@ -714,6 +744,10 @@ impl Registry {
                     *owner = None;
                 }
             }
+        }
+        #[cfg(test)]
+        {
+            this.walked = (walks.parses, walks.declarations);
         }
         // Inventory paths are sorted. When both lib.rs and main.rs declare
         // the crate, take the first file as the module's canonical target.
@@ -1307,7 +1341,39 @@ mod mod_decl_tests {
     fn walk(files: &[(&str, &str)]) -> ModuleWalk {
         let (inv, index) = inventory(files);
         let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
-        declared_modules(&inv, &index, 0, "demo#root")
+        declared_modules(&inv, &index, &mut Walks::default(), 0, "demo#root")
+    }
+
+    #[test]
+    fn walks_share_parses_and_skip_repeated_paths() {
+        // One path declared by a thousand targets is walked once; fifty
+        // roots mounting one file parse it once.
+        let mut manifest = String::from("[package]\nname = \"demo\"\n");
+        for k in 0..1_000 {
+            manifest += &format!("[[bin]]\nname = \"b{k}\"\npath = \"tools/cli.rs\"\n");
+        }
+        let mount = "#[path = \"big.rs\"]\nmod big;\n";
+        let mut files = vec![
+            ("Cargo.toml".to_owned(), manifest),
+            ("tools/cli.rs".to_owned(), mount.to_owned()),
+            (
+                "tools/big.rs".to_owned(),
+                (0..100).map(|k| format!("mod x{k};\n")).collect(),
+            ),
+        ];
+        for k in 0..50 {
+            files[0].1 += &format!("[[bin]]\nname = \"r{k}\"\npath = \"tools/r{k}.rs\"\n");
+            files.push((format!("tools/r{k}.rs"), mount.to_owned()));
+        }
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let (inv, _) = inventory(&files);
+        let registry = Registry::new(&inv);
+        // cli.rs, the fifty roots and big.rs; 51 walks of 1 + 100.
+        assert_eq!(registry.walked, (52, 51 * 101));
+        assert_eq!(registry.explicit_dirs.len(), 51);
     }
 
     fn counts(w: &ModuleWalk) -> (usize, usize, usize) {

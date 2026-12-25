@@ -1,10 +1,10 @@
 use super::*;
-use crate::syntax::lexical::JavaAccess;
 
-// What a Java static import makes of a call (the reviewer's fail-safe
-// boundary): the one static method its class declares, the external
-// endpoint of a class outside the workspace, or no import edge at all,
-// leaving the call to the name-only path as without the import.
+// What a Java static import makes of a call: the one static method its
+// class declares directly, the external endpoint of a class outside the
+// workspace, or no import edge at all, leaving the call to the name-only
+// path as without the import. Inherited members, several candidates and
+// owners in other languages are not judged; they take the name-only path.
 enum JavaImport<'s> {
     Target(&'s Symbol),
     External,
@@ -212,12 +212,11 @@ impl Calls<'_> {
             (member == name).then_some(name),
         )
     }
-    // The workspace supertypes of a Java class declared in one of `files`,
-    // by qualified name. A supertype
-    // resolves as Java resolves it from the file that names it; a branch
-    // ends at the first supertype the workspace does not declare. Only
-    // `extends` is followed unless `interfaces` asks for `implements` too.
-    fn java_supers(&self, class: &str, files: &HashSet<&str>, interfaces: bool) -> HashSet<String> {
+    // The workspace supertypes, `extends` and `implements`, of the Java
+    // classes `start`, by qualified name. A supertype resolves as Java
+    // resolves it from the file that names it; a branch ends at the first
+    // supertype the workspace does not declare.
+    fn java_supers(&self, start: Vec<&Symbol>) -> HashSet<String> {
         let class_decl = |s: &&Symbol| {
             s.language == "Java"
                 && matches!(s.kind.as_str(), "class" | "interface" | "enum" | "record")
@@ -231,15 +230,7 @@ impl Calls<'_> {
             }
         };
         let mut supers = HashSet::new();
-        let mut queue: Vec<&Symbol> = self
-            .global
-            .get(class)
-            .into_iter()
-            .flatten()
-            .find(|s| class_decl(s) && files.contains(s.file_path.as_str()))
-            .map(|s| *s)
-            .into_iter()
-            .collect();
+        let mut queue = start;
         let mut visited = 0;
         while let Some(s) = queue.pop() {
             visited += 1;
@@ -248,13 +239,18 @@ impl Calls<'_> {
             }
             // The header reader skips type-parameter bounds, annotations and
             // a sealed class's `permits` list.
-            let header = java_header::java_class_header(&s.signature);
+            let file = if s.file_path == self.source.path {
+                Some(self.source)
+            } else {
+                self.modules.file(&s.file_path)
+            };
+            let header = java_header::java_class_header(file.map_or(&s.signature, |f| {
+                java_header::java_header_source(&f.content, s)
+            }));
             let mut spellings = vec![];
             if let Some(class) = header.classes.first() {
                 spellings.extend(class.extends.iter().cloned());
-                if interfaces {
-                    spellings.extend(class.implements.iter().cloned());
-                }
+                spellings.extend(class.implements.iter().cloned());
             }
             // Java's order for a simple name: a single-type import, the file's
             // own package, then on-demand (`import base.*;`) imports.
@@ -322,15 +318,15 @@ impl Calls<'_> {
             && self
                 .lexical(&member.file_path)
                 .and_then(|scopes| scopes.java_method(member.source_start_byte))
-                .is_some_and(|m| m.is_static && m.access != JavaAccess::Private)
+                .is_some_and(|m| m.is_static && !m.is_private)
     }
-    // A Java static import, explicit or on demand, under the reviewer's
-    // boundary: an edge only to the one `static`, non-`private` method of
-    // that name declared directly in an imported class that resolves to a
-    // workspace `.java` file; the external endpoint when no imported class
-    // is in the workspace; otherwise nothing, so the call takes the
-    // name-only path. A same-named method of the caller's own, enclosing or
-    // workspace super class shadows the import and only removes its edge.
+    // A Java static import, explicit or on demand: an edge only to the one
+    // `static`, non-`private` method of that name declared directly in an
+    // imported class that resolves to a workspace `.java` file; the external
+    // endpoint when no imported class is in the workspace; otherwise
+    // nothing, so the call takes the name-only path. A same-named method of
+    // the caller's class, a class enclosing it, or a workspace supertype of
+    // either shadows the import and only removes its edge.
     fn java_static_import<'s>(
         &self,
         from: Option<&Symbol>,
@@ -348,16 +344,21 @@ impl Calls<'_> {
             })
         };
         if let Some(caller) = from {
-            let class = caller
-                .qualified_name
-                .rsplit_once('.')
-                .map(|(owner, _)| owner.rsplit('.').next().unwrap_or(owner));
-            let files = HashSet::from([self.source.path.as_str()]);
-            let supers = class
-                .map(|c| self.java_supers(c, &files, true))
-                .unwrap_or_default();
+            // The caller's class and each class enclosing it, by container.
+            let mut classes: Vec<&Symbol> = vec![];
+            let mut container = &caller.container_id;
+            while let Some(class) = self.source.symbols.iter().find(|s| {
+                &s.id == container
+                    && matches!(s.kind.as_str(), "class" | "interface" | "enum" | "record")
+                    && !classes.iter().any(|c| c.id == s.id)
+            }) {
+                classes.push(class);
+                container = &class.container_id;
+            }
+            let enclosing: HashSet<&str> = classes.iter().map(|c| c.id.as_str()).collect();
+            let supers = self.java_supers(classes);
             let shadowed = methods.clone().any(|s| {
-                s.file_path == self.source.path
+                enclosing.contains(s.container_id.as_str())
                     || owner_of(s).is_some_and(|owner| supers.contains(&owner))
             });
             if shadowed {
@@ -453,6 +454,31 @@ impl Calls<'_> {
             })
         {
             return imported;
+        }
+        // A Java static import is judged before same-file declarations: a
+        // method of another class in the caller's file does not shadow it.
+        if let Some(bound) = binding.filter(|_| lang == "Java") {
+            let candidates = self
+                .global
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(eligible)
+                .filter(|s| compatible(lang, &s.language));
+            return match self.java_static_import(from, bound, candidates) {
+                JavaImport::Target(to) => vec![build(
+                    to,
+                    0.86,
+                    "direct call expression resolved through import path",
+                    "module",
+                    "import_resolved",
+                )],
+                JavaImport::External => vec![],
+                JavaImport::NameOnly => {
+                    self.bound_targets(from, name, allow_methods, None, local_name)
+                }
+            };
         }
         let mut local = local_name
             .and_then(|local| self.file.get(local))
@@ -560,21 +586,6 @@ impl Calls<'_> {
                     || lang == "Objective-C" && s.language == "C++" && full_c::compatible(lang, s)
             });
         if let Some(bound) = binding {
-            if lang == "Java" {
-                return match self.java_static_import(from, bound, candidates.clone()) {
-                    JavaImport::Target(to) => vec![build(
-                        to,
-                        0.86,
-                        "direct call expression resolved through import path",
-                        "module",
-                        "import_resolved",
-                    )],
-                    JavaImport::External => vec![],
-                    JavaImport::NameOnly => {
-                        self.bound_targets(from, name, allow_methods, None, local_name)
-                    }
-                };
-            }
             let mut selected: Vec<_> = candidates
                 .clone()
                 .filter(|s| bound.matches_call(&self.source.path, &s.file_path))

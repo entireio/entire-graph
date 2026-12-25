@@ -39,10 +39,10 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
         && file
             .symbols
             .iter()
-            .any(|s| is_type(s) && !bases(s).is_empty())
+            .any(|s| is_type(s) && !bases(s, &file.content).is_empty())
 }
 
-fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
+fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
     let mut add = |part: &str, extends: bool| {
@@ -65,9 +65,10 @@ fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
     };
     match lang {
         // Java headers come from the shared reader, which ends each clause
-        // at `permits` and skips annotations.
+        // at `permits` and skips annotations, over the header as written.
         "Java" => {
-            if let Some(class) = java_header::java_class_header(&symbol.signature)
+            let header = java_header::java_header_source(content, symbol);
+            if let Some(class) = java_header::java_class_header(header)
                 .classes
                 .into_iter()
                 .next()
@@ -452,7 +453,7 @@ impl<'a> Index<'a> {
                 }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
                 edges.extend(
-                    bases(from)
+                    bases(from, &file.content)
                         .into_iter()
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );

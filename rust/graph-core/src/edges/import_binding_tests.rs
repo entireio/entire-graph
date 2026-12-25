@@ -1807,3 +1807,60 @@ fn java_static_imports_outside_the_boundary_fall_back_to_name_only() {
         assert_name_only(&rows, from);
     }
 }
+
+#[test]
+fn java_static_import_shadowing_follows_the_callers_class_chain() {
+    let rows = graph(&[
+        (
+            "src/t/Tools.java",
+            "package t;\n\npublic class Tools {\n    public static int f() {\n        return 1;\n    }\n    public static int helper() {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "src/b/BaseTest.java",
+            "package b;\n\npublic class BaseTest {\n    protected int helper() {\n        return 3;\n    }\n    protected int assist() {\n        return 5;\n    }\n}\n",
+        ),
+        // A sibling class of the same file declaring f does not shadow.
+        (
+            "src/u/U.java",
+            "package u;\n\nimport static t.Tools.f;\n\npublic class U {\n    public int r() {\n        return f();\n    }\n}\n\nclass Other {\n    static int f() {\n        return 4;\n    }\n}\n",
+        ),
+        // The enclosing class inherits helper and assist, which shadow the
+        // imports of both a workspace and an external class.
+        (
+            "src/u/FooTest.java",
+            "package u;\n\nimport static t.Tools.*;\nimport b.BaseTest;\n\npublic class FooTest extends BaseTest {\n    class Inner {\n        int r() {\n            return helper();\n        }\n    }\n}\n",
+        ),
+        (
+            "src/u/BarTest.java",
+            "package u;\n\nimport static org.junit.Assert.*;\nimport b.BaseTest;\n\npublic class BarTest extends BaseTest {\n    class Inner {\n        int r() {\n            return assist();\n        }\n    }\n}\n",
+        ),
+        // A comment inside the header does not hide `extends`.
+        (
+            "src/u/Commented.java",
+            "package u;\n\nimport static t.Tools.*;\nimport b.BaseTest;\n\npublic class Commented // note\n    extends BaseTest {\n    int r() {\n        return helper();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/u/U.java:U.r"),
+        ["CALLS src/u/U.java:U.r -> src/t/Tools.java:Tools.f"]
+    );
+    // Shadowed calls get no import edge and keep main's name-only result.
+    for from in [
+        "src/u/FooTest.java:FooTest.Inner.r",
+        "src/u/BarTest.java:BarTest.Inner.r",
+        "src/u/Commented.java:Commented.r",
+    ] {
+        assert!(
+            !calls(&rows, from)
+                .iter()
+                .any(|r| r.contains("Tools.helper")),
+            "{from}"
+        );
+        assert_name_only(&rows, from);
+    }
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("src/u/Commented.java:Commented -> src/b/BaseTest.java:BaseTest")),
+        "{rows:#?}"
+    );
+}
