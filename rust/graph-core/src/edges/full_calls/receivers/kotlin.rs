@@ -262,6 +262,14 @@ pub(in crate::edges::full_calls) fn shadows(
                 (!qualified).then(|| value(&name)).flatten().unwrap_or(name)
             }
             Some(Init::Call { receiver, name }) => match receiver {
+                // `make()` invoking a parameter or local named `make`.
+                None if params.iter().any(|p| p.1 == name)
+                    || re!(r"\b(?:val|var)\s+([A-Za-z_]\w*)")
+                        .captures_iter(block)
+                        .any(|c| c[1] == *name) =>
+                {
+                    String::new()
+                }
                 None => call(None, &name),
                 Some(r) => match value(&r)
                     .or_else(|| r.starts_with(char::is_uppercase).then(|| r.clone()))

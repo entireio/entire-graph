@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Factories.kt" 3251
+file "Factories.kt" 3480
 package ui
 import lib.makeLibOther
 object Fallback { fun icon() = 2 }
@@ -108,6 +108,14 @@ fun crossFile(): Int {
 }
 fun crossImported(): Int {
     val Fallback = makeLibOther()
+    return Fallback.icon()
+}
+class InvokesParameter(makeOther: () -> Fallback) {
+    val Fallback = makeOther()
+    fun invoked() = Fallback.icon()
+}
+fun invokesLocal(makeOther: () -> Third): Int {
+    val Fallback = makeOther()
     return Fallback.icon()
 }
 

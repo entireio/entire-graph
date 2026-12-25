@@ -176,6 +176,23 @@ impl<'a> Calls<'a> {
             .unwrap_or_default()
     }
 
+    /// The indexed class a Kotlin extension's type-parameter receiver is
+    /// bounded by, as in `fun <T : Bound> T.f()`.
+    pub(in crate::edges::full_calls) fn kotlin_receiver_bound_class(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+    ) -> Option<&'a Symbol> {
+        let ty = receiver(from)?;
+        let bound = self
+            .kotlin_scope_type_parameters(idx, from)?
+            .get(ty)?
+            .clone();
+        (!bound.is_empty())
+            .then(|| self.named(&bound).find(|s| is_type(s)))
+            .flatten()
+    }
+
     /// A symbol by its id.
     fn symbol_by_id(&self, id: &str) -> Option<&'a Symbol> {
         let qualified = id.rsplit(':').next()?;
@@ -196,9 +213,20 @@ impl<'a> Calls<'a> {
         let class = self.symbol_by_id(&from.container_id);
         Some(crate::syntax::kotlin_members::scope_type_parameters(
             &members,
-            matches!(from.kind.as_str(), "function" | "method")
-                .then(|| (from.name.as_str(), (from.start_line, from.end_line))),
-            class.map(|c| (c.name.as_str(), (c.start_line, c.end_line))),
+            matches!(from.kind.as_str(), "function" | "method").then(|| {
+                (
+                    from.name.as_str(),
+                    (from.start_line, from.end_line),
+                    from.source_start_byte,
+                )
+            }),
+            class.map(|c| {
+                (
+                    c.name.as_str(),
+                    (c.start_line, c.end_line),
+                    c.source_start_byte,
+                )
+            }),
         ))
     }
 
@@ -225,19 +253,18 @@ impl<'a> Calls<'a> {
             return false;
         };
         let lines = (class.start_line, class.end_line);
-        let Some(decl) = all
-            .iter()
-            .filter(|m| {
-                m.class_decl && m.name == class.name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1
-            })
-            .min_by_key(|m| m.binding)
-        else {
+        let Some(decl) = crate::syntax::kotlin_members::declaration(
+            &all,
+            |m| m.class_decl && m.name == class.name,
+            lines,
+            class.source_start_byte,
+        ) else {
             return false;
         };
         let scope = crate::syntax::kotlin_members::scope_type_parameters(
             &all,
             None,
-            Some((&class.name, lines)),
+            Some((&class.name, lines, class.source_start_byte)),
         );
         for m in all.iter().filter(|m| {
             m.property
@@ -268,6 +295,7 @@ impl<'a> Calls<'a> {
             &members,
             &class.name,
             (class.start_line, class.end_line),
+            class.source_start_byte,
         ))
     }
 
@@ -304,21 +332,24 @@ impl<'a> Calls<'a> {
         let mut owner = from.container_id.as_str();
         if kotlin {
             if let Some(ty) = receiver(from) {
-                // `fun <T : Bound> T.f()`: the receiver is the type parameter.
-                let bound = self
+                // `fun <T : Bound> T.f()`: the receiver is the type parameter,
+                // known exactly only when its bound is an indexed class.
+                let bound_class = self.kotlin_receiver_bound_class(idx, from);
+                let parameter = self
                     .kotlin_scope_type_parameters(idx, from)
-                    .and_then(|scope| scope.get(ty).cloned());
-                let ty_name = bound.clone().unwrap_or_else(|| ty.to_owned());
-                let class = (!ty_name.is_empty())
-                    .then(|| self.named(&ty_name).find(|s| is_type(s)))
-                    .flatten();
+                    .is_some_and(|scope| scope.contains_key(ty));
+                let class = if parameter {
+                    bound_class
+                } else {
+                    self.named(ty).find(|s| is_type(s))
+                };
                 if let Some(t) = class {
                     owner = &t.id
                 }
                 for name in resolver::scan_names(block, false, false, false).into_keys() {
                     // A bounded type-parameter receiver is known exactly: its
                     // bound decides before a same-named free target does.
-                    let bounded = bound.as_deref().is_some_and(|b| !b.is_empty());
+                    let bounded = bound_class.is_some();
                     if name == from.name
                         || (!bounded && !self.targets(Some(from), name, false).is_empty())
                     {

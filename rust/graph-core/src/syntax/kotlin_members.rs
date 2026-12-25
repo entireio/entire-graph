@@ -527,8 +527,31 @@ pub(crate) fn type_parameters(
     members: &[Member],
     owner: &str,
     lines: (usize, usize),
+    start: usize,
 ) -> std::collections::HashMap<String, String> {
-    scope_type_parameters(members, None, Some((owner, lines)))
+    scope_type_parameters(members, None, Some((owner, lines, start)))
+}
+
+/// The declaration among `members` (filtered by `kind`) that a symbol
+/// starting at byte `start` and spanning `lines` is: the one starting at that
+/// byte, else the one spanning exactly those lines, else the innermost one
+/// containing them. A nested declaration of the same name never stands in
+/// for its enclosing one, nor the other way round.
+pub(crate) fn declaration<'m>(
+    members: &'m [Member],
+    kind: impl Fn(&Member) -> bool,
+    lines: (usize, usize),
+    start: usize,
+) -> Option<&'m Member> {
+    let candidates = || members.iter().filter(|m| kind(m));
+    candidates()
+        .find(|m| m.binding == start)
+        .or_else(|| candidates().find(|m| m.lines == lines))
+        .or_else(|| {
+            candidates()
+                .filter(|m| m.lines.0 <= lines.0 && lines.1 <= m.lines.1)
+                .max_by_key(|m| m.binding)
+        })
 }
 
 /// The type parameters visible in a scope, by name with their bound (empty
@@ -538,8 +561,8 @@ pub(crate) fn type_parameters(
 /// nested class or object does not see an enclosing class's parameters.
 pub(crate) fn scope_type_parameters(
     members: &[Member],
-    function: Option<(&str, (usize, usize))>,
-    class: Option<(&str, (usize, usize))>,
+    function: Option<(&str, (usize, usize), usize)>,
+    class: Option<(&str, (usize, usize), usize)>,
 ) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     let mut add = |declaring: &dyn Fn(&Member) -> bool| {
@@ -548,29 +571,22 @@ pub(crate) fn scope_type_parameters(
                 .or_insert_with(|| m.ty.clone().unwrap_or_default());
         }
     };
-    if let Some((name, lines)) = function {
-        // The declaring function is the outermost one of that name within
-        // its lines; a nested function of the same name declares its own.
+    if let Some((name, lines, start)) = function {
         let owner = format!("fun {name}");
-        let declaring = members
-            .iter()
-            .filter(|m| {
-                m.function_decl && m.owner == owner && m.lines.0 <= lines.1 && lines.0 <= m.lines.1
-            })
-            .map(|m| m.binding)
-            .min();
-        if let Some(declaring) = declaring {
-            add(&|m: &Member| m.owner == owner && m.class == declaring);
+        if let Some(declaring) = declaration(
+            members,
+            |m| m.function_decl && m.owner == owner,
+            lines,
+            start,
+        ) {
+            let at = declaring.binding;
+            add(&|m: &Member| m.owner == owner && m.class == at);
         }
     }
-    let Some((name, lines)) = class else {
+    let Some((name, lines, start)) = class else {
         return out;
     };
-    // The outermost class of that name over those lines is the declaring one.
-    let mut current = members
-        .iter()
-        .filter(|m| m.class_decl && m.name == name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1)
-        .min_by_key(|m| m.binding);
+    let mut current = declaration(members, |m| m.class_decl && m.name == name, lines, start);
     for _ in 0..32 {
         let Some(decl) = current else {
             break;
@@ -628,6 +644,14 @@ fn resolve(
         };
         match &current.init {
             Init::Constructor(name) => return name.clone(),
+            // `make()` invoking a constructor parameter or property named
+            // `make` is no factory call: its result is unknown.
+            Init::Call {
+                receiver: None,
+                name,
+            } if same(name, current).is_some() => {
+                return String::new();
+            }
             Init::Call { receiver, name } => {
                 // A receiver is a member of the same class first, a type of
                 // that name otherwise; a lowercase name that is neither is
@@ -729,7 +753,7 @@ mod tests {
     fn class_type_parameters_and_their_bounds_come_from_the_tree() {
         let src = b"class Box<in A : Other, B, C>(val x: Int) where C : Third {\n    val A = 1\n}\nclass Shelf<Fallback> { fun take(): Fallback = error(\"\") }\n";
         let members = members("A.kt", src).unwrap();
-        let boxed = type_parameters(&members, "Box", (1, 3));
+        let boxed = type_parameters(&members, "Box", (1, 3), usize::MAX);
         assert_eq!(boxed.get("A").map(String::as_str), Some("Other"));
         assert_eq!(boxed.get("B").map(String::as_str), Some(""));
         assert_eq!(
@@ -737,7 +761,7 @@ mod tests {
             Some("Third"),
             "where clause"
         );
-        let shelf = type_parameters(&members, "Shelf", (4, 4));
+        let shelf = type_parameters(&members, "Shelf", (4, 4), usize::MAX);
         assert_eq!(shelf.get("Fallback").map(String::as_str), Some(""));
         assert!(!shelf.contains_key("A"), "another class's");
         // A property named like a type parameter is still the property.
@@ -750,7 +774,11 @@ mod tests {
     fn scope_walks_function_class_and_inner_enclosing_classes() {
         let src = b"class Outer<A : Other, B> {\n    inner class In {\n        fun <B : Third> f() = 1\n    }\n    class Nested {\n        fun g() = 1\n    }\n}\n";
         let members = members("A.kt", src).unwrap();
-        let inner = scope_type_parameters(&members, Some(("f", (3, 3))), Some(("In", (2, 4))));
+        let inner = scope_type_parameters(
+            &members,
+            Some(("f", (3, 3), usize::MAX)),
+            Some(("In", (2, 4), usize::MAX)),
+        );
         assert_eq!(
             inner.get("A").map(String::as_str),
             Some("Other"),
@@ -761,7 +789,11 @@ mod tests {
             Some("Third"),
             "the function's first"
         );
-        let nested = scope_type_parameters(&members, Some(("g", (6, 6))), Some(("Nested", (5, 7))));
+        let nested = scope_type_parameters(
+            &members,
+            Some(("g", (6, 6), usize::MAX)),
+            Some(("Nested", (5, 7), usize::MAX)),
+        );
         assert!(
             nested.is_empty(),
             "a nested class does not see the outer's: {nested:?}"
