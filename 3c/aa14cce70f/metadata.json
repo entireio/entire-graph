@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "3caa14cce70f",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact_rules_test.go",
+    "internal/cli/testdata/impact-rules/csharp-diamond/Shapes.cs",
+    "internal/cli/testdata/impact-rules/csharp-expr/K.cs",
+    "internal/cli/testdata/impact-rules/csharp-generic/Use.cs",
+    "internal/cli/testdata/impact-rules/csharp/Outer.cs",
+    "internal/cli/testdata/impact-rules/java-diamond/p/Shapes.java",
+    "internal/cli/testdata/impact-rules/java/p/Outer.java",
+    "internal/cli/testdata/impact-rules/php-diamond/Shapes.php",
+    "internal/cli/testdata/impact-rules/ts-regex/c.ts",
+    "internal/cli/testdata/impact-rules/ts-regex/use.ts",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/syntax/local_bindings.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/3c/aa14cce70f/0/metadata.json",
+      "transcript": "/3c/aa14cce70f/0/full.jsonl",
+      "compact_transcript": "/3c/aa14cce70f/0/transcript.jsonl",
+      "content_hash": "/3c/aa14cce70f/0/content_hash.txt",
+      "prompt": "/3c/aa14cce70f/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 15610,
+    "cache_read_tokens": 5433518,
+    "output_tokens": 9022,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1793e87cec244389614d2a3c0bda53b314c79e62"
+  ]
+}
