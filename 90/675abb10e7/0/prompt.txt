@@ -1,0 +1,5 @@
+Are you sure that the Code Review eval is now stable green?
+
+---
+
+Run the Code Review eval until we get three consecutive green runs on the same commit. Fix any findings and restart the count after each push.
