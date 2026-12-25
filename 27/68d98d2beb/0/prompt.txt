@@ -1,0 +1,1 @@
+Check PR 542 CI (gh pr checks 542), trail 3578 findings and the three gating agents on head 15846bc79; fix real findings with tests; stay until green; then report ≤6 lines.
