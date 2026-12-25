@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "S.kt" Kotlin
+symbol Kotlin:S.kt:class:Fallback 2-2 "object Fallback"
+symbol Kotlin:S.kt:method:Fallback.icon 2-2 "fun icon()" qualified "Fallback.icon" in Kotlin:S.kt:class:Fallback
+symbol Kotlin:S.kt:class:Other 3-3 "class Other"
+symbol Kotlin:S.kt:method:Other.icon 3-3 "fun icon()" qualified "Other.icon" in Kotlin:S.kt:class:Other
+symbol Kotlin:S.kt:class:Panel 4-8 "class Panel"
+symbol Kotlin:S.kt:method:Panel.viaParam 5-5 "fun viaParam(Fallback: Other)" qualified "Panel.viaParam" in Kotlin:S.kt:class:Panel
+symbol Kotlin:S.kt:method:Panel.viaLocal 6-6 "fun viaLocal(): Int" qualified "Panel.viaLocal" in Kotlin:S.kt:class:Panel
+symbol Kotlin:S.kt:method:Panel.real 7-7 "fun real()" qualified "Panel.real" in Kotlin:S.kt:class:Panel
+CALLS Kotlin:S.kt:method:Panel.real -> Kotlin:S.kt:method:Fallback.icon exact 0.82 file/symbol
+CALLS Kotlin:S.kt:method:Panel.viaLocal -> Kotlin:S.kt:method:Other.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:S.kt:method:Panel.viaParam -> Kotlin:S.kt:method:Other.icon type_inferred 0.83 file/symbol
+CONSTRUCTS Kotlin:S.kt:method:Panel.viaLocal -> Kotlin:S.kt:class:Other exact 0.92 file/symbol
+CONTAINS Kotlin:S.kt:class:Fallback -> Kotlin:S.kt:method:Fallback.icon exact 1 file/symbol
+CONTAINS Kotlin:S.kt:class:Other -> Kotlin:S.kt:method:Other.icon exact 1 file/symbol
+CONTAINS Kotlin:S.kt:class:Panel -> Kotlin:S.kt:method:Panel.real exact 1 file/symbol
+CONTAINS Kotlin:S.kt:class:Panel -> Kotlin:S.kt:method:Panel.viaLocal exact 1 file/symbol
+CONTAINS Kotlin:S.kt:class:Panel -> Kotlin:S.kt:method:Panel.viaParam exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:class:Fallback exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:class:Other exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:class:Panel exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:method:Fallback.icon exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:method:Other.icon exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:method:Panel.real exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:method:Panel.viaLocal exact 1 file/symbol
+DEFINES file:S.kt -> Kotlin:S.kt:method:Panel.viaParam exact 1 file/symbol
+PARAM_TYPE Kotlin:S.kt:method:Panel.viaParam -> Kotlin:S.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:S.kt:method:Panel.viaParam -> Kotlin:S.kt:class:Other exact 0.85 file/symbol
+records sha256 56e6b5d4a50e9cbed8987e738a56584b1f04ece35db3e5e9b2199b8203bb3cf9

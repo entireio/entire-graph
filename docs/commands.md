@@ -37,6 +37,37 @@ was built with the same policy.
 Codes 2 to 4 are reported after the full answer, in every format, with a
 one-line reason on stderr.
 
+### How a name is matched
+
+`def`, `neighbors`, `impact` and `explain` match a name against each
+definition's name and qualified name, in either Unicode normal form and
+regardless of case. When several definitions match, the closest spelling
+wins: a name typed in exact case selects that definition over one that
+differs only in case (`Parser` is the class, `parser` the function), and
+only when no definition is spelled exactly do case variants all match. A
+name typed without accents also matches a definition whose Latin letters
+carry them (`impot` finds `impôt`), but only when nothing matches by case
+alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
+named like a code definition yields to it, so `render_page` is the function
+rather than the README section; a name only headings carry still finds
+them. A dotted module path that names no definition, such as
+`pkg.util.strings`, lists the top-level definitions of the file it names
+(`pkg/util/strings.py`), and `pkg.util.strings.slugify` the definition in
+that file; both are fuzzy answers and exit 2.
+
+`query` reads words in any script. A run of Chinese, Japanese or Korean
+letters is also split into overlapping two-letter segments, so a sentence
+finds a function whose name it contains. Text is matched without its
+accents, so `impot` finds `impôt`. A one-letter query (`f`) is accepted. A
+query that names a file (`billing.py`) or a module by dotted path ranks that
+file's regions first. A name typed in exact case, as the whole query or in
+identifier shape, ranks above definitions that differ from it in case alone;
+a prose word decides nothing by case, and a field is not raised over a
+function by its spelling. An exact name also stays above a neighbouring
+definition that matches no query term. `context --task` reads the task and
+applies these rules through the same code as `query`, and ranks a code symbol
+above a Markdown heading of the same name.
+
 ## Set up
 
 | Command | What it does |
