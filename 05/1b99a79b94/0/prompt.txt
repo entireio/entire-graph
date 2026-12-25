@@ -1,0 +1,12 @@
+<task-notification>
+<task-id>bclxu2rci</task-id>
+<tool-use-id>toolu_01WdwCUPoHfbq3At9EqTsush</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/b2672179-2540-4726-8291-32b80ed7c595/tasks/bclxu2rci.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI on fix head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3496 (head 99bc026b). The cold reviewer confirmed every done-when item from the CI logs on this head and dismissed your two open lows. ONE required change, medium, 01MANR3W79QT: pin every `uses:` in the smoke, distros and publish jobs (and any other job of the release workflow this trail touches) to a full commit SHA with the version in a trailing comment; today the publish job signs provenance for whatever the movable `actions/download-artifact@v8` tag puts in `dist/`. Verify each SHA is the commit the tag points at (say how you checked). If the repository has a check or script that enforces SHA pinning, extend it to these jobs; if not, add a small test or lint step that fails on a tag-pinned `uses:` in the release workflow, so it cannot regress. Resolve the finding naming the commit. Merge `origin/main` only on conflict. Stay until green (all checks passed, 0 open findings, three gating agents false, no conflict).
+Report (at most 5 lines): RESULT; head; what is pinned and how verified; findings; the three gating agent rows.
