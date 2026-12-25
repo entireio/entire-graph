@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "3c5ad5c55de9",
+  "strategy": "manual-commit",
+  "branch": "codex/incremental-resolution-3590",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md",
+    "internal/sem/index_extraction.go",
+    "internal/sem/index_extraction_test.go",
+    "rust/graph-core/src/incremental.rs",
+    "rust/graph-core/src/provider.rs",
+    "rust/graph-core/src/similarity.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/3c/5ad5c55de9/0/metadata.json",
+      "transcript": "/3c/5ad5c55de9/0/full.jsonl",
+      "compact_transcript": "/3c/5ad5c55de9/0/transcript.jsonl",
+      "content_hash": "/3c/5ad5c55de9/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 33680,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 9389452,
+    "output_tokens": 11376,
+    "api_call_count": 50
+  },
+  "redaction": {
+    "replacements": 1242,
+    "layers": {
+      "betterleaks": 200,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 4,
+      "credentialed_uri": 48,
+      "entropy": 1182,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
