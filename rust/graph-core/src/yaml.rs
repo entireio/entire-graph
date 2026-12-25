@@ -1191,6 +1191,29 @@ spec:
     }
 
     #[test]
+    fn templated_label_value_is_not_known_to_be_outside_a_set() {
+        let budget = "kind: PodDisruptionBudget\nmetadata: {name: pdb}\nspec:\n  selector:\n    matchExpressions:\n      - key: app\n        operator: NotIn\n        values: [blocked]\n";
+        let pod = |app: &str| {
+            format!("kind: Pod\nmetadata:\n  name: client\n  labels:\n    app: {app}\n")
+        };
+        assert!(local_dependencies(vec![
+            fixture("k8s/pdb.yml", budget),
+            fixture("chart/templates/pod.yaml", &pod("\"{{ .Values.app }}\"")),
+        ])
+        .is_empty());
+        assert_eq!(
+            local_dependencies(vec![
+                fixture("k8s/pdb.yml", budget),
+                fixture("k8s/pod.yml", &pod("web")),
+            ]),
+            [(
+                "PodDisruptionBudget.pdb".to_owned(),
+                "Pod.client".to_owned()
+            )]
+        );
+    }
+
+    #[test]
     fn workflow_expressions_keep_workflow_symbols() {
         let src = "name: CI\non: push\njobs:\n  build:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/${{ matrix.action }}\n      - run: echo ${{ github.sha }}\n";
         let parsed = parse(".github/workflows/ci.yml", "YAML", src.as_bytes());
