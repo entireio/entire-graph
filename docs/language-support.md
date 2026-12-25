@@ -456,8 +456,11 @@ outer name only where C scopes them. A method of a Swift class that
 Objective-C can see answers only its full selector, read from the Swift syntax tree: an explicit `@objc(name:parts:)`, or
 Swift's rule for an `@objc` method (`load(x:)` is `loadWithX:`, `run(_:other:)`
 is `run:other:`, `init(x:)` is `initWithX:`), on the side its `static` or `class`
-modifier gives. A Swift method without `@objc`, or a `throws` or `async` one
-without an explicit selector, gets no edge.
+modifier gives. A member of an `@objcMembers` class counts as `@objc` unless it
+is private or `@nonobjc`, and a `throws` method gains a trailing `error:` part
+(`AndReturnError:` without parameters). A Swift method without exposure, an
+`async` one without an explicit selector, and one whose first label or base
+name ends in a preposition (where Swift's rule changes) get no edge.
 Any other receiver, such as `super`, an `id`, a nested message or a call, gets
 no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine

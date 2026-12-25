@@ -7,7 +7,7 @@
 //! `[cache refresh]` to the instance method.
 use super::{
     receiver_tree, tree_sitter_objc, tree_sitter_swift, trim, ts_node_is_named, ts_tree_root_node,
-    Diagnostic, File, Node, Parser,
+    Diagnostic, File, Node, Parser, Tree,
 };
 use std::ops::Range;
 
@@ -69,50 +69,124 @@ pub(super) fn header_selector(header: &[u8]) -> Option<String> {
     None
 }
 
+// Swift leaves out `With` before a first label that is a preposition, and
+// treats a base name ending in one specially. Those selectors are not
+// derived here; the words follow Swift's own preposition list.
+const PREPOSITIONS: &[&str] = &[
+    "above",
+    "after",
+    "along",
+    "alongside",
+    "as",
+    "at",
+    "before",
+    "below",
+    "by",
+    "following",
+    "for",
+    "from",
+    "given",
+    "in",
+    "including",
+    "inside",
+    "into",
+    "matching",
+    "of",
+    "on",
+    "passing",
+    "preceding",
+    "since",
+    "to",
+    "until",
+    "using",
+    "via",
+    "when",
+    "with",
+    "within",
+];
+
+fn preposition(word: &str) -> bool {
+    PREPOSITIONS.contains(&word.to_ascii_lowercase().as_str())
+}
+
+/// The first node of one of `types` in a Swift tree.
+fn swift_declaration(tree: &Tree, types: &[&[u8]]) -> Option<Node> {
+    let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
+    loop {
+        let n = pending.pop()?;
+        if types.contains(&n.ty()) {
+            return Some(n);
+        }
+        pending.extend(n.children().into_iter().rev());
+    }
+}
+
+/// A Swift declaration's attributes (`objc`, `objcMembers`, ...) with their
+/// nodes, and its other modifier words (`static`, `private`, ...).
+fn swift_modifiers(n: Node, src: &[u8]) -> (Vec<(Vec<u8>, Node)>, Vec<Vec<u8>>) {
+    let mut attributes = Vec::new();
+    let mut words = Vec::new();
+    let modifiers = n.children().into_iter().find(|c| c.ty() == b"modifiers");
+    for m in modifiers.map(|m| m.children()).unwrap_or_default() {
+        if m.ty() == b"attribute" {
+            if let Some(name) = m.children().first() {
+                attributes.push((trim(name.text(src)).to_vec(), m));
+            }
+        } else {
+            words.push(trim(m.text(src)).to_vec());
+        }
+    }
+    (attributes, words)
+}
+
+/// Whether a Swift class declaration is marked `@objcMembers`, which exposes
+/// its members to Objective-C without a per-member `@objc`.
+pub(crate) fn swift_objc_members(decl: &[u8]) -> bool {
+    let mut parser = Parser::new(unsafe { tree_sitter_swift() });
+    let Some(tree) = parser.parse(decl) else {
+        return false;
+    };
+    swift_declaration(&tree, &[b"class_declaration"]).is_some_and(|n| {
+        swift_modifiers(n, decl)
+            .0
+            .iter()
+            .any(|(name, _)| name == b"objcMembers")
+    })
+}
+
 /// The Objective-C selector of one Swift method or initializer declaration,
-/// and whether it is a type method, read from its syntax tree. Only a
-/// declaration marked `@objc` has one. An explicit `@objc(name:parts:)`
+/// and whether it is a type method, read from its syntax tree. A declaration
+/// marked `@objc`, or one in an `@objcMembers` class (`implicit`) that is
+/// neither private nor `@nonobjc`, has one. An explicit `@objc(name:parts:)`
 /// gives the selector; otherwise it follows Swift's naming rule: the base
 /// name, the first argument label folded in as `With<Label>` (nothing for
-/// `_`), and each later label as a part. `None` when the tree does not
-/// decide it: no `@objc`, a `throws` or `async` method without an explicit
-/// selector (both change it), or a declaration that does not parse.
-pub(crate) fn swift_selector(decl: &[u8]) -> Option<(String, bool)> {
+/// `_`), each later label as a part, and for a `throws` method a trailing
+/// `error:` part, or `AndReturnError:` without parameters. `None` when the
+/// tree does not decide it: no exposure, an `async` method, a preposition
+/// that changes the rule, or a declaration that does not parse.
+pub(crate) fn swift_selector(decl: &[u8], implicit: bool) -> Option<(String, bool)> {
     let mut src = b"class S {\n".to_vec();
     src.extend_from_slice(decl);
     src.extend_from_slice(b"\n}\n");
     let mut parser = Parser::new(unsafe { tree_sitter_swift() });
     let tree = parser.parse(&src)?;
-    let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
-    let n = loop {
-        let n = pending.pop()?;
-        if matches!(n.ty(), b"function_declaration" | b"init_declaration") {
-            break n;
-        }
-        pending.extend(n.children().into_iter().rev());
-    };
+    let n = swift_declaration(&tree, &[b"function_declaration", b"init_declaration"])?;
     if n.has_error() {
         return None;
     }
     let tokens = n.all_children();
-    let modifiers = tokens
-        .iter()
-        .find(|c| c.ty() == b"modifiers")
-        .map(|m| m.children())
-        .unwrap_or_default();
-    let class_side = modifiers
-        .iter()
-        .any(|m| m.ty() != b"attribute" && matches!(trim(m.text(&src)), b"static" | b"class"));
-    let objc = modifiers.iter().find(|m| {
-        m.ty() == b"attribute"
-            && m.children()
-                .first()
-                .is_some_and(|t| trim(t.text(&src)) == b"objc")
-    })?;
+    let (attributes, words) = swift_modifiers(n, &src);
+    let class_side = words.iter().any(|w| w == b"static" || w == b"class");
+    let objc = attributes.iter().find(|(name, _)| name == b"objc");
+    let hidden = attributes.iter().any(|(name, _)| name == b"nonobjc")
+        || words.iter().any(|w| w == b"private" || w == b"fileprivate");
+    if objc.is_none() && (!implicit || hidden) {
+        return None;
+    }
     // `@objc(custom:name:)`: the identifiers and colons inside the parentheses.
     let mut explicit = String::new();
     let mut inside = false;
-    for t in objc.all_children() {
+    for t in objc.map(|(_, o)| o.all_children()).unwrap_or_default() {
         match t.ty() {
             b"(" => inside = true,
             b")" => inside = false,
@@ -127,20 +201,29 @@ pub(crate) fn swift_selector(decl: &[u8]) -> Option<(String, bool)> {
     if !explicit.is_empty() {
         return Some((explicit, class_side));
     }
-    if tokens
-        .iter()
-        .any(|t| matches!(t.ty(), b"throws" | b"async"))
-    {
+    if tokens.iter().any(|t| t.ty() == b"async") {
         return None;
     }
+    let throws = tokens
+        .iter()
+        .any(|t| t.ty() == b"throws" && trim(t.text(&src)) == b"throws");
     let base = if n.ty() == b"init_declaration" {
         "init".to_owned()
     } else {
         let name = tokens.iter().find(|t| t.ty() == b"simple_identifier")?;
         String::from_utf8_lossy(trim(name.text(&src))).into_owned()
     };
+    // A base name whose last camel-case word is a preposition, as in
+    // `moveTo(x:)`, follows another rule.
+    let tail = base
+        .rfind(|c: char| c.is_ascii_uppercase())
+        .map_or("", |i| &base[i..]);
+    if preposition(tail) {
+        return None;
+    }
     let mut selector = base;
-    for (i, param) in tokens.iter().filter(|t| t.ty() == b"parameter").enumerate() {
+    let mut params = 0;
+    for param in tokens.iter().filter(|t| t.ty() == b"parameter") {
         let names: Vec<_> = param
             .children()
             .into_iter()
@@ -149,7 +232,10 @@ pub(crate) fn swift_selector(decl: &[u8]) -> Option<(String, bool)> {
         let label = String::from_utf8_lossy(trim(names.first()?.text(&src))).into_owned();
         if label == "_" {
             selector.push(':');
-        } else if i == 0 {
+        } else if params == 0 {
+            if preposition(&label) {
+                return None;
+            }
             let mut chars = label.chars();
             let head = chars.next()?;
             selector.push_str("With");
@@ -160,6 +246,14 @@ pub(crate) fn swift_selector(decl: &[u8]) -> Option<(String, bool)> {
             selector.push_str(&label);
             selector.push(':');
         }
+        params += 1;
+    }
+    if throws {
+        selector.push_str(if params == 0 {
+            "AndReturnError:"
+        } else {
+            "error:"
+        });
     }
     Some((selector, class_side))
 }

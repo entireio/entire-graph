@@ -33,23 +33,35 @@ impl<'a> Methods<'a> {
         let mut names = HashMap::new();
         let objc = inv.files.iter().any(|f| f.language == "Objective-C");
         for f in inv.files.iter().filter(|f| objc && f.language == "Swift") {
+            let span = |s: &Symbol| {
+                f.content
+                    .get(s.source_start_byte..s.source_end_byte)
+                    .filter(|decl| !decl.is_empty())
+            };
+            // Classes whose tree carries `@objcMembers` expose their members.
+            let members: HashSet<&str> = f
+                .symbols
+                .iter()
+                .filter(|s| s.kind == "class" && s.signature.contains("@objcMembers"))
+                .filter(|s| span(s).is_some_and(crate::syntax::objc::swift_objc_members))
+                .map(|s| s.id.as_str())
+                .collect();
             for s in &f.symbols {
+                let implicit = members.contains(s.container_id.as_str());
                 match s.kind.as_str() {
                     "class" if crate::edges::swift_exposure::visible(s) => {
                         out.classes.insert(s.name.as_str());
                         names.insert(s.id.as_str(), s.name.as_str());
                     }
-                    // Only a declaration whose text carries `@objc` can have
-                    // an Objective-C selector; its syntax tree decides it.
-                    "method" if s.signature.contains("@objc") => {
+                    // Only a declaration whose text carries `@objc`, or a
+                    // member of an `@objcMembers` class, can have an
+                    // Objective-C selector; its syntax tree decides it.
+                    "method" if implicit || s.signature.contains("@objc") => {
                         let Some((class, _)) = s.qualified_name.rsplit_once('.') else {
                             continue;
                         };
-                        let Some((selector, class_side)) = f
-                            .content
-                            .get(s.source_start_byte..s.source_end_byte)
-                            .filter(|decl| !decl.is_empty())
-                            .and_then(crate::syntax::objc::swift_selector)
+                        let Some((selector, class_side)) = span(s)
+                            .and_then(|decl| crate::syntax::objc::swift_selector(decl, implicit))
                         else {
                             continue;
                         };
@@ -604,6 +616,7 @@ class Hidden: NSObject {
     [Bridge refresh];
     [s reload];
     [s fetch:1 error:e];
+    [s tAndReturnError:e];
 }
 void wrong(Bridge *s, Hidden *h, NSError **e) {
     [s run:1 with:2];
@@ -614,7 +627,6 @@ void wrong(Bridge *s, Hidden *h, NSError **e) {
     [s refresh];
     [Bridge reload];
     [s t];
-    [s tAndReturnError:e];
     [s wait];
     [h reload];
     [h plain:1];
@@ -632,14 +644,36 @@ void wrong(Bridge *s, Hidden *h, NSError **e) {
                 ("sends", "Bridge.refresh"),
                 ("sends", "Bridge.reload"),
                 ("sends", "Bridge.fetch"),
+                ("sends", "Bridge.t"),
             ])
+        );
+    }
+
+    #[test]
+    fn members_of_an_objc_members_class_answer_their_derived_selector() {
+        let swift = "import Foundation
+@objcMembers class Bridge: NSObject {
+    func reload() {}
+    func load(x: Int) {}
+    private func secret() {}
+}
+class Plain: NSObject {
+    func reload() {}
+}
+";
+        let user = "void sends(Bridge *b) { [b reload]; [b loadWithX:1]; }
+void wrong(Bridge *b, Plain *p) { [b load:1]; [b secret]; [p reload]; }
+";
+        assert_eq!(
+            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
+            pairs(&[("sends", "Bridge.reload"), ("sends", "Bridge.load")])
         );
     }
 
     #[test]
     fn swift_selectors_follow_the_naming_rule_or_the_explicit_name() {
         use crate::syntax::objc::swift_selector;
-        let selector = |decl: &str| swift_selector(decl.as_bytes());
+        let selector = |decl: &str| swift_selector(decl.as_bytes(), false);
         assert_eq!(
             selector("@objc func run(_ a: Int, other b: Int) {}"),
             Some(("run:other:".into(), false))
@@ -669,7 +703,29 @@ void wrong(Bridge *s, Hidden *h, NSError **e) {
             Some(("make".into(), true))
         );
         assert_eq!(selector("func plain(_ a: Int) {}"), None);
-        assert_eq!(selector("@objc func t() throws {}"), None);
+        assert_eq!(
+            selector("@objc func t() throws {}"),
+            Some(("tAndReturnError:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func load(_ a: Int) throws {}"),
+            Some(("load:error:".into(), false))
+        );
+        assert_eq!(selector("@objc func move(to x: Int) {}"), None);
+        assert_eq!(selector("@objc func update(with x: Int) {}"), None);
+        assert_eq!(selector("@objc func moveTo(x: Int) {}"), None);
+        assert_eq!(
+            selector("@objc func reloadData(x: Int) {}"),
+            Some(("reloadDataWithX:".into(), false))
+        );
+        // A member of an `@objcMembers` class needs no `@objc` of its own,
+        // unless it is private or `@nonobjc`.
+        assert_eq!(
+            swift_selector(b"func reload() {}", true),
+            Some(("reload".into(), false))
+        );
+        assert_eq!(swift_selector(b"private func reload() {}", true), None);
+        assert_eq!(swift_selector(b"@nonobjc func reload() {}", true), None);
         assert_eq!(selector("@objc func wait() async {}"), None);
     }
 
