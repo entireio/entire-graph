@@ -1,0 +1,100 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+)
+
+// TestImpactReadsFieldTypesAndReceiversFromTheTree runs impact end to end
+// over the testdata/impact-scope fixtures. Field types come from the parse
+// tree, so a Go parameter or result name, a TypeScript function-type
+// parameter or object key, and a C# tuple element name hold no type, while
+// unnamed, variadic, nested, grouped and channel-typed Go parameters do. A
+// C# or Java receiver that a parameter, local, pattern variable, lambda
+// parameter or field names is that value, so `Customer.Max` there reads no
+// Customer constant; the plain read beside them does.
+func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		fixture string
+		args    []string
+		holders []string
+		others  []string
+		readers []string
+		nobody  []string
+	}{
+		{
+			fixture: "go", args: []string{"--symbol", "Customer"},
+			holders: []string{"Unnamed", "Mapped", "Variadic", "Nested", "Grouped", "Channel"},
+			others:  []string{"Named", "Results"},
+		},
+		{
+			fixture: "ts", args: []string{"--symbol", "Customer", "--file", "customer.ts"},
+			holders: []string{"Imported"},
+			others:  []string{"Local", "Callback", "Keyed"},
+		},
+		{
+			fixture: "ts", args: []string{"--symbol", "Customer", "--file", "order.ts"},
+			holders: []string{"Local"},
+			others:  []string{"Imported", "Callback", "Keyed"},
+		},
+		{
+			fixture: "csharp", args: []string{"--symbol", "Customer", "--kind", "class"},
+			holders: []string{"Listed"},
+			others:  []string{"Tupled"},
+		},
+		{
+			fixture: "csharp", args: []string{"--symbol", "Max", "--line", "8"},
+			readers: []string{"Readers.Plain"},
+			nobody:  []string{"Readers.Param", "Readers.Local", "Readers.Pattern", "Readers.Lambda", "WithField.Read"},
+		},
+		{
+			fixture: "java", args: []string{"--symbol", "Customer", "--kind", "class"},
+			holders: []string{"Holder"},
+		},
+		{
+			fixture: "java", args: []string{"--symbol", "MAX", "--line", "7"},
+			readers: []string{"Readers.plain"},
+			nobody:  []string{"Readers.param", "Readers.local", "Readers.pattern", "Readers.lambda", "WithField.read"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.fixture+"/"+tc.args[len(tc.args)-1], func(t *testing.T) {
+			t.Parallel()
+			repo := fixtureRepo(t, filepath.Join("testdata", "impact-scope", tc.fixture), "repo")
+			var out bytes.Buffer
+			args := append([]string{"impact", "--format", "json", "--no-cache"}, tc.args...)
+			err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "impact-test", Stdout: &out}, args)
+			var got impactResponse
+			if err != nil || json.Unmarshal(out.Bytes(), &got) != nil || got.Focus == nil {
+				t.Fatalf("impact %v: %v\n%s", tc.args, err, out.String())
+			}
+			for _, holder := range tc.holders {
+				if !impactSectionHas(got.TypeConsumers, holder, "in") {
+					t.Errorf("no holding type %s: %+v", holder, got.TypeConsumers)
+				}
+			}
+			for _, other := range tc.others {
+				if impactSectionHas(got.TypeConsumers, other, "in") {
+					t.Errorf("%s holds no %s: %+v", other, got.Focus.Name, got.TypeConsumers)
+				}
+			}
+			var readers impactSection
+			if got.Readers != nil {
+				readers = *got.Readers
+			}
+			for _, reader := range tc.readers {
+				if !impactSectionHas(readers, reader, "in") {
+					t.Errorf("no reader %s: %+v", reader, readers)
+				}
+			}
+			for _, reader := range tc.nobody {
+				if impactSectionHas(readers, reader, "in") {
+					t.Errorf("%s reads a value, not the constant: %+v", reader, readers)
+				}
+			}
+		})
+	}
+}

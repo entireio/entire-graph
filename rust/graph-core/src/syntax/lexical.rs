@@ -224,6 +224,8 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
             }),
         ),
         b"single_variable_designation" => declare(block.clone(), Some(n)),
+        // `o is Other c` names its variable directly.
+        b"declaration_pattern" => declare(block.clone(), n.field(b"name")),
         _ => {}
     }
     if ty == b"foreach_statement" {
@@ -306,6 +308,9 @@ mod tests {
             assert!(s.declares(name, at), "{name}");
         }
         assert!(!s.declares("Write", at));
+        let src = "class C { int M(object o) { if (o is Other c) { return c.Max; } return 0; } }";
+        let s2 = scopes_of("C#", "b.cs", src);
+        assert!(s2.declares("c", src.find("c.Max").unwrap()));
         let names: Vec<_> = s
             .enclosing(at)
             .map(|c| (c.name.clone(), c.bases.clone()))

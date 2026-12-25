@@ -238,6 +238,14 @@ enum Lang {
     Python,
 }
 
+/// The file's tree as the scope table reads it, for Go, JavaScript,
+/// TypeScript, Vue, Java and C#; None for another language or a parse that
+/// runs out of `timeout_us`.
+pub(super) fn tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
+    let lang = Lang::of(file).filter(|l| *l != Lang::Python)?;
+    parse(file, lang, timeout_us)
+}
+
 fn parse(file: &File, lang: Lang, timeout_us: Option<u64>) -> Option<Tree> {
     let src = &file.content;
     let masked;
@@ -426,8 +434,8 @@ impl Lang {
                 }
                 _ => {}
             },
-            Self::Java => {
-                if ty == b"local_variable_declaration" {
+            Self::Java => match ty {
+                b"local_variable_declaration" => {
                     for d in n.children() {
                         if d.ty() == b"variable_declarator" {
                             if let Some(name) = d.field(b"name") {
@@ -436,7 +444,21 @@ impl Lang {
                         }
                     }
                 }
-            }
+                // A pattern variable, `o instanceof Other c`, from its name.
+                b"instanceof_expression" => {
+                    if let Some(name) = n.field(b"name") {
+                        bind(name, Level::Block, name.start());
+                    }
+                }
+                b"type_pattern" | b"record_pattern_component" => {
+                    for c in n.children() {
+                        if c.ty() == b"identifier" {
+                            bind(c, Level::Block, c.start());
+                        }
+                    }
+                }
+                _ => {}
+            },
             Self::CSharp => match ty {
                 b"local_declaration_statement" => {
                     for v in n.children() {

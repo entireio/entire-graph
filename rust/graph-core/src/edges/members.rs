@@ -147,6 +147,10 @@ struct Pass<'p, 'a> {
     // The uses a local binding hides, read from the parse tree on first need;
     // None inside when that parse ran out of time, which hides every use.
     hidden: Option<Option<HashSet<usize>>>,
+    // Field and property declarations read from the parse tree, and the C#
+    // lexical scopes; None inside when that parse ran out of time.
+    fields: Option<Option<Vec<crate::syntax::field_types::Declaration>>>,
+    scopes: Option<Option<crate::syntax::lexical::Scopes>>,
     budget: Option<&'a (u64, String)>,
     failures: Vec<Diagnostic>,
 }
@@ -181,6 +185,8 @@ impl<'p, 'a> Pass<'p, 'a> {
             generics: Generics::Unknown,
             by_id: f.symbols.iter().map(|s| (s.id.as_str(), s)).collect(),
             hidden: None,
+            fields: None,
+            scopes: None,
             budget: None,
             failures: Vec::new(),
         }
@@ -214,21 +220,94 @@ impl<'p, 'a> Pass<'p, 'a> {
             let micros = self.budget.map(|(micros, _)| *micros);
             let hidden = crate::syntax::local_bindings::hidden(self.f, &|_| true, micros);
             if hidden.is_none() {
-                let duration = self.budget.map_or("5s", |(_, label)| label.as_str());
-                let mut d = crate::syntax::diagnostic(
-                    &self.f.path,
-                    "E_PARSE_TIMEOUT",
-                    format!(
-                        "context deadline exceeded: tree-sitter scope parse exceeded {duration}"
-                    ),
-                );
-                d.effect_on_semantic_completeness = "relation-phase scope parse failed; constant reads and decorator edges skipped for this file".into();
-                self.failures.push(d);
+                self.timed_out("constant reads and decorator edges");
             }
             self.hidden = Some(hidden);
         }
         match &self.hidden {
             Some(Some(hidden)) => hidden.contains(&at),
+            _ => true,
+        }
+    }
+
+    // Reports a relation-phase parse that ran out of time, naming the
+    // edges it skips for the file.
+    fn timed_out(&mut self, skipped: &str) {
+        let duration = self.budget.map_or("5s", |(_, label)| label.as_str());
+        let mut d = crate::syntax::diagnostic(
+            &self.f.path,
+            "E_PARSE_TIMEOUT",
+            format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+        );
+        d.effect_on_semantic_completeness =
+            format!("relation-phase scope parse failed; {skipped} skipped for this file");
+        self.failures.push(d);
+    }
+
+    // The type names a field or property declares, read from the parse tree
+    // in Go, JavaScript, TypeScript, Vue, Java and C#. Empty when the parse
+    // ran out of time or no declaration of that name lies in the symbol.
+    fn declared_types(&mut self, s: &Symbol) -> Vec<&'a str> {
+        if self.fields.is_none() {
+            let micros = self.budget.map(|(micros, _)| *micros);
+            let fields = crate::syntax::field_types::declarations(self.f, micros);
+            if fields.is_none() {
+                self.timed_out("field type edges");
+            }
+            self.fields = Some(fields);
+        }
+        let f: &'a File = self.f;
+        let text = |r: &std::ops::Range<usize>| std::str::from_utf8(f.content.get(r.clone())?).ok();
+        let range = s.source_start_byte..s.source_end_byte.max(s.source_start_byte + 1);
+        let Some(Some(fields)) = &self.fields else {
+            return Vec::new();
+        };
+        fields
+            .iter()
+            .find(|d| {
+                d.names
+                    .iter()
+                    .any(|n| range.contains(&n.start) && text(n) == Some(s.name.as_str()))
+            })
+            .map(|d| d.types.iter().filter_map(text).collect())
+            .unwrap_or_default()
+    }
+
+    // Whether a lexical binding around byte `at` declares `name`, read from
+    // the C# scope chain or the scope table of the other languages, or a
+    // type around `from` in this file has a field or property of that name.
+    // A receiver such a binding names is a value, never a type.
+    fn binds(&mut self, from: &Symbol, name: &str, at: usize) -> bool {
+        let mut id = if is_type(from) {
+            from.id.as_str()
+        } else {
+            from.container_id.as_str()
+        };
+        while let Some(owner) = self.by_id.get(id).copied() {
+            if is_type(owner)
+                && self.f.symbols.iter().any(|m| {
+                    m.container_id == owner.id
+                        && m.name == name
+                        && matches!(m.kind.as_str(), "field" | "property")
+                })
+            {
+                return true;
+            }
+            id = owner.container_id.as_str();
+        }
+        if self.f.language != "C#" {
+            return self.hides(at);
+        }
+        if self.scopes.is_none() {
+            let scopes = crate::syntax::lexical::scopes(self.f, &self.text, self.budget).ok();
+            if scopes.is_none() {
+                self.timed_out("constant reads through a receiver");
+            }
+            self.scopes = Some(scopes);
+        }
+        match &self.scopes {
+            Some(Some(scopes)) => scopes.declares(name, at),
+            // Without the scopes the receiver may be a value: no edge.
             _ => true,
         }
     }
@@ -402,45 +481,52 @@ impl<'p, 'a> Pass<'p, 'a> {
 
     // A field's declared type relates the type that holds the field.
     fn field(&mut self, holder: &'a Symbol, s: &'a Symbol, emit: &mut dyn FnMut(Relation)) {
-        let sig = s.signature.trim();
-        let ty = match s.language.as_str() {
-            "JavaScript" | "TypeScript" => sig.split_once(':').map(|p| p.1),
-            // Go struct tags are string data, not types.
-            "Go" => sig
-                .split_once(char::is_whitespace)
-                .map(|p| p.1.split('`').next().unwrap()),
-            _ => sig.split_once(char::is_whitespace).map(|p| p.1),
-        };
-        let Some(ty) = ty else {
-            return;
-        };
         let at = name_offset(self.f, s);
-        // A Go qualifier always names an imported package, so `other.Customer`
-        // resolves through that import, never to a local Customer.
-        // A JavaScript or TypeScript path through an import, `ns.Customer`,
-        // names that module's member; any other path its leaf.
-        let unnamed;
-        let names = if s.language == "Go" {
-            unnamed = go_without_parameter_names(ty);
-            type_paths(&unnamed)
-        } else if js(&s.language) {
-            let mut names = Vec::new();
-            for path in type_paths(ty) {
-                let root = path.split(['.', ':', '\\']).next().unwrap().trim();
-                let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
-                let name = if root != leaf && self.bindings().contains_key(root) {
-                    path
-                } else {
-                    leaf
-                };
-                if !names.contains(&name) {
-                    names.push(name);
+        let names = match s.language.as_str() {
+            // The declared type read from the parse tree. A Go qualifier
+            // always names an imported package, so `other.Customer` resolves
+            // through that import, never to a local Customer.
+            "Go" => {
+                let mut names = Vec::new();
+                for t in self.declared_types(s) {
+                    names.extend(type_paths(t));
                 }
+                names
             }
-            names
-        } else {
-            type_names(ty)
+            // A JavaScript or TypeScript path through an import,
+            // `ns.Customer`, names that module's member; any other path its
+            // leaf.
+            "JavaScript" | "TypeScript" | "Vue" => {
+                let mut names = Vec::new();
+                for t in self.declared_types(s) {
+                    for path in type_paths(t) {
+                        let root = path.split(['.', ':', '\\']).next().unwrap().trim();
+                        let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
+                        let name = if root != leaf && self.bindings().contains_key(root) {
+                            path
+                        } else {
+                            leaf
+                        };
+                        names.push(name);
+                    }
+                }
+                names
+            }
+            "Java" | "C#" => {
+                let mut names = Vec::new();
+                for t in self.declared_types(s) {
+                    names.extend(type_names(t));
+                }
+                names
+            }
+            // Other languages read the type from the signature.
+            _ => match s.signature.trim().split_once(char::is_whitespace) {
+                Some((_, ty)) => type_names(ty),
+                None => return,
+            },
         };
+        let mut seen = HashSet::new();
+        let names: Vec<_> = names.into_iter().filter(|n| seen.insert(*n)).collect();
         for name in names {
             self.hold(holder, s, name, at, emit);
         }
@@ -1180,7 +1266,16 @@ impl<'p, 'a> Pass<'p, 'a> {
                     continue;
                 }
                 match lang.as_str() {
-                    "Java" | "C#" => self.member_constant(from, owner, name, m.start()),
+                    "Java" | "C#" => {
+                        // A parameter, local, pattern variable, lambda
+                        // parameter or field named like the type is the
+                        // receiver, not the type.
+                        let target = self.member_constant(from, owner, name, m.start());
+                        if target.is_some() && self.binds(from, owner, q.len() - owner.len()) {
+                            continue;
+                        }
+                        target
+                    }
                     // A parameter or local named like the import hides it.
                     _ if self.hides(q.len() - owner.len()) => continue,
                     _ => self.imported_constant(owner, name),
@@ -1474,103 +1569,6 @@ fn type_names(text: &str) -> Vec<&str> {
         }
     }
     out
-}
-
-// A Go type with the parameter and result names of its function types
-// blanked: in `func(Customer int)`, Customer names a parameter. Go names
-// either every parameter of a list or none, so a list is named when any
-// item is a name followed by a type.
-fn go_without_parameter_names(ty: &str) -> std::borrow::Cow<'_, str> {
-    if !ty.contains("func") {
-        return ty.into();
-    }
-    let mut out = ty.as_bytes().to_vec();
-    let b = ty.as_bytes();
-    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    // The end of the parenthesized group opening at `open`.
-    let close = |open: usize| {
-        let mut depth = 0usize;
-        for (i, &c) in b.iter().enumerate().skip(open) {
-            match c {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return i;
-                    }
-                }
-                _ => {}
-            }
-        }
-        b.len()
-    };
-    let mut lists = Vec::new();
-    let mut i = 0;
-    while let Some(at) = ty[i..].find("func").map(|p| p + i) {
-        i = at + 4;
-        if at > 0 && ident(b[at - 1]) {
-            continue;
-        }
-        let mut open = i;
-        while b.get(open) == Some(&b' ') {
-            open += 1;
-        }
-        if b.get(open) != Some(&b'(') {
-            continue;
-        }
-        let end = close(open);
-        lists.push((open, end));
-        // A parenthesized result list follows the parameters.
-        let mut next = end + 1;
-        while b.get(next) == Some(&b' ') {
-            next += 1;
-        }
-        if b.get(next) == Some(&b'(') {
-            lists.push((next, close(next)));
-        }
-    }
-    for (open, end) in lists {
-        // The top-level items of the list, as byte ranges.
-        let mut items = Vec::new();
-        let (mut depth, mut start) = (0usize, open + 1);
-        for j in open + 1..end.min(b.len()) {
-            match b[j] {
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                b',' if depth == 0 => {
-                    items.push((start, j));
-                    start = j + 1;
-                }
-                _ => {}
-            }
-        }
-        items.push((start, end.min(b.len())));
-        // Each item's leading identifier, and whether a type follows it.
-        let heads: Vec<_> = items
-            .iter()
-            .filter_map(|&(s, e)| {
-                let s = s + b[s..e]
-                    .iter()
-                    .take_while(|c| c.is_ascii_whitespace())
-                    .count();
-                let n = b[s..e].iter().take_while(|&&c| ident(c)).count();
-                if n == 0 {
-                    return None;
-                }
-                let rest = ty[s + n..e].trim_start();
-                let typed = !rest.is_empty() && (!rest.starts_with('.') || rest.starts_with("..."));
-                Some((s, s + n, typed, rest.is_empty()))
-            })
-            .collect();
-        if heads.iter().any(|h| h.2) {
-            for (s, e, typed, alone) in heads {
-                if typed || alone {
-                    out[s..e].fill(b' ');
-                }
-            }
-        }
-    }
-    String::from_utf8(out).map_or_else(|_| ty.into(), Into::into)
 }
 
 // Each path of a type expression whose last segment can name a declared
