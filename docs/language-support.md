@@ -233,12 +233,14 @@ a setup helper. Each resolved call from a test to code outside those items
 also gets a `TESTS` edge with `test_scope` evidence; name-only calls do not,
 and helpers get none. `neighbors`, `impact` and `risk` use the evidence to
 treat the function as test code: a test reached only through a helper is a
-test caller, and the helper is listed as a test helper, not a test to run. Files named `tests.rs`, `test.rs`, `*_tests.rs`
-or `*_test.rs` are tests by path. The fast profile emits no other evidence and
-no other `TESTS` edges, but keeps these, each with only its first evidence
-item, so its callers, tests and `--exclude-tests` match the full profile's for
-the calls it resolves. The syntax-only profile resolves no calls and emits no
-`TESTS` edges.
+test caller, and the helper is listed as a test helper, not a test to run.
+The fast profile keeps these test-scope `TESTS` edges, each with only its
+first evidence item, and emits no other `TESTS` edge or evidence, so its
+callers, tests and `--exclude-tests` match the full profile's for the calls it
+resolves. Its header still lists `TESTS` among the skipped families, because
+the family itself is not computed. The syntax-only profile resolves no calls
+and emits no `TESTS` edges. In every profile, files named `tests.rs`,
+`test.rs`, `*_tests.rs` or `*_test.rs` are tests by path.
 
 ## Markdown sections
 
