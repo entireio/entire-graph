@@ -12,6 +12,7 @@ mod hcl;
 mod incremental;
 mod inventory;
 mod legacy;
+mod manifests;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -434,6 +435,7 @@ fn resolve_with_sites(
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
     let mut rust_tests = full.then(|| edges::rust_tests::Scopes::new(inv));
+    let mut dependencies = manifests::Links::new(inv);
     let mut observe = |r: Relation| {
         if full {
             bridges.observe(&r)
@@ -441,6 +443,7 @@ fn resolve_with_sites(
         if let Some(tests) = rust_tests.as_mut() {
             tests.observe(&r)
         }
+        dependencies.observe(&r);
         emit(r)
     };
     symbols::structural(inv, &mut observe);
@@ -491,6 +494,8 @@ fn resolve_with_sites(
     if full {
         bridges.finish(inv, &mut emit);
     }
+    // After every pass that emits imports, before the passes that follow.
+    dependencies.finish(inv, &mut emit);
     // Ahead of the naming-convention TESTS pass: when both relate one pair,
     // the scope-evidenced relation is the one kept, so the test stays marked.
     if let Some(tests) = rust_tests {

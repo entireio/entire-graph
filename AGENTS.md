@@ -56,7 +56,7 @@ entire graph neighbors --repo . --symbol NAME --relation CALLS --direction out  
 **When:** "what breaks if I change X", "who uses this", tracing a call chain — after query has given you a concrete symbol name.
 
 ### 💥 impact — *one-shot blast radius for a change*
-Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (two hops by default), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`), data flows, files that historically change together with the symbol's file, and same-container siblings. Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
+Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (two hops by default), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`), data flows, files that historically change together with the symbol's file, same-container siblings, and the files that import it (for example the importers of a manifest's `dependency` record). Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
 
 ```sh
 entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--format text|json]

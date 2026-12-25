@@ -77,6 +77,7 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                 module.name = name.into();
                 out.push(module);
             }
+            out.extend(crate::manifests::entities(path, src));
             return result;
         }
         "Dockerfile" => {
@@ -117,7 +118,8 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
             lines.len(),
             stem,
         )),
-        "JSON" | "JSON5" | "TOML" | "Make" | "Kustomize" | "CSS" | "XML" => {}
+        "JSON" | "TOML" | "XML" => out.extend(crate::manifests::entities(path, src)),
+        "JSON5" | "Make" | "Kustomize" | "CSS" => {}
         _ => {
             let base = if stem.is_empty() { filename } else { stem };
             out.push(simple(

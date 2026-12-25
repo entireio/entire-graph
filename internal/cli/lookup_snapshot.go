@@ -124,7 +124,7 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 }
 
 // impactLookupFocus reads the call, type and data-flow edges touching the
-// focus, then one more hop of incoming calls per extra level of --depth, plus
+// focus and the imports of it, then one more hop of incoming calls per extra level of --depth, plus
 // the focus's container, siblings and members. The caller hops also start from
 // the methods the focus overrides and from its members. Only callers are walked further:
 // the callee and type hops are terminal, so a focus that calls a function with
@@ -141,6 +141,8 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
+		// What imports the focus: the importers of a dependency record.
+		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
 	}
 	// Callers through an overridden method or a member count as callers of
 	// the focus (impact_through.go), so the caller hops start from those too.

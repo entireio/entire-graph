@@ -158,6 +158,10 @@ type impactResponse struct {
 	// SkippedMentions names files the graph could not see that contain the
 	// asked-for name when no symbol matched; see sem.SkippedNameMentions.
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// Importers lists what imports the focus through an IMPORTS relation: for
+	// a manifest's dependency record, the files that import the package it
+	// declares. Absent when nothing imports the focus.
+	Importers *impactSection `json:"importers,omitempty"`
 	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
 	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
 }
@@ -585,7 +589,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// adjacency (needed for the depth-2 caller walk) and the focus-touching
 	// edges for every other section on the fly.
 	callsIn := make(map[string][]sem.RelationRecord)
-	var callees, typeEntries, flowEntries, cochangeEntries []impactEntry
+	var callees, typeEntries, flowEntries, cochangeEntries, importEntries []impactEntry
 	seenCallee := map[string]bool{}
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}
@@ -634,6 +638,8 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 			appendTouching(&typeEntries, relation)
 		case relation.Type == "DATA_FLOWS":
 			appendTouching(&flowEntries, relation)
+		case relation.Type == "IMPORTS" && relation.ToID == focus.ID:
+			appendTouching(&importEntries, relation)
 		case relation.Type == "FILE_CHANGES_WITH" && focusFileID != "":
 			otherID := ""
 			if relation.FromID == focusFileID {
@@ -781,6 +787,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	response.DataFlows = impactSectionOf(flowEntries, limit)
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
 	response.Siblings = impactSectionOf(siblings, limit)
+	if len(importEntries) > 0 {
+		importers := impactSectionOf(importEntries, limit)
+		response.Importers = &importers
+	}
 	return response, nil
 }
 
@@ -1042,9 +1052,9 @@ func writeImpactSection(out io.Writer, header string, section impactSection, arr
 		if entry.CallSite != nil && entry.CallSite.AdditionalSites > 0 {
 			annotations = append(annotations, additionalSitesLabel(entry.CallSite))
 		}
-		// CALLS is the section default and DATA_FLOWS is its whole section's
-		// relation, so annotating either would be noise.
-		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" {
+		// CALLS is the section default, and DATA_FLOWS and IMPORTS are their
+		// whole section's relation, so annotating any of them would be noise.
+		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" && entry.Relation != "IMPORTS" {
 			annotations = append(annotations, entry.Relation)
 		}
 		if entry.Via != "" {
@@ -1129,7 +1139,7 @@ func impactBundlePath(filePath string) bool {
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
 	if r := response.Traversal; r != nil {
-		if len(r.Results)+len(r.CoveringTests) == 0 {
+		if len(r.Results)+len(r.CoveringTests) == 0 && response.Importers == nil {
 			return "no dependency paths found within traversal limits"
 		}
 		return ""
@@ -1157,15 +1167,20 @@ func impactDegenerateReason(response impactResponse) string {
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := response.Callers.Total + response.Callees.Total +
 		response.TypeConsumers.Total + response.CoChanges.Total
+	if response.Importers != nil {
+		structural += response.Importers.Total
+	}
 	if structural == 0 {
 		return impactDegenerateNoRelations
 	}
 	// Every hit in built output, and there has to BE at least one hit — an all-empty section set is the
 	// case above, not this one.
 	seen := false
-	for _, section := range []impactSection{
-		response.Callers, response.Callees, response.TypeConsumers, response.DataFlows,
-	} {
+	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.DataFlows}
+	if response.Importers != nil {
+		sections = append(sections, *response.Importers)
+	}
+	for _, section := range sections {
 		for _, entry := range section.Entries {
 			if entry.Endpoint.FilePath == "" {
 				continue
@@ -1232,8 +1247,12 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		return
 	}
 	flagged := flaggedSourceFiles(header.PartialFailures)
-	for _, section := range []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
-		&response.DataFlows, &response.CoChanges, &response.Siblings} {
+	sections := []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
+		&response.DataFlows, &response.CoChanges, &response.Siblings}
+	if response.Importers != nil {
+		sections = append(sections, response.Importers)
+	}
+	for _, section := range sections {
 		for i := range section.Entries {
 			entry := &section.Entries[i]
 			entry.EvidenceState = capEdgeEvidence(entry.EvidenceState, flagged, response.Focus.FilePath, entry.Endpoint.FilePath)
@@ -1245,6 +1264,9 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
 		response.CoChanges.EvidenceState, response.Siblings.EvidenceState,
 	)
+	if response.Importers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Importers.EvidenceState)
+	}
 	if r := response.Traversal; r != nil {
 		worst = sem.WorstEvidenceState(worst, r.EvidenceState)
 	}
@@ -1260,8 +1282,7 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 			name = display
 		}
 		var flaggedAt []string
-		for _, section := range []impactSection{response.Callers, response.Callees, response.TypeConsumers,
-			response.DataFlows, response.CoChanges, response.Siblings} {
+		for _, section := range sections {
 			for _, entry := range section.Entries {
 				if entry.EvidenceState == sem.EvidenceRequiresVerification {
 					flaggedAt = append(flaggedAt, endpointLocation(entry.Endpoint, entry.CallSite))

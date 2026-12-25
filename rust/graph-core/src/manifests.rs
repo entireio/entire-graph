@@ -1,0 +1,1044 @@
+//! Declared dependencies of package manifests and the imports they serve.
+//!
+//! `package.json`, `Cargo.toml`, `pyproject.toml`, `pom.xml` and `go.mod`
+//! each yield one `dependency` record per declared dependency, carrying the
+//! manifest, the section and the version constraint as written. Every format
+//! is read by its own parser (serde_json, the `toml` crate, quick-xml and a
+//! go.mod tokenizer); a manifest the parser rejects yields no records.
+//!
+//! [`Links`] then connects imports to those records. It watches the IMPORTS
+//! relations other passes emit and, after them, adds one IMPORTS relation from
+//! the importing file to the dependency record of the manifest that declares
+//! the imported package. It never changes how an import binds, and where the
+//! declaring record cannot be determined it emits nothing. Registries and
+//! lockfiles are not read.
+use crate::model::{hash, normalize, Entity, Evidence, File, Inventory, Relation};
+use std::collections::{HashMap, HashSet};
+
+pub(crate) const KIND: &str = "dependency";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Ecosystem {
+    Npm,
+    Cargo,
+    Python,
+    Maven,
+    Go,
+}
+
+impl Ecosystem {
+    fn of_manifest(path: &str) -> Option<Self> {
+        match path.rsplit('/').next()? {
+            "package.json" => Some(Self::Npm),
+            "Cargo.toml" => Some(Self::Cargo),
+            "pyproject.toml" => Some(Self::Python),
+            "pom.xml" => Some(Self::Maven),
+            "go.mod" => Some(Self::Go),
+            _ => None,
+        }
+    }
+
+    fn of_source(language: &str) -> Option<Self> {
+        match language {
+            "JavaScript" | "TypeScript" | "Vue" | "Svelte" | "Astro" => Some(Self::Npm),
+            "Rust" => Some(Self::Cargo),
+            "Python" => Some(Self::Python),
+            "Java" | "Kotlin" | "Scala" | "Groovy" => Some(Self::Maven),
+            "Go" => Some(Self::Go),
+            _ => None,
+        }
+    }
+
+    fn manifest(self) -> &'static str {
+        match self {
+            Self::Npm => "package.json",
+            Self::Cargo => "Cargo.toml",
+            Self::Python => "pyproject.toml",
+            Self::Maven => "pom.xml",
+            Self::Go => "go.mod",
+        }
+    }
+}
+
+/// One declared dependency, as written in its manifest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Dependency {
+    /// The table, object or element that declares it, such as
+    /// `devDependencies`, `target.'cfg(unix)'.dependencies` or `require`.
+    pub section: String,
+    /// The name code refers to: the npm, Cargo or Python key, the Maven
+    /// artifactId or the Go module path.
+    pub name: String,
+    /// Maven groupId.
+    pub group: String,
+    /// Cargo `package = "..."`: the crate behind a renamed key.
+    pub package: String,
+    /// The version constraint as written, or the source when there is none
+    /// (`workspace`, `path ../core`, `git <url>`).
+    pub constraint: String,
+    /// Maven scope, Go `// indirect`.
+    pub note: String,
+    /// Cargo `[workspace.dependencies]`: a template members inherit, which
+    /// code cannot import directly.
+    pub template: bool,
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+impl Dependency {
+    fn signature(&self) -> String {
+        let mut out = format!("{}: ", self.section);
+        if !self.group.is_empty() {
+            out.push_str(&self.group);
+            out.push(':');
+        }
+        out.push_str(&self.name);
+        if !self.package.is_empty() && self.package != self.name {
+            out.push_str(&format!(" (package {})", self.package));
+        }
+        if !self.constraint.is_empty() {
+            out.push(' ');
+            // The constraint of a git or URL dependency may carry a token.
+            // An npm alias (`npm:name@range`) has the shape of a DSN but
+            // names a package.
+            let alias = self
+                .constraint
+                .strip_prefix("npm:")
+                .is_some_and(|rest| !rest.contains(':'));
+            if !alias && crate::syntax::secrets::secret_text(self.constraint.as_bytes()) {
+                out.push_str(crate::syntax::secrets::REDACTED);
+            } else {
+                out.push_str(&self.constraint);
+            }
+        }
+        if !self.note.is_empty() {
+            out.push_str(&format!(" ({})", self.note));
+        }
+        normalize(&out)
+    }
+}
+
+/// A parsed manifest: its declared dependencies and, for Maven, whether it
+/// names a parent POM whose dependencies it inherits.
+#[derive(Debug, Default)]
+pub(crate) struct Manifest {
+    pub dependencies: Vec<Dependency>,
+    pub parent: bool,
+}
+
+/// Parses a manifest by its file name. Anything else, and a manifest its
+/// parser rejects, yields nothing.
+pub(crate) fn parse(path: &str, src: &[u8]) -> Manifest {
+    let Some(ecosystem) = Ecosystem::of_manifest(path) else {
+        return Manifest::default();
+    };
+    let Ok(text) = std::str::from_utf8(src) else {
+        return Manifest::default();
+    };
+    // A byte-order mark is not part of any of these grammars.
+    let (skip, text) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ('\u{feff}'.len_utf8(), rest),
+        None => (0, text),
+    };
+    let lines = Lines::new(skip, src);
+    let mut manifest = match ecosystem {
+        Ecosystem::Npm => npm(text, &lines),
+        Ecosystem::Cargo => cargo(text, &lines),
+        Ecosystem::Python => python(text, &lines),
+        Ecosystem::Maven => maven(text, &lines),
+        Ecosystem::Go => go(text, &lines),
+    }
+    .unwrap_or_default();
+    manifest.dependencies.retain(|d| !d.name.is_empty());
+    manifest.dependencies.sort_by(|a, b| {
+        (a.start_line, &a.section, &a.name).cmp(&(b.start_line, &b.section, &b.name))
+    });
+    manifest
+}
+
+/// The `dependency` entities of a manifest, in source order.
+pub(crate) fn entities(path: &str, src: &[u8]) -> Vec<Entity> {
+    let manifest = parse(path, src);
+    if manifest.dependencies.is_empty() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(src);
+    let lines: Vec<&str> = text.split('\n').collect();
+    manifest
+        .dependencies
+        .into_iter()
+        .map(|d| {
+            let block = lines
+                .get(d.start_line - 1..d.end_line.min(lines.len()))
+                .map(|l| l.join("\n"))
+                .unwrap_or_default();
+            let mut e = Entity {
+                kind: KIND.into(),
+                signature: d.signature(),
+                start_line: d.start_line,
+                end_line: d.end_line,
+                body_hash: hash(&normalize(&block)),
+                // Package names are kept verbatim: `@types/node`,
+                // `golang.org/x/sync` and `jackson-databind` are names.
+                name: d.name,
+                ..Default::default()
+            };
+            e.fingerprint = crate::syntax::fingerprint(&e, &block);
+            e
+        })
+        .collect()
+}
+
+/// Byte offset to one-based line, measured in the file as stored.
+struct Lines {
+    starts: Vec<usize>,
+    skip: usize,
+}
+
+impl Lines {
+    fn new(skip: usize, src: &[u8]) -> Self {
+        let starts = std::iter::once(0)
+            .chain(
+                src.iter()
+                    .enumerate()
+                    .filter(|(_, &b)| b == b'\n')
+                    .map(|(i, _)| i + 1),
+            )
+            .collect();
+        Self { starts, skip }
+    }
+
+    /// The line of a byte offset into the text after any byte-order mark.
+    fn line(&self, offset: usize) -> usize {
+        match self.starts.binary_search(&(offset + self.skip)) {
+            Ok(i) => i + 1,
+            Err(i) => i,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- package.json
+
+fn npm(text: &str, lines: &Lines) -> Option<Manifest> {
+    use serde_json::value::RawValue;
+    let base = text.as_ptr() as usize;
+    let offset = |raw: &RawValue| raw.get().as_ptr() as usize - base;
+    let root: HashMap<String, &RawValue> = serde_json::from_str(text).ok()?;
+    let mut out = Manifest::default();
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    ] {
+        let Some(raw) = root.get(section) else {
+            continue;
+        };
+        // A section that is not an object declares nothing.
+        let Ok(entries) = serde_json::from_str::<HashMap<String, &RawValue>>(raw.get()) else {
+            continue;
+        };
+        for (name, value) in entries {
+            // A version range, tag, path or URL; anything else is not a
+            // declaration npm accepts.
+            let Ok(constraint) = serde_json::from_str::<String>(value.get()) else {
+                continue;
+            };
+            let start = offset(value);
+            out.dependencies.push(Dependency {
+                section: section.into(),
+                name,
+                constraint,
+                start_line: lines.line(start),
+                end_line: lines.line(start + value.get().len()),
+                ..Default::default()
+            });
+        }
+    }
+    Some(out)
+}
+
+// ------------------------------------------------------------------ Cargo.toml
+
+type TomlTable<'i> = toml::de::DeTable<'i>;
+type TomlValue<'i> = toml::de::DeValue<'i>;
+type Spanned<T> = toml::Spanned<T>;
+
+fn toml_table<'a, 'i>(table: &'a TomlTable<'i>, key: &str) -> Option<&'a TomlTable<'i>> {
+    match table.get(key).map(Spanned::get_ref) {
+        Some(TomlValue::Table(t)) => Some(t),
+        _ => None,
+    }
+}
+
+fn toml_str<'a>(table: &'a TomlTable<'_>, key: &str) -> Option<&'a str> {
+    match table.get(key).map(Spanned::get_ref) {
+        Some(TomlValue::String(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// Lines of a table entry: from its key to the end of its value. A dotted
+/// key (`serde.workspace = true`) or a `[dependencies.serde]` header gives
+/// its implicit table a span that need not follow the key.
+fn toml_lines(
+    lines: &Lines,
+    key: &Spanned<toml::de::DeString<'_>>,
+    value: &Spanned<TomlValue<'_>>,
+) -> (usize, usize) {
+    let start = key.span().start;
+    let end = value.span().end.max(key.span().end);
+    let first = lines.line(start);
+    let last = lines.line(end.saturating_sub(1).max(start));
+    (first, last.max(first))
+}
+
+fn cargo(text: &str, lines: &Lines) -> Option<Manifest> {
+    let doc = toml::de::DeTable::parse(text).ok()?;
+    let doc = doc.get_ref();
+    let mut out = Manifest::default();
+    let mut read = |section: String, table: &TomlTable<'_>, template: bool| {
+        for (key, value) in table.iter() {
+            let (start_line, end_line) = toml_lines(lines, key, value);
+            let mut d = Dependency {
+                section: section.clone(),
+                name: key.get_ref().to_string(),
+                template,
+                start_line,
+                end_line,
+                ..Default::default()
+            };
+            match value.get_ref() {
+                TomlValue::String(version) => d.constraint = version.to_string(),
+                TomlValue::Table(spec) => {
+                    d.package = toml_str(spec, "package").unwrap_or_default().into();
+                    let inherited = matches!(
+                        spec.get("workspace").map(Spanned::get_ref),
+                        Some(TomlValue::Boolean(true))
+                    );
+                    d.constraint = if let Some(version) = toml_str(spec, "version") {
+                        version.into()
+                    } else if inherited {
+                        "workspace".into()
+                    } else if let Some(path) = toml_str(spec, "path") {
+                        format!("path {path}")
+                    } else if let Some(url) = toml_str(spec, "git") {
+                        let pin = ["rev", "tag", "branch"]
+                            .into_iter()
+                            .find_map(|k| toml_str(spec, k).map(|v| format!(" {k} {v}")))
+                            .unwrap_or_default();
+                        format!("git {url}{pin}")
+                    } else {
+                        String::new()
+                    };
+                    if inherited && d.constraint != "workspace" {
+                        d.constraint = format!("workspace {}", d.constraint);
+                    }
+                }
+                // Not a dependency specification Cargo accepts.
+                _ => continue,
+            }
+            out.dependencies.push(d);
+        }
+    };
+    const SECTIONS: [&str; 5] = [
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+        "dev_dependencies",
+        "build_dependencies",
+    ];
+    for section in SECTIONS {
+        if let Some(table) = toml_table(doc, section) {
+            read(section.into(), table, false);
+        }
+    }
+    if let Some(targets) = toml_table(doc, "target") {
+        for (cfg, target) in targets.iter() {
+            let TomlValue::Table(target) = target.get_ref() else {
+                continue;
+            };
+            for section in SECTIONS {
+                if let Some(table) = toml_table(target, section) {
+                    read(format!("target.{}.{section}", cfg.get_ref()), table, false);
+                }
+            }
+        }
+    }
+    if let Some(table) = toml_table(doc, "workspace").and_then(|w| toml_table(w, "dependencies")) {
+        read("workspace.dependencies".into(), table, true);
+    }
+    Some(out)
+}
+
+// -------------------------------------------------------------- pyproject.toml
+
+/// The distribution name and the rest of a PEP 508 requirement: version
+/// specifiers, a direct reference and environment markers. Extras are not
+/// part of the name.
+fn pep508(requirement: &str) -> Option<(&str, &str)> {
+    let requirement = requirement.trim();
+    let end = requirement
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+        .unwrap_or(requirement.len());
+    let name = requirement[..end].trim_end_matches(['.', '_', '-']);
+    if name.is_empty() || !name.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let mut rest = requirement[name.len()..].trim_start();
+    if let Some(tail) = rest.strip_prefix('[') {
+        rest = tail.split_once(']')?.1.trim_start();
+    }
+    Some((name, rest))
+}
+
+/// PEP 503 name normalization, with `_` as the separator so that a
+/// distribution name compares equal to the module it installs when they are
+/// spelled alike (`typing-extensions` and `typing_extensions`).
+fn python_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if matches!(c, '-' | '_' | '.') {
+            if !out.ends_with('_') {
+                out.push('_');
+            }
+        } else {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+fn python(text: &str, lines: &Lines) -> Option<Manifest> {
+    let doc = toml::de::DeTable::parse(text).ok()?;
+    let doc = doc.get_ref();
+    let mut out = Manifest::default();
+    let mut requirements = |section: String, items: &Spanned<TomlValue<'_>>| {
+        let TomlValue::Array(items) = items.get_ref() else {
+            return;
+        };
+        for item in items.iter() {
+            // PEP 735 `{include-group = "..."}` names a group, not a package.
+            let TomlValue::String(requirement) = item.get_ref() else {
+                continue;
+            };
+            let Some((name, rest)) = pep508(requirement) else {
+                continue;
+            };
+            let span = item.span();
+            out.dependencies.push(Dependency {
+                section: section.clone(),
+                name: name.into(),
+                constraint: rest.into(),
+                start_line: lines.line(span.start),
+                end_line: lines.line(span.end.saturating_sub(1).max(span.start)),
+                ..Default::default()
+            });
+        }
+    };
+    if let Some(project) = toml_table(doc, "project") {
+        if let Some(items) = project.get("dependencies") {
+            requirements("project.dependencies".into(), items);
+        }
+        if let Some(extras) = toml_table(project, "optional-dependencies") {
+            for (extra, items) in extras.iter() {
+                requirements(
+                    format!("project.optional-dependencies.{}", extra.get_ref()),
+                    items,
+                );
+            }
+        }
+    }
+    if let Some(groups) = toml_table(doc, "dependency-groups") {
+        for (group, items) in groups.iter() {
+            requirements(format!("dependency-groups.{}", group.get_ref()), items);
+        }
+    }
+    // Poetry declares a table per section; `python` is the interpreter.
+    let mut poetry = |section: String, table: &TomlTable<'_>| {
+        for (key, value) in table.iter() {
+            if key.get_ref().eq_ignore_ascii_case("python") {
+                continue;
+            }
+            let constraint = match value.get_ref() {
+                TomlValue::String(v) => v.to_string(),
+                TomlValue::Table(spec) => ["version", "path", "git", "url"]
+                    .into_iter()
+                    .find_map(|k| {
+                        toml_str(spec, k).map(|v| {
+                            if k == "version" {
+                                v.to_owned()
+                            } else {
+                                format!("{k} {v}")
+                            }
+                        })
+                    })
+                    .unwrap_or_default(),
+                // Multiple-constraint arrays: one per environment.
+                TomlValue::Array(_) => String::new(),
+                _ => continue,
+            };
+            let (start_line, end_line) = toml_lines(lines, key, value);
+            out.dependencies.push(Dependency {
+                section: section.clone(),
+                name: key.get_ref().to_string(),
+                constraint,
+                start_line,
+                end_line,
+                ..Default::default()
+            });
+        }
+    };
+    if let Some(tool) = toml_table(doc, "tool").and_then(|t| toml_table(t, "poetry")) {
+        for section in ["dependencies", "dev-dependencies"] {
+            if let Some(table) = toml_table(tool, section) {
+                poetry(format!("tool.poetry.{section}"), table);
+            }
+        }
+        if let Some(groups) = toml_table(tool, "group") {
+            for (group, spec) in groups.iter() {
+                if let TomlValue::Table(spec) = spec.get_ref() {
+                    if let Some(table) = toml_table(spec, "dependencies") {
+                        poetry(
+                            format!("tool.poetry.group.{}.dependencies", group.get_ref()),
+                            table,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+// --------------------------------------------------------------------- pom.xml
+
+fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
+    use quick_xml::events::Event;
+    let mut xml = quick_xml::Reader::from_str(text);
+    let mut out = Manifest::default();
+    let mut path: Vec<String> = Vec::new();
+    let mut current: Option<Dependency> = None;
+    loop {
+        let before = xml.buffer_position();
+        match xml.read_event().ok()? {
+            Event::Start(e) => {
+                let name = std::str::from_utf8(e.local_name().as_ref())
+                    .ok()?
+                    .to_owned();
+                path.push(name);
+                let p: Vec<&str> = path.iter().map(String::as_str).collect();
+                match p.as_slice() {
+                    ["project", "parent"] => out.parent = true,
+                    ["project", "dependencies", "dependency"]
+                    | ["project", "profiles", "profile", "dependencies", "dependency"] => {
+                        current = Some(Dependency {
+                            section: if p.len() == 3 {
+                                "dependencies".into()
+                            } else {
+                                "profiles.dependencies".into()
+                            },
+                            start_line: lines.line(before),
+                            ..Default::default()
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            Event::Empty(e) => {
+                if path == ["project"] && e.local_name().as_ref() == b"parent" {
+                    out.parent = true;
+                }
+            }
+            Event::Text(t) => {
+                let (Some(d), Some(field)) = (current.as_mut(), path.last()) else {
+                    continue;
+                };
+                // Only the dependency's own children, not its exclusions.
+                if path.len() < 2 || path[path.len() - 2] != "dependency" {
+                    continue;
+                }
+                let value = t.unescape().ok()?.trim().to_owned();
+                match field.as_str() {
+                    "groupId" => d.group = value,
+                    "artifactId" => d.name = value,
+                    "version" => d.constraint = value,
+                    "scope" => d.note = value,
+                    _ => {}
+                }
+            }
+            Event::End(_) => {
+                if path.last().map(String::as_str) == Some("dependency") {
+                    if let Some(mut d) = current.take() {
+                        d.end_line = lines.line(xml.buffer_position().saturating_sub(1));
+                        out.dependencies.push(d);
+                    }
+                }
+                path.pop()?;
+            }
+            // Entity declarations are not expanded; refuse the document.
+            Event::DocType(_) => return None,
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    path.is_empty().then_some(out)
+}
+
+// ---------------------------------------------------------------------- go.mod
+
+#[derive(Debug, PartialEq)]
+enum GoToken<'a> {
+    Word(std::borrow::Cow<'a, str>),
+    Open,
+    Close,
+    Comment(&'a str),
+    Newline,
+}
+
+/// The lexical structure of go.mod (golang.org/x/mod/modfile): words,
+/// interpreted and raw strings, parentheses, `//` comments and newlines.
+fn go_tokens(text: &str) -> Option<Vec<(usize, GoToken<'_>)>> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match c {
+            b'\n' => {
+                out.push((i, GoToken::Newline));
+                i += 1;
+            }
+            b' ' | b'\t' | b'\r' => i += 1,
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                let end = text[i..].find('\n').map_or(bytes.len(), |n| i + n);
+                out.push((i, GoToken::Comment(text[i + 2..end].trim())));
+                i = end;
+            }
+            b'(' => {
+                out.push((i, GoToken::Open));
+                i += 1;
+            }
+            b')' => {
+                out.push((i, GoToken::Close));
+                i += 1;
+            }
+            b'"' => {
+                let mut value = String::new();
+                let mut j = i + 1;
+                loop {
+                    match *bytes.get(j)? {
+                        b'"' => break,
+                        b'\n' => return None,
+                        b'\\' => {
+                            let next = text[j + 1..].chars().next()?;
+                            match next {
+                                '"' | '\\' => value.push(next),
+                                'n' => value.push('\n'),
+                                't' => value.push('\t'),
+                                // Module paths and versions need no others.
+                                _ => return None,
+                            }
+                            j += 1 + next.len_utf8();
+                        }
+                        _ => {
+                            let ch = text[j..].chars().next()?;
+                            value.push(ch);
+                            j += ch.len_utf8();
+                        }
+                    }
+                }
+                out.push((i, GoToken::Word(value.into())));
+                i = j + 1;
+            }
+            b'`' => {
+                let end = text[i + 1..].find('`')? + i + 1;
+                out.push((i, GoToken::Word(text[i + 1..end].into())));
+                i = end + 1;
+            }
+            _ => {
+                let mut j = i;
+                while j < bytes.len()
+                    && !matches!(
+                        bytes[j],
+                        b' ' | b'\t' | b'\r' | b'\n' | b'(' | b')' | b'"' | b'`'
+                    )
+                    && !(bytes[j] == b'/' && bytes.get(j + 1) == Some(&b'/'))
+                {
+                    j += 1;
+                }
+                out.push((i, GoToken::Word(text[i..j].into())));
+                i = j;
+            }
+        }
+    }
+    Some(out)
+}
+
+fn go(text: &str, lines: &Lines) -> Option<Manifest> {
+    let tokens = go_tokens(text)?;
+    let mut out = Manifest::default();
+    // The verb of the open `verb (` block, if any.
+    let mut block: Option<String> = None;
+    for row in tokens.split(|t| t.1 == GoToken::Newline) {
+        let words: Vec<&str> = row
+            .iter()
+            .filter_map(|t| match &t.1 {
+                GoToken::Word(w) => Some(w.as_ref()),
+                _ => None,
+            })
+            .collect();
+        let structure: Vec<&GoToken<'_>> = row
+            .iter()
+            .map(|t| &t.1)
+            .filter(|t| !matches!(t, GoToken::Comment(_)))
+            .collect();
+        let Some(&first) = structure.first() else {
+            continue;
+        };
+        let spec = match &block {
+            Some(_) if *first == GoToken::Close => {
+                block = None;
+                continue;
+            }
+            Some(verb) if verb == "require" => &words[..],
+            Some(_) => continue,
+            None if matches!(structure.get(1), Some(GoToken::Open)) => {
+                block = words.first().map(|w| w.to_string());
+                continue;
+            }
+            None if words.first() == Some(&"require") => &words[1..],
+            None => continue,
+        };
+        let [path, version] = spec else {
+            continue;
+        };
+        let indirect = row.iter().any(|t| {
+            matches!(&t.1, GoToken::Comment(c) if *c == "indirect" || c.starts_with("indirect;"))
+        });
+        let line = lines.line(row.iter().find(|t| matches!(t.1, GoToken::Word(_)))?.0);
+        out.dependencies.push(Dependency {
+            section: "require".into(),
+            name: (*path).into(),
+            constraint: (*version).into(),
+            note: if indirect {
+                "indirect".into()
+            } else {
+                String::new()
+            },
+            start_line: line,
+            end_line: line,
+            ..Default::default()
+        });
+    }
+    block.is_none().then_some(out)
+}
+
+// ----------------------------------------------------------------------- links
+
+/// Evidence kinds of resolved IMPORTS relations whose detail is the import
+/// as written, naming a workspace package or a renamed or inherited crate.
+const RESOLVED_PACKAGE_IMPORTS: [&str; 4] = [
+    "package_workspace_import",
+    "package_workspace_exports_import",
+    "cargo_package_import",
+    "go_mod_import",
+];
+
+/// The package an import names, in the form its manifest declares it.
+fn package_of(ecosystem: Ecosystem, spec: &str) -> Option<&str> {
+    let spec = spec.trim();
+    match ecosystem {
+        Ecosystem::Npm => {
+            if spec.starts_with(['.', '/', '#', '~']) || spec.contains(':') || spec.is_empty() {
+                return None;
+            }
+            let mut parts = spec.splitn(3, '/');
+            let first = parts.next()?;
+            if first.starts_with('@') {
+                let second = parts.next().filter(|s| !s.is_empty())?;
+                Some(&spec[..first.len() + 1 + second.len()])
+            } else {
+                Some(first)
+            }
+        }
+        Ecosystem::Cargo => {
+            let spec = spec.strip_prefix("::").unwrap_or(spec);
+            let krate = spec.split("::").next()?.trim();
+            (!krate.is_empty() && !matches!(krate, "crate" | "self" | "super")).then_some(krate)
+        }
+        Ecosystem::Python => {
+            let top = spec.split('.').next()?.trim();
+            (!top.is_empty()).then_some(top)
+        }
+        Ecosystem::Maven | Ecosystem::Go => (!spec.is_empty()).then_some(spec),
+    }
+}
+
+/// Whether `prefix` is `path` or a whole-segment prefix of it.
+fn segment_prefix(path: &str, prefix: &str, separator: char) -> bool {
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
+}
+
+struct Declared {
+    path: String,
+    parent: bool,
+    /// (dependency, symbol ID)
+    records: Vec<(Dependency, String)>,
+}
+
+struct Pending {
+    from: String,
+    spec: String,
+    evidence: Vec<Evidence>,
+}
+
+/// Connects imports to the dependency records of the manifests that declare
+/// them. Observe every relation of the snapshot, then call `finish`.
+pub(crate) struct Links {
+    // Without a manifest there is nothing to link to, and nothing to keep.
+    enabled: bool,
+    pending: Vec<Pending>,
+}
+
+impl Links {
+    pub(crate) fn new(inv: &Inventory) -> Self {
+        Self {
+            enabled: inv
+                .files
+                .iter()
+                .any(|f| Ecosystem::of_manifest(&f.path).is_some()),
+            pending: Vec::new(),
+        }
+    }
+
+    pub(crate) fn observe(&mut self, r: &Relation) {
+        if !self.enabled || r.kind != "IMPORTS" {
+            return;
+        }
+        let spec = if let Some(value) = r.to_id.strip_prefix("external:import:") {
+            value
+        } else if r.target_kind == "file" {
+            match r
+                .evidence
+                .iter()
+                .find(|e| RESOLVED_PACKAGE_IMPORTS.contains(&e.kind.as_str()))
+            {
+                Some(e) => e.detail.as_str(),
+                None => return,
+            }
+        } else {
+            return;
+        };
+        self.pending.push(Pending {
+            from: r.from_id.clone(),
+            spec: spec.to_owned(),
+            evidence: r.evidence.clone(),
+        });
+    }
+
+    pub(crate) fn finish(self, inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut manifests: HashMap<&str, Declared> = HashMap::new();
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| Ecosystem::of_manifest(&f.path).is_some())
+        {
+            manifests.insert(f.path.as_str(), declared(f));
+        }
+        if manifests.is_empty() {
+            return;
+        }
+        let sources: HashMap<&str, &File> = inv.files.iter().map(|f| (f.id.as_str(), f)).collect();
+        let mut seen = HashSet::new();
+        for p in self.pending {
+            let Some(file) = sources.get(p.from.as_str()) else {
+                continue;
+            };
+            let Some(ecosystem) = Ecosystem::of_source(&file.language) else {
+                continue;
+            };
+            let Some(package) = package_of(ecosystem, &p.spec) else {
+                continue;
+            };
+            for (manifest, dependency, id) in resolve(&manifests, ecosystem, &file.path, package) {
+                if !seen.insert((p.from.clone(), id.to_owned())) {
+                    continue;
+                }
+                let mut evidence = p.evidence.clone();
+                evidence.push(Evidence::new(
+                    "manifest_dependency",
+                    manifest,
+                    dependency.start_line,
+                    dependency.end_line,
+                    &dependency.signature(),
+                ));
+                emit(Relation {
+                    record_type: "relation",
+                    from_id: p.from.clone(),
+                    to_id: id.to_owned(),
+                    kind: "IMPORTS".into(),
+                    confidence: 0.85,
+                    reason: "package import linked to the manifest dependency that declares it"
+                        .into(),
+                    relation_scope: "module".into(),
+                    resolution: "import_resolved".into(),
+                    target_kind: "symbol".into(),
+                    evidence,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+}
+
+/// The dependency records of one manifest file, keyed to their symbols.
+/// Records that share a line and a name are paired in order, as their
+/// symbol IDs are.
+fn declared(f: &File) -> Declared {
+    let manifest = parse(&f.path, &f.content);
+    let mut ids: HashMap<(usize, &str), Vec<&str>> = HashMap::new();
+    for s in f.symbols.iter().filter(|s| s.kind == KIND) {
+        ids.entry((s.start_line, s.name.as_str()))
+            .or_default()
+            .push(s.id.as_str());
+    }
+    let mut used: HashMap<(usize, String), usize> = HashMap::new();
+    let mut records = Vec::new();
+    for d in manifest.dependencies {
+        let n = used.entry((d.start_line, d.name.clone())).or_default();
+        let id = ids
+            .get(&(d.start_line, d.name.as_str()))
+            .and_then(|v| v.get(*n))
+            .map(|id| (*id).to_owned());
+        if let Some(id) = id {
+            *n += 1;
+            records.push((d, id));
+        }
+    }
+    Declared {
+        path: f.path.clone(),
+        parent: manifest.parent,
+        records,
+    }
+}
+
+/// The records an import of `package` from `source` resolves to: those of
+/// the nearest manifest that declares it under its ecosystem's rules.
+fn resolve<'a>(
+    manifests: &'a HashMap<&str, Declared>,
+    ecosystem: Ecosystem,
+    source: &str,
+    package: &str,
+) -> Vec<(&'a str, &'a Dependency, &'a str)> {
+    let mut dir = source.rsplit_once('/').map_or("", |p| p.0);
+    loop {
+        let path = if dir.is_empty() {
+            ecosystem.manifest().to_owned()
+        } else {
+            format!("{dir}/{}", ecosystem.manifest())
+        };
+        if let Some(m) = manifests.get(path.as_str()) {
+            let found = matches(m, ecosystem, package);
+            if !found.is_empty() {
+                return found
+                    .into_iter()
+                    .map(|(d, id)| (m.path.as_str(), d, id))
+                    .collect();
+            }
+            // npm resolves a package from any enclosing node_modules, so an
+            // enclosing manifest may declare it for a whole workspace. A
+            // Maven module inherits the dependencies of its parent POM. A
+            // crate, a Python project and a Go module declare their own.
+            let inherits = match ecosystem {
+                Ecosystem::Npm => true,
+                Ecosystem::Maven => m.parent,
+                _ => false,
+            };
+            if !inherits {
+                return Vec::new();
+            }
+        }
+        if dir.is_empty() {
+            return Vec::new();
+        }
+        dir = dir.rsplit_once('/').map_or("", |p| p.0);
+    }
+}
+
+fn matches<'a>(
+    m: &'a Declared,
+    ecosystem: Ecosystem,
+    package: &str,
+) -> Vec<(&'a Dependency, &'a str)> {
+    let records = m.records.iter().filter(|(d, _)| !d.template);
+    match ecosystem {
+        Ecosystem::Npm => records
+            .filter(|(d, _)| d.name == package)
+            .map(|(d, id)| (d, id.as_str()))
+            .collect(),
+        // Code names a crate by its key, with `-` read as `_`.
+        Ecosystem::Cargo => records
+            .filter(|(d, _)| d.name.replace('-', "_") == package)
+            .map(|(d, id)| (d, id.as_str()))
+            .collect(),
+        Ecosystem::Python => {
+            let module = python_name(package);
+            records
+                .filter(|(d, _)| python_name(&d.name) == module)
+                .map(|(d, id)| (d, id.as_str()))
+                .collect()
+        }
+        // The longest module path that is the import path or a prefix of it.
+        Ecosystem::Go => {
+            let candidates: Vec<_> = records
+                .filter(|(d, _)| segment_prefix(package, &d.name, '/'))
+                .collect();
+            let Some(longest) = candidates.iter().map(|(d, _)| d.name.len()).max() else {
+                return Vec::new();
+            };
+            candidates
+                .into_iter()
+                .filter(|(d, _)| d.name.len() == longest)
+                .map(|(d, id)| (d, id.as_str()))
+                .collect()
+        }
+        // A JVM import names a package, not an artifact. Only a groupId that
+        // prefixes the import narrows it down, and only to one artifact:
+        // the longest such groupId, then the artifact whose name holds the
+        // next package segment. Anything less is no link.
+        Ecosystem::Maven => {
+            let candidates: Vec<_> = records
+                .filter(|(d, _)| !d.group.is_empty() && segment_prefix(package, &d.group, '.'))
+                .collect();
+            let Some(longest) = candidates.iter().map(|(d, _)| d.group.len()).max() else {
+                return Vec::new();
+            };
+            let mut best: Vec<_> = candidates
+                .into_iter()
+                .filter(|(d, _)| d.group.len() == longest)
+                .collect();
+            let artifacts: HashSet<_> = best.iter().map(|(d, _)| (&d.group, &d.name)).collect();
+            if artifacts.len() > 1 {
+                let next = package[longest..]
+                    .trim_start_matches('.')
+                    .split('.')
+                    .next()
+                    .unwrap_or("");
+                best.retain(|(d, _)| d.name.split(['-', '.', '_']).any(|t| t == next));
+                let artifacts: HashSet<_> = best.iter().map(|(d, _)| (&d.group, &d.name)).collect();
+                if artifacts.len() != 1 {
+                    return Vec::new();
+                }
+            }
+            best.into_iter().map(|(d, id)| (d, id.as_str())).collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
