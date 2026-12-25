@@ -328,6 +328,36 @@ fn importable_languages_follow_the_importer() {
     assert!(can("Swift", "Swift"));
     assert!(!can("Swift", "Python"));
 
+    // Every same-family pair stays importable, for each listed importer.
+    let languages = [
+        "Python",
+        "Go",
+        "Swift",
+        "TypeScript",
+        "JavaScript",
+        "Vue",
+        "Kotlin",
+        "Java",
+        "Groovy",
+        "Scala",
+        "Clojure",
+        "ClojureScript",
+        "C",
+        "C++",
+        "Objective-C",
+        "C#",
+        "F#",
+        "Bash",
+    ];
+    for source in languages {
+        for target in languages {
+            if full_calls::compatible(source, target) {
+                assert!(can(source, target), "{source} -> {target}");
+            }
+        }
+    }
+    assert!(can("Clojure", "ClojureScript"));
+
     // An importer outside the table keeps every path match.
     assert!(can("Ruby", "Python"));
     assert!(can("Elixir", "Erlang"));

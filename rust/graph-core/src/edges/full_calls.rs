@@ -108,7 +108,7 @@ fn native(language: &str) -> bool {
 }
 
 // Same-family languages: a candidate of one of them is preferred.
-fn compatible(source: &str, target: &str) -> bool {
+pub(super) fn compatible(source: &str, target: &str) -> bool {
     source == target
         || (js(source) && js(target))
         || (jvm(source) && jvm(target))
@@ -123,12 +123,15 @@ fn compatible(source: &str, target: &str) -> bool {
 }
 
 // Whether a file of the target language can be the module an import names,
-// asked only of a unique path match that `compatible` did not already
-// accept. Both languages are the classified file languages. An importer
-// listed here loads only the languages beside it, so a same-named file in
-// any other language is a different module. An importer not listed keeps
-// every path match, as before this table existed.
+// asked of a unique path match. Both languages are the classified file
+// languages. A same-family pair (`compatible`) always can. Beyond that, an
+// importer listed here loads only the languages beside it, so a same-named
+// file in any other language is a different module; an importer not listed
+// keeps every path match.
 pub(super) fn importable(source: &str, target: &str) -> bool {
+    if compatible(source, target) {
+        return true;
+    }
     match source {
         // Native extension modules and cgo reach C-family code.
         "Python" | "Go" | "Swift" => source == target || native(target),
