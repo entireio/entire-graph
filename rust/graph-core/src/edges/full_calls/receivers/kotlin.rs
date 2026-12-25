@@ -31,7 +31,11 @@ fn statement_end(block: &str, start: usize) -> usize {
                     && !before.ends_with("->")
                     || after.starts_with(['.', '?'])
                     || after.starts_with("&&")
-                    || after.starts_with("||");
+                    || after.starts_with("||")
+                    // A bare `if (...)` or `else` takes its branch from the
+                    // next line, which may also open with `else`.
+                    || re!(r"(?:^|[^\w])(?:if\s*\(.*\)|else)$").is_match(before)
+                    || re!(r"^else\b").is_match(after);
                 if !carried {
                     return i;
                 }

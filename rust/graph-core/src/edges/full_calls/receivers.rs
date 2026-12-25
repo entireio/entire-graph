@@ -590,7 +590,12 @@ impl<'a> Calls<'a> {
                             .map(move |s| (name.as_str(), &mut s.ty, s.source))
                     }));
                 for (name, ty, source) in bindings {
+                    // A property's or a factory's type was written where
+                    // it is declared, outside this function.
                     let property = matches!(source, Source::Property);
+                    if matches!(source, Source::Factory) {
+                        continue;
+                    }
                     let bound = (!property)
                         .then(|| function.get(ty.as_str()))
                         .flatten()

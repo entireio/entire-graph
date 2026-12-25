@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=24 relations=66 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=25 relations=68 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Forms.kt" Kotlin
 external external:type:Exception type "Exception"
@@ -26,6 +26,8 @@ symbol Kotlin:Forms.kt:function:ctorBefore 19-19 "fun ctorBefore()"
 symbol Kotlin:Forms.kt:function:ctorInit 20-20 "fun ctorInit()"
 symbol Kotlin:Forms.kt:function:ctorOutside 21-21 "fun ctorOutside()"
 symbol Kotlin:Forms.kt:function:ctorInvoked 22-22 "fun ctorInvoked(Maker: () -> Int)"
+symbol Kotlin:Forms.kt:function:conditional 23-29 "fun conditional(flag: Boolean): Int"
+CALLS Kotlin:Forms.kt:function:conditional -> Kotlin:Forms.kt:method:Fallback.icon exact 0.82 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.alias -> Kotlin:Forms.kt:method:Fallback.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:method:Fallback.icon exact 0.82 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
@@ -63,6 +65,7 @@ DEFINES file:Forms.kt -> Kotlin:Forms.kt:class:Forms exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:class:Maker exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:class:Oops exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:class:Other exact 1 file/symbol
+DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:conditional exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:ctorBefore exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:ctorInit exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:ctorInvoked exact 1 file/symbol
@@ -92,4 +95,4 @@ USES_TYPE Kotlin:Forms.kt:method:Forms.invoked -> Kotlin:Forms.kt:class:Other ex
 USES_TYPE Kotlin:Forms.kt:method:Forms.loop -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.qualified -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.visit -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
-records sha256 1ff85723c8e0565d9617b8d0fe1b6b87d4e0e63de4fe650aa5d095621de01351
+records sha256 b4b82b09b8d3de8ae24ee6857ac9f114c30b8ddc6a92d0a3047f1a0b0c664aa5
