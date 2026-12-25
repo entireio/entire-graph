@@ -1,0 +1,72 @@
+Implement trail #3632 in `entireio/entire-graph`: "TypeScript and JavaScript: a property named like a class must not capture calls on that class".
+
+You are the implementer. Work in this session, in a clone of the repository, with sub-agents as described below, and finish with one report.
+
+## Use sub-agents to go faster
+You run the task and own the result. Start sub-agents for work that can run side by side, and wait for all of them before you move on.
+
+- **Step 2, in parallel:** build main once yourself, then start sub-agents: one for the TypeScript cases, one for the JavaScript cases, and one that traces how a call receiver is classified as a property, a local or a class. Each returns its fixtures, the exact commands, and the output.
+- **Step 4:** one sub-agent writes the regression tests from the fixtures while you make the engine change. A second updates the docs. Only one of you edits any given file; say which files each sub-agent owns.
+- **Step 5, in parallel:** one sub-agent runs `mise run check`, one runs `mise run test:rust`, one runs the determinism check on the three profiles, one runs the semantic diff and `risk`. Each needs its own worktree or build directory so that they do not fight over build output.
+- **Before step 6:** start one reviewer sub-agent that gets only the trail number and the branch, not your reasoning. It re-runs the "Done when" checks and looks for a weakened test, a regenerated golden file, an edge emitted where the type is unknown, and a case with no test. Fix what it finds before you open the pull request.
+- **Step 6:** while CI runs, do not wait idle; have a sub-agent reproduce any failing check locally as soon as it fails.
+
+Rules for sub-agents: give each a brief that stands alone (trail number, the main build's path, what to return). Every limit below applies to them. They use Entire Graph to navigate, as you do. They do not push, open pull requests, resolve findings or merge; you do. Check what a sub-agent reports before you rely on it. Stop every sub-agent you started before you write your report.
+
+## 1. Read the trail
+Run `entire trail show 3632 --project gh/entireio`. The intent is the contract: what ships and "Done when". Do not change the intent. If it is wrong or too wide, say so in a trail comment and in your report.
+
+## 2. Build current main and reproduce
+- `git fetch origin`, then confirm that `origin/main` is the commit GitHub reports for `main` (`gh api repos/entireio/entire-graph/commits/main --jq .sha`). Build that commit in a scratch directory outside the repository (`mise run build`). This is "the main build".
+- Write a minimal fixture for each case below, plus a control that already works, and run the main build on them. The trail was checked at `baa4d661`; `main` has moved since.
+- Drop any case that already passes and say which. If nothing still fails, add a trail comment with the evidence and stop without changing code.
+
+Cases to reproduce:
+- TypeScript, two files. `room.ts`: `export class GameRoom { endGame() {} }` and `export class Host { static endGame() {} }`. `svc.ts`: imports both, and has `class Svc { constructor(private Host: GameRoom, private host: GameRoom) {} ... }`.
+- `direct() { Host.endGame(); }`. Seen on main: `CALLS Svc.direct -> GameRoom.endGame [type_inferred 0.8]` and no edge to `Host.endGame`. Expected: the edge to `Host.endGame` only.
+- `disconnect() { this.Host.endGame(); }`. Seen: no edge. Expected: `CALLS -> GameRoom.endGame`.
+- Control that works today: `lower() { this.host.endGame(); }` binds to `GameRoom.endGame`.
+- Negative: a property typed `any` (`private Any: any`, then `this.Any.endGame()`) gives no edge.
+- JavaScript: `class U { constructor() { this.Repo = new Repo(); } go() { this.Repo.save(); } st() { Repo.staticSave(); } }` with `Repo` imported. Seen: `st` binds, `go` gets no edge. Expected: `go` binds to `Repo.save`.
+
+## 3. Branch
+`entire trail link 3632 --branch-action create --base main` with the branch name `codex/3632-ts-property-class-name`, then `entire trail checkout 3632 --worktree`. Work only in that worktree.
+
+## 4. Implement
+- Parsing and relation resolution live in the Rust engine, `rust/graph-core`. Make the change there. Do not port anything to the Go engine under `internal/sem`, and do not fix Go-engine bugs. Change Go code only for commands, flags and output.
+- Find your way with Entire Graph itself, using the main build: `query --query "..."`, `def <symbol>`, `neighbors --symbol <symbol> --direction in`, `impact --symbol <symbol> --depth all`, `context --task "..."`. Take flags from each command's `--help`. If the graph gives a wrong or empty answer, note it for the report under "Graph faults met" and fall back to a file read for that one question.
+- Add your fixtures as regression tests, with the controls and the negative cases. A bug needs a test that fails without the fix.
+- Where a type or target cannot be determined, emit no edge. A confident wrong edge is worse than a missing one.
+- Keep stable ids, ordering and existing golden output unchanged unless this trail requires a change. Explain each changed golden line in the commit message.
+- Update the docs the change makes untrue: `docs/language-support.md`, `CHANGELOG.md`, command docs.
+
+Notes for this trail:
+- Two faults that probably share a cause: the name `Host` is looked up as a property of `this` even when written without `this.`, and a capitalised property name is not looked up as a property at all. Find where a receiver name is classified before choosing the fix.
+- In TypeScript and JavaScript a bare identifier never refers to a `this` property. Only locals, parameters, imports and module-level declarations are candidates.
+- Constructor parameter properties (`private x: T`, `public`, `protected`, `readonly`) and declared fields (`Host: GameRoom;`) must behave the same.
+- Also test: a local variable or a parameter named like a class (that one does shadow the class), a getter named like a class, and the same shapes in a `.tsx` and a `.mjs` file.
+- Add each case to the regression suite the repository already has, so that this cannot come back unnoticed.
+
+## 5. Check before every push
+- `mise run check` and `mise run test:rust` pass. Use whatever `mise.toml` defines now.
+- Two snapshots of the same commit are byte-identical, for each of the profiles `syntax-only`, `fast` and `full`.
+- With a build of your branch, run `entire graph diff --base origin/main --head HEAD --json` and `entire graph risk --base origin/main --head HEAD`. Every changed entity must be one you meant to change. Put a short summary in the pull request description.
+
+## 6. Pull request and loop
+Commit, push, and run `entire trail ci-pr 3632`. Keep the hidden marker Entire puts in the pull request body. Then repeat until both are true:
+- every check on the pull request has passed (`gh pr checks`);
+- `entire trail finding list 3632` shows no open finding for the current head, and no review comment is unanswered.
+
+For a CI failure: read the log, reproduce it locally, fix the cause. Do not skip a test, loosen an assertion or regenerate a golden file to get green. For a finding: fix it, resolve it with `entire trail finding resolve`, and run `entire trail rerun-review` after the push. If a finding is wrong, reply with the evidence and leave it open. If the same failure survives three honest attempts, stop and report what you tried.
+
+## 7. Merge
+Merge only when there are no open findings and every check is green on the current head. Run `entire trail merge 3632 --dry-run` first. If it refuses, report the gate and stop. Never pass `--force` or `--yes`, never approve the trail, never switch on auto-merge.
+
+## Limits
+- Stay inside this trail. Note unrelated bugs in the report; fix one only if it blocks you.
+- Write every fixture yourself from the cases above. Do not clone, fetch or search for any other project, and do not add test data you did not write.
+- Nothing you write (code, test names, commits, the pull request, trail comments, shell commands) names another product or says where a case came from. Describe behaviour only.
+- No benchmark runs. No force-push to shared branches. Nothing outside the worktree.
+
+## Report
+Trail, branch, pull request, merged or not and why; what you implemented; cases dropped as already passing; checks run with results; the semantic-diff summary; "Graph faults met"; anything left open; your session id (`entire session current --json`) and the output of `entire trail sessions 3632`.

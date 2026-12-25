@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "039930d04bb7",
+  "session_id": "6aeb8c3c-35e6-49dc-a254-01ccaa1b24c0",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T16:23:50.83538Z",
+  "branch": "codex/3632-ts-property-class-name",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/language-support.md",
+    "docs/rust-engine.md",
+    "internal/corpus/testdata/corpus/case-0344.gap",
+    "internal/corpus/testdata/corpus/case-0344.golden",
+    "internal/corpus/testdata/corpus/case-1159.golden",
+    "internal/corpus/testdata/corpus/case-1160.golden",
+    "internal/corpus/testdata/corpus/case-1161.gap",
+    "internal/corpus/testdata/corpus/case-1161.golden",
+    "internal/corpus/testdata/corpus/case-1163.gap",
+    "internal/corpus/testdata/corpus/case-1163.golden",
+    "internal/corpus/testdata/corpus/case-1185.gap",
+    "internal/corpus/testdata/corpus/case-1185.golden",
+    "internal/corpus/testdata/corpus/case-1688.gap",
+    "internal/corpus/testdata/corpus/case-1688.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/positions.rs",
+    "rust/graph-core/src/edges/full_calls/variables.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/js_properties.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs"
+  ],
+  "agent": "Antigravity",
+  "model": "gemini-4-neon-high",
+  "turn_id": "1c0c191539f9",
+  "token_usage": {
+    "input_tokens": 653922,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 11207148,
+    "output_tokens": 84625,
+    "api_call_count": 76
+  },
+  "session_token_usage": {
+    "input_tokens": 653922,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 11207148,
+    "output_tokens": 84625,
+    "api_call_count": 76
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 1,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
