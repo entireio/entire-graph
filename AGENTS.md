@@ -78,7 +78,7 @@ entire graph unresolved --repo . --symbol NAME           # recorded calls not re
 entire graph entry-points --repo . [--kind route,main,job,tool]
 ```
 
-`unresolved` lists external, heuristic (provenance `AMBIGUOUS`) and multi-target calls; a call the graph could not attach to any target leaves no record and is not listed. `neighbors` and `impact` accept `--symbol` more than once, and JSON answers from `def`, `neighbors`, `impact` and these lookups carry `next_steps`.
+`unresolved` lists external, heuristic (provenance `AMBIGUOUS`) and multi-target calls; a call the graph could not attach to any target leaves no record and is not listed. `entire graph neighbors --symbol A --symbol B` answers several symbols in one call, as does `entire graph impact --symbol A --symbol B`, and JSON answers from `def`, `neighbors`, `impact` and these lookups carry `next_steps`.
 
 ### 📇 symbols — *definitions*
 Full stream of symbol records (stable `compound-v1` ID, kind, qualified name, source range, signature, language, container). This is a **bulk NDJSON stream of the whole repo**, filtered to the symbol record type — there is **no positional name argument** and no server-side name filter; grep the stream client-side, or prefer `query`/`neighbors` for a targeted single-symbol lookup.
@@ -145,7 +145,7 @@ provenance is marked in the note rather than in the version.
 **When:** ingesting the full graph into agent memory or a store such as Entire Brain, or exporting a navigation-oriented index to a SCIP consumer.
 
 ### 🧬 diff / analyze / commit / checkpoint — *what changed + risk*
-Entity-level change list (added / removed / renamed / signature-changed / body-changed / decoration-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out. `relation-diff` is the relation-level counterpart: relations added, removed or changed between `--base` (default `HEAD`) and `--head` (default the working tree).
+Entity-level change list (added / removed / renamed / signature-changed / body-changed / decoration-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out. `entire graph relation-diff --base A --head B` is the relation-level counterpart: relations added, removed or changed between two revisions, by default HEAD and the working tree.
 
 ```sh
 entire graph relation-diff --repo .                 # what uncommitted edits did to the relations
