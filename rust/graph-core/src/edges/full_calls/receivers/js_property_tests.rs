@@ -1552,3 +1552,174 @@ class Forms {
     assert_calls(&calls, "Forms.nestedFn", &[]);
     assert_calls(&calls, "Forms.control", &["Host.endGame"]);
 }
+
+#[test]
+fn typescript_optional_and_non_null_property_calls() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "svc.ts",
+            r#"
+import { GameRoom, Host } from './room';
+
+class Svc {
+    constructor(private Host: GameRoom) {}
+
+    opt() {
+        this.Host?.endGame();
+    }
+
+    bang() {
+        this.Host!.endGame();
+    }
+
+    plain() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "Svc.opt", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.bang", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.plain", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.direct", &["Host.endGame"]);
+}
+
+#[test]
+fn typescript_import_alias_property_and_inherited_receivers() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "same.ts",
+            r#"
+import { GameRoom as Room, Host } from './room';
+
+class Same {
+    constructor(private Host: Room) {}
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    local(room: Room) {
+        room.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+"#,
+        ),
+        (
+            "base.ts",
+            r#"
+import { GameRoom as Room } from './room';
+
+export class Base {
+    protected Host: Room;
+}
+"#,
+        ),
+        (
+            "sub.ts",
+            r#"
+import { Host } from './room';
+import { Base } from './base';
+
+class Sub extends Base {
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+"#,
+        ),
+        (
+            "base2.ts",
+            r#"
+import { GameRoom as Room } from './room';
+
+export class Base2 {
+    protected Host: Room;
+}
+
+class Sub2 extends Base2 {
+    disconnect() {
+        this.Host.endGame();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "Same.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Same.local", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Same.direct", &["Host.endGame"]);
+    assert_calls(&calls, "Sub.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Sub.direct", &["Host.endGame"]);
+    assert_calls(&calls, "Sub2.disconnect", &["GameRoom.endGame"]);
+}
+
+#[test]
+fn typescript_union_property_calls_reach_each_member() {
+    let calls = calls_full(&[
+        (
+            "room.ts",
+            r#"
+export class GameRoom {
+    endGame() {}
+}
+export class OtherRoom {
+    endGame() {}
+}
+export class Host {
+    static endGame() {}
+}
+"#,
+        ),
+        (
+            "svc.ts",
+            r#"
+import { GameRoom, OtherRoom, Host } from './room';
+
+class Svc {
+    constructor(private Host: GameRoom | OtherRoom) {}
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+
+class Nullable {
+    constructor(private Host: GameRoom | null) {}
+
+    disconnect() {
+        this.Host.endGame();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(
+        &calls,
+        "Svc.disconnect",
+        &["GameRoom.endGame", "OtherRoom.endGame"],
+    );
+    assert_calls(&calls, "Svc.direct", &["Host.endGame"]);
+    assert_calls(&calls, "Nullable.disconnect", &["GameRoom.endGame"]);
+}

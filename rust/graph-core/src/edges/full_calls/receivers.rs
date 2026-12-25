@@ -351,24 +351,57 @@ impl<'a> Calls<'a> {
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
     ) {
+        let root = name.split('.').next().unwrap();
+        let named_leaf =
+            hierarchy::last_segment(self.type_imports.lookup_name(source, Some(from), name));
+        let same_file = source.path == self.source.path;
+        let scanned = (js(&source.language) && !same_file && !self.named(named_leaf).any(is_type))
+            .then(|| {
+                let text = edge_source(source);
+                imports::scan(source, &text, self.modules, &mut |_| {})
+            });
+        let local_binding = same_file.then(|| self.bindings.get(root)).flatten();
+        let foreign_binding = scanned.as_ref().and_then(|bindings| bindings.get(root));
+        let alias_binding = local_binding.or(foreign_binding);
+        // Use the authored import spelling. Following a default export can
+        // rewrite `member` to the class name even when the local binding is
+        // not an `as` alias.
+        let imported = alias_binding
+            .filter(|b| !b.module && !b.js_namespace)
+            .and_then(|b| b.js_authored_member.as_deref())
+            .filter(|member| {
+                *member != root && *member != "default" && crate::unicode::capitalised(member)
+            });
+        let rewritten = imported
+            .filter(|_| js(&source.language) && !self.named(named_leaf).any(is_type))
+            .map(|member| {
+                if name == root {
+                    member.to_owned()
+                } else {
+                    format!("{member}{}", &name[root.len()..])
+                }
+            });
+        let lookup = rewritten.as_deref().unwrap_or(name);
         let candidates = self
             .named(hierarchy::last_segment(self.type_imports.lookup_name(
                 source,
                 Some(from),
-                name,
+                lookup,
             )))
             .filter(|s| is_type(s));
-        let choice = self.type_imports.choose(
-            source,
-            Some(from),
-            name,
-            if source.path == self.source.path {
-                self.bindings.get(name.split('.').next().unwrap())
-            } else {
-                None
-            },
-            candidates.clone(),
-        );
+        // Same-file TypeScript already constrains through the caller's
+        // imports. Cross-file lookups keep the previous unconstrained
+        // fallback unless an alias rewrite needs the declaring import.
+        let binding = if same_file {
+            local_binding
+        } else if rewritten.is_some() {
+            foreign_binding
+        } else {
+            None
+        };
+        let choice =
+            self.type_imports
+                .choose(source, Some(from), name, binding, candidates.clone());
         (choice, candidates)
     }
 
@@ -391,6 +424,23 @@ impl<'a> Calls<'a> {
             }
         }
         self.receiver_owner(idx, declaring, ty, method)
+    }
+    fn js_typed_owners(
+        &self,
+        idx: &Index<'_>,
+        declaring: &Symbol,
+        ty: &str,
+        method: Option<&str>,
+    ) -> Vec<&'a Symbol> {
+        let mut owners = Vec::new();
+        for member in ty.split('|').map(str::trim).filter(|part| !part.is_empty()) {
+            if let Some(owner) = self.js_property_owner(idx, declaring, member, method) {
+                if !owners.iter().any(|seen: &&Symbol| seen.id == owner.id) {
+                    owners.push(owner);
+                }
+            }
+        }
+        owners
     }
     // The bare-call scanner excludes names after a dot. Resolve a qualified
     // new expression as a type path, never as a call to its final identifier.
@@ -780,6 +830,10 @@ impl<'a> Calls<'a> {
         };
         let pattern = if javascript {
             js_receiver_calls()
+        } else if js_like {
+            re!(
+                r"([A-Za-z_$][a-zA-Z0-9_$]*)\s*!?\s*\??(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n;{}()]*>)?\s*(?:\?\.\s*)?\("
+            )
         } else if from.language == "C++"
             && stripped.contains("::")
             && idx.properties.contains_key(from.file_path.as_str())
@@ -1284,8 +1338,32 @@ impl<'a> Calls<'a> {
                 let Some((declaring, Some(ty))) = idx.js_property(&from.container_id, name) else {
                     continue;
                 };
-                let Some(owner) = self.js_property_owner(idx, declaring, ty, Some(call.method))
-                else {
+                let owners = self.js_typed_owners(idx, declaring, ty, Some(call.method));
+                if owners.len() > 1 {
+                    for owner in owners {
+                        if let Some((method, inherited)) = idx.lookup(&owner.id, call.method) {
+                            if method.id == from.id {
+                                continue;
+                            }
+                            let method = self.definition(method);
+                            let mut confidence: f64 = 0.8;
+                            let mut reason =
+                                "method call resolved via typed property receiver".to_owned();
+                            if inherited {
+                                confidence = confidence.min(0.82);
+                                reason.push_str(" (inherited from a base type)");
+                            }
+                            send(
+                                call,
+                                call.call(from, method, confidence, &reason, "type_inferred"),
+                                emit,
+                            );
+                        }
+                    }
+                    call.resolved = true;
+                    continue;
+                }
+                let Some(owner) = owners.into_iter().next() else {
                     continue;
                 };
                 (
@@ -1317,11 +1395,7 @@ impl<'a> Calls<'a> {
                     }
                     match &binding.kind {
                         BindingKind::Value(Some(ty)) => {
-                            let Some(owner) =
-                                self.js_property_owner(idx, from, ty, Some(call.method))
-                            else {
-                                continue;
-                            };
+                            let owners = self.js_typed_owners(idx, from, ty, Some(call.method));
                             let (score, why) = match binding.source {
                                 BindingSource::Parameter => {
                                     (0.83, "method call resolved via typed parameter receiver")
@@ -1332,6 +1406,40 @@ impl<'a> Calls<'a> {
                                 BindingSource::Local => {
                                     (0.85, "method call resolved via inferred receiver type")
                                 }
+                            };
+                            if owners.len() > 1 {
+                                for owner in owners {
+                                    if let Some((method, inherited)) =
+                                        idx.lookup(&owner.id, call.method)
+                                    {
+                                        if method.id == from.id {
+                                            continue;
+                                        }
+                                        let method = self.definition(method);
+                                        let mut confidence: f64 = score;
+                                        let mut reason = why.to_owned();
+                                        if inherited {
+                                            confidence = confidence.min(0.82);
+                                            reason.push_str(" (inherited from a base type)");
+                                        }
+                                        send(
+                                            call,
+                                            call.call(
+                                                from,
+                                                method,
+                                                confidence,
+                                                &reason,
+                                                "type_inferred",
+                                            ),
+                                            emit,
+                                        );
+                                    }
+                                }
+                                call.resolved = true;
+                                continue;
+                            }
+                            let Some(owner) = owners.into_iter().next() else {
+                                continue;
                             };
                             (&owner.id, score, why)
                         }
@@ -1344,9 +1452,42 @@ impl<'a> Calls<'a> {
                             else {
                                 continue;
                             };
-                            let Some(owner) =
-                                self.js_property_owner(idx, declaring, ty, Some(call.method))
-                            else {
+                            let owners =
+                                self.js_typed_owners(idx, declaring, ty, Some(call.method));
+                            if owners.len() > 1 {
+                                for owner in owners {
+                                    if let Some((method, inherited)) =
+                                        idx.lookup(&owner.id, call.method)
+                                    {
+                                        if method.id == from.id {
+                                            continue;
+                                        }
+                                        let method = self.definition(method);
+                                        let mut confidence: f64 = 0.8;
+                                        let mut reason =
+                                            "method call resolved via typed property receiver"
+                                                .to_owned();
+                                        if inherited {
+                                            confidence = confidence.min(0.82);
+                                            reason.push_str(" (inherited from a base type)");
+                                        }
+                                        send(
+                                            call,
+                                            call.call(
+                                                from,
+                                                method,
+                                                confidence,
+                                                &reason,
+                                                "type_inferred",
+                                            ),
+                                            emit,
+                                        );
+                                    }
+                                }
+                                call.resolved = true;
+                                continue;
+                            }
+                            let Some(owner) = owners.into_iter().next() else {
                                 continue;
                             };
                             (

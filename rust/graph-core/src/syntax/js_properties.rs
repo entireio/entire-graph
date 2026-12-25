@@ -209,6 +209,21 @@ fn extract_type_node(src: &[u8], node: Node) -> Option<String> {
             .field(b"name")
             .or_else(|| node.children().into_iter().next())
             .and_then(|name| extract_type_node(src, name)),
+        b"union_type" => {
+            let mut names = Vec::new();
+            for child in node.children() {
+                if let Some(name) = extract_type_node(src, child) {
+                    if !names.iter().any(|seen| seen == &name) {
+                        names.push(name);
+                    }
+                }
+            }
+            match names.len() {
+                0 => None,
+                1 => names.pop(),
+                _ => Some(names.join("|")),
+            }
+        }
         b"predefined_type" => None,
         _ => None,
     }
