@@ -114,6 +114,9 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 				// A parameter of each arity shadows the referred var, in
 				// both profiles.
 				"shadowed-arity CALLS unit",
+				// The alias decides the namespace: b.other's area is not
+				// the one called.
+				"total CALLS area",
 			},
 		},
 		{
@@ -149,6 +152,9 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 				"area CONSTRUCTS Shape.Circle",
 				// Other.hs imports only `area`.
 				"unlisted CONSTRUCTS Shape.Circle",
+				// S.Square is Geo.Shapes' constructor, not Extra's type.
+				"makeSquare USES_TYPE Square",
+				"makeSquare CONSTRUCTS Square",
 			},
 		},
 		{

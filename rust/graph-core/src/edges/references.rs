@@ -61,6 +61,44 @@ pub(super) fn kinds(kind: RefKind) -> &'static [&'static str] {
     }
 }
 
+/// The reference sites the tree-based passes decided, by caller and name:
+/// the declaration they resolved to, or `None` when an import named the
+/// scope and nothing in it matched. The ordinary name-only scan may not
+/// override such a decision with another declaration of the same name.
+#[derive(Default)]
+pub(crate) struct Decided {
+    sites: HashMap<(String, String), Option<String>>,
+}
+
+impl Decided {
+    pub(super) fn resolved(&mut self, from: &str, name: &str, to: &str) {
+        self.sites
+            .entry((from.to_owned(), name.to_owned()))
+            .or_insert_with(|| Some(to.to_owned()));
+    }
+
+    pub(super) fn withheld(&mut self, from: &str, name: &str) {
+        self.sites.insert((from.to_owned(), name.to_owned()), None);
+    }
+
+    /// A name-only call, construction or type use from a decided site to a
+    /// declaration other than the decided one.
+    pub(crate) fn drops(&self, r: &Relation) -> bool {
+        if self.sites.is_empty()
+            || r.resolution != "name_only"
+            || !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "USES_TYPE")
+        {
+            return false;
+        }
+        r.evidence.iter().any(|e| {
+            let name = e.detail.rsplit(['/', '.']).next().unwrap_or(&e.detail);
+            self.sites
+                .get(&(r.from_id.clone(), name.to_owned()))
+                .is_some_and(|decided| decided.as_deref() != Some(r.to_id.as_str()))
+        })
+    }
+}
+
 /// Emits the relations of one resolved reference once each. Structural
 /// relations belong to the full profile.
 pub(super) fn emit_reference<'a>(
@@ -69,8 +107,10 @@ pub(super) fn emit_reference<'a>(
     (from, to, kind, resolution): (&'a str, &'a Symbol, RefKind, &str),
     r: &Ref,
     emitted: &mut HashSet<(&'a str, &'a str, &'static str)>,
+    decided: &mut Decided,
     emit: &mut dyn FnMut(Relation),
 ) {
+    decided.resolved(from, &r.name, &to.id);
     for &relation in kinds(kind) {
         if !full && !matches!(relation, "CALLS" | "CONSTRUCTS") {
             continue;
@@ -217,7 +257,7 @@ pub(super) fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Op
     candidates.all(|s| s.id == first.id).then_some(first)
 }
 
-pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+pub(super) fn resolve(inv: &Inventory, decided: &mut Decided, emit: &mut dyn FnMut(Relation)) {
     let units: Vec<_> = inv
         .files
         .iter()
@@ -293,12 +333,12 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         let mut emitted = HashSet::new();
         for r in &u.facts.refs {
             let resolved = match u.family {
-                Family::Clojure => index.clojure(i, &imported, r),
+                Family::Clojure => index.clojure(i, &imported, r, decided),
                 Family::R => index.r(i, &reach, r),
                 Family::Proto => index.proto(i, &reach, r),
             };
             if let Some(resolved) = resolved {
-                emit_reference(u.file, inv.full, resolved, r, &mut emitted, emit);
+                emit_reference(u.file, inv.full, resolved, r, &mut emitted, decided, emit);
             }
         }
     }
@@ -392,6 +432,7 @@ impl<'a> Index<'a> {
         unit: usize,
         imported: &[Vec<usize>],
         r: &Ref,
+        decided: &mut Decided,
     ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
         let u = &self.units[unit];
         let wanted = |s: &Symbol| match r.kind {
@@ -452,7 +493,20 @@ impl<'a> Index<'a> {
             if u.facts.module.as_deref() == Some(r.qualifier.as_str()) {
                 units.push(unit);
             }
-            (named(&units)?, "import_resolved")
+            match named(&units) {
+                Some(s) => (s, "import_resolved"),
+                None => {
+                    // The qualifier names a namespace this file loads, and
+                    // nothing there matches: a same-named var elsewhere is
+                    // not the one called.
+                    if !units.is_empty() {
+                        if let Some(from) = caller(self.units[unit].file, r.offset) {
+                            decided.withheld(from, &r.name);
+                        }
+                    }
+                    return None;
+                }
+            }
         };
         if r.kind == RefKind::Call && resolution == "exact" && target.kind == "function" {
             // The ordinary call scan resolves function calls within a file.

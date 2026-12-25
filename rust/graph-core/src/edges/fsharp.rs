@@ -221,7 +221,12 @@ impl<'a> Project<'a> {
     /// IMPORTS for each `open`, and the union cases, base types and
     /// interfaces the syntax tree names, through the same scopes, opens and
     /// qualifier resolution as calls.
-    pub fn references(&self, inv: &'a Inventory, emit: &mut dyn FnMut(Relation)) {
+    pub fn references(
+        &self,
+        inv: &'a Inventory,
+        decided: &mut super::references::Decided,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let files: Vec<&File> = inv
             .files
             .iter()
@@ -266,6 +271,7 @@ impl<'a> Project<'a> {
                         resolved,
                         r,
                         &mut emitted,
+                        decided,
                         emit,
                     );
                 }

@@ -215,7 +215,12 @@ fn application(before: &str, after: &str) -> bool {
 
 /// IMPORTS for each import, and data constructors used in expressions,
 /// through the same import model as calls.
-pub(super) fn resolve(inv: &Inventory, modules: &Modules<'_>, emit: &mut dyn FnMut(Relation)) {
+pub(super) fn resolve(
+    inv: &Inventory,
+    modules: &Modules<'_>,
+    decided: &mut super::references::Decided,
+    emit: &mut dyn FnMut(Relation),
+) {
     let mut constructors: HashMap<&str, Vec<&Symbol>> = HashMap::new();
     let mut by_id: HashMap<&str, &Symbol> = HashMap::new();
     let mut module_of: HashMap<&str, &Facts> = HashMap::new();
@@ -251,8 +256,40 @@ pub(super) fn resolve(inv: &Inventory, modules: &Modules<'_>, emit: &mut dyn FnM
         let mut emitted = HashSet::new();
         for r in &facts.refs {
             let resolved = constructor(f, facts, &imports, r, &constructors, &by_id, &module_of);
-            if let Some(resolved) = resolved {
-                super::references::emit_reference(f, inv.full, resolved, r, &mut emitted, emit);
+            match resolved {
+                Some(resolved) => super::references::emit_reference(
+                    f,
+                    inv.full,
+                    resolved,
+                    r,
+                    &mut emitted,
+                    decided,
+                    emit,
+                ),
+                // A qualifier naming an imported module, with no such
+                // constructor there, withholds a same-named one elsewhere.
+                None if !r.qualifier.is_empty()
+                    && imports.imports.iter().any(|(i, files)| {
+                        !files.is_empty()
+                            && (i.alias.as_deref() == Some(r.qualifier.as_str())
+                                || i.spec == r.qualifier)
+                    }) =>
+                {
+                    let from = r
+                        .owner
+                        .as_deref()
+                        .and_then(|owner| {
+                            f.symbols.iter().find(|s| {
+                                s.kind == "function" && s.name == owner && s.container_id.is_empty()
+                            })
+                        })
+                        .map(|s| s.id.as_str())
+                        .or_else(|| super::references::caller(f, r.offset));
+                    if let Some(from) = from {
+                        decided.withheld(from, &r.name);
+                    }
+                }
+                None => {}
             }
         }
     }

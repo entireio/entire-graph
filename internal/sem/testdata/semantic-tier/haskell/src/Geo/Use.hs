@@ -2,6 +2,7 @@ module Geo.Use where
 
 import Geo.Shapes (Shape(..))
 import qualified Geo.Shapes as S
+import Extra hiding (Square)
 
 make :: Double -> Shape
 make r = Circle r

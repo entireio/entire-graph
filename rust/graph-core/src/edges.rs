@@ -86,6 +86,7 @@ pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
 mod references;
+pub(crate) use references::Decided;
 pub(crate) mod routes;
 mod ruby;
 pub(crate) mod scip;
@@ -204,7 +205,7 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
-    resolve_masked_with_sites(inv, emit, masks, handled, None)
+    resolve_masked_with_sites(inv, emit, masks, handled, None, &mut Decided::default())
 }
 
 pub(crate) fn resolve_masked_with_sites(
@@ -213,6 +214,7 @@ pub(crate) fn resolve_masked_with_sites(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
+    decided: &mut Decided,
 ) -> Vec<Diagnostic> {
     crate::gradle::resolve(inv, emit);
     crate::legacy::resolve(inv, emit);
@@ -220,9 +222,9 @@ pub(crate) fn resolve_masked_with_sites(
     crate::fallback::scripts::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
-    references::resolve(inv, emit);
+    references::resolve(inv, decided, emit);
     let haskell_modules = haskell::Modules::new(inv);
-    haskell::resolve(inv, &haskell_modules, emit);
+    haskell::resolve(inv, &haskell_modules, decided, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
@@ -413,7 +415,15 @@ pub(crate) fn resolve_masked_with_sites(
         }
     }
     let fsharp = fsharp::Project::new(inv);
-    fsharp.references(inv, emit);
+    fsharp.references(inv, decided, emit);
+    // From here the ordinary scans run. A name-only match may not replace
+    // a reference the tree-based passes decided with another declaration.
+    let downstream = emit;
+    let emit: &mut dyn FnMut(Relation) = &mut |r: Relation| {
+        if !decided.drops(&r) {
+            downstream(r)
+        }
+    };
     let pascal = crate::pascal::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
