@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/termsafe"
@@ -992,13 +992,9 @@ type searchQuery struct {
 	// wrote as explicit calls ("Type.method(...)") — a direct naming of the
 	// symbol the query is about.
 	dottedCallMentions []string
-	// typedTokens are the query's words as the caller spelled them, case
-	// kept; namedFiles and namedModules the files the query names by path
-	// (`billing.py`) or by dotted module path (`pkg.util.strings`, kept as
-	// `pkg/util/strings`), lowercased. See search_named.go.
-	typedTokens  []string
-	namedFiles   []string
-	namedModules []string
+	// searchNamedReading holds the words and files the query names outright
+	// (readSearchQuery, search_named.go).
+	searchNamedReading
 	// words holds only the terms the caller actually WROTE as words: the maximal
 	// alphanumeric runs of the raw query. It is deliberately not the term set —
 	// `terms` also contains camelCase/compound fragments and morphological variants
@@ -1039,6 +1035,11 @@ type searchCandidate struct {
 	// attachProseSectionUnits; it is what makes the prose unit of retrieval the SECTION rather than
 	// the file. Empty for code, and for prose whose file has no indexed symbols.
 	proseSection string
+	// neighborOf is the symbol ID of the exact-name match this candidate
+	// was raised beside (expandSameContainerNeighborCandidates) when the
+	// candidate itself matches no query term. capSearchNeighborsBelowSeeds
+	// keeps it below that match.
+	neighborOf string
 }
 
 type searchContentReadTracker struct {
@@ -1803,6 +1804,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// score that term overlap got right about the TEXT and wrong about the FIX SITE. See
 	// search_boilerplate.go.
 	applySearchBoilerplatePrior(candidates, q)
+	capSearchNeighborsBelowSeeds(candidates)
 	sortSearchCandidates(candidates)
 	candidates = collapseNearDuplicateCandidates(candidates)
 	if options.Ranking == "graph" {
@@ -5912,6 +5914,9 @@ func expandSameContainerNeighborCandidates(
 					continue
 				}
 				candidate.result.Signals = nil
+				if slices.Contains(seed.result.Signals, "exact-symbol") {
+					candidate.neighborOf = seed.result.SymbolID
+				}
 			}
 			// neighbor.StartLine is the meaningful focus point, but under a small
 			// options.MaxSnippetLines the emitted region above can be truncated to a window
@@ -5930,6 +5935,33 @@ func expandSameContainerNeighborCandidates(
 		out = out[:24]
 	}
 	return out
+}
+
+// capSearchNeighborsBelowSeeds keeps a neighbor that matches no query term
+// below the exact-name match it was raised beside. The neighbor's score is
+// derived from the match's score before the priors run, and a prior can
+// then lower the match (a one-line body reads as a reference declaration)
+// without lowering the neighbor, which would put a region the query does not
+// name above the one it names exactly.
+func capSearchNeighborsBelowSeeds(candidates []searchCandidate) {
+	var seeds map[string]float64
+	for index := range candidates {
+		if candidates[index].neighborOf == "" {
+			continue
+		}
+		if seeds == nil {
+			seeds = map[string]float64{}
+			for _, candidate := range candidates {
+				if id := candidate.result.SymbolID; id != "" && candidate.neighborOf == "" {
+					seeds[id] = max(seeds[id], candidate.score)
+				}
+			}
+		}
+		if seed, ok := seeds[candidates[index].neighborOf]; ok && candidates[index].score > 0.85*seed {
+			candidates[index].score = 0.85 * seed
+			candidates[index].baseScore = min(candidates[index].baseScore, candidates[index].score)
+		}
+	}
 }
 
 func sameContainerFlowSymbols(symbols []SymbolRecord, containerID string) []SymbolRecord {
@@ -6858,10 +6890,11 @@ func searchCompoundJoin(first, second string) (string, bool) {
 func buildSearchQuery(query string) searchQuery {
 	// Strip before anything reads the text, so terms, words and rawLower are all derived from
 	// the same URL-state-free query. SearchResponse.Query still echoes the caller's original.
-	query = stripSearchQueryURLState(query)
 	// One spelling of each letter: a voiced kana or an accented letter typed
-	// decomposed is the same word as its precomposed form.
-	query = norm.NFC.String(query)
+	// decomposed is the same word as its precomposed form. context reads
+	// task text through the same readSearchQuery.
+	reading := readSearchQuery(query)
+	query = reading.text
 	weights := map[string]float64{}
 	add := func(term string, weight float64) {
 		if len(term) < 2 || searchStopWords[term] {
@@ -6889,7 +6922,7 @@ func buildSearchQuery(query string) searchQuery {
 	// nothing — they are emphasis, not identifier structure — so fold the query before
 	// reading code-likeness out of it. A single-word query (`ENOENT`), any mixed-case query,
 	// and separator-bearing tokens (`MAX_SIZE` stays code-like after folding) are untouched.
-	rawTokens := searchQueryWordPattern.FindAllString(query, -1)
+	rawTokens := append([]string(nil), reading.typedTokens...)
 	if searchQueryIsShouted(rawTokens) {
 		for index := range rawTokens {
 			rawTokens[index] = strings.ToLower(rawTokens[index])
@@ -6956,13 +6989,8 @@ func buildSearchQuery(query string) searchQuery {
 		}
 	}
 	if len(weights) == 0 {
-		// A query of one-letter words (`f`, `x`) names a one-letter symbol:
-		// with nothing longer to go on, the letters are the terms.
-		for _, raw := range rawTokens {
-			if term := strings.ToLower(raw); utf8.RuneCountInString(term) == 1 &&
-				(unicode.IsLetter([]rune(term)[0]) || unicode.IsDigit([]rune(term)[0])) {
-				weights[term] = 1.0
-			}
+		for _, term := range searchOneLetterTerms(rawTokens) {
+			weights[term] = 1.0
 		}
 	}
 	originalTerms := make([]string, 0, len(weights))
@@ -7038,8 +7066,6 @@ func buildSearchQuery(query string) searchQuery {
 	}
 	rawLower := strings.ToLower(strings.TrimSpace(query))
 	wordSequence := searchQueryWordSequence(rawLower)
-	dottedCalls := dottedCallMentionsIn(query)
-	namedFiles, namedModules := searchQueryNamedPaths(searchQueryWordPattern.FindAllString(query, -1), dottedCalls)
 	return searchQuery{
 		raw:                   query,
 		rawLower:              rawLower,
@@ -7053,10 +7079,8 @@ func buildSearchQuery(query string) searchQuery {
 		wordSequence:          wordSequence,
 		matchableWords:        matchableQueryWords(wordSequence, termSet, nil),
 		identifierTokens:      identifierTokens,
-		dottedCallMentions:    dottedCalls,
-		typedTokens:           rawTokens,
-		namedFiles:            namedFiles,
-		namedModules:          namedModules,
+		dottedCallMentions:    dottedCallMentionsIn(query),
+		searchNamedReading:    searchNamedReading{typedTokens: rawTokens, namedFiles: reading.namedFiles, namedModules: reading.namedModules},
 	}
 }
 

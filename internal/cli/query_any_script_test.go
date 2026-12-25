@@ -20,16 +20,18 @@ var anyScriptRepoFiles = map[string]string{
 		"def получить_пользователя(user_id, users):\n    found = [user for user in users if user[\"id\"] == user_id]\n    return found[0] if found else None\n",
 	"app/tax.py": "def impôt(revenu, taux):\n    \"\"\"Calcule l'impôt sur le revenu.\"\"\"\n    montant = revenu * taux\n    return round(montant, 2)\n\n\n" +
 		"def total_rate(amount, factor):\n    scaled = amount * factor\n    return round(scaled, 2)\n",
-	"app/short.py":         "def f(x):\n    return x + 1\n\n\ndef g(y):\n    return f(y) * 2\n",
-	"app/parser.py":        "class Parser:\n    def parse(self, text):\n        return text.split()\n\n\ndef parser(text):\n    return Parser().parse(text)\n",
-	"pkg/__init__.py":      "",
-	"pkg/util/__init__.py": "",
-	"pkg/util/strings.py":  "def slugify(value):\n    return value.lower().replace(\" \", \"-\")\n",
-	"app/render.py":        "def render_page(template, context):\n    return template.format(**context)\n",
-	"README.md":            "# Demo\n\n## render_page\n\nThe render_page helper renders a page template.\n",
-	"app/billing.py":       "def charge_customer(customer, amount):\n    return customer.pay(amount)\n",
-	"app/payments.py":      "def charge_card(card, amount):\n    return card.charge(amount)\n\n\ndef billing_summary(amount):\n    return amount\n",
-	"app/resume.py":        "def resume(job):\n    return job.start()\n\n\ndef résumé(person):\n    return person.history()\n",
+	"app/short.py":           "def f(x):\n    return x + 1\n\n\ndef g(y):\n    return f(y) * 2\n",
+	"app/parser.py":          "class Parser:\n    def parse(self, text):\n        return text.split()\n\n\ndef parser(text):\n    return Parser().parse(text)\n",
+	"pkg/__init__.py":        "",
+	"pkg/util/__init__.py":   "",
+	"pkg/util/strings.py":    "def slugify(value):\n    return value.lower().replace(\" \", \"-\")\n",
+	"app/render.py":          "def render_page(template, context):\n    return template.format(**context)\n",
+	"README.md":              "# Demo\n\n## render_page\n\nThe render_page helper renders a page template.\n",
+	"app/billing.py":         "def charge_customer(customer, amount):\n    return customer.pay(amount)\n",
+	"app/payments.py":        "def charge_card(card, amount):\n    return card.charge(amount)\n\n\ndef billing_summary(amount):\n    return amount\n",
+	"app/strings_helpers.py": "def util_strings(values):\n    return [str(value).strip() for value in values]\n",
+	"app/invoices.py":        "def billing_invoice_total(billing_lines):\n    # billing totals for billing reports\n    billing_sum = sum(line.amount for line in billing_lines)\n    return billing_sum\n",
+	"app/resume.py":          "def resume(job):\n    return job.start()\n\n\ndef résumé(person):\n    return person.history()\n",
 }
 
 type anyScriptResult struct {
@@ -108,12 +110,10 @@ func TestQueryAnyScriptFirstResult(t *testing.T) {
 		{"render_page", "render_page", "app/render.py"},
 		// A question that names a file ranks that file first.
 		{"what does billing.py do", "charge_customer", "app/billing.py"},
-		// ASCII controls: the same first result as before this change.
-		{"charge_card", "charge_card", "app/payments.py"},
-		{"billing_summary", "billing_summary", "app/payments.py"},
-		{"slugify", "slugify", "pkg/util/strings.py"},
-		{"charge customer", "charge_customer", "app/billing.py"},
 		{"g", "g", "app/short.py"},
+		// An exact name outranks its same-file neighbour (main ranks impôt
+		// first here); TestQueryExactNameOutranksNeighbour covers the scripts.
+		{"total_rate", "total_rate", "app/tax.py"},
 	}
 	for _, head := range []bool{false, true} {
 		for _, tc := range cases {
@@ -289,6 +289,12 @@ func TestContextAnyScriptFirstSymbol(t *testing.T) {
 		{"получить пользователя", "получить_пользователя", "app/orders.py"},
 		{"impot", "impôt", "app/tax.py"},
 		{"render page", "render_page", "app/render.py"},
+		// The rules query applies, through the same code.
+		{"f", "f", "app/short.py"},
+		{"parser", "parser", "app/parser.py"},
+		{"Parser", "Parser", "app/parser.py"},
+		{"pkg.util.strings", "slugify", "pkg/util/strings.py"},
+		{"what does billing.py do", "charge_customer", "app/billing.py"},
 		// ASCII control.
 		{"charge customer", "charge_customer", "app/billing.py"},
 	} {
@@ -304,6 +310,94 @@ func TestContextAnyScriptFirstSymbol(t *testing.T) {
 		}
 		if len(response.Symbols) == 0 || response.Symbols[0].Name != tc.symbol || response.Symbols[0].FilePath != tc.file {
 			t.Errorf("context %q: symbols %+v, want %s in %s first", tc.task, response.Symbols, tc.symbol, tc.file)
+		}
+	}
+}
+
+// asciiControlRepoFiles is a fixture on which every query of
+// TestQueryASCIIControlsKeepMainFirstResult returned this first result on
+// main before this change: a ranking change must not move ordinary queries.
+var asciiControlRepoFiles = map[string]string{
+	"README.md":              "# Demo\n\n## render_page\n\nThe render_page helper renders a page template.\n",
+	"app/billing.py":         "def charge_customer(customer, amount):\n    return customer.pay(amount)\n",
+	"app/invoices.py":        "def billing_invoice_total(billing_lines):\n    # billing totals for billing reports\n    billing_sum = sum(line.amount for line in billing_lines)\n    return billing_sum\n",
+	"app/misc.py":            "def a_b_c(first, second, third):\n    combined = [first, second, third]\n    return \",\".join(str(part) for part in combined)\n\n\ndef load_user_profile(user_id, store):\n    record = store.get(user_id)\n    if record is None:\n        raise KeyError(user_id)\n    profile = {\"id\": user_id, \"name\": record[\"name\"]}\n    return profile\n\n\ndef مرحبا_بالعالم():\n    return 1\n\n\ndef get_用户(store):\n    users = store.all()\n    return [user for user in users if user.active]\n\n\ndef שלום_עולם():\n    return 2\n\n\ndef save_user_profile(profile, store):\n    store.put(profile[\"id\"], profile)\n    store.flush()\n    return profile\n\n\ndef สวัสดีโลก():\n    return 3\n\n\ndef delete_user_profile(user_id, store):\n    store.remove(user_id)\n    store.flush()\n    return user_id\n\n\ndef 你好世界():\n    return 4\n\n\ndef list_user_profiles(store):\n    profiles = store.all()\n    return sorted(profiles, key=lambda profile: profile[\"id\"])\n",
+	"app/parser.py":          "class Parser:\n    def parse(self, text):\n        return text.split()\n\n\ndef parser(text):\n    return Parser().parse(text)\n",
+	"app/payments.py":        "def charge_card(card, amount):\n    return card.charge(amount)\n\n\ndef billing_summary(amount):\n    return amount\n",
+	"app/render.py":          "def render_page(template, context):\n    return template.format(**context)\n",
+	"app/short.py":           "def f(x):\n    return x + 1\n\n\ndef g(y):\n    return f(y) * 2\n",
+	"app/strings_helpers.py": "def util_strings(values):\n    return [str(value).strip() for value in values]\n",
+	"internal/provider.go":   "package internal\n\n// Capabilities reports the provider capabilities as json: the languages it\n// parses and the relation types it emits.\nfunc Capabilities(languages []string) map[string][]string {\n\treturn map[string][]string{\"languages\": languages, \"relations\": nil}\n}\n\nfunc runCapabilities(languages []string) map[string][]string {\n\treturn Capabilities(languages)\n}\n",
+	"pkg/util/strings.py":    "def slugify(value):\n    return value.lower().replace(\" \", \"-\")\n",
+	"src/stream.rs":          "pub struct Writer;\n\nimpl Writer {\n    pub fn header(&mut self, languages: &[&str], full: bool) -> String {\n        #[derive(Debug)]\n        struct Header<'a> {\n            schema_version: &'a str,\n            languages: &'a [&'a str],\n            capabilities: &'a [&'a str],\n        }\n        let header = Header { schema_version: \"1\", languages, capabilities: &[] };\n        let json = format!(\"{:?}\", header);\n        if full { json } else { String::new() }\n    }\n}\n",
+}
+
+func TestQueryASCIIControlsKeepMainFirstResult(t *testing.T) {
+	repo := newRiskScopeRepo(t, asciiControlRepoFiles)
+	cases := []struct{ query, symbol, file string }{
+		// A prose word is not a name typed in exact case, and a struct field
+		// spelled like it is not lifted over the function.
+		{"capabilities json languages", "Capabilities", "internal/provider.go"},
+		{"capabilities", "Capabilities", "internal/provider.go"},
+		{"runCapabilities", "runCapabilities", "internal/provider.go"},
+		{"header languages", "header", "src/stream.rs"},
+		{"get_用户", "get_用户", "app/misc.py"},
+		{"load_user_profile", "load_user_profile", "app/misc.py"},
+		{"save user profile", "save_user_profile", "app/misc.py"},
+		{"delete_user_profile", "delete_user_profile", "app/misc.py"},
+		{"list user profiles", "list_user_profiles", "app/misc.py"},
+		{"a_b_c", "a_b_c", "app/misc.py"},
+		{"store flush profile", "save_user_profile", "app/misc.py"},
+		{"user profile store", "save_user_profile", "app/misc.py"},
+		{"join parts", "a_b_c", "app/misc.py"},
+		{"active users", "delete_user_profile", "app/misc.py"},
+		{"remove user", "delete_user_profile", "app/misc.py"},
+		{"charge_card", "charge_card", "app/payments.py"},
+		{"billing_summary", "billing_summary", "app/payments.py"},
+		{"charge customer", "charge_customer", "app/billing.py"},
+		{"charge customer amount", "charge_customer", "app/billing.py"},
+		{"card charge amount", "charge_card", "app/payments.py"},
+		{"charge the card", "charge_card", "app/payments.py"},
+		{"slugify", "slugify", "pkg/util/strings.py"},
+		{"slugify value", "slugify", "pkg/util/strings.py"},
+		{"render page template", "render_page", "app/render.py"},
+		{"render_page", "render_page", "app/render.py"},
+		{"split text", "Parser", "app/parser.py"},
+		{"parse text into words", "parse", "app/parser.py"},
+		{"Parser", "Parser", "app/parser.py"},
+		{"util_strings", "util_strings", "app/strings_helpers.py"},
+		{"billing invoice total", "billing_invoice_total", "app/invoices.py"},
+	}
+	for _, head := range []bool{false, true} {
+		for _, tc := range cases {
+			got, err := queryFirstResult(t, repo, head, tc.query)
+			if err != nil {
+				t.Errorf("query %q (head=%v): %v", tc.query, head, err)
+				continue
+			}
+			if got.SymbolName != tc.symbol || got.FilePath != tc.file {
+				t.Errorf("query %q (head=%v): first result %s in %s, want main's %s in %s",
+					tc.query, head, got.SymbolName, got.FilePath, tc.symbol, tc.file)
+			}
+		}
+	}
+}
+
+// A name typed exactly outranks a neighbour in its file that matches no query
+// term, in every script. Each exact name has a one-line body, which the
+// boilerplate prior lowers after its neighbours were scored beside it.
+func TestQueryExactNameOutranksNeighbour(t *testing.T) {
+	repo := newRiskScopeRepo(t, asciiControlRepoFiles)
+	for _, head := range []bool{false, true} {
+		for _, name := range []string{"مرحبا_بالعالم", "שלום_עולם", "สวัสดีโลก", "你好世界"} {
+			got, err := queryFirstResult(t, repo, head, name)
+			if err != nil {
+				t.Errorf("query %q (head=%v): %v", name, head, err)
+				continue
+			}
+			if got.SymbolName != name || got.FilePath != "app/misc.py" {
+				t.Errorf("query %q (head=%v): first result %s in %s, want the exact name", name, head, got.SymbolName, got.FilePath)
+			}
 		}
 	}
 }

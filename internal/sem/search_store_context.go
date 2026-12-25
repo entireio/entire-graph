@@ -11,8 +11,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 // The store context query is the surface a downstream consumer (Entire Brain's
@@ -92,10 +90,19 @@ var storeContextStopwords = map[string]struct{}{
 // Korean letters also yields its two-letter segments, as query reads them
 // (search_script.go).
 func storeContextTokens(task string) []string {
-	lower := strings.ToLower(norm.NFC.String(task))
-	fields := strings.FieldsFunc(lower, func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_')
-	})
+	return storeContextReadingTokens(readSearchQuery(task))
+}
+
+// storeContextReadingTokens is storeContextTokens over a reading that query
+// shares (readSearchQuery): its words split at punctuation, and its
+// one-letter words when nothing longer remains.
+func storeContextReadingTokens(reading searchQueryReading) []string {
+	var fields []string
+	for _, word := range reading.typedTokens {
+		fields = append(fields, strings.FieldsFunc(strings.ToLower(word), func(r rune) bool {
+			return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_')
+		})...)
+	}
 	seen := make(map[string]struct{}, len(fields))
 	var tokens []string
 	keep := func(token string) {
@@ -124,6 +131,9 @@ func storeContextTokens(task string) []string {
 				return tokens
 			}
 		}
+	}
+	if len(tokens) == 0 {
+		return searchOneLetterTerms(reading.typedTokens)
 	}
 	return tokens
 }
@@ -154,7 +164,8 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 	if relationsLimit <= 0 {
 		relationsLimit = defaultStoreContextRelationsLimit
 	}
-	tokens := storeContextTokens(task)
+	reading := readSearchQuery(task)
+	tokens := storeContextReadingTokens(reading)
 	if len(tokens) == 0 {
 		return SearchStoreContext{}, 0, fmt.Errorf("task %q yields no searchable tokens", task)
 	}
@@ -235,6 +246,11 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 				score += weight
 			}
 		}
+		if searchReadingNamesPath(reading.searchNamedReading, lowerPath) {
+			// A file the task names is a match by itself; liftNamedRanking
+			// ranks it first below.
+			score++
+		}
 		if score == 0 {
 			return nil
 		}
@@ -282,6 +298,11 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 			excludedIDs = []string{}
 		}
 	}
+	// The ranking rules query applies after scoring, through the same code.
+	liftNamedRanking(len(matched), func(index int) (string, string, string, *float64) {
+		symbol := &matched[index].symbol
+		return symbol.Name, symbol.Kind, symbol.FilePath, &symbol.Score
+	}, reading.searchNamedReading)
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].symbol.Score != matched[j].symbol.Score {
 			return matched[i].symbol.Score > matched[j].symbol.Score
