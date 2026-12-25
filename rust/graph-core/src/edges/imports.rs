@@ -899,6 +899,7 @@ pub(super) fn declarations<'a>(
                 }
                 "lua" | "luau" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
+                "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
                 "rs" => rust_use_pattern(),
                 _ => {

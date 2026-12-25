@@ -1,6 +1,0 @@
-syntax = "proto3";
-package other;
-
-message Money {
-  string amount = 1;
-}
