@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=4 relations=9 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 symbol C#:A.cs:type:BinOp 1-1 "public delegate int BinOp(int a, int b)"
@@ -12,5 +12,6 @@ DEFINES file:A.cs -> C#:A.cs:field:Calc.Op exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:Calc.Apply exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:type:BinOp exact 1 file/symbol
 PARAM_TYPE C#:A.cs:method:Calc.Apply -> C#:A.cs:type:BinOp exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Calc -> C#:A.cs:type:BinOp exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:Calc.Apply -> C#:A.cs:type:BinOp exact 0.85 file/symbol
-records sha256 46413b05397a42e0d0ce1e2f6a6c5ca1a452f302d721e5284d2bef000a634c69
+records sha256 44e61b872d1c61cf2451b84f227d38c487a7f4fb750c7bcb68d2256996cc29a4

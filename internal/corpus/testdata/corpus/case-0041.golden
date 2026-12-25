@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=52 relations=129 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=52 relations=134 partial_failures=0 completeness=ok
 languages Go=semantic Kotlin=semantic PHP=semantic Rust=semantic Swift=semantic
 file "a.go" Go
 file "a.kt" Kotlin
@@ -178,12 +178,17 @@ USES_TYPE Go:a.go:function:GoRun -> Go:a.go:type:GoRet exact 0.85 file/symbol
 USES_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoArg exact 0.85 file/symbol
 USES_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoImpl exact 0.85 file/symbol
 USES_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoRet exact 0.85 file/symbol
+USES_TYPE Go:a.go:type:GoImpl -> Go:a.go:type:GoArg exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:class:KtArg exact 0.85 file/symbol
 USES_TYPE Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtArg exact 0.85 file/symbol
 USES_TYPE Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtRet exact 0.85 file/symbol
+USES_TYPE PHP:a.php:class:PhImpl -> PHP:a.php:class:PhArg import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:PhImpl.run -> PHP:a.php:class:PhArg import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:PhImpl.run -> PHP:a.php:class:PhRet import_resolved 0.85 module/symbol
 USES_TYPE Rust:a.rs:function:rs_run -> Rust:a.rs:struct:RsArg exact 0.85 file/symbol
 USES_TYPE Rust:a.rs:function:rs_run -> Rust:a.rs:struct:RsRet exact 0.85 file/symbol
+USES_TYPE Rust:a.rs:struct:RsImpl -> Rust:a.rs:struct:RsArg exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:class:SwImpl -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwRet exact 0.85 file/symbol
-records sha256 a200aaae33c22a019bde21eefe79289b16a08458731dab41f5250bd8030dcd30
+records sha256 991e497f78a41e0ac15c62636493b5dca6b1b0e8ac9be02c55b3bcc286b2b8bc

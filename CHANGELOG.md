@@ -250,6 +250,10 @@ auto-generated notes on
 
 ### Fixed
 
+- Ruby method declarations such as `def initialize(amount)` no longer create
+  false `CALLS` edges from enclosing modules. The full profile still resolves
+  `Invoice.new` to `Invoice.initialize`.
+
 - Terraform `RESOURCE_DEPENDS_ON` edges stay inside the module directory
   that declares their target. `var.cidr` in one module no longer binds to a
   variable of the same name in another, and a resource reference no longer

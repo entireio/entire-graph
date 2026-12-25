@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=22 relations=47 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=22 relations=56 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "A.kt" Kotlin
 symbol Kotlin:A.kt:class:Tag 3-3 "annotation class Tag(val v: String)"
@@ -64,10 +64,19 @@ DEFINES file:A.kt -> Kotlin:A.kt:method:TwoArgs.constructor exact 1 file/symbol
 DEFINES file:A.kt -> Kotlin:A.kt:method:TwoArgs.g2 exact 1 file/symbol
 DEFINES file:A.kt -> Kotlin:A.kt:method:TwoBare.g1 exact 1 file/symbol
 DEFINES file:A.kt -> Kotlin:A.kt:method:TwoBareLines.g3 exact 1 file/symbol
+USES_TYPE Kotlin:A.kt:class:Obj -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Obj -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoArgs -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBareLines -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBareLines -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBare -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBare -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:function:top -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:function:top -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:interface:Iface -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:interface:Iface -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.g4 -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.g4 -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.g5 -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.g5 -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
-records sha256 696c169edb3b4b1285ed1595509789803331c23f5e13f4ee56406be48f02fb00
+records sha256 4743f6ae47a061dc09971ea1d0e4e812fde122ce399b7ee399f5cebc7ed46c60

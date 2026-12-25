@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=12 relations=25 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=12 relations=27 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Ann.kt" Kotlin
 file "User.kt" Kotlin
@@ -36,7 +36,9 @@ DEFINES file:User.kt -> Kotlin:User.kt:method:User.constructor exact 1 file/symb
 DEFINES file:User.kt -> Kotlin:User.kt:method:User.go exact 1 file/symbol
 PARAM_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:Ann.kt:class:Repo name_only 0.75 module/symbol
 PARAM_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:User.kt:class:Repo2 exact 0.85 file/symbol
+USES_TYPE Kotlin:User.kt:class:User -> Kotlin:Ann.kt:class:Entity name_only 0.75 module/symbol
+USES_TYPE Kotlin:User.kt:class:User -> Kotlin:Ann.kt:class:Repo name_only 0.75 module/symbol
 USES_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:Ann.kt:class:Repo name_only 0.75 module/symbol
 USES_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:User.kt:class:Repo2 exact 0.85 file/symbol
 USES_TYPE Kotlin:User.kt:method:User.go -> Kotlin:Ann.kt:class:Inject name_only 0.75 module/symbol
-records sha256 470cbe1526851634cfbd9a613167e82f5f7fee342186dfb9f24cfb4015129e5a
+records sha256 55e1851eded2a9614ecb707cb967f6d5f4b8d976890734f5c9f77af5a3ba1fcd

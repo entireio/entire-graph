@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=35 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=36 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Sources/Demo/Engine.swift" Swift
 file "Sources/Demo/main.swift" Swift
@@ -49,6 +49,7 @@ DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method
 DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.target exact 1 file/symbol
 DEFINES file:Sources/Demo/main.swift -> Swift:Sources/Demo/main.swift:function:topFn exact 1 file/symbol
 PARAM_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85 module/symbol
+USES_TYPE Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85 module/symbol
 USES_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85 module/symbol
 WRITES_FIELD Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:field:Caller.typed type_inferred 0.9 file/symbol
-records sha256 562afb731c90adc4206a47723d391311747ba113066f8c3b23d081ee0f04c20f
+records sha256 fbc06cdc4f04103066aacf0306466d86d6259e3bdc5ac40c81601e2b42af693d

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=17 relations=40 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=17 relations=41 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "oth/oth.go" Go
@@ -60,4 +60,5 @@ USES_TYPE Go:svc/svc.go:function:ViaParam -> Go:svc/svc.go:type:Greeter exact 0.
 USES_TYPE Go:svc/svc.go:method:Greeter.Greet -> Go:svc/svc.go:type:Greeter exact 0.85 file/symbol
 USES_TYPE Go:svc/svc.go:method:Logger.Log -> Go:svc/svc.go:type:Logger exact 0.85 file/symbol
 USES_TYPE Go:svc/svc.go:method:Server.Run -> Go:svc/svc.go:type:Server exact 0.85 file/symbol
-records sha256 88d942655df25c276cc02086c242efa49e108b7faef3c932bd9be27cbbeb3995
+USES_TYPE Go:svc/svc.go:type:Server -> Go:svc/svc.go:type:Logger exact 0.85 file/symbol
+records sha256 e4582a6d2b0508031414617aba695b3b60f2203a7e36faec5286f9dffcb7e7f7

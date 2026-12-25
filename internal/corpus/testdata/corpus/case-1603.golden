@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=27 relations=56 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=27 relations=57 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Helper.cs" C#
 file "Widget.cs" C#
@@ -85,5 +85,6 @@ INHERITS C#:Widget.cs:class:Ext -> external:type:Exception name_only 0.7 externa
 INHERITS C#:Widget.cs:class:Widget -> C#:Widget.cs:class:Base exact 0.7 file/symbol
 OVERRIDES C#:Widget.cs:method:Widget.Bar#sig:2110ccaa36ede6ea -> C#:Widget.cs:method:IFoo.Bar exact 0.85 module/symbol
 PARAM_TYPE C#:Widget.cs:method:Widget.Param -> C#:Helper.cs:class:Helper import_resolved 0.85 module/symbol
+USES_TYPE C#:Widget.cs:class:Widget -> C#:Helper.cs:class:Helper import_resolved 0.85 module/symbol
 USES_TYPE C#:Widget.cs:method:Widget.Param -> C#:Helper.cs:class:Helper import_resolved 0.85 module/symbol
-records sha256 a0beec2be8bd8b416c8da08cae3f77f846972ec59efa046c3de978a38f7c260a
+records sha256 6afc1c72064fb8f7e1d13df0f186c570ce678c31285bc58eed4201b6ebc15ff2

@@ -23,6 +23,7 @@ const (
 	SkipUnrecognizedExtension = "unrecognized_extension"
 	SkipSize                  = "size"
 	SkipMinified              = "minified"
+	SkipTemplate              = "template"
 )
 
 // SkippedPath is one path left out of the graph and why.
@@ -212,7 +213,7 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	}
 	for _, s := range newSkipReport(skipped, 0).Paths {
 		switch s.Reason {
-		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension, SkipSize, SkipMinified:
+		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension, SkipSize, SkipMinified, SkipTemplate:
 			add(s)
 		}
 	}
@@ -360,6 +361,8 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipSize, Detail: failure.Detail})
 		case "E_MINIFIED":
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipMinified, Detail: failure.Detail})
+		case "E_TEMPLATE":
+			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipTemplate, Detail: failure.Detail})
 		}
 	}
 	return skipped, sc, nil

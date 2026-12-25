@@ -8,8 +8,17 @@ extern "C" {
     fn ts_node_parent(n: Node) -> Node;
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static PARENT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Node {
     pub(super) fn parent(self) -> Option<Node> {
+        // ts_node_parent searches down from the root; the scope table's
+        // counting test asserts it never calls this.
+        #[cfg(test)]
+        PARENT_CALLS.with(|c| c.set(c.get() + 1));
         let n = unsafe { ts_node_parent(self) };
         (!n.id.is_null()).then_some(n)
     }
@@ -300,6 +309,8 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"class" if lang == Language::Haskell => Class,
         b"record_declaration" if matches!(lang, Language::Java | Language::CSharp) => Class,
+        // `@interface Audited` declares the annotation type `@Audited` uses.
+        b"annotation_type_declaration" if lang == Language::Java => Annotation,
         b"delegate_declaration" if lang == Language::CSharp => Type,
         b"mixin_declaration" if lang == Language::Dart => Trait,
         b"object_declaration" if lang == Language::Kotlin => Class,

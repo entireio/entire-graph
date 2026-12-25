@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=7 relations=19 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=7 relations=20 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/Attr/Deprecated.php" PHP
 file "src/Attr/Plain.php" PHP
@@ -28,7 +28,8 @@ IMPORTS file:src/Controller/Home.php -> file:src/Attr/Deprecated.php import_reso
 IMPORTS file:src/Controller/Home.php -> file:src/Attr/Plain.php import_resolved 0.87 module/file
 IMPORTS file:src/Controller/Home.php -> file:src/Attr/Route.php import_resolved 0.87 module/file
 RETURNS_TYPE PHP:src/Controller/Home.php:method:Home.ctl -> PHP:src/Attr/Plain.php:class:Plain import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Controller/Home.php:class:Home -> PHP:src/Attr/Deprecated.php:class:Deprecated import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Controller/Home.php:method:Home.ctl -> PHP:src/Attr/Plain.php:class:Plain import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Controller/Home.php:method:Home.index -> PHP:src/Attr/Route.php:class:Route import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Controller/Home.php:method:Home.index -> PHP:src/Controller/Home.php:class:Home import_resolved 0.85 module/symbol
-records sha256 c1127b256fc3524ccbeb9545402196f8480c0914e31ccc6a26303e0174ca2162
+records sha256 63316ac3e3d239f63dba9ee9040a9faa29e6f5495d547c816248460bffffe509

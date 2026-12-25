@@ -536,7 +536,7 @@ rendered, so a cached index has one too.
 The percentage is `100 × unique flagged source files / eligible source files`.
 The inclusive degradation threshold is 5%; status comparisons use integer counts
 without rounding. A file with several diagnostic categories or failures in both
-parser phases contributes once. `E_MINIFIED` and `E_FILE_TOO_LARGE` are intentional
+parser phases contributes once. `E_MINIFIED`, `E_FILE_TOO_LARGE` and `E_TEMPLATE` are intentional
 skips, excluded from the numerator and reported separately. Eligible skipped
 files remain in the denominator. Unsupported recognized source and source read
 failures count even when no file record could be emitted.
@@ -577,8 +577,10 @@ leaves out, with `total`, counts in `by_reason`, and a `paths` list of `path`,
 `nested_repository` (an untracked clone inside the checkout),
 `builtin_directory_rule` (`vendor`, `node_modules`, `third_party` and the other
 built-in dependency directories), `unrecognized_extension` (also a shared
-suffix such as `.cl` whose content is not the registered language), `size` and
-`minified`. Each path is counted once. Apart from size and minified skips, which
+suffix such as `.cl` whose content is not the registered language), `size`,
+`minified` and `template` (a YAML template, such as a Helm chart template, that
+is not YAML until rendered). Each path is counted once. Apart from size, minified
+and template skips, which
 keep a file record, and paths the ignore rules exclude (credential stores among
 them, which are never named), every committed tree entry is either a file
 record or a skipped path. `paths` holds at most 1000 entries, with

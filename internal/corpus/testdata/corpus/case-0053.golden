@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=31 relations=85 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=32 relations=89 partial_failures=0 completeness=ok
 languages C#=semantic Java=semantic Python=semantic TypeScript=semantic
 file "J.java" Java
 file "S.cs" C#
@@ -13,6 +13,7 @@ symbol Java:J.java:method:JProc.go 2-2 "void go()" qualified "JProc.go" in Java:
 symbol Java:J.java:class:JBase 3-3 "class JBase"
 symbol Java:J.java:class:JResult 4-4 "class JResult<T>"
 symbol Java:J.java:class:JClient 5-5 "class JClient"
+symbol Java:J.java:annotation:JMark 6-6 "@interface JMark"
 symbol Java:J.java:class:JImpl 7-11 "class JImpl extends JBase implements JProc"
 symbol Java:J.java:method:JImpl.go 8-8 "public void go()" qualified "JImpl.go" in Java:J.java:class:JImpl
 symbol Java:J.java:method:JImpl.build 9-10 "@JMark public JResult<JImpl> build(JClient c)" qualified "JImpl.build" in Java:J.java:class:JImpl
@@ -54,6 +55,7 @@ CONTAINS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:method:TsImpl.area exac
 CONTAINS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:method:TsImpl.id exact 1 file/symbol
 CONTAINS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:method:TsImpl.run exact 1 file/symbol
 DATA_FLOWS Python:m.py:class:PyResult -> Python:m.py:function:py_run exact 0.75 file/symbol
+DEFINES file:J.java -> Java:J.java:annotation:JMark exact 1 file/symbol
 DEFINES file:J.java -> Java:J.java:class:JBase exact 1 file/symbol
 DEFINES file:J.java -> Java:J.java:class:JClient exact 1 file/symbol
 DEFINES file:J.java -> Java:J.java:class:JImpl exact 1 file/symbol
@@ -115,13 +117,16 @@ RETURNS_TYPE Python:m.py:function:py_run -> Python:m.py:class:PyResult exact 0.8
 RETURNS_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsBox exact 0.85 file/symbol
 RETURNS_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsPayload exact 0.85 file/symbol
 USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsClient import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsMarkAttribute import_resolved 0.85 module/symbol
 USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsProc import_resolved 0.85 module/symbol
 USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsResult import_resolved 0.85 module/symbol
+USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:annotation:JMark import_resolved 0.85 module/symbol
 USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JClient import_resolved 0.85 module/symbol
 USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JImpl import_resolved 0.85 module/symbol
 USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JResult import_resolved 0.85 module/symbol
 USES_TYPE Python:m.py:function:py_run -> Python:m.py:class:PyPayload exact 0.85 file/symbol
 USES_TYPE Python:m.py:function:py_run -> Python:m.py:class:PyResult exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:class:TsPayload exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsBox exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsPayload exact 0.85 file/symbol
-records sha256 aa14b5b88d4f0e86142e705e357d5457580302a66635d170571987dbccf95f92
+records sha256 fc56133ee0d2b4f1845e82c1c67c8a2fbbf78d9fd778e0b72d25c56dd0024035

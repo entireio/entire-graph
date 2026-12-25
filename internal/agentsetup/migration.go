@@ -77,7 +77,10 @@ func preflightLegacy(root *os.Root, abs string) ([]string, error) {
 	}
 	return names, nil
 }
-func writeLegacy(root *os.Root, names []string) error {
+
+// writeLegacy replaces each legacy guide in names with the redirect. With a plan it records the
+// replacements instead (PlanInstall).
+func writeLegacy(root *os.Root, names []string, plan *Plan) error {
 	for _, name := range names {
 		// Recheck identity after materializing the canonical guide and before writes.
 		a, ea := statContainedFile(root, name)
@@ -88,6 +91,12 @@ func writeLegacy(root *os.Root, names []string) error {
 		// A redirect already in place (CRLF included) is not rewritten: a second setup keeps its
 		// inode.
 		if current, err := readContainedFile(root, name, int64(len(legacyRedirect))+1); err == nil && strings.ReplaceAll(string(current), "\r\n", "\n") == legacyRedirect {
+			continue
+		}
+		if plan != nil {
+			if err := plan.addFile(root, name); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := writeContainedFile(root, name, []byte(legacyRedirect), 0644); err != nil {
