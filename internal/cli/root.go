@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -705,12 +706,26 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		// repository-controlled pathnames and entity names, and a snapshot carries no
 		// source text, so a hostile PATHNAME is the only C1 these streams can hold.
 		out = termsafe.NewJSONWriter(out)
+		var encode func(any) error
 		if compact {
-			return sem.NewCompactSnapshotEncoder(out).Encode
+			encode = sem.NewCompactSnapshotEncoder(out).Encode
+		} else {
+			encoder := json.NewEncoder(out)
+			encoder.SetEscapeHTML(false) // match json.Marshal used elsewhere (no < escaping)
+			encode = encoder.Encode
 		}
-		encoder := json.NewEncoder(out)
-		encoder.SetEscapeHTML(false) // match json.Marshal used elsewhere (no < escaping)
-		return encoder.Encode
+		// The header names no absolute path: the stream's paths are all
+		// repository-relative, and a snapshot file must not disclose where the
+		// repository was checked out. capture still sees the real root, which
+		// the records cache checks before it stores an entry.
+		return func(record any) error {
+			if header, ok := record.(sem.SnapshotHeader); ok {
+				header.RepoRoot = sem.PortableRepoRoot
+				header.SchemaFeatures = withPortableRepoRootFeature(header.SchemaFeatures)
+				record = header
+			}
+			return encode(record)
+		}
 	}
 	encodeRecord := newRecordEncoder(contextChunkWriterFor(ctx, recordsOut))
 	if scipEncoder != nil {
@@ -718,7 +733,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		// is already validated, bounded and pinned to this snapshot's revision.
 		// Reading it here instead would run Git before the metadata preflight and
 		// touch the filesystem without the provider's guards.
-		options.ProjectVersion = scipEncoder.SetProjectVersion
+		scipEncoder.ConfigureSnapshot(&options)
 	}
 
 	// Targeted edge query: when --to/--from/--relation is set, emit only matching
@@ -811,7 +826,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 				matched, flags.To, flags.From, strings.Join(flags.Relation, ","))
 		}
 		if recordsCache != nil {
-			if records, cachedSummary, hit := recordsCache.Load(); hit {
+			if records, cachedSummary, hit := recordsCache.LoadPortable(); hit {
 				filtered, matched, ok := filterCachedEdgeRecords(records, flags)
 				if ok {
 					// Same wrap as the unfiltered hit below: escaping is idempotent, and an
@@ -877,7 +892,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	}
 
 	if recordsCache != nil {
-		if records, cachedSummary, hit := recordsCache.Load(); hit {
+		if records, cachedSummary, hit := recordsCache.LoadPortable(); hit {
 			// Replayed bytes need the same wrap the encoder below gets. This path does
 			// not go through encodeRecord at all, so a cache entry written before the
 			// C1 rule existed — or by any build that predates it — would stream the
@@ -1958,4 +1973,16 @@ func (ew *errCapturingWriter) Write(b []byte) (int, error) {
 		ew.err = err
 	}
 	return n, err
+}
+
+// withPortableRepoRootFeature announces, in an output header's sorted
+// schema_features, that its repo_root is sem.PortableRepoRoot rather than the
+// checkout path, so a consumer can tell it from a header written before.
+func withPortableRepoRootFeature(features []string) []string {
+	if slices.Contains(features, sem.PortableRepoRootFeature) {
+		return features
+	}
+	out := append(slices.Clone(features), sem.PortableRepoRootFeature)
+	slices.Sort(out)
+	return out
 }

@@ -343,7 +343,8 @@ class T(unittest.TestCase):
 
     def test_trailing_run_warning_is_not_injected(self):
         # query prints a run warning (sem.IsRunWarning) after its answer; it is not repository data.
-        for code in ("W_SEARCH_STORE_UNAVAILABLE", "W_CACHE_ENTRY_REBUILT", "W_SNAPSHOT_NOT_CACHED"):
+        for code in ("W_SEARCH_STORE_UNAVAILABLE", "W_CACHE_ENTRY_REBUILT", "W_SNAPSHOT_NOT_CACHED",
+                     "W_QUOTED_SOURCE_REWRITTEN: a.go"):
             answer = "1. a.go:1 X s=1\nfunc X() {}\n- warning " + code
             self.assertEqual(pc.clean(answer), "1. a.go:1 X s=1\nfunc X() {}", code)
         # A graph warning stays: only the run warnings are this run's own work.

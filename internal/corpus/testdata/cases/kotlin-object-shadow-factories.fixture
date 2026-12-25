@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Factories.kt" 2398
+file "Factories.kt" 3047
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -85,4 +85,20 @@ fun twoReceivers(flag: Boolean): Int {
         return Fallback.icon()
     }
 }
+fun makeFallback(): Fallback = Fallback
+fun <Fallback> genericCaller() {
+    val Fallback = makeFallback()
+    Fallback.icon()
+}
+class HoldsFactory {
+    val Fallback = makeFallback()
+    fun <Fallback> held() = Fallback.icon()
+}
+class DefaultFallback(val Fallback: Fallback = makeFallback()) {
+    fun <Fallback> defaulted() = Fallback.icon()
+}
+class Shelf<Fallback> { fun take(): Fallback = error("empty") }
+class BoundShelf<Fallback : Other> { fun take(): Fallback = error("empty") }
+fun fromShelf(s: Shelf<Other>) { val Fallback = s.take(); Fallback.icon() }
+fun fromBoundShelf(s: BoundShelf<Other>) { val Fallback = s.take(); Fallback.icon() }
 

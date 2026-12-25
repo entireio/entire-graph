@@ -76,6 +76,12 @@ impl<'a> Calls<'a> {
         // Unqualified, the nearest of the context class and its ancestors
         // that declares the name decides; top-level functions come last.
         let candidates: Vec<&Symbol> = match receiver {
+            // A resolved declaration (see below) names its owner by id.
+            Some(owner) if owner.contains(':') => self
+                .named(name)
+                .filter(callable)
+                .filter(|s| s.container_id == owner)
+                .collect(),
             Some(owner) => self
                 .named(name)
                 .filter(callable)
@@ -142,7 +148,64 @@ impl<'a> Calls<'a> {
         if generic {
             return String::new();
         }
-        base.to_owned()
+        // The return type is read where the factory is declared, once: a
+        // type parameter of its class is that parameter (its bound, or
+        // unknown), and any other name resolves through the factory's own
+        // file and imports. The result is the declaration's id, so the
+        // caller never looks the name up again in its own scope.
+        let class = function
+            .qualified_name
+            .rsplit_once('.')
+            .and_then(|(owner, _)| {
+                self.named(owner.rsplit('.').next().unwrap())
+                    .find(|s| s.id == function.container_id)
+            });
+        // The class header comes from its source: a symbol's signature can
+        // stop short of the type-parameter list.
+        let header = class.map(|c| {
+            self.modules
+                .file(&c.file_path)
+                .and_then(|f| f.content.get(c.source_start_byte..c.source_end_byte))
+                .map(|text| {
+                    let text = String::from_utf8_lossy(text);
+                    text.split('{').next().unwrap_or_default().to_owned()
+                })
+                .unwrap_or_else(|| c.signature.clone())
+        });
+        if header
+            .as_deref()
+            .is_some_and(|h| h.contains('<') && !h.contains('>') && h.contains(base))
+        {
+            return String::new();
+        }
+        let base = match header
+            .map(|h| super::kotlin::type_parameters(&h, true, |n| n == base))
+            .and_then(|parameters| parameters.get(base).cloned())
+        {
+            Some(bound) if bound.is_empty() => return String::new(),
+            Some(bound) => bound,
+            None => base.to_owned(),
+        };
+        self.nearest(idx, function, &base, None)
+            .map(|ty| ty.id.clone())
+            .unwrap_or_default()
+    }
+
+    /// The type a receiver's recorded type names: a resolved declaration id
+    /// from `kotlin_call_type`, or a name resolved from `origin`.
+    pub(super) fn receiver_owner(
+        &self,
+        idx: &Index<'_>,
+        origin: &Symbol,
+        ty: &str,
+        method: Option<&str>,
+    ) -> Option<&'a Symbol> {
+        if ty.contains(':') {
+            let qualified = ty.rsplit(':').next().unwrap_or_default();
+            let short = qualified.rsplit('.').next().unwrap_or_default();
+            return self.named(short).find(|s| s.id == ty);
+        }
+        self.nearest(idx, origin, ty, method)
     }
 
     pub(super) fn typed_members(

@@ -202,7 +202,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -222,14 +223,23 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	response.IndexLatencyMS = indexLatency.Milliseconds()
 	response.QueryLatencyMS = queryLatency.Milliseconds()
 	response.TotalLatencyMS = time.Since(totalStarted).Milliseconds()
+	// The rewrite warning is decided against the answer as rendered: only a
+	// file whose rewritten lines it shows is named.
 	switch flags.Format {
 	case "json":
+		response.Warnings = rewrites.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
 		err = encoder.Encode(response)
 	case "agent":
+		response.Warnings = rewrites.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeAgentNeighborsBounded(out, response, flags.MaxContextBytes)
+		}), false)
 		err = writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
 	case "text":
+		response.Warnings = rewrites.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeAgentNeighbors(out, response)
+		}), false)
 		err = writeAgentNeighbors(opts.Stdout, response)
 	default:
 		return fmt.Errorf("neighbors --format must be json, text, or agent, got %q", flags.Format)

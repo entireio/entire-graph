@@ -548,7 +548,63 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
     )
 }
 
+/// Each worker owns the generic-scope state of a stripe of files. Drain
+/// stripes in round-robin order so only the caller ever touches the reducer.
+/// Queue a bounded number of relations per worker, even for a large file.
+/// None terminates each file, including files that produced no relations.
+fn ordered_files<T: Send>(
+    states: &mut [T],
+    workers: usize,
+    emit: &mut dyn FnMut(Relation),
+    resolve: impl Fn(usize, &mut T, &mut dyn FnMut(Relation)) + Sync,
+) {
+    let n = states.len();
+    let workers = workers.min(n);
+    if workers < 2 {
+        for (i, state) in states.iter_mut().enumerate() {
+            resolve(i, state, emit);
+        }
+        return;
+    }
+    let mut stripes: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
+    for (i, state) in states.iter_mut().enumerate() {
+        stripes[i % workers].push((i, state));
+    }
+    std::thread::scope(|scope| {
+        let mut queues = Vec::new();
+        let resolve = &resolve;
+        for stripe in stripes {
+            let (tx, rx) = std::sync::mpsc::sync_channel(64);
+            queues.push(rx);
+            scope.spawn(move || {
+                for (i, state) in stripe {
+                    resolve(i, state, &mut |r| {
+                        let _ = tx.send(Some(r));
+                    });
+                    if tx.send(None).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        for queue in queues.iter().cycle().take(n) {
+            while let Some(r) = queue.recv().expect("signature worker stopped") {
+                emit(r);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    resolve_with_sites(inv, emit, None)
+}
+
+pub(crate) fn resolve_with_sites<'a>(
+    inv: &'a Inventory,
+    emit: &mut dyn FnMut(Relation),
+    site_sink: Option<&scip::Sink<'_>>,
+) {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -597,11 +653,16 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        for ((f, (bindings, annotations)), scopes) in files.iter().zip(&imports).zip(&mut scopes) {
+        let resolve_file = |i: usize,
+                            scopes: &mut Generics<'a>,
+                            emit: &mut dyn FnMut(Relation),
+                            site_sink: Option<&scip::Sink<'_>>| {
+            let f = files[i];
+            let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.
             // Keep the independent TESTS convention pass.
             if pass != 2 && f.language == "Visual Basic .NET" {
-                continue;
+                return;
             }
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
@@ -728,6 +789,15 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     };
                     let mut r = resolved_call(s, to, confidence, reason, scope, res);
                     r.kind = kind.into();
+                    if let Some(sink) = site_sink {
+                        scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                            _ if f.language != "Go" => spelling == to.name && qualified.is_none(),
+                            Some(module) => bindings
+                                .get(module)
+                                .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                            None => directory(&f.path) == directory(&to.file_path),
+                        });
+                    }
                     r.evidence.push(Evidence::symbol(
                         if test { "test_name" } else { "signature" },
                         s,
@@ -806,6 +876,19 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 }
             }
+        };
+        // Stream measured types directly to the writer, adjacent to the
+        // matching relation. Queuing site vectors would multiply the 4096
+        // site limit by the queue depth and worker count. Native resolution
+        // and the TESTS pass still use the ordered parallel queues.
+        if let Some(sink) = site_sink.filter(|_| pass != 2) {
+            for (i, state) in scopes.iter_mut().enumerate() {
+                resolve_file(i, state, emit, Some(sink));
+            }
+        } else {
+            ordered_files(&mut scopes, inv.workers, emit, |i, state, emit| {
+                resolve_file(i, state, emit, None)
+            });
         }
     }
 }
@@ -860,3 +943,34 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn signature_stripes_keep_file_order_and_scope_state() {
+    let mut states = [0; 11];
+    let counts = [145, 0, 92, 5, 0, 3, 65, 4, 0, 1, 100];
+    let mut actual = Vec::new();
+    for pass in 0..3 {
+        ordered_files(
+            &mut states,
+            4,
+            &mut |r| actual.push(r.flow_file),
+            |i, state, emit| {
+                assert_eq!(*state, pass);
+                *state += 1;
+                for _ in 0..counts[i] {
+                    emit(Relation {
+                        flow_file: i + 1,
+                        ..Default::default()
+                    });
+                }
+            },
+        );
+    }
+    assert_eq!(states, [3; 11]);
+    let expected: Vec<_> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &count)| std::iter::repeat_n(i + 1, count))
+        .collect();
+    assert_eq!(actual, expected.repeat(3));
+}

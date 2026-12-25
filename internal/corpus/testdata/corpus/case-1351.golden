@@ -1,4 +1,4 @@
-stats files=13 parsed=13 symbols=39 relations=74 partial_failures=0 completeness=ok
+stats files=13 parsed=13 symbols=39 relations=77 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/app/inner.rs" Rust
@@ -65,9 +65,12 @@ CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money
 CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:round_cents import_resolved 0.84 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.86 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/provider/billing.rs:method:Provider.total type_inferred 0.9 file/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/app/mod.rs:function:create_project import_resolved 0.86 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/provider/mod.rs:method:Provider.new import_resolved 0.86 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.spawn_call -> Rust:src/worker.rs:function:run import_resolved 0.84 module/symbol
-CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature name_only 0.68 workspace/symbol
+CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/jobs.rs:function:enqueue import_resolved 0.86 module/symbol
+CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
@@ -133,4 +136,4 @@ SIMILAR_TO Rust:src/app/inner.rs:function:helper -> Rust:src/other.rs:function:h
 SIMILAR_TO Rust:src/app/mod.rs:function:create_project -> Rust:src/other.rs:function:create_project pattern 1 workspace/symbol
 SIMILAR_TO Rust:src/money.rs:function:round_cents -> Rust:src/other.rs:function:round_cents pattern 1 workspace/symbol
 SIMILAR_TO Rust:src/provider/billing.rs:method:Provider.checkout_owner -> Rust:tests/mock.rs:method:Provider.checkout_owner pattern 1 workspace/symbol
-records sha256 86637e2a0e4813a84965b8205ec8f34358c49da651f787001382e37d10b78d77
+records sha256 6e9bda815e0a7ec724eb1fbcac7de2417a03cddcda5e711818912f243b03205f

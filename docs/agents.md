@@ -32,7 +32,10 @@ settings file:
   or another version's guide), the row says it overwrote edits.
 - `AGENTS.md`: the canonical cross-agent entry point. The command creates the
   file if absent, appends one managed block if no block exists, or replaces the
-  existing managed block while preserving other content.
+  existing managed block while preserving other content. Marker lines inside a
+  fenced (backtick or tilde) or indented Markdown code block are a sample of the
+  block, not the block: `setup` leaves them byte for byte and, if they are the
+  only markers, appends a real block after the file's content.
 - `CLAUDE.md`: a Claude Code entry point whose managed block is selected from
   the repository's existing instruction-file topology.
 
@@ -105,8 +108,13 @@ repository-local entry.
 
 On macOS/Linux the hook uses a POSIX shell wrapper. On Windows it explicitly
 selects PowerShell, with syntax supported by PowerShell 5.1 and later, so it does
-not require Git Bash. Both wrappers suppress an unavailable/older Graph binary's
-error and return success. See Claude's [hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
+not require Git Bash. The PowerShell wrapper starts `entire.exe` without a
+console window. For a command shim it runs PowerShell without a window and
+invokes the resolved shim there. Rerunning setup upgrades the previous
+generated PowerShell command in place and leaves custom commands alone.
+Both wrappers suppress errors from missing or older Graph binaries and
+return success. See [Windows verification](windows-verification.md) and
+[Claude’s hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
 
 The status line command setup writes, when chosen, is the bare
 `entire graph statusline` on every OS, with no `shell` key and no wrapper: on
@@ -242,8 +250,12 @@ The error names the file and the condition that blocked the run. To recover:
 2. Replace any directory or other non-regular target with a regular file, or
    move it aside if the instruction file should be created.
 3. In each regular file, keep either zero tokens for each managed marker family or exactly
-   one complete begin/end pair in that order. Reword marker strings shown in
-   examples or comments.
+   one complete begin/end pair in that order, counting only markers outside
+   fenced and indented code blocks. Markers shown in such a code block are left
+   alone; reword marker strings shown in inline code, HTML comments or block quotes.
+   A code fence that is never closed runs to the end of the file, so `setup`
+   refuses a marker inside one, or a block it would have to append inside one,
+   until the fence is closed.
 4. Preserve user-owned text outside the intended managed block.
 5. Rerun `entire graph setup --repo .` and confirm that each independent
    instruction file contains one managed block.

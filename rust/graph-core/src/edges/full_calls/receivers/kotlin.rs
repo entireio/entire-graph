@@ -6,6 +6,16 @@
 use super::*;
 use variables::{Shadow, Shadows, Types};
 
+// A type resolved at a factory's declaration (a declaration id) came from a
+// call; any other was written in the binding's own scope.
+fn provenance(ty: &str) -> Source {
+    if ty.contains(':') {
+        Source::Factory
+    } else {
+        Source::Local
+    }
+}
+
 fn items(list: &str) -> impl Iterator<Item = &str> {
     signature::top_level_items(list)
         .into_iter()
@@ -290,7 +300,7 @@ pub(in crate::edges::full_calls) fn shadows(
                 c.get(3).map(|m| m.as_str()),
                 &block[whole.end()..start],
             );
-            add(name, &ty, start..end, Source::Local);
+            add(name, &ty, start..end, provenance(&ty));
         } else if let Some(list) = c.get(2) {
             for item in items(list.as_str()) {
                 for (name, ty) in bound(item) {
@@ -348,7 +358,7 @@ pub(in crate::edges::full_calls) fn shadows(
                 let init = &header[h.get(0).unwrap().end()..];
                 let at = open + 1 + header.find("val").unwrap_or(0);
                 let ty = local_type(at, h.get(2).map(|m| m.as_str()), init);
-                add(name, &ty, header_end..end, Source::Local);
+                add(name, &ty, header_end..end, provenance(&ty));
             }
             _ => {}
         }

@@ -33,9 +33,9 @@ symbol TypeScript:web/src/toast.tsx:method:Runner.start.enqueue 7-7 "enqueue(x: 
 CALLS Rust:api/src/billing.rs:function:t2 -> Rust:api/src/billing.rs:method:Billing.destroy_inner exact 0.92 file/symbol
 CALLS Rust:api/src/billing.rs:method:Billing.billing_history -> Rust:api/src/billing.rs:method:Billing.checkout_owner type_inferred 0.9 file/symbol
 CALLS Rust:api/src/billing.rs:method:Billing.billing_history -> Rust:api/src/billing.rs:method:Billing.destroy_inner exact 0.92 file/symbol
-CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:enqueue name_only 0.68 workspace/symbol
-CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:worker name_only 0.68 workspace/symbol
-CALLS Rust:api/src/main.rs:function:main -> Rust:api/src/dispatch.rs:function:run name_only 0.68 workspace/symbol
+CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
+CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:worker import_resolved 0.84 module/symbol
+CALLS Rust:api/src/main.rs:function:main -> Rust:api/src/dispatch.rs:function:run import_resolved 0.86 module/symbol
 CONFIGURES TOML:api/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:api/Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
 CONFIGURES TOML:api/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
@@ -72,4 +72,4 @@ SIMILAR_TO TypeScript:web/src/toast.tsx:method:Runner.start -> TypeScript:web/sr
 TESTS Rust:api/src/billing.rs:function:t1 -> file:api/src/billing.rs exact 1 module/file
 TESTS Rust:api/src/billing.rs:function:t2 -> Rust:api/src/billing.rs:method:Billing.destroy_inner exact 0.92 file/symbol
 TESTS Rust:api/src/billing.rs:function:t2 -> file:api/src/billing.rs exact 1 module/file
-records sha256 f910732212f7020963e52e45fc26abe66bc1987eb14fb8e55edc0df7f2fa5d8e
+records sha256 b0fa6b1f6286783fe1cc39207f5428896d0a68e9887a091673b0e8d38fae71d8

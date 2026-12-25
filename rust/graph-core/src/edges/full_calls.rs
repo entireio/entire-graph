@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 
 mod direct;
 mod hierarchy;
+mod scope_chain;
 pub(super) use hierarchy::has_bases;
 mod nominal;
 mod python_calls;
 mod receivers;
+#[cfg(test)]
+mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use direct::{FromImports, PythonStars};
 pub(in crate::edges) use receivers::{php_mask, rank};
@@ -164,22 +167,28 @@ impl Calls<'_> {
         if matches!(lang, "C" | "C++" | "Go") {
             return self.scan(from, block, emit);
         }
-        if lang == "Python" {
-            self.python_calls(index, from, block, offset, emit);
-        } else {
-            self.direct(from, block, emit);
-        }
-        if let Some(from) = from {
-            async_calls(
-                from,
-                block,
-                |name, offsets| {
-                    let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
-                    self.targets_at(Some(from), name, false, sites.as_ref())
-                },
-                emit,
-            );
-        }
+        let direct = |emit: &mut dyn FnMut(Relation)| {
+            if lang == "Python" {
+                self.python_calls(index, from, block, offset, emit);
+            } else {
+                self.direct(from, block, offset, emit);
+            }
+        };
+        let Some(from) = from else {
+            return direct(emit);
+        };
+        scan_with_async(
+            from,
+            block,
+            offset,
+            self.sites,
+            direct,
+            |name, offsets| {
+                let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
+                self.targets_at(Some(from), name, false, sites.as_ref())
+            },
+            emit,
+        );
     }
 
     pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
@@ -206,6 +215,7 @@ impl Calls<'_> {
         block: &'b str,
         full: bool,
         emit: &mut dyn FnMut(Relation),
+        mut tokens: Option<&mut scip::Tokens>,
     ) -> BTreeMap<&'b str, bool> {
         let masked = receivers::php_mask(block);
         let (functions, mut constructors) = resolver::scan_php_names(block, &masked);
@@ -244,18 +254,27 @@ impl Calls<'_> {
                     .type_imports
                     .php_function_import(&self.source.path, at, name)
                 else {
+                    if let Some(tokens) = &mut tokens {
+                        if php_bare_call(&masked, site) {
+                            tokens.push(name, site);
+                        }
+                    }
                     names.insert(name, false);
                     continue;
                 };
                 // Do not send a qualified use back to direct name resolution:
                 // it would see the same import without the site's qualifier.
-                if !php_bare_call(&masked, site)
-                    || !imported.insert((name, spec))
-                    || self.skip_name(from, name, block)
-                {
+                if !php_bare_call(&masked, site) {
+                    continue;
+                }
+                let first = imported.insert((name, spec));
+                if (!first && self.sites.is_none()) || self.skip_name(from, name, block) {
                     continue;
                 }
                 let Some(to) = self.modules.php_function(spec) else {
+                    if !first {
+                        continue;
+                    }
                     if let (Some(from), Some(path)) =
                         (from.filter(|_| full), imports::php_function_path(spec))
                     {
@@ -269,13 +288,25 @@ impl Calls<'_> {
                 };
                 to
             };
-            if !seen.insert((name, &to.id))
-                || self.skip_name(from, name, block)
-                || from.is_some_and(|s| s.id == to.id)
-            {
+            if self.skip_name(from, name, block) || from.is_some_and(|s| s.id == to.id) {
+                continue;
+            }
+            let first = seen.insert((name, &to.id));
+            if !first && self.sites.is_none() {
                 continue;
             }
             let mut relation = self.php_target(from, name, to, kind);
+            if let Some(sites) = self.sites {
+                let terminal = name.rsplit('\\').next().unwrap();
+                sites.token(
+                    &relation,
+                    terminal,
+                    from.map_or(0, |s| s.source_start_byte) + site + name.len() - terminal.len(),
+                );
+            }
+            if !first {
+                continue;
+            }
             if full {
                 if let Some(from) = from {
                     evidence(&mut relation, from, "call_site", name);
@@ -375,7 +406,13 @@ impl Calls<'_> {
         targets
     }
 
-    fn direct(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn direct(
+        &self,
+        from: Option<&Symbol>,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
         let template = (lang == "Rust")
@@ -385,14 +422,33 @@ impl Calls<'_> {
         let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
+        let mut tokens = self.sites.map(|_| scip::Tokens::default());
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
-            self.php_names(from, block, true, emit)
+            self.php_names(from, block, true, emit, tokens.as_mut())
         } else {
-            resolver::scan_names_with_sites(block, js(lang), lang == "Dart", false, sites.as_mut())
+            // These grammars have their own call syntax. Their dedicated
+            // passes distinguish commands and forms from declarations.
+            let bare = match lang {
+                "Clojure" | "ClojureScript" | "SQL" | "Bash" | "Zsh" => None,
+                _ => tokens.as_mut(),
+            };
+            resolver::scan_names_with_sites(
+                block,
+                js(lang),
+                lang == "Dart",
+                false,
+                sites.as_mut(),
+                bare,
+            )
         };
-        call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        call_forms::extend(
+            lang,
+            julia_mask.as_deref().unwrap_or(block),
+            &mut names,
+            tokens.as_mut(),
+        );
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
             // Inside the scope of a Kotlin parameter or local named like a
@@ -458,13 +514,22 @@ impl Calls<'_> {
             ruby::suffixes(block, &mut names);
         }
         if from.is_some() && matches!(lang, "Bash" | "Zsh") {
-            shell::scan(block, &mut names);
+            shell::scan(block, &mut names, tokens.as_mut());
         }
         let rust;
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
             for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
-                names.insert(c.get(1).unwrap().as_str(), false);
+                let name = c.get(1).unwrap();
+                if let Some(tokens) = &mut tokens {
+                    tokens.push(name.as_str(), name.start());
+                }
+                names.insert(name.as_str(), false);
+            }
+            // Emit path calls before bare names: the first edge to a target
+            // is the one kept, and a path names its module.
+            if let Some(from) = from {
+                self.rust_paths(from, &rust, offset, emit);
             }
         }
         if let Some(extra) = self
@@ -479,6 +544,22 @@ impl Calls<'_> {
         for (name, callback_only) in names {
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
+                    if let Some(output) = self.sites {
+                        if let Some(offsets) = self
+                            .js
+                            .get(self.source.path.as_str())
+                            .and_then(|scan| scan.call_sites.as_ref())
+                            .and_then(|owners| owners.get(id))
+                            .and_then(|names| names.get(name))
+                        {
+                            output.record_offsets(
+                                &r,
+                                name.rsplit('.').next().unwrap(),
+                                0,
+                                offsets.iter().copied(),
+                            );
+                        }
+                    }
                     self.call_site(&mut r, from, name);
                     emit(r)
                 });
@@ -504,6 +585,16 @@ impl Calls<'_> {
                             "exact",
                         );
                         evidence(&mut r, from, "call_site", name);
+                        if let Some(output) = self.sites {
+                            julia::record(
+                                self.source,
+                                output,
+                                std::slice::from_ref(&r),
+                                name,
+                                offset,
+                                block,
+                            );
+                        }
                         emit(r);
                         continue;
                     }
@@ -519,7 +610,81 @@ impl Calls<'_> {
             if targets.is_empty() && !shadowed {
                 if let (Some(from), Some(binding)) = (from, self.bindings.get(name)) {
                     for module in &binding.raw {
-                        external(from, module, name, name, emit)
+                        external(from, module, name, name, &mut |edge| {
+                            if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
+                                // A merged import cannot identify which module a
+                                // particular argument or call belongs to.
+                                if binding.raw.len() == 1 {
+                                    if js(lang) {
+                                        output.javascript(&edge, name, offset, tokens, None);
+                                    } else {
+                                        output.record(&edge, name, offset, tokens);
+                                    }
+                                }
+                            }
+                            emit(edge)
+                        })
+                    }
+                }
+            }
+            if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
+                if let Some(scope) = self.scoped_use(from, name) {
+                    let mut groups = HashMap::<_, Vec<usize>>::new();
+                    let mut omitted = 0;
+                    for &pos in tokens.offsets(name) {
+                        if let Some(binding) = scope.binding_at(pos) {
+                            groups.entry(binding).or_default().push(pos);
+                        } else if !output.excluded(offset + pos) {
+                            omitted += 1;
+                        }
+                    }
+                    // Resolve once per distinct binding, not once per
+                    // candidate/occurrence pair. Never create a new edge.
+                    let known: HashMap<_, _> = targets.iter().map(|r| (&r.to_id, r)).collect();
+                    for offsets in groups.into_values() {
+                        let selected = scope.at(&offsets[..1]);
+                        let mut found = false;
+                        for candidate in self.targets_at(from, name, false, Some(&selected)) {
+                            if let Some(target) = known.get(&candidate.to_id) {
+                                if callback_only && target.kind == "CONSTRUCTS" {
+                                    continue;
+                                }
+                                output.record_offsets(
+                                    target,
+                                    name,
+                                    offset,
+                                    offsets.iter().copied().filter(|&pos| {
+                                        target.kind != "CONSTRUCTS" || !tokens.callback(pos)
+                                    }),
+                                );
+                                found = true;
+                            }
+                        }
+                        if !found {
+                            omitted += offsets.len();
+                        }
+                    }
+                    if let Some(first) = targets
+                        .iter()
+                        .find(|target| !callback_only || target.kind != "CONSTRUCTS")
+                    {
+                        output.omit(first, omitted);
+                    }
+                } else if lang == "Julia" {
+                    julia::record(self.source, output, &targets, name, offset, block);
+                } else {
+                    for r in &targets {
+                        if callback_only && r.kind == "CONSTRUCTS" {
+                            continue;
+                        }
+                        if matches!(lang, "JavaScript" | "TypeScript") {
+                            let target = self.file.get(name).and_then(|items| {
+                                items.iter().copied().find(|sym| sym.id == r.to_id)
+                            });
+                            output.javascript(r, name, offset, tokens, target);
+                        } else {
+                            output.record(r, name, offset, tokens);
+                        }
                     }
                 }
             }
@@ -539,6 +704,42 @@ impl Calls<'_> {
             }
         }
     }
+}
+
+// Measured exports identify candidate async calls first so the direct
+// resolver can validate them before truncation. Keep the native relation
+// order and leave unmeasured scans on their original streaming path.
+pub(super) fn scan_with_async(
+    from: &Symbol,
+    block: &str,
+    offset: usize,
+    output: Option<&scip::Sites<'_>>,
+    direct: impl FnOnce(&mut dyn FnMut(Relation)),
+    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let Some(output) = output else {
+        direct(emit);
+        return async_calls(from, block, targets, emit);
+    };
+    let mut delayed = Vec::new();
+    async_calls(
+        from,
+        block,
+        |name, offsets| {
+            let resolved = targets(name, offsets);
+            for target in &resolved {
+                output.expect_async(target, name, offset, offsets);
+            }
+            resolved
+        },
+        &mut |edge| delayed.push(edge),
+    );
+    if delayed.is_empty() {
+        return direct(emit);
+    }
+    output.validate_async(|| direct(emit));
+    delayed.into_iter().for_each(emit);
 }
 
 pub(super) fn async_calls(

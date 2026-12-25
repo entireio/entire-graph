@@ -40,6 +40,11 @@ pub struct Entity {
     pub kind: String,
     pub name: String,
     pub signature: String,
+    /// The signature as written when `signature` shows redacted values. The
+    /// ID digest of an overloaded name is taken over this one, so redaction
+    /// never re-keys a symbol.
+    #[serde(skip)]
+    pub id_signature: Option<Box<str>>,
     pub start_line: usize,
     pub end_line: usize,
     pub body_hash: String,
@@ -73,7 +78,7 @@ pub struct Diagnostic {
 #[derive(Default, Debug)]
 pub struct Parsed {
     pub legacy: Option<Box<crate::legacy::References>>,
-    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
@@ -153,7 +158,7 @@ pub struct File {
     #[serde(skip)]
     pub legacy: Option<Box<crate::legacy::References>>,
     #[serde(skip)]
-    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
     #[serde(skip)]
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     #[serde(skip)]

@@ -194,6 +194,9 @@ type changeParseResponse struct {
 		}
 	}
 	Failures, Warnings []struct{ Code, Detail string }
+	// Written holds, per entity, a digest of the signature as written when
+	// the shown one redacts values, empty otherwise.
+	Written []string
 	// Change holds comment- and whitespace-insensitive keys, one per entity.
 	Change *struct {
 		Module   string
@@ -290,6 +293,9 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		}
 		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(decoded) {
 			e.similaritySource = decoded[item.Start:item.End]
+		}
+		if len(reply.Written) == len(reply.Entities) {
+			e.writtenSignature = reply.Written[i]
 		}
 		if keys := reply.Change; keys != nil && len(keys.Entities) == len(reply.Entities) {
 			key := keys.Entities[i]

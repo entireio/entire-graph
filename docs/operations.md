@@ -136,8 +136,10 @@ with the checkout's IDs. `graph context` can also translate the shared
 store's IDs when that checkout has no separate store yet.
 
 A provider-record entry binds the same graph-shaping inputs plus the exact
-commit and output mode, keyed on the full repository key; its header line's
-`repo_root` is restamped for the checkout replaying it. Exact commit identity is required because the cached
+commit and output mode, keyed on the full repository key. Its header line's
+`repo_root` is the portable `"."` (see
+[snapshot-format.md](snapshot-format.md)); an entry an earlier build stored with
+an absolute root is rewritten to `"."` when it is replayed. Exact commit identity is required because the cached
 opaque NDJSON header records it; unlike a structured search snapshot, that
 stream cannot be safely restamped on a same-tree cache hit.
 Full-profile record entries also bind the captured co-change evidence from the
@@ -229,7 +231,19 @@ store publication or repair. Setup, inventory and finalization are outside
 these intervals. Run `python3 scripts/benchmark-commit-index.py` after
 `mise run build` to compare a one-line commit and a branch switch against
 forced builds in a disposable clone. The edit must take at most two thirds
-of the cold index time.
+of the cold index time. Its store publication must take less than one fifth
+of the corresponding forced publication.
+
+The index summary reports SQLite publication in `store_publication`. A
+`full` write builds every file, external, symbol and relation. The optional
+`reason` identifies the fallback, including an error if a transaction failed. An
+`incremental` write starts from a private copy of a compatible preceding
+store and updates changed records in snapshot order. `records_written`
+counts new or replacement rows, `records_kept` counts unchanged rows,
+and `records_deleted` includes the old rows of replacements. Counts
+exclude metadata and SQL indexes. A `cache_hit` leaves the store alone.
+`disabled`, `skipped` and `failed` report why no store was published.
+See the [store contract](store-contract.md) for the fallback rules.
 
 A `--head` answer from `query`, `def`, `explain`, `neighbors` or `impact`
 names each file it located or quoted that differs in the working tree, with
@@ -240,6 +254,15 @@ verification does: it runs no Git status or conversion filter, and a
 line-ending-only difference does not count. It compares at most 512 files
 and 64 MiB per answer; files it could not compare are counted in one
 `W_HEAD_DRIFT_UNCHECKED` run warning.
+
+`def`, `neighbors` and `impact` also add the run warning
+`W_QUOTED_SOURCE_REWRITTEN`, one per file, when the source they quote from
+that file was rewritten before it was shown: credential values masked, bidi
+controls or chat-template tokens neutralised (see
+[trust-and-security.md](trust-and-security.md)). Like the drift warnings it
+is printed after the text or agent answer and never counts toward coverage;
+the quoted lines are then not the file's own bytes, so read the file before
+using one as an edit anchor.
 
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
@@ -272,6 +295,10 @@ The Rust companion, Git and native parsers also consume memory. A single
 large input or the retained graph can exceed available RAM. When the OS
 cannot supply a memory estimate, Graph keeps its usual scheduling and GC
 settings.
+
+The native resolver shares the parser worker budget. See the [resolution pass
+order and benchmark](resolution.md) for dependencies, concurrent work and
+output ordering.
 
 For full-profile NDJSON exports with the Rust engine, the CLI streams
 symbols and keeps a smaller lookup of the source fields needed for

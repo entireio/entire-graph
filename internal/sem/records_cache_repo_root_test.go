@@ -128,3 +128,37 @@ func TestProviderRecordsCacheReplaysAcrossCheckoutsNamedLikeTheField(t *testing.
 		t.Fatalf("replayed stream:\n%s\nwant:\n%s", records, want)
 	}
 }
+
+// TestProviderRecordsLoadPortableNamesNoCheckout: command output replays a
+// header whose repo_root is PortableRepoRoot. An entry stored with the
+// checkout's absolute path (by an earlier build) is rewritten on the way out,
+// and an entry stored with the portable root replays unchanged in another
+// worktree of the same scope, which Load still serves with no restamp.
+func TestProviderRecordsLoadPortableNamesNoCheckout(t *testing.T) {
+	first, second := scopeWorktrees(t)
+	firstPkg, secondPkg := filepath.Join(first, "pkg"), filepath.Join(second, "pkg")
+	symbol := map[string]string{"record_type": "symbol", "path": "a.go"}
+
+	cacheDir := t.TempDir()
+	header := storeScopeRecords(t, firstPkg, cacheDir)
+	transaction, _, hit := loadScopeRecords(t, secondPkg, cacheDir)
+	if !hit {
+		t.Fatal("control: the second worktree missed the first one's entry")
+	}
+	portable, _, hit := transaction.LoadPortable()
+	if !hit {
+		t.Fatal("an entry stored with an absolute root was not served as portable output")
+	}
+	header.RepoRoot = PortableRepoRoot
+	if want := encodeRecordStreamForTest(t, header, symbol); !bytes.Equal(portable, want) {
+		t.Fatalf("portable stream:\n%s\nwant:\n%s", portable, want)
+	}
+
+	records := encodeRecordStreamForTest(t, header, symbol)
+	for _, root := range []string{firstPkg, secondPkg} {
+		replayed, ok := restampProviderRecordsRepoRoot(records, root, secondPkg)
+		if !ok || !bytes.Equal(replayed, records) {
+			t.Fatalf("a portable header restamped from %s: ok=%v\n%s", root, ok, replayed)
+		}
+	}
+}

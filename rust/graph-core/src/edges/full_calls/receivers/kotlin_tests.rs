@@ -532,7 +532,7 @@ fn a_constructor_call_outside_a_binding_scope_still_constructs() {
 
 #[test]
 fn a_call_types_a_binding_only_through_its_own_unique_declared_return() {
-    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun makeOther(): Other = Other()\nfun makeThird(): Third = Third()\nfun noType() = Other()\nfun pick(x: Int): Other = Other()\nfun pick(x: String): Third = Third()\nfun <T> same(x: T): T = x\nfun maybe(): Other? = null\nobject Factory { fun create(): Other = Other() }\nfun twoLocals(a: Boolean): Int {\n    if (a) {\n        val Fallback = makeOther()\n        return Fallback.icon()\n    } else {\n        val Fallback = makeThird()\n        return Fallback.icon()\n    }\n}\nfun nestedRedeclared(): Int {\n    val Fallback = makeOther()\n    run {\n        val Fallback = makeThird()\n        Fallback.icon()\n    }\n    return Fallback.icon()\n}\nfun overloaded() { val Fallback = pick(1); Fallback.icon() }\nfun genericLocal() { val Fallback = same(Other()); Fallback.icon() }\nfun untyped() { val Fallback = noType(); Fallback.icon() }\nfun nullable() { val Fallback = maybe(); Fallback?.icon() }\nfun qualifiedFactory() { val Fallback = Factory.create(); Fallback.icon() }\nfun chained() { val Fallback = makeOther().let { it }; Fallback.icon() }\nfun control() = Fallback.icon()\nclass Props {\n    val Fallback = Factory.create()\n    fun prop() = Fallback.icon()\n}\nclass PropsUntyped {\n    val Fallback = noType()\n    fun untyped() = Fallback.icon()\n}\nclass PropsOverloaded {\n    val Fallback = pick(1)\n    fun over() = Fallback.icon()\n}\nclass PropsGeneric {\n    val Fallback = same(Other())\n    fun gen() = Fallback.icon()\n}\nclass Defaults(val Fallback: Other = makeOther()) {\n    fun def() = Fallback.icon()\n}\nclass DefaultsThird(val Fallback: Third = Third()) {\n    fun def() = Fallback.icon()\n}\nopen class BaseMaker { fun make(): Other = Other() }\nclass Inherits : BaseMaker() {\n    fun inherited(): Int {\n        val Fallback = make()\n        return Fallback.icon()\n    }\n}\nclass Cycle {\n    val A = B.f()\n    val B = A.g()\n    val Fallback = A.g()\n    fun cycle() = Fallback.icon()\n}\nclass Wrapper { val b = Factory }\nfun dottedValue(a: Wrapper) { val Fallback = a.b.create(); Fallback.icon() }\nobject OtherFactory { fun create(): Third = Third() }\nfun twoReceivers(flag: Boolean): Int {\n    if (flag) {\n        val f = Factory\n        val Fallback = f.create()\n        return Fallback.icon()\n    } else {\n        val f = OtherFactory\n        val Fallback = f.create()\n        return Fallback.icon()\n    }\n}\n";
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun makeOther(): Other = Other()\nfun makeThird(): Third = Third()\nfun noType() = Other()\nfun pick(x: Int): Other = Other()\nfun pick(x: String): Third = Third()\nfun <T> same(x: T): T = x\nfun maybe(): Other? = null\nobject Factory { fun create(): Other = Other() }\nfun twoLocals(a: Boolean): Int {\n    if (a) {\n        val Fallback = makeOther()\n        return Fallback.icon()\n    } else {\n        val Fallback = makeThird()\n        return Fallback.icon()\n    }\n}\nfun nestedRedeclared(): Int {\n    val Fallback = makeOther()\n    run {\n        val Fallback = makeThird()\n        Fallback.icon()\n    }\n    return Fallback.icon()\n}\nfun overloaded() { val Fallback = pick(1); Fallback.icon() }\nfun genericLocal() { val Fallback = same(Other()); Fallback.icon() }\nfun untyped() { val Fallback = noType(); Fallback.icon() }\nfun nullable() { val Fallback = maybe(); Fallback?.icon() }\nfun qualifiedFactory() { val Fallback = Factory.create(); Fallback.icon() }\nfun chained() { val Fallback = makeOther().let { it }; Fallback.icon() }\nfun control() = Fallback.icon()\nclass Props {\n    val Fallback = Factory.create()\n    fun prop() = Fallback.icon()\n}\nclass PropsUntyped {\n    val Fallback = noType()\n    fun untyped() = Fallback.icon()\n}\nclass PropsOverloaded {\n    val Fallback = pick(1)\n    fun over() = Fallback.icon()\n}\nclass PropsGeneric {\n    val Fallback = same(Other())\n    fun gen() = Fallback.icon()\n}\nclass Defaults(val Fallback: Other = makeOther()) {\n    fun def() = Fallback.icon()\n}\nclass DefaultsThird(val Fallback: Third = Third()) {\n    fun def() = Fallback.icon()\n}\nopen class BaseMaker { fun make(): Other = Other() }\nclass Inherits : BaseMaker() {\n    fun inherited(): Int {\n        val Fallback = make()\n        return Fallback.icon()\n    }\n}\nclass Cycle {\n    val A = B.f()\n    val B = A.g()\n    val Fallback = A.g()\n    fun cycle() = Fallback.icon()\n}\nclass Wrapper { val b = Factory }\nfun dottedValue(a: Wrapper) { val Fallback = a.b.create(); Fallback.icon() }\nobject OtherFactory { fun create(): Third = Third() }\nfun twoReceivers(flag: Boolean): Int {\n    if (flag) {\n        val f = Factory\n        val Fallback = f.create()\n        return Fallback.icon()\n    } else {\n        val f = OtherFactory\n        val Fallback = f.create()\n        return Fallback.icon()\n    }\n}\nfun makeFallback(): Fallback = Fallback\nfun <Fallback> genericCaller() {\n    val Fallback = makeFallback()\n    Fallback.icon()\n}\nclass HoldsFactory {\n    val Fallback = makeFallback()\n    fun <Fallback> held() = Fallback.icon()\n}\nclass DefaultFallback(val Fallback: Fallback = makeFallback()) {\n    fun <Fallback> defaulted() = Fallback.icon()\n}\nclass Shelf<Fallback> { fun take(): Fallback = error(\"empty\") }\nclass BoundShelf<Fallback : Other> { fun take(): Fallback = error(\"empty\") }\nfun fromShelf(s: Shelf<Other>) { val Fallback = s.take(); Fallback.icon() }\nfun fromBoundShelf(s: BoundShelf<Other>) { val Fallback = s.take(); Fallback.icon() }\n";
     let all = relations(&[("Factories.kt", source)]);
     let icons = |caller: &str| {
         from(&all, caller)
@@ -588,4 +588,25 @@ fn a_call_types_a_binding_only_through_its_own_unique_declared_return() {
     for caller in ["Cycle.cycle", "dottedValue", "twoReceivers"] {
         assert_eq!(icons(caller), Vec::<&str>::new(), "{caller}");
     }
+    // A factory's return type is read where the factory is declared, so a
+    // caller's own type parameter of that name does not rebind it, for a
+    // local, a property or a constructor default.
+    for caller in [
+        "genericCaller",
+        "HoldsFactory.held",
+        "DefaultFallback.defaulted",
+    ] {
+        assert_eq!(
+            icons(caller),
+            [format!("CALLS {caller} -> Fallback.icon")],
+            "{caller}"
+        );
+    }
+    // A factory returning its generic class's type parameter: the bound,
+    // or unknown without one; never the object.
+    assert_eq!(
+        icons("fromBoundShelf"),
+        ["CALLS fromBoundShelf -> Other.icon"]
+    );
+    assert_eq!(icons("fromShelf"), Vec::<&str>::new());
 }
