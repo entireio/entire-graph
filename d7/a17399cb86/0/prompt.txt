@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bif7r4kbz</task-id>
+<tool-use-id>toolu_0122m8vH3Aew4dvDGP4ZPXqg</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bif7r4kbz.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>blrrwf3ib</task-id>
+<tool-use-id>toolu_01GYtfVoxs7d9DXT5JDKB5oK</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/blrrwf3ib.output</output-file>
+<status>completed</status>
+<summary>Background command "Focused CLI tests" completed (exit code 0)</summary>
+</task-notification>

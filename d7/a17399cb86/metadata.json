@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "d7a17399cb86",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/edges/signature.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d7/a17399cb86/0/metadata.json",
+      "transcript": "/d7/a17399cb86/0/full.jsonl",
+      "compact_transcript": "/d7/a17399cb86/0/transcript.jsonl",
+      "content_hash": "/d7/a17399cb86/0/content_hash.txt",
+      "prompt": "/d7/a17399cb86/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 14042,
+    "cache_read_tokens": 10926498,
+    "output_tokens": 5956,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "bcbdf56a80da393404b3af70d9d2c9c7f6ec87e5"
+  ]
+}
