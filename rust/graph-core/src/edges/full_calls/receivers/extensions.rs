@@ -194,13 +194,7 @@ impl<'a> Calls<'a> {
                 if own {
                     return String::new();
                 }
-                match crate::syntax::kotlin_members::type_parameters_at(&facts.members, at)
-                    .get(base)
-                {
-                    Some(bound) if bound.is_empty() => return String::new(),
-                    Some(bound) => bound.clone(),
-                    None => base.to_owned(),
-                }
+                self.kotlin_declared_type(idx, function, base, at)
             }
             None => {
                 let class = self.symbol_by_id(&function.container_id);
@@ -209,10 +203,39 @@ impl<'a> Calls<'a> {
                 {
                     return String::new();
                 }
-                base.to_owned()
+                self.nearest(idx, function, base, None)
+                    .map(|ty| ty.id.clone())
+                    .unwrap_or_default()
             }
         };
-        self.nearest(idx, function, &base, None)
+        base
+    }
+
+    /// A Kotlin type spelled at byte `at` of the file declaring `decl`, read
+    /// in that place's scope, as its declaration's id: a type parameter
+    /// visible there gives its bound (or unknown), a qualified name its own
+    /// declaration, and any other name the type it resolves to from `decl`.
+    /// Empty when unknown. A factory's and a local function's declared
+    /// return types both go through here.
+    pub(super) fn kotlin_declared_type(
+        &self,
+        idx: &Index<'_>,
+        decl: &Symbol,
+        name: &str,
+        at: usize,
+    ) -> String {
+        let bound = self.kotlin_facts(idx, decl).and_then(|(facts, _)| {
+            crate::syntax::kotlin_members::type_parameters_at(&facts.members, at).remove(name)
+        });
+        let name = match bound {
+            Some(bound) if bound.is_empty() => return String::new(),
+            Some(bound) => bound,
+            None => name.to_owned(),
+        };
+        if name.contains('.') {
+            return self.kotlin_qualified_type(decl, &name);
+        }
+        self.nearest(idx, decl, &name, None)
             .map(|ty| ty.id.clone())
             .unwrap_or_default()
     }

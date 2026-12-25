@@ -45,9 +45,14 @@ pub(in crate::edges::full_calls) fn shadows(
     properties: &Types,
     names_type: impl Fn(&str) -> bool,
     // The type a call produces (see `Calls::kotlin_call_type`), and the
-    // declaration id a type spelled at a file byte names there.
+    // declaration id a type spelled at a file byte names there. Every type a
+    // binding spells is read where the binding is declared, so a function
+    // that captures it never rebinds it to a type parameter of its own.
     call: &dyn Fn(Option<&str>, &str) -> String,
     declared: &dyn Fn(&str, usize) -> String,
+    // A type spelled at a file byte, read through the type parameters
+    // visible there (a bound, or empty when unbounded).
+    scoped: &dyn Fn(&str, usize) -> String,
 ) -> Shadows {
     // A receiver, or a value invoked, as in `Fallback().icon()` or a bare
     // `Fallback()`.
@@ -101,7 +106,7 @@ pub(in crate::edges::full_calls) fn shadows(
     let value = |name: &str, at: usize| -> Option<String> {
         if let Some(b) = innermost(name, at, false) {
             return Some(match (&b.ty, &b.init) {
-                (Some(ty), _) => ty.clone(),
+                (Some(ty), _) => scoped(ty, b.at),
                 (None, Init::Constructor(n)) => n.clone(),
                 _ => String::new(),
             });
@@ -122,7 +127,7 @@ pub(in crate::edges::full_calls) fn shadows(
     // Anything else is unknown: shadowed, with no edge.
     let local_type = |b: &Binding| -> String {
         if let Some(ty) = &b.ty {
-            return ty.clone();
+            return scoped(ty, b.at);
         }
         match &b.init {
             Init::Constructor(name) => name.clone(),
@@ -162,12 +167,12 @@ pub(in crate::edges::full_calls) fn shadows(
         let range = b.scope.0.max(offset).saturating_sub(offset)
             ..b.scope.1.min(offset + len).saturating_sub(offset);
         match b.kind {
-            Kind::Parameter => add(
-                &b.name,
-                b.ty.as_deref().unwrap_or(""),
-                range,
-                Source::Parameter,
-            ),
+            Kind::Parameter => {
+                let ty =
+                    b.ty.as_deref()
+                        .map_or_else(String::new, |t| scoped(t, b.at));
+                add(&b.name, &ty, range, Source::Parameter)
+            }
             Kind::Local | Kind::Subject => {
                 let ty = local_type(b);
                 add(&b.name, &ty, range, provenance(&ty));
@@ -182,7 +187,10 @@ pub(in crate::edges::full_calls) fn shadows(
                 add(&b.name, inferred, range, Source::Local);
             }
             Kind::Destructured | Kind::Lambda | Kind::Loop | Kind::Catch => {
-                add(&b.name, b.ty.as_deref().unwrap_or(""), range, Source::Local)
+                let ty =
+                    b.ty.as_deref()
+                        .map_or_else(String::new, |t| scoped(t, b.at));
+                add(&b.name, &ty, range, Source::Local)
             }
             // A local function is called, never a receiver.
             Kind::LocalFunction => {}

@@ -285,6 +285,7 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
         |_| true,
         &|_, _| String::new(),
         &|_, _| String::new(),
+        &|ty, _| ty.to_owned(),
     );
     assert!(shadows.get("Fallback").is_none());
 }
@@ -1118,4 +1119,41 @@ fun <T : Third> bounded(): Int {
     assert_eq!(icons("nested"), ["CALLS nested -> Fallback.icon"]);
     // A type parameter visible at the local function gives its bound.
     assert_eq!(icons("bounded"), ["CALLS bounded -> Third.icon"]);
+}
+
+#[test]
+fn a_captured_binding_keeps_the_type_written_where_it_is_declared() {
+    let source = "package ui
+object Fallback { fun icon() = 1 }
+class Other { fun icon() = 2 }
+class Third { fun icon() = 3 }
+fun outer(Fallback: Fallback) {
+    fun <Fallback : Other> nested() = Fallback.icon()
+}
+fun <T : Third> local() {
+    val Fallback: T = error(\"x\")
+    fun <T : Other> inner() = Fallback.icon()
+}
+fun lambdas(xs: List<Fallback>) {
+    xs.forEach { Fallback: Fallback ->
+        fun <Fallback : Other> nested() = Fallback.icon()
+    }
+}
+";
+    let all = relations(&[("A.kt", source)]);
+    let icons = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
+            .collect::<Vec<_>>()
+    };
+    // The captured parameter is of the object's type where it is declared;
+    // the nested function's type parameter of that name does not rebind it.
+    let nested = from(&all, "nested")
+        .into_iter()
+        .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
+        .collect::<Vec<_>>();
+    assert_eq!(nested, ["CALLS nested -> Fallback.icon"]);
+    // A captured local typed by the outer type parameter keeps its bound.
+    assert_eq!(icons("inner"), ["CALLS inner -> Third.icon"]);
 }

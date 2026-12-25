@@ -588,24 +588,17 @@ impl<'a> Calls<'a> {
                 .as_deref()
                 .map(|f| kotlin::visible(f, offset, stripped.len()))
                 .unwrap_or_default();
-            // A type spelled at a file byte, as its declaration's id: a type
-            // parameter visible there gives its bound (or unknown), any
-            // other name the declaration it resolves to from this file.
-            let declared = |ty: &str, at: usize| -> String {
-                let bound = facts.as_deref().and_then(|f| {
+            let declared = |ty: &str, at: usize| self.kotlin_declared_type(idx, from, ty, at);
+            // A type spelled at a file byte, read through the type parameters
+            // visible there: a bound, unknown for an unbounded one, or the
+            // name itself.
+            let scoped = |ty: &str, at: usize| -> String {
+                match facts.as_deref().and_then(|f| {
                     crate::syntax::kotlin_members::type_parameters_at(&f.members, at).remove(ty)
-                });
-                let ty = match bound {
-                    Some(bound) if bound.is_empty() => return String::new(),
+                }) {
                     Some(bound) => bound,
                     None => ty.to_owned(),
-                };
-                if ty.contains('.') {
-                    return self.kotlin_qualified_type(from, &ty);
                 }
-                self.nearest(idx, from, &ty, None)
-                    .map(|s| s.id.clone())
-                    .unwrap_or_default()
             };
             vars.shadows = kotlin::shadows(
                 from,
@@ -617,6 +610,7 @@ impl<'a> Calls<'a> {
                 names_type,
                 &call,
                 &declared,
+                &scoped,
             );
             // A type parameter named like a type is that parameter in its
             // declaration's scope: read it as its bound, or as unknown.
@@ -650,15 +644,12 @@ impl<'a> Calls<'a> {
                     idx.field_declaration(&from.container_id, name)
                         .is_some_and(|f| f.container_id == from.container_id)
                 };
+                // The shadows were read where each binding is declared (see
+                // `kotlin::shadows`); the flat map still needs this scope.
                 let bindings = vars
                     .methods
                     .iter_mut()
-                    .map(|(name, (ty, source))| (name.as_str(), ty, *source))
-                    .chain(vars.shadows.iter_mut().flat_map(|(name, shadows)| {
-                        shadows
-                            .iter_mut()
-                            .map(move |s| (name.as_str(), &mut s.ty, s.source))
-                    }));
+                    .map(|(name, (ty, source))| (name.as_str(), ty, *source));
                 for (name, ty, source) in bindings {
                     // A property's or a factory's type was written where
                     // it is declared, outside this function.

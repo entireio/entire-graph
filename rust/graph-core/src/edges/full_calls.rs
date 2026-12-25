@@ -488,6 +488,7 @@ impl Calls<'_> {
                         |name| bound.contains(&name),
                         &|_, _| String::new(),
                         &|_, _| String::new(),
+                        &|ty, _| ty.to_owned(),
                     );
                     for name in bound {
                         // `Name(` or `Name<Args>(`.
