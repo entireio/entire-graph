@@ -1,0 +1,15 @@
+<task-notification>
+<task-id>b32n1tg14</task-id>
+<tool-use-id>toolu_01XmDeidaR1s8sfY3qGCsouX</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/86ff64b0-8e56-45c5-9aab-92549cdf10eb/tasks/b32n1tg14.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3503 (pushed head 2f2473cd). The orchestrator stopped your session: for about fifty minutes the only thing outstanding was ONE hung check, `test (windows-latest) / shard 13` (96 others passed; Windows shards have hung and passed on rerun on six earlier trails), and the trail is still a draft, so no review agent has run. Check `git status` first (the stop may have left uncommitted work; keep only what you meant to keep). Then:
+1. Cancel and rerun that one job now (`gh run cancel` / `gh run rerun --failed` or rerun the single job), and do not wait for it before the next step.
+2. Mark the trail ready for review NOW so the agents start on this head, in parallel with the rerun.
+3. Stay until green: all checks passed, 0 open findings from every agent, Code review / Security review / Trail Review (Graph) false on the current head, no conflict (`main` has moved 23 commits: merge `origin/main` with a merge commit, read `main`'s `IdentityRevision` (56 expected), keep your 58, regenerate goldens by cause). THERE IS NO PUSH LIMIT. Never wait more than fifteen minutes on a single check that has not started producing output: cancel and rerun it.
+Report (at most 8 lines): RESULT; head; `main`'s revision and yours; goldens moved; each done-when item; findings; the three gating agent rows; one proposed changelog line; minutes on builds, local tests, and waiting for CI and agents.
