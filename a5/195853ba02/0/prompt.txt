@@ -1,0 +1,43 @@
+<task-notification>
+<task-id>bouptd3on</task-id>
+<tool-use-id>toolu_01LLr8SvdYTXmKWVGgrhaSNA</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bouptd3on.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on a9f221a6" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3479 (head a9f221a6). Both rules landed and the count is falling. THERE IS NO PUSH LIMIT from here (the owner removed it; my earlier cap was a mistake): stay until green (all checks passed, 0 open findings, three gating agents false, no conflict), fixing real findings with tests, and report only then or if a push leaves MORE findings open than the one before.
+Your reviewer's second look at 95fd338f found the rebuild sound (26 first-round fixtures unchanged, 30 new pairs in 13 languages with no false edge, cost now linear) and filed ONE required finding you must not miss, 01MANSQ1K6HP (medium; it may show as stale freshness): Dart fields with a brace initializer (`Map<String, Bean> byName = {};`) or a function type (`void Function(Bean) cb`) give no holder edge, because the Dart branch still uses the old regex instead of `syntax/field_types.rs`: move Dart to the tree like the other languages and delete that regex; test both forms plus a control.
+Open from the agents:
+- 01MANVXH8Y05 (medium): a JSX attribute name (`<div LIMIT />`) is read as a constant: a constant read is an identifier in EXPRESSION position in the syntax tree; attribute names, property keys, labels, type positions and member names after `.` (unless the rule for `Owner.NAME` applies) are not reads. State it as that rule and test JSX/TSX, Vue templates, object keys, labels.
+- 01MANVQM9VST, 01MANVQGQDP1 (low): in an inheritance diamond the walk cache stores a "nothing found" that was caused by an already-visited ancestor, hiding a constant reached by the second path: cache only complete results (or key the cache so a cut-off walk is never stored); test the diamond in Java (interfaces), C# and PHP.
+Also answer in the report: this trail adds new symbols for Java `@interface` declarations while existing symbol IDs are unchanged. Read the comment on `IdentityRevision` and the repository guidance: does ADDING symbol records require a revision bump (caches written before would lack them)? If the rule says yes, STOP before pushing that bump and ask the orchestrator for the number (next free is 56).
+Merge `origin/main` only on conflict.
+Report (at most 8 lines): RESULT; head; the expression-position rule; Dart; the diamond; the revision answer; findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>b66fhgnfp</task-id>
+<tool-use-id>toolu_01SmuNYw3AKo4AgGBUs9qaNi</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/b66fhgnfp.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 3c99961b" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3479 (head 3c99961b). The orchestrator stopped the widening; asking you for inherited lookup "as a rule across languages" was the orchestrator's mistake. The reviewer classified all eight open findings: NONE is a false edge or an edge `main` has that is now lost; two are REQUIRED (cost) and six are dismissed by the reviewer as missing-only on every build. It gave a BOUNDARY that replaces the inheritance walk. THERE IS NO PUSH LIMIT: stay until green (all checks passed, 0 open findings, three gating agents false, no conflict).
+THE BOUNDARY, apply mechanically:
+1. A constant read gets an edge only when its owner is decided DIRECTLY: an explicit `Owner.NAME` or `Owner::NAME`; one import binding (or the re-export chain the engine already follows); or a bare name that its innermost enclosing type declares itself.
+2. A bare name gives NO edge when any type from the reader out to the declaring type names a base type, or declares a member of that name that is not a constant.
+3. A position the node kind cannot decide gives no edge (a Go `keyed_element` with an unknown literal type, a JSX tag name).
+4. Every such case falls back to exactly what `main` emits; `main`'s CALLS edges are left untouched.
+5. Every remaining traversal has a visited set and a fixed step budget, each with a COUNTING test (no timing).
+DELETE: `member_of`, `walk_members`, `bases_of`, `narrow`, `full_name`, `field_types::bases` and `Outline` with their tests, plus the files-by-path base cache from 5318bdfa and a9f221a6. KEEP: the Dart tree reader and the expression-position rule.
+REQUIRED findings: 01MANY17SKH2 (medium, cost: 12 cyclic Java interfaces take 15 s; closed by deleting the inheritance walk per rule 1–2) and 01MANY17T7PE (low: carry the parent kind on the pass-2 stack instead of calling `ts_node_parent` per identifier, with a counting test). Reduce the deleted code's tests to the boundary's expectations ("no edge from this trail; as on `main`"). Update "This change covers": known limits in plain prose (inherited constants, constants behind a base type, aliased barrel re-exports, Go keyed elements: no edge, as on `main`).
+`IdentityRevision`: NO bump. Decision by the orchestrator on the reviewer's reading: AGENTS.md asks for one only when existing symbols are re-keyed, no existing ID changes, and the snapshot key already hashes the engine build. Do not touch it.
+A later finding asking for an edge beyond the boundary gets the reply "outside the fail-safe boundary ruled by the reviewer: no edge, as on main" and stays for the reviewer. Corpus goldens by cause (the inherited `Base.LEVEL` edge goes away again: say so). Merge `origin/main` only on conflict.
+Report (at most 8 lines): RESULT; head; lines deleted; the counting tests; goldens moved and why; findings; the three gating agent rows.
