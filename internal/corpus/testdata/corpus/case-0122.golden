@@ -1,5 +1,6 @@
-stats files=3 parsed=3 symbols=6 relations=13 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=6 relations=13 partial_failures=1 completeness=ok
 languages Java=semantic XML=inventory-only
+failure E_PARSE_ERROR "pom.xml" XML "pom.xml is not well-formed XML without a document type"
 file "pom.xml" XML
 file "src/main/java/a/Pay.java" Java
 file "src/test/java/a/PayTest.java" Java

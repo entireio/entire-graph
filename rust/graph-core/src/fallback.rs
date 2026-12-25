@@ -33,11 +33,23 @@ pub(crate) mod markdown;
 pub(crate) mod scripts;
 pub(crate) mod templates;
 pub(crate) mod vue;
+/// A package manifest's dependency records, or the partial failure that
+/// says they are missing.
+fn manifest_entities(path: &str, lang: &str, src: &[u8], result: &mut Parsed) {
+    match crate::manifests::entities(path, src) {
+        Ok(entities) => result.entities.extend(entities),
+        Err(detail) => result
+            .failures
+            .push(crate::manifests::failure(path, lang, detail)),
+    }
+}
+
 pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
     if scripts::supports(lang) {
         return scripts::parse(path, lang, src);
     }
     let mut result = Parsed::default();
+    let mut manifest_failures = Vec::new();
     let out = &mut result.entities;
     let text = String::from_utf8_lossy(src);
     if lang == "Markdown" {
@@ -77,6 +89,7 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
                 module.name = name.into();
                 out.push(module);
             }
+            manifest_entities(path, lang, src, &mut result);
             return result;
         }
         "Dockerfile" => {
@@ -117,7 +130,13 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
             lines.len(),
             stem,
         )),
-        "JSON" | "JSON5" | "TOML" | "Make" | "Kustomize" | "CSS" | "XML" => {}
+        "JSON" | "TOML" | "XML" => {
+            let mut manifest = Parsed::default();
+            manifest_entities(path, lang, src, &mut manifest);
+            out.extend(manifest.entities);
+            manifest_failures = manifest.failures;
+        }
+        "JSON5" | "Make" | "Kustomize" | "CSS" => {}
         _ => {
             let base = if stem.is_empty() { filename } else { stem };
             out.push(simple(
@@ -204,6 +223,7 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
             _ => unreachable!(),
         }
     }
+    result.failures.extend(manifest_failures);
     result
 }
 pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {

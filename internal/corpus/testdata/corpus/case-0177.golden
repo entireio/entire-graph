@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=4 relations=9 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=5 relations=11 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic YAML=semantic
 file "package.json" JSON
 file "packages/app/package.json" JSON
@@ -7,6 +7,7 @@ file "packages/app/src/main.ts" TypeScript
 file "packages/core/package.json" JSON
 file "packages/core/src/index.ts" TypeScript
 file "pnpm-workspace.yaml" YAML
+symbol JSON:packages/app/package.json:dependency:@acme/core 1-1 "dependencies: @acme/core workspace:*"
 symbol TypeScript:packages/app/src/local.ts:function:local 1-1 "function local(): number"
 symbol TypeScript:packages/app/src/main.ts:function:run 3-3 "function run()"
 symbol TypeScript:packages/core/src/index.ts:function:withCompilerApi 1-1 "function withCompilerApi(): number"
@@ -14,10 +15,12 @@ symbol YAML:pnpm-workspace.yaml:section:packages 1-3 "section packages"
 CALLS TypeScript:packages/app/src/main.ts:function:run -> TypeScript:packages/app/src/local.ts:function:local import_resolved 0.86 module/symbol
 CALLS TypeScript:packages/app/src/main.ts:function:run -> TypeScript:packages/core/src/index.ts:function:withCompilerApi import_resolved 0.86 module/symbol
 DATA_FLOWS TypeScript:packages/core/src/index.ts:function:withCompilerApi -> TypeScript:packages/app/src/main.ts:function:run import_resolved 0.75 module/symbol
+DEFINES file:packages/app/package.json -> JSON:packages/app/package.json:dependency:@acme/core exact 1 file/symbol
 DEFINES file:packages/app/src/local.ts -> TypeScript:packages/app/src/local.ts:function:local exact 1 file/symbol
 DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:run exact 1 file/symbol
 DEFINES file:packages/core/src/index.ts -> TypeScript:packages/core/src/index.ts:function:withCompilerApi exact 1 file/symbol
 DEFINES file:pnpm-workspace.yaml -> YAML:pnpm-workspace.yaml:section:packages exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> JSON:packages/app/package.json:dependency:@acme/core import_resolved 0.85 module/symbol
 IMPORTS file:packages/app/src/main.ts -> file:packages/app/src/local.ts import_resolved 0.95 module/file
 IMPORTS file:packages/app/src/main.ts -> file:packages/core/src/index.ts import_resolved 0.89 module/file
-records sha256 0f2652fee2ee761d2ee78e65982e95eb1ae2a636762928ba408b82a873560bc5
+records sha256 3b9f8419a4956b944e2d887c70f4ffdc4a513c3bddf0c196951aef6655f42f7c
