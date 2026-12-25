@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -158,7 +159,7 @@ func TestSetupDryRunListsExactlyWhatARealRunTouches(t *testing.T) {
 			name:  "fresh checkout, every step",
 			flags: []string{"--statusline"},
 			build: func(t *testing.T, _ func() string) (string, []string) {
-				repo := realGitRepoForTest(t, canonicalTempDir(t))
+				repo := quietGitRepoForTest(t, canonicalTempDir(t))
 				return repo, []string{repo}
 			},
 			want: []string{".entire/", agentsetup.Path, "AGENTS.md", "CLAUDE.md", ".claude/", agentsetup.ClaudeLocalSettings, ".git/info/exclude"},
@@ -166,7 +167,7 @@ func TestSetupDryRunListsExactlyWhatARealRunTouches(t *testing.T) {
 		{
 			name: "existing instructions, alias, legacy guide and settings",
 			build: func(t *testing.T, _ func() string) (string, []string) {
-				repo := realGitRepoForTest(t, canonicalTempDir(t))
+				repo := quietGitRepoForTest(t, canonicalTempDir(t))
 				writeFileForTest(t, filepath.Join(repo, "AGENTS.md"), "# Notes\n\nKeep this.\n")
 				symlinkOrSkip(t, "AGENTS.md", filepath.Join(repo, "CLAUDE.md"))
 				writeFileForTest(t, filepath.Join(repo, ".entire", "graph-agent.md"), agentsetup.GraphGuide)
@@ -179,7 +180,7 @@ func TestSetupDryRunListsExactlyWhatARealRunTouches(t *testing.T) {
 		{
 			name: "dangling CLAUDE.md alias of a missing AGENTS.md",
 			build: func(t *testing.T, _ func() string) (string, []string) {
-				repo := realGitRepoForTest(t, canonicalTempDir(t))
+				repo := quietGitRepoForTest(t, canonicalTempDir(t))
 				symlinkOrSkip(t, "AGENTS.md", filepath.Join(repo, "CLAUDE.md"))
 				return repo, []string{repo}
 			},
@@ -189,7 +190,7 @@ func TestSetupDryRunListsExactlyWhatARealRunTouches(t *testing.T) {
 			name: "linked worktree, settings in the main checkout",
 			build: func(t *testing.T, _ func() string) (string, []string) {
 				base := canonicalTempDir(t)
-				main := realGitRepoForTest(t, filepath.Join(base, "main"))
+				main := quietGitRepoForTest(t, filepath.Join(base, "main"))
 				worktree := filepath.Join(base, "linked")
 				gitForTest(t, main, "worktree", "add", "-q", worktree)
 				return worktree, []string{main, worktree}
@@ -200,7 +201,7 @@ func TestSetupDryRunListsExactlyWhatARealRunTouches(t *testing.T) {
 			name:  "negative control: already set up",
 			flags: []string{"--statusline"},
 			build: func(t *testing.T, home func() string) (string, []string) {
-				repo := realGitRepoForTest(t, canonicalTempDir(t))
+				repo := quietGitRepoForTest(t, canonicalTempDir(t))
 				runSetupOutputForTest(t, home, repo, "--statusline")
 				return repo, []string{repo}
 			},
@@ -261,7 +262,7 @@ func TestSetupDryRunListsExactlyWhatARealRunTouches(t *testing.T) {
 func TestSetupDryRunNamesTheUndecidedStatusLine(t *testing.T) {
 	t.Parallel()
 	home := tempHome(t)
-	repo := realGitRepoForTest(t, canonicalTempDir(t))
+	repo := quietGitRepoForTest(t, canonicalTempDir(t))
 	out, err := runSetupInteractive(t, home, repo, "y\n", "--dry-run")
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +288,7 @@ func TestSetupDryRunNamesTheUndecidedStatusLine(t *testing.T) {
 func TestSetupDryRunRefusesWhatSetupRefuses(t *testing.T) {
 	t.Parallel()
 	home := tempHome(t)
-	repo := realGitRepoForTest(t, canonicalTempDir(t))
+	repo := quietGitRepoForTest(t, canonicalTempDir(t))
 	writeFileForTest(t, filepath.Join(repo, "AGENTS.md"), "<!-- entire-graph:begin -->\nno end marker\n")
 	var dryOut, realOut bytes.Buffer
 	dryErr := Run(context.Background(), Options{Stdout: &dryOut, Stderr: &dryOut, homeDir: home}, []string{"setup", "--repo", repo, "--dry-run"})
@@ -319,5 +320,24 @@ func canonicalTempDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return dir
+}
+
+// quietGitRepoForTest is realGitRepoForTest with git's automatic maintenance off before the first
+// commit. Left on, a commit can start a detached maintenance run that writes under .git/objects
+// while a snapshot is taken, which would read as a write by setup.
+func quietGitRepoForTest(t *testing.T, dir string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitForTest(t, dir, "init", "-q")
+	gitForTest(t, dir, "config", "maintenance.auto", "false")
+	gitForTest(t, dir, "config", "gc.auto", "0")
+	gitForTest(t, dir, "config", "gc.autoDetach", "false")
+	gitForTest(t, dir, "commit", "-q", "--allow-empty", "-m", "init")
 	return dir
 }
