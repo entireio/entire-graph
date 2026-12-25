@@ -1,0 +1,125 @@
+<task-notification>
+<task-id>blx16v1ca</task-id>
+<tool-use-id>toolu_016uBN2cv91ruz6k3DvZaShm</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/blx16v1ca.output</output-file>
+<status>completed</status>
+<summary>Background command "Review golden diff and rerun corpus" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>btop21g5v</task-id>
+<tool-use-id>toolu_01WL4S4CYbP55ntHnFQqmYX2</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/btop21g5v.output</output-file>
+<status>failed</status>
+<summary>Background command "Build base companion" failed with exit code 2</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b65mydvqg</task-id>
+<tool-use-id>toolu_01PNn5DMWfSiYxv55NawGuZd</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/b65mydvqg.output</output-file>
+<status>completed</status>
+<summary>Background command "Rebuild base companion" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bmk6zkugh</task-id>
+<tool-use-id>toolu_016e5Zszp2We2ToXRBhmDwBD</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bmk6zkugh.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI until failure or completion" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bf7drovwo</task-id>
+<summary>Monitor event: "CI result on PR 560 head 3ed29fff2"</summary>
+<event>[Monitor expired after 10m with no events delivered. Re-arm it if you still need the watch — and widen the filter if silence was unexpected.]</event>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bf11a2lxg</task-id>
+<tool-use-id>toolu_01SednULjk9eBBg6QSRgbxUJ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bf11a2lxg.output</output-file>
+<status>failed</status>
+<summary>Background command "Poll CI with fixed loop" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bbp9j1mox</task-id>
+<tool-use-id>toolu_01RERfsFFhy71DyqMt6oTKDJ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bbp9j1mox.output</output-file>
+<status>failed</status>
+<summary>Background command "Wait for CI poll result" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+Trail #3480. `IdentityRevision` assigned by the orchestrator: **60** (57, 58 and 59 are held by trails #3583, #3503 and #3492, any of which may merge before or after you; numbers need not be contiguous, only above `main`'s value when you merge). Merge current `origin/main` first and read `main`'s value: if it is below 60, set 60 in every place the repository keeps it (Go provider constant, Rust stream constant, identity test, goldens); if `main` is at 60 or higher, STOP and report. Regenerate corpus goldens by cause; say which moved and why.
+Then push, mark ready for review, and stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false on the current head (wait for the agents to finish on each head before reporting), no conflict. THERE IS NO PUSH LIMIT. Fix real agent findings with end-to-end tests and controls. This change is wide (twelve engine files, many languages): expect findings on false edges. The rule for each: a top-level call or named block is decided from the syntax tree; where the target or the name is not decided directly, fail safe (no edge, no symbol; never worse than `main`); compare each fixture with a `main` build: no edge `main` has is lost.
+Note for later: trail #3490 (list of unresolved and ambiguous calls with the reason) will build on your call-edge code after you merge; you need do nothing for it.
+Report (at most 8 lines): RESULT; head; `main`'s revision when you merged and the one you set; goldens moved; findings; the three gating agent rows; one proposed changelog line; minutes spent on builds, local tests and waiting for CI.
+
+---
+
+<task-notification>
+<task-id>bxu4igulz</task-id>
+<summary>Monitor event: "CI result on PR 560 head e4e377be7"</summary>
+<event>[Monitor expired after 10m with no events delivered. Re-arm it if you still need the watch — and widen the filter if silence was unexpected.]</event>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bswgvg99t</task-id>
+<tool-use-id>toolu_0112kqfdYP3VKHGpJMyxV38z</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bswgvg99t.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI on e4e377be7" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bjrixus3z</task-id>
+<tool-use-id>toolu_012tFdP4oYa6LV4mCYpoLebX</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bjrixus3z.output</output-file>
+<status>completed</status>
+<summary>Monitor "CI result on PR 560 head e4e377be7" stream ended</summary>
+<event>RESULT stop 0 0
+Entire Gates	pending</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>by59opbe0</task-id>
+<tool-use-id>toolu_015UjCxFwRXSTGSPkW5Y9v1L</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/by59opbe0.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for review agents on head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bgksuepkq</task-id>
+<tool-use-id>toolu_013g7qUYeLC3R9ZEHqXWw5JD</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bgksuepkq.output</output-file>
+<status>completed</status>
+<summary>Monitor "Review agents finished on e4e377be" stream ended</summary>
+<event>agents-finished</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
