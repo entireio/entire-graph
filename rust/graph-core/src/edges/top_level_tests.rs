@@ -15,6 +15,7 @@ fn language(path: &str) -> &'static str {
         "php" => "PHP",
         "lisp" => "Common Lisp",
         "sol" => "Solidity",
+        "ml" => "OCaml",
         _ => "",
     }
 }
@@ -323,6 +324,32 @@ fn zig_test_names_decode_only_quote_and_backslash_escapes() {
     let file = inv.files.iter().find(|f| f.path == "a.zig").unwrap();
     assert_eq!(file.symbols.iter().filter(|s| s.kind == "test").count(), 1);
     assert!(calls(&rows, "file:a.zig", "function:helper"), "{rows:#?}");
+}
+
+#[test]
+fn ocaml_unit_binding_is_top_level_code() {
+    let (inv, rows) = snapshot(&[(
+        "a.ml",
+        "let helper () = 1\nlet main () = ignore (helper ())\nlet () = main ()\nlet _ = helper ()\n",
+    )]);
+    let file = inv.files.iter().find(|f| f.path == "a.ml").unwrap();
+    let names: Vec<_> = file.symbols.iter().map(|s| s.id.as_str()).collect();
+    // No phantom `main` or `_`: the real `main` keeps its plain ID.
+    assert_eq!(
+        names,
+        [
+            "local/unit:OCaml:a.ml:function:helper",
+            "local/unit:OCaml:a.ml:function:main"
+        ]
+    );
+    assert!(calls(&rows, "file:a.ml", "function:main"), "{rows:#?}");
+    assert!(calls(&rows, "file:a.ml", "function:helper"), "{rows:#?}");
+    // Control: the call inside main stays with main.
+    assert!(calls(
+        &rows,
+        "local/unit:OCaml:a.ml:function:main",
+        "function:helper"
+    ));
 }
 
 #[test]

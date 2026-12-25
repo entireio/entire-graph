@@ -85,6 +85,36 @@ fn reference_target(symbol: &Symbol) -> bool {
     false
 }
 
+/// Applications outside every binding, such as `let () = main ()`, are calls
+/// from the file. `top` is the source with every declaration blanked.
+pub(super) fn scan_top(
+    file: &File,
+    top: &str,
+    global: &ByName,
+    opens: &[&str],
+    full: bool,
+    emit: &mut dyn FnMut(Relation),
+) {
+    // The file stands in as a caller that spans every line.
+    let from = Symbol {
+        id: file.id.clone(),
+        kind: "function".into(),
+        file_path: file.path.as_str().into(),
+        end_line: usize::MAX,
+        ..Default::default()
+    };
+    scan(&from, top, global, opens, full, &mut |mut r| {
+        r.confidence = r.confidence.min(0.8);
+        r.reason = "top-level call expression resolved to symbol".into();
+        for e in &mut r.evidence {
+            if e.kind == "call_site" {
+                *e = Evidence::new("top_level_call_site", &file.path, 0, 0, &e.detail);
+            }
+        }
+        emit(r)
+    });
+}
+
 pub(super) fn scan(
     from: &Symbol,
     block: &str,

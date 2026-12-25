@@ -97,6 +97,26 @@ fn clojure_symbol(n: Node, src: &[u8]) -> Option<&[u8]> {
         .next()
 }
 
+// Whether a let definition binds any name: a unit or wildcard pattern in
+// every binding binds none.
+fn ocaml_binds_name(n: Node, src: &[u8]) -> bool {
+    let bindings: Vec<_> = n
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"let_binding")
+        .collect();
+    bindings.is_empty()
+        || bindings.into_iter().any(|binding| {
+            let Some(pattern) = binding
+                .field(b"pattern")
+                .or_else(|| binding.children().into_iter().next())
+            else {
+                return true;
+            };
+            !(pattern.ty() == b"unit" || pattern.ty() == b"value_name" && pattern.text(src) == b"_")
+        })
+}
+
 fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
     let mut other = n.sibling(next)?;
     while matches!(other.ty(), b"comment" | b"haddock" | b"pragma" | b"cpp") {
@@ -405,6 +425,9 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         b"function_declaration" if lang == Language::Kotlin => {
             return Some((Function, n.child(b"simple_identifier")?.text(src)))
         }
+        // `let () = main ()` and `let _ = f ()` bind no name: they are
+        // top-level code, not declarations.
+        b"value_definition" if lang == Language::OCaml && !ocaml_binds_name(n, src) => return None,
         b"function_declaration" | b"value_definition" => Function,
         b"function_definition" if lang == Language::R => return None,
         b"function_definition" | b"macro_definition" if lang == Language::Julia => {
