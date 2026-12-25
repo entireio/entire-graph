@@ -1,0 +1,89 @@
+name: merge-conflict
+
+# GitHub does not run `pull_request` workflows for a pull request that
+# conflicts with its base branch. Such a pull request shows a handful of checks
+# from other triggers and no test run, and nothing on it says why. This
+# workflow runs on every pull request and fails, naming the conflicting files,
+# when the pull request cannot be merged into its base branch cleanly.
+#
+# WHY `pull_request_target`: it is the pull request trigger that still runs
+# while the pull request conflicts. It runs this file as it is on the base
+# branch, with the base repository's token, also for pull requests from forks.
+# That is safe here only because the job never checks out, builds or executes
+# code from the pull request:
+#
+#   * the checkout is the base branch (the default for this trigger), sparse,
+#     holding only the check script, with no credentials persisted;
+#   * the pull request head is fetched as Git objects and merged in memory by
+#     `git merge-tree`, which writes no working tree, runs no hooks and uses
+#     only built-in merge drivers;
+#   * the token is read-only and the job uses no secrets.
+#
+# Keep it that way: do not add a checkout of the pull request head, a build,
+# a secret or a write permission to this workflow.
+#
+# The check does not slow a clean pull request down: it gates nothing, runs
+# beside the test workflow and takes well under a minute.
+#
+# When main moves so that a conflict disappears without a push, re-running the
+# failed job re-evaluates against the current base branch and passes. The test
+# workflow still needs a push to start, and the failure message says so.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+  # The script's own tests, on pull requests that change it. These run as
+  # ordinary `pull_request` jobs, so they never see the base repository token.
+  pull_request:
+    paths:
+      - "scripts/merge-conflict-check.py"
+      - "scripts/merge-conflict-check-test.py"
+      - ".github/workflows/merge-conflict.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-conflict-${{ github.event_name }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge-conflict:
+    name: Merges cleanly into the base branch
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: scripts/merge-conflict-check.py
+          sparse-checkout-cone-mode: false
+
+      - name: Merge the pull request into its base branch in memory
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Fetch the base branch as it is now, not as it was when the event
+          # fired, so a re-run sees a conflict that main has since resolved.
+          git fetch --no-tags --filter=blob:none origin \
+            "+refs/heads/${BASE_REF}:refs/remotes/merge-check/base" \
+            "+${HEAD_SHA}:refs/remotes/merge-check/head"
+          python3 -I scripts/merge-conflict-check.py \
+            --base refs/remotes/merge-check/base \
+            --head "$HEAD_SHA" \
+            --base-name "$BASE_REF"
+
+  script-tests:
+    name: Merge-conflict check script tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/merge-conflict-check-test.py
