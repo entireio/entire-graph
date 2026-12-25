@@ -13,6 +13,12 @@ pub(crate) enum Init {
     None,
     /// `= Name(...)` or `= pkg.Name(...)`: constructs `Name`.
     Constructor(String),
+    /// `= fn(...)`, `= Type.fn(...)` or `= value.fn(...)`: exactly one call,
+    /// whose result type is the called function's declared return type.
+    Call {
+        receiver: Option<String>,
+        name: String,
+    },
     /// `= Name`: a value or object of that name, resolved through the
     /// class's own members first. `qualified` marks `pkg.Name`, which can
     /// only be the object.
@@ -38,6 +44,11 @@ pub(crate) struct Member {
     /// The declared type's name, without type arguments or nullability.
     pub(crate) ty: Option<String>,
     pub(crate) init: Init,
+    /// A function-local `val`/`var` or a `when (val ...)` subject rather
+    /// than a class member.
+    pub(crate) local: bool,
+    /// Start byte of the binding's `val`/`var`, which keys a local.
+    pub(crate) binding: usize,
 }
 
 fn text(n: Node, src: &[u8]) -> &str {
@@ -111,6 +122,14 @@ fn init(n: Node, src: &[u8]) -> Init {
             });
             match name {
                 Some(name) if suffix && capitalized(&name) => Init::Constructor(name),
+                Some(name) if suffix => {
+                    // The receiver of `a.b.fn(...)`, if any, is `a.b`'s last name.
+                    let callee = text(children[0], src);
+                    let receiver = callee
+                        .rsplit_once('.')
+                        .map(|(r, _)| r.rsplit('.').next().unwrap().trim().to_owned());
+                    Init::Call { receiver, name }
+                }
                 _ => Init::Unknown,
             }
         }
@@ -123,6 +142,40 @@ fn line(src: &[u8], byte: usize) -> usize {
         .iter()
         .filter(|&&b| b == b'\n')
         .count()
+}
+
+fn local(p: Node, src: &[u8]) -> Option<Member> {
+    let kids = p.all_children();
+    let binding = kids
+        .iter()
+        .find(|c| matches!(c.ty(), b"binding_pattern_kind" | b"val" | b"var"))?;
+    let decl = kids.iter().find(|c| c.ty() == b"variable_declaration")?;
+    let decl_kids = decl.all_children();
+    let name = decl_kids.iter().find(|c| c.ty() == b"simple_identifier")?;
+    let delegated = kids
+        .iter()
+        .any(|c| matches!(c.ty(), b"property_delegate" | b"getter"));
+    let value = kids
+        .iter()
+        .position(|c| c.ty() == b"=")
+        .and_then(|i| kids.get(i + 1).copied())
+        .filter(|v| v.ty() != b")");
+    Some(Member {
+        class: usize::MAX,
+        owner: String::new(),
+        name: text(*name, src).to_owned(),
+        lines: (line(src, p.start()), line(src, p.end())),
+        private: false,
+        property: false,
+        ty: decl_kids.iter().find_map(|c| type_name(*c, src)),
+        init: match (delegated, value) {
+            (true, _) => Init::Unknown,
+            (false, Some(v)) => init(v, src),
+            (false, None) => Init::None,
+        },
+        local: true,
+        binding: binding.start(),
+    })
 }
 
 /// Every class member of a Kotlin file, in source order, or `None` when the
@@ -173,6 +226,8 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 property: kids.iter().any(|c| c.ty() == b"binding_pattern_kind"),
                                 ty: kids.iter().find_map(|c| type_name(*c, src)),
                                 init: Init::None,
+                                local: false,
+                                binding: p.start(),
                             });
                         }
                     }
@@ -215,10 +270,24 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                     (false, Some(v)) => init(v, src),
                                     (false, None) => Init::None,
                                 },
+                                local: false,
+                                binding: p.start(),
                             });
                         }
                     }
                     _ => {}
+                }
+            }
+        }
+        // A function-local declaration, or a `when (val x = ...)` subject.
+        if n.ty() == b"statements" || n.ty() == b"when_expression" {
+            for p in n
+                .all_children()
+                .into_iter()
+                .filter(|c| matches!(c.ty(), b"property_declaration" | b"when_subject"))
+            {
+                if let Some(m) = local(p, src) {
+                    out.push(m);
                 }
             }
         }
@@ -258,7 +327,11 @@ pub(crate) fn find<'m>(
 /// name refers to (a constructor parameter or property of the same class
 /// first, the object of that name otherwise). Anything else is unknown: an
 /// empty string, never a guess.
-pub(crate) fn resolved_type(members: &[Member], member: &Member) -> String {
+pub(crate) fn resolved_type(
+    members: &[Member],
+    member: &Member,
+    call: &dyn Fn(Option<&str>, &str) -> String,
+) -> String {
     let mut current = member;
     for _ in 0..8 {
         if let Some(ty) = &current.ty {
@@ -266,6 +339,25 @@ pub(crate) fn resolved_type(members: &[Member], member: &Member) -> String {
         }
         match &current.init {
             Init::Constructor(name) => return name.clone(),
+            Init::Call { receiver, name } => {
+                // A receiver is a member of the same class first, a type of
+                // that name otherwise; a lowercase name that is neither is
+                // a value of unknown type.
+                let owner = match receiver {
+                    None => None,
+                    Some(r) => match members.iter().find(|m| {
+                        m.class == current.class && m.name == *r && !std::ptr::eq(*m, current)
+                    }) {
+                        Some(value) => Some(resolved_type(members, value, call)),
+                        None if capitalized(r) => Some(r.clone()),
+                        None => return String::new(),
+                    },
+                };
+                if owner.as_deref() == Some("") {
+                    return String::new();
+                }
+                return call(owner.as_deref(), name);
+            }
             Init::Reference { name, qualified } => {
                 let local = (!qualified)
                     .then(|| {
@@ -295,18 +387,23 @@ mod tests {
     fn members_modifiers_types_and_initializers() {
         let src = b"open class Base(\n    private\n    val Hidden: Other,\n    protected val Fallback: Other,\n    Plain: Fallback\n) {\n    @Volatile private\n    var Body: Other = Other()\n    val Alias = Plain\n    val Obj = ui.Fallback\n    val Lazy by lazy { Other() }\n    val Getter get() = Other()\n    val Called = make()\n}\n";
         let members = members("A.kt", src).unwrap();
+        let none = |_: Option<&str>, _: &str| String::new();
         let get = |name: &str| members.iter().find(|m| m.name == name).unwrap();
         assert!(get("Hidden").private && get("Hidden").property);
         assert!(!get("Fallback").private);
         assert!(!get("Plain").property);
         assert!(get("Body").private, "modifiers on the line before the name");
         assert_eq!(get("Body").lines, (7, 8));
-        assert_eq!(resolved_type(&members, get("Body")), "Other");
+        assert_eq!(resolved_type(&members, get("Body"), &none), "Other");
         // A bare name is the constructor parameter of that name first.
-        assert_eq!(resolved_type(&members, get("Alias")), "Fallback");
-        assert_eq!(resolved_type(&members, get("Obj")), "Fallback");
+        assert_eq!(resolved_type(&members, get("Alias"), &none), "Fallback");
+        assert_eq!(resolved_type(&members, get("Obj"), &none), "Fallback");
         for unknown in ["Lazy", "Getter", "Called"] {
-            assert_eq!(resolved_type(&members, get(unknown)), "", "{unknown}");
+            assert_eq!(
+                resolved_type(&members, get(unknown), &none),
+                "",
+                "{unknown}"
+            );
         }
         let found = |owner: &str, name: &str, lines| find(&members, owner, name, lines);
         assert_eq!(
@@ -325,9 +422,10 @@ mod tests {
     fn one_line_classes_and_enum_bodies_keep_their_owner() {
         let src = b"class A(val Fallback: Other); class B(val Fallback: Third) {\n    fun f() = 1\n}\nenum class E { ONE; val Fallback: Other = Other() }\n";
         let members = members("A.kt", src).unwrap();
+        let none = |_: Option<&str>, _: &str| String::new();
         let b = find(&members, "B", "Fallback", (1, 3)).unwrap();
-        assert_eq!(resolved_type(&members, b), "Third");
+        assert_eq!(resolved_type(&members, b, &none), "Third");
         let e = find(&members, "E", "Fallback", (4, 4)).unwrap();
-        assert_eq!(resolved_type(&members, e), "Other");
+        assert_eq!(resolved_type(&members, e, &none), "Other");
     }
 }

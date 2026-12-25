@@ -234,8 +234,9 @@ fn qualified_and_annotated_forms_keep_their_meaning() {
             ]
         );
     }
-    // A member call is not a constructor: its result type is unknown here.
-    assert_eq!(edges("Panel.fac"), Vec::<&str>::new());
+    // A member call is not a constructor (never `create.icon`); its unique
+    // declared return type `Other` types the local.
+    assert_eq!(edges("Panel.fac"), ["CALLS Panel.fac -> Other.icon"]);
 }
 
 #[test]
@@ -252,6 +253,9 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
         &Default::default(),
         &Default::default(),
         |_| true,
+        0,
+        &|_| None,
+        &|_, _| String::new(),
     );
     assert!(shadows.is_empty());
 }
@@ -524,4 +528,54 @@ fn a_constructor_call_outside_a_binding_scope_still_constructs() {
         .collect::<Vec<_>>();
     assert_eq!(calls, ["CALLS conditional -> Fallback.icon"]);
     assert_eq!(constructs("Forms.invoked"), Vec::<&str>::new());
+}
+
+#[test]
+fn a_call_types_a_binding_only_through_its_own_unique_declared_return() {
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun makeOther(): Other = Other()\nfun makeThird(): Third = Third()\nfun noType() = Other()\nfun pick(x: Int): Other = Other()\nfun pick(x: String): Third = Third()\nfun <T> same(x: T): T = x\nfun maybe(): Other? = null\nobject Factory { fun create(): Other = Other() }\nfun twoLocals(a: Boolean): Int {\n    if (a) {\n        val Fallback = makeOther()\n        return Fallback.icon()\n    } else {\n        val Fallback = makeThird()\n        return Fallback.icon()\n    }\n}\nfun nestedRedeclared(): Int {\n    val Fallback = makeOther()\n    run {\n        val Fallback = makeThird()\n        Fallback.icon()\n    }\n    return Fallback.icon()\n}\nfun overloaded() { val Fallback = pick(1); Fallback.icon() }\nfun genericLocal() { val Fallback = same(Other()); Fallback.icon() }\nfun untyped() { val Fallback = noType(); Fallback.icon() }\nfun nullable() { val Fallback = maybe(); Fallback?.icon() }\nfun qualifiedFactory() { val Fallback = Factory.create(); Fallback.icon() }\nfun chained() { val Fallback = makeOther().let { it }; Fallback.icon() }\nfun control() = Fallback.icon()\nclass Props {\n    val Fallback = Factory.create()\n    fun prop() = Fallback.icon()\n}\nclass PropsUntyped {\n    val Fallback = noType()\n    fun untyped() = Fallback.icon()\n}\nclass PropsOverloaded {\n    val Fallback = pick(1)\n    fun over() = Fallback.icon()\n}\nclass PropsGeneric {\n    val Fallback = same(Other())\n    fun gen() = Fallback.icon()\n}\nclass Defaults(val Fallback: Other = makeOther()) {\n    fun def() = Fallback.icon()\n}\nclass DefaultsThird(val Fallback: Third = Third()) {\n    fun def() = Fallback.icon()\n}\n";
+    let all = relations(&[("Factories.kt", source)]);
+    let icons = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
+            .collect::<Vec<_>>()
+    };
+    // Two same-named locals, and a local re-declared in a nested block, each
+    // take their own initializer's type.
+    for caller in ["twoLocals", "nestedRedeclared"] {
+        assert_eq!(
+            icons(caller),
+            [
+                format!("CALLS {caller} -> Other.icon"),
+                format!("CALLS {caller} -> Third.icon")
+            ],
+            "{caller}"
+        );
+    }
+    // A unique declared return, nullable or qualified, types the binding.
+    for caller in ["nullable", "qualifiedFactory", "Props.prop", "Defaults.def"] {
+        assert_eq!(
+            icons(caller),
+            [format!("CALLS {caller} -> Other.icon")],
+            "{caller}"
+        );
+    }
+    assert_eq!(
+        icons("DefaultsThird.def"),
+        ["CALLS DefaultsThird.def -> Third.icon"]
+    );
+    // Overloads, a generic result, no declared return or a chained call:
+    // unknown, so shadowed with no edge.
+    for caller in [
+        "overloaded",
+        "genericLocal",
+        "untyped",
+        "chained",
+        "PropsUntyped.untyped",
+        "PropsOverloaded.over",
+        "PropsGeneric.gen",
+    ] {
+        assert_eq!(icons(caller), Vec::<&str>::new(), "{caller}");
+    }
+    assert_eq!(icons("control"), ["CALLS control -> Fallback.icon"]);
 }

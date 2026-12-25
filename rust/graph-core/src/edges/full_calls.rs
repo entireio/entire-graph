@@ -419,12 +419,16 @@ impl Calls<'_> {
                     .collect();
                 if !bound.is_empty() {
                     let masked = resolver::masked(block);
+                    // Only the scopes matter here, not the types.
                     let shadows = receivers::kotlin::shadows(
                         from,
                         &masked,
                         &Default::default(),
                         &Default::default(),
                         |name| bound.contains(&name),
+                        0,
+                        &|_| None,
+                        &|_, _| String::new(),
                     );
                     for name in bound {
                         // `Name(` or `Name<Args>(`.

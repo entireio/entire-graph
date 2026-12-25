@@ -561,8 +561,27 @@ impl<'a> Calls<'a> {
         // their callback.
         if from.language == "Kotlin" {
             let names_type = |name: &str| self.named(name).any(is_type);
-            vars.shadows =
-                kotlin::shadows(from, &stripped, &vars.methods, &vars.properties, names_type);
+            // The syntax tree's initializer for the local whose `val` sits at
+            // a file byte; the file is parsed only when a local is asked about.
+            let tree = |at: usize| {
+                idx.kotlin_members(self.source)?
+                    .iter()
+                    .find(|m| m.local && m.binding == at)
+                    .map(|m| m.init.clone())
+            };
+            let call = |receiver: Option<&str>, name: &str| {
+                self.kotlin_call_type(&from.container_id, receiver, name)
+            };
+            vars.shadows = kotlin::shadows(
+                from,
+                &stripped,
+                &vars.methods,
+                &vars.properties,
+                names_type,
+                offset,
+                &tree,
+                &call,
+            );
             // A type parameter named like a type is that parameter in its
             // declaration's scope: read it as its bound, or as unknown.
             let container = from.qualified_name.rsplit_once('.').and_then(|(owner, _)| {

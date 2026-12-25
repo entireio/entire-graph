@@ -154,6 +154,12 @@ pub(in crate::edges::full_calls) fn shadows(
     methods: &Types,
     properties: &Types,
     names_type: impl Fn(&str) -> bool,
+    // The file byte where `block` starts, the initializer the syntax tree
+    // records for the local whose `val` sits at a file byte, and the type a
+    // call produces (see `Calls::kotlin_call_type`).
+    offset: usize,
+    tree: &dyn Fn(usize) -> Option<crate::syntax::kotlin_members::Init>,
+    call: &dyn Fn(Option<&str>, &str) -> String,
 ) -> Shadows {
     // A receiver, or a value invoked, as in `Fallback().icon()` or a bare
     // `Fallback()`.
@@ -202,48 +208,64 @@ pub(in crate::edges::full_calls) fn shadows(
     for &(_, name, ty) in &params {
         add(name, ty, 0..text.len(), Source::Parameter);
     }
-    // The type of a local under the fail-safe rule: its annotation, the
-    // class a constructor call builds, the type of the value a bare name
-    // refers to, resolved through the same scope (a parameter or property of
-    // that name first, the object of that name otherwise), or the declared
-    // return type of the function it is assigned from. Anything else is
-    // unknown: shadowed, with no edge.
-    let local_type = |name: &str, annotation: Option<&str>, init: &str| {
-        annotation
-            .map(str::to_owned)
-            .or_else(|| {
-                // A constructor, never a member call such as Factory.create().
-                re!(r"^\s*=\s*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*\(")
-                    .captures(init)
-                    .map(|t| t[1].to_owned())
-            })
-            .or_else(|| {
-                let c = re!(r"^\s*=\s*((?:[a-z_]\w*\.)*)([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$")
-                    .captures(init)?;
-                let alias = c.get(2).unwrap().as_str();
-                if c[1].is_empty() && !alias.contains('.') {
-                    if let Some(&(_, _, ty)) = params.iter().find(|p| p.1 == alias) {
-                        return Some(ty.to_owned());
-                    }
-                    if let Some((ty, _)) = properties.get(alias) {
-                        return Some(ty.clone());
-                    }
-                    if let Some((ty, _)) = methods.get(alias).filter(|(_, s)| {
-                        matches!(s, Source::Local | Source::Parameter | Source::Factory)
-                    }) {
-                        return Some(ty.clone());
-                    }
+    // The type of a local under the fail-safe rule, read from this binding's
+    // own initializer in the syntax tree, never from a function-wide map: its
+    // annotation; the class a constructor call builds; the type of the value
+    // a bare name refers to, resolved through the same scope (a parameter,
+    // property or local of that name first, the object otherwise); or, for
+    // exactly one call, its function's declared return type when that is
+    // unique. Anything else is unknown: shadowed, with no edge.
+    let local_type = |at: usize, annotation: Option<&str>, init: &str| -> String {
+        use crate::syntax::kotlin_members::Init;
+        if let Some(ty) = annotation {
+            return ty.to_owned();
+        }
+        // A bare name: a parameter, property or local value of that name
+        // first, the object of that name otherwise.
+        let value = |name: &str| -> Option<String> {
+            params
+                .iter()
+                .find(|p| p.1 == name)
+                .map(|p| p.2.to_owned())
+                .or_else(|| properties.get(name).map(|(t, _)| t.clone()))
+                .or_else(|| {
+                    methods
+                        .get(name)
+                        .filter(|(_, s)| matches!(s, Source::Local | Source::Parameter))
+                        .map(|(t, _)| t.clone())
+                })
+        };
+        match tree(offset + at) {
+            Some(Init::Constructor(name)) => name,
+            Some(Init::Reference { name, qualified }) => {
+                (!qualified).then(|| value(&name)).flatten().unwrap_or(name)
+            }
+            Some(Init::Call { receiver, name }) => match receiver {
+                None => call(None, &name),
+                Some(r) => match value(&r)
+                    .or_else(|| r.starts_with(char::is_uppercase).then(|| r.clone()))
+                {
+                    Some(owner) if !owner.is_empty() => call(Some(&owner), &name),
+                    _ => String::new(),
+                },
+            },
+            Some(Init::None | Init::Unknown) => String::new(),
+            // No tree for this binding: the constructor and bare-name shapes
+            // of its text stand in, and a call stays unknown.
+            None => {
+                if let Some(t) = re!(r"^\s*=\s*([A-Z]\w*(?:\.[A-Z]\w*)*)\s*\(").captures(init) {
+                    return t[1].to_owned();
                 }
-                Some(alias.to_owned())
-            })
-            .or_else(|| {
-                // `val x = make()` with a declared `fun make(): T`.
-                methods
-                    .get(name)
-                    .filter(|(_, s)| matches!(s, Source::Factory))
-                    .map(|(t, _)| t.clone())
-            })
-            .unwrap_or_default()
+                match re!(r"^\s*=\s*((?:[a-z_]\w*\.)*)([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$").captures(init)
+                {
+                    Some(c) if c[1].is_empty() && !c[2].contains('.') => {
+                        value(&c[2]).unwrap_or_else(|| c[2].to_owned())
+                    }
+                    Some(c) => c[2].to_owned(),
+                    None => String::new(),
+                }
+            }
+        }
     };
     // A local is visible from the statement after its declaration to the
     // end of its block. Its initializer still reads the outer name.
@@ -253,7 +275,7 @@ pub(in crate::edges::full_calls) fn shadows(
         let end = delimiters.block_end(whole.start());
         if let Some(name) = c.get(1).map(|m| m.as_str()) {
             let ty = local_type(
-                name,
+                whole.start(),
                 c.get(3).map(|m| m.as_str()),
                 &block[whole.end()..start],
             );
@@ -313,7 +335,8 @@ pub(in crate::edges::full_calls) fn shadows(
                 };
                 let name = h.get(1).unwrap().as_str();
                 let init = &header[h.get(0).unwrap().end()..];
-                let ty = local_type(name, h.get(2).map(|m| m.as_str()), init);
+                let at = open + 1 + header.find("val").unwrap_or(0);
+                let ty = local_type(at, h.get(2).map(|m| m.as_str()), init);
                 add(name, &ty, header_end..end, Source::Local);
             }
             _ => {}

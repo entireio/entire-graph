@@ -56,6 +56,59 @@ impl<'a> Calls<'a> {
             _ => None,
         }
     }
+    /// The type a Kotlin call `fn(...)` or `Owner.fn(...)` produces: the
+    /// declared return type of the one function it can reach from the
+    /// declaration in `context` (a method of `Owner`, or of `context` or a
+    /// top-level function when unqualified). Overloads, a missing or generic
+    /// return type, or no target leave it unknown: an empty string. Every
+    /// Kotlin binding typed from a call, local or property, goes through
+    /// here.
+    pub(super) fn kotlin_call_type(
+        &self,
+        context: &str,
+        receiver: Option<&str>,
+        name: &str,
+    ) -> String {
+        let mut candidates = self.named(name).filter(|s| {
+            s.language == "Kotlin"
+                && matches!(s.kind.as_str(), "function" | "method")
+                && match receiver {
+                    Some(owner) => s
+                        .qualified_name
+                        .rsplit_once('.')
+                        .is_some_and(|(o, _)| o.rsplit('.').next() == Some(owner)),
+                    None => s.container_id == context || !s.qualified_name.contains('.'),
+                }
+        });
+        let (Some(function), None) = (candidates.next(), candidates.next()) else {
+            return String::new();
+        };
+        let declared = signature::parts(function).1.trim();
+        let base = declared
+            .trim_end_matches('?')
+            .split('<')
+            .next()
+            .unwrap_or("")
+            .trim();
+        let base = base.rsplit('.').next().unwrap_or("");
+        if !base.starts_with(char::is_uppercase)
+            || !base.chars().all(|c| c.is_alphanumeric() || c == '_')
+        {
+            return String::new();
+        }
+        // A generic function's own type parameter is no type.
+        let generic = re!(r"\bfun\s*<([^>]*)>")
+            .captures(&function.signature)
+            .is_some_and(|c| {
+                c[1].split(',')
+                    .any(|p| p.trim().split([':', ' ']).next() == Some(base))
+            });
+        if generic {
+            return String::new();
+        }
+        base.to_owned()
+    }
+
     pub(super) fn typed_members(
         &self,
         idx: &Index<'_>,
@@ -147,7 +200,9 @@ impl<'a> Calls<'a> {
                     m.property && m.owner == name && m.name.starts_with(char::is_uppercase)
                 }) {
                     vars.properties.entry(m.name.clone()).or_insert((
-                        crate::syntax::kotlin_members::resolved_type(all, m),
+                        crate::syntax::kotlin_members::resolved_type(all, m, &|r, n| {
+                            self.kotlin_call_type(&from.container_id, r, n)
+                        }),
                         Source::Property,
                     ));
                 }
@@ -209,7 +264,11 @@ impl<'a> Calls<'a> {
                     // type on the symbol is all that is known.
                     let ty = member.map_or_else(
                         || field_type(field).unwrap_or_default().to_owned(),
-                        |(all, m)| crate::syntax::kotlin_members::resolved_type(all, m),
+                        |(all, m)| {
+                            crate::syntax::kotlin_members::resolved_type(all, m, &|r, n| {
+                                self.kotlin_call_type(&field.container_id, r, n)
+                            })
+                        },
                     );
                     vars.properties
                         .entry(field.name.clone())
