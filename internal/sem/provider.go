@@ -31312,9 +31312,13 @@ func directTypeBodyLines(lines []string, symbol SymbolRecord, fileSymbols []Symb
 // understanding to report. Excluding depth truncation as well would let a repo
 // whose files each carry a shallow symbol above deeply nested declarations
 // report "ok" while systematically missing those declarations.
+// E_TEMPLATE belongs here for the same reason: a YAML template, such as a Helm
+// chart template, is not YAML until rendered, and the graph does not render it,
+// so there is nothing in it to understand.
 var intentionalSkipFailureCodes = map[string]bool{
 	"E_FILE_TOO_LARGE": true,
 	"E_MINIFIED":       true,
+	"E_TEMPLATE":       true,
 }
 
 // completenessLevel takes unique flagged source files and eligible source files.
