@@ -788,24 +788,24 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 // A selector value holding a template expression is unknown
                 // until rendered, so the whole selector matches nothing: its
                 // literal matchLabels alone would match too much.
-                let expression = controllers::Selector::parse(&kind, src);
-                if expression.as_ref().is_some_and(|s| s.templated()) {
-                } else if let Some(sel) = expression {
-                    expressions.push((
+                match controllers::Selector::parse(&kind, src) {
+                    Some(sel) if sel.templated() => (),
+                    Some(sel) => expressions.push((
                         symbol,
                         Namespaces::for_selector(&kind, namespace, src),
                         kind == "servicemonitor",
                         sel,
-                    ));
-                } else if let Some(sel) = selector(&kind, src)
-                    .filter(|(labels, _, _)| !labels.values().any(|v| templated(v)))
-                {
-                    selectors.push((
-                        symbol,
-                        Namespaces::for_selector(&kind, namespace, src),
-                        kind == "servicemonitor",
-                        sel,
-                    ));
+                    )),
+                    None => match selector(&kind, src) {
+                        Some((labels, ..)) if labels.values().any(|v| templated(v)) => (),
+                        Some(sel) => selectors.push((
+                            symbol,
+                            Namespaces::for_selector(&kind, namespace, src),
+                            kind == "servicemonitor",
+                            sel,
+                        )),
+                        None => (),
+                    },
                 }
                 if matches!(
                     kind.as_str(),
