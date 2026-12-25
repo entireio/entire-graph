@@ -77,12 +77,14 @@ fn type_name(n: Node, src: &[u8]) -> Option<String> {
             .find(|c| c.ty() == b"user_type")?,
         _ => return None,
     };
-    let last = user
+    // `ui.Other` stays qualified: only a bare name can be a type parameter.
+    let path: Vec<&str> = user
         .all_children()
         .into_iter()
         .filter(|c| c.ty() == b"type_identifier")
-        .last()?;
-    Some(text(last, src).to_owned())
+        .map(|c| text(c, src))
+        .collect();
+    (!path.is_empty()).then(|| path.join("."))
 }
 
 fn private(n: Node, src: &[u8]) -> bool {
@@ -127,13 +129,20 @@ fn init(n: Node, src: &[u8]) -> Init {
             let name = children.first().and_then(|c| match c.ty() {
                 b"simple_identifier" => Some(text(*c, src).to_owned()),
                 b"navigation_expression" if path(text(*c, src)) => {
-                    Some(text(*c, src).rsplit('.').next().unwrap().trim().to_owned())
+                    Some(text(*c, src).split_whitespace().collect::<String>())
                 }
                 _ => None,
             });
+            // `ui.Other()` constructs the qualified `ui.Other`.
+            let last = name
+                .as_deref()
+                .map(|n| n.rsplit('.').next().unwrap().to_owned());
             match name {
-                Some(name) if suffix && capitalized(&name) => Init::Constructor(name),
-                Some(name) if suffix => {
+                Some(name) if suffix && last.as_deref().is_some_and(capitalized) => {
+                    Init::Constructor(name)
+                }
+                Some(path_name) if suffix => {
+                    let name = path_name.rsplit('.').next().unwrap().to_owned();
                     // A receiver is one name, or a type path starting with an
                     // uppercase name (`ui.Factory` is not, `Outer.Factory` is);
                     // any other dotted value path is unknown.

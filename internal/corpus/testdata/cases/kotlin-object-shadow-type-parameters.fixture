@@ -1,5 +1,5 @@
 fixture-archive v1
-file "TypeParameters.kt" 1843
+file "TypeParameters.kt" 2031
 package ui
 import lib.Bound
 import java.io.Closeable
@@ -42,6 +42,14 @@ fun f2(x: Fallback) {
 }
 fun helper() = 1
 fun <Fallback : Closeable> Fallback.unindexed() = helper()
+class Qualified<Other> {
+    val Fallback: ui.Other = ui.Other()
+    fun q() = Fallback.icon()
+}
+class QualifiedCtor<Other> {
+    val Fallback = ui.Other()
+    fun q() = Fallback.icon()
+}
 fun control() = Fallback.icon()
 
 file "lib/Lib.kt" 48

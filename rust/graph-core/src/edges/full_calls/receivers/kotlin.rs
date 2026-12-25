@@ -262,7 +262,6 @@ pub(in crate::edges::full_calls) fn shadows(
                 (!qualified).then(|| value(&name)).flatten().unwrap_or(name)
             }
             Some(Init::Call { receiver, name }) => match receiver {
-                // `make()` invoking a parameter or local named `make`.
                 // `make()` invoking a parameter, or a local in scope at this
                 // binding (from the end of its statement to the end of its
                 // block), named `make`.

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=54 relations=136 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=60 relations=149 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "TypeParameters.kt" Kotlin
 file "lib/Lib.kt" Kotlin
@@ -55,7 +55,13 @@ symbol Kotlin:TypeParameters.kt:function:f2#sig:6948a7101c334ef6 38-40 "fun f2(x
 symbol Kotlin:TypeParameters.kt:function:f2#sig:564063dc2a89e009 39-39 "fun <Fallback : Other> f2(y: Fallback)" in Kotlin:TypeParameters.kt:function:f2#sig:6948a7101c334ef6
 symbol Kotlin:TypeParameters.kt:function:helper 41-41 "fun helper()"
 symbol Kotlin:TypeParameters.kt:function:unindexed 42-42 "fun <Fallback : Closeable> Fallback.unindexed()"
-symbol Kotlin:TypeParameters.kt:function:control 43-43 "fun control()"
+symbol Kotlin:TypeParameters.kt:class:Qualified 43-46 "class Qualified<"
+symbol Kotlin:TypeParameters.kt:field:Qualified.Fallback 44-44 "Fallback ui.Other" qualified "Qualified.Fallback" in Kotlin:TypeParameters.kt:class:Qualified
+symbol Kotlin:TypeParameters.kt:method:Qualified.q 45-45 "fun q()" qualified "Qualified.q" in Kotlin:TypeParameters.kt:class:Qualified
+symbol Kotlin:TypeParameters.kt:class:QualifiedCtor 47-50 "class QualifiedCtor<"
+symbol Kotlin:TypeParameters.kt:field:QualifiedCtor.Fallback 48-48 "Fallback" qualified "QualifiedCtor.Fallback" in Kotlin:TypeParameters.kt:class:QualifiedCtor
+symbol Kotlin:TypeParameters.kt:method:QualifiedCtor.q 49-49 "fun q()" qualified "QualifiedCtor.q" in Kotlin:TypeParameters.kt:class:QualifiedCtor
+symbol Kotlin:TypeParameters.kt:function:control 51-51 "fun control()"
 symbol Kotlin:lib/Lib.kt:class:Bound 2-2 "class Bound"
 symbol Kotlin:lib/Lib.kt:method:Bound.boundOnly 2-2 "fun boundOnly()" qualified "Bound.boundOnly" in Kotlin:lib/Lib.kt:class:Bound
 CALLS Kotlin:TypeParameters.kt:function:bounded -> Kotlin:lib/Lib.kt:method:Bound.boundOnly type_inferred 0.8 module/symbol
@@ -78,6 +84,8 @@ CALLS Kotlin:TypeParameters.kt:method:In.s -> Kotlin:TypeParameters.kt:method:Ot
 CALLS Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:method:Fallback.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:Outer.local -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:TypeParameters.kt:method:Outer.param -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:TypeParameters.kt:method:Qualified.q -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.8 file/symbol
+CALLS Kotlin:TypeParameters.kt:method:QualifiedCtor.q -> Kotlin:TypeParameters.kt:method:Other.icon type_inferred 0.8 file/symbol
 CONSTRUCTS Kotlin:TypeParameters.kt:function:make -> Kotlin:TypeParameters.kt:class:Other exact 0.92 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Body -> Kotlin:TypeParameters.kt:field:Body.Fallback exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Body -> Kotlin:TypeParameters.kt:method:Body.s exact 1 file/symbol
@@ -108,6 +116,10 @@ CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:
 CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:class:Nested exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:method:Outer.local exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Outer -> Kotlin:TypeParameters.kt:method:Outer.param exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:QualifiedCtor -> Kotlin:TypeParameters.kt:field:QualifiedCtor.Fallback exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:QualifiedCtor -> Kotlin:TypeParameters.kt:method:QualifiedCtor.q exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Qualified -> Kotlin:TypeParameters.kt:field:Qualified.Fallback exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Qualified -> Kotlin:TypeParameters.kt:method:Qualified.q exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Third -> Kotlin:TypeParameters.kt:method:Third.icon exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:function:f#sig:40aeb39c16432360 -> Kotlin:TypeParameters.kt:function:f#sig:489eb5f2bc727608 exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:function:f2#sig:6948a7101c334ef6 -> Kotlin:TypeParameters.kt:function:f2#sig:564063dc2a89e009 exact 1 file/symbol
@@ -128,8 +140,12 @@ DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:In exact 1 file
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Nested exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Other exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Outer exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Qualified exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:QualifiedCtor exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Third exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:field:Body.Fallback exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:field:Qualified.Fallback exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:field:QualifiedCtor.Fallback exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:bounded exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:control exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:ext exact 1 file/symbol
@@ -163,6 +179,8 @@ DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Nested.s exact
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Other.icon exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Outer.local exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Outer.param exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Qualified.q exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:QualifiedCtor.q exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Third.icon exact 1 file/symbol
 DEFINES file:lib/Lib.kt -> Kotlin:lib/Lib.kt:class:Bound exact 1 file/symbol
 DEFINES file:lib/Lib.kt -> Kotlin:lib/Lib.kt:method:Bound.boundOnly exact 1 file/symbol
@@ -181,6 +199,7 @@ SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorG.constructor -> Kotlin:TypeParam
 SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorLine.constructor -> Kotlin:TypeParameters.kt:method:CtorLine.s pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorTwo.constructor -> Kotlin:TypeParameters.kt:method:CtorTwo.s pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorWhere.constructor -> Kotlin:TypeParameters.kt:method:CtorWhere.s pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:TypeParameters.kt:method:Qualified.q -> Kotlin:TypeParameters.kt:method:QualifiedCtor.q pattern 1 workspace/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:bounded -> Kotlin:lib/Lib.kt:class:Bound import_resolved 0.85 module/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:ext -> Kotlin:TypeParameters.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:f#sig:40aeb39c16432360 -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
@@ -194,4 +213,4 @@ USES_TYPE Kotlin:TypeParameters.kt:method:CtorB.constructor -> Kotlin:TypeParame
 USES_TYPE Kotlin:TypeParameters.kt:method:CtorTwo.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:GenericBase.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
-records sha256 ff57f84800ace74c9887a267b3f91c0f8d5ca615487df3261fa1afc30d9a4547
+records sha256 640d2a30f8e8fd9739a91e7c0e5a77c429e8d061365c3c0b2b492c48eed7791b
