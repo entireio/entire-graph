@@ -77,7 +77,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2
-      - uses: entireio/entire-graph@v0.7.0   # pin a release tag or a commit
+      - uses: entireio/entire-graph@v0.7.0   # a release tag picks the matching binary
         with:
           fail-on: high
           max-dependents: "20"
@@ -96,8 +96,16 @@ The action:
 1. Downloads the release archive for the runner from this repository's
    GitHub releases and verifies it against the release's `checksums.txt`. By
    default it uses the tag the action was referenced at, when that is a
-   release tag, and otherwise the latest release. `version` picks another
-   release, and `binary` uses a binary already on the runner. Linux and macOS
+   release tag. Pinned to a commit or a branch, the action needs `version`
+   and fails without it rather than download a moving latest release:
+
+   ```yaml
+   - uses: entireio/entire-graph@<commit-sha>
+     with:
+       version: v0.7.0
+   ```
+
+   `binary` uses a binary already on the runner instead. Linux and macOS
    runners are supported. A release without `risk --fail-on` is refused with
    a message that names the `version` input.
 2. Runs `entire graph risk --format markdown` with the thresholds and appends
@@ -121,7 +129,7 @@ The action:
 | `head` | `HEAD` | Head revision; must be the checked-out commit |
 | `merge-base` | `false` | Compare with the merge base of base and head |
 | `repo` | `.` | Repository path |
-| `version` | the action's tag, else the latest release | Release to download |
+| `version` | the action's tag when it is a release tag; required otherwise | Release to download |
 | `binary` | empty | Use this `entire-graph` (with `standalone-graph` beside it) instead of downloading |
 | `comment` | `true` | Write the pull-request comment |
 | `comment-key` | `default` | Separates the comments of several gates |

@@ -2,17 +2,21 @@
 # Downloads a prebuilt Entire Graph release for this runner, verifies it
 # against the release's checksums.txt and writes its path to GITHUB_OUTPUT as
 # "binary". Inputs: INPUT_VERSION (a release tag, optional), ACTION_REF (the
-# ref this action was used at) and GH_TOKEN.
+# ref this action was used at) and GH_TOKEN. The release is always pinned:
+# the version input, else the action's own ref when that is a release tag.
+# An action pinned to a commit or a branch must name the version; it never
+# falls back to the latest release, which would move under a pinned workflow.
 set -euo pipefail
 
 repository=entireio/entire-graph
 
 tag=${INPUT_VERSION:-}
-if [[ -z "$tag" && "${ACTION_REF:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+if [[ -z "$tag" && "${ACTION_REF:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   tag=$ACTION_REF
 fi
 if [[ -z "$tag" ]]; then
-  tag=$(gh api "repos/$repository/releases/latest" --jq .tag_name)
+  echo "::error::set the version input to an Entire Graph release tag (such as v0.7.0): this action is used at '${ACTION_REF:-an unknown ref}', which is not a release tag, and it does not download an unpinned latest release" >&2
+  exit 1
 fi
 if [[ ! "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]]; then
   echo "::error::not a release tag: $tag" >&2

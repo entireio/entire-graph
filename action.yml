@@ -35,7 +35,7 @@ inputs:
     required: false
     default: "."
   version:
-    description: "Entire Graph release tag to download, such as v0.7.0. Defaults to the tag this action was used at when that is a release tag, else the latest release."
+    description: "Entire Graph release tag to download, such as v0.7.0. Defaults to the tag this action was used at when that is a release tag; required when the action is pinned to a commit or a branch."
     required: false
     default: ""
   binary:
