@@ -3219,7 +3219,9 @@ func preselectSearchFiles(
 				} else {
 					accented = pending
 				}
-				// Git confirmed a term in each; the matcher reads which.
+				// Git confirmed a term in each, or, when the expressions
+				// were over budget, nothing was confirmed and every pending
+				// file is read; the matcher decides which terms it holds.
 				for _, filePath := range accented {
 					content, ok := source.read(filePath)
 					if grepErr != nil || !ok {
