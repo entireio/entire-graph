@@ -15,11 +15,6 @@ pub(super) fn resolve<'a>(
     emit: &mut dyn FnMut(Relation),
 ) -> Vec<Diagnostic> {
     let (constants, mut failures) = constants(inv);
-    // Files by path, and each file's base lists read once from its parse
-    // tree and shared by every pass; None inside for a parse that ran out
-    // of time, reported once.
-    let by_path: HashMap<&str, &File> = inv.files.iter().map(|f| (f.path.as_str(), f)).collect();
-    let base_lists: std::cell::RefCell<HashMap<&str, Option<Vec<BaseList>>>> = Default::default();
     // Every declared member by (container ID, name), for lookups that stop
     // at the nearest type declaring a name.
     let mut declared: HashMap<(&str, &str), Vec<&Symbol>> = HashMap::new();
@@ -52,12 +47,26 @@ pub(super) fn resolve<'a>(
     files.sort_unstable_by_key(|f| &f.path);
     for f in files {
         let mut pass = Pass::new(f, modules, all, annotations, &constants);
-        pass.files = Some(&by_path);
-        pass.base_lists = Some(&base_lists);
         pass.declared = Some(&declared);
         failures.extend(pass.run(inv.scope_timeout.as_ref(), emit));
     }
     failures
+}
+
+// The type whose member a bare name inside `from` names: `from` itself, or
+// the type that directly holds it. A symbol nested in another callable has
+// no such type here.
+fn innermost_type<'a>(
+    by_id: &HashMap<&'a str, &'a Symbol>,
+    from: &'a Symbol,
+) -> Option<&'a Symbol> {
+    if is_type(from) {
+        return Some(from);
+    }
+    by_id
+        .get(from.container_id.as_str())
+        .copied()
+        .filter(|owner| is_type(owner))
 }
 
 fn supported(language: &str) -> bool {
@@ -175,20 +184,6 @@ fn scope_timeout(path: &str, budget: Option<&(u64, String)>, skipped: &str) -> D
     d
 }
 
-// A type's name, the base types it names and, in Java, its field names.
-type BaseList = crate::syntax::field_types::Outline;
-
-// What a type declares under a name, its own or inherited.
-#[derive(Clone, Copy)]
-enum Member<'a> {
-    // A constant: the read is of it.
-    Constant(&'a Symbol),
-    // Another member that a bare name finds first: the read is not of an
-    // enclosing type's constant.
-    Other,
-    Nothing,
-}
-
 struct Pass<'p, 'a> {
     f: &'a File,
     modules: &'p modules::Modules<'a>,
@@ -212,12 +207,8 @@ struct Pass<'p, 'a> {
     field_index: HashMap<&'a str, Vec<(usize, usize)>>,
     // Field and property symbols by (container ID, name), built once.
     members: Option<HashMap<(&'a str, &'a str), &'a Symbol>>,
-    // Files by path and their shared base lists, for the bases of types in
-    // any file, and the walks already made, by (type ID, name).
-    files: Option<&'p HashMap<&'a str, &'a File>>,
-    base_lists: Option<&'p std::cell::RefCell<HashMap<&'a str, Option<Vec<BaseList>>>>>,
+    // Every declared member by (container ID, name).
     declared: Option<&'p HashMap<(&'a str, &'a str), Vec<&'a Symbol>>>,
-    walked: HashMap<(&'a str, String), Member<'a>>,
     scopes: Option<Option<crate::syntax::lexical::Scopes>>,
     budget: Option<&'a (u64, String)>,
     failures: Vec<Diagnostic>,
@@ -256,10 +247,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             fields: None,
             field_index: HashMap::new(),
             members: None,
-            files: None,
-            base_lists: None,
             declared: None,
-            walked: HashMap::new(),
             scopes: None,
             budget: None,
             failures: Vec::new(),
@@ -1387,9 +1375,15 @@ impl<'p, 'a> Pass<'p, 'a> {
             if after.starts_with('(')
                 || after.starts_with('=') && !after.starts_with("==") && !after.starts_with("=>")
                 || after.starts_with(":=")
+                // The parse tree decides keys where it reads expression
+                // positions; elsewhere `{ NAME:` is a key.
                 || after.starts_with(':')
                     && !after.starts_with("::")
                     && (before.ends_with('{') || before.ends_with(','))
+                    && !matches!(
+                        lang.as_str(),
+                        "JavaScript" | "TypeScript" | "Vue" | "Go" | "Java" | "C#"
+                    )
                 || bytes.get(m.end()) == Some(&b'\\')
                 || before.ends_with('\\')
                 || before.ends_with("->")
@@ -1516,7 +1510,8 @@ impl<'p, 'a> Pass<'p, 'a> {
     }
 
     // `Owner.NAME` in Java and C#, `Owner::NAME` in PHP: a constant Owner
-    // declares or inherits.
+    // declares itself. A constant Owner only inherits is not decided here:
+    // no edge, as on main.
     fn member_constant(
         &mut self,
         from: &'a Symbol,
@@ -1525,251 +1520,27 @@ impl<'p, 'a> Pass<'p, 'a> {
         at: usize,
     ) -> Option<(&'a Symbol, &'static str)> {
         let (ty, res) = self.target(from, owner, at, Accept::Types)?;
-        match self.member_of(ty, name, 0, &mut HashSet::new()).0 {
-            Member::Constant(c) => Some((c, res)),
-            _ => None,
-        }
+        Some((self.own_constant(ty, name)?, res))
     }
 
-    // A bare name inside a type reads the constant of the nearest enclosing
-    // type that declares a member of that name, its own or inherited. A
-    // nearer type whose member of that name is no constant ends the walk.
-    fn enclosing_constant(
-        &mut self,
-        from: &Symbol,
-        name: &str,
-    ) -> Option<(&'a Symbol, &'static str)> {
-        let mut id = if is_type(from) {
-            from.id.as_str()
-        } else {
-            from.container_id.as_str()
-        };
-        while let Some(owner) = self.by_id.get(id).copied() {
-            if is_type(owner) {
-                match self.member_of(owner, name, 0, &mut HashSet::new()).0 {
-                    Member::Constant(c) => {
-                        let res = if c.file_path == self.f.path {
-                            "exact"
-                        } else {
-                            "name_only"
-                        };
-                        return Some((c, res));
-                    }
-                    Member::Other => return None,
-                    Member::Nothing => {}
-                }
-            }
-            id = owner.container_id.as_str();
-        }
-        None
+    // A bare name, or PHP's `self::NAME`, reads a constant only when the
+    // innermost enclosing type declares it itself; a type's own member wins
+    // over any it inherits. A constant of an outer type, one inherited from
+    // a base, or a reader nested in another callable (a local function, an
+    // anonymous class) is not decided here: no edge, as on main.
+    fn enclosing_constant(&self, from: &Symbol, name: &str) -> Option<(&'a Symbol, &'static str)> {
+        let ty = innermost_type(&self.by_id, from)?;
+        self.own_constant(ty, name).map(|c| (c, "exact"))
     }
 
-    // What `ty` declares under `name`, directly or through its bases. A bare
-    // name finds, in Java, a field (a method lives apart); in C#, any member
-    // but a constructor; in PHP, `self::NAME` names a constant only, since a
-    // property is spelled with `$`. A base that names several types, any of
-    // which declares the name, ends the walk: the read is then unknown.
-    //
-    // `path` holds the types on the way to `ty`, so only a true cycle cuts
-    // the walk; an ancestor reached a second way, as in a diamond, is
-    // walked again or read from the cache. The second value says whether
-    // the answer is complete: one cut by a cycle or the depth limit is never
-    // cached.
-    fn member_of(
-        &mut self,
-        ty: &'a Symbol,
-        name: &str,
-        depth: usize,
-        path: &mut HashSet<&'a str>,
-    ) -> (Member<'a>, bool) {
-        if depth > 8 || path.contains(ty.id.as_str()) {
-            return (Member::Nothing, false);
-        }
-        if let Some(&known) = self.walked.get(&(ty.id.as_str(), name.to_owned())) {
-            return (known, true);
-        }
-        path.insert(ty.id.as_str());
-        let (found, complete) = self.walk_members(ty, name, depth, path);
-        path.remove(ty.id.as_str());
-        if complete {
-            self.walked.insert((ty.id.as_str(), name.to_owned()), found);
-        }
-        (found, complete)
-    }
-
-    fn walk_members(
-        &mut self,
-        ty: &'a Symbol,
-        name: &str,
-        depth: usize,
-        path: &mut HashSet<&'a str>,
-    ) -> (Member<'a>, bool) {
-        let all = self.all;
-        let direct: Vec<&'a Symbol> = self
-            .declared
-            .and_then(|d| d.get(&(ty.id.as_str(), name)))
-            .cloned()
-            .unwrap_or_default();
-        let constants = self.constants;
-        let constant = |m: &Symbol| {
-            constants
-                .get(name)
-                .is_some_and(|cs| cs.iter().any(|c| c.id == m.id))
-        };
-        if let Some(&c) = direct.iter().find(|m| constant(m)) {
-            return (Member::Constant(c), true);
-        }
-        let counts = |m: &Symbol| match ty.language.as_str() {
-            "Java" => matches!(
-                m.kind.as_str(),
-                "field" | "constant" | "variable" | "property"
-            ),
-            "C#" => m.kind != "constructor",
-            _ => false,
-        };
-        if direct.iter().any(|m| counts(m)) {
-            return (Member::Other, true);
-        }
-        // Without the base lists, an inherited member may hide the name.
-        let Some((bases, fields)) = self.bases_of(ty) else {
-            return (Member::Other, true);
-        };
-        // A Java interface constant is no symbol; the tree still shows the
-        // type declares the name.
-        if fields.contains(&name) {
-            return (Member::Other, true);
-        }
-        let mut found = Member::Nothing;
-        let mut complete = true;
-        for base in bases {
-            let leaf = base.rsplit(['.', ':', '\\']).next().unwrap_or(base).trim();
-            let candidates: Vec<&'a Symbol> = all
-                .get(leaf)
-                .map(|v| {
-                    v.iter()
-                        .copied()
-                        .filter(|t| is_type(t) && t.language == ty.language)
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut candidates = self.narrow(ty, base, candidates);
-            // A C# class or struct does not inherit an interface's members
-            // as simple names.
-            if ty.language == "C#" && ty.kind != "interface" {
-                candidates.retain(|c| c.kind != "interface");
-            }
-            let several = candidates.len() > 1;
-            for candidate in candidates {
-                let (member, whole) = self.member_of(candidate, name, depth + 1, path);
-                complete &= whole;
-                match member {
-                    Member::Nothing => {}
-                    _ if several => return (Member::Other, complete),
-                    Member::Other => return (Member::Other, complete),
-                    Member::Constant(c) => match found {
-                        Member::Constant(prev) if prev.id != c.id => {
-                            return (Member::Other, complete)
-                        }
-                        _ => found = Member::Constant(c),
-                    },
-                }
-            }
-        }
-        (found, complete)
-    }
-
-    // The base types `ty` names, read from its file's parse tree; None when
-    // that parse ran out of time, which is reported once per file.
-    fn bases_of(&mut self, ty: &'a Symbol) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
-        let (Some(files), Some(lists)) = (self.files, self.base_lists) else {
-            return Some(Default::default());
-        };
-        let Some(&file) = files.get(ty.file_path.as_str()) else {
-            return Some(Default::default());
-        };
-        let budget = self.budget;
-        let mut lists = lists.borrow_mut();
-        let entry = lists.entry(file.path.as_str()).or_insert_with(|| {
-            let parsed = crate::syntax::field_types::bases(file, budget);
-            if parsed.is_none() && matches!(file.language.as_str(), "Java" | "C#" | "PHP") {
-                self.failures.push(scope_timeout(
-                    &file.path,
-                    budget,
-                    "inherited constant lookup",
-                ));
-            }
-            parsed
-        });
-        let text =
-            |r: &std::ops::Range<usize>| std::str::from_utf8(file.content.get(r.clone())?).ok();
-        let range = ty.source_start_byte..ty.source_end_byte.max(ty.source_start_byte + 1);
-        match entry {
-            None if matches!(file.language.as_str(), "Java" | "C#" | "PHP") => None,
-            None => Some(Default::default()),
-            Some(lists) => Some(
-                lists
-                    .iter()
-                    .find(|o| {
-                        range.contains(&o.name.start) && text(&o.name) == Some(ty.name.as_str())
-                    })
-                    .map(|o| {
-                        (
-                            o.bases.iter().filter_map(text).collect(),
-                            o.fields.iter().filter_map(text).collect(),
-                        )
-                    })
-                    .unwrap_or_default(),
-            ),
-        }
-    }
-
-    // The types a base spelling in `ty`'s declaration can name. A qualified
-    // spelling names the type whose full name ends with it. A bare spelling
-    // that several types share names one in `ty`'s file, else one in `ty`'s
-    // package or namespace; otherwise all stay, and the caller treats the
-    // base as unknown.
-    fn narrow(&self, ty: &Symbol, base: &str, candidates: Vec<&'a Symbol>) -> Vec<&'a Symbol> {
-        let index = &self.modules.type_imports;
-        let norm = |n: &str| n.trim_start_matches('\\').replace('\\', ".");
-        let base = norm(base.trim());
-        if base.contains('.') {
-            return candidates
-                .into_iter()
-                .filter(|c| {
-                    index
-                        .full_name(&c.id)
-                        .map(norm)
-                        .is_some_and(|full| full == base || full.ends_with(&format!(".{base}")))
-                })
-                .collect();
-        }
-        if candidates.len() < 2 {
-            return candidates;
-        }
-        let local: Vec<_> = candidates
+    // The constant `ty` itself declares under `name`.
+    fn own_constant(&self, ty: &Symbol, name: &str) -> Option<&'a Symbol> {
+        let constants = self.constants.get(name)?;
+        self.declared?
+            .get(&(ty.id.as_str(), name))?
             .iter()
             .copied()
-            .filter(|c| c.file_path == ty.file_path)
-            .collect();
-        if local.len() == 1 {
-            return local;
-        }
-        let namespace = |s: &Symbol| {
-            index
-                .full_name(&s.id)
-                .map(norm)
-                .and_then(|full| full.rsplit_once('.').map(|(ns, _)| ns.to_owned()))
-        };
-        let own = namespace(ty);
-        let same: Vec<_> = candidates
-            .iter()
-            .copied()
-            .filter(|c| own.is_some() && namespace(c) == own)
-            .collect();
-        if same.len() == 1 {
-            return same;
-        }
-        candidates
+            .find(|m| constants.iter().any(|c| c.id == m.id))
     }
 
     // A bare Go name reads a constant of its own package.

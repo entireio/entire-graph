@@ -26,6 +26,7 @@ const DEPTH: usize = LIMIT as usize;
 /// declares rather than reads (`export default LIMIT` too). Empty when the
 /// language has no rules here; None when the file does not parse within
 /// `timeout_us`, the relation phase's scope budget.
+#[cfg(test)]
 pub(crate) fn hidden(
     file: &File,
     wanted: &dyn Fn(&str) -> bool,
@@ -71,8 +72,9 @@ pub(crate) fn scope(
     let mut freed: Vec<(usize, &str)> = Vec::new();
     let mut scopes: Vec<Node> = Vec::new();
     let mut functions: Vec<usize> = Vec::new();
-    let mut stack = vec![(root, false)];
-    while let Some((n, exit)) = stack.pop() {
+    // Each node with its parent, so no lookup walks down from the root.
+    let mut stack = vec![(root, false, None::<Node>)];
+    while let Some((n, exit, parent)) = stack.pop() {
         #[cfg(test)]
         VISITS.with(|v| v.set(v.get() + 1));
         if exit {
@@ -121,7 +123,9 @@ pub(crate) fn scope(
                     }
                 }
             };
-        lang.outer(n, &mut |t, l, from| bind(t, l, from, &scopes, &functions));
+        lang.outer(n, parent, &mut |t, l, from| {
+            bind(t, l, from, &scopes, &functions)
+        });
         if n.id != root.id {
             if let Some(function) = scope {
                 if scopes.len() >= DEPTH {
@@ -131,12 +135,12 @@ pub(crate) fn scope(
                 if function {
                     functions.push(scopes.len() - 1);
                 }
-                stack.push((n, true));
+                stack.push((n, true, parent));
                 lang.own(n, &mut |t, l, from| bind(t, l, from, &scopes, &functions));
             }
         }
         for c in n.children().into_iter().rev() {
-            stack.push((c, false));
+            stack.push((c, false, Some(n)));
         }
     }
     for (scope, name) in freed {
@@ -153,13 +157,24 @@ pub(crate) fn scope(
     let mut around: Vec<(&HashMap<&str, usize>, usize, bool)> = Vec::new();
     let mut depth = 0usize;
     let mut functions = 0usize;
-    let mut stack = vec![(root, 0u8)];
-    while let Some((n, exit)) = stack.pop() {
+    // Go composite-literal keys whose literal type does not show them to be
+    // values, and the Java anonymous class bodies around a use, where a
+    // bare name may be a member the class inherits.
+    let mut keys = HashSet::new();
+    let mut anonymous = 0usize;
+    // Each node with its parent and grandparent, so no lookup walks down
+    // from the root.
+    let mut stack = vec![(root, 0u8, None::<Node>, None::<Node>)];
+    while let Some((n, exit, parent, grand)) = stack.pop() {
         #[cfg(test)]
         VISITS.with(|v| v.set(v.get() + 1));
         // Bit 1 closes a scope, 2 one that declared something, 4 a
-        // function's.
+        // function's, 8 leaves an anonymous class body.
         if exit > 0 {
+            if exit & 8 != 0 {
+                anonymous -= 1;
+                continue;
+            }
             depth -= 1;
             if exit & 2 != 0 {
                 around.pop();
@@ -170,6 +185,44 @@ pub(crate) fn scope(
             continue;
         }
         let ty = n.ty();
+        if lang == Lang::Go && ty == b"literal_value" {
+            // Map, array and slice keys are values; a struct's, a named
+            // type's or an elided type's may be field names.
+            let values = parent.is_some_and(|p| {
+                p.ty() == b"composite_literal"
+                    && p.field(b"type").is_some_and(|t| {
+                        matches!(
+                            t.ty(),
+                            b"map_type"
+                                | b"array_type"
+                                | b"slice_type"
+                                | b"implicit_length_array_type"
+                        )
+                    })
+            });
+            if !values {
+                for k in n
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"keyed_element")
+                {
+                    if let Some(key) = k
+                        .children()
+                        .first()
+                        .and_then(|e| e.children().first().copied())
+                    {
+                        keys.insert(key.start());
+                    }
+                }
+            }
+        }
+        if lang == Lang::Java
+            && ty == b"class_body"
+            && parent.is_some_and(|p| p.ty() == b"object_creation_expression")
+        {
+            anonymous += 1;
+            stack.push((n, 8, parent, grand));
+        }
         if lang == Lang::Js && declares_module_names(n) {
             let mut inner = vec![n];
             while let Some(c) = inner.pop() {
@@ -183,7 +236,11 @@ pub(crate) fn scope(
         if lang.reference(ty) {
             if let Some(name) = name_of(n) {
                 let at = n.start();
-                if !declaring.contains(&at) && lang.expression(n) {
+                if !declaring.contains(&at)
+                    && anonymous == 0
+                    && !keys.contains(&at)
+                    && lang.expression(n, parent, grand)
+                {
                     reads.insert(at);
                 }
                 if around.iter().any(|&(d, level, class)| {
@@ -208,10 +265,10 @@ pub(crate) fn scope(
                 around.push((d, functions, lang.class(ty)));
                 exit |= 2;
             }
-            stack.push((n, exit));
+            stack.push((n, exit, parent, grand));
         }
         for c in n.children().into_iter().rev() {
-            stack.push((c, 0));
+            stack.push((c, 0, Some(n), parent));
         }
     }
     let reads = (lang != Lang::Python).then_some(reads);
@@ -397,8 +454,8 @@ impl Lang {
 
     // Whether an identifier stands in expression position, where a value is
     // read, by the node and field that hold it.
-    fn expression(self, n: Node) -> bool {
-        let Some(parent) = n.parent() else {
+    fn expression(self, n: Node, parent: Option<Node>, grand: Option<Node>) -> bool {
+        let Some(parent) = parent else {
             return true;
         };
         let is = |field: &[u8]| parent.field(field).is_some_and(|c| c.id == n.id);
@@ -417,14 +474,8 @@ impl Lang {
                             | b"type_query"
                     )
             }
-            // A composite literal key may name a struct field.
-            Self::Go => {
-                !(parent.ty() == b"literal_element"
-                    && parent.parent().is_some_and(|k| {
-                        k.ty() == b"keyed_element"
-                            && k.children().first().is_some_and(|c| c.id == parent.id)
-                    }))
-            }
+            // Composite literal keys are decided at their literal.
+            Self::Go => true,
             Self::Java => match parent.ty() {
                 b"field_access" => !is(b"field"),
                 b"method_invocation" => !is(b"name"),
@@ -459,9 +510,9 @@ impl Lang {
                     | b"tuple_element"
                     | b"typeof_expression" => false,
                     // `new T { Limit = 1 }` and `new { Limit = 1 }` name members.
-                    b"assignment_expression" if is(b"left") => !parent
-                        .parent()
-                        .is_some_and(|p| p.ty() == b"initializer_expression"),
+                    b"assignment_expression" if is(b"left") => {
+                        !grand.is_some_and(|p| p.ty() == b"initializer_expression")
+                    }
                     b"anonymous_object_creation_expression" => false,
                     _ => true,
                 }
@@ -490,7 +541,7 @@ impl Lang {
 
     // Bindings a node makes in the scopes around it, seen before the node
     // opens its own scope, with the byte from which each is in force.
-    fn outer(self, n: Node, bind: &mut dyn FnMut(Node, Level, usize)) {
+    fn outer(self, n: Node, parent: Option<Node>, bind: &mut dyn FnMut(Node, Level, usize)) {
         let ty = n.ty();
         match self {
             Self::Js => match ty {
@@ -576,7 +627,7 @@ impl Lang {
                 // A `for` initializer or a `using` resource, in force in the
                 // statement's own scope.
                 b"variable_declaration"
-                    if n.parent().is_some_and(|p| {
+                    if parent.is_some_and(|p| {
                         matches!(p.ty(), b"for_statement" | b"using_statement")
                     }) =>
                 {
@@ -586,7 +637,7 @@ impl Lang {
                 // both scope tables share. A `foreach` target binds from the
                 // loop body, below.
                 _ if !(n.ty() == b"tuple_pattern"
-                    && n.parent().is_some_and(|p| p.ty() == b"foreach_statement"))
+                    && parent.is_some_and(|p| p.ty() == b"foreach_statement"))
                     && !csharp_patterns::declares(n).is_empty() =>
                 {
                     for name in csharp_patterns::declares(n) {
@@ -988,6 +1039,71 @@ function w() { return { LIMIT }; }\n";
 
     // Nested arrays open no scope: the walk visits each node a fixed number
     // of times, however deep or long the literal is.
+    // Deciding expression positions reads each node's parent from the walk
+    // itself: no lookup walks down from the root, however deep the source.
+    #[test]
+    fn expression_positions_need_no_parent_lookups() {
+        let depth = 2000;
+        let cases = [
+            (
+                "JavaScript",
+                "a.js",
+                format!(
+                    "const Y = 1;\nconst x = {}Y{};\n",
+                    "[".repeat(depth),
+                    ", Y]".repeat(depth)
+                ),
+            ),
+            (
+                "Go",
+                "m.go",
+                format!(
+                    "package m\n\nconst Y = 1\n\nvar x = {}Y{}\n",
+                    "f(".repeat(depth),
+                    ", Y)".repeat(depth)
+                ),
+            ),
+            (
+                "Java",
+                "A.java",
+                format!(
+                    "class A {{ static final int Y = 1; int x = {}Y{}; }}\n",
+                    "f(".repeat(depth),
+                    ", Y)".repeat(depth)
+                ),
+            ),
+            (
+                "C#",
+                "A.cs",
+                format!(
+                    "class A {{ const int Y = 1; int x = {}Y{}; }}\n",
+                    "F(".repeat(depth),
+                    ", Y)".repeat(depth)
+                ),
+            ),
+        ];
+        for (language, path, src) in cases {
+            let file = File {
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            super::super::extra::PARENT_CALLS.with(|c| c.set(0));
+            VISITS.with(|v| v.set(0));
+            let scope = scope(&file, &|n| n == "Y", None).unwrap();
+            assert!(scope.reads.is_some_and(|r| r.len() > depth), "{language}");
+            assert_eq!(
+                super::super::extra::PARENT_CALLS.with(|c| c.get()),
+                0,
+                "{language}"
+            );
+            // Two passes, each visiting a node and closing its scopes.
+            let visits = VISITS.with(|v| v.get());
+            assert!(visits < 2 * 8 * (depth + 16) * 2, "{language}: {visits}");
+        }
+    }
+
     #[test]
     fn nested_array_literals_cost_one_visit_per_node() {
         let mut src = String::from("const X = 1;\nexport const T = [");

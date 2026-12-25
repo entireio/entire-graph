@@ -397,12 +397,6 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// The full name of a Java, C#, PHP or Swift type, with its package or
-    /// namespace and enclosing types.
-    pub(super) fn full_name(&self, id: &str) -> Option<&str> {
-        self.names.get(id).map(String::as_str)
-    }
-
     /// The declaration name a Kotlin import gives `name`, as for
     /// `import a.Marker as M`, when the file imports it explicitly.
     pub(super) fn kotlin_imported_name(&self, file: &File, name: &str) -> Option<&str> {

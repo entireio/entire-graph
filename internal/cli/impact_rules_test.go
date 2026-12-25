@@ -5,11 +5,11 @@ import "testing"
 // TestImpactFollowsLookupRules runs impact end to end over the
 // testdata/impact-rules fixtures for two rules.
 //
-// A bare constant name walks outward through the enclosing types and stops
-// at the nearest type that declares a member of that name, its own or
-// inherited: a Java field, a C# field, property or method. A Java method
-// does not count, since Java keeps fields and methods apart. PHP's
-// `self::NAME` reads the class or a parent, whose properties live apart.
+// A constant read gets an edge only when its owner is decided directly: an
+// explicit `Owner.NAME` or `Owner::NAME` that Owner declares, an import, or
+// a bare name (or `self::NAME`) that the innermost enclosing type declares
+// itself. An outer, inherited or diamond-reached constant gets no edge from
+// this change, as on main.
 //
 // A name every edge this change adds resolves through the file's imports
 // first: an alias names the imported declaration, never a local one of the
@@ -20,12 +20,13 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 	runImpactCases(t, "impact-rules", []impactCase{
 		{
 			fixture: "java", args: []string{"--symbol", "LIMIT", "--file", "p/Outer.java", "--line", "4"},
-			readers: []string{"Method.read", "Free.read", "FromMethodBase.read"},
-			nobody:  []string{"Inner.read", "Derived.read", "Own.read"},
+			// No edge from this trail for an outer or inherited constant,
+			// as on main; Own reads its own LIMIT.
+			nobody: []string{"Method.read", "Free.read", "FromMethodBase.read", "Inner.read", "Derived.read", "Own.read"},
 		},
 		{
 			fixture: "java-bases", args: []string{"--symbol", "LIMIT", "--file", "a/Base.java"},
-			readers: []string{"C.read", "D.read"},
+			nobody: []string{"C.read", "D.read"},
 		},
 		{
 			fixture: "java-bases", args: []string{"--symbol", "LIMIT", "--file", "b/Base.java"},
@@ -33,17 +34,15 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "java-diamond", args: []string{"--symbol", "LIMIT"},
-			readers: []string{"F.read"},
-			nobody:  []string{"D.read", "E.read"},
+			nobody: []string{"F.read", "D.read", "E.read"},
 		},
 		{
 			fixture: "csharp-diamond", args: []string{"--symbol", "Limit", "--line", "5"},
-			readers: []string{"D.Read", "E.Read"},
-			nobody:  []string{"F.Read"},
+			nobody: []string{"D.Read", "E.Read", "F.Read"},
 		},
 		{
 			fixture: "php-diamond", args: []string{"--symbol", "LIMIT"},
-			readers: []string{"D.read", "E.read"},
+			nobody: []string{"D.read", "E.read"},
 		},
 		{
 			fixture: "tsx", args: []string{"--symbol", "LIMIT"},
@@ -67,7 +66,7 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "go-expr", args: []string{"--symbol", "Limit", "--file", "m/m.go", "--line", "3"},
-			readers: []string{"Plain"},
+			readers: []string{"Plain", "Mapped"},
 			nobody:  []string{"Keyed", "Label"},
 		},
 		{
@@ -80,12 +79,12 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "csharp", args: []string{"--symbol", "Limit", "--line", "10"},
-			readers: []string{"Free.Read"},
-			nobody:  []string{"Inner.Read", "Prop.Read", "Method.Read", "Derived.Read", "Nested.Read"},
+			nobody: []string{"Free.Read", "Inner.Read", "Prop.Read", "Method.Read", "Derived.Read", "Nested.Read"},
 		},
 		{
 			fixture: "php", args: []string{"--symbol", "MAX", "--kind", "variable"},
-			readers: []string{"K.own", "Child.inherited", "Reader.qualified"},
+			readers: []string{"K.own"},
+			nobody:  []string{"Child.inherited", "Reader.qualified"},
 		},
 		{
 			fixture: "ts", args: []string{"--symbol", "instrument"},

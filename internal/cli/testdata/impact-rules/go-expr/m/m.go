@@ -15,3 +15,6 @@ Limit:
 }
 
 func Plain() int { return Limit }
+
+// A map key is a value.
+func Mapped() map[int]int { return map[int]int{Limit: 0} }
