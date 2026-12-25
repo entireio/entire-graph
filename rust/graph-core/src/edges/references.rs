@@ -1337,6 +1337,57 @@ mod tests {
     }
 
     #[test]
+    fn haskell_export_list_restricts_beside_a_module_reexport() {
+        let files = [
+            (
+                "src/A.hs",
+                "module A (T, module Data.List) where\nimport Data.List\ndata T = Just Int\n",
+            ),
+            ("src/Use.hs", "module Use where\nimport A\nmaybe = Just 1\n"),
+            ("src/B.hs", "module B (U(..)) where\ndata U = Open Int\n"),
+            (
+                "src/UseB.hs",
+                "module UseB where\nimport B\nopened = Open 1\n",
+            ),
+        ];
+        let rows = both("Haskell", &files);
+        // T is exported without its constructors.
+        assert!(!has(&rows, "maybe CONSTRUCTS T.Just"), "{rows:?}");
+        assert!(has(&rows, "opened CONSTRUCTS U.Open"), "{rows:?}");
+    }
+
+    #[test]
+    fn haskell_references_share_one_copy_of_their_owner() {
+        // A long declaration name with many uses costs one copy of the name.
+        let name = format!("f{}", "x".repeat(100_000));
+        let uses = "  A,\n".repeat(5_000);
+        let source = format!(
+            "module M where\ndata A = A\n{name} :: (\n{uses}  A)\n{name} = [\n{}  A]\n",
+            "  A,\n".repeat(20_000)
+        );
+        let read = crate::syntax::references::facts("Haskell", source.as_bytes()).unwrap();
+        let owners: Vec<_> = read
+            .types
+            .iter()
+            .chain(&read.refs)
+            .filter_map(|r| r.owner.clone())
+            .collect();
+        assert!(owners.len() >= 10_000, "{}", owners.len());
+        let first = &owners[0];
+        let shared = owners
+            .iter()
+            .filter(|o| std::sync::Arc::ptr_eq(o, first))
+            .count();
+        // One allocation for the signature's references, one for the body's.
+        assert!(shared >= 5_000, "{shared} of {}", owners.len());
+        let distinct: std::collections::HashSet<_> = owners
+            .iter()
+            .map(|o| std::sync::Arc::as_ptr(o) as *const u8 as usize)
+            .collect();
+        assert!(distinct.len() <= 2, "{}", distinct.len());
+    }
+
+    #[test]
     fn clojure_long_and_wide_prefix_lists_stay_linear() {
         // A prefix longer than any namespace name, followed by many short
         // siblings, reads nothing; many short siblings stop at the cap.

@@ -298,6 +298,15 @@ func TestSemanticTierDecisionsKeepIndependentReferences(t *testing.T) {
 	if want := "facade@src/Use.hs USES_TYPE Point@src/Geo/Types.hs"; !slices.Contains(haskell, want) {
 		t.Errorf("missing %q in\n%s", want, strings.Join(haskell, "\n"))
 	}
+	// A facade that re-exports single items is not closed either.
+	items := edges(map[string]string{
+		"src/Geo/Types.hs": "module Geo.Types where\ndata Point = Point Int Int\n",
+		"src/Geo.hs":       "module Geo (Point(..)) where\nimport Geo.Types\n",
+		"src/Use.hs":       "module Use where\nimport qualified Geo as G\nfacade = G.Point 1 2\n",
+	})
+	if want := "facade@src/Use.hs USES_TYPE Point@src/Geo/Types.hs"; !slices.Contains(items, want) {
+		t.Errorf("missing %q in\n%s", want, strings.Join(items, "\n"))
+	}
 	for _, edge := range haskell {
 		// Shapes declares no Nope and re-exports nothing.
 		if strings.HasPrefix(edge, "missing@") && strings.Contains(edge, "Nope") {

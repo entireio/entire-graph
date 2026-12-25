@@ -382,21 +382,29 @@ fn constructor<'a>(
         Some(target) => Outcome::Resolved((from, target, r.kind, "import_resolved")),
         None if !q.is_empty() => {
             // Decided only when every module the qualifier names is in the
-            // workspace and re-exports nothing it does not declare.
+            // workspace and exports nothing it does not declare: no
+            // `module X` entry, and every listed name declared there.
+            let declares = |t: &File, name: &str| {
+                let name = name.strip_suffix("(..)").unwrap_or(name);
+                t.symbols.iter().any(|s| s.name == name)
+            };
+            let closed_module = |t: &File| {
+                module_of.get(t.path.as_str()).is_some_and(|facts| {
+                    !facts.reexports
+                        && facts
+                            .exports
+                            .as_deref()
+                            .is_none_or(|names| names.iter().all(|n| declares(t, n)))
+                })
+            };
             let mut named = imports
                 .imports
                 .iter()
                 .filter(|(i, _)| qualifies(i, q))
                 .peekable();
             let closed = named.peek().is_some()
-                && named.all(|(_, files)| {
-                    !files.is_empty()
-                        && files.iter().all(|t| {
-                            module_of
-                                .get(t.path.as_str())
-                                .is_some_and(|facts| !facts.reexports)
-                        })
-                });
+                && named
+                    .all(|(_, files)| !files.is_empty() && files.iter().all(|t| closed_module(t)));
             if closed {
                 Outcome::Withheld(from)
             } else {

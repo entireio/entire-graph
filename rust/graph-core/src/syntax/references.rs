@@ -13,8 +13,8 @@ pub(crate) struct Facts {
     pub scopes: Vec<Scope>,
     pub imports: Vec<Import>,
     pub refs: Vec<Ref>,
-    /// A Haskell module's export list. `None` exports everything, or names
-    /// a re-exported module whose contents are not read.
+    /// A Haskell module's explicit export list (without `module X`
+    /// entries). `None` exports everything the module declares.
     pub exports: Option<Vec<String>>,
     /// Clojure vars a file declares private (`defn-`, `^:private`).
     pub private: Vec<String>,
@@ -82,7 +82,7 @@ pub(crate) struct Ref {
     pub line: usize,
     /// The top-level declaration that owns the reference, when the
     /// symbol's span cannot (later Haskell clauses).
-    pub owner: Option<String>,
+    pub owner: Option<std::sync::Arc<str>>,
 }
 
 fn line(n: Node) -> usize {
@@ -894,11 +894,15 @@ fn hs_module(n: Node, src: &[u8]) -> String {
 /// The names an import or export list brings: variables, types,
 /// constructors, and `T(..)` for every constructor of `T`. `None` when an
 /// entry re-exports a whole module.
-fn hs_items(list: Node, src: &[u8]) -> Option<Vec<String>> {
+/// The names an import or export list brings, and whether it also
+/// re-exports a whole module (`module X`), whose names it does not list.
+fn hs_items(list: Node, src: &[u8]) -> (Vec<String>, bool) {
     let mut names = Vec::new();
+    let mut modules = false;
     for item in list.children() {
         if item.field(b"module").is_some() {
-            return None;
+            modules = true;
+            continue;
         }
         for c in item.children() {
             match c.ty() {
@@ -925,11 +929,11 @@ fn hs_items(list: Node, src: &[u8]) -> Option<Vec<String>> {
             }
         }
     }
-    Some(names)
+    (names, modules)
 }
 
 fn hs_names(list: Node, src: &[u8]) -> Vec<String> {
-    hs_items(list, src).unwrap_or_default()
+    hs_items(list, src).0
 }
 
 fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
@@ -937,9 +941,12 @@ fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
         if let Some(module) = header.field(b"module") {
             facts.module = Some(hs_module(module, src));
         }
-        let exports = header.field(b"exports");
-        facts.exports = exports.and_then(|e| hs_items(e, src));
-        facts.reexports = exports.is_some() && facts.exports.is_none();
+        // The explicit export list restricts the module's own declarations
+        // even beside a `module X` re-export.
+        if let Some((names, modules)) = header.field(b"exports").map(|e| hs_items(e, src)) {
+            facts.exports = Some(names);
+            facts.reexports = modules;
+        }
     }
     for import in root
         .child(b"imports")
@@ -970,7 +977,10 @@ fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
     for decl in declarations.children() {
         // Type constructors in signatures and annotations are `name` nodes.
         if matches!(decl.ty(), b"function" | b"bind" | b"signature") {
-            if let Some(owner) = decl.field(b"name").map(|n| text(n, src)) {
+            if let Some(owner) = decl
+                .field(b"name")
+                .map(|n| std::sync::Arc::<str>::from(text(n, src)))
+            {
                 preorder(decl, |n| {
                     if n.ty() == b"name" {
                         facts.types.push(Ref {
@@ -989,7 +999,11 @@ fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
         if !matches!(decl.ty(), b"function" | b"bind") {
             continue;
         }
-        let Some(owner) = decl.field(b"name").map(|n| text(n, src)) else {
+        // One shared copy of the owner's name for all its references.
+        let Some(owner) = decl
+            .field(b"name")
+            .map(|n| std::sync::Arc::<str>::from(text(n, src)))
+        else {
             continue;
         };
         let mut stack = vec![(decl, 0)];
