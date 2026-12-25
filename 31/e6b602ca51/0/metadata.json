@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "31e6b602ca51",
+  "session_id": "7a0b2df9-d067-47c1-8898-fe091a359ac7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T03:01:59.57125Z",
+  "branch": "codex/3582-fenced-markers",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "cmd/entire-graph/setup_code_sample_test.go",
+    "internal/agentsetup/markdown_code.go",
+    "internal/agentsetup/markdown_code_test.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 89,
+    "cache_creation_tokens": 127017,
+    "cache_read_tokens": 3852290,
+    "output_tokens": 46813,
+    "api_call_count": 45
+  },
+  "session_token_usage": {
+    "input_tokens": 89,
+    "cache_creation_tokens": 127017,
+    "cache_read_tokens": 3852290,
+    "output_tokens": 46813,
+    "api_call_count": 45
+  },
+  "redaction": {
+    "replacements": 28,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 26,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
