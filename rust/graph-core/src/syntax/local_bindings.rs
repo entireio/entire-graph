@@ -67,6 +67,9 @@ pub(crate) fn scope(
     let mut declared: HashMap<usize, HashMap<&str, usize>> = HashMap::new();
     // The declaring identifiers themselves, which never read anything.
     let mut sites = HashSet::new();
+    // Module-level declaring identifiers, which no scope holds: never
+    // reads, though no local binding hides them.
+    let mut top_sites = HashSet::new();
     // Names a Python function declares `global` or `nonlocal`, which its
     // assignments do not make local.
     let mut freed: Vec<(usize, &str)> = Vec::new();
@@ -100,6 +103,17 @@ pub(crate) fn scope(
                     Level::Block => scopes.last(),
                     Level::Function => functions.last().map(|&i| &scopes[i]),
                 };
+                // A declaring name never reads, at module level too.
+                if into.is_none() {
+                    let mut found = Vec::new();
+                    lang.pattern(target, &mut found);
+                    top_sites.extend(
+                        found
+                            .into_iter()
+                            .filter(|f| name_of(*f).is_some())
+                            .map(|f| f.start()),
+                    );
+                }
                 if let Some(s) = into {
                     // A class body binds a name once the statement has run.
                     let from = if lang.class(s.ty()) {
@@ -150,7 +164,8 @@ pub(crate) fn scope(
     }
     // Pass 2: each use against the declaring scopes around it.
     let mut reads = HashSet::new();
-    let declaring = sites.clone();
+    let mut declaring = sites.clone();
+    declaring.extend(top_sites);
     let mut out = sites;
     // Each declaring scope, the count of function scopes around a use in
     // it, and whether it is a class body, which only its own body sees.
@@ -206,6 +221,8 @@ pub(crate) fn scope(
                     .into_iter()
                     .filter(|c| c.ty() == b"keyed_element")
                 {
+                    #[cfg(test)]
+                    VISITS.with(|v| v.set(v.get() + 1));
                     if let Some(key) = k
                         .children()
                         .first()
@@ -226,6 +243,8 @@ pub(crate) fn scope(
         if lang == Lang::Js && declares_module_names(n) {
             let mut inner = vec![n];
             while let Some(c) = inner.pop() {
+                #[cfg(test)]
+                VISITS.with(|v| v.set(v.get() + 1));
                 if lang.reference(c.ty()) && name_of(c).is_some() {
                     out.insert(c.start());
                 }
@@ -566,10 +585,13 @@ impl Lang {
                         }
                     }
                 }
+                // A TypeScript enum or namespace is a value of its name.
                 b"function_declaration"
                 | b"generator_function_declaration"
                 | b"class_declaration"
-                | b"abstract_class_declaration" => {
+                | b"abstract_class_declaration"
+                | b"enum_declaration"
+                | b"internal_module" => {
                     if let Some(name) = n.field(b"name") {
                         bind(name, Level::Block, 0);
                     }
@@ -873,7 +895,10 @@ impl Lang {
         let mut stack = vec![n];
         while let Some(n) = stack.pop() {
             match n.ty() {
+                // The TypeScript and TSX grammars name a class with a type
+                // identifier; JSX files parse with the TSX grammar.
                 b"identifier"
+                | b"type_identifier"
                 | b"shorthand_property_identifier_pattern"
                 | b"implicit_parameter" => out.push(n),
                 b"pair_pattern" => stack.extend(n.field(b"value")),
@@ -1147,6 +1172,29 @@ function w() { return { LIMIT }; }\n";
             // Two passes, each visiting a node and closing its scopes.
             let visits = VISITS.with(|v| v.get());
             assert!(visits < 2 * 8 * (depth + 16) * 2, "{language}: {visits}");
+        }
+    }
+
+    // The walk inside a module statement and the scan of a literal's keys
+    // count as visits, and stay one per node.
+    #[test]
+    fn module_statements_and_literal_keys_cost_one_visit_per_node() {
+        let n = 20000;
+        let names: Vec<String> = (0..n).map(|i| format!("X{i}")).collect();
+        let js = format!("export {{ {} }};\n", names.join(", "));
+        let keys: Vec<String> = (0..n).map(|i| format!("K{i}: 1")).collect();
+        let go = format!("package m\n\nvar s = S{{{}}}\n", keys.join(", "));
+        for (language, path, src) in [("JavaScript", "a.js", js), ("Go", "m.go", go)] {
+            let file = File {
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            VISITS.with(|v| v.set(0));
+            let _ = scope(&file, &|_| true, None).unwrap();
+            let visits = VISITS.with(|v| v.get());
+            assert!(visits <= 2 * 6 * n + 64, "{language}: {visits}");
         }
     }
 

@@ -13,6 +13,17 @@
 use super::*;
 use std::ops::Range;
 
+#[cfg(test)]
+thread_local! {
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// One node visited by a walk here, counted by the tests.
+fn step() {
+    #[cfg(test)]
+    STEPS.with(|s| s.set(s.get() + 1));
+}
+
 /// One field or property declaration: the names it declares and the type
 /// names in its declared type.
 pub(crate) struct Declaration {
@@ -52,21 +63,26 @@ pub(crate) fn declarations(
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut out = Vec::new();
+    // A nested declaration's type is walked again inside the one around
+    // it, as in Go's inline structs; one budget for the file bounds every
+    // type walk together, and types past it are not read.
+    let mut budget = file.content.len() * 4 + 1024;
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
+        step();
         if let Some((names, ty)) = lang.declaration(n) {
             if let Some(ty) = ty {
                 let names = names.iter().map(|n| n.start()..n.end()).collect();
                 out.push(Declaration {
                     names,
-                    types: lang.types(ty, &file.content),
+                    types: lang.types(ty, &file.content, &mut budget),
                 });
             }
         }
         if let Some((name, payloads)) = lang.payloads(n) {
             let mut types = Vec::new();
             for p in payloads {
-                types.extend(lang.types(p, &file.content));
+                types.extend(lang.types(p, &file.content, &mut budget));
             }
             types.sort_by_key(|r| r.start);
             out.push(Declaration {
@@ -136,6 +152,7 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
     };
     let mut stack = vec![(root, true)];
     while let Some((n, top)) = stack.pop() {
+        step();
         let ty = n.ty();
         match file.language.as_str() {
             "JavaScript" | "TypeScript" | "Vue" if top && ty == b"lexical_declaration" => {
@@ -370,10 +387,15 @@ impl Lang {
     }
 
     // The ranges of the type names in a type node.
-    fn types(self, ty: Node, src: &[u8]) -> Vec<Range<usize>> {
+    fn types(self, ty: Node, src: &[u8], budget: &mut usize) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut stack = vec![ty];
         while let Some(n) = stack.pop() {
+            if *budget == 0 {
+                break;
+            }
+            *budget -= 1;
+            step();
             let kind = n.ty();
             if matches!(self, Self::Go) && kind == b"parameter_declaration" {
                 let reserved = |c: &Node| matches!(c.text(src), b"chan" | b"map");
@@ -385,6 +407,7 @@ impl Lang {
                 if names.iter().any(reserved) {
                     let mut inner = vec![n];
                     while let Some(c) = inner.pop() {
+                        step();
                         match c.ty() {
                             b"identifier" if !reserved(&c) => out.push(c.start()..c.end()),
                             b"type_identifier" | b"qualified_type" => out.push(c.start()..c.end()),
@@ -463,6 +486,37 @@ mod tests {
                 row(&["Holder"], &["Map", "String", "Bean", "Bean", "int"]),
                 row(&["Other"], &[]),
             ]
+        );
+    }
+
+    // Every walk here is bounded by the file: nested inline Go structs, whose
+    // field types each enclosing declaration walks again, stay within the
+    // file's budget, and so do the declaration and constant walks.
+    #[test]
+    fn walks_stay_within_the_file_budget() {
+        let depth = 3000;
+        let src = format!(
+            "package m\n\nconst C = 1\n\ntype O struct {{\n{}int{}\n}}\n",
+            "A struct {\n".repeat(depth),
+            "\n}".repeat(depth)
+        );
+        let file = File {
+            path: "m.go".into(),
+            language: "Go".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        STEPS.with(|s| s.set(0));
+        let declared = declarations(&file, None).unwrap();
+        assert!(!declared.is_empty());
+        let _ = constants(&file, None).unwrap();
+        let steps = STEPS.with(|s| s.get());
+        // The declaration and constant walks visit each node once; the type
+        // walks share the budget of four steps per byte.
+        assert!(
+            steps <= 2 * src.len() + 4 * src.len() + 1024,
+            "{steps} steps for {} bytes",
+            src.len()
         );
     }
 

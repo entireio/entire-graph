@@ -1916,11 +1916,18 @@ fn skip_string(text: &[u8], start: usize) -> usize {
     i + 1
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEMPLATE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // Restores the substitutions of the template at `start` and returns the
 // index after it.
 fn template(text: &[u8], masked: &mut [u8], start: usize, depth: usize) -> usize {
     let mut i = start + 1;
     while i < text.len() {
+        #[cfg(test)]
+        TEMPLATE_STEPS.with(|s| s.set(s.get() + 1));
         match text[i] {
             b'\\' => i += 2,
             b'`' => return i + 1,

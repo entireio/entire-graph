@@ -1125,3 +1125,20 @@ fn go_function_type_parameter_names_are_not_field_types() {
     );
     assert_eq!(rows, want(&[]));
 }
+
+// Restoring nested template substitutions visits each byte a fixed number
+// of times, past the nesting cap too.
+#[test]
+fn nested_templates_cost_one_step_per_byte() {
+    let depth = 1000;
+    let src = format!("{}LIMIT{}", "`${".repeat(depth), "}`".repeat(depth));
+    let mut masked = vec![b' '; src.len()];
+    super::TEMPLATE_STEPS.with(|s| s.set(0));
+    super::template(src.as_bytes(), &mut masked, 0, 0);
+    let steps = super::TEMPLATE_STEPS.with(|s| s.get());
+    assert!(
+        steps <= 2 * src.len(),
+        "{steps} steps for {} bytes",
+        src.len()
+    );
+}

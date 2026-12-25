@@ -95,6 +95,11 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			others:  []string{"Order"},
 		},
 		{
+			fixture: "ts-class", args: []string{"--symbol", "LIMIT", "--kind", "variable"},
+			readers: []string{"plain"},
+			nobody:  []string{"LIMIT.m"},
+		},
+		{
 			fixture: "js-class", args: []string{"--symbol", "LIMIT", "--kind", "variable"},
 			readers: []string{"plain"},
 			nobody:  []string{"m", "C.m", "LIMIT.m"},
