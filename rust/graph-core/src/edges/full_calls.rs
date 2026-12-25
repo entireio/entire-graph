@@ -39,6 +39,7 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     js_properties: HashMap<&'a str, (&'a Symbol, HashMap<String, Option<String>>)>,
+    js_static_properties: HashMap<&'a str, (&'a Symbol, HashMap<String, Option<String>>)>,
     js_class_by_start: HashMap<(&'a str, usize), &'a str>,
     js_bindings: std::sync::Mutex<
         HashMap<String, std::sync::Arc<crate::syntax::js_properties::LocalBindings>>,
@@ -68,6 +69,23 @@ impl<'a> Index<'a> {
         None
     }
 
+    pub(super) fn js_static_property(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> Option<(&'a Symbol, Option<&str>)> {
+        let mut owner = owner;
+        for _ in 0..32 {
+            if let Some((declaring, props)) = self.js_static_properties.get(owner) {
+                if let Some(ty) = props.get(name) {
+                    return Some((*declaring, ty.as_deref()));
+                }
+            }
+            owner = self.parent.get(owner)?;
+        }
+        None
+    }
+
     pub(super) fn js_class_id(&self, file_path: &str, class_start: usize) -> Option<&'a str> {
         self.js_class_by_start
             .get(&(file_path, class_start))
@@ -77,16 +95,29 @@ impl<'a> Index<'a> {
     pub(super) fn js_bindings(
         &self,
         file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &std::cell::RefCell<BTreeMap<String, Diagnostic>>,
     ) -> Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>> {
         let mut cache = self.js_bindings.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(bindings) = cache.get(&file.path) {
             return Some(bindings.clone());
         }
-        let bindings = std::sync::Arc::new(crate::syntax::js_properties::extract_bindings(
+        // Only the file currently being resolved needs its bindings.
+        cache.clear();
+        let mut local_failures = Vec::new();
+        let parsed = crate::syntax::js_properties::extract_bindings(
             file,
             self.returns.get(file.path.as_str()),
-            None,
-        )?);
+            budget,
+            &mut local_failures,
+        );
+        for diagnostic in local_failures {
+            failures
+                .borrow_mut()
+                .entry(file.path.clone())
+                .or_insert(diagnostic);
+        }
+        let bindings = std::sync::Arc::new(parsed?);
         cache.insert(file.path.clone(), bindings.clone());
         Some(bindings)
     }

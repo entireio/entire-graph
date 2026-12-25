@@ -342,6 +342,46 @@ impl<'a> Calls<'a> {
             .copied()
             .filter(|s| compatible(&self.source.language, &s.language))
     }
+    // `import { Cache as Store }` binds Store as a value. The local spelling is
+    // not a type, so a static call stays on the import pass.
+    fn js_imported_alias(&self, name: &str) -> bool {
+        if !js(&self.source.language) {
+            return false;
+        }
+        let root = name.split('.').next().unwrap_or(name);
+        if name != root || self.named(root).any(is_type) {
+            return false;
+        }
+        self.bindings.get(root).is_some_and(|binding| {
+            !binding.module
+                && !binding.js_namespace
+                && binding
+                    .js_authored_member
+                    .as_deref()
+                    .is_some_and(|member| member != root && member != "default")
+        })
+    }
+    fn foreign_js_imports(
+        &self,
+        source: &File,
+    ) -> std::sync::Arc<HashMap<String, imports::OwnedJsBinding>> {
+        if let Some(found) = self.foreign_js_imports.borrow().get(&source.path) {
+            return found.clone();
+        }
+        let text = edge_source(source);
+        let scanned = imports::scan(source, &text, self.modules, &mut |_| {});
+        let bindings: std::sync::Arc<HashMap<String, imports::OwnedJsBinding>> =
+            std::sync::Arc::new(
+                scanned
+                    .into_iter()
+                    .map(|(name, binding)| (name, binding.owned_js()))
+                    .collect(),
+            );
+        self.foreign_js_imports
+            .borrow_mut()
+            .insert(source.path.clone(), bindings.clone());
+        bindings
+    }
     fn receiver_types<'s>(
         &'s self,
         source: &File,
@@ -356,19 +396,19 @@ impl<'a> Calls<'a> {
             hierarchy::last_segment(self.type_imports.lookup_name(source, Some(from), name));
         let same_file = source.path == self.source.path;
         let scanned = (js(&source.language) && !same_file && !self.named(named_leaf).any(is_type))
-            .then(|| {
-                let text = edge_source(source);
-                imports::scan(source, &text, self.modules, &mut |_| {})
-            });
+            .then(|| self.foreign_js_imports(source));
         let local_binding = same_file.then(|| self.bindings.get(root)).flatten();
         let foreign_binding = scanned.as_ref().and_then(|bindings| bindings.get(root));
-        let alias_binding = local_binding.or(foreign_binding);
         // Use the authored import spelling. Following a default export can
         // rewrite `member` to the class name even when the local binding is
         // not an `as` alias.
-        let imported = alias_binding
-            .filter(|b| !b.module && !b.js_namespace)
-            .and_then(|b| b.js_authored_member.as_deref())
+        let imported = local_binding
+            .map(|b| (b.module, b.js_namespace, b.js_authored_member.as_deref()))
+            .or_else(|| {
+                foreign_binding.map(|b| (b.module, b.js_namespace, b.js_authored_member.as_deref()))
+            })
+            .filter(|(module, namespace, _)| !module && !namespace)
+            .and_then(|(_, _, member)| member)
             .filter(|member| {
                 *member != root && *member != "default" && crate::unicode::capitalised(member)
             });
@@ -392,16 +432,14 @@ impl<'a> Calls<'a> {
         // Same-file TypeScript already constrains through the caller's
         // imports. Cross-file lookups keep the previous unconstrained
         // fallback unless an alias rewrite needs the declaring import.
-        let binding = if same_file {
-            local_binding
-        } else if rewritten.is_some() {
-            foreign_binding
-        } else {
-            None
-        };
-        let choice =
+        let choice = if !same_file && rewritten.is_some() {
             self.type_imports
-                .choose(source, Some(from), name, binding, candidates.clone());
+                .choose_js(source, name, foreign_binding, candidates.clone())
+        } else {
+            let binding = if same_file { local_binding } else { None };
+            self.type_imports
+                .choose(source, Some(from), name, binding, candidates.clone())
+        };
         (choice, candidates)
     }
 
@@ -441,6 +479,38 @@ impl<'a> Calls<'a> {
             }
         }
         owners
+    }
+    fn emit_js_union_owners(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        call: &mut Site<'_>,
+        owners: Vec<&'a Symbol>,
+        score: f64,
+        why: &str,
+        send: &dyn Fn(&Site<'_>, Relation, &mut dyn FnMut(Relation)),
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        for owner in owners {
+            if let Some((method, inherited)) = idx.lookup(&owner.id, call.method) {
+                if method.id == from.id {
+                    continue;
+                }
+                let method = self.definition(method);
+                let mut confidence = score;
+                let mut reason = why.to_owned();
+                if inherited {
+                    confidence = confidence.min(0.82);
+                    reason.push_str(" (inherited from a base type)");
+                }
+                send(
+                    call,
+                    call.call(from, method, confidence, &reason, "type_inferred"),
+                    emit,
+                );
+            }
+        }
+        call.resolved = true;
     }
     // The bare-call scanner excludes names after a dot. Resolve a qualified
     // new expression as a type path, never as a call to its final identifier.
@@ -811,7 +881,7 @@ impl<'a> Calls<'a> {
         let js_like = js(&from.language);
         let python = from.language == "Python";
         let js_bindings = if js_like {
-            idx.js_bindings(self.source)
+            idx.js_bindings(self.source, self.scope_timeout, self.scope_failures)
         } else {
             None
         };
@@ -1129,6 +1199,8 @@ impl<'a> Calls<'a> {
         }
         let is_this_dotted =
             |call: &Site<'_>| call.arg_open.is_some_and(|pos| this_dotted.contains(&pos));
+        // JS/TS shadowing consults one ordered list: parameters, inferred
+        // locals, AST bindings, live loaders, then the scope scan.
         let js_shadowed = |name: &str, open: Option<usize>| -> bool {
             if !js_like {
                 return false;
@@ -1179,23 +1251,29 @@ impl<'a> Calls<'a> {
             }
             emit(edge);
         };
+        let js_local_typed = |call: &Site<'_>| -> bool {
+            if !js_like {
+                return false;
+            }
+            let root = call.receiver.split('.').next().unwrap_or(call.receiver);
+            if js_binding_active(call.receiver) {
+                call.arg_open
+                    .and_then(|pos| js_bindings.as_deref()?.at(root, offset + pos))
+                    .is_some_and(|b| {
+                        !matches!(
+                            b.kind,
+                            crate::syntax::js_properties::BindingKind::Value(None)
+                        )
+                    })
+            } else {
+                vars.methods.contains_key(call.receiver)
+            }
+        };
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
             let root = call.receiver.split('.').next().unwrap_or(call.receiver);
-            let js_local_typed = js_like
-                && if js_binding_active(call.receiver) {
-                    call.arg_open
-                        .and_then(|pos| js_bindings.as_deref()?.at(root, offset + pos))
-                        .is_some_and(|b| {
-                            !matches!(
-                                b.kind,
-                                crate::syntax::js_properties::BindingKind::Value(None)
-                            )
-                        })
-                } else {
-                    vars.methods.contains_key(call.receiver)
-                };
+            let js_local_typed = js_local_typed(call);
             if (js_like
                 && (is_this_dotted(call)
                     || js_local_typed
@@ -1332,35 +1410,29 @@ impl<'a> Calls<'a> {
                     "method call on this/self resolved to the enclosing type",
                 )
             } else if js_like && is_this_dotted(call) {
-                if from.container_id.is_empty() || is_static(from) {
+                if from.container_id.is_empty() {
                     continue;
                 }
-                let Some((declaring, Some(ty))) = idx.js_property(&from.container_id, name) else {
+                let property = if is_static(from) {
+                    idx.js_static_property(&from.container_id, name)
+                } else {
+                    idx.js_property(&from.container_id, name)
+                };
+                let Some((declaring, Some(ty))) = property else {
                     continue;
                 };
                 let owners = self.js_typed_owners(idx, declaring, ty, Some(call.method));
                 if owners.len() > 1 {
-                    for owner in owners {
-                        if let Some((method, inherited)) = idx.lookup(&owner.id, call.method) {
-                            if method.id == from.id {
-                                continue;
-                            }
-                            let method = self.definition(method);
-                            let mut confidence: f64 = 0.8;
-                            let mut reason =
-                                "method call resolved via typed property receiver".to_owned();
-                            if inherited {
-                                confidence = confidence.min(0.82);
-                                reason.push_str(" (inherited from a base type)");
-                            }
-                            send(
-                                call,
-                                call.call(from, method, confidence, &reason, "type_inferred"),
-                                emit,
-                            );
-                        }
-                    }
-                    call.resolved = true;
+                    self.emit_js_union_owners(
+                        idx,
+                        from,
+                        call,
+                        owners,
+                        0.8,
+                        "method call resolved via typed property receiver",
+                        &send,
+                        emit,
+                    );
                     continue;
                 }
                 let Some(owner) = owners.into_iter().next() else {
@@ -1408,34 +1480,9 @@ impl<'a> Calls<'a> {
                                 }
                             };
                             if owners.len() > 1 {
-                                for owner in owners {
-                                    if let Some((method, inherited)) =
-                                        idx.lookup(&owner.id, call.method)
-                                    {
-                                        if method.id == from.id {
-                                            continue;
-                                        }
-                                        let method = self.definition(method);
-                                        let mut confidence: f64 = score;
-                                        let mut reason = why.to_owned();
-                                        if inherited {
-                                            confidence = confidence.min(0.82);
-                                            reason.push_str(" (inherited from a base type)");
-                                        }
-                                        send(
-                                            call,
-                                            call.call(
-                                                from,
-                                                method,
-                                                confidence,
-                                                &reason,
-                                                "type_inferred",
-                                            ),
-                                            emit,
-                                        );
-                                    }
-                                }
-                                call.resolved = true;
+                                self.emit_js_union_owners(
+                                    idx, from, call, owners, score, why, &send, emit,
+                                );
                                 continue;
                             }
                             let Some(owner) = owners.into_iter().next() else {
@@ -1448,43 +1495,27 @@ impl<'a> Calls<'a> {
                             else {
                                 continue;
                             };
-                            let Some((declaring, Some(ty))) = idx.js_property(class_id, prop)
-                            else {
+                            let property = if is_static(from) {
+                                idx.js_static_property(class_id, prop)
+                            } else {
+                                idx.js_property(class_id, prop)
+                            };
+                            let Some((declaring, Some(ty))) = property else {
                                 continue;
                             };
                             let owners =
                                 self.js_typed_owners(idx, declaring, ty, Some(call.method));
                             if owners.len() > 1 {
-                                for owner in owners {
-                                    if let Some((method, inherited)) =
-                                        idx.lookup(&owner.id, call.method)
-                                    {
-                                        if method.id == from.id {
-                                            continue;
-                                        }
-                                        let method = self.definition(method);
-                                        let mut confidence: f64 = 0.8;
-                                        let mut reason =
-                                            "method call resolved via typed property receiver"
-                                                .to_owned();
-                                        if inherited {
-                                            confidence = confidence.min(0.82);
-                                            reason.push_str(" (inherited from a base type)");
-                                        }
-                                        send(
-                                            call,
-                                            call.call(
-                                                from,
-                                                method,
-                                                confidence,
-                                                &reason,
-                                                "type_inferred",
-                                            ),
-                                            emit,
-                                        );
-                                    }
-                                }
-                                call.resolved = true;
+                                self.emit_js_union_owners(
+                                    idx,
+                                    from,
+                                    call,
+                                    owners,
+                                    0.8,
+                                    "method call resolved via typed property receiver",
+                                    &send,
+                                    emit,
+                                );
                                 continue;
                             }
                             let Some(owner) = owners.into_iter().next() else {
@@ -1499,6 +1530,8 @@ impl<'a> Calls<'a> {
                         BindingKind::Value(None) => continue,
                     }
                 } else if js_shadowed(name, call.arg_open) {
+                    continue;
+                } else if self.js_imported_alias(name) {
                     continue;
                 } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
                     (
@@ -1544,6 +1577,8 @@ impl<'a> Calls<'a> {
                 (&owner.id, score, why)
             } else if js_shadowed(name, call.arg_open) {
                 // An untyped local or parameter hides any imported or file-level class.
+                continue;
+            } else if self.js_imported_alias(name) {
                 continue;
             } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
                 (
@@ -1818,15 +1853,7 @@ impl<'a> Calls<'a> {
         for call in calls
             .iter()
             .filter(|call| {
-                let js_local_typed = js_like
-                    && if js_binding_active(call.receiver) {
-                        let root = call.receiver.split('.').next().unwrap_or(call.receiver);
-                        call.arg_open
-                            .and_then(|pos| js_bindings.as_deref()?.at(root, offset + pos))
-                            .is_some()
-                    } else {
-                        vars.methods.contains_key(call.receiver)
-                    };
+                let js_local_typed = js_local_typed(call);
                 !(js_like
                     && (is_this_dotted(call)
                         || js_local_typed

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=6 relations=18 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "r.ts" TypeScript
 symbol TypeScript:r.ts:class:Repo 1-1 "class Repo"
@@ -8,6 +8,9 @@ symbol TypeScript:r.ts:function:nn 3-3 "function nn(r: Repo)"
 symbol TypeScript:r.ts:function:ctl 4-4 "function ctl(r: Repo)"
 symbol TypeScript:r.ts:function:loc 5-5 "function loc()"
 CALLS TypeScript:r.ts:function:ctl -> TypeScript:r.ts:method:Repo.find type_inferred 0.83 file/symbol
+CALLS TypeScript:r.ts:function:loc -> TypeScript:r.ts:method:Repo.find type_inferred 0.85 file/symbol
+CALLS TypeScript:r.ts:function:nn -> TypeScript:r.ts:method:Repo.find type_inferred 0.83 file/symbol
+CALLS TypeScript:r.ts:function:opt -> TypeScript:r.ts:method:Repo.find type_inferred 0.83 file/symbol
 CONSTRUCTS TypeScript:r.ts:function:loc -> TypeScript:r.ts:class:Repo exact 0.92 file/symbol
 CONTAINS TypeScript:r.ts:class:Repo -> TypeScript:r.ts:method:Repo.find exact 1 file/symbol
 DEFINES file:r.ts -> TypeScript:r.ts:class:Repo exact 1 file/symbol
@@ -22,4 +25,4 @@ PARAM_TYPE TypeScript:r.ts:function:opt -> TypeScript:r.ts:class:Repo exact 0.85
 USES_TYPE TypeScript:r.ts:function:ctl -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
 USES_TYPE TypeScript:r.ts:function:nn -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
 USES_TYPE TypeScript:r.ts:function:opt -> TypeScript:r.ts:class:Repo exact 0.85 file/symbol
-records sha256 35247cb81eb46cd4a1029fa8075532db47ca5aef1780bf966b50640ba16d3246
+records sha256 1ae2b08b4ba74878d3c12189855f8fd153022a3e01e5dd5e679b20323ec69da3

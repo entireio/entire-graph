@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=28 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=29 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "store.ts" TypeScript
 symbol TypeScript:store.ts:interface:Store 1-5 "interface Store"
@@ -12,6 +12,7 @@ symbol TypeScript:store.ts:function:guarded 17-20 "function guarded(store: Locki
 symbol TypeScript:store.ts:function:concrete 21-23 "function concrete(m: MemStore)"
 symbol TypeScript:store.ts:function:generic 24-26 "function generic(s: Array<Store>, t: Store | null)"
 CALLS TypeScript:store.ts:function:concrete -> TypeScript:store.ts:method:MemStore.save type_inferred 0.83 file/symbol
+CALLS TypeScript:store.ts:function:generic -> TypeScript:store.ts:method:MemStore.save type_inferred 0.72 file/symbol
 CALLS TypeScript:store.ts:function:guarded -> TypeScript:store.ts:method:MemStore.lock type_inferred 0.72 file/symbol
 CALLS TypeScript:store.ts:function:guarded -> TypeScript:store.ts:method:MemStore.save type_inferred 0.72 file/symbol
 CALLS TypeScript:store.ts:function:persist -> TypeScript:store.ts:method:MemStore.save type_inferred 0.72 file/symbol
@@ -39,4 +40,4 @@ USES_TYPE TypeScript:store.ts:function:concrete -> TypeScript:store.ts:class:Mem
 USES_TYPE TypeScript:store.ts:function:generic -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
 USES_TYPE TypeScript:store.ts:function:guarded -> TypeScript:store.ts:interface:LockingStore exact 0.85 file/symbol
 USES_TYPE TypeScript:store.ts:function:persist -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
-records sha256 24cc678aaf6f5fd13347af4dc0b30aa471ba3a678fe42530f3f8ba455c6b2424
+records sha256 9333cd290534dc39edb8b7e24494a127612a308147376a9fad1ce0c637984b91

@@ -643,6 +643,7 @@ pub(crate) fn resolve_masked_with_sites(
             foreign: &foreign,
             children,
             bindings: &bindings,
+            foreign_js_imports: Default::default(),
             python_stars: Default::default(),
             js_scripts: &js_scripts,
             scope_timeout: inv.scope_timeout.as_ref(),
@@ -1082,6 +1083,11 @@ struct Calls<'a> {
     global: &'a ByName<'a>,
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
+    // Foreign JS/TS import scans reused while this source file is resolved.
+    // Owned snapshots keep the cache free of the scan's borrowed paths.
+    foreign_js_imports: std::cell::RefCell<
+        HashMap<String, std::sync::Arc<HashMap<String, imports::OwnedJsBinding>>>,
+    >,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
     // Lexical scopes of C# and Rust files, parsed on first use.

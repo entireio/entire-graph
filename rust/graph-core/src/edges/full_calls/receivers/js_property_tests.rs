@@ -10,6 +10,9 @@ fn infer_language(path: &str) -> &'static str {
     match path.rsplit('.').next() {
         Some("ts" | "tsx" | "mts" | "cts") => "TypeScript",
         Some("js" | "jsx" | "mjs" | "cjs") => "JavaScript",
+        Some("vue") => "Vue",
+        Some("svelte") => "Svelte",
+        Some("astro") => "Astro",
         other => panic!("unexpected test file extension: {other:?} ({path})"),
     }
 }
@@ -1722,4 +1725,181 @@ class Nullable {
     );
     assert_calls(&calls, "Svc.direct", &["Host.endGame"]);
     assert_calls(&calls, "Nullable.disconnect", &["GameRoom.endGame"]);
+}
+
+#[test]
+fn static_later_assignment_await_and_component_script_receivers() {
+    let calls = calls_full(&[
+        (
+            "repo.ts",
+            r#"
+export class Repo {
+    save() {}
+}
+export async function makeRepo(): Promise<Repo> {
+    return new Repo();
+}
+"#,
+        ),
+        (
+            "svc.ts",
+            r#"
+import { Repo } from './repo';
+
+class Svc {
+    static repo: Repo = new Repo();
+    static run() {
+        this.repo.save();
+    }
+
+    instance() {
+        this.repo.save();
+    }
+}
+
+function laterAssign() {
+    let repo;
+    repo = new Repo();
+    repo.save();
+}
+
+async function makeRepo(): Promise<Repo> {
+    return new Repo();
+}
+
+async function awaitedFactory() {
+    const repo = await makeRepo();
+    repo.save();
+}
+"#,
+        ),
+        (
+            "Panel.vue",
+            r#"
+<script lang="ts">
+import { Repo } from './repo';
+
+export default class Panel {
+    repo: Repo = new Repo();
+    savePanel() {
+        this.repo.save();
+    }
+}
+</script>
+"#,
+        ),
+        (
+            "Card.svelte",
+            r#"
+<script lang="ts">
+import { Repo } from './repo';
+
+export class Card {
+    repo: Repo = new Repo();
+    saveCard() {
+        this.repo.save();
+    }
+}
+</script>
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+    assert_calls(&calls, "Svc.instance", &[]);
+    assert_calls(&calls, "laterAssign", &["Repo.save"]);
+    assert_calls(&calls, "awaitedFactory", &["Repo.save", "makeRepo"]);
+    assert_calls(&calls, "Panel.savePanel", &["Repo.save"]);
+    assert_calls(&calls, "Card.saveCard", &["Repo.save"]);
+}
+
+#[test]
+fn vue_spec_shadowed_namespace_hidden_call_is_not_an_imported_edge() {
+    // TestVueSpecCoverage/full dropped one record because this shadowed
+    // `models.hidden()` is a local object method, not models.ts:hidden.
+    let calls = calls_full(&[
+        (
+            "models.ts",
+            r#"
+export function hidden() {}
+export function useDraft() {}
+"#,
+        ),
+        (
+            "namespace.spec.ts",
+            r#"
+import * as models from './models';
+
+function exercise() {
+    models.useDraft();
+    {
+        const models = { hidden() {} };
+        models.hidden();
+    }
+}
+"#,
+        ),
+        (
+            "Panel.vue",
+            r#"
+<script lang="ts">
+import { Repo } from './repo';
+
+export default class Panel {
+    repo: Repo = new Repo();
+    savePanel() {
+        this.repo.save();
+    }
+}
+</script>
+"#,
+        ),
+        (
+            "repo.ts",
+            r#"
+export class Repo {
+    save() {}
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "exercise", &["useDraft"]);
+    assert_calls(&calls, "Panel.savePanel", &["Repo.save"]);
+}
+
+#[test]
+fn typescript_imported_alias_static_call_stays_import_resolved() {
+    let (_, detailed) = resolve_calls(
+        &[
+            (
+                "cache.ts",
+                r#"
+export class Cache {
+    static create(): Cache { return new Cache(); }
+}
+"#,
+            ),
+            (
+                "use.ts",
+                r#"
+import { Cache } from "./cache";
+import { Cache as Store } from "./cache";
+export function build(): Cache { return Cache.create(); }
+export function aliased(): Cache { return Store.create(); }
+"#,
+            ),
+        ],
+        true,
+    );
+    let build = detailed
+        .iter()
+        .find(|(from, to, _)| from == "build" && to == "Cache.create")
+        .expect("build binds Cache.create");
+    assert_eq!(build.2, "type_inferred");
+    let aliased = detailed
+        .iter()
+        .find(|(from, to, _)| from == "aliased" && to == "Cache.create")
+        .expect("aliased binds Cache.create");
+    assert_eq!(aliased.2, "import_resolved");
 }

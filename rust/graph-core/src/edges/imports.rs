@@ -10,7 +10,7 @@ pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 // The binding of a Java file's `import static X.*;` classes. No identifier
 // spells this key, so it is read only for a call no other binding names.
 pub(super) const JAVA_STATIC_ON_DEMAND: &str = "import static *";
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
     // A namespace import denotes the module itself even when it exports
@@ -49,6 +49,18 @@ pub struct Binding<'a> {
     pub(super) java_on_demand: bool,
 }
 
+/// Lifetime-free copy of the JS/TS import fields used by cross-file receiver lookup.
+#[derive(Clone, Debug, Default)]
+pub(super) struct OwnedJsBinding {
+    pub(super) raw: Vec<String>,
+    pub(super) module: bool,
+    pub(super) js_authored_member: Option<String>,
+    pub(super) js_forwarders: Vec<String>,
+    pub(super) js_namespace: bool,
+    pub(super) resolved: HashSet<String>,
+    pub(super) missing_alias: bool,
+}
+
 impl Binding<'_> {
     pub(super) fn external_package(&self) -> bool {
         self.resolved.is_empty()
@@ -72,6 +84,18 @@ impl Binding<'_> {
 
     pub(super) fn matches_call(&self, path: &str, target: &str) -> bool {
         !self.js_forwarders.contains(&target) && self.matches(path, target)
+    }
+
+    pub(super) fn owned_js(&self) -> OwnedJsBinding {
+        OwnedJsBinding {
+            raw: self.raw.clone(),
+            module: self.module,
+            js_authored_member: self.js_authored_member.clone(),
+            js_forwarders: self.js_forwarders.iter().map(|s| (*s).to_owned()).collect(),
+            js_namespace: self.js_namespace,
+            resolved: self.resolved.iter().map(|s| (*s).to_owned()).collect(),
+            missing_alias: self.missing_alias,
+        }
     }
 
     pub fn matches(&self, path: &str, target: &str) -> bool {
@@ -140,6 +164,63 @@ impl Binding<'_> {
             let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
             if js_importer(path) && s.contains('/') {
                 // Root-relative module keys must begin on a path component.
+                return base
+                    .strip_suffix(suffix)
+                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'));
+            }
+            base.ends_with(suffix)
+        })
+    }
+}
+
+impl OwnedJsBinding {
+    pub(super) fn external_package(&self) -> bool {
+        self.resolved.is_empty()
+            && self.raw.iter().all(|s| {
+                !s.starts_with('.')
+                    && (!s.contains('/') || (s.starts_with('@') && !s.starts_with("@/")))
+            })
+    }
+
+    pub(super) fn matches_call(&self, path: &str, target: &str) -> bool {
+        !self
+            .js_forwarders
+            .iter()
+            .any(|forwarder| forwarder == target)
+            && self.matches(path, target)
+    }
+
+    fn matches(&self, path: &str, target: &str) -> bool {
+        if self.resolved.contains(target) {
+            return true;
+        }
+        if self.missing_alias || (!self.resolved.is_empty() && js_importer(path)) {
+            return false;
+        }
+        let base = stem(target);
+        self.raw.iter().any(|s| {
+            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx" | "ets") {
+                return s == target;
+            }
+            if s.contains('.') && !s.contains('/') {
+                let dotted = s.replace('.', "/");
+                let dir = directory(&dotted);
+                if base == dotted
+                    || base.ends_with(&format!("/{dotted}"))
+                    || (!dir.is_empty()
+                        && (directory(target) == dir
+                            || directory(target).ends_with(&format!("/{dir}"))))
+                {
+                    return true;
+                }
+            }
+            if s.starts_with('.') {
+                let key = modules::clean(directory(path), s);
+                return base == key || base.strip_suffix("/index") == Some(key.as_str());
+            }
+            let spec = s.strip_prefix("@/").unwrap_or(s);
+            let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
+            if js_importer(path) && s.contains('/') {
                 return base
                     .strip_suffix(suffix)
                     .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'));

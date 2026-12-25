@@ -29,6 +29,9 @@ pub(crate) struct LocalBinding {
     pub source: BindingSource,
 }
 
+/// Typed JS/TS locals, parameters, and `this` aliases from the syntax tree.
+/// `js_scopes` still answers namespace, CommonJS, and require visibility;
+/// this table adds the declared or inferred receiver type those scans omit.
 #[derive(Default)]
 pub(crate) struct LocalBindings {
     entries: HashMap<String, Vec<LocalBinding>>,
@@ -176,6 +179,70 @@ fn text<'a>(src: &'a [u8], node: Node) -> &'a str {
     std::str::from_utf8(node.text(src)).unwrap_or("").trim()
 }
 
+fn annotated_type(node: Node) -> Option<Node> {
+    node.field(b"type").or_else(|| {
+        node.children()
+            .into_iter()
+            .find(|n| n.ty() == b"type_annotation")
+    })
+}
+
+fn inferred_value_type(
+    src: &[u8],
+    type_node: Option<Node>,
+    value: Option<Node>,
+    locals: &HashMap<String, String>,
+    returns: Option<&HashMap<&str, Vec<String>>>,
+) -> Option<String> {
+    if let Some(t) = type_node {
+        extract_type_node(src, t)
+    } else if let Some(v) = value {
+        match expr_type(src, v, locals, returns) {
+            ExprType::Typed(t) => Some(t),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+fn push_untyped_names(
+    src: &[u8],
+    node: Node,
+    range: std::ops::Range<usize>,
+    source: BindingSource,
+    out: &mut LocalBindings,
+) {
+    let mut names = Vec::new();
+    collect_pattern_names(src, node, &mut names);
+    for name in names {
+        out.push(
+            name,
+            LocalBinding {
+                range: range.clone(),
+                kind: BindingKind::Value(None),
+                source,
+            },
+        );
+    }
+}
+
+fn report_parse_timeout(
+    file: &File,
+    budget: Option<&(u64, String)>,
+    failures: &mut Vec<crate::model::Diagnostic>,
+    effect: &str,
+) {
+    let duration = budget.map_or("5s", |(_, label)| label.as_str());
+    let mut d = super::diagnostic(
+        &file.path,
+        "E_PARSE_TIMEOUT",
+        format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+    );
+    d.effect_on_semantic_completeness = effect.into();
+    failures.push(d);
+}
+
 fn is_valid_type_name(ty: &str) -> bool {
     let last = ty.rsplit('.').next().unwrap_or(ty);
     !last.is_empty() && crate::unicode::capitalised(last)
@@ -266,10 +333,23 @@ fn expr_type(
     locals: &HashMap<String, String>,
     returns: Option<&HashMap<&str, Vec<String>>>,
 ) -> ExprType {
+    let mut awaited = false;
     for _ in 0..8 {
         match node.ty() {
             b"parenthesized_expression" | b"non_null_expression" => {
                 if let Some(inner) = node.children().into_iter().next() {
+                    node = inner;
+                } else {
+                    break;
+                }
+            }
+            b"await_expression" => {
+                awaited = true;
+                if let Some(inner) = node.field(b"argument").or_else(|| {
+                    node.children()
+                        .into_iter()
+                        .find(|child| child.ty() != b"await")
+                }) {
                     node = inner;
                 } else {
                     break;
@@ -326,13 +406,26 @@ fn expr_type(
                 }
                 return ExprType::Unknown;
             }
-            if let Some(ret) = returns
-                .and_then(|m| m.get(fname))
-                .filter(|v| v.len() == 1)
-                .and_then(|v| v.first())
-                .filter(|ty| is_valid_type_name(ty))
-            {
-                return ExprType::Typed(ret.clone());
+            if let Some(names) = returns.and_then(|m| m.get(fname)) {
+                let picked = if awaited {
+                    let rest: Vec<&String> = names
+                        .iter()
+                        .filter(|ty| ty.as_str() != "Promise" && is_valid_type_name(ty))
+                        .collect();
+                    (rest.len() == 1).then(|| rest[0].clone())
+                } else {
+                    names
+                        .iter()
+                        .filter(|ty| is_valid_type_name(ty))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .next()
+                        .filter(|_| names.len() == 1)
+                };
+                if let Some(ret) = picked {
+                    return ExprType::Typed(ret);
+                }
             }
             ExprType::Unknown
         }
@@ -436,12 +529,7 @@ fn collect_params(
         if name.is_empty() || name == "this" {
             continue;
         }
-        let type_node = param.field(b"type").or_else(|| {
-            param
-                .children()
-                .into_iter()
-                .find(|n| n.ty() == b"type_annotation")
-        });
+        let type_node = annotated_type(param);
         let declared_ty = type_node.and_then(|n| extract_type_node(src, n));
         let init_ty = param
             .field(b"value")
@@ -491,24 +579,14 @@ fn apply_arrow_params_to_locals(
                 };
                 if pat.ty() == b"identifier" {
                     let name = text(src, pat);
-                    let type_node = param.field(b"type").or_else(|| {
-                        param
-                            .children()
-                            .into_iter()
-                            .find(|n| n.ty() == b"type_annotation")
-                    });
-                    if let Some(t) = type_node {
-                        if let Some(ty) = extract_type_node(src, t) {
-                            locals.insert(name.to_owned(), ty);
-                        } else {
-                            locals.remove(name);
-                        }
-                    } else if let Some(val) = param.field(b"value") {
-                        if let ExprType::Typed(ty) = expr_type(src, val, locals, returns) {
-                            locals.insert(name.to_owned(), ty);
-                        } else {
-                            locals.remove(name);
-                        }
+                    if let Some(ty) = inferred_value_type(
+                        src,
+                        annotated_type(param),
+                        param.field(b"value"),
+                        locals,
+                        returns,
+                    ) {
+                        locals.insert(name.to_owned(), ty);
                     } else {
                         locals.remove(name);
                     }
@@ -542,111 +620,159 @@ fn scan_this_assignments(
     returns: Option<&HashMap<&str, Vec<String>>>,
     props: &mut ClassProps,
 ) {
-    if depth >= super::LIMIT {
-        return;
+    struct Frame {
+        node: Node,
+        depth: u32,
+        locals: HashMap<String, String>,
+        children: Vec<Node>,
+        next: usize,
+        started: bool,
+        share_locals: bool,
+        bind_after_children: bool,
     }
-    match node.ty() {
-        // Nested non-arrow functions and nested classes rebind `this`.
-        b"function_declaration"
-        | b"function_expression"
-        | b"generator_function"
-        | b"generator_function_declaration"
-        | b"class"
-        | b"class_declaration"
-        | b"abstract_class_declaration" => return,
-        b"statement_block" | b"for_statement" | b"for_in_statement" => {
-            let mut inner = locals.clone();
-            for child in node.children() {
-                scan_this_assignments(src, child, depth + 1, &mut inner, returns, props);
-            }
-            return;
-        }
-        b"catch_clause" => {
-            let mut inner = locals.clone();
-            if let Some(param) = node.field(b"parameter") {
-                let mut names = Vec::new();
-                collect_pattern_names(src, param, &mut names);
-                for name in names {
-                    inner.remove(name);
+    let mut stack = vec![Frame {
+        node,
+        depth,
+        locals: locals.clone(),
+        children: Vec::new(),
+        next: 0,
+        started: false,
+        share_locals: true,
+        bind_after_children: false,
+    }];
+    while let Some(frame) = stack.last_mut() {
+        if frame.depth >= super::LIMIT {
+            let finished = stack.pop().unwrap();
+            if finished.share_locals {
+                if let Some(parent) = stack.last_mut() {
+                    parent.locals = finished.locals;
+                } else {
+                    *locals = finished.locals;
                 }
             }
-            for child in node.children() {
-                scan_this_assignments(src, child, depth + 1, &mut inner, returns, props);
-            }
-            return;
+            continue;
         }
-        b"arrow_function" => {
-            let mut inner = locals.clone();
-            apply_arrow_params_to_locals(src, node, &mut inner, returns);
-            if let Some(body) = node.field(b"body") {
-                scan_this_assignments(src, body, depth + 1, &mut inner, returns, props);
+        if !frame.started {
+            frame.started = true;
+            match frame.node.ty() {
+                // Nested non-arrow functions and nested classes rebind `this`.
+                b"function_declaration"
+                | b"function_expression"
+                | b"generator_function"
+                | b"generator_function_declaration"
+                | b"class"
+                | b"class_declaration"
+                | b"abstract_class_declaration" => {
+                    stack.pop();
+                    continue;
+                }
+                b"statement_block" | b"for_statement" | b"for_in_statement" => {
+                    frame.share_locals = false;
+                    frame.children = frame.node.children();
+                }
+                b"catch_clause" => {
+                    frame.share_locals = false;
+                    if let Some(param) = frame.node.field(b"parameter") {
+                        let mut names = Vec::new();
+                        collect_pattern_names(src, param, &mut names);
+                        for name in names {
+                            frame.locals.remove(name);
+                        }
+                    }
+                    frame.children = frame.node.children();
+                }
+                b"arrow_function" => {
+                    frame.share_locals = false;
+                    apply_arrow_params_to_locals(src, frame.node, &mut frame.locals, returns);
+                    frame.children = frame.node.field(b"body").into_iter().collect();
+                }
+                b"variable_declarator" => {
+                    frame.bind_after_children = true;
+                    frame.children = frame.node.field(b"value").into_iter().collect();
+                }
+                b"assignment_expression" => {
+                    if let (Some(left), Some(right)) =
+                        (frame.node.field(b"left"), frame.node.field(b"right"))
+                    {
+                        if left.ty() == b"member_expression"
+                            && left.field(b"object").is_some_and(|o| o.ty() == b"this")
+                        {
+                            if let Some(prop) = left
+                                .field(b"property")
+                                .filter(|p| p.ty() == b"property_identifier")
+                            {
+                                let prop_name = text(src, prop).to_owned();
+                                let ty = expr_type(src, right, &frame.locals, returns);
+                                props.record_inferred(prop_name, ty);
+                            }
+                        } else if left.ty() == b"identifier" {
+                            let name = text(src, left);
+                            if let ExprType::Typed(ty) =
+                                expr_type(src, right, &frame.locals, returns)
+                            {
+                                frame.locals.insert(name.to_owned(), ty);
+                            } else {
+                                frame.locals.remove(name);
+                            }
+                        }
+                    }
+                    frame.children = frame.node.children();
+                }
+                _ => {
+                    frame.children = frame.node.children();
+                }
             }
-            return;
         }
-        b"variable_declarator" => {
-            if let Some(val) = node.field(b"value") {
-                scan_this_assignments(src, val, depth + 1, locals, returns, props);
-            }
-            if let Some(pat) = node.field(b"name") {
+        if frame.next < frame.children.len() {
+            let child = frame.children[frame.next];
+            frame.next += 1;
+            let child_depth = frame.depth + 1;
+            let child_locals = frame.locals.clone();
+            stack.push(Frame {
+                node: child,
+                depth: child_depth,
+                locals: child_locals,
+                children: Vec::new(),
+                next: 0,
+                started: false,
+                share_locals: true,
+                bind_after_children: false,
+            });
+            continue;
+        }
+        if frame.bind_after_children {
+            frame.bind_after_children = false;
+            if let Some(pat) = frame.node.field(b"name") {
                 if pat.ty() == b"identifier" {
                     let name = text(src, pat);
-                    let type_node = node.field(b"type").or_else(|| {
-                        node.children()
-                            .into_iter()
-                            .find(|n| n.ty() == b"type_annotation")
-                    });
-                    if let Some(t) = type_node {
-                        if let Some(ty) = extract_type_node(src, t) {
-                            locals.insert(name.to_owned(), ty);
-                        } else {
-                            locals.remove(name);
-                        }
-                    } else if let Some(val) = node.field(b"value") {
-                        if let ExprType::Typed(ty) = expr_type(src, val, locals, returns) {
-                            locals.insert(name.to_owned(), ty);
-                        } else {
-                            locals.remove(name);
-                        }
+                    if let Some(ty) = inferred_value_type(
+                        src,
+                        annotated_type(frame.node),
+                        frame.node.field(b"value"),
+                        &frame.locals,
+                        returns,
+                    ) {
+                        frame.locals.insert(name.to_owned(), ty);
                     } else {
-                        locals.remove(name);
+                        frame.locals.remove(name);
                     }
                 } else {
                     let mut names = Vec::new();
                     collect_pattern_names(src, pat, &mut names);
                     for name in names {
-                        locals.remove(name);
-                    }
-                }
-            }
-            return;
-        }
-        b"assignment_expression" => {
-            if let (Some(left), Some(right)) = (node.field(b"left"), node.field(b"right")) {
-                if left.ty() == b"member_expression"
-                    && left.field(b"object").is_some_and(|o| o.ty() == b"this")
-                {
-                    if let Some(prop) = left
-                        .field(b"property")
-                        .filter(|p| p.ty() == b"property_identifier")
-                    {
-                        let prop_name = text(src, prop).to_owned();
-                        let ty = expr_type(src, right, locals, returns);
-                        props.record_inferred(prop_name, ty);
-                    }
-                } else if left.ty() == b"identifier" {
-                    let name = text(src, left);
-                    if let ExprType::Typed(ty) = expr_type(src, right, locals, returns) {
-                        locals.insert(name.to_owned(), ty);
-                    } else {
-                        locals.remove(name);
+                        frame.locals.remove(name);
                     }
                 }
             }
         }
-        _ => {}
-    }
-    for child in node.children() {
-        scan_this_assignments(src, child, depth + 1, locals, returns, props);
+        let finished = stack.pop().unwrap();
+        if finished.share_locals {
+            if let Some(parent) = stack.last_mut() {
+                parent.locals = finished.locals;
+            } else {
+                *locals = finished.locals;
+            }
+        }
     }
 }
 
@@ -724,19 +850,27 @@ fn scan_getter_returns(
     }
 }
 
+pub(crate) struct ClassExtract {
+    pub instance: HashMap<String, Option<String>>,
+    pub statics: HashMap<String, Option<String>>,
+}
+
 fn extract_class(
     src: &[u8],
     body: Node,
     returns: Option<&HashMap<&str, Vec<String>>>,
-) -> HashMap<String, Option<String>> {
-    let mut props = ClassProps::default();
+) -> ClassExtract {
+    let mut instance = ClassProps::default();
+    let mut statics = ClassProps::default();
     let empty = HashMap::new();
     for member in body.children() {
+        let props = if has_keyword(src, member, b"static") {
+            &mut statics
+        } else {
+            &mut instance
+        };
         match member.ty() {
             b"public_field_definition" | b"field_definition" => {
-                if has_keyword(src, member, b"static") {
-                    continue;
-                }
                 let value = member.field(b"value");
                 if let Some(val) = value {
                     if val.ty() == b"arrow_function" {
@@ -746,16 +880,9 @@ fn extract_class(
                                 val.field(b"parameters"),
                                 returns,
                                 false,
-                                &mut props,
+                                props,
                             );
-                            scan_this_assignments(
-                                src,
-                                fn_body,
-                                0,
-                                &mut locals,
-                                returns,
-                                &mut props,
-                            );
+                            scan_this_assignments(src, fn_body, 0, &mut locals, returns, props);
                         }
                         continue;
                     }
@@ -774,37 +901,30 @@ fn extract_class(
                 if name.is_empty() {
                     continue;
                 }
-                let type_node = member.field(b"type").or_else(|| {
-                    member
-                        .children()
-                        .into_iter()
-                        .find(|n| n.ty() == b"type_annotation")
-                });
-                if let Some(t) = type_node {
-                    props.record_declared(name.to_owned(), extract_type_node(src, t));
+                if let Some(ty) =
+                    inferred_value_type(src, annotated_type(member), value, &empty, returns)
+                {
+                    if annotated_type(member).is_some() {
+                        props.record_declared(name.to_owned(), Some(ty));
+                    } else {
+                        props.record_inferred(name.to_owned(), ExprType::Typed(ty));
+                    }
+                } else if annotated_type(member).is_some() {
+                    props.record_declared(name.to_owned(), None);
                 } else if let Some(val) = value {
-                    let ty = expr_type(src, val, &empty, returns);
-                    props.record_inferred(name.to_owned(), ty);
+                    props.record_inferred(name.to_owned(), expr_type(src, val, &empty, returns));
                 } else {
                     props.record_uninitialized(name.to_owned());
                 }
             }
             b"method_definition" => {
-                if has_keyword(src, member, b"static") {
-                    continue;
-                }
                 let is_getter = has_keyword(src, member, b"get");
                 let is_setter = !is_getter && has_keyword(src, member, b"set");
                 let name_node = member.field(b"name");
                 let name = name_node.map_or("", |n| text(src, n));
                 let is_ctor = !is_getter && !is_setter && name == "constructor";
-                let mut locals = collect_params(
-                    src,
-                    member.field(b"parameters"),
-                    returns,
-                    is_ctor,
-                    &mut props,
-                );
+                let mut locals =
+                    collect_params(src, member.field(b"parameters"), returns, is_ctor, props);
                 if is_getter {
                     if name_node.is_some_and(|n| n.ty() == b"property_identifier")
                         && !name.is_empty()
@@ -818,33 +938,43 @@ fn extract_class(
                         if let Some(t) = ret_type {
                             props.record_declared(name.to_owned(), extract_type_node(src, t));
                         } else if let Some(fn_body) = member.field(b"body") {
-                            scan_getter_returns(src, fn_body, &locals, returns, name, &mut props);
+                            scan_getter_returns(src, fn_body, &locals, returns, name, props);
                         }
                     }
                     continue;
                 }
                 if let Some(fn_body) = member.field(b"body") {
-                    scan_this_assignments(src, fn_body, 0, &mut locals, returns, &mut props);
+                    scan_this_assignments(src, fn_body, 0, &mut locals, returns, props);
                 }
             }
             _ => {}
         }
     }
-    props.finish()
+    ClassExtract {
+        instance: instance.finish(),
+        statics: statics.finish(),
+    }
 }
 
-/// Extract per-class instance properties for a JavaScript/TypeScript file,
-/// keyed by the class node's `source_start_byte`.
+/// Extract per-class instance and static properties for a JavaScript/TypeScript
+/// file, keyed by the class node's `source_start_byte`.
 pub(crate) fn extract(
     file: &File,
     returns: Option<&HashMap<&str, Vec<String>>>,
     budget: Option<&(u64, String)>,
-) -> HashMap<usize, HashMap<String, Option<String>>> {
+    failures: &mut Vec<crate::model::Diagnostic>,
+) -> HashMap<usize, ClassExtract> {
     let mut out = HashMap::new();
     if !file.symbols.iter().any(|s| s.kind == "class") {
         return out;
     }
     let Some(tree) = super::js_scopes::Scan::parse_tree(file, budget.map(|(m, _)| *m)) else {
+        report_parse_timeout(
+            file,
+            budget,
+            failures,
+            "relation-phase property parse failed; this.<prop> calls in this file get no typed-property edge",
+        );
         return out;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -860,7 +990,7 @@ pub(crate) fn extract(
         ) {
             if let Some(body) = node.field(b"body") {
                 let props = extract_class(src, body, returns);
-                if !props.is_empty() {
+                if !props.instance.is_empty() || !props.statics.is_empty() {
                     out.insert(node.start(), props);
                 }
             }
@@ -889,9 +1019,9 @@ fn is_dynamic_import_then_callback(
     parent: Option<Node>,
     grandparent: Option<Node>,
 ) -> bool {
-    let Some(args) = parent.filter(|n| n.ty() == b"arguments") else {
+    if !parent.is_some_and(|n| n.ty() == b"arguments") {
         return false;
-    };
+    }
     let Some(call) = grandparent.filter(|n| n.ty() == b"call_expression") else {
         return false;
     };
@@ -910,7 +1040,6 @@ fn is_dynamic_import_then_callback(
     let Some(obj) = func.field(b"object") else {
         return false;
     };
-    let _ = args;
     obj.field(b"function")
         .is_some_and(|f| f.ty() == b"import" || text(src, f) == "import")
         || obj
@@ -941,18 +1070,7 @@ fn record_callable_params(
         if skip_first {
             return;
         }
-        let mut names = Vec::new();
-        collect_pattern_names(src, param, &mut names);
-        for name in names {
-            out.push(
-                name,
-                LocalBinding {
-                    range: body_range.clone(),
-                    kind: BindingKind::Value(None),
-                    source: BindingSource::Parameter,
-                },
-            );
-        }
+        push_untyped_names(src, param, body_range, BindingSource::Parameter, out);
         return;
     }
     let Some(params) = callable.field(b"parameters") else {
@@ -969,22 +1087,13 @@ fn record_callable_params(
                 };
                 if pat.ty() == b"identifier" {
                     let name = text(src, pat);
-                    let type_node = param.field(b"type").or_else(|| {
-                        param
-                            .children()
-                            .into_iter()
-                            .find(|n| n.ty() == b"type_annotation")
-                    });
-                    let ty = if let Some(t) = type_node {
-                        extract_type_node(src, t)
-                    } else if let Some(val) = param.field(b"value") {
-                        match expr_type(src, val, &empty, returns) {
-                            ExprType::Typed(t) => Some(t),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    };
+                    let ty = inferred_value_type(
+                        src,
+                        annotated_type(param),
+                        param.field(b"value"),
+                        &empty,
+                        returns,
+                    );
                     out.push(
                         name,
                         LocalBinding {
@@ -994,18 +1103,7 @@ fn record_callable_params(
                         },
                     );
                 } else {
-                    let mut names = Vec::new();
-                    collect_pattern_names(src, pat, &mut names);
-                    for name in names {
-                        out.push(
-                            name,
-                            LocalBinding {
-                                range: body_range.clone(),
-                                kind: BindingKind::Value(None),
-                                source: BindingSource::Parameter,
-                            },
-                        );
-                    }
+                    push_untyped_names(src, pat, body_range.clone(), BindingSource::Parameter, out);
                 }
             }
             b"identifier" => {
@@ -1021,12 +1119,8 @@ fn record_callable_params(
             b"assignment_pattern" => {
                 if let Some(left) = param.field(b"left") {
                     if left.ty() == b"identifier" {
-                        let ty = param.field(b"right").and_then(|val| {
-                            match expr_type(src, val, &empty, returns) {
-                                ExprType::Typed(t) => Some(t),
-                                _ => None,
-                            }
-                        });
+                        let ty =
+                            inferred_value_type(src, None, param.field(b"right"), &empty, returns);
                         out.push(
                             text(src, left),
                             LocalBinding {
@@ -1036,34 +1130,24 @@ fn record_callable_params(
                             },
                         );
                     } else {
-                        let mut names = Vec::new();
-                        collect_pattern_names(src, left, &mut names);
-                        for name in names {
-                            out.push(
-                                name,
-                                LocalBinding {
-                                    range: body_range.clone(),
-                                    kind: BindingKind::Value(None),
-                                    source: BindingSource::Parameter,
-                                },
-                            );
-                        }
+                        push_untyped_names(
+                            src,
+                            left,
+                            body_range.clone(),
+                            BindingSource::Parameter,
+                            out,
+                        );
                     }
                 }
             }
             _ => {
-                let mut names = Vec::new();
-                collect_pattern_names(src, param, &mut names);
-                for name in names {
-                    out.push(
-                        name,
-                        LocalBinding {
-                            range: body_range.clone(),
-                            kind: BindingKind::Value(None),
-                            source: BindingSource::Parameter,
-                        },
-                    );
-                }
+                push_untyped_names(
+                    src,
+                    param,
+                    body_range.clone(),
+                    BindingSource::Parameter,
+                    out,
+                );
             }
         }
     }
@@ -1078,6 +1162,33 @@ fn walk_bindings(
     ctx: &BindCtx,
     returns: Option<&HashMap<&str, Vec<String>>>,
     out: &mut LocalBindings,
+) {
+    let mut stack = vec![(node, parent, grandparent, depth, ctx.clone())];
+    while let Some((node, parent, grandparent, depth, ctx)) = stack.pop() {
+        walk_bindings_node(
+            src,
+            node,
+            parent,
+            grandparent,
+            depth,
+            &ctx,
+            returns,
+            out,
+            &mut stack,
+        );
+    }
+}
+
+fn walk_bindings_node(
+    src: &[u8],
+    node: Node,
+    parent: Option<Node>,
+    grandparent: Option<Node>,
+    depth: u32,
+    ctx: &BindCtx,
+    returns: Option<&HashMap<&str, Vec<String>>>,
+    out: &mut LocalBindings,
+    stack: &mut Vec<(Node, Option<Node>, Option<Node>, u32, BindCtx)>,
 ) {
     if depth >= super::LIMIT {
         return;
@@ -1177,18 +1288,7 @@ fn walk_bindings(
         b"catch_clause" => {
             let range = node.start()..node.end();
             if let Some(param) = node.field(b"parameter") {
-                let mut names = Vec::new();
-                collect_pattern_names(src, param, &mut names);
-                for name in names {
-                    out.push(
-                        name,
-                        LocalBinding {
-                            range: range.clone(),
-                            kind: BindingKind::Value(None),
-                            source: BindingSource::Local,
-                        },
-                    );
-                }
+                push_untyped_names(src, param, range.clone(), BindingSource::Local, out);
             }
             next_ctx.block = range;
             next_ctx.in_inner = true;
@@ -1214,22 +1314,8 @@ fn walk_bindings(
                     }
                     if pat.ty() == b"identifier" {
                         let name = text(src, pat);
-                        let type_node = child.field(b"type").or_else(|| {
-                            child
-                                .children()
-                                .into_iter()
-                                .find(|n| n.ty() == b"type_annotation")
-                        });
-                        let ty = if let Some(t) = type_node {
-                            extract_type_node(src, t)
-                        } else if let Some(v) = val {
-                            match expr_type(src, v, &empty, returns) {
-                                ExprType::Typed(t) => Some(t),
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
+                        let ty =
+                            inferred_value_type(src, annotated_type(child), val, &empty, returns);
                         out.push(
                             name,
                             LocalBinding {
@@ -1300,47 +1386,48 @@ fn walk_bindings(
                                                 },
                                             );
                                         } else {
-                                            let mut names = Vec::new();
-                                            collect_pattern_names(src, v, &mut names);
-                                            for name in names {
-                                                out.push(
-                                                    name,
-                                                    LocalBinding {
-                                                        range: scope.clone(),
-                                                        kind: BindingKind::Value(None),
-                                                        source: BindingSource::Local,
-                                                    },
-                                                );
-                                            }
+                                            push_untyped_names(
+                                                src,
+                                                v,
+                                                scope.clone(),
+                                                BindingSource::Local,
+                                                out,
+                                            );
                                         }
                                     }
                                 }
                                 _ => {
-                                    let mut names = Vec::new();
-                                    collect_pattern_names(src, item, &mut names);
-                                    for name in names {
-                                        out.push(
-                                            name,
-                                            LocalBinding {
-                                                range: scope.clone(),
-                                                kind: BindingKind::Value(None),
-                                                source: BindingSource::Local,
-                                            },
-                                        );
-                                    }
+                                    push_untyped_names(
+                                        src,
+                                        item,
+                                        scope.clone(),
+                                        BindingSource::Local,
+                                        out,
+                                    );
                                 }
                             }
                         }
                     } else {
-                        let mut names = Vec::new();
-                        collect_pattern_names(src, pat, &mut names);
-                        for name in names {
+                        push_untyped_names(src, pat, scope.clone(), BindingSource::Local, out);
+                    }
+                }
+            }
+        }
+        b"assignment_expression" => {
+            if ctx.in_inner {
+                if let (Some(left), Some(right)) = (node.field(b"left"), node.field(b"right")) {
+                    if left.ty() == b"identifier" {
+                        let name = text(src, left);
+                        if let Some((end, source)) =
+                            out.at(name, node.start()).map(|b| (b.range.end, b.source))
+                        {
+                            let ty = inferred_value_type(src, None, Some(right), &empty, returns);
                             out.push(
                                 name,
                                 LocalBinding {
-                                    range: scope.clone(),
-                                    kind: BindingKind::Value(None),
-                                    source: BindingSource::Local,
+                                    range: node.start()..end,
+                                    kind: BindingKind::Value(ty),
+                                    source,
                                 },
                             );
                         }
@@ -1351,17 +1438,8 @@ fn walk_bindings(
         _ => {}
     }
 
-    for child in node.children() {
-        walk_bindings(
-            src,
-            child,
-            Some(node),
-            parent,
-            depth + 1,
-            &next_ctx,
-            returns,
-            out,
-        );
+    for child in node.children().into_iter().rev() {
+        stack.push((child, Some(node), parent, depth + 1, next_ctx.clone()));
     }
 }
 
@@ -1371,8 +1449,17 @@ pub(crate) fn extract_bindings(
     file: &File,
     returns: Option<&HashMap<&str, Vec<String>>>,
     budget: Option<&(u64, String)>,
+    failures: &mut Vec<crate::model::Diagnostic>,
 ) -> Option<LocalBindings> {
-    let tree = super::js_scopes::Scan::parse_tree(file, budget.map(|(m, _)| *m))?;
+    let Some(tree) = super::js_scopes::Scan::parse_tree(file, budget.map(|(m, _)| *m)) else {
+        report_parse_timeout(
+            file,
+            budget,
+            failures,
+            "relation-phase binding parse failed; local shadowing and inferred receivers in this file may be missing",
+        );
+        return None;
+    };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let program = root.start()..root.end();
     let ctx = BindCtx {

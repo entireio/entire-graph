@@ -419,10 +419,20 @@ impl<'a> Index<'a> {
                     file,
                     index.returns.get(file.path.as_str()),
                     inv.scope_timeout.as_ref(),
+                    failures,
                 );
                 for (start, props) in extracted {
                     if let Some(&class) = classes.get(&start) {
-                        index.js_properties.insert(&class.id, (class, props));
+                        if !props.instance.is_empty() {
+                            index
+                                .js_properties
+                                .insert(&class.id, (class, props.instance));
+                        }
+                        if !props.statics.is_empty() {
+                            index
+                                .js_static_properties
+                                .insert(&class.id, (class, props.statics));
+                        }
                     }
                 }
             }

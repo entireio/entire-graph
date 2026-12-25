@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=30 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=33 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "repo.ts" TypeScript
 file "svc.ts" TypeScript
@@ -15,7 +15,10 @@ symbol TypeScript:svc.ts:method:Svc.b 9-9 "b()" qualified "Svc.b" in TypeScript:
 symbol TypeScript:svc.ts:method:Svc.c 10-10 "c()" qualified "Svc.c" in TypeScript:svc.ts:class:Svc
 symbol TypeScript:svc.ts:method:Svc.e 11-11 "e()" qualified "Svc.e" in TypeScript:svc.ts:class:Svc
 symbol TypeScript:svc.ts:method:Svc.f 12-12 "f()" qualified "Svc.f" in TypeScript:svc.ts:class:Svc
+CALLS TypeScript:svc.ts:method:Svc.a -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
 CALLS TypeScript:svc.ts:method:Svc.b -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
+CALLS TypeScript:svc.ts:method:Svc.c -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
+CALLS TypeScript:svc.ts:method:Svc.f -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
 CONTAINS TypeScript:repo.ts:class:Repo -> TypeScript:repo.ts:method:Repo.findById exact 1 file/symbol
 CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.#root exact 1 file/symbol
 CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.maybe exact 1 file/symbol
@@ -45,4 +48,4 @@ READS_FIELD TypeScript:svc.ts:method:Svc.a -> TypeScript:svc.ts:field:Svc.repo t
 READS_FIELD TypeScript:svc.ts:method:Svc.b -> TypeScript:svc.ts:field:Svc.opt type_inferred 0.9 file/symbol
 READS_FIELD TypeScript:svc.ts:method:Svc.c -> TypeScript:svc.ts:field:Svc.maybe type_inferred 0.9 file/symbol
 READS_FIELD TypeScript:svc.ts:method:Svc.f -> TypeScript:svc.ts:field:Svc.repo type_inferred 0.9 file/symbol
-records sha256 fe4b9f3876807f41da5cfed0c54db544bc40f3cf96cd9a8ae9dcf96026e2908b
+records sha256 9c8bf656e177a1b68976e339ed4fa07d72b57fb67f1cdaff5cb94bd9baaa0089
