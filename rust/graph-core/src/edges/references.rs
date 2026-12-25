@@ -6,7 +6,7 @@ use super::*;
 use crate::syntax::references::{facts, Facts, Ref, RefKind};
 use std::collections::BTreeSet;
 
-/// A package or scope longer than this is not resolved against: each
+/// A package, scope or type name longer than this is not resolved: each
 /// declaration and each enclosing scope copies it. Imports still resolve.
 const SCOPE_LIMIT: usize = 1024;
 
@@ -27,11 +27,19 @@ struct Unit<'a> {
 }
 
 impl Unit<'_> {
+    /// Whether a name or scope in the file is over `SCOPE_LIMIT`, or its
+    /// package is unreadable: then no type of the file is resolved or
+    /// resolved against.
     fn long(&self) -> bool {
-        self.facts
-            .module
-            .as_ref()
-            .is_some_and(|m| m.len() > SCOPE_LIMIT)
+        let package = self.facts.module.as_deref().map_or(0, str::len);
+        self.facts.opaque
+            || package > SCOPE_LIMIT
+            || self.facts.refs.iter().any(|r| r.name.len() > SCOPE_LIMIT)
+            || self
+                .file
+                .symbols
+                .iter()
+                .any(|s| package + 1 + s.qualified_name.len() > SCOPE_LIMIT)
     }
 }
 
@@ -147,7 +155,7 @@ fn budget_failure(file: &File) -> Diagnostic {
         file_path: file.path.to_string(),
         effect_scope: "file".into(),
         effect_on_semantic_completeness: "Protocol Buffers type resolution exceeded its scope, owner or import-walk budget; the file's field and rpc type relations are omitted".into(),
-        detail: "A package or scope over 1024 bytes, references times symbols over 50 million, or an import walk over 4096 files".into(),
+        detail: "An unreadable package, a package, scope or type name over 1024 bytes, references times symbols over 50 million, or an import walk over 4096 files".into(),
         ..Default::default()
     }
 }
@@ -745,5 +753,77 @@ mod tests {
             ],
         );
         assert!(has(&rows, "R USES_TYPE T"), "{rows:?}");
+    }
+
+    /// The budget failures the pass reports, by file.
+    fn budget_failures(files: &[(&str, &str)]) -> Vec<String> {
+        let mut inv = Inventory {
+            full: true,
+            key: "local/unit".into(),
+            files: files
+                .iter()
+                .map(|(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: (*path).into(),
+                    language: "Protocol Buffers".into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        super::resolve(&inv, &mut |_| {})
+            .into_iter()
+            .filter(|f| f.code == "E_PROTO_TYPE_BUDGET_EXCEEDED")
+            .map(|f| f.file_path)
+            .collect()
+    }
+
+    #[test]
+    fn protobuf_type_names_leave_comments_out() {
+        let money = (
+            "common/money.proto",
+            "syntax = \"proto3\";\npackage /*p*/ common;\nmessage Money {}\n",
+        );
+        let order = |ty: &str| {
+            format!("syntax = \"proto3\";\npackage shop;\nimport \"common/money.proto\";\nmessage Order {{ {ty} total = 1; }}\n")
+        };
+        for ty in ["common./*units*/Money", "common . Money", "common.Money"] {
+            let src = order(ty);
+            let rows = edges(
+                "Protocol Buffers",
+                true,
+                &[("shop/order.proto", src.as_str()), money],
+            );
+            assert!(has(&rows, "Order USES_TYPE Money"), "{ty}: {rows:?}");
+        }
+    }
+
+    #[test]
+    fn protobuf_names_and_scopes_over_the_limit_give_no_edge_and_one_failure() {
+        let file = |message: &str, ty: &str| {
+            format!("syntax = \"proto3\";\npackage a;\nmessage T {{}}\nmessage {message} {{ {ty} t = 1; }}\n")
+        };
+        let count = |src: &str| {
+            let files = [("a.proto", src)];
+            let types = edges("Protocol Buffers", true, &files)
+                .iter()
+                .filter(|r| r.contains("USES_TYPE"))
+                .count();
+            (types, budget_failures(&files).len())
+        };
+        let short = "M".repeat(SCOPE_LIMIT - 10);
+        let long = "M".repeat(SCOPE_LIMIT + 1);
+        // Within the limit: one edge, no failure.
+        assert_eq!(count(&file(&short, "T")), (1, 0));
+        // An enclosing message scope over the limit.
+        assert_eq!(count(&file(&long, "T")), (0, 1));
+        // A type name over the limit.
+        let name = format!("{}.T", vec!["a"; SCOPE_LIMIT / 2 + 1].join("."));
+        assert_eq!(count(&file("M", &name)), (0, 1));
+        // A package that is not a clean dotted name.
+        let opaque = file("M", "T").replace("package a;", "package a.;");
+        assert_eq!(count(&opaque).0, 0);
     }
 }

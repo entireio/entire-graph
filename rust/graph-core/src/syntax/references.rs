@@ -7,6 +7,9 @@ use super::*;
 pub(crate) struct Facts {
     /// The Protocol Buffers package.
     pub module: Option<String>,
+    /// The package could not be read as a dotted name, so nothing in the
+    /// file can be placed in a scope.
+    pub opaque: bool,
     pub imports: Vec<Import>,
     pub refs: Vec<Ref>,
 }
@@ -54,13 +57,9 @@ pub(crate) fn facts(language: &str, src: &[u8]) -> Option<Facts> {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut facts = Facts::default();
     // Names come from the authored bytes: the mask rewrites `optional` and
-    // `required`, which can also be package or message names.
-    let text = if authored.len() == masked.len() {
-        &authored
-    } else {
-        &masked
-    };
-    protobuf(root, text, &mut facts);
+    // `required`, which can also be package or message names, in place.
+    debug_assert_eq!(authored.len(), masked.len());
+    protobuf(root, &authored, &mut facts);
     if injected > 0 {
         // Report positions in the authored source, after the synthetic line.
         for r in &mut facts.refs {
@@ -91,8 +90,14 @@ fn protobuf(root: Node, src: &[u8], facts: &mut Facts) {
     preorder(root, |n| {
         match n.ty() {
             b"package" => {
-                if let Some(name) = n.child(b"full_ident") {
-                    facts.module = Some(text(name, src).split_whitespace().collect());
+                let module = n
+                    .child(b"full_ident")
+                    .filter(|_| !n.has_error())
+                    .and_then(|name| dotted(name, src))
+                    .filter(|m| !m.starts_with('.'));
+                match module {
+                    Some(module) => facts.module = Some(module),
+                    None => facts.opaque = true,
                 }
             }
             b"import" => {
@@ -117,7 +122,7 @@ fn protobuf(root: Node, src: &[u8], facts: &mut Facts) {
                     .child(b"type")
                     .and_then(|t| t.child(b"message_or_enum_type"))
                 {
-                    facts.refs.push(proto_ref(RefKind::Field, ty, src));
+                    facts.refs.extend(proto_ref(RefKind::Field, ty, src));
                 }
             }
             b"rpc" => {
@@ -127,7 +132,7 @@ fn protobuf(root: Node, src: &[u8], facts: &mut Facts) {
                     .filter(|c| c.ty() == b"message_or_enum_type")
                     .collect();
                 for (ty, kind) in types.into_iter().zip([RefKind::Param, RefKind::Return]) {
-                    facts.refs.push(proto_ref(kind, ty, src));
+                    facts.refs.extend(proto_ref(kind, ty, src));
                 }
                 return false;
             }
@@ -137,12 +142,37 @@ fn protobuf(root: Node, src: &[u8], facts: &mut Facts) {
     });
 }
 
-fn proto_ref(kind: RefKind, ty: Node, src: &[u8]) -> Ref {
-    let name: String = text(ty, src).split_whitespace().collect();
-    Ref {
+/// A dotted name read from its identifier and dot tokens, leaving comments
+/// out: `a.b`, or `.a.b` from the root. `None` for anything else.
+fn dotted(n: Node, src: &[u8]) -> Option<String> {
+    if n.has_error() {
+        return None;
+    }
+    let mut name = String::new();
+    let mut want_ident = true;
+    for (i, c) in n.all_children().into_iter().enumerate() {
+        match c.ty() {
+            b"comment" => {}
+            b"." if i == 0 || !want_ident => {
+                name.push('.');
+                want_ident = true;
+            }
+            b"identifier" if want_ident => {
+                name.push_str(std::str::from_utf8(c.text(src)).ok()?);
+                want_ident = false;
+            }
+            _ => return None,
+        }
+    }
+    (!want_ident).then_some(name)
+}
+
+/// A type reference, or `None` when its name is not a clean dotted name.
+fn proto_ref(kind: RefKind, ty: Node, src: &[u8]) -> Option<Ref> {
+    Some(Ref {
         kind,
-        name,
+        name: dotted(ty, src)?,
         offset: ty.start(),
         line: line(ty),
-    }
+    })
 }
