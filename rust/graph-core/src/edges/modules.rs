@@ -653,6 +653,7 @@ impl<'a> Modules<'a> {
     fn scan_python_initializer(
         &self,
         i: usize,
+        sites: bool,
     ) -> (PythonExports, crate::syntax::python_scopes::Scopes) {
         let file = &self.inv.files[i];
         let mut exports = HashMap::new();
@@ -660,6 +661,7 @@ impl<'a> Modules<'a> {
         let scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
             &content,
             &file.symbols,
+            sites,
             |public, binding| {
                 // "from . import util" exposes the submodule itself.
                 if binding.is_some_and(|(member, module)| module == "." && public == member) {
@@ -679,11 +681,12 @@ impl<'a> Modules<'a> {
     // indexes (notably signatures) only need exports for queried packages.
     pub(super) fn python_initializers(
         &self,
+        sites: bool,
     ) -> HashMap<usize, crate::syntax::python_scopes::Scopes> {
         let mut initializers = HashMap::new();
         for (&i, slot) in &self.python_exports {
             slot.get_or_init(|| {
-                let (exports, scopes) = self.scan_python_initializer(i);
+                let (exports, scopes) = self.scan_python_initializer(i, sites);
                 initializers.insert(i, scopes);
                 exports
             });
@@ -695,7 +698,7 @@ impl<'a> Modules<'a> {
         Some(
             self.python_exports
                 .get(&i)?
-                .get_or_init(|| self.scan_python_initializer(i).0),
+                .get_or_init(|| self.scan_python_initializer(i, false).0),
         )
     }
 
@@ -814,7 +817,7 @@ fn python_exports_only_scan_requested_packages_outside_call_resolution() {
     assert!(modules.python_exports[&1].get().is_none());
 
     let calls = Modules::new(&inv);
-    assert_eq!(calls.python_initializers().len(), 2);
+    assert_eq!(calls.python_initializers(false).len(), 2);
     assert!(calls
         .python_exports
         .values()

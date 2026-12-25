@@ -145,9 +145,10 @@ pub(super) fn scan<'a>(
     src: &'a str,
     callable: &HashSet<&str>,
     names: &mut BTreeMap<&'a str, bool>,
-) {
+    mut tokens: Option<&mut scip::Tokens>,
+) -> Option<HashSet<&'a str>> {
     if callable.is_empty() {
-        return;
+        return None;
     }
     let mut bound = HashSet::new();
     let mut pending = BTreeSet::new();
@@ -191,6 +192,9 @@ pub(super) fn scan<'a>(
             && (piped(before) || head(before) && argument(&src[..m.end()], after))
         {
             pending.insert(word);
+            if let Some(tokens) = tokens.as_deref_mut() {
+                tokens.push(word, m.start());
+            }
         }
     }
     finish_head(src, &mut bound, &mut name, src.len());
@@ -199,11 +203,35 @@ pub(super) fn scan<'a>(
             names.insert(candidate, false);
         }
     }
+    // The parenthesized and pipeline scanners may see this spelling too.
+    // Keep the shadow set until the measured sites have been emitted.
+    tokens.map(|_| bound)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn measured_application_keeps_bindings_and_byte_offsets() {
+        let src = "let f helper x =\r\n    helper x\r\n    add x\r\n    x |> add";
+        let mut tokens = scip::Tokens::default();
+        let mut names = BTreeMap::new();
+        let bound = scan(
+            src,
+            &HashSet::from(["add", "helper"]),
+            &mut names,
+            Some(&mut tokens),
+        )
+        .unwrap();
+        assert!(bound.contains("helper"));
+        assert!(!bound.contains("add"));
+        assert_eq!(names.into_keys().collect::<Vec<_>>(), ["add"]);
+        assert_eq!(
+            tokens.offsets("add"),
+            &[src.find("add").unwrap(), src.rfind("add").unwrap()]
+        );
+    }
+
     #[test]
     fn application_is_bounded_by_bindings_and_head_position() {
         let known = HashSet::from(["add", "scale", "helper"]);
@@ -232,7 +260,7 @@ mod tests {
         ] {
             let text = crate::syntax::fsharp_direct(src);
             let mut names = BTreeMap::new();
-            scan(&text, &known, &mut names);
+            assert!(scan(&text, &known, &mut names, None).is_none());
             assert_eq!(names.into_keys().collect::<Vec<_>>(), want, "{src}");
         }
     }

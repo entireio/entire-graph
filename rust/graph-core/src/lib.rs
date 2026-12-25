@@ -68,8 +68,14 @@ fn populate(inv: &mut Inventory) {
 /// Parses one file's declarations without changing it, so a parse that ran
 /// out of time can be repeated on the same input. Only the C header
 /// classification writes to the file, and it is idempotent.
-fn parse_declarations(f: &mut File, full: bool) -> (Parsed, Option<fallback::components::View>) {
-    if matches!(f.language.as_str(), "Svelte" | "Astro") {
+fn parse_declarations(
+    f: &mut File,
+    full: bool,
+    scip_sites: bool,
+) -> (Parsed, Option<fallback::components::View>) {
+    if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+        (syntax::parse_for_sites(f), None)
+    } else if matches!(f.language.as_str(), "Svelte" | "Astro") {
         let (parsed, view) = fallback::components::parse(f);
         (parsed, Some(view))
     } else if full && matches!(f.language.as_str(), "C" | "C++") {
@@ -128,6 +134,10 @@ fn parse_timed_out(parsed: &Parsed) -> bool {
 }
 
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
+    populate_for_provider(inv, workers, syntax_only, false)
+}
+
+fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool, scip_sites: bool) {
     let key = &inv.key;
     let full = inv.full;
     inv.workers = workers.clamp(1, 8);
@@ -155,12 +165,19 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
                         // Keep cached declarations. Recover only the call-site
                         // information that is absent from private symbol rows.
                         if !syntax_only {
-                            f.module_sites = syntax::module_sites::rebuild(f);
-                            syntax::call_sites::restore(f, full);
+                            if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+                                let parsed = syntax::parse_for_sites(f);
+                                f.call_exclusions = parsed.call_exclusions;
+                                f.module_sites = parsed.module_sites;
+                                f.failures.extend(parsed.failures);
+                            } else {
+                                f.module_sites = syntax::module_sites::rebuild(f);
+                                syntax::call_sites::restore(f, full);
+                            }
                         }
                         continue;
                     }
-                    let parsed = parse_declarations(f, full);
+                    let parsed = parse_declarations(f, full, scip_sites);
                     #[cfg(test)]
                     let parsed = timeout_hook::apply(f, parsed, grouped);
                     if grouped && parse_timed_out(&parsed.0) {
@@ -185,7 +202,7 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
     for (n, (i, grouped_parse)) in retry.into_iter().enumerate() {
         let f = &mut inv.files[i];
         let parsed = if n < RETRY_ALONE_LIMIT {
-            let parsed = parse_declarations(f, full);
+            let parsed = parse_declarations(f, full, scip_sites);
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, false);
             parsed
@@ -386,7 +403,15 @@ fn registrations(
 
 /// Resolve semantic edges preceding similarity in stream order. The caller handles history, edge
 /// deduplication, profile-specific wire projection and output errors.
-fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
+fn resolve_base_relations(inv: &mut Inventory, emit: impl FnMut(Relation)) {
+    resolve_with_sites(inv, emit, None)
+}
+
+fn resolve_with_sites(
+    inv: &mut Inventory,
+    mut emit: impl FnMut(Relation),
+    sites: Option<&edges::scip::Sink<'_>>,
+) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
     let mut rust_tests = full.then(|| edges::rust_tests::Scopes::new(inv));
@@ -435,7 +460,8 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
-    let failures = edges::resolve_masked(inv, &mut observe, &routes.masks, &routes.handled);
+    let failures =
+        edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
     if !failures.is_empty() {
         inv.failures.extend(failures);
@@ -451,7 +477,7 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
         tests.finish(&mut emit);
     }
     if full {
-        edges::signature::resolve(inv, &mut emit);
+        edges::signature::resolve_with_sites(inv, &mut emit, sites);
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

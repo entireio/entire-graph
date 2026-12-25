@@ -78,7 +78,7 @@ pub struct Diagnostic {
 #[derive(Default, Debug)]
 pub struct Parsed {
     pub legacy: Option<Box<crate::legacy::References>>,
-    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
@@ -158,7 +158,7 @@ pub struct File {
     #[serde(skip)]
     pub legacy: Option<Box<crate::legacy::References>>,
     #[serde(skip)]
-    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
     #[serde(skip)]
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     #[serde(skip)]

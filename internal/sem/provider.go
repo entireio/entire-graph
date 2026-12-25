@@ -822,6 +822,9 @@ type ProviderSnapshotOptions struct {
 	// can move underneath it. A caller reading the manifest itself gets none of
 	// that. Called at most once, before the summary.
 	ProjectVersion func(string)
+	// Only a complete SCIP export opts into private Rust reference frames.
+	// No site data is part of the provider records or either cache family.
+	scip *scipSiteSink
 	// Progress, when non-nil, receives coarse local-only indexing telemetry.
 	// Callbacks run synchronously and should return quickly.
 	Progress func(ProgressEvent)
@@ -936,6 +939,7 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
+	scipEOF         bool   // retain decoded source bounds only for SCIP exports
 	callResolution  string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
@@ -1905,6 +1909,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// left unassigned.
 	startPhase()
 	spec := resolveProfile(options.Profile)
+	spec.scipEOF = options.scip != nil
 	if options.flowBufferBudget != nil {
 		spec.flowBufferBudget = *options.flowBufferBudget
 	}
@@ -1944,7 +1949,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			sc.extraction = options.extraction
 			sc.extraction.start()
 		}
-		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
+		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
 			return err
 		}
@@ -2025,6 +2030,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		lc := completenessLangs[result.language]
 		lc.Files++
 
+		if result.scipBounds != nil {
+			options.scip.fileEnd(result.path, *result.scipBounds)
+		}
 		if result.parsed {
 			parsedFileCount++
 			if core == nil {

@@ -484,7 +484,16 @@ fn ordered_files<T: Send>(
     });
 }
 
+#[cfg(test)]
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    resolve_with_sites(inv, emit, None)
+}
+
+pub(crate) fn resolve_with_sites<'a>(
+    inv: &'a Inventory,
+    emit: &mut dyn FnMut(Relation),
+    site_sink: Option<&scip::Sink<'_>>,
+) {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -533,7 +542,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        ordered_files(&mut scopes, inv.workers, emit, |i, scopes, emit| {
+        let resolve_file = |i: usize,
+                            scopes: &mut Generics<'a>,
+                            emit: &mut dyn FnMut(Relation),
+                            site_sink: Option<&scip::Sink<'_>>| {
             let f = files[i];
             let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.
@@ -666,6 +678,15 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     };
                     let mut r = resolved_call(s, to, confidence, reason, scope, res);
                     r.kind = kind.into();
+                    if let Some(sink) = site_sink {
+                        scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                            _ if f.language != "Go" => spelling == to.name && qualified.is_none(),
+                            Some(module) => bindings
+                                .get(module)
+                                .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                            None => directory(&f.path) == directory(&to.file_path),
+                        });
+                    }
                     r.evidence.push(Evidence::symbol(
                         if test { "test_name" } else { "signature" },
                         s,
@@ -735,7 +756,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 }
             }
-        });
+        };
+        // Stream measured types directly to the writer, adjacent to the
+        // matching relation. Queuing site vectors would multiply the 4096
+        // site limit by the queue depth and worker count. Native resolution
+        // and the TESTS pass still use the ordered parallel queues.
+        if let Some(sink) = site_sink.filter(|_| pass != 2) {
+            for (i, state) in scopes.iter_mut().enumerate() {
+                resolve_file(i, state, emit, Some(sink));
+            }
+        } else {
+            ordered_files(&mut scopes, inv.workers, emit, |i, state, emit| {
+                resolve_file(i, state, emit, None)
+            });
+        }
     }
 }
 
