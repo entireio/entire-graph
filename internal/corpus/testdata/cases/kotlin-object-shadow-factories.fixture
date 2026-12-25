@@ -1,6 +1,7 @@
 fixture-archive v1
-file "Factories.kt" 3047
+file "Factories.kt" 3251
 package ui
+import lib.makeLibOther
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
 class Third { fun icon() = 4 }
@@ -101,4 +102,17 @@ class Shelf<Fallback> { fun take(): Fallback = error("empty") }
 class BoundShelf<Fallback : Other> { fun take(): Fallback = error("empty") }
 fun fromShelf(s: Shelf<Other>) { val Fallback = s.take(); Fallback.icon() }
 fun fromBoundShelf(s: BoundShelf<Other>) { val Fallback = s.take(); Fallback.icon() }
+fun crossFile(): Int {
+    val Fallback = lib.makeLibOther()
+    return Fallback.icon()
+}
+fun crossImported(): Int {
+    val Fallback = makeLibOther()
+    return Fallback.icon()
+}
+
+file "lib/Lib.kt" 80
+package lib
+class Other { fun icon() = 30 }
+fun makeLibOther(): Other = Other()
 

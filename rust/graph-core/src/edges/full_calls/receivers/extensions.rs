@@ -200,10 +200,14 @@ impl<'a> Calls<'a> {
         ty: &str,
         method: Option<&str>,
     ) -> Option<&'a Symbol> {
-        if ty.contains(':') {
+        // Only Kotlin records declaration ids, and only an id that names a
+        // symbol is one: C++ spells `ns::Foo` with colons too.
+        if origin.language == "Kotlin" && ty.contains(':') {
             let qualified = ty.rsplit(':').next().unwrap_or_default();
             let short = qualified.rsplit('.').next().unwrap_or_default();
-            return self.named(short).find(|s| s.id == ty);
+            if let Some(owner) = self.named(short).find(|s| s.id == ty) {
+                return Some(owner);
+            }
         }
         self.nearest(idx, origin, ty, method)
     }
