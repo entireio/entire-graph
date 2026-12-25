@@ -85,10 +85,10 @@ CALLS Kotlin:multi/Multi.kt:function:destructured -> Kotlin:multi/Multi.kt:metho
 CALLS Kotlin:multi/Multi.kt:function:generic -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:multi/Multi.kt:function:lambda -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:multi/Multi.kt:function:laterFactory -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.77 file/symbol
-CALLS Kotlin:multi/Multi.kt:function:localFactory -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:localFactory -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:multi/Multi.kt:function:local -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:multi/Multi.kt:function:loop -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.85 file/symbol
-CALLS Kotlin:multi/Multi.kt:function:nestedFactory -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:nestedFactory -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:multi/Multi.kt:function:param -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:multi/Multi.kt:function:subject -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:multi/Multi.kt:function:topFactory -> Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 exact 0.92 file/symbol
@@ -105,11 +105,11 @@ CALLS Kotlin:one/OneLine.kt:function:lambda -> Kotlin:one/OneLine.kt:method:Othe
 CALLS Kotlin:one/OneLine.kt:function:laterFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 name_only 0.62 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:laterFactory -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 name_only 0.62 file/symbol
-CALLS Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:local -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:loop -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 name_only 0.62 file/symbol
-CALLS Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:param -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:subject -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:one/OneLine.kt:function:topFactory -> Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 exact 0.92 file/symbol
@@ -311,4 +311,4 @@ USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:one/
 USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:class:Fallback exact 0.85 file/symbol
 USES_TYPE Kotlin:one/OneLine.kt:method:P.constructor -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
-records sha256 36fbe3184bd1bbd4e8ee9c4ec553209a4529e5121f3e01fd7e302935fa2bffa9
+records sha256 1861d6408e39db5b0df325498335caec3f7697d500163c90b9fb1bb5d65e2688

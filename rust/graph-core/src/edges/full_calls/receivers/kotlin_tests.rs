@@ -284,6 +284,7 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
         &Default::default(),
         |_| true,
         &|_, _| String::new(),
+        &|_, _| String::new(),
     );
     assert!(shadows.get("Fallback").is_none());
 }
@@ -1083,4 +1084,38 @@ fun control() = Fallback.icon()
             );
         }
     }
+}
+
+#[test]
+fn a_local_function_return_type_is_read_where_the_function_is_declared() {
+    let source = "package ui
+object Fallback { fun icon() = 1 }
+class Other { fun icon() = 2 }
+class Third { fun icon() = 3 }
+fun outer(): Int {
+    fun make(): Fallback = Fallback
+    fun <Fallback : Other> nested(): Int {
+        val Fallback = make()
+        return Fallback.icon()
+    }
+    return 0
+}
+fun <T : Third> bounded(): Int {
+    fun make(): T = error(\"x\")
+    val Fallback = make()
+    return Fallback.icon()
+}
+";
+    let all = relations(&[("A.kt", source)]);
+    let icons = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
+            .collect::<Vec<_>>()
+    };
+    // `make` returns the object where it is declared; the caller's type
+    // parameter of the same name does not rebind it.
+    assert_eq!(icons("nested"), ["CALLS nested -> Fallback.icon"]);
+    // A type parameter visible at the local function gives its bound.
+    assert_eq!(icons("bounded"), ["CALLS bounded -> Third.icon"]);
 }

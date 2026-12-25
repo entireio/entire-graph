@@ -167,7 +167,7 @@ impl Calls<'_> {
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
-                self.direct(Some(index), from, block, offset, emit);
+                self.direct(index, from, block, offset, emit);
             }
         };
         let Some(from) = from else {
@@ -404,7 +404,7 @@ impl Calls<'_> {
 
     fn direct(
         &self,
-        index: Option<&Index<'_>>,
+        index: &Index<'_>,
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
@@ -455,7 +455,7 @@ impl Calls<'_> {
             if lang == "Kotlin" && !names.is_empty() {
                 let params =
                     signature::kotlin_parameters(signature::parameter_list(&from.signature));
-                let facts = index.and_then(|idx| idx.kotlin_facts(self.source));
+                let facts = index.kotlin_facts(self.source);
                 let visible = facts
                     .as_deref()
                     .map(|f| receivers::kotlin::visible(f, offset, block.len()))
@@ -486,6 +486,7 @@ impl Calls<'_> {
                         &Default::default(),
                         &Default::default(),
                         |name| bound.contains(&name),
+                        &|_, _| String::new(),
                         &|_, _| String::new(),
                     );
                     for name in bound {

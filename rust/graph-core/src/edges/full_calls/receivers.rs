@@ -588,6 +588,25 @@ impl<'a> Calls<'a> {
                 .as_deref()
                 .map(|f| kotlin::visible(f, offset, stripped.len()))
                 .unwrap_or_default();
+            // A type spelled at a file byte, as its declaration's id: a type
+            // parameter visible there gives its bound (or unknown), any
+            // other name the declaration it resolves to from this file.
+            let declared = |ty: &str, at: usize| -> String {
+                let bound = facts.as_deref().and_then(|f| {
+                    crate::syntax::kotlin_members::type_parameters_at(&f.members, at).remove(ty)
+                });
+                let ty = match bound {
+                    Some(bound) if bound.is_empty() => return String::new(),
+                    Some(bound) => bound,
+                    None => ty.to_owned(),
+                };
+                if ty.contains('.') {
+                    return self.kotlin_qualified_type(from, &ty);
+                }
+                self.nearest(idx, from, &ty, None)
+                    .map(|s| s.id.clone())
+                    .unwrap_or_default()
+            };
             vars.shadows = kotlin::shadows(
                 from,
                 &stripped,
@@ -597,6 +616,7 @@ impl<'a> Calls<'a> {
                 &vars.properties,
                 names_type,
                 &call,
+                &declared,
             );
             // A type parameter named like a type is that parameter in its
             // declaration's scope: read it as its bound, or as unknown.

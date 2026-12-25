@@ -431,8 +431,9 @@ enum Generics<'a> {
     Unknown,
     Absent,
     Candidates(Option<HashSet<&'a [u8]>>),
-    // The scopes, and for Kotlin the class and function declarations of
-    // this trail's syntax-tree reader, read on first need.
+    // The scopes, and for Kotlin the class and function declarations
+    // `kotlin_members::read` finds in the file's syntax tree, read on first
+    // need.
     Parsed(
         Option<HashSet<&'a [u8]>>,
         Vec<generics::Scope>,

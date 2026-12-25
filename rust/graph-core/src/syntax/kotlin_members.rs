@@ -1,9 +1,14 @@
-//! Kotlin class members read from the syntax tree: constructor parameters
-//! (with or without `val`/`var`) and body properties, with their own
-//! modifiers wherever they sit, their declared type and the kind of their
-//! initializer. Receiver resolution reads these to type a property whose
-//! name also spells a type, and to know which inherited properties are
-//! visible.
+//! Kotlin declarations read from the syntax tree. Class members:
+//! constructor parameters (with or without `val`/`var`) and body
+//! properties, with their own modifiers wherever they sit, their declared
+//! type and the kind of their initializer. Class, object and function
+//! declarations with the type parameters each lists. And the names a
+//! function body binds (parameters, locals, destructured names, lambda
+//! parameters, loop variables, caught exceptions, `when` subjects and local
+//! functions), each with the bytes the tree scopes it to. Receiver
+//! resolution reads these to type a binding whose name also spells a type,
+//! to know which inherited properties are visible, and to know which type
+//! parameters a declaration sees.
 use super::*;
 
 /// What a member's initializer is, as far as its type goes.
@@ -744,14 +749,6 @@ pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
                             else {
                                 continue;
                             };
-                            let delegated = kids
-                                .iter()
-                                .any(|c| matches!(c.ty(), b"property_delegate" | b"getter"));
-                            // The initializer is the expression after `=`.
-                            let value = kids
-                                .iter()
-                                .position(|c| c.ty() == b"=")
-                                .and_then(|i| kids.get(i + 1).copied());
                             out.push(Member {
                                 class: n.start(),
                                 owner: owner.clone(),
@@ -760,11 +757,7 @@ pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
                                 private: private(p, src),
                                 property: true,
                                 ty: decl_kids.iter().find_map(|c| type_name(*c, src)),
-                                init: match (delegated, value) {
-                                    (true, _) => Init::Unknown,
-                                    (false, Some(v)) => init(v, src),
-                                    (false, None) => Init::None,
-                                },
+                                init: initializer(&kids, src),
                                 binding: p.start(),
                                 type_parameter: false,
                                 class_decl: false,

@@ -44,8 +44,10 @@ pub(in crate::edges::full_calls) fn shadows(
     methods: &Types,
     properties: &Types,
     names_type: impl Fn(&str) -> bool,
-    // The type a call produces (see `Calls::kotlin_call_type`).
+    // The type a call produces (see `Calls::kotlin_call_type`), and the
+    // declaration id a type spelled at a file byte names there.
     call: &dyn Fn(Option<&str>, &str) -> String,
+    declared: &dyn Fn(&str, usize) -> String,
 ) -> Shadows {
     // A receiver, or a value invoked, as in `Fallback().icon()` or a bare
     // `Fallback()`.
@@ -132,8 +134,13 @@ pub(in crate::edges::full_calls) fn shadows(
                 receiver: None,
                 name,
             } => match innermost(name, b.at, true) {
-                // A local function: its declared return type, or unknown.
-                Some(f) if f.kind == Kind::LocalFunction => f.ty.clone().unwrap_or_default(),
+                // A local function: its declared return type, read where
+                // the function is declared, or unknown.
+                Some(f) if f.kind == Kind::LocalFunction => {
+                    f.ty.as_deref()
+                        .map(|ty| declared(ty, f.at))
+                        .unwrap_or_default()
+                }
                 // `make()` invoking a value named `make`.
                 Some(_) => String::new(),
                 None if params.iter().any(|p| p.1 == name) => String::new(),
