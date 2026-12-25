@@ -363,8 +363,12 @@ file too. In the full profile, field types give `USES_TYPE`, and rpc request
 and response types `PARAM_TYPE` and `RETURNS_TYPE`, resolved through package
 and nested-message scopes in the file, its imports and their public imports.
 A reference becomes an edge only when exactly one declaration in exactly one
-file is reachable that way; a type that only an import outside the workspace
-could declare stays unresolved.
+file is reachable that way. When the file has an import that names no single
+workspace file, or reaches a public import that does not, only a fully
+qualified name with a leading dot gets an edge: the import could declare any
+other. A file whose package or scope is over 1024 bytes, or whose references
+times symbols are over 50 million, gets no type edges; its imports still
+resolve.
 
 Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
 cross-file reference resolution here; that is left to follow-up work.

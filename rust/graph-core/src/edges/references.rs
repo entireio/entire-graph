@@ -10,6 +10,10 @@ use std::collections::BTreeSet;
 /// declaration and each enclosing scope copies it. Imports still resolve.
 const SCOPE_LIMIT: usize = 1024;
 
+/// Finding each reference's owner scans the file's symbols, so a file whose
+/// references times symbols exceed this gets no type edges.
+const OWNER_BUDGET: usize = 50_000_000;
+
 struct Unit<'a> {
     file: &'a File,
     facts: Facts,
@@ -209,12 +213,18 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             continue;
         }
         let u = &index.units[i];
-        if u.long() {
+        if u.long() || u.facts.refs.len().saturating_mul(u.file.symbols.len()) > OWNER_BUDGET {
             continue;
         }
         let visible = index.visible(i, &imported);
+        let uncertain = index.uncertain(&imported, &visible);
         let mut emitted = HashSet::new();
         for r in &u.facts.refs {
+            // An import outside the workspace could declare any name that is
+            // not fully qualified, so only a leading-dot name binds then.
+            if uncertain && !r.name.starts_with('.') {
+                continue;
+            }
             if let Some(resolved) = index.resolve(i, &visible, r) {
                 emit_reference(u.file, resolved, r, &mut emitted, emit);
             }
@@ -273,6 +283,19 @@ impl<'a> Index<'a> {
             }
         }
         visible
+    }
+
+    /// Whether an import the file reads, or a public import of a file it
+    /// reaches, names no single workspace file.
+    fn uncertain(&self, imported: &[Vec<usize>], visible: &BTreeSet<usize>) -> bool {
+        imported.iter().any(Vec::is_empty)
+            || visible.iter().any(|&t| {
+                self.units[t]
+                    .facts
+                    .imports
+                    .iter()
+                    .any(|i| i.public && self.import(t, &i.spec).is_empty())
+            })
     }
 
     fn resolve(
@@ -336,8 +359,6 @@ impl<'a> Index<'a> {
                 return Some((from.id.as_str(), target, r.kind));
             }
         }
-        // A type an unresolved import may declare stays undecided: a match
-        // elsewhere in the workspace is not the file protoc would read.
         None
     }
 
@@ -478,12 +499,12 @@ mod tests {
     }
 
     #[test]
-    fn protobuf_visible_outer_scope_wins_over_an_unimported_inner_one() {
-        // The import outside the workspace leaves the file with an undecided
-        // import; that must not let an unimported inner-scope type win over
-        // the imported outer one protoc would choose.
+    fn protobuf_unimported_inner_scope_type_never_wins() {
+        // billing/money.proto is not imported, so its acme.billing.Money is
+        // not visible: `Money` names the imported acme.Money. With an import
+        // outside the workspace beside it, `Money` gets no edge at all.
         let files = [
-            ("billing/order.proto", "syntax = \"proto3\";\npackage acme.billing;\nimport \"acme/money.proto\";\nimport \"google/protobuf/timestamp.proto\";\nmessage Order { Money total = 1; }\n"),
+            ("billing/order.proto", "syntax = \"proto3\";\npackage acme.billing;\nimport \"acme/money.proto\";\nmessage Order { Money total = 1; }\n"),
             ("billing/money.proto", "syntax = \"proto3\";\npackage acme.billing;\nmessage Money {}\n"),
             ("acme/money.proto", "syntax = \"proto3\";\npackage acme;\nmessage Money {}\n"),
         ];
@@ -491,6 +512,16 @@ mod tests {
             detailed("Protocol Buffers", &files, "USES_TYPE"),
             ["Order@billing/order.proto -> Money@acme/money.proto import_resolved 0.88 module"]
         );
+        let uncertain = files[0].1.replace(
+            "import \"acme/money.proto\";\n",
+            "import \"acme/money.proto\";\nimport \"google/protobuf/timestamp.proto\";\n",
+        );
+        let files = [
+            ("billing/order.proto", uncertain.as_str()),
+            files[1],
+            files[2],
+        ];
+        assert!(detailed("Protocol Buffers", &files, "USES_TYPE").is_empty());
     }
 
     #[test]
@@ -593,5 +624,66 @@ mod tests {
         let rows = edges("Protocol Buffers", true, &files);
         assert!(has(&rows, "M USES_TYPE B"), "{rows:?}");
         assert!(has(&rows, "a.proto IMPORTS b.proto"), "{rows:?}");
+    }
+
+    #[test]
+    fn protobuf_unresolved_import_leaves_names_that_are_not_fully_qualified() {
+        // google/protobuf/timestamp.proto is outside the workspace and could
+        // declare google.protobuf.Timestamp, so `Timestamp` gets no edge;
+        // `.Timestamp` names the root declaration and still binds.
+        let use_file = "syntax = \"proto3\";\npackage google.protobuf;\nimport \"google/protobuf/timestamp.proto\";\nimport \"time.proto\";\nmessage A { Timestamp t = 1; }\nmessage B { .Timestamp t = 1; }\n";
+        let time = ("time.proto", "syntax = \"proto3\";\nmessage Timestamp {}\n");
+        let rows = edges("Protocol Buffers", true, &[("a.proto", use_file), time]);
+        assert!(!has(&rows, "A USES_TYPE Timestamp"), "{rows:?}");
+        assert!(has(&rows, "B USES_TYPE Timestamp"), "{rows:?}");
+        assert!(has(&rows, "a.proto IMPORTS time.proto"), "{rows:?}");
+        // Control: without the unresolved import, `Timestamp` resolves.
+        let resolved = use_file.replace("import \"google/protobuf/timestamp.proto\";\n", "");
+        let rows = edges(
+            "Protocol Buffers",
+            true,
+            &[("a.proto", resolved.as_str()), time],
+        );
+        assert!(has(&rows, "A USES_TYPE Timestamp"), "{rows:?}");
+    }
+
+    #[test]
+    fn protobuf_unresolved_public_import_of_an_imported_file_is_uncertain_too() {
+        let files = [
+            (
+                "a.proto",
+                "syntax = \"proto3\";\nimport \"b.proto\";\nmessage A { B b = 1; }\n",
+            ),
+            (
+                "b.proto",
+                "syntax = \"proto3\";\nimport public \"missing.proto\";\nmessage B {}\n",
+            ),
+        ];
+        let rows = edges("Protocol Buffers", true, &files);
+        assert!(!has(&rows, "A USES_TYPE B"), "{rows:?}");
+        let plain = files[1].1.replace("import public \"missing.proto\";\n", "");
+        let rows = edges(
+            "Protocol Buffers",
+            true,
+            &[files[0], ("b.proto", plain.as_str())],
+        );
+        assert!(has(&rows, "A USES_TYPE B"), "{rows:?}");
+    }
+
+    #[test]
+    fn protobuf_file_over_the_owner_budget_gets_no_type_edges() {
+        let many = |n: usize| {
+            let mut src = String::from("syntax = \"proto3\";\nmessage T {}\n");
+            for i in 0..n {
+                src.push_str(&format!("message M{i} {{ T t = 1; }}\n"));
+            }
+            src
+        };
+        let big = many(8000);
+        let rows = edges("Protocol Buffers", true, &[("a.proto", big.as_str())]);
+        assert!(!rows.iter().any(|r| r.contains("USES_TYPE")));
+        let small = many(10);
+        let rows = edges("Protocol Buffers", true, &[("a.proto", small.as_str())]);
+        assert!(has(&rows, "M0 USES_TYPE T"), "{rows:?}");
     }
 }

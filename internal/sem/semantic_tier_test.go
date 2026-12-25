@@ -104,3 +104,43 @@ func TestSemanticTierProtobufCrossFileEdges(t *testing.T) {
 		}
 	}
 }
+
+// An import outside the workspace could declare any name that is not fully
+// qualified, so only a leading-dot name gets a type edge beside it. Without
+// that import, the same name resolves.
+func TestSemanticTierProtobufUnresolvedImportIsFailSafe(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Protocol Buffers type references are provided by the Rust engine")
+	}
+	edges := func(imports string) []string {
+		repo := t.TempDir()
+		writeFile(t, repo, "time.proto", "syntax = \"proto3\";\nmessage Timestamp {}\n")
+		writeFile(t, repo, "api/event.proto", "syntax = \"proto3\";\npackage google.protobuf;\n"+imports+
+			"import \"time.proto\";\nmessage Event { Timestamp at = 1; }\nmessage Rooted { .Timestamp at = 1; }\n")
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]string{}
+		for _, symbol := range snap.Symbols {
+			names[symbol.ID] = symbol.QualifiedName + "@" + symbol.FilePath
+		}
+		var out []string
+		for _, edge := range snap.Relations {
+			if edge.Type == "USES_TYPE" {
+				out = append(out, names[edge.FromID]+" USES_TYPE "+names[edge.ToID])
+			}
+		}
+		return out
+	}
+	const event = "Event@api/event.proto USES_TYPE Timestamp@time.proto"
+	const rooted = "Rooted@api/event.proto USES_TYPE Timestamp@time.proto"
+	uncertain := edges("import \"google/protobuf/timestamp.proto\";\n")
+	if slices.Contains(uncertain, event) || !slices.Contains(uncertain, rooted) {
+		t.Errorf("with the unresolved import: got %q, want only %q", uncertain, rooted)
+	}
+	resolved := edges("")
+	if !slices.Contains(resolved, event) || !slices.Contains(resolved, rooted) {
+		t.Errorf("control: got %q, want %q and %q", resolved, event, rooted)
+	}
+}
