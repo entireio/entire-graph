@@ -1101,3 +1101,27 @@ fn a_namespace_qualified_field_type_holds_the_imported_type() {
         ])
     );
 }
+
+// A parameter or result name in a Go function-typed field names no type.
+#[test]
+fn go_function_type_parameter_names_are_not_field_types() {
+    let rows = edges(
+        "Go",
+        &[(
+            "m/m.go",
+            "package m\n\ntype Customer struct{}\ntype Invoice struct{}\ntype Order struct {\n\tF func(Customer int) (Invoice error)\n\tG func(a, b Invoice)\n\tH func(Customer, int)\n}\n",
+        )],
+    );
+    assert_eq!(
+        rows,
+        want(&["Order USES_TYPE Customer", "Order USES_TYPE Invoice"])
+    );
+    let rows = edges(
+        "Go",
+        &[(
+            "m/m.go",
+            "package m\n\ntype Customer struct{}\ntype Order struct {\n\tF func(Customer int)\n}\n",
+        )],
+    );
+    assert_eq!(rows, want(&[]));
+}

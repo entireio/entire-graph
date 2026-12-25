@@ -419,8 +419,10 @@ impl<'p, 'a> Pass<'p, 'a> {
         // resolves through that import, never to a local Customer.
         // A JavaScript or TypeScript path through an import, `ns.Customer`,
         // names that module's member; any other path its leaf.
+        let unnamed;
         let names = if s.language == "Go" {
-            type_paths(ty)
+            unnamed = go_without_parameter_names(ty);
+            type_paths(&unnamed)
         } else if js(&s.language) {
             let mut names = Vec::new();
             for path in type_paths(ty) {
@@ -1472,6 +1474,103 @@ fn type_names(text: &str) -> Vec<&str> {
         }
     }
     out
+}
+
+// A Go type with the parameter and result names of its function types
+// blanked: in `func(Customer int)`, Customer names a parameter. Go names
+// either every parameter of a list or none, so a list is named when any
+// item is a name followed by a type.
+fn go_without_parameter_names(ty: &str) -> std::borrow::Cow<'_, str> {
+    if !ty.contains("func") {
+        return ty.into();
+    }
+    let mut out = ty.as_bytes().to_vec();
+    let b = ty.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    // The end of the parenthesized group opening at `open`.
+    let close = |open: usize| {
+        let mut depth = 0usize;
+        for (i, &c) in b.iter().enumerate().skip(open) {
+            match c {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                _ => {}
+            }
+        }
+        b.len()
+    };
+    let mut lists = Vec::new();
+    let mut i = 0;
+    while let Some(at) = ty[i..].find("func").map(|p| p + i) {
+        i = at + 4;
+        if at > 0 && ident(b[at - 1]) {
+            continue;
+        }
+        let mut open = i;
+        while b.get(open) == Some(&b' ') {
+            open += 1;
+        }
+        if b.get(open) != Some(&b'(') {
+            continue;
+        }
+        let end = close(open);
+        lists.push((open, end));
+        // A parenthesized result list follows the parameters.
+        let mut next = end + 1;
+        while b.get(next) == Some(&b' ') {
+            next += 1;
+        }
+        if b.get(next) == Some(&b'(') {
+            lists.push((next, close(next)));
+        }
+    }
+    for (open, end) in lists {
+        // The top-level items of the list, as byte ranges.
+        let mut items = Vec::new();
+        let (mut depth, mut start) = (0usize, open + 1);
+        for j in open + 1..end.min(b.len()) {
+            match b[j] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => {
+                    items.push((start, j));
+                    start = j + 1;
+                }
+                _ => {}
+            }
+        }
+        items.push((start, end.min(b.len())));
+        // Each item's leading identifier, and whether a type follows it.
+        let heads: Vec<_> = items
+            .iter()
+            .filter_map(|&(s, e)| {
+                let s = s + b[s..e]
+                    .iter()
+                    .take_while(|c| c.is_ascii_whitespace())
+                    .count();
+                let n = b[s..e].iter().take_while(|&&c| ident(c)).count();
+                if n == 0 {
+                    return None;
+                }
+                let rest = ty[s + n..e].trim_start();
+                let typed = !rest.is_empty() && (!rest.starts_with('.') || rest.starts_with("..."));
+                Some((s, s + n, typed, rest.is_empty()))
+            })
+            .collect();
+        if heads.iter().any(|h| h.2) {
+            for (s, e, typed, alone) in heads {
+                if typed || alone {
+                    out[s..e].fill(b' ');
+                }
+            }
+        }
+    }
+    String::from_utf8(out).map_or_else(|_| ty.into(), Into::into)
 }
 
 // Each path of a type expression whose last segment can name a declared

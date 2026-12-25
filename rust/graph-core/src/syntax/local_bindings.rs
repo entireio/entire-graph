@@ -188,6 +188,20 @@ pub(crate) fn hidden(
     Some(out)
 }
 
+// The names a C# variable declaration declares, each from its name.
+fn csharp_declarators(v: Node, bind: &mut dyn FnMut(Node, Level, usize)) {
+    for d in v.children() {
+        if d.ty() == b"variable_declarator" {
+            if let Some(name) = d
+                .field(b"name")
+                .or_else(|| d.children().into_iter().find(|c| c.ty() == b"identifier"))
+            {
+                bind(name, Level::Block, name.start());
+            }
+        }
+    }
+}
+
 // Where a loop's body starts, from which its variable is in force.
 fn body_start(n: Node) -> usize {
     n.field(b"body").map_or(n.end(), |b| b.start())
@@ -427,17 +441,18 @@ impl Lang {
                 b"local_declaration_statement" => {
                     for v in n.children() {
                         if v.ty() == b"variable_declaration" {
-                            for d in v.children() {
-                                if d.ty() == b"variable_declarator" {
-                                    if let Some(name) = d.field(b"name").or_else(|| {
-                                        d.children().into_iter().find(|c| c.ty() == b"identifier")
-                                    }) {
-                                        bind(name, Level::Block, name.start());
-                                    }
-                                }
-                            }
+                            csharp_declarators(v, bind);
                         }
                     }
+                }
+                // A `for` initializer or a `using` resource, in force in the
+                // statement's own scope.
+                b"variable_declaration"
+                    if n.parent().is_some_and(|p| {
+                        matches!(p.ty(), b"for_statement" | b"using_statement")
+                    }) =>
+                {
+                    csharp_declarators(n, bind)
                 }
                 b"declaration_expression" => {
                     if let Some(name) = n.field(b"name") {
@@ -745,11 +760,12 @@ function w() { return { LIMIT }; }\n";
         want.sort();
         assert_eq!(got, want);
 
-        let cs = "class Box {\n  const int LIMIT = 3;\n  void e() {\n    foreach (var LIMIT in new[] { LIMIT }) {\n      Use(LIMIT);\n    }\n  }\n}\n";
+        let cs = "class Box {\n  const int LIMIT = 3;\n  void e() {\n    foreach (var LIMIT in new[] { LIMIT }) {\n      Use(LIMIT);\n    }\n  }\n  void f() {\n    for (int LIMIT = 0; LIMIT < 3; LIMIT++) {}\n    using (var LIMIT = Open()) { Use(LIMIT); }\n    Use(LIMIT);\n  }\n}\n";
         let got = hidden_in("C#", "Box.cs", cs, "LIMIT");
+        // Line 11 reads the constant after the loop and the using.
         let l4 = uses_on(cs, "LIMIT", &[4]);
         let mut want = vec![l4[0]];
-        want.extend(uses_on(cs, "LIMIT", &[5]));
+        want.extend(uses_on(cs, "LIMIT", &[5, 9, 10]));
         assert_eq!(got, want);
     }
 
