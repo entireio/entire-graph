@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "a65092b55b8e",
+  "strategy": "manual-commit",
+  "branch": "graph/3658-conflict-demo",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/merge-conflict-demo.yml",
+    "scripts/merge-conflict-check.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a6/5092b55b8e/0/metadata.json",
+      "transcript": "/a6/5092b55b8e/0/full.jsonl",
+      "compact_transcript": "/a6/5092b55b8e/0/transcript.jsonl",
+      "content_hash": "/a6/5092b55b8e/0/content_hash.txt",
+      "prompt": "/a6/5092b55b8e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 25024,
+    "cache_read_tokens": 2262751,
+    "output_tokens": 13996,
+    "api_call_count": 21,
+    "subagent_tokens": {
+      "input_tokens": 10,
+      "cache_creation_tokens": 34937,
+      "cache_read_tokens": 44179,
+      "output_tokens": 3631,
+      "api_call_count": 4
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 29,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 27,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
