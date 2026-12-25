@@ -191,7 +191,7 @@ A named block that runs code without being a declaration is a symbol, so the
 calls inside it have a caller: a Rake `task` (kind `task`, named with its
 namespaces, as in `ops:fix`), a declarative Ruby `test "..."` and a Zig
 `test "..."` (kind `test`; dots in these names are literal), and a JavaScript
-or TypeScript class `static {}` block (a `method` named `static` in its class).
+or TypeScript class `static {}` block (a `block` named `static` in its class, never a call target).
 A block whose name is not a literal gets no symbol. `Rakefile` and `*.rake`
 files are read as Ruby. Calls outside every symbol come from the file record
 with `top_level_call_site` evidence. Receiver calls such as Ruby's

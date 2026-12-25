@@ -157,8 +157,8 @@ fn zig(root: Node, src: &[u8], out: &mut Vec<Entity>) {
     }
 }
 
-// A class static block runs once, when the class is defined. It is a member
-// named `static` of its class, as a Kotlin `init` block is a member `init`.
+// A class static block runs once, when the class is defined. It is a block
+// named `static` in its class, the caller of the calls inside it.
 fn static_blocks(root: Node, src: &[u8], out: &mut Vec<Entity>) {
     let mut found = Vec::new();
     let mut stack = vec![(root, 0)];
@@ -171,9 +171,6 @@ fn static_blocks(root: Node, src: &[u8], out: &mut Vec<Entity>) {
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
     }
-    // A declared member named `static` keeps its ID: its class's blocks get
-    // no symbol rather than share the name.
-    let declared: std::collections::HashSet<String> = out.iter().map(|e| e.name.clone()).collect();
     for n in found {
         // The class declaration entity that directly encloses the block.
         let Some(class) = out
@@ -195,10 +192,9 @@ fn static_blocks(root: Node, src: &[u8], out: &mut Vec<Entity>) {
         {
             continue;
         }
+        // Kind `block`: nothing can call it, so it is never a call target,
+        // and a member named `static` keeps its own ID.
         let name = format!("{}.static", class.name);
-        if declared.contains(&name) {
-            continue;
-        }
-        out.push(entity(n, src, "method", name, "static".into()));
+        out.push(entity(n, src, "block", name, "static".into()));
     }
 }

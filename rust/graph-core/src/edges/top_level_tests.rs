@@ -228,7 +228,7 @@ fn class_static_block_is_a_member_of_its_class() {
         ),
         ("d.js", "function start() {}\nclass D {\n  static {\n    start();\n  }\n}\n"),
     ]);
-    let block = symbol(&inv, "local/unit:TypeScript:c.ts:method:C.static")
+    let block = symbol(&inv, "local/unit:TypeScript:c.ts:block:C.static")
         .unwrap_or_else(|| panic!("{:#?}", inv.files));
     assert_eq!(&*block.container_id, "local/unit:TypeScript:c.ts:class:C");
     assert!(calls(&rows, &block.id, "h.ts:function:boot"), "{rows:#?}");
@@ -240,7 +240,7 @@ fn class_static_block_is_a_member_of_its_class() {
     ));
     assert!(calls(
         &rows,
-        "local/unit:JavaScript:d.js:method:D.static",
+        "local/unit:JavaScript:d.js:block:D.static",
         "d.js:function:start"
     ));
 }
@@ -359,24 +359,28 @@ fn ocaml_unit_binding_is_top_level_code() {
 }
 
 #[test]
-fn class_static_block_never_rekeys_a_member_named_static() {
-    let (inv, _) = snapshot(&[(
+fn class_static_block_is_never_a_call_target() {
+    // A member named `static`, inherited or declared, keeps its ID and stays
+    // the target of `X.static()`; the block is only a caller.
+    let (inv, rows) = snapshot(&[(
         "e.js",
-        "function start() {}\nclass E {\n  static() { return 1; }\n  static { start(); }\n}\n",
+        "function start() {}\nclass Base { static static() { return 1; } }\nclass E extends Base {\n  static { start(); }\n}\nclass F {\n  static() { return 2; }\n  static { start(); }\n}\nfunction run() { E.static(); }\n",
     )]);
-    let file = inv.files.iter().find(|f| f.path == "e.js").unwrap();
-    let statics: Vec<_> = file
-        .symbols
-        .iter()
-        .filter(|s| s.qualified_name == "E.static")
-        .map(|s| s.id.as_str())
-        .collect();
-    assert_eq!(statics, ["local/unit:JavaScript:e.js:method:E.static"]);
-    assert_eq!(
-        symbol(&inv, statics[0]).unwrap().start_line,
-        3,
-        "{:#?}",
-        file.symbols
+    assert!(symbol(&inv, "local/unit:JavaScript:e.js:method:F.static").is_some());
+    assert!(symbol(&inv, "local/unit:JavaScript:e.js:block:F.static").is_some());
+    assert!(
+        calls(
+            &rows,
+            "local/unit:JavaScript:e.js:block:E.static",
+            "function:start"
+        ),
+        "{rows:#?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.contains(":block:")),
+        "{rows:#?}"
     );
 }
 
