@@ -43,14 +43,33 @@ pub(super) fn declares(n: Node) -> Vec<Node> {
             .filter(|c| c.ty() == b"identifier")
             .collect(),
         b"single_variable_designation" => vec![n],
+        // Query range variables: `from x in`, `join x in`, `let x =`,
+        // `join ... into x`, and an `into x` continuation, which the query
+        // holds directly.
+        b"from_clause" | b"join_clause" => n
+            .field(b"name")
+            .or_else(|| n.children().into_iter().find(|c| c.ty() == b"identifier"))
+            .into_iter()
+            .collect(),
+        b"let_clause" | b"join_into_clause" => n
+            .children()
+            .into_iter()
+            .find(|c| c.ty() == b"identifier")
+            .into_iter()
+            .collect(),
+        b"query_expression" => n
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"identifier")
+            .collect(),
         _ => vec![],
     }
 }
 
 /// Whether `n` opens a scope of its own for the patterns in it: a switch
-/// expression arm.
+/// expression arm, or a query whose range variables it holds.
 pub(super) fn arm(n: Node) -> bool {
-    n.ty() == b"switch_expression_arm"
+    matches!(n.ty(), b"switch_expression_arm" | b"query_expression")
 }
 
 #[cfg(test)]
@@ -59,7 +78,7 @@ mod tests {
 
     #[test]
     fn every_form_declares_its_variables() {
-        let src = "class C { void M(object o, (int, int) t) {\n if (o is int A) {}\n if (o is Point { X: 1 } B) {}\n if (o is Point { X: 1 }) {}\n if (o is var D) {}\n if (o is (int E, var F)) {}\n Try(out var G);\n Try(out int H);\n var (I, (J, _)) = t;\n (var K, int L) = t;\n var r = o switch { int N => N, Point { X: var P } => P, _ => 0 };\n foreach (var (Q, R) in xs) {}\n} }";
+        let src = "class C { object Q(int[] xs, int[] ys) => from S in xs let T = S join U in ys on S equals U into V group S by T into W select W;\n void M(object o, (int, int) t) {\n if (o is int A) {}\n if (o is Point { X: 1 } B) {}\n if (o is Point { X: 1 }) {}\n if (o is var D) {}\n if (o is (int E, var F)) {}\n Try(out var G);\n Try(out int H);\n var (I, (J, _)) = t;\n (var K, int L) = t;\n var r = o switch { int N => N, Point { X: var P } => P, _ => 0 };\n foreach (var (Q, R) in xs) {}\n} }";
         let file = File {
             path: "a.cs".into(),
             language: "C#".into(),
@@ -79,7 +98,8 @@ mod tests {
         }
         names.sort();
         let want = [
-            "A", "B", "D", "E", "F", "G", "H", "I", "J", "K", "L", "N", "P", "Q", "R",
+            "A", "B", "D", "E", "F", "G", "H", "I", "J", "K", "L", "N", "P", "Q", "R", "S", "T",
+            "U", "V", "W",
         ];
         assert_eq!(names, want);
     }

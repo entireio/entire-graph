@@ -899,7 +899,9 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
                 return;
             }
-            // Scala fields and class parameters come from the parse tree.
+            // Scala fields and class parameters come from the parse tree; a
+            // qualified type resolves through an import of its root or not
+            // at all.
             "Scala" => {
                 let scope = Symbol {
                     id: String::new(),
@@ -907,7 +909,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 };
                 let mut seen = HashSet::new();
                 for (at, t) in self.declared_type_spans(s) {
-                    for name in type_names(t) {
+                    for name in type_paths(t) {
                         if seen.insert(name) {
                             self.hold(s, &scope, name, at, emit);
                         }

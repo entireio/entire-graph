@@ -231,6 +231,20 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			holders: []string{"Holder"},
 		},
 		{
+			fixture: "csharp-query", args: []string{"--symbol", "Limit"},
+			readers: []string{"C.Plain"},
+			nobody:  []string{"C.Query"},
+		},
+		{
+			fixture: "scala-params", args: []string{"--symbol", "Repo"},
+			holders: []string{"Kept", "Pair"},
+			others:  []string{"Svc"},
+		},
+		{
+			fixture: "scala-params", args: []string{"--symbol", "Customer"},
+			others: []string{"Holder"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},

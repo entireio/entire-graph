@@ -90,7 +90,7 @@ pub(crate) fn declarations(
                 });
             }
         }
-        if let Some((name, payloads)) = lang.payloads(n) {
+        if let Some((name, payloads)) = lang.payloads(n, &file.content) {
             let mut types = Vec::new();
             for p in payloads {
                 types.extend(lang.types(p, &file.content, &mut budget));
@@ -335,7 +335,7 @@ impl Lang {
     // A Rust tuple struct's element list, or an enum's variant payloads,
     // with the struct or enum name that holds them. A discriminant is a
     // value, not a payload.
-    fn payloads(self, n: Node) -> Option<(Node, Vec<Node>)> {
+    fn payloads(self, n: Node, src: &[u8]) -> Option<(Node, Vec<Node>)> {
         // A Dart class or mixin holds the types of its fields: each field
         // declaration's type nodes, before its names and initializers.
         if matches!(self, Self::Dart) {
@@ -386,6 +386,15 @@ impl Lang {
                 return None;
             }
             let name = n.field(b"name")?;
+            // Every parameter of a case class is a field; elsewhere only a
+            // `val` or `var` one.
+            let words = |from: usize, to: usize| -> Vec<&[u8]> {
+                src[from..to]
+                    .split(|b: &u8| !(b.is_ascii_alphanumeric() || *b == b'_'))
+                    .filter(|w| !w.is_empty())
+                    .collect()
+            };
+            let case = words(n.start(), name.start()).contains(&&b"case"[..]);
             let mut types = Vec::new();
             for part in n.children() {
                 match part.ty() {
@@ -393,6 +402,13 @@ impl Lang {
                         part.children()
                             .into_iter()
                             .filter(|p| p.ty() == b"class_parameter")
+                            .filter(|p| {
+                                case || p.field(b"name").is_some_and(|nm| {
+                                    words(p.start(), nm.start())
+                                        .iter()
+                                        .any(|w| matches!(*w, b"val" | b"var"))
+                                })
+                            })
                             .filter_map(|p| p.field(b"type")),
                     ),
                     b"template_body" => types.extend(
@@ -710,13 +726,18 @@ mod tests {
     // field's type, name no type of the holder.
     #[test]
     fn scala_fields_and_parameters_read_their_types() {
-        let src = "abstract class Holder(val owner: Account, n: Int) {\n  val size: Int; def use(c: Customer): Unit\n  var items: List[Line] = Nil\n  val count: Int /* Customer */ = 0\n  val x: p.Remote = null\n}\n";
+        let src = "abstract class Holder(val owner: Account, n: Int) {\n  val size: Int; def use(c: Customer): Unit\n  var items: List[Line] = Nil\n  val count: Int /* Customer */ = 0\n  val x: p.Remote = null\n}\ncase class Pair(left: Account, right: Line)\n";
         assert_eq!(
             types_of("Scala", "a.scala", src),
-            vec![row(
-                &["Holder"],
-                &["Account", "Int", "Int", "List", "Line", "Int", "p.Remote"]
-            )]
+            // `n: Int` is a plain constructor parameter; every parameter of
+            // the case class is a field.
+            vec![
+                row(
+                    &["Holder"],
+                    &["Account", "Int", "List", "Line", "Int", "p.Remote"]
+                ),
+                row(&["Pair"], &["Account", "Line"]),
+            ]
         );
     }
 

@@ -501,6 +501,7 @@ impl Lang {
                     | b"using_statement"
                     | b"switch_section"
                     | b"switch_expression_arm"
+                    | b"query_expression"
             ),
             Self::Python => false,
         };
