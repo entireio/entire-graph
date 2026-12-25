@@ -54,6 +54,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 56: Gradle task registrations use the declared task name and
+	// task kind instead of a synthetic register function.
+	//
 	// Revision 55: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
 	// decorator arguments, recovered declarations) show a redaction marker in
 	// place of credential values: literals under a credential-named binding,
@@ -253,7 +256,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "55"
+	IdentityRevision     = "56"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -941,8 +944,13 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
-	scipEOF         bool   // retain decoded source bounds only for SCIP exports
-	callResolution  string // "full" | "shallow" | "none"
+	// testScopeMarkers keeps TESTS relations that mark their source as test
+	// code by scope, with only that marker as evidence, in a profile that
+	// emits neither TESTS nor evidence. TESTS stays a skipped family: the
+	// profile emits these markers, not the family.
+	testScopeMarkers bool
+	scipEOF          bool   // retain decoded source bounds only for SCIP exports
+	callResolution   string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
 	shareRelationFacts bool
@@ -950,6 +958,28 @@ type profileSpec struct {
 }
 
 func (s profileSpec) emits(relationType string) bool { return s.relations[relationType] }
+
+// keeps reports whether the profile emits a relation and drops the evidence it
+// omits. A test-scope marker (a Rust function in a #[cfg(test)] module) is the
+// only sign that its source is test code in a production file, so a profile
+// with testScopeMarkers keeps it and its first evidence item.
+func (s profileSpec) keeps(r *RelationRecord) bool {
+	marker := s.testScopeMarkers && isTestScopeMarker(*r)
+	if !s.emits(r.Type) && !marker {
+		return false
+	}
+	if s.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
+		return false
+	}
+	if !s.includeEvidence {
+		if marker {
+			r.Evidence = r.Evidence[:1:1]
+		} else {
+			r.Evidence = nil
+		}
+	}
+	return true
+}
 
 // relationSet returns the sorted relation types this profile emits.
 func (s profileSpec) relationSet() []string {
@@ -1037,7 +1067,7 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileSyntaxOnly:
 		return profileSpec{name: ProfileSyntaxOnly, relations: relationTypeSet("DEFINES", "CONTAINS"), includeEvidence: false, callResolution: "none"}
 	case ProfileFast:
-		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, callResolution: "shallow"}
+		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
 	default:
 		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
@@ -1258,7 +1288,7 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
 		}
 	}
-	// Rust recognizes additional nominal bases and embedded Go types.
+	// Rust recognizes additional nominal bases, embedded Go types and Gradle relations.
 	// Advertise them only for the active engine. The shared support table
 	// also drives the Go resolver and must stay independent of this choice.
 	if RustEngineEnabled() {
@@ -1268,7 +1298,8 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
 			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
 			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
-			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "CONFIGURES", "RESOURCE_DEPENDS_ON"},
+			"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
 			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 		} {
@@ -2165,14 +2196,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// Profile filter: emit only relation families the profile includes; in
 		// shallow call resolution, keep only high-precision call-like relations; drop
 		// evidence when the profile omits it.
-		if !spec.emits(r.Type) {
+		if !spec.keeps(&r) {
 			return
-		}
-		if spec.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
-			return
-		}
-		if !spec.includeEvidence {
-			r.Evidence = nil
 		}
 		if r.WarningCodes == nil {
 			r.WarningCodes = []string{}
@@ -31287,9 +31312,13 @@ func directTypeBodyLines(lines []string, symbol SymbolRecord, fileSymbols []Symb
 // understanding to report. Excluding depth truncation as well would let a repo
 // whose files each carry a shallow symbol above deeply nested declarations
 // report "ok" while systematically missing those declarations.
+// E_TEMPLATE belongs here for the same reason: a YAML template, such as a Helm
+// chart template, is not YAML until rendered, and the graph does not render it,
+// so there is nothing in it to understand.
 var intentionalSkipFailureCodes = map[string]bool{
 	"E_FILE_TOO_LARGE": true,
 	"E_MINIFIED":       true,
+	"E_TEMPLATE":       true,
 }
 
 // completenessLevel takes unique flagged source files and eligible source files.

@@ -5,7 +5,10 @@ Day to day, Entire Graph is driven by a coding agent following the guide that
 for manual inspection, debugging a result the agent acted on, or scripting.
 `entire graph help` lists every public command for your installed version, and
 `entire graph <command> --help` is authoritative for flags; this page groups
-the commands by task and records the defaults that matter most.
+the commands by task and records the defaults that matter most. Every command
+`help` lists has one row in a table below; `TestCommandReferenceMatchesHelp`
+in `internal/cli` fails when the two differ. Warning and failure codes are
+listed in [diagnostic codes](diagnostics.md).
 
 Pass `--repo .` (or a path) when running outside an Entire session.
 
@@ -33,6 +36,37 @@ was built with the same policy.
 
 Codes 2 to 4 are reported after the full answer, in every format, with a
 one-line reason on stderr.
+
+### How a name is matched
+
+`def`, `neighbors`, `impact` and `explain` match a name against each
+definition's name and qualified name, in either Unicode normal form and
+regardless of case. When several definitions match, the closest spelling
+wins: a name typed in exact case selects that definition over one that
+differs only in case (`Parser` is the class, `parser` the function), and
+only when no definition is spelled exactly do case variants all match. A
+name typed without accents also matches a definition whose Latin letters
+carry them (`impot` finds `impôt`), but only when nothing matches by case
+alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
+named like a code definition yields to it, so `render_page` is the function
+rather than the README section; a name only headings carry still finds
+them. A dotted module path that names no definition, such as
+`pkg.util.strings`, lists the top-level definitions of the file it names
+(`pkg/util/strings.py`), and `pkg.util.strings.slugify` the definition in
+that file; both are fuzzy answers and exit 2.
+
+`query` reads words in any script. A run of Chinese, Japanese or Korean
+letters is also split into overlapping two-letter segments, so a sentence
+finds a function whose name it contains. Text is matched without its
+accents, so `impot` finds `impôt`. A one-letter query (`f`) is accepted. A
+query that names a file (`billing.py`) or a module by dotted path ranks that
+file's regions first. A name typed in exact case, as the whole query or in
+identifier shape, ranks above definitions that differ from it in case alone;
+a prose word decides nothing by case, and a field is not raised over a
+function by its spelling. An exact name also stays above a neighbouring
+definition that matches no query term. `context --task` reads the task and
+applies these rules through the same code as `query`, and ranks a code symbol
+above a Markdown heading of the same name.
 
 ## Set up
 
@@ -80,6 +114,10 @@ For a Go function or method, `neighbors` (direction `in` or `both`) and
 uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
+
+For Ruby, `neighbors --direction in` on `Invoice.initialize` excludes a
+module that only declares the nested class. Use `--profile full` to include
+a module that calls `Invoice.new`.
 
 For Vue single-file components, a resolved component tag also creates a
 `CALLS` edge. A child’s callers include the enclosing component, even inside
@@ -332,19 +370,19 @@ Stream and record formats are specified in
 | Command | What it does |
 | --- | --- |
 | `health` | Reports source indexing coverage and diagnostics for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. `--strict` exits 4 on any structural failure. |
-| `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). `--assert "<command line>"` validates flags without running the command. |
+| `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). Fails when the Rust engine is missing, does not start, or does not complete a provider exchange of this wrapper's protocol version, and warns about a second `entire` on PATH. `--repo DIR` also fails when that repository's guide or Claude Code hook is missing, stale or unresolvable, including from a linked worktree. `--assert "<command line>"` validates flags without running the command. |
 | `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `--dry-run` reports without removing. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
 | `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
 
 ## Report
 
-`statusline` renders index status, session token estimates, and context window
-usage when available. Claude Code runs it when you [opt in](agents.md).
+| Command | What it does |
+| --- | --- |
+| `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
+| `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
 
-`stats` reports Graph and exploration usage in local coding-agent transcripts
-for humans. It can cache summaries locally unless you pass `--no-cache`.
-The headline shows observed follow-up rates and a signed modeled balance with
+The `stats` headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove
 an avoided call or measured savings. `--verbose` also retains the legacy
 unvalidated 1:1 context model. See [trust and security](trust-and-security.md)

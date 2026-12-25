@@ -99,8 +99,14 @@ profile never silently drops a relation family.
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
   `HANDLES_ROUTE`, `HANDLES_TOOL`, and
   `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
-  (type/field/similarity/HTTP/channel/test/uses-type/override) are skipped and
-  their content scans avoided. **Speed/throughput claims belong to `fast`.**
+  (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
+  their content scans avoided. `TESTS` is limited to the Rust test-scope
+  markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
+  with only the first evidence item, of kind `test_scope` or `test_support`
+  (see [Rust tests](language-support.md#rust-tests)), so consumers can tell it
+  from production code. The header still lists `TESTS` among the skipped
+  families, since the family itself is not computed.
+  **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
   resolution and no per-file content re-read.
@@ -398,10 +404,22 @@ Relation vocabulary:
   variables, and `module.NAME.OUT` depends on the child's output. Names declared
   twice in one module, and remote module sources, get no edge; `override.tf`
   and `*_override.tf` files declare nothing of their own.
+  In `build.gradle` and `build.gradle.kts`, literal project dependencies link
+  the build files of modules included by the nearest Gradle settings file,
+  using the default directory layout. A leading colon selects the build root.
+  Other paths start at the declaring module. Competing settings scripts
+  suppress project links. Projects with overridden directories are excluded.
+  Literal `tasks.register` declarations
+  define `task` symbols. Their `dependsOn` edges target local task symbols or
+  module-scoped external config nodes for names such as `compileJava`.
+  Qualified task paths containing a colon are skipped. The root module uses
+  `.` as its external task namespace. The provider neither runs Gradle nor
+  resolves library coordinates.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project
-  configuration, and Make targets.
+  configuration, and Make targets. Gradle build files point to
+  `external:config:gradle:plugin:<id>` for applied literal plugin IDs.
 - `DATA_FLOWS` — high-confidence local return-flow edge from a callee to a
   caller when a callable returns the result of another resolved callable, plus
   direct, branch, conditional/fallback, and expression-assigned local

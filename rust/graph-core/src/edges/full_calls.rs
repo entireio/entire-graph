@@ -39,6 +39,30 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
+    // Kotlin class members and function-body bindings read from each file's
+    // syntax tree, parsed once and only for files that are asked about.
+    kotlin_facts:
+        std::sync::Mutex<HashMap<String, std::sync::Arc<crate::syntax::kotlin_members::Facts>>>,
+}
+
+impl Index<'_> {
+    // A file that fails to parse is not cached, so it is never read as one
+    // without members.
+    fn kotlin_facts(
+        &self,
+        file: &File,
+    ) -> Option<std::sync::Arc<crate::syntax::kotlin_members::Facts>> {
+        let mut cache = self.kotlin_facts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(facts) = cache.get(&file.path) {
+            return Some(facts.clone());
+        }
+        let facts = std::sync::Arc::new(crate::syntax::kotlin_members::read(
+            &file.path,
+            &file.content,
+        )?);
+        cache.insert(file.path.clone(), facts.clone());
+        Some(facts)
+    }
 }
 
 fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {
@@ -170,7 +194,7 @@ impl Calls<'_> {
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
-                self.direct(from, block, offset, emit);
+                self.direct(index, from, block, offset, emit);
             }
         };
         let Some(from) = from else {
@@ -407,6 +431,7 @@ impl Calls<'_> {
 
     fn direct(
         &self,
+        index: &Index<'_>,
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
@@ -450,6 +475,69 @@ impl Calls<'_> {
         );
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
+            // Inside the scope of a Kotlin parameter or local named like a
+            // type, such as one of function type, `Name()` invokes that value
+            // and constructs nothing. A name is dropped only when every call
+            // site lies in such a scope.
+            if lang == "Kotlin" && !names.is_empty() {
+                let params =
+                    signature::kotlin_parameters(signature::parameter_list(&from.signature));
+                let facts = index.kotlin_facts(self.source);
+                let visible = facts
+                    .as_deref()
+                    .map(|f| receivers::kotlin::visible(f, offset, block.len()))
+                    .unwrap_or_default();
+                let bound: Vec<&str> = names
+                    .keys()
+                    .copied()
+                    .filter(|name| {
+                        (params.iter().any(|p| p.1 == *name)
+                            || visible.iter().any(|b| {
+                                b.name == *name
+                                    && b.kind != crate::syntax::kotlin_members::Kind::LocalFunction
+                            }))
+                            && self
+                                .global
+                                .get(*name)
+                                .is_some_and(|s| s.iter().any(|s| is_type(s)))
+                    })
+                    .collect();
+                if !bound.is_empty() {
+                    let masked = resolver::masked(block);
+                    // Only the scopes matter here, not the types.
+                    let shadows = receivers::kotlin::shadows(
+                        from,
+                        &masked,
+                        offset,
+                        &visible,
+                        // Only whether a site is shadowed matters here.
+                        None,
+                        &Default::default(),
+                        &Default::default(),
+                        |name| bound.contains(&name),
+                        &|_, _| String::new(),
+                        &|_, _| String::new(),
+                        &|ty, _| ty.to_owned(),
+                    );
+                    for name in bound {
+                        // `Name(` or `Name<Args>(`.
+                        let sites = regex::Regex::new(&format!(
+                            r"\b{}\s*(?:<[^<>()\n]*(?:<[^<>()\n]*>[^<>()\n]*)*>\s*)?\(",
+                            regex::escape(name)
+                        ))
+                        .unwrap();
+                        let shadowed = |at: usize| {
+                            shadows
+                                .get(name)
+                                .is_some_and(|s| s.iter().any(|s| s.range.contains(&at)))
+                        };
+                        let mut found = sites.find_iter(&masked).peekable();
+                        if found.peek().is_some() && found.all(|m| shadowed(m.start())) {
+                            names.remove(name);
+                        }
+                    }
+                }
+            }
         }
         let scope = julia_mask
             .as_deref()
@@ -819,6 +907,36 @@ mod tests {
                 && r.to_id.ends_with(to)
                 && r.target_kind != "external"
         })
+    }
+
+    #[test]
+    fn ruby_singleton_receiver_is_evaluated() {
+        let source = "def build()\nend\ndef install\n  def (build()).render()\n  end\nend";
+        for full in [false, true] {
+            let rows = snapshot(&[("billing.rb", source)], full);
+            assert!(
+                has_edge(&rows, "CALLS", ":install", ":build"),
+                "full={full}"
+            );
+            assert!(!rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.to_id.ends_with("render")));
+        }
+    }
+
+    #[test]
+    fn nested_ruby_constructor_call_uses_new() {
+        let source = "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\n  Invoice.new\nend";
+        let rows = snapshot(&[("billing.rb", source)], true);
+        assert!(has_edge(
+            &rows,
+            "CALLS",
+            "module:Billing",
+            "method:Invoice.initialize"
+        ));
+        let calls: Vec<_> = rows.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].reason.contains("Class.new"));
     }
 
     #[test]
