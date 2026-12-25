@@ -1,0 +1,40 @@
+name: merge-conflict-demo
+
+# Demonstration copy for trail #3658 only; this pull request must not be merged.
+# The real check runs from pull_request_target, which always uses the workflow
+# file on the default branch, so it cannot run before it is merged. This copy
+# runs the same job steps and script on every push to this branch.
+on:
+  push:
+    branches: [graph/3658-conflict-demo]
+
+permissions:
+  contents: read
+
+jobs:
+  merge-conflict:
+    name: Merges cleanly into the base branch (demonstration copy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: scripts/merge-conflict-check.py
+          sparse-checkout-cone-mode: false
+
+      - name: Merge the pull request into its base branch in memory
+        env:
+          BASE_REF: graph/3658-conflict-check
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --filter=blob:none origin \
+            "+refs/heads/${BASE_REF}:refs/remotes/merge-check/base" \
+            "+${HEAD_SHA}:refs/remotes/merge-check/head"
+          python3 -I scripts/merge-conflict-check.py \
+            --base refs/remotes/merge-check/base \
+            --head "$HEAD_SHA" \
+            --base-name "$BASE_REF"
