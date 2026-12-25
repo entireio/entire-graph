@@ -240,24 +240,20 @@ func searchQueryFoldsAccents(q searchQuery) bool {
 }
 
 // searchAccentFoldTerms returns the terms an accented spelling can stand
-// for: ASCII terms of three or more characters, two of them letters, that
-// the caller wrote rather than ones inferred (abbreviations, inflections and
-// fragments weigh less than 1). A shorter term matches too much accented text
-// to be worth a scan of its own.
+// for: ASCII terms holding a letter that the caller wrote rather than ones
+// inferred (abbreviations, inflections and fragments weigh less than 1). A
+// short term counts too: `pi` names `pí`.
 func searchAccentFoldTerms(q searchQuery) []string {
 	var terms []string
 	for _, term := range q.terms {
-		if q.inferredAbbreviations[term] || q.weights[term] < 1 || len(term) < 3 || !asciiString(term) {
+		if q.inferredAbbreviations[term] || q.weights[term] < 1 || !asciiString(term) {
 			continue
 		}
-		letters := 0
 		for index := 0; index < len(term); index++ {
 			if character := lowerASCII(term[index]); character >= 'a' && character <= 'z' {
-				letters++
+				terms = append(terms, term)
+				break
 			}
-		}
-		if letters >= 2 {
-			terms = append(terms, term)
 		}
 	}
 	return terms

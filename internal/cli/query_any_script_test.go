@@ -466,3 +466,21 @@ func TestQueryAccentFreeTermFindsDiffAttributedFile(t *testing.T) {
 		}
 	}
 }
+
+// A short accent-free term finds its accented name through Git's
+// preselection (--head) as through the full scan.
+func TestQueryShortAccentFreeTermFindsAccentedName(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"geometry.py":  "def pí():\n    return 3.14\n",
+		"app/other.py": "def unrelated(value):\n    return value\n",
+	})
+	for _, head := range []bool{false, true} {
+		got, err := queryFirstResult(t, repo, head, "pi")
+		if err != nil {
+			t.Fatalf("query pi (head=%v): %v", head, err)
+		}
+		if got.SymbolName != "pí" || got.FilePath != "geometry.py" {
+			t.Errorf("query pi (head=%v): first result %s in %s, want pí in geometry.py", head, got.SymbolName, got.FilePath)
+		}
+	}
+}
