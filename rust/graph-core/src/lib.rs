@@ -345,6 +345,39 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
     out.flush()
 }
 
+/// Registration reads declarations and produces masks for dispatch. The
+/// independent Go value pass only fills file-local syntax cells, consumed in
+/// inventory order by the call resolver. A failed scan leaves its cell empty
+/// for the usual on-demand scan. Without fact capture retain streaming scans.
+fn registrations(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+) -> syntax::registrations::Registered {
+    if !inv.full || inv.workers < 2 {
+        return syntax::registrations::resolve(inv, emit);
+    }
+    let scans: Vec<_> = inv
+        .files
+        .iter()
+        .filter(|f| !f.skip && f.language == "Go")
+        .filter_map(|f| Some((&f.content, &f.facts.as_ref()?.values)))
+        .filter(|(_, sites)| sites.get().is_none())
+        .collect();
+    let chunk = scans.len().div_ceil(inv.workers - 1).max(1);
+    std::thread::scope(|scope| {
+        for files in scans.chunks(chunk) {
+            scope.spawn(move || {
+                for &(source, sites) in files {
+                    model::file_facts(sites, || {
+                        syntax::go_values::collect(&String::from_utf8_lossy(source))
+                    });
+                }
+            });
+        }
+        syntax::registrations::resolve(inv, emit)
+    })
+}
+
 /// Resolve semantic edges preceding similarity in stream order. The caller handles history, edge
 /// deduplication, profile-specific wire projection and output errors.
 fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
@@ -361,7 +394,7 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
         emit(r)
     };
     symbols::structural(inv, &mut observe);
-    let mut routes = syntax::registrations::resolve(inv, &mut observe);
+    let mut routes = registrations(inv, &mut observe);
     if !routes.failures.is_empty() {
         for failure in routes.failures.drain(..) {
             if let Some(old) = inv
@@ -609,5 +642,98 @@ mod timeout_retry_tests {
         populate_with_options(&mut inv, 1, false);
         assert_eq!(names(&inv), ["a_marker", "c_marker"]);
         assert_eq!(timeouts(&inv), ["single/b.py"]);
+    }
+}
+
+#[cfg(test)]
+mod resolution_tests {
+    use super::*;
+
+    fn fixture(workers: usize) -> Inventory {
+        let mut files = Vec::new();
+        for i in 0..11 {
+            let path = format!("routes/f{i}.go");
+            let content = format!(
+                r#"package routes
+import "net/http"
+type Item{i} struct{{}}
+var callback{i} = target{i}
+func target{i}(arg Item{i}) Item{i} {{return arg}}
+func serve{i}(w http.ResponseWriter, r *http.Request) {{}}
+func register{i}() {{ http.HandleFunc("/item/{i}", serve{i}) }}
+func generic{i}[T any](t T) T {{return t}}
+"#
+            )
+            .into_bytes();
+            files.push(File {
+                id: format!("repo:file:{path}"),
+                path,
+                language: "Go".into(),
+                content,
+                facts: Some(Box::default()),
+                ..Default::default()
+            });
+        }
+        let mut inv = Inventory {
+            key: "repo".into(),
+            full: true,
+            files,
+            ..Default::default()
+        };
+        populate_with_options(&mut inv, workers, false);
+        inv
+    }
+
+    #[test]
+    fn parallel_resolution_preserves_relation_order_and_facts() {
+        let run = |workers| {
+            let mut inv = fixture(workers);
+            let mut bytes = Vec::new();
+            let mut kinds = HashSet::new();
+            resolve_base_relations(&mut inv, |r| {
+                serde_json::to_writer(&mut bytes, &r).unwrap();
+                kinds.insert(r.kind);
+            });
+            for kind in [
+                "X-ENTIRE:REFERENCES",
+                "HANDLES_ROUTE",
+                "USES_TYPE",
+                "PARAM_TYPE",
+                "RETURNS_TYPE",
+            ] {
+                assert!(kinds.contains(kind), "missing {kind}: {kinds:?}");
+            }
+            for f in &inv.files {
+                let facts = f.facts.as_ref().unwrap();
+                assert!(!facts.values.get().unwrap().is_empty());
+                serde_json::to_writer(&mut bytes, facts).unwrap();
+            }
+            serde_json::to_writer(&mut bytes, &inv.failures).unwrap();
+            bytes
+        };
+        let serial = run(1);
+        for workers in [2, 3, 8] {
+            assert_eq!(run(workers), serial);
+        }
+    }
+
+    #[test]
+    fn registration_warms_only_uncached_eligible_go_values() {
+        let mut inv = fixture(3);
+        inv.files[0].skip = true;
+        inv.files[1]
+            .facts
+            .as_ref()
+            .unwrap()
+            .values
+            .set(Vec::new())
+            .unwrap();
+        inv.files[2].facts = None;
+        registrations(&inv, &mut |_| {});
+        let values = |i: usize| inv.files[i].facts.as_ref().unwrap().values.get();
+        assert!(values(0).is_none());
+        assert!(values(1).unwrap().is_empty());
+        assert!(inv.files[2].facts.is_none());
+        assert!(!values(3).unwrap().is_empty());
     }
 }
