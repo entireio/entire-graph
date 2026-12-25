@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "0efc82ec0902",
+  "session_id": "68186f21-7d33-4024-a9af-b7226e4cb2fd",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T18:36:06.069434Z",
+  "branch": "codex/3492-manifest-dependencies",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "rust/graph-core/src/manifests.rs",
+    "rust/graph-core/src/manifests/tests.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "f1b5f34d1de2",
+  "previous_checkpoint_id": "d88114aecccb",
+  "checkpoint_transcript_start": 2272,
+  "transcript_lines_at_start": 2272,
+  "compact_transcript_start": 315,
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 20157,
+    "cache_read_tokens": 6282022,
+    "output_tokens": 7944,
+    "api_call_count": 11
+  },
+  "session_token_usage": {
+    "input_tokens": 609,
+    "cache_creation_tokens": 569036,
+    "cache_read_tokens": 101355167,
+    "output_tokens": 203889,
+    "api_call_count": 305
+  },
+  "redaction": {
+    "replacements": 12,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 5,
+      "credentialed_uri": 4,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}

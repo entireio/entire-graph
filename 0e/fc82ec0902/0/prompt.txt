@@ -1,0 +1,87 @@
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:19   14 pass   22 pending    1 skipping  | Open findings: 3 high;Code review false -1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 running;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:20   20 pass   16 pending    1 skipping  | Open findings: 6 high;Code review true +1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 succeeded;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:21   26 pass   41 pending    2 skipping  | Open findings: 6 high;Code review true +1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 succeeded;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:22   37 pass   47 pending    3 skipping  | Open findings: 6 high;Code review true +1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 succeeded;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:23   49 pass   35 pending    3 skipping  | Open findings: 6 high;Code review true +1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 succeeded;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:24   56 pass   30 pending    3 skipping  | Open findings: 6 high;Code review true +1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 succeeded;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:26   69 pass   18 pending    2 skipping  | Open findings: 6 high;Code review true +1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 succeeded;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>18:27   77 pass   11 pending    2 skipping  | Open findings: 6 high;Code review true +1;Confidence Eval (Graph) 74%;Drift Eval (Graph) 15%;Risk Eval (Graph) 12%;Security Review (Graph) 7%;Security review false 0;Slop small 0 succeeded;Trail Review (Graph) false;</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3c4z39ek</task-id>
+<summary>Monitor event: "PR 556 CI and agents on 26f2a5bfe"</summary>
+<event>[Monitor expired after 10m with 8 events delivered. Re-arm it if you still need the watch.]</event>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bxhyc3ul4</task-id>
+<tool-use-id>toolu_01DomVieUpjiZcTCYup34jZp</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/68186f21-7d33-4024-a9af-b7226e4cb2fd/tasks/bxhyc3ul4.output</output-file>
+<status>failed</status>
+<summary>Background command "until grep -qE "DONE|fail" /private/tmp/claude-501/-Users-thomi-Projects-entire-graph/68186f21-7d33-4024-a9af-b7226e4cb2fd/tasks/b3c4z39ek.output 2&gt;/dev/null; do sleep 30; done; grep -v mise /private/tmp/claude-501/-Users-thomi-Projects-entire-graph/68186f21-7d33-4024-a9af-b7226e4cb2fd/tasks/b3c4z39ek.output | tail -5" failed with exit code 144</summary>
+</task-notification>
