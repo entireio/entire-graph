@@ -176,6 +176,82 @@ impl<'a> Calls<'a> {
             .unwrap_or_default()
     }
 
+    /// A symbol by its id.
+    fn symbol_by_id(&self, id: &str) -> Option<&'a Symbol> {
+        let qualified = id.rsplit(':').next()?;
+        let short = qualified.rsplit('.').next()?;
+        self.named(short).find(|s| s.id == id)
+    }
+
+    /// The type parameters visible where `from` is declared, innermost first
+    /// (see `kotlin_members::scope_type_parameters`), read from the syntax
+    /// tree; `None` without one. Every Kotlin type name a binding is
+    /// resolved by goes through these before any declaration of that name.
+    pub(super) fn kotlin_scope_type_parameters(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+    ) -> Option<HashMap<String, String>> {
+        let members = idx.kotlin_members(self.modules.file(&from.file_path)?)?;
+        let class = self.symbol_by_id(&from.container_id);
+        Some(crate::syntax::kotlin_members::scope_type_parameters(
+            &members,
+            matches!(from.kind.as_str(), "function" | "method")
+                .then(|| (from.name.as_str(), (from.start_line, from.end_line))),
+            class.map(|c| (c.name.as_str(), (c.start_line, c.end_line))),
+        ))
+    }
+
+    /// Record the type-named properties the class `owner` declares, read
+    /// from its syntax tree, in `vars.properties`: each typed under the
+    /// fail-safe rule in the class's own scope, where a type parameter gives
+    /// its bound or unknown. An ancestor's private members are not inherited.
+    /// False when the class has no tree.
+    fn kotlin_tree_properties(
+        &self,
+        idx: &Index<'_>,
+        owner: &str,
+        ancestor: bool,
+        vars: &mut Variables,
+    ) -> bool {
+        let Some(class) = self.symbol_by_id(owner) else {
+            return false;
+        };
+        let Some(all) = self
+            .modules
+            .file(&class.file_path)
+            .and_then(|f| idx.kotlin_members(f))
+        else {
+            return false;
+        };
+        let lines = (class.start_line, class.end_line);
+        let Some(decl) = all.iter().find(|m| {
+            m.class_decl && m.name == class.name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1
+        }) else {
+            return false;
+        };
+        let scope = crate::syntax::kotlin_members::scope_type_parameters(
+            &all,
+            None,
+            Some((&class.name, lines)),
+        );
+        for m in all.iter().filter(|m| {
+            m.property
+                && m.class == decl.binding
+                && m.name.starts_with(char::is_uppercase)
+                && !(ancestor && m.private)
+        }) {
+            let ty = crate::syntax::kotlin_members::resolved_type(&all, m, &|r, n| {
+                self.kotlin_call_type(idx, owner, r, n)
+            });
+            let ty = scope.get(&ty).cloned().unwrap_or(ty);
+            vars.properties
+                .entry(m.name.clone())
+                .or_insert((ty, Source::Property));
+        }
+        true
+    }
+
     /// A Kotlin class's type parameters with their bounds (empty when it
     /// declares none), read from the class's syntax tree; `None` without one.
     pub(super) fn kotlin_class_type_parameters(
@@ -224,7 +300,14 @@ impl<'a> Calls<'a> {
         let mut owner = from.container_id.as_str();
         if kotlin {
             if let Some(ty) = receiver(from) {
-                let class = self.named(ty).find(|s| is_type(s));
+                // `fun <T : Bound> T.f()`: the receiver is the type parameter.
+                let bound = self
+                    .kotlin_scope_type_parameters(idx, from)
+                    .and_then(|scope| scope.get(ty).cloned());
+                let ty_name = bound.clone().unwrap_or_else(|| ty.to_owned());
+                let class = (!ty_name.is_empty())
+                    .then(|| self.named(&ty_name).find(|s| is_type(s)))
+                    .flatten();
                 if let Some(t) = class {
                     owner = &t.id
                 }
@@ -286,32 +369,12 @@ impl<'a> Calls<'a> {
         }
         let mut source = None;
         let declaring = owner;
-        // An enum's body properties have no symbols. Read the enum's own
-        // properties named like a type from its syntax tree instead.
-        if kotlin {
-            let enum_name = from.qualified_name.rsplit_once('.').and_then(|(o, _)| {
-                let name = o.rsplit('.').next().unwrap();
-                self.named(name)
-                    .any(|s| s.id == from.container_id && s.kind == "enum")
-                    .then_some(name)
-            });
-            let members = enum_name
-                .and_then(|_| self.modules.file(&from.file_path))
-                .and_then(|f| idx.kotlin_members(f));
-            if let (Some(name), Some(all)) = (enum_name, members.as_deref()) {
-                for m in all.iter().filter(|m| {
-                    m.property && m.owner == name && m.name.starts_with(char::is_uppercase)
-                }) {
-                    vars.properties.entry(m.name.clone()).or_insert((
-                        crate::syntax::kotlin_members::resolved_type(all, m, &|r, n| {
-                            self.kotlin_call_type(idx, &from.container_id, r, n)
-                        }),
-                        Source::Property,
-                    ));
-                }
-            }
-        }
+        // Owners whose properties came from the syntax tree.
+        let mut from_tree = HashSet::new();
         for _ in 0..32 {
+            if kotlin && self.kotlin_tree_properties(idx, owner, owner != declaring, vars) {
+                from_tree.insert(owner);
+            }
             for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
                 let ty = field_type(field).map(str::to_owned).or_else(|| {
                     if !kotlin || field.file_path != from.file_path {
@@ -362,7 +425,7 @@ impl<'a> Calls<'a> {
                     .map(|m| (all, m))
                 });
                 let hidden = owner != declaring && member.is_some_and(|(_, m)| m.private);
-                if named && !hidden {
+                if named && !hidden && !from_tree.contains(owner) {
                     // Without a tree member (an unparsed file), the declared
                     // type on the symbol is all that is known.
                     let ty = member.map_or_else(

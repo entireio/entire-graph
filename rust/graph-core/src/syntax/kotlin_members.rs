@@ -51,6 +51,12 @@ pub(crate) struct Member {
     pub(crate) binding: usize,
     /// A type parameter of the class (`ty` is its bound) rather than a value.
     pub(crate) type_parameter: bool,
+    /// The class or object declaration itself: `name` is its name, `class`
+    /// and `owner` its enclosing class (`usize::MAX` at the top level), and
+    /// `binding` its own start byte, which its members' `class` names.
+    pub(crate) class_decl: bool,
+    /// An `inner` class, which sees its enclosing class's type parameters.
+    pub(crate) inner: bool,
 }
 
 fn text(n: Node, src: &[u8]) -> &str {
@@ -191,6 +197,8 @@ fn local(p: Node, src: &[u8]) -> Option<Member> {
         local: true,
         binding: binding.start(),
         type_parameter: false,
+        class_decl: false,
+        inner: false,
     })
 }
 
@@ -219,6 +227,8 @@ fn type_parameters_of(n: Node, part: Node, owner: &str, src: &[u8], out: &mut Ve
                 local: false,
                 binding: t.start(),
                 type_parameter: true,
+                class_decl: false,
+                inner: false,
             });
         }
         return;
@@ -295,10 +305,25 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
     let src = &masked[..];
     let mut out = Vec::new();
     let mut collapsed = Vec::new();
-    let mut stack = vec![(root, 0usize)];
-    while let Some((n, depth)) = stack.pop() {
+    let mut stack = vec![(root, 0usize, None::<(usize, String)>)];
+    while let Some((n, depth, enclosing)) = stack.pop() {
         if depth > 64 {
             continue;
+        }
+        let mut inside = enclosing.clone();
+        if n.ty() == b"function_declaration" {
+            // A function's own type parameters, under owner `fun NAME`.
+            let name = n
+                .all_children()
+                .into_iter()
+                .find(|c| c.ty() == b"simple_identifier")
+                .map_or_else(String::new, |c| text(c, src).to_owned());
+            let owner = format!("fun {name}");
+            for part in n.all_children() {
+                if matches!(part.ty(), b"type_parameters" | b"type_constraints") {
+                    type_parameters_of(n, part, &owner, src, &mut out);
+                }
+            }
         }
         if matches!(n.ty(), b"class_declaration" | b"object_declaration") {
             let owner = n
@@ -306,6 +331,28 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 .into_iter()
                 .find(|c| c.ty() == b"type_identifier")
                 .map_or_else(String::new, |c| text(c, src).to_owned());
+            let inner = n
+                .all_children()
+                .into_iter()
+                .filter(|c| c.ty() == b"modifiers")
+                .flat_map(|m| m.all_children())
+                .any(|c| c.ty() == b"class_modifier" && text(c, src) == "inner");
+            out.push(Member {
+                class: enclosing.as_ref().map_or(usize::MAX, |e| e.0),
+                owner: enclosing.as_ref().map_or_else(String::new, |e| e.1.clone()),
+                name: owner.clone(),
+                lines: (line(src, n.start()), line(src, n.end())),
+                private: false,
+                property: false,
+                ty: None,
+                init: Init::None,
+                local: false,
+                binding: n.start(),
+                type_parameter: false,
+                class_decl: true,
+                inner,
+            });
+            inside = Some((n.start(), owner.clone()));
             let name_end = n
                 .all_children()
                 .into_iter()
@@ -350,6 +397,8 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 local: false,
                                 binding: p.start(),
                                 type_parameter: false,
+                                class_decl: false,
+                                inner: false,
                             });
                         }
                     }
@@ -395,6 +444,8 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 local: false,
                                 binding: p.start(),
                                 type_parameter: false,
+                                class_decl: false,
+                                inner: false,
                             });
                         }
                     }
@@ -415,7 +466,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
             }
         }
         for c in n.all_children() {
-            stack.push((c, depth + 1));
+            stack.push((c, depth + 1, inside.clone()));
         }
     }
     unmasked_type_parameters(original, &collapsed, &mut out);
@@ -453,13 +504,50 @@ pub(crate) fn type_parameters(
     owner: &str,
     lines: (usize, usize),
 ) -> std::collections::HashMap<String, String> {
-    members
+    scope_type_parameters(members, None, Some((owner, lines)))
+}
+
+/// The type parameters visible in a scope, by name with their bound (empty
+/// when unbounded), innermost first: a function's own (`function` is its
+/// name and lines), then those of its class (`class` is its name and lines),
+/// then each enclosing class's for as long as the class is `inner`. A
+/// nested class or object does not see an enclosing class's parameters.
+pub(crate) fn scope_type_parameters(
+    members: &[Member],
+    function: Option<(&str, (usize, usize))>,
+    class: Option<(&str, (usize, usize))>,
+) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let mut add = |declaring: &dyn Fn(&Member) -> bool| {
+        for m in members.iter().filter(|m| m.type_parameter && declaring(m)) {
+            out.entry(m.name.clone())
+                .or_insert_with(|| m.ty.clone().unwrap_or_default());
+        }
+    };
+    if let Some((name, lines)) = function {
+        let owner = format!("fun {name}");
+        add(&|m: &Member| m.owner == owner && lines.0 <= m.lines.0 && m.lines.1 <= lines.1);
+    }
+    let Some((name, lines)) = class else {
+        return out;
+    };
+    let mut current = members
         .iter()
-        .filter(|m| {
-            m.type_parameter && m.owner == owner && lines.0 <= m.lines.0 && m.lines.1 <= lines.1
-        })
-        .map(|m| (m.name.clone(), m.ty.clone().unwrap_or_default()))
-        .collect()
+        .find(|m| m.class_decl && m.name == name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1);
+    for _ in 0..32 {
+        let Some(decl) = current else {
+            break;
+        };
+        let start = decl.binding;
+        add(&|m: &Member| m.class == start);
+        if !decl.inner {
+            break;
+        }
+        current = members
+            .iter()
+            .find(|m| m.class_decl && m.binding == decl.class);
+    }
+    out
 }
 
 /// The type of a member under the fail-safe rule: a declared type, else
@@ -497,6 +585,7 @@ fn resolve(
                 m.class == current.class
                     && m.name == name
                     && !m.type_parameter
+                    && !m.class_decl
                     && !std::ptr::eq(*m, current)
             })
         };
@@ -618,5 +707,27 @@ mod tests {
         let none = |_: Option<&str>, _: &str| String::new();
         let a = find(&members, "Box", "A", (2, 2)).unwrap();
         assert_eq!(resolved_type(&members, a, &none), "");
+    }
+
+    #[test]
+    fn scope_walks_function_class_and_inner_enclosing_classes() {
+        let src = b"class Outer<A : Other, B> {\n    inner class In {\n        fun <B : Third> f() = 1\n    }\n    class Nested {\n        fun g() = 1\n    }\n}\n";
+        let members = members("A.kt", src).unwrap();
+        let inner = scope_type_parameters(&members, Some(("f", (3, 3))), Some(("In", (2, 4))));
+        assert_eq!(
+            inner.get("A").map(String::as_str),
+            Some("Other"),
+            "outer's, seen by inner"
+        );
+        assert_eq!(
+            inner.get("B").map(String::as_str),
+            Some("Third"),
+            "the function's first"
+        );
+        let nested = scope_type_parameters(&members, Some(("g", (6, 6))), Some(("Nested", (5, 7))));
+        assert!(
+            nested.is_empty(),
+            "a nested class does not see the outer's: {nested:?}"
+        );
     }
 }

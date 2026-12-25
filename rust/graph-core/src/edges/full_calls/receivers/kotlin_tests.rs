@@ -681,3 +681,63 @@ fn a_cpp_namespace_qualified_property_type_is_no_declaration_id() {
     });
     assert!(calls.iter().any(|t| t.ends_with("Foo.bar")), "{calls:?}");
 }
+
+#[test]
+fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun make(): Other = Other()\nclass CtorB<Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorTwo<A, Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorLine<\n    Fallback : Other\n>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorWhere<Fallback>(val Fallback: Fallback) where Fallback : Third { fun s() = Fallback.icon() }\nclass CtorG<Fallback>(val Fallback: Fallback = make()) { fun s() = Fallback.icon() }\nclass Outer<Fallback : Other> {\n    inner class In { fun s(Fallback: Fallback) = Fallback.icon() }\n    class Nested { fun s(Fallback: Fallback) = Fallback.icon() }\n    inner class Deeper {\n        inner class Deepest {\n            fun s(Fallback: Fallback) = Fallback.icon()\n        }\n    }\n    fun local(): Int { val Fallback: Fallback = error(\"x\"); return Fallback.icon() }\n    fun param(Fallback: Fallback) = Fallback.icon()\n}\nclass Body<Fallback : Other> { val Fallback: Fallback = error(\"x\"); fun s() = Fallback.icon() }\nfun <Fallback : Other> fn(x: Fallback) = x.icon()\nfun <Fallback : Third> Fallback.ext() = icon()\nclass Box2<Fallback : Other> { fun take(): Fallback = error(\"x\") }\nfun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }\nopen class GenericBase<Fallback : Other>(val Fallback: Fallback)\nclass GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }\nfun control() = Fallback.icon()\n";
+    let all = relations(&[("TypeParameters.kt", source)]);
+    let icons = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
+            .collect::<Vec<_>>()
+    };
+    // Constructor properties, with one or two type parameters, the bound on
+    // its own line, or in a `where` clause; an inner class (at any depth),
+    // a method's local and parameter, a body property, a function type
+    // parameter, an extension receiver, a generic factory's result and an
+    // inherited generic property: each through its bound.
+    for (caller, ty) in [
+        ("CtorB.s", "Other"),
+        ("CtorTwo.s", "Other"),
+        ("CtorLine.s", "Other"),
+        ("CtorWhere.s", "Third"),
+        ("In.s", "Other"),
+        ("Deepest.s", "Other"),
+        ("Outer.local", "Other"),
+        ("Outer.param", "Other"),
+        ("Body.s", "Other"),
+        ("fn", "Other"),
+        ("ext", "Third"),
+        ("fromBox", "Other"),
+        ("GenericSub.sub", "Other"),
+    ] {
+        assert_eq!(
+            icons(caller),
+            [format!("CALLS {caller} -> {ty}.icon")],
+            "{caller}"
+        );
+    }
+    // Unbounded, the parameter is of unknown type: no edge, not the object.
+    assert_eq!(icons("CtorG.s"), Vec::<&str>::new());
+    // A nested class does not see the outer parameter: the name is the
+    // object again, as is the unshadowed control.
+    assert_eq!(icons("Nested.s"), ["CALLS Nested.s -> Fallback.icon"]);
+    assert_eq!(icons("control"), ["CALLS control -> Fallback.icon"]);
+    // No type use of the object from a type-parameter name.
+    for caller in [
+        "CtorB.constructor",
+        "CtorTwo.constructor",
+        "In.s",
+        "Deepest.s",
+        "Outer.param",
+        "fn",
+    ] {
+        assert!(
+            from(&all, caller)
+                .iter()
+                .all(|r| !r.ends_with("-> Fallback")),
+            "{caller}"
+        );
+    }
+}

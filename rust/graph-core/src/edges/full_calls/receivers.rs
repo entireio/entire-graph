@@ -604,11 +604,12 @@ impl<'a> Calls<'a> {
                 self.named(owner.rsplit('.').next().unwrap())
                     .find(|s| s.id == from.container_id)
             });
-            // A function's parameters scope its own bindings; a class's also
-            // scope the properties that class declares, not inherited ones.
-            let function = kotlin::type_parameters(&from.signature, false, names_type);
-            // A class's type parameters come from its syntax tree; its
-            // signature text stands in only when the file cannot be parsed.
+            // One scope for every type name a binding here is resolved by:
+            // the function's own type parameters, then its class's, then each
+            // enclosing class's while the class is `inner`, read from the
+            // syntax tree (signature text only for an unparsed file). A
+            // property resolved its type where it is declared, so only the
+            // class-level part applies to the class's own properties.
             let class = container
                 .map(|c| {
                     self.kotlin_class_type_parameters(idx, c)
@@ -616,6 +617,16 @@ impl<'a> Calls<'a> {
                         .unwrap_or_else(|| kotlin::type_parameters(&c.signature, true, names_type))
                 })
                 .unwrap_or_default();
+            let function: HashMap<String, String> = self
+                .kotlin_scope_type_parameters(idx, from)
+                .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
+                .unwrap_or_else(|| {
+                    let mut all = kotlin::type_parameters(&from.signature, false, names_type);
+                    for (n, b) in &class {
+                        all.entry(n.clone()).or_insert_with(|| b.clone());
+                    }
+                    all
+                });
             if !function.is_empty() || !class.is_empty() {
                 let own = |name: &str| {
                     idx.field_declaration(&from.container_id, name)
