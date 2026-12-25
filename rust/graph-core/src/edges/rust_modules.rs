@@ -41,8 +41,6 @@ pub(super) struct Registry {
     ambiguous_uses: HashMap<String, HashSet<String>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
-    // The inline modules of each file that has any.
-    inline: HashMap<String, Vec<InlineMod>>,
 }
 
 // Cargo's auto-discovered target directories, relative to the package.
@@ -334,14 +332,12 @@ fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
     out
 }
 
-// An inline `mod name { ... }` body: its byte span, the module names
-// declared inside it, and whether it imports its parent with `use super::*;`.
+// An inline `mod name { ... }` body and its byte span, for the registry's
+// line-based `use` scan. Call-site scoping reads the syntax tree instead.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct InlineMod {
     pub name: String,
     pub span: std::ops::Range<usize>,
-    pub children: Vec<String>,
-    pub glob_super: bool,
     // Declared outside every brace of the file.
     pub top: bool,
 }
@@ -358,29 +354,22 @@ pub(super) fn rust_inline_modules(source: &str) -> Vec<InlineMod> {
 // At most this many inline modules are read from one file.
 const INLINE_MODULES: usize = 4096;
 
-// One pass over masked source: each inline module records only the `mod`
-// items and the `use super::*;` in its own scope, not in nested blocks. A
-// module left open runs to the end of the file.
+// One pass over masked source with a brace stack. A module left open runs
+// to the end of the file.
 fn inline_modules(masked: &str) -> Vec<InlineMod> {
     let mut out: Vec<InlineMod> = vec![];
     // Each open brace, and the inline module it opens, if any.
     let mut blocks: Vec<Option<usize>> = vec![];
-    let items = re!(r"\bmod\s+([\w\x{80}-\x{10FFFF}]+)\s*([;{])|\buse\s+super\s*::\s*\*\s*;|[{}]");
+    let items = re!(r"\bmod\s+([\w\x{80}-\x{10FFFF}]+)\s*([;{])|[{}]");
     for c in items.captures_iter(masked) {
         let at = c.get(0).unwrap();
-        let scope = blocks.last().copied().flatten();
         match (c.get(1), at.as_str()) {
             (Some(name), _) => {
-                if let Some(parent) = scope {
-                    out[parent].children.push(name.as_str().to_owned());
-                }
                 if &c[2] == "{" {
                     if out.len() < INLINE_MODULES {
                         out.push(InlineMod {
                             name: name.as_str().to_owned(),
                             span: at.end() - 1..masked.len(),
-                            children: vec![],
-                            glob_super: false,
                             top: blocks.is_empty(),
                         });
                         blocks.push(Some(out.len() - 1));
@@ -395,11 +384,7 @@ fn inline_modules(masked: &str) -> Vec<InlineMod> {
                     out[index].span.end = at.end();
                 }
             }
-            _ => {
-                if let Some(index) = scope {
-                    out[index].glob_super = true;
-                }
-            }
+            _ => {}
         }
     }
     out
@@ -794,9 +779,6 @@ impl Registry {
                         top.union(&inline_top).map(|n| (*n).to_owned()).collect(),
                     );
                 }
-                if !inline.is_empty() {
-                    this.inline.insert(file.path.clone(), inline);
-                }
                 for name in top.difference(&nested) {
                     this.children
                         .entry(file.path.clone())
@@ -957,25 +939,6 @@ impl Registry {
                 .iter()
                 .any(|(root, _)| path.starts_with(root.as_str()));
         !rooted || re!(r"(?:^|/)src/bin/(?:[^/]+\.rs|[^/]+/main\.rs)$").is_match(path)
-    }
-
-    // Whether, at byte `at` of `path`, a bare first segment `name` still
-    // names the file module's child: every inline module around `at` lacks
-    // its own `name` and brings its parent's names in with `use super::*`.
-    pub fn file_scope_at(&self, path: &str, at: usize, name: &str) -> bool {
-        self.inline.get(path).is_none_or(|inline| {
-            inline
-                .iter()
-                .filter(|m| m.span.contains(&at))
-                .all(|m| m.glob_super && !m.children.iter().any(|c| c == name))
-        })
-    }
-
-    // Whether the file declares a top-level module of this name.
-    pub fn is_child(&self, path: &str, head: &str) -> bool {
-        self.top_modules
-            .get(path)
-            .is_some_and(|children| children.contains(head))
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
@@ -1291,29 +1254,17 @@ mod mod_decl_tests {
         let inline = rust_inline_modules("mod a {\n fn é");
         assert_eq!(inline.len(), 1);
         assert_eq!(inline[0].span, 6.."mod a {\n fn é".len());
-        assert!(!inline[0].glob_super && inline[0].children.is_empty());
     }
 
     #[test]
-    fn inline_modules_record_only_their_own_scope_in_linear_time() {
-        let inline = rust_inline_modules(
-            "mod a {\n    mod b {\n        use super::*;\n        mod c;\n    }\n    fn f() { mod local; }\n    mod d;\n}\n",
-        );
-        let a = inline.iter().find(|m| m.name == "a").unwrap();
-        assert_eq!(
-            (a.children.clone(), a.glob_super, a.top),
-            (vec!["b".to_owned(), "d".to_owned()], false, true)
-        );
-        let b = inline.iter().find(|m| m.name == "b").unwrap();
-        assert_eq!(
-            (b.children.clone(), b.glob_super, b.top),
-            (vec!["c".to_owned()], true, false)
-        );
+    fn inline_modules_are_read_in_linear_time() {
+        let inline =
+            rust_inline_modules("mod a {\n    mod b {\n    }\n    fn f() { mod local; }\n}\n");
+        let tops: Vec<_> = inline.iter().map(|m| (m.name.as_str(), m.top)).collect();
+        assert_eq!(tops, [("a", true), ("b", false)]);
         // Unclosed, deeply nested modules stay bounded.
         let deep = "mod a{".repeat(20_000);
-        let inline = rust_inline_modules(&deep);
-        assert_eq!(inline.len(), INLINE_MODULES);
-        assert!(inline.iter().all(|m| m.children.len() <= 1));
+        assert_eq!(rust_inline_modules(&deep).len(), INLINE_MODULES);
     }
 
     #[test]

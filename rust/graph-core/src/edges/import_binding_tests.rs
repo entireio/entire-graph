@@ -1518,3 +1518,50 @@ fn java_text_block_imports_bind_nothing() {
         ["CALLS src/app/App.java:App.go -> src/local/Tools.java:Tools.run"]
     );
 }
+
+#[test]
+fn rust_glob_scope_in_inline_modules_comes_from_the_syntax_tree() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+        (
+            "src/lib.rs",
+            concat!(
+                "pub(crate) mod child;\n",
+                "mod r#raw;\n",
+                // `r#inner` has no glob of its own: `child` names inner's child.
+                "mod o1 {\n    use super::*;\n    mod r#inner {\n        fn t1() {\n            child::f1();\n        }\n    }\n}\n",
+                // A glob at every level keeps the file's module in scope.
+                "mod a1 {\n    use super::*;\n    mod a2 {\n        use super::*;\n        mod a3 {\n            use super::*;\n            fn t3() {\n                child::f1();\n            }\n        }\n    }\n}\n",
+                // An attribute on the same line as `mod`.
+                "#[cfg(test)] mod tests { use super::*; fn t4() { child::f1(); } }\n",
+                // Raw identifiers on `mod`, `fn` and `use`.
+                "mod r#uses {\n    use super::*;\n    fn r#t5() {\n        r#raw::g();\n    }\n}\n",
+                // Control: at file level.
+                "pub fn top() {\n    child::f1();\n}\n",
+            ),
+        ),
+        ("src/child.rs", "pub fn f1() {}\n"),
+        ("src/raw.rs", "pub fn g() {}\n"),
+        ("src/other.rs", "pub fn f1() {}\npub fn g() {}\n"),
+    ]);
+    assert!(
+        !calls(&rows, "src/lib.rs:t1")
+            .iter()
+            .any(|r| r.contains("src/child.rs")),
+        "{rows:#?}"
+    );
+    for from in ["src/lib.rs:t3", "src/lib.rs:t4", "src/lib.rs:top"] {
+        assert_eq!(
+            calls(&rows, from),
+            [format!("CALLS {from} -> src/child.rs:f1")],
+            "{from}"
+        );
+    }
+    // A raw path head is not read as a module path: no edge, and no false one.
+    assert!(
+        calls(&rows, "src/lib.rs:t5")
+            .iter()
+            .all(|r| !r.contains("src/other.rs")),
+        "{rows:#?}"
+    );
+}

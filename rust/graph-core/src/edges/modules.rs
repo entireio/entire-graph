@@ -497,15 +497,6 @@ impl<'a> Modules<'a> {
             .or_else(|| self.csharp.resolve(spec))
     }
 
-    // Whether a bare Rust path segment at byte `at` names a file-level module.
-    pub(super) fn rust_file_scope_at(&self, path: &str, at: usize, name: &str) -> bool {
-        self.rust.file_scope_at(path, at, name)
-    }
-
-    pub(super) fn rust_is_child(&self, path: &str, head: &str) -> bool {
-        self.rust.is_child(path, head)
-    }
-
     // The local file of the Rust module that a whole path names, if any.
     pub(super) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
         self.rust.module(path, spec)

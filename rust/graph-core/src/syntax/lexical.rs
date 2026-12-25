@@ -21,6 +21,9 @@ pub(crate) struct Container {
     /// Constructors, finalizers, indexers and operators have no such name.
     pub(crate) members: Vec<String>,
     pub(crate) module: bool,
+    /// A Rust inline module whose own body imports its parent with
+    /// `use super::*;`.
+    pub(crate) glob_super: bool,
 }
 
 #[derive(Default)]
@@ -28,6 +31,8 @@ pub(crate) struct Scopes {
     /// A name and the span in which it is visible.
     decls: Vec<(Range<usize>, String)>,
     containers: Vec<Container>,
+    /// Rust: the modules the file itself declares, inline or out of line.
+    top_modules: Vec<String>,
 }
 
 impl Scopes {
@@ -55,6 +60,19 @@ impl Scopes {
             .collect();
         found.sort_by_key(|c| std::cmp::Reverse(c.span.start));
         found.into_iter()
+    }
+
+    /// Whether a Rust file declares module `name` at its top level.
+    pub(crate) fn top_module(&self, name: &str) -> bool {
+        self.top_modules.iter().any(|m| m == name)
+    }
+
+    /// Whether every Rust inline module around `at` imports its parent with
+    /// `use super::*;`, so a parent's names stay in scope there.
+    pub(crate) fn parent_names_visible(&self, at: usize) -> bool {
+        self.enclosing(at)
+            .filter(|c| c.module)
+            .all(|c| c.glob_super)
     }
 
     /// The type declared by name at a symbol's position in this file.
@@ -206,6 +224,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                     bases,
                     members,
                     module: false,
+                    glob_super: false,
                 });
             }
         }
@@ -237,8 +256,39 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
 // struct, enum, union, trait, type and module items of a block or an
 // inline module body. A block-level `use` is itself the binding, which the
 // file's use scan supplies, so it does not shadow.
+// A Rust name as written, without the `r#` of a raw identifier.
+fn rust_name(name: String) -> String {
+    match name.strip_prefix("r#") {
+        Some(bare) => bare.to_owned(),
+        None => name,
+    }
+}
+
+// Whether a Rust item is exactly `use super::*;`, with any visibility.
+fn rust_glob_super(item: Node, text: &dyn Fn(Node) -> String) -> bool {
+    if item.ty() != b"use_declaration" {
+        return false;
+    }
+    let item: String = text(item).chars().filter(|c| !c.is_whitespace()).collect();
+    let item = match item.strip_prefix("pub") {
+        Some(rest) if rest.starts_with('(') => rest.split_once(')').map_or("", |p| p.1),
+        Some(rest) => rest,
+        None => &item,
+    };
+    item == "usesuper::*;"
+}
+
 fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
     let span = n.start()..n.end();
+    if n.ty() == b"source_file" {
+        for item in n.children() {
+            if item.ty() == b"mod_item" {
+                if let Some(name) = name_of(item) {
+                    out.top_modules.push(rust_name(text(name)));
+                }
+            }
+        }
+    }
     if let Some(params) = n.field(b"type_parameters") {
         for p in params.children() {
             // Lifetimes are not type names.
@@ -255,13 +305,17 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     .into_iter()
                     .find(|c| c.ty() == b"declaration_list")
             });
-            if let (Some(_), Some(name)) = (body, name_of(n)) {
+            if let (Some(body), Some(name)) = (body, name_of(n)) {
                 out.containers.push(Container {
                     span: span.clone(),
-                    name: text(name),
+                    name: rust_name(text(name)),
                     bases: vec![],
                     members: vec![],
                     module: true,
+                    glob_super: body
+                        .children()
+                        .into_iter()
+                        .any(|c| rust_glob_super(c, text)),
                 });
             }
             body
@@ -279,7 +333,7 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                 | b"trait_item"
         ) {
             if let Some(name) = name_of(item) {
-                out.decls.push((span.clone(), text(name)));
+                out.decls.push((span.clone(), rust_name(text(name))));
             }
         }
     }
@@ -315,6 +369,26 @@ mod tests {
             names[1],
             ("Outer".into(), vec!["Base".into(), "IThing".into()])
         );
+    }
+
+    #[test]
+    fn rust_glob_imports_raw_names_and_file_modules_come_from_the_tree() {
+        let src = "mod child;\npub(crate) mod r#other { }\n#[cfg(test)] mod o1 {\n    pub(crate) use super::*;\n    mod r#inner {\n        fn t1() { child::f1(); }\n    }\n    mod glob {\n        use super :: * ;\n        fn t2() { child::f1(); }\n    }\n    // use super::*;\n}\n";
+        let s = scopes_of("Rust", "a.rs", src);
+        assert!(s.top_module("child") && s.top_module("other") && s.top_module("o1"));
+        assert!(!s.top_module("inner"));
+        let t1 = src.find("child::f1(); }\n    }\n    mod glob").unwrap();
+        assert!(
+            !s.parent_names_visible(t1),
+            "r#inner has no glob of its own"
+        );
+        let t2 = src.rfind("child::f1").unwrap();
+        assert!(
+            s.parent_names_visible(t2),
+            "o1 and glob both import their parent"
+        );
+        let names: Vec<_> = s.enclosing(t1).map(|c| c.name.clone()).collect();
+        assert_eq!(names, ["inner", "o1"]);
     }
 
     #[test]
