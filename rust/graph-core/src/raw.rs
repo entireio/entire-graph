@@ -124,6 +124,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 && crate::pascal::unrelated_include(&file.path, &file.content))
             || crate::fallback::scripts::unclassified(&file.path, &file.language, &file.content);
         // Raw changes always need the full grammar, including C/C++.
+        let mut tree = None;
         let mut parsed = match file.language.as_str() {
             _ if unclassified => Default::default(),
             _ if undecodable.is_some() => Parsed {
@@ -131,7 +132,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 ..Default::default()
             },
             "C" | "C++" => crate::syntax::c_family::parse(&file),
-            _ => crate::parse(&file),
+            _ => crate::parse_keeping(&file, Some(&mut tree)),
         };
         if !unclassified {
             parsed.warnings.extend(undecoded);
@@ -144,6 +145,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                     &file.language,
                     &file.content,
                     &parsed.entities,
+                    tree.take(),
                 )
             })
             .flatten()

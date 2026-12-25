@@ -32,13 +32,11 @@ struct Reply {
     entities: Vec<(String, String, Value)>,
 }
 
-// Languages whose literal and comment rules are not verified, so the worker
-// sends no keys and the diff compares them as it always did.
-const UNVERIFIED: &[&str] = &["Markdown", "PowerShell"];
-
 // Template languages whose whitespace is output (an email or plain-text
-// template keeps every space), so their whitespace edits stay reported.
-const WHITESPACE_IS_OUTPUT: &[&str] = &["Razor", "Blade", "Liquid"];
+// template keeps every space), and Markdown, whose indentation nests lists
+// and code and whose trailing spaces break lines, so their whitespace edits
+// stay reported.
+const WHITESPACE_IS_OUTPUT: &[&str] = &["Razor", "Blade", "Liquid", "Markdown"];
 
 fn parse(language: &str, path: &str, sources: &[String]) -> Vec<Reply> {
     try_parse(language, path, sources)
@@ -91,15 +89,6 @@ fn try_parse(language: &str, path: &str, sources: &[String]) -> Vec<Option<Reply
 // or either side has none (so the host compares the text, as main does).
 fn reported(language: &str, path: &str, base: &str, edited: &str) -> bool {
     let replies = try_parse(language, path, &[base.to_owned(), edited.to_owned()]);
-    if UNVERIFIED.contains(&language) {
-        // Nothing of the tokenizer is under test here: assert that it stays
-        // out of the way, which is what makes the host report the edit.
-        assert!(
-            replies.iter().all(Option::is_none),
-            "{language}: an unverified language must send no keys"
-        );
-        return true;
-    }
     match &replies[..] {
         [Some(before), Some(after)] => {
             before.module != after.module || !changed(before, after).is_empty()
@@ -133,15 +122,6 @@ fn check(case: &Case) {
         apply(case.base, case.whitespace),
         apply(case.base, &[case.edit]),
     ];
-    if UNVERIFIED.contains(&case.language) {
-        let replies = try_parse(case.language, case.path, &sources);
-        assert!(
-            replies.iter().all(Option::is_none),
-            "{}: an unverified language must keep the host's comparison",
-            case.language
-        );
-        return;
-    }
     let replies = parse(case.language, case.path, &sources);
     let base = &replies[0];
     assert!(
@@ -338,8 +318,11 @@ const CASES: &[Case] = &[
         whitespace: &[("<Message Text=\"one\" />", "<Message  Text=\"one\"/>"), ("  <Target Name=\"B\">", "\n  <Target Name=\"B\">")],
         edit: ("\"one\"", "\"three\""), edited: "a" },
     Case { language: "Markdown", path: "a.md",
+        // Adding a comment adds an HTML block, which can end a list item, so
+        // only edits inside an existing comment are left out: see
+        // `markdown_comment_text_edits_change_no_key`.
         base: "# Title\n\n## One\n\nAlpha text.\n\n## Two\n\nBeta text.\n",
-        comment: &[("Alpha text.", "<!-- note -->\nAlpha text.")],
+        comment: &[],
         whitespace: &[("Alpha text.", "Alpha  text.  ")],
         edit: ("Alpha", "Gamma"), edited: "One" },
     Case { language: "OCaml", path: "a.ml",
@@ -370,7 +353,7 @@ const CASES: &[Case] = &[
     Case { language: "PowerShell", path: "a.ps1",
         base: "function M {\n    return 1\n}\n\nfunction F {\n    return 2\n}\n",
         comment: &[("    return 1", "    # note\n    return 1"), ("\nfunction F", "\n<# between #>\n\nfunction F")],
-        whitespace: &[("return 1", "return  1"), ("function F {", "function F{")],
+        whitespace: &[("return 1", "return  1"), ("function F {", "function F\t{"), ("\nfunction F", "\n\n\nfunction F")],
         edit: ("return 1", "return 3"), edited: "M" },
     Case { language: "Protocol Buffers", path: "a.proto",
         base: "syntax = \"proto3\";\n\nmessage A {\n  int32 x = 1;\n}\n\nmessage B {\n  int32 y = 2;\n}\n",
@@ -2047,4 +2030,294 @@ fn a_new_encoding_changes_the_module_key() {
         })
         .collect();
     assert_eq!(modules[0], modules[1]);
+}
+
+// Markdown: editing the text of a comment that stands as its own HTML block
+// changes no key, and both sides stay keyed, so the host does not fall back.
+#[test]
+fn markdown_comment_text_edits_change_no_key() {
+    #[rustfmt::skip]
+    let rows: &[(&str, (&str, &str))] = &[
+        ("# T\n\n## One\n\n<!-- old -->\n\nAlpha.\n", ("old", "new")),
+        ("# T\n\n## One\n\nAlpha.\n<!-- old -->\nBeta.\n", ("old", "new words")),
+        ("# T\n\n## One\n\n<!--\nold\n\nlines\n-->\n\nAlpha.\n", ("old\n", "new\nand more\n")),
+        ("# T\n\n## One\n\n- item\n\n  <!-- old -->\n\n  more\n", ("old", "new")),
+        ("# T\r\n\r\n## One\r\n\r\n<!-- old -->\r\n\r\nAlpha.\r\n", ("old", "new")),
+        ("# T\n\n```md\n<!-- kept -->\n```\n\n<!-- old -->\n", ("old", "new")),
+        ("# T\n\nUse `<!-- x -->` here.\n\n<!-- old -->\n", ("old", "new")),
+    ];
+    for &(base, (from, to)) in rows {
+        let edited = base.replacen(from, to, 1);
+        let replies = try_parse("Markdown", "a.md", &[base.to_owned(), edited.clone()]);
+        let [Some(before), Some(after)] = &replies[..] else {
+            panic!("{base:?}: not keyed");
+        };
+        assert_eq!(changed(before, after), Vec::<&str>::new(), "{base:?}");
+        assert_eq!(before.module, after.module, "{base:?} module");
+    }
+}
+
+// An edit to `<!-- -->` text inside an inline code span or a fence is a real
+// change: one body change, the section's, with both sides keyed.
+#[test]
+fn markdown_comment_lookalike_in_code_reports_one_body_change() {
+    #[rustfmt::skip]
+    let rows: &[(&str, &str)] = &[
+        ("# T\n\n## One\n\nUse `<!-- old -->` here.\n", "One"),
+        ("# T\n\n## One\n\nUse ``a ` <!-- old -->`` here.\n", "One"),
+        ("# T\n\n## One\n\n```html\n<!-- old -->\n```\n", "One"),
+        ("# T\n\n## One\n\n~~~~\n<!-- old -->\n~~~\n~~~~\n", "One"),
+        // Control: plain text.
+        ("# T\n\n## One\n\nold text.\n", "One"),
+    ];
+    for &(base, edited) in rows {
+        let after = base.replacen("old", "new", 1);
+        let replies = try_parse("Markdown", "a.md", &[base.to_owned(), after]);
+        let [Some(before), Some(after)] = &replies[..] else {
+            panic!("{base:?}: not keyed");
+        };
+        assert_eq!(changed(before, after), vec![edited], "{base:?}");
+    }
+}
+
+// Adversarial Markdown pairs: in each, the edited text renders or may render,
+// so the edit must be reported (by the keys or by the host's byte fallback).
+#[test]
+fn markdown_text_that_only_looks_like_a_comment_is_reported() {
+    #[rustfmt::skip]
+    let rows: &[(&str, &str, &str, &str)] = &[
+        // Adding or removing a comment block.
+        ("a.md", "# T\n\nAlpha.\n", "Alpha.\n", "Alpha.\n\n<!-- old -->\n"),
+        ("a.md", "# T\n\n<!-- old -->\n\nAlpha.\n", "<!-- old -->\n", ""),
+        // A comment in a list item whose later lines leave the item.
+        ("a.md", "# T\n\n- a\n\n  <!-- x\nold -->\n", "old", "new"),
+        // A comment that interrupts a paragraph, over several lines.
+        ("a.md", "# T\n\nAlpha\n<!-- x\nold -->\n", "old", "new"),
+        // Fences inside list items and quotes, and an indented fence.
+        ("a.md", "# T\n\n- ```\n  <!-- old -->\n  ```\n", "old", "new"),
+        ("a.md", "# T\n\n> ```\n> <!-- old -->\n> ```\n", "old", "new"),
+        ("a.md", "# T\n\n- a\n\n   ```\n   x\n```\n\n<!-- old -->\n", "old", "new"),
+        // An unclosed fence runs to the end.
+        ("a.md", "# T\n\n```\ncode\n\n<!-- old -->\n", "old", "new"),
+        // Raw-text elements and HTML blocks.
+        ("a.md", "# T\n\n<pre>\n\n<!-- old -->\n\n</pre>\n", "old", "new"),
+        ("a.md", "# T\n\n<script>\nlet a = 1;\n\n<!-- old -->\n</script>\n", "old", "new"),
+        ("a.md", "# T\n\nType <textarea>\n\n<!-- old -->\n", "old", "new"),
+        ("a.md", "# T\n\n<div title=\"\n\n<!-- old -->\n\n\">x</div>\n", "old", "new"),
+        // Escaped, inline, quoted and indented lookalikes.
+        ("a.md", "# T\n\n\\<!-- old -->\n", "old", "new"),
+        ("a.md", "# T\n\nAlpha <!-- old --> beta.\n", "old", "new"),
+        ("a.md", "# T\n\n> <!-- old -->\n", "old", "new"),
+        ("a.md", "# T\n\n\t<!-- old -->\n", "old", "new"),
+        ("a.md", "# T\n\nAlpha.\n\n    <!-- old -->\n", "old", "new"),
+        // Text after the closer, and comments HTML ends elsewhere.
+        ("a.md", "# T\n\n<!-- x --> old\n", "old", "new"),
+        ("a.md", "# T\n\n<!-- a -- old -->\n", "old", "new"),
+        ("a.md", "# T\n\n<!-- a --!> old -->\n", "old", "new"),
+        ("a.md", "# T\n\n<!--> old -->\n", "old", "new"),
+        ("a.md", "# T\n\n<!---> old -->\n", "old", "new"),
+        ("a.md", "# T\n\n<!-- old --->\n", "old", "new"),
+        ("a.md", "# T\n\n<!-- old\n", "old", "new"),
+        // Front matter and math are data.
+        ("a.md", "---\nk: <!-- old -->\n---\n\n# T\n", "old", "new"),
+        ("a.md", "---\nk: 1\n\n<!-- old -->\n\n---\n\n# T\n", "old", "new"),
+        ("a.md", "# T\n\n$$\nx\n\n<!-- old -->\n\n$$\n", "old", "new"),
+        // A carriage return alone ends a line.
+        ("a.md", "# T\n\n- a\n\n  <!-- x\rold -->\n", "old", "new"),
+        ("a.md", "<!-- x -->\r- a\r\r  <!-- y\rold -->\r", "old", "new"),
+        // Other dialects read comments their own way.
+        ("a.mdx", "# T\n\n<!-- old -->\n", "old", "new"),
+        // A comment a tool reads.
+        ("a.md", "# T\n\n<!-- markdownlint-disable MD001 -->\n", "MD001", "MD002"),
+        ("a.md", "# T\n\n<!--[if IE]> old <![endif]-->\n", "old", "new"),
+    ];
+    for &(path, base, from, to) in rows {
+        let edited = base.replacen(from, to, 1);
+        assert_ne!(base, edited, "{base:?}");
+        assert!(
+            reported("Markdown", path, base, &edited),
+            "{path} {base:?}: {from:?} -> {to:?} reported no change"
+        );
+    }
+}
+
+// PowerShell: comment-only edits change no key, around literals whose
+// escapes a backslash-only reader gets wrong.
+#[test]
+fn powershell_comment_edits_change_no_key() {
+    #[rustfmt::skip]
+    let rows: &[(&str, (&str, &str))] = &[
+        ("function M {\n    # old\n    return 1\n}\n", ("old", "new")),
+        ("function M {\n    <# old\n    lines #>\n    return 1\n}\n", ("old", "new")),
+        ("function M {\n    return 1 # old\n}\n", ("old", "new")),
+        ("function M {\n    return \"a`\"b\" # old\n}\n", ("old", "new")),
+        ("function M {\n    return 'it''s' # old\n}\n", ("old", "new")),
+        ("function M {\n    return \"a\"\"b\" <# old #>\n}\n", ("old", "new")),
+        ("function M {\n    $s = @\"\nhere \"quoted\" # kept\n\"@ # old\n    return $s\n}\n", ("old", "new")),
+        ("function M {\n    $s = @'\nit's # kept\n'@\n    # old\n    return $s\n}\n", ("old", "new")),
+        ("function M {\n    Write-Output a `\n        b # old\n}\n", ("old", "new")),
+        ("function M {\n    # it's \"x\" old\n    return 1\n}\n", ("old", "new")),
+    ];
+    for &(base, (from, to)) in rows {
+        let edited = base.replacen(from, to, 1);
+        let replies = try_parse("PowerShell", "a.ps1", &[base.to_owned(), edited]);
+        let [Some(before), Some(after)] = &replies[..] else {
+            panic!("{base:?}: not keyed");
+        };
+        assert_eq!(changed(before, after), Vec::<&str>::new(), "{base:?}");
+        assert_eq!(before.module, after.module, "{base:?} module");
+    }
+}
+
+// Adversarial PowerShell pairs: the edited text is code or literal text,
+// so the edit must be reported (by the keys or by the host's byte fallback).
+#[test]
+fn powershell_literal_and_escape_edits_are_reported() {
+    #[rustfmt::skip]
+    let rows: &[(&str, &str, &str)] = &[
+        // A backtick-escaped quote, then `#` inside the string.
+        ("function M {\n    return \"a`\"# old\"\n}\n", "old", "new"),
+        ("function M {\n    return \"a\"\"# old\"\n}\n", "old", "new"),
+        ("function M {\n    return 'a''# old'\n}\n", "old", "new"),
+        ("function M {\n    return \"a\n# old\"\n}\n", "old", "new"),
+        // A backtick outside a literal escapes `#` and the space before it.
+        ("function M {\n    Write-Output a `#old\n}\n", "old", "new"),
+        ("function M {\n    Write-Output a` #old\n}\n", "old", "new"),
+        ("function M {\n    Write-Output a#old\n}\n", "old", "new"),
+        ("function M {\n    Write-Output (#old\n    )\n}\n", "old", "new"),
+        // Here-strings hold comment lookalikes, and end only at a line start.
+        ("function M {\n    return @\"\n# old\n\"@\n}\n", "old", "new"),
+        ("function M {\n    return @'\n<# old #>\n'@\n}\n", "old", "new"),
+        ("function M {\n    return @\"\na \"@ # old\n\"@\n}\n", "old", "new"),
+        ("function M {\n    return @\"\na `\n\"@ # old\n\"@\n}\n", "old", "new"),
+        ("function M {\n    return @\" # x\nold\n\"@\n}\n", "old", "new"),
+        // Subexpressions, braced names, stop-parsing and curly quotes.
+        ("function M {\n    return \"a $(\"b\" # old\n    ) c\"\n}\n", "old", "new"),
+        ("function M {\n    return ${a#old}\n}\n", "old", "new"),
+        ("function M {\n    cmd --% a #old\n}\n", "old", "new"),
+        ("function M {\n    return \u{2018}a # old\u{2019}\n}\n", "old", "new"),
+        ("function M {\n    return \u{201c}a # old\u{201d}\n}\n", "old", "new"),
+        // Comments tools read: #Requires, help and signatures.
+        ("#Requires -Modules Old\nfunction M {\n    return 1\n}\n", "Old", "New"),
+        ("function M {\n    <#\n    .SYNOPSIS\n    old\n    #>\n    return 1\n}\n", "old", "new"),
+        ("function M {\n    # .SYNOPSIS\n    # old\n    return 1\n}\n", "old", "new"),
+        ("function M {\n    return 1\n}\n# SIG # Begin signature block\n# MIIold\n# SIG # End signature block\n", "old", "new"),
+        // Block comments that nest, and a continuation over CRLF that joins
+        // the next line's `#` to a word.
+        ("function M {\n    <# outer <# inner #>\n    #> Write-Output old\n}\n", "old", "new"),
+        ("Write-Output a`\r\n#old\r\nfunction M {\r\n    return 1\r\n}\r\n", "old", "new"),
+        ("Write-Output a`\r\n<#old#>\r\nfunction M {\r\n    return 1\r\n}\r\n", "old", "new"),
+        // A carriage return alone ends a comment.
+        ("function M {\n    # note\r    Write-Output old\n}\n", "old", "new"),
+        // Whitespace that separates command arguments.
+        ("function M {\n    Write-Output a -b\n}\n", "a -b", "a-b"),
+        ("function M {\n    Write-Output a .b\n}\n", "a .b", "a.b"),
+        ("function M {\n    Write-Output 'a' 'b'\n}\n", "'a' 'b'", "'a''b'"),
+        // Control: code.
+        ("function M {\n    return 1\n}\n", "1", "2"),
+    ];
+    for &(base, from, to) in rows {
+        let edited = base.replacen(from, to, 1);
+        assert_ne!(base, edited, "{base:?}");
+        assert!(
+            reported("PowerShell", "a.ps1", base, &edited),
+            "{base:?}: {from:?} -> {to:?} reported no change"
+        );
+    }
+}
+
+// The Python coding-line check reads the file's first two lines once, however
+// many comments mention `coding`; an encoding comment past line two is prose.
+#[test]
+fn python_coding_line_check_reads_the_prefix_once() {
+    let mut src = String::from("# first\n# second\n");
+    for i in 0..400 {
+        src.push_str(&format!(
+            "def f{i}():\n    # coding note {i}\n    return {i}\n"
+        ));
+    }
+    crate::syntax::change::CODING_BYTES_READ.with(|n| n.set(0));
+    let replies = parse("Python", "a.py", &[src.clone()]);
+    assert_eq!(replies[0].entities.len(), 400);
+    let read = crate::syntax::change::CODING_BYTES_READ.with(|n| n.get());
+    assert_eq!(read, "# first\n# second\n".len(), "bytes read");
+    // Line three and later: a comment, so editing it is no change.
+    let replies = parse(
+        "Python",
+        "a.py",
+        &[
+            src.clone(),
+            src.replacen("coding note 7", "coding note 8", 1),
+        ],
+    );
+    assert_eq!(changed(&replies[0], &replies[1]), Vec::<&str>::new());
+    assert_eq!(replies[0].module, replies[1].module);
+}
+
+// The cgo preamble scan reads a run of comments before `import "C"` once,
+// not once per comment, and does not run at all without a `"C"`.
+#[test]
+fn cgo_preamble_scan_reads_each_comment_run_once() {
+    let mut src = String::from("package p\n\n");
+    for i in 0..300 {
+        src.push_str(&format!("// #define N{i} {i}\n"));
+    }
+    src.push_str("import \"C\"\n\nfunc F() {}\n");
+    crate::syntax::change::CGO_STEPS.with(|n| n.set(0));
+    let replies = parse(
+        "Go",
+        "a.go",
+        &[src.clone(), src.replacen("N7 7", "N7 8", 1)],
+    );
+    let steps = crate::syntax::change::CGO_STEPS.with(|n| n.get());
+    // Two sources, each scanning its 300 comment ends and the import once.
+    assert!(steps <= 2 * 302, "{steps} steps");
+    assert_ne!(replies[0].module, replies[1].module, "preamble edit");
+    let plain = src.replace("import \"C\"\n", "");
+    crate::syntax::change::CGO_STEPS.with(|n| n.set(0));
+    let replies = parse(
+        "Go",
+        "a.go",
+        &[plain.clone(), plain.replacen("N7 7", "N7 8", 1)],
+    );
+    assert_eq!(crate::syntax::change::CGO_STEPS.with(|n| n.get()), 0);
+    assert_eq!(replies[0].module, replies[1].module, "plain comment edit");
+}
+
+// The keys read the declaration parser's tree when it is the tree of the
+// file's own bytes, and parse again only otherwise.
+#[test]
+fn change_keys_reuse_the_declaration_parse_tree() {
+    let count = |language: &str, path: &str, src: &str| {
+        crate::syntax::change::KEY_PARSES.with(|n| n.set(0));
+        let replies = try_parse(language, path, &[src.to_owned()]);
+        assert!(replies[0].is_some(), "{language}: not keyed");
+        crate::syntax::change::KEY_PARSES.with(|n| n.get())
+    };
+    assert_eq!(
+        count("Go", "a.go", "package p\n\nfunc F() int {\n\treturn 1\n}\n"),
+        0
+    );
+    assert_eq!(count("Python", "a.py", "def f():\n    return 1\n"), 0);
+    assert_eq!(count("Lua", "a.lua", "function f()\n  return 1\nend\n"), 0);
+    // C is declared by its own parser, which keeps no tree.
+    assert_eq!(count("C", "a.c", "int f(void) {\n    return 1;\n}\n"), 1);
+}
+
+// A backtick escapes the line end after it, LF or CRLF, so a `#` that opens
+// the continued line is joined to the word before it, not a comment: the
+// PowerShell table must not drop it (it gives the file no keys instead).
+#[test]
+fn powershell_continued_line_marker_is_not_dropped_as_a_comment() {
+    let syntax = crate::syntax::change::lexical::syntax("PowerShell").unwrap();
+    for src in [
+        "Write-Output a`\n#old\n",
+        "Write-Output a`\r\n#old\r\n",
+        "Write-Output a`\r\n<#old#>\r\n",
+        "Write-Output a` #old\r\n",
+    ] {
+        let kept = crate::syntax::change::lexical::tokens(&syntax, src.as_bytes())
+            .is_none_or(|tokens| tokens.iter().any(|t| src[t.clone()].contains("old")));
+        assert!(kept, "{src:?}: the continued line was dropped");
+    }
 }
