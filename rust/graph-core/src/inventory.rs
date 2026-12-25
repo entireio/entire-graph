@@ -1107,6 +1107,7 @@ mod tests {
     #[test]
     fn nested_declarations_do_not_call_constructors() {
         for (path, expected, source) in [
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  TYPE = Invoice\n  def render()\n  end\nend"),
             ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  def Invoice.render()\n  end\nend"),
             ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
             ("billing.rb", "Invoice.initialize", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),

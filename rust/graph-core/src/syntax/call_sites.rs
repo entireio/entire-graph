@@ -566,10 +566,16 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
     }
     let mut code = source.as_bytes().to_vec();
     for range in f.call_exclusions.native() {
-        for b in &mut code[range.clone()] {
+        let excluded = &mut code[range.clone()];
+        for b in excluded.iter_mut() {
             if !matches!(*b, b'\n' | b'\r') {
                 *b = b' ';
             }
+        }
+        // A whitespace-only Ruby declaration would let the preceding
+        // expression bind to the parameter list across a newline.
+        if f.language == "Ruby" && excluded.first() == Some(&b' ') {
+            excluded[0] = b';';
         }
     }
     String::from_utf8(code).ok()
