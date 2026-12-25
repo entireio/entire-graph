@@ -1,0 +1,64 @@
+You are the **implementer** for trail #3661 in `entireio/entire-graph` (series "Graph Advantage"). You are the only session that ever writes in this trail's worktree; later rounds resume you. Work through these steps, then report once.
+
+1. **Read the trail**: `entire trail show 3661`. The intent is the contract.
+2. **Scope: the whole intent.** The owner decided on 2026-12-23 that a trail is not finished while part of its intent is undone: the change must meet EVERY done-when item of the intent. Do not pick a part. In the change (pull request) description, under the heading "This change covers", list each done-when item and how the change meets it. Only if an item truly cannot be done inside this trail (it needs a timing measurement or benchmark, depends on an unmerged trail, or belongs to the frozen Go engine) may it be left: then stop BEFORE marking the trail ready and report RESULT: BLOCKED naming the item and the reason, so the orchestrator can ask the owner. Never edit the trail's title or intent.
+3. **Reproduce** each case of your part with the `main` build, with a control that already works. Drop cases that already pass and say which. If nothing still fails, comment on the trail with the evidence and stop (RESULT: NOTHING-TO-DO).
+4. **Branch and worktree**: `entire trail link 3661 --branch-action create --base main` with a branch `codex/3661-<short-name>`, then `entire trail checkout 3661 --worktree`; work only there. Adopt your own session id there once (see Session safety).
+5. **Implement**, planning with the graph (`query`, `def`, `impact`). Add regression tests incl. controls and negative cases; a bug fix gets a test that fails without it. Where a target cannot be determined, emit no edge. Keep stable IDs, ordering and goldens unchanged unless the trail requires it. Update docs the change makes untrue. Not `CHANGELOG.md`.
+6. **Narrow local checks**, then commit (session checks first), push, open the CI pull request with `entire trail ci-pr 3661` (keep Entire's hidden marker in the body; put "This change covers"). Wait for CI; fix real CI failures (never skip a test, loosen an assertion or regenerate a golden to pass).
+7. **Mark ready** when CI has passed: `entire trail ready 3661`. Then wait until every review agent in `entire trail finding 3661` has reported on that head, at most 30 minutes from the push. If one has not reported by then: RESULT: AGENT-TIMEOUT.
+8. **Triage all findings together, once**, including Cursor Bugbot's comments on the pull request (inline comments, reviews, issue comments). For each, reproduce against the `main` build:
+   - wrong output that `main` gets right, a broken intent or contract, a security problem or unbounded cost: fix it, with a test that fails without the fix, and resolve the finding / reply in the Bugbot thread naming the commit;
+   - anything else: reply with the evidence (`entire trail finding reply`, or in the Bugbot thread) and leave it for the reviewer. Do not dismiss.
+   Findings that share a cause get one fix of the cause. If fixes are needed make ONE push for all of them (the owner removed the limit on corrective pushes on 2026-12-23; still batch fixes into one push per head), run `entire trail rerun-review 3661` if agents do not start by themselves, wait for CI and for the agents on the new head (30 minutes at most), and then STOP: do not triage the new head; the orchestrator sends a reviewer.
+9. **Report**: RESULT is one of READY-FOR-REVIEW, NEED IdentityRevision, AGENT-TIMEOUT, NOTHING-TO-DO, BLOCKED. Include: branch, worktree path, head, what the change covers and leaves, cases dropped, checks run, each finding and Bugbot comment with fixed/replied, number of pushes after the first ready (0 or 1), "Graph faults met", and one line "Proposed changelog line: ...".
+
+## Rules for every worker (owner's brief of 2026-12-23; these override anything older you were told)
+
+**Session safety.** Your session id is `$CLAUDE_CODE_SESSION_ID`. Never use the id that `entire session current` prints: it can name another session. Never run `entire session attach`, `entire trail resume`, `entire clean`, `entire checkpoint delete`, `entire doctor`, `entire enable/disable/configure`, `entire agent add`, or `mise trust`.
+- Only a worker that commits (the implementer) adopts, and only its own id, only once, when it first enters the trail's worktree: `entire session adopt $CLAUDE_CODE_SESSION_ID --from /Users/thomi/Projects/entire-graph`, run inside the worktree.
+- Before EACH commit confirm all three: `echo $CLAUDE_CODE_SESSION_ID` is your id; `git rev-parse --show-toplevel` and `git branch --show-current` are the trail's worktree and the trail's branch; `entire session info $CLAUDE_CODE_SESSION_ID` names that worktree. If any fails, do not commit; report.
+- After EACH push run `entire trail sessions <n>`. Every id listed must be a worker of this trail (ids are given to you below, plus your own). If any other id is listed, in particular `1a3b90e7-63c6-4daa-900a-15032b749958` (the orchestrator), stop at once and report. Do not repair it.
+- Reviewers, merge workers and housekeeping workers commit nothing, adopt nothing, attach nothing.
+
+**Limits.**
+- Never approve. Never turn on auto-merge. Only a merge worker merges, and only with `entire trail merge <n>` without bypass flags.
+- Never change a trail's title or intent. Never put Graph evidence in a trail description.
+- Stay inside the trail: note unrelated bugs in one line each, do not fix them, unless one blocks the trail.
+- No force-push, no rebase of a pushed branch, no direct change to `main`, nothing written outside the trail's worktree (reviewers: outside their own detached worktree under `~/.cache/entire-graph-orchestrator/`). Never edit, commit or switch branches in the primary checkout `/Users/thomi/Projects/entire-graph`.
+- **Do not edit `CHANGELOG.md`.** The owner treats it as release work and has set aside CONTRIBUTING's per-change entry for this series. A finding about a missing changelog entry is dismissed (by the reviewer) with that reason.
+- No benchmark, timing comparison or whole-suite local run. Local checks are narrow: format, vet, the Rust test task, and the Go tests for what changed (named tests, `-timeout` 10m or less). CI is the full check.
+- `IdentityRevision` (or any cache/schema version): if your change must bump it, STOP before pushing and report "NEED IdentityRevision" with the value `origin/main` has now; the orchestrator hands out the number. Never choose one yourself.
+- When merging `origin/main` into the branch: `git -c rerere.enabled=false merge origin/main`, no rebase, no force-push.
+
+**Which code you change.** Parser and relation changes go in `rust/graph-core`. The Go front end (commands, flags, output, store, cache) stays maintained. Never port to or fix the frozen Go engine under `internal/sem`. Generated files change only through their generator.
+
+**Use Entire Graph for the work itself** (`query`, `def`, `impact`, `neighbors`, `diff`, `risk`; flags from each command's `--help`), with the `main` build below to find your way and to reproduce findings, and a build of the branch to check the change. Say which build you quote. When the graph is wrong, missing or slow, fall back to grep for that one question and record it under "Graph faults met" (command, expected, got). A zero result is never proof of absence.
+
+**Local facts.**
+- You are headless and unattended, started in the primary checkout. Nobody can answer a question: if blocked on something only a person can decide, stop and say so in the report. If a tool call is denied, do not get the same thing done another way.
+- The `main` build for comparisons must be CURRENT: the prebuilt one at `/Users/thomi/.cache/entire-graph-orchestrator/main-dc5efb23a/entire-graph` is from the start of the run and is hundreds of commits old; use it only to show that a test fails without the change. For any claim of the form "same as `main`" or "no edge `main` has is lost", build `origin/main` at its current commit yourself in a scratch directory under `~/.cache/entire-graph-orchestrator/` (a detached worktree or clone there, `mise run build`, about 2.5 minutes cold, `CARGO_BUILD_JOBS=6`) and name that commit in your report. Call binaries directly: `entire graph ...` runs the installed plugin, which is older. A first `--head` query in a new worktree spends about 25 s building its cache.
+- A new worktree is not mise-trusted: export `MISE_TRUSTED_CONFIG_PATHS=<absolute path of your worktree>` for your own commands.
+- For direct `go test`, set `ENTIRE_GRAPH_RUST_BINARY` to the absolute path of the `standalone-graph` you mean to test.
+- `entire` usage: `entire agent-help trail <subcommand>`; do not guess flags. Trail commands may need `--project gh/entireio`.
+- Evidence (read-only): `/Users/thomi/Projects/entire-plan/graph/evidence/data/`, `/Users/thomi/Projects/entire-plan/graph/backlog.md`.
+- Poll CI or agents at most once a minute, with a bounded foreground loop. Kill any background process you started before your final message.
+
+**Report.** Your final message is the whole report: at most 40 lines, plain, failures as plainly as successes. First line: `RESULT: <one of the result words your role lists>`. Last lines: your session id, then the output of `entire trail sessions <n>`.
+
+## Test data that looks like a credential
+GitHub secret scanning runs on every push. Never write a contiguous credential-shaped literal in source, tests, fixtures, goldens or docs (a URL with `user:password@host`, a key or token in a provider's format), even an invented one: compose it at run time from parts (for example `format!("{}://{}:{}@{}/app", "postgres", "app", "pw", "db.example.invalid")`) and use `example.invalid` hosts.
+
+## Urgency (owner, 2026-12-23)
+No push limit. Do the whole intent, work fast, and do not stop at a partial result: keep fixing until every check passes, no finding is open and no gating agent flags the head. Do not wait idle for agents longer than needed: while CI runs, review your own diff for the next variant of any finding you just fixed.
+
+## No Graph evidence in descriptions
+Never put Graph output or a "Semantic diff" section in a trail or pull request description (AGENTS.md forbids it). The description holds "This change covers" and plain prose only; Graph evidence goes in your report to the orchestrator.
+
+## This trail (#3661): URGENT, `main` does not compile
+- `origin/main` (fc316f65b) fails to compile: `edges.rs:1021` (`opens` not found) and `edges/ocaml.rs:164` (expected `&Scope`, found `&[&str]`). Trail 3480's OCaml top-level body code calls the form that PR 564 replaced with a scope object. The fix is small: pass the scope object at those call sites so both behaviours hold. Do not redesign either change.
+- The trail has no branch yet: create your worktree and branch from current `origin/main`, link it to trail 3661, and stay inside that worktree.
+- Because `main` is broken, the jobs that failed on `main` must PASS on your branch: that is the proof. Add the one combined test the done-when names (shadowed call in a `let () =` body gives no edge to the outer function; an unshadowed call gives the edge from the file), with the control.
+- The identity revision stays 60. Goldens move only by this cause. Do not edit `CHANGELOG.md`.
+- Push ONCE when the narrow local checks pass (the Rust lib tests and the two OCaml end-to-end tests), then stay until green: all checks passed, 0 open findings from every agent, Code review / Security review / Trail Review (Graph) false on the current head. Fix findings that are about this fix; a finding about something else is written in your report as a proposed trail, not fixed. Never wait more than fifteen minutes on a silent check: cancel and rerun.
+- Report (at most 6 lines): RESULT; head; the lines changed; the new test; findings and the three gating agent rows; minutes on builds, tests, waiting.
