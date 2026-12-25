@@ -54,6 +54,25 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 54: identifiers outside ASCII are read whole. The Rust engine
+	// masks non-ASCII identifier characters before parsing, so grammars that
+	// accept only ASCII or Latin-1 names (SQL, Elixir, Haskell, OCaml,
+	// Kotlin, Scala, Ruby constants) no longer drop or mangle declarations
+	// such as `CREATE TABLE 订单` or `let café_total`, and phantom symbols
+	// left by those parse errors disappear. ASCII and already-correct
+	// non-ASCII IDs are unchanged, and letters of scripts without case read
+	// as capitalised wherever case tells types from values. Development
+	// builds of this change wrote caches under revisions 45 and 51, which
+	// are therefore not reused.
+	//
+	// Revision 52 (trail #3580): a PowerShell function's scope modifier
+	// (`script:`, `global:`, `local:`, `private:`, in any case) is no longer
+	// part of its name. `function script:Write-Log` is the function
+	// `Write-Log`, so its symbol ID and qualified name drop the modifier,
+	// and so do the names of functions nested in it. The modifier stays in
+	// the symbol's signature as written. Calls written with a modifier
+	// (`script:Write-Log`) resolve to the bare name.
+	//
 	// Revision 47 (trail #3459): the Rust engine no longer turns attributes
 	// or locals into symbols, and no longer drops a declaration behind an
 	// attribute. An Objective-C class, implementation or protocol after
@@ -223,7 +242,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "47"
+	IdentityRevision     = "54"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -748,6 +767,7 @@ type IndexTimings struct {
 
 type ProviderSnapshotOptions struct {
 	IndexTimings *IndexTimings
+	IndexStore   *IndexStoreStats
 	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
 	IndexFilesReused *int
 	IndexMisses      *[]IndexMiss

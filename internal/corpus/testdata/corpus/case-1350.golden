@@ -1,4 +1,4 @@
-stats files=13 parsed=13 symbols=35 relations=71 partial_failures=0 completeness=ok
+stats files=13 parsed=13 symbols=35 relations=72 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/app/inner.rs" Rust
@@ -59,15 +59,16 @@ ASYNC_CALLS Rust:src/provider/billing.rs:method:Provider.spawn_call -> Rust:src/
 CALLS Rust:src/db.rs:function:load -> Rust:src/other.rs:function:query name_only 0.68 workspace/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.billing_history -> Rust:src/provider/billing.rs:method:Provider.checkout_owner type_inferred 0.9 file/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:format_money import_resolved 0.86 module/symbol
-CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:round_cents name_only 0.68 workspace/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:round_cents import_resolved 0.84 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.86 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/provider/billing.rs:method:Provider.total type_inferred 0.9 file/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/app/inner.rs:function:helper name_only 0.68 workspace/symbol
-CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/app/mod.rs:function:create_project name_only 0.68 workspace/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/app/mod.rs:function:create_project import_resolved 0.86 module/symbol
 CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
-CALLS Rust:src/provider/billing.rs:method:Provider.spawn_call -> Rust:src/worker.rs:function:run name_only 0.68 workspace/symbol
-CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
-CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature name_only 0.68 workspace/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/provider/mod.rs:method:Provider.new import_resolved 0.86 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.spawn_call -> Rust:src/worker.rs:function:run import_resolved 0.84 module/symbol
+CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/jobs.rs:function:enqueue import_resolved 0.86 module/symbol
+CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
@@ -126,4 +127,4 @@ IMPORTS file:src/provider/billing.rs -> file:src/lib.rs import_resolved 0.88 mod
 IMPORTS file:src/provider/billing.rs -> file:src/money.rs import_resolved 0.88 module/file
 IMPORTS file:src/provider/billing.rs -> file:src/provider/mod.rs import_resolved 0.88 module/file
 SIMILAR_TO Rust:src/provider/billing.rs:method:Provider.checkout_owner -> Rust:tests/mock.rs:method:Provider.checkout_owner pattern 1 workspace/symbol
-records sha256 d90a1d8c54b8d580d0ff7461b79df141b9bfb8147fae63822a13ae11937d17eb
+records sha256 884067d4731e5b39ec9bbd0b35d7c2db6db4e698e7e1f7b707d709ee48a39a60

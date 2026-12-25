@@ -19,6 +19,23 @@ const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
+        }
+        // As in gitutil, let Git share an existing console for Ctrl-C.
+        // A windowless console also counts. A short buffer returns the
+        // required count, so one slot suffices to test for attachment.
+        let mut pid = 0;
+        // SAFETY: pid provides one writable DWORD for the duration of the call.
+        if unsafe { GetConsoleProcessList(&mut pid, 1) } == 0 {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+    }
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()
@@ -850,6 +867,30 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         Ok(())
     })?;
     Ok(inv)
+}
+
+// Classifies in-memory files exactly as load does, without a repository.
+#[cfg(test)]
+pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
+    let mut inv = Inventory {
+        full: true,
+        key: "fixture".into(),
+        ..Default::default()
+    };
+    let mut files = files.to_vec();
+    files.sort();
+    for (path, code) in files {
+        include(
+            &mut inv,
+            &path,
+            Contents {
+                data: code.as_bytes().to_vec(),
+                size: code.len(),
+                digest: None,
+            },
+        );
+    }
+    inv
 }
 
 #[cfg(test)]

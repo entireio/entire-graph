@@ -19,10 +19,6 @@ external external:config:toml/package config "toml/package"
 external external:config:toml/version config "toml/version"
 external external:config:toml/workspace config "toml/workspace"
 external external:config:toml/wsdb config "toml/wsdb"
-external external:import:db::connect import "db::connect"
-external external:import:wsdb::connect import "wsdb::connect"
-external external:symbol:db::connect.connect symbol "db::connect.connect"
-external external:symbol:wsdb::connect.connect symbol "wsdb::connect.connect"
 symbol TOML:Cargo.toml:section:workspace 1-1 "section workspace"
 symbol TOML:Cargo.toml:setting:members 2-2 "setting members"
 symbol TOML:Cargo.toml:section:workspace.dependencies 3-3 "section workspace.dependencies" qualified "workspace.dependencies" in TOML:Cargo.toml:section:workspace
@@ -49,8 +45,8 @@ symbol TOML:storage/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:storage/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:storage/Cargo.toml:setting:version 3-3 "setting version"
 symbol Rust:storage/src/lib.rs:function:connect 1-1 "pub fn connect() -> u32"
-CALLS Rust:app/src/main.rs:function:renamed -> external:symbol:db::connect.connect import_external 0.78 external/external
-CALLS Rust:app/src/ws.rs:function:inherited -> external:symbol:wsdb::connect.connect import_external 0.78 external/external
+CALLS Rust:app/src/main.rs:function:renamed -> Rust:storage/src/lib.rs:function:connect import_resolved 0.86 module/symbol
+CALLS Rust:app/src/ws.rs:function:inherited -> Rust:storage/src/lib.rs:function:connect import_resolved 0.86 module/symbol
 CALLS Rust:ctl/src/lib.rs:function:control -> Rust:storage/src/lib.rs:function:connect import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:workspace.dependencies -> external:config:toml/dependencies pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
@@ -100,8 +96,8 @@ DEFINES file:storage/Cargo.toml -> TOML:storage/Cargo.toml:section:package exact
 DEFINES file:storage/Cargo.toml -> TOML:storage/Cargo.toml:setting:name exact 1 file/symbol
 DEFINES file:storage/Cargo.toml -> TOML:storage/Cargo.toml:setting:version exact 1 file/symbol
 DEFINES file:storage/src/lib.rs -> Rust:storage/src/lib.rs:function:connect exact 1 file/symbol
-IMPORTS file:app/src/main.rs -> external:import:db::connect name_only 0.8 external/external
-IMPORTS file:app/src/ws.rs -> external:import:wsdb::connect name_only 0.8 external/external
+IMPORTS file:app/src/main.rs -> file:storage/src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:app/src/ws.rs -> file:storage/src/lib.rs import_resolved 0.88 module/file
 IMPORTS file:ctl/src/lib.rs -> file:storage/src/lib.rs import_resolved 0.88 module/file
 SIMILAR_TO Rust:cache/src/lib.rs:function:connect -> Rust:storage/src/lib.rs:function:connect pattern 1 workspace/symbol
-records sha256 ca22c3471327dd387221e3913843b521ef05cd46d1de027f5a2a8dd8fb8f424f
+records sha256 57d870dae2269f224cac30878a241ef4eb866a742e227e6dd6e0aa95aec95303

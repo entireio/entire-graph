@@ -26,7 +26,7 @@ symbol TOML:crates/core/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:crates/core/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:crates/core/Cargo.toml:setting:version 3-3 "setting version"
 symbol Rust:crates/core/src/lib.rs:function:compute 1-1 "pub fn compute() -> i32"
-CALLS Rust:crates/app/src/main.rs:function:main -> Rust:crates/app/src/local.rs:function:here name_only 0.68 workspace/symbol
+CALLS Rust:crates/app/src/main.rs:function:main -> Rust:crates/app/src/local.rs:function:here import_resolved 0.86 module/symbol
 CALLS Rust:crates/app/src/main.rs:function:main -> Rust:crates/core/src/lib.rs:function:compute import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:members -> external:config:toml/members pattern 0.7 external/config
@@ -52,4 +52,4 @@ DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:setting:name 
 DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:setting:version exact 1 file/symbol
 DEFINES file:crates/core/src/lib.rs -> Rust:crates/core/src/lib.rs:function:compute exact 1 file/symbol
 IMPORTS file:crates/app/src/main.rs -> file:crates/core/src/lib.rs import_resolved 0.88 module/file
-records sha256 63daef63db13db43a61dd908572f6e7d3655613a6f361eeefecfa9db43e4ed25
+records sha256 53227c1a20279f767211ced1803aabfdd880ef1be2994ce30931f74ba240385e

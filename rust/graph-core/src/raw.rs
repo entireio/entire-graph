@@ -15,6 +15,8 @@ struct Response<'a> {
     entities: &'a [Entity],
     failures: &'a [Diagnostic],
     warnings: &'a [Diagnostic],
+    // Comment- and whitespace-insensitive keys aligned with `entities`.
+    change: Option<crate::syntax::change::Change>,
 }
 
 fn field(input: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
@@ -87,9 +89,12 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         // A marked source that does not decode is not parsed; an unmarked
         // one is parsed as it is, with a warning.
         let (mut undecodable, mut undecoded) = (None, None);
+        // The original bytes of a decoded source: its encoding is part of the
+        // change, so it goes into the module key.
+        let mut decoded_from = None;
         match crate::encoding::decode(&content) {
             Ok(None) => {}
-            Ok(Some(text)) => content = text,
+            Ok(Some(text)) => decoded_from = Some(std::mem::replace(&mut content, text)),
             Err(problem) if problem.marked => {
                 undecodable = Some(crate::encoding::diagnostic(&path, problem))
             }
@@ -119,6 +124,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 && crate::pascal::unrelated_include(&file.path, &file.content))
             || crate::fallback::scripts::unclassified(&file.path, &file.language, &file.content);
         // Raw changes always need the full grammar, including C/C++.
+        let mut tree = None;
         let mut parsed = match file.language.as_str() {
             _ if unclassified => Default::default(),
             _ if undecodable.is_some() => Parsed {
@@ -126,12 +132,29 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 ..Default::default()
             },
             "C" | "C++" => crate::syntax::c_family::parse(&file),
-            _ => crate::parse(&file),
+            _ => crate::parse_keeping(&file, Some(&mut tree)),
         };
         if !unclassified {
             parsed.warnings.extend(undecoded);
         }
         combine_diagnostics(&mut parsed);
+        let change = (!unclassified)
+            .then(|| {
+                crate::syntax::change::keys(
+                    &file.path,
+                    &file.language,
+                    &file.content,
+                    &parsed.entities,
+                    tree.take(),
+                )
+            })
+            .flatten()
+            .map(|mut change| {
+                if let Some(original) = &decoded_from {
+                    change.mark_encoding(original);
+                }
+                change
+            });
         sequence += 1;
         serde_json::to_writer(
             &mut output,
@@ -142,6 +165,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 entities: &parsed.entities,
                 failures: &parsed.failures,
                 warnings: &parsed.warnings,
+                change,
             },
         )?;
         output.write_all(b"\n")?;
@@ -332,3 +356,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "raw_change_tests.rs"]
+mod change_tests;

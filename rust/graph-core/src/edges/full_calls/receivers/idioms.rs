@@ -127,7 +127,7 @@ impl Calls<'_> {
             };
             let before = &block[..m.start()];
             let after = block[m.start() + name.len()..].trim_start_matches([' ', '\t']);
-            if before.ends_with(['@','$'])||before.trim_end().ends_with(['.',':'])||before.trim_end_matches([' ','\t']).rsplit(|c:char|!c.is_ascii_lowercase()&&c!='_').next()==Some("def")
+            if before.ends_with(['@','$'])||before.trim_end().ends_with(['.',':'])||before.trim_end_matches([' ','\t']).rsplit(|c:char|!(c.is_lowercase()||crate::unicode::caseless(c))&&c!='_').next()==Some("def")
                 ||after.starts_with(':')&&!after.starts_with("::")||after.starts_with('=')&&!after.starts_with("==")
                 ||re!(r"^(?:alias|and|begin|break|case|class|def|defined\?|do|else|elsif|end|ensure|false|for|if|in|module|next|nil|not|or|redo|rescue|retry|return|self|super|then|true|undef|unless|until|when|while|yield|require|require_relative|raise|new|lambda|proc|loop|puts|print|attr_accessor|attr_reader|attr_writer|include|extend|private|public|protected|module_function)$").is_match(name){continue}
             seen.insert(name);

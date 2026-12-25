@@ -24,7 +24,7 @@ symbol Rust:src/types.rs:enum:StrategyMode 2-2 "pub enum StrategyMode"
 symbol Rust:src/types.rs:struct:Foo 3-3 "pub struct Foo"
 symbol Rust:src/types.rs:method:Foo.go 4-4 "pub fn go(&self) -> i32" qualified "Foo.go" in Rust:src/types.rs:struct:Foo
 symbol Rust:src/types.rs:function:helper 5-5 "pub fn helper() -> i32"
-CALLS Rust:src/main.rs:function:main -> Rust:src/manager.rs:function:run name_only 0.68 workspace/symbol
+CALLS Rust:src/main.rs:function:main -> Rust:src/manager.rs:function:run import_resolved 0.86 module/symbol
 CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:function:helper import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
@@ -52,4 +52,4 @@ IMPORTS file:src/manager.rs -> file:src/types.rs import_resolved 0.88 module/fil
 READS_FIELD Rust:src/manager.rs:function:run -> Rust:src/types.rs:field:ModeTransition.a type_inferred 0.85 module/symbol
 SIMILAR_TO Rust:src/other.rs:function:helper -> Rust:src/types.rs:function:helper pattern 1 workspace/symbol
 SIMILAR_TO Rust:src/other.rs:method:Foo.go -> Rust:src/types.rs:method:Foo.go pattern 1 workspace/symbol
-records sha256 00ccf654ec6ca44cc9d7d27985abed0fef13e3aa935304620156bf233c164616
+records sha256 41f47b7d9284e2e2eb95abc3bff4764a27bbc7b6fe67c5e7db43cfb950361a4a

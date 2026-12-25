@@ -5,7 +5,7 @@ use crate::syntax::generics;
 use std::collections::BTreeSet;
 
 pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+    text.split(|c: char| !(resolver::name_char(c) || c == '$'))
         .filter(|n| {
             if n.is_empty() {
                 return false;
@@ -17,8 +17,20 @@ pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
         })
         .collect()
 }
+// Whether the character before byte `i` or at byte `i` of `text` continues
+// a name, by the same rule the call scanner uses.
+fn name_before(text: &str, i: usize, dollar: bool) -> bool {
+    text.get(..i)
+        .and_then(|head| head.chars().next_back())
+        .is_some_and(|c| resolver::name_char(c) || dollar && c == '$')
+}
+fn name_at(text: &str, i: usize, dollar: bool) -> bool {
+    text.get(i..)
+        .and_then(|tail| tail.chars().next())
+        .is_some_and(|c| resolver::name_char(c) || dollar && c == '$')
+}
 pub(super) fn likely_type(n: &str) -> bool {
-    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    if n.is_empty() || !n.chars().all(resolver::name_char) {
         return false;
     }
     if n.contains('$') || n.as_bytes()[0].is_ascii_digit() {
@@ -94,7 +106,7 @@ pub(super) fn returns(from: &Symbol) -> Vec<String> {
 fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
         .or_else(|| name.strip_prefix("test"))
-        .filter(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
+        .filter(|rest| crate::unicode::capitalised(rest))
         .or_else(|| name.strip_prefix("test_"))
         .or_else(|| name.strip_suffix("Tests"))
         .or_else(|| name.strip_suffix("Test"))
@@ -151,11 +163,11 @@ fn qualified<'a, 'b>(
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
     for (name, spelling) in qualifiers(sig, bindings) {
-        let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
         let bare = sig.match_indices(name).any(|(i, _)| {
             let prev = sig.as_bytes().get(i.wrapping_sub(1));
-            !prev.is_some_and(|c| word(c) || matches!(*c, b'.' | b':'))
-                && !sig.as_bytes().get(i + name.len()).is_some_and(word)
+            !name_before(sig, i, false)
+                && !prev.is_some_and(|c| matches!(*c, b'.' | b':'))
+                && !name_at(sig, i + name.len(), false)
         });
         if !bare {
             result.entry(name).or_default().push(spelling);
@@ -167,8 +179,6 @@ fn qualified<'a, 'b>(
 // `x::name`, such as a class in a same-file namespace, or the C++
 // root-qualified `::name`. Such a path is never the bare type parameter.
 fn member(text: &str, name: &str, cpp: bool) -> bool {
-    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
-    let bytes = text.as_bytes();
     text.match_indices(name).any(|(i, _)| {
         let before = text[..i].trim_end();
         // A TypeScript spread `...name` has no qualifier, and a Rust 2018
@@ -178,25 +188,20 @@ fn member(text: &str, name: &str, cpp: bool) -> bool {
             .strip_suffix('.')
             .or_else(|| before.strip_suffix("::"))
             .map(str::trim_end);
-        let qualified = qualifier.is_some_and(|q| {
-            q.as_bytes().last().is_some_and(word) || (cpp && before.ends_with("::"))
-        });
-        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
-            && !bytes.get(i + name.len()).is_some_and(word)
-            && qualified
+        let qualified = qualifier
+            .is_some_and(|q| name_before(q, q.len(), true) || (cpp && before.ends_with("::")));
+        !name_before(text, i, true) && !name_at(text, i + name.len(), true) && qualified
     })
 }
 // Whether `text` holds the TypeScript type query `typeof name`.
 fn type_query(text: &str, name: &str) -> bool {
-    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
-    let bytes = text.as_bytes();
     text.match_indices("typeof").any(|(i, kw)| {
         let rest = &text[i + kw.len()..];
         let operand = rest.trim_start();
-        !bytes.get(i.wrapping_sub(1)).is_some_and(word)
+        !name_before(text, i, true)
             && operand.len() < rest.len()
             && operand.starts_with(name)
-            && !operand.as_bytes().get(name.len()).is_some_and(word)
+            && !name_at(operand, name.len(), true)
     })
 }
 // A single signature can use several different types with the same leaf.
@@ -204,7 +209,7 @@ fn type_query(text: &str, name: &str) -> bool {
 fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str> {
     if php {
         return text
-            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '\\')))
+            .split(|c: char| !(resolver::name_char(c) || matches!(c, '$' | '\\')))
             .filter(|path| {
                 !path.is_empty() && (!types || likely_type(path.rsplit('\\').next().unwrap()))
             })
@@ -417,14 +422,12 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
             return None;
         }
     }
-    let word = |c: &u8| c.is_ascii_alphanumeric() || matches!(*c, b'_' | b'$');
-    let bytes = text.as_bytes();
     Some(
         text.match_indices(name)
             .filter(|(i, _)| {
                 let before = text[..*i].trim_end();
-                !bytes.get(i.wrapping_sub(1)).is_some_and(word)
-                    && !bytes.get(i + name.len()).is_some_and(word)
+                !name_before(text, *i, true)
+                    && !name_at(text, i + name.len(), true)
                     && !before.ends_with('.')
                     && !before.ends_with("::")
                     && !before.ends_with('\\')
@@ -432,6 +435,53 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
             .map(|(i, _)| at[offset + i])
             .collect(),
     )
+}
+
+/// Each worker owns the generic-scope state of a stripe of files. Drain
+/// stripes in round-robin order so only the caller ever touches the reducer.
+/// Queue a bounded number of relations per worker, even for a large file.
+/// None terminates each file, including files that produced no relations.
+fn ordered_files<T: Send>(
+    states: &mut [T],
+    workers: usize,
+    emit: &mut dyn FnMut(Relation),
+    resolve: impl Fn(usize, &mut T, &mut dyn FnMut(Relation)) + Sync,
+) {
+    let n = states.len();
+    let workers = workers.min(n);
+    if workers < 2 {
+        for (i, state) in states.iter_mut().enumerate() {
+            resolve(i, state, emit);
+        }
+        return;
+    }
+    let mut stripes: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
+    for (i, state) in states.iter_mut().enumerate() {
+        stripes[i % workers].push((i, state));
+    }
+    std::thread::scope(|scope| {
+        let mut queues = Vec::new();
+        let resolve = &resolve;
+        for stripe in stripes {
+            let (tx, rx) = std::sync::mpsc::sync_channel(64);
+            queues.push(rx);
+            scope.spawn(move || {
+                for (i, state) in stripe {
+                    resolve(i, state, &mut |r| {
+                        let _ = tx.send(Some(r));
+                    });
+                    if tx.send(None).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        for queue in queues.iter().cycle().take(n) {
+            while let Some(r) = queue.recv().expect("signature worker stopped") {
+                emit(r);
+            }
+        }
+    });
 }
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
@@ -483,11 +533,13 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        for ((f, (bindings, annotations)), scopes) in files.iter().zip(&imports).zip(&mut scopes) {
+        ordered_files(&mut scopes, inv.workers, emit, |i, scopes, emit| {
+            let f = files[i];
+            let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.
             // Keep the independent TESTS convention pass.
             if pass != 2 && f.language == "Visual Basic .NET" {
-                continue;
+                return;
             }
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
@@ -683,7 +735,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 }
             }
-        }
+        });
     }
 }
 
@@ -737,3 +789,34 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn signature_stripes_keep_file_order_and_scope_state() {
+    let mut states = [0; 11];
+    let counts = [145, 0, 92, 5, 0, 3, 65, 4, 0, 1, 100];
+    let mut actual = Vec::new();
+    for pass in 0..3 {
+        ordered_files(
+            &mut states,
+            4,
+            &mut |r| actual.push(r.flow_file),
+            |i, state, emit| {
+                assert_eq!(*state, pass);
+                *state += 1;
+                for _ in 0..counts[i] {
+                    emit(Relation {
+                        flow_file: i + 1,
+                        ..Default::default()
+                    });
+                }
+            },
+        );
+    }
+    assert_eq!(states, [3; 11]);
+    let expected: Vec<_> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &count)| std::iter::repeat_n(i + 1, count))
+        .collect();
+    assert_eq!(actual, expected.repeat(3));
+}

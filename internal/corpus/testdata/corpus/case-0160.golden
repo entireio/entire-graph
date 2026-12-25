@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
 languages Python=semantic
 file "main.py" Python
 file "док/модуль.py" Python
@@ -8,4 +8,5 @@ CALLS Python:main.py:function:go -> Python:док/модуль.py:function:prive
 DATA_FLOWS Python:док/модуль.py:function:privet -> Python:main.py:function:go import_resolved 0.75 module/symbol
 DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
 DEFINES file:док/модуль.py -> Python:док/модуль.py:function:privet exact 1 file/symbol
-records sha256 6b9662b03b7023936d591f638e1aca106e3671fdfa743799a7e8a60c7584340d
+IMPORTS file:main.py -> file:док/модуль.py import_resolved 0.88 module/file
+records sha256 d4293a3d3ecb63e2c27f1b19f54a602484315de15124a6a8759006739e884d18

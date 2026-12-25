@@ -300,14 +300,14 @@ impl<'a> Calls<'a> {
         if matches!(
             self.source.language.as_str(),
             "Java" | "Swift" | "TypeScript"
-        ) && short.starts_with(char::is_uppercase)
+        ) && crate::unicode::capitalised(short)
             && before.ends_with('.')
         {
             let prefix = before
                 .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '.'))
                 .next()
                 .unwrap();
-            if prefix.starts_with(char::is_uppercase)
+            if crate::unicode::capitalised(prefix)
                 || self
                     .bindings
                     .contains_key(prefix.split('.').next().unwrap())
@@ -1199,7 +1199,6 @@ impl<'a> Calls<'a> {
             "Java" => self.java_chains(idx, from, &stripped, emit),
             "Swift" => self.swift_calls(idx, from, &stripped, &vars, &mut calls, emit),
             "PHP" => self.php_calls(idx, from, &stripped, emit),
-            "Rust" if stripped.contains("::") => self.rust_paths(from, &stripped, emit),
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
@@ -1434,9 +1433,11 @@ impl<'a> Calls<'a> {
                         } else {
                             r"\s*\([^)]*\)\s*(?:->|\.)\s*([A-Za-z_]\w*)"
                         };
-                        let pattern =
-                            regex::Regex::new(&format!(r"{start}{}\s*\(", hop.repeat(depth + 1)))
-                                .unwrap();
+                        let pattern = regex::Regex::new(&crate::unicode::pattern(&format!(
+                            r"{start}{}\s*\(",
+                            hop.repeat(depth + 1)
+                        )))
+                        .unwrap();
                         patterns.push((depth, ctor, new, pattern));
                     }
                 }
@@ -1457,12 +1458,14 @@ impl<'a> Calls<'a> {
                 let receiver = self.qualified_receiver(block, c.get(1).unwrap());
                 if receiver == "new"
                     || receiver.is_empty()
-                    || (!ctor && receiver.as_bytes()[0].is_ascii_uppercase())
+                    || (!ctor && receiver.starts_with(char::is_uppercase))
                 {
                     continue;
                 }
                 let names: Vec<_> = c.iter().skip(2).flatten().map(|m| m.as_str()).collect();
-                if !seen.insert((receiver, names.clone())) {
+                // A caseless receiver (`合计()`) matches both the constructor
+                // and the factory reading; keep both, whichever resolves.
+                if !seen.insert((ctor, receiver, names.clone())) {
                     continue;
                 }
                 if depth == 2 {

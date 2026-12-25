@@ -20,7 +20,7 @@ symbol Rust:src/types.rs:function:helper 5-5 "pub fn helper() -> i32"
 symbol Rust:src/types.rs:function:second 6-6 "pub fn second() -> i32"
 CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:function:helper import_resolved 0.86 module/symbol
 CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:function:second import_resolved 0.86 module/symbol
-CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:method:Foo.build name_only 0.68 workspace/symbol
+CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:method:Foo.build import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
@@ -40,4 +40,4 @@ DEFINES file:src/types.rs -> Rust:src/types.rs:struct:Foo exact 1 file/symbol
 IMPORTS file:src/manager.rs -> file:src/types.rs import_resolved 0.88 module/file
 RETURNS_TYPE Rust:src/types.rs:method:Foo.build -> Rust:src/types.rs:struct:Foo exact 0.85 file/symbol
 USES_TYPE Rust:src/types.rs:method:Foo.build -> Rust:src/types.rs:struct:Foo exact 0.85 file/symbol
-records sha256 4143496db6ce2c054efcb645e38773f65cf15fc21dec2bcc0b5fc9410014c614
+records sha256 a202b2b6d833ff846be7f92ddb94ba23dccad43343b6d47608612d508b95e2e0

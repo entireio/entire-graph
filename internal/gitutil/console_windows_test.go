@@ -218,3 +218,33 @@ func startConsoleProbes(t *testing.T, reportDir string) {
 		t.Fatalf("run console probe through the path-output launcher: %v", err)
 	}
 }
+
+// The standalone inventory path launches Git itself, independently of the
+// Go provider. Check window suppression and terminal sharing separately.
+func TestStandaloneGitConsole(t *testing.T) {
+	engine := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
+	if engine == "" {
+		t.Skip("no Rust companion configured")
+	}
+	dir := installConsoleProbeGit(t)
+	for mode, flags := range map[string]uint32{"detached": detachedProcess, "attached": createNoWindow} {
+		t.Run(mode, func(t *testing.T) {
+			report := filepath.Join(dir, mode)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, engine, dir)
+			cmd.Env = append(os.Environ(), "PATH="+dir, consoleProbeEnv+"="+report)
+			cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+			// The probe produces no Git output, so inventory cannot complete.
+			output, runErr := cmd.CombinedOutput()
+			verdict, err := os.ReadFile(report)
+			window, processes, _ := strings.Cut(string(verdict), "\n")
+			if err != nil || window != "hidden" || ctx.Err() != nil {
+				t.Fatalf("Git probe %q (%v), standalone result %v: %s", verdict, err, runErr, output)
+			}
+			if mode == "attached" && !slices.Contains(strings.Split(processes, ","), strconv.Itoa(cmd.Process.Pid)) {
+				t.Fatalf("Git did not share the standalone console: %s", processes)
+			}
+		})
+	}
+}
