@@ -806,9 +806,9 @@ fn python_and_swift_top_level_receivers_from_the_tree() {
         assert!(swift.iter().any(|t| t == want), "{want}: {swift:?}");
     }
     assert!(!swift.iter().any(|t| t == "Widget.m03"), "{swift:?}");
-    // The grammar reads `Box<Int>.make()` as two comparisons: with no call
-    // with a receiver in the tree, there is no edge rather than a guess.
-    assert!(!swift.iter().any(|t| t.ends_with("make")), "{swift:?}");
+    // The grammar reads `Box<Int>.make()` as two comparisons; that exact
+    // shape is a call on the generic type.
+    assert!(swift.iter().any(|t| t == "Box.make"), "{swift:?}");
 }
 
 #[test]
@@ -834,20 +834,6 @@ fn top_level_receiver_prefers_the_local_type() {
         "{ids:?}"
     );
     assert!(!ids.iter().any(|t| t.contains("Other.swift")), "{ids:?}");
-}
-
-#[test]
-fn groovy_has_no_tree_and_gives_no_top_level_receiver_edges() {
-    let (_, rows) = snapshot(&[
-        ("W.groovy", "class Widget { static void m02() {} }\n"),
-        ("main.groovy", "def s = '''Widget.m02()'''\nWidget.m02()\n"),
-    ]);
-    assert!(
-        !rows
-            .iter()
-            .any(|r| r.from_id == "file:main.groovy" && r.to_id.ends_with("Widget.m02")),
-        "{rows:#?}"
-    );
 }
 
 #[test]
@@ -976,5 +962,44 @@ fn php_namespace_sections_each_use_their_own_scope() {
         assert!(got.iter().any(|t| t.contains("c/Tool.php")), "{path}: {got:?}");
         assert!(!got.iter().any(|t| t.contains("b/Gadget.php")), "{path}: {got:?}");
         assert!(!got.iter().any(|t| t.contains("a/Tool.php")), "{path}: {got:?}");
+    }
+}
+
+#[test]
+fn swift_multiline_string_blanks_only_itself() {
+    let (_, rows) = snapshot(&[
+        (
+            "Lib.swift",
+            "struct Widget { static func m11() -> Int { 1 }\n static func m12() -> Int { 2 } }\nstruct Box<T> { static func make() -> Int { 0 } }\n",
+        ),
+        (
+            "main.swift",
+            "let c = \"\"\"\nWidget.m12()\n\"\"\"\nWidget.m11()\nlet x = 1 < 2\nlet y = a<b>.c\n",
+        ),
+    ]);
+    let got = file_targets(&rows, "main.swift");
+    assert!(got.iter().any(|t| t == "Widget.m11"), "{got:?}");
+    assert!(!got.iter().any(|t| t == "Widget.m12"), "{got:?}");
+    // Control: a comparison that is not that exact shape is no call.
+    assert!(!got.iter().any(|t| t.ends_with("make")), "{got:?}");
+}
+
+#[test]
+fn groovy_lexer_keeps_gstring_code_and_drops_strings_and_regexes() {
+    let methods = widget_methods("    static void mNN() {}\n");
+    let lib = format!("class Widget {{\n{methods}}}\n");
+    let (_, rows) = snapshot(&[
+        ("Lib.groovy", lib.as_str()),
+        (
+            "run.groovy",
+            "println \"${Widget.m01()}\"\nWidget.m02()\ndef b = '''Widget.m03()'''\ndef c = ~/Widget.m04()/\n// Widget.m05()\n/* Widget.m06() */\ndef d = 'Widget.m08()'\nWidget?.m07()\n",
+        ),
+    ]);
+    let got = file_targets(&rows, "run.groovy");
+    for want in ["m01", "m02", "m07"] {
+        assert!(got.iter().any(|t| t.ends_with(want)), "{want}: {got:?}");
+    }
+    for none in ["m03", "m04", "m05", "m06", "m08"] {
+        assert!(!got.iter().any(|t| t.ends_with(none)), "{none}: {got:?}");
     }
 }

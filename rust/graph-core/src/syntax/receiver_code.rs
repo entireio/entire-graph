@@ -11,13 +11,16 @@ use super::*;
 pub(crate) fn supported(language: &str) -> bool {
     matches!(
         language,
-        "Ruby" | "Python" | "Swift" | "Kotlin" | "Scala" | "Julia" | "PHP"
+        "Ruby" | "Python" | "Swift" | "Kotlin" | "Scala" | "Julia" | "PHP" | "Groovy"
     )
 }
 
 pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
     if !supported(language) {
         return None;
+    }
+    if language == "Groovy" {
+        return Some(groovy(src));
     }
     let (lang, grammar) = grammar_for(language, path, false, false)?;
     let masked: std::borrow::Cow<[u8]> = match lang {
@@ -32,6 +35,10 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
     let mut parser = Parser::new(grammar);
     let tree = parser.parse(&masked)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
+    // The output starts from the bytes the tree was read from: a language
+    // mask can blank a construct the grammar cannot read (Swift multi-line
+    // strings), and the tree's literal then covers only what is left.
+    let src: &[u8] = &masked;
     let mut out = src.to_vec();
     let mut keep = vec![false; src.len()];
     visit(root, lang, src, &mut out, &mut keep);
@@ -52,6 +59,106 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+// Groovy has no grammar here, so its own lexer decides: comments, strings,
+// slashy and dollar-slashy strings and `~/regex/` are blanked, while the code
+// of a GString's `${...}` stays. A safe-navigation or spread mark (`?.`,
+// `*.`) reads as the plain operator.
+fn groovy(src: &[u8]) -> Vec<u8> {
+    let mut out = src.to_vec();
+    let mut i = 0;
+    // The last byte of code before `i`, which tells a slashy string from a
+    // division.
+    let mut last = b'\n';
+    while i < src.len() {
+        let rest = &src[i..];
+        let start = i;
+        if rest.starts_with(b"//") || (rest.starts_with(b"#!") && i == 0) {
+            while i < src.len() && src[i] != b'\n' {
+                i += 1;
+            }
+            blank(&mut out, start, i);
+            continue;
+        }
+        if rest.starts_with(b"/*") {
+            i = find(src, i + 2, b"*/").map_or(src.len(), |e| e + 2);
+            blank(&mut out, start, i);
+            continue;
+        }
+        let (open, close, gstring): (&[u8], &[u8], bool) = if rest.starts_with(b"$/") {
+            (b"$/", b"/$", false)
+        } else if rest.starts_with(b"'''") {
+            (b"'''", b"'''", false)
+        } else if rest.starts_with(b"\"\"\"") {
+            (b"\"\"\"", b"\"\"\"", true)
+        } else if rest[0] == b'\'' {
+            (b"'", b"'", false)
+        } else if rest[0] == b'"' {
+            (b"\"", b"\"", true)
+        } else if rest[0] == b'/'
+            && !rest.starts_with(b"/=")
+            && matches!(
+                last,
+                b'=' | b'(' | b',' | b'[' | b'~' | b':' | b'!' | b'&' | b'|' | b'\n' | b'{' | b';'
+            )
+        {
+            (b"/", b"/", false)
+        } else {
+            if !src[i].is_ascii_whitespace() {
+                last = src[i];
+            } else if src[i] == b'\n' {
+                last = b'\n';
+            }
+            // `?.` and `*.` read as `.`.
+            if matches!(src[i], b'?' | b'*') && src.get(i + 1) == Some(&b'.') {
+                out[i] = b' ';
+            }
+            i += 1;
+            continue;
+        };
+        i += open.len();
+        blank(&mut out, start, i);
+        while i < src.len() && !src[i..].starts_with(close) {
+            if src[i] == b'\\' && i + 1 < src.len() {
+                blank(&mut out, i, i + 2);
+                i += 2;
+                continue;
+            }
+            if gstring && src[i..].starts_with(b"${") {
+                // The interpolation's code runs to its matching brace.
+                let mut depth = 0usize;
+                let code = i + 2;
+                blank(&mut out, i, code);
+                i = code;
+                while i < src.len() {
+                    match src[i] {
+                        b'{' => depth += 1,
+                        b'}' if depth == 0 => break,
+                        b'}' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                blank(&mut out, i, (i + 1).min(src.len()));
+                i += 1;
+                continue;
+            }
+            blank(&mut out, i, i + 1);
+            i += 1;
+        }
+        blank(&mut out, i, (i + close.len()).min(src.len()));
+        i = (i + close.len()).min(src.len());
+        last = b'"';
+    }
+    out
+}
+
+fn find(src: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    src.get(from..)?
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|p| p + from)
 }
 
 // A byte of a member operator in code: `.`, `&.`, `?.`, `::`, `->`, `?->`.
@@ -174,6 +281,14 @@ fn visit(root: Node, lang: Language, src: &[u8], out: &mut [u8], keep: &mut [boo
             stack.push((n, depth + 1, true));
             continue;
         }
+        if lang == Language::Swift {
+            if let Some((name, generics, dot_end)) = swift_generic_call(n) {
+                blank(out, generics.0, generics.1);
+                for b in &mut keep[name..dot_end] {
+                    *b = true;
+                }
+            }
+        }
         if let Some(callee) = receiver_callee(n, lang) {
             // Generic arguments of a type receiver, as in `Box<Int>.make()`,
             // are not part of the name the call is resolved by.
@@ -196,6 +311,45 @@ fn visit(root: Node, lang: Language, src: &[u8], out: &mut [u8], keep: &mut [boo
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1, false)));
     }
+}
+
+// The Swift grammar reads `Box<Int>.make()` as `Box < (Int > .make())`.
+// Exactly that shape, with no space around the angle brackets and the dot
+// right after `>`, is a call on the generic type `Box`: returns the type
+// name's start, the span of `<Int>` and the end of the `.`.
+fn swift_generic_call(n: Node) -> Option<(usize, (usize, usize), usize)> {
+    if n.ty() != b"comparison_expression" {
+        return None;
+    }
+    let outer = n.all_children();
+    let [name, lt, inner] = outer.as_slice() else {
+        return None;
+    };
+    if name.ty() != b"simple_identifier"
+        || lt.ty() != b"<"
+        || inner.ty() != b"comparison_expression"
+    {
+        return None;
+    }
+    let parts = inner.all_children();
+    let [arg, gt, call] = parts.as_slice() else {
+        return None;
+    };
+    if !matches!(arg.ty(), b"simple_identifier" | b"user_type") || gt.ty() != b">" {
+        return None;
+    }
+    let prefix = call
+        .children()
+        .into_iter()
+        .next()
+        .filter(|p| call.ty() == b"call_expression" && p.ty() == b"prefix_expression")?;
+    let dot = prefix
+        .all_children()
+        .into_iter()
+        .next()
+        .filter(|d| d.ty() == b".")?;
+    let tight = name.end() == lt.start() && gt.end() == dot.start();
+    tight.then_some((name.start(), (lt.start(), gt.end()), dot.end()))
 }
 
 /// PHP namespace sections, each read with the namespace and `use` scope

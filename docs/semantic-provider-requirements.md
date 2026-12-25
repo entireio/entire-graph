@@ -196,9 +196,9 @@ A block whose name is not a literal gets no symbol. `Rakefile` and `*.rake`
 files are read as Ruby. Calls outside every symbol come from the file record
 with `top_level_call_site` evidence. Receiver calls such as Ruby's
 `Widget.tally` are taken from the syntax tree in Ruby, Python, Swift, Kotlin,
-Scala, Julia and PHP: a call in a string interpolation counts, text in a
-string, regular expression or comment does not, and a statement with a syntax
-error gives none.
+Scala, Julia and PHP (Groovy, which has no grammar here, by its lexer): a
+call in a string interpolation counts, text in a string, regular expression or
+comment does not, and a statement with a syntax error gives none.
 
 `field` is the canonical kind for declared data members of a struct, class,
 interface, or record. Properties (e.g. C# properties, TypeScript accessors) map
