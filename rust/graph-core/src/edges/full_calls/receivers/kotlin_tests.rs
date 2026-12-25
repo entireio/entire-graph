@@ -1185,11 +1185,53 @@ fun factoryOutside() {
     // class's property of the same name and its member factory are not in
     // scope there (the factory's result is then unknown, never the member).
     assert_eq!(icons("P2.p2"), ["CALLS P2.p2 -> Other.icon"]);
-    assert!(
-        icons("P3.p3").iter().all(|r| !r.ends_with("Other.icon")),
-        "{:?}",
-        icons("P3.p3")
-    );
+    assert_eq!(icons("P3.p3"), Vec::<&str>::new());
     // A captured local typed by the outer type parameter keeps its bound.
     assert_eq!(icons("inner"), ["CALLS inner -> Third.icon"]);
+}
+
+#[test]
+fn a_java_factory_types_a_kotlin_binding() {
+    let kotlin = "package ui
+object Fallback { fun icon() = 1 }
+class P {
+    val Fallback = Factory.create()
+    fun p() = Fallback.icon()
+}
+fun local(): Int {
+    val Fallback = Factory.create()
+    return Fallback.icon()
+}
+fun generic(): Int {
+    val Fallback = Factory.any()
+    return Fallback.icon()
+}
+";
+    let java = "package ui;
+public class Factory {
+    public static Other create() { return new Other(); }
+    public static <T> T any() { return null; }
+}
+";
+    let other = "package ui;
+public class Other {
+    public int icon() { return 2; }
+}
+";
+    let all = relations(&[
+        ("ui/A.kt", kotlin),
+        ("ui/Factory.java", java),
+        ("ui/Other.java", other),
+    ]);
+    let icons = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
+            .collect::<Vec<_>>()
+    };
+    // A Java static factory's declared return type types the binding, as a
+    // Kotlin one does; a generic one leaves it unknown.
+    assert_eq!(icons("P.p"), ["CALLS P.p -> Other.icon"]);
+    assert_eq!(icons("local"), ["CALLS local -> Other.icon"]);
+    assert_eq!(icons("generic"), Vec::<&str>::new());
 }

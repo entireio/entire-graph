@@ -71,8 +71,10 @@ impl<'a> Calls<'a> {
         receiver: Option<&str>,
         name: &str,
     ) -> String {
+        // A Kotlin function, or a Java method Kotlin calls as one.
         let callable = |s: &&Symbol| {
-            s.language == "Kotlin" && matches!(s.kind.as_str(), "function" | "method")
+            matches!(s.language.as_str(), "Kotlin" | "Java")
+                && matches!(s.kind.as_str(), "function" | "method")
         };
         // Unqualified, the nearest of the context class and its ancestors
         // that declares the name decides; top-level functions come last.
@@ -296,6 +298,9 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         s: &Symbol,
     ) -> Option<(std::sync::Arc<crate::syntax::kotlin_members::Facts>, usize)> {
+        if s.language != "Kotlin" {
+            return None;
+        }
         let file = if s.file_path == self.source.path {
             self.source
         } else {

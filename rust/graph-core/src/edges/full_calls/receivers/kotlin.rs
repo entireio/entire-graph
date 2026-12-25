@@ -83,7 +83,10 @@ pub(in crate::edges::full_calls) fn shadows(
     // A binding declared outside the class around the function, captured
     // by a local class, ranks below that class's members: Kotlin reads the
     // function's own scopes, then the class, then the enclosing function.
-    let outside = |b: &Binding| class.is_some_and(|c| b.at < c);
+    // At a byte before the class, neither the class's members nor the
+    // function's parameters are in scope.
+    let before_class = |at: usize| class.is_some_and(|c| at < c);
+    let outside = |b: &Binding| before_class(b.at);
     // The innermost binding of `name` visible at file byte `at`: the latest
     // declared of those whose tree scope contains it, inside the class or
     // (`captured`) outside it.
@@ -104,10 +107,6 @@ pub(in crate::edges::full_calls) fn shadows(
         (None, Init::Constructor(n)) => n.clone(),
         _ => String::new(),
     };
-    // Whether file byte `at` lies outside the class around the function,
-    // where neither the class's members nor the function's parameters are
-    // in scope.
-    let before_class = |at: usize| class.is_some_and(|c| at < c);
     // A bare name is the innermost value of that name visible here (its
     // annotation or the class it constructs, else unknown), then a
     // parameter, then a class property, then a value captured from outside
