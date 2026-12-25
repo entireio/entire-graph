@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bnr5b2ysk</task-id>
+<tool-use-id>toolu_01MP7JHDxMUz6J1UNCrorRyA</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bnr5b2ysk.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on c91ca3cf" completed (exit code 0)</summary>
+</task-notification>
