@@ -104,8 +104,9 @@ if command -v cygpath >/dev/null 2>&1; then
 	broken=$(cygpath -m "$broken")
 fi
 if ENTIRE_GRAPH_RUST_BINARY="$broken" "$work/pair/$host" query --repo . \
-	--query "start calls stop" --profile full --format json --no-cache >/dev/null 2>&1; then
+	--query "start calls stop" --profile full --format json --no-cache >/dev/null 2>"$work/stderr"; then
 	fail "a query succeeded although the companion could not load"
 fi
+printf 'release smoke: unloadable companion rejected: %s\n' "$(head -n 1 "$work/stderr")"
 
 printf 'release smoke: %s answered a query through its companion\n' "$version"
