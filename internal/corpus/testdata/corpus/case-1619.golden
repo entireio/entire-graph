@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=35 relations=71 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=35 relations=73 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "crates/app/Cargo.toml" TOML
@@ -59,11 +59,13 @@ symbol Rust:crates/foo-bar/src/lib.rs:function:shared 1-1 "pub fn shared() -> u3
 symbol Rust:crates/foo-bar/src/lib.rs:function:println 2-2 "pub fn println()"
 CALLS Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 type_inferred 0.83 file/symbol
 CALLS Rust:crates/app/src/lib.rs:function:cross -> Rust:crates/foo-bar/src/lib.rs:function:shared import_resolved 0.86 module/symbol
+CALLS Rust:crates/app/src/lib.rs:function:inmacro -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
+CALLS Rust:crates/app/src/lib.rs:function:scoped -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
 CALLS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
 CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.77 file/symbol
 CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/worker.rs:function:gen name_only 0.68 workspace/symbol
 CALLS Rust:crates/app/src/lib.rs:method:Cache.two -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.9 file/symbol
-CALLS Rust:crates/app/src/parser.rs:function:parse -> Rust:crates/app/src/parser/lex.rs:function:scan name_only 0.68 workspace/symbol
+CALLS Rust:crates/app/src/parser.rs:function:parse -> Rust:crates/app/src/parser/lex.rs:function:scan import_resolved 0.86 module/symbol
 CALLS Rust:crates/app/tests/int.rs:function:it -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:members -> external:config:toml/members pattern 0.7 external/config
@@ -128,4 +130,4 @@ SIMILAR_TO Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 -> R
 TESTS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
 TESTS Rust:crates/app/src/lib.rs:function:t -> file:crates/app/src/lib.rs exact 1 module/file
 USES_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
-records sha256 706d1907785d6da9a8067d4d1872c9db637e90c0a351700d130f3d4480088f2c
+records sha256 1c41e990d136190f893f725c4d5348520c99af93b610509be3acf187449ef580

@@ -60,6 +60,69 @@ impl Modules<'_> {
         }
     }
 
+    // The Dart library a file belongs to: the file named by its `part of`,
+    // or the file itself, with the part files that library declares.
+    fn dart_library(&self, f: &File) -> Vec<usize> {
+        fn sites(f: &File) -> Option<&crate::syntax::module_sites::Sites> {
+            f.module_sites.as_deref()
+        }
+        let Some(here) = self.local.file(&f.path) else {
+            return vec![];
+        };
+        let root = sites(f)
+            .and_then(|s| s.part_of.as_deref())
+            .and_then(|spec| self.module_file(f, spec))
+            .unwrap_or(here);
+        let library = &self.inv.files[root];
+        let mut files = vec![root];
+        for spec in sites(library).map_or(&[][..], |s| &s.parts[..]) {
+            if let Some(part) = self.module_file(library, spec) {
+                files.push(part);
+            }
+        }
+        files.sort_unstable();
+        files.dedup();
+        files
+    }
+
+    // Files that can declare `name` as seen through an import of `target`:
+    // its library, and the libraries it re-exports without hiding the name.
+    fn dart_exported(&self, target: usize, name: &str) -> Vec<usize> {
+        let mut out = vec![];
+        let mut queue = vec![target];
+        let mut seen = HashSet::new();
+        while let Some(i) = queue.pop() {
+            if !seen.insert(i) || seen.len() > 32 {
+                continue;
+            }
+            let file = &self.inv.files[i];
+            let library = self.dart_library(file);
+            // A library's own declaration hides a re-exported namesake.
+            let declared = library.iter().any(|&j| {
+                self.inv.files[j]
+                    .symbols
+                    .iter()
+                    .any(|s| s.name == name && s.container_id.is_empty() && !s.local)
+            });
+            out.extend(library);
+            let Some(sites) = file.module_sites.as_deref().filter(|_| !declared) else {
+                continue;
+            };
+            for export in &sites.exports {
+                if export
+                    .filters
+                    .iter()
+                    .all(|(show, names)| *show == names.iter().any(|n| n == name))
+                {
+                    queue.extend(self.module_file(file, &export.spec));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     pub(in crate::edges) fn module_calls<'s>(
         &self,
         f: &File,
@@ -81,6 +144,12 @@ impl Modules<'_> {
         owners.sort_by_key(|s| s.source_start_byte);
         let mut owners = owners.into_iter().peekable();
         let mut enclosing = vec![];
+        let library = (lang == "Dart")
+            .then(|| sites.part_of.as_deref())
+            .flatten()
+            .and_then(|spec| self.module_file(f, spec))
+            .map(|i| &self.inv.files[i])
+            .filter(|l| l.id != f.id);
         for call in &sites.calls {
             let at = call.span.start;
             while let Some(owner) = owners.next_if(|s| s.source_start_byte <= at) {
@@ -120,10 +189,24 @@ impl Modules<'_> {
                 }
                 continue;
             }
-            let visible = sites.imports.iter().filter(|i| i.scope.contains(&at));
+            // A Dart part file sees the imports of the library it belongs to.
+            let visible = sites
+                .imports
+                .iter()
+                .filter(|i| i.scope.contains(&at))
+                .map(|i| (f, i))
+                .chain(library.iter().flat_map(|l| {
+                    l.module_sites
+                        .iter()
+                        .flat_map(move |s| s.imports.iter().map(move |i| (*l, i)))
+                }));
             let name = &call.name;
             let (first, rest) = name.split_once('.').unwrap_or((name, ""));
-            let alias = visible.clone().rev().find(|i| i.alias == first);
+            let found = visible.clone().rev().find(|(_, i)| i.alias == first);
+            let alias = found.map(|(_, i)| i);
+            // An import inherited from the library is outside every scope of
+            // this part file; its offsets belong to the other file.
+            let inherited = found.is_some_and(|(owner, _)| owner.id != f.id);
             let mut selected = vec![];
             let mut excluded = false;
             let shadow = sites
@@ -133,7 +216,9 @@ impl Modules<'_> {
                 .and_then(|declarations| {
                     declarations.iter().rev().find(|local| {
                         local.scope.contains(&at)
-                            && alias.is_none_or(|import| local.scope.start > import.scope.start)
+                            && (inherited
+                                || alias
+                                    .is_none_or(|import| local.scope.start > import.scope.start))
                     })
                 });
             let member = if lang == "Bash" {
@@ -226,17 +311,31 @@ impl Modules<'_> {
                         // same short name. Only the class denotes construction.
                         selected.extend(candidates.clone().filter(|s| s.file_path == f.path));
                     }
+                    if selected.is_empty() && alias.is_none() && lang == "Dart" {
+                        // A library and its parts share one scope.
+                        let library = self.dart_library(f);
+                        selected.extend(
+                            candidates
+                                .clone()
+                                .filter(|s| library.iter().any(|&i| self.path(i) == s.file_path)),
+                        );
+                    }
                     if selected.is_empty() {
-                        for import in
-                            visible.filter(|i| i.alias == alias.map_or("", |i| i.alias.as_str()))
+                        for (owner, import) in visible
+                            .filter(|(_, i)| i.alias == alias.map_or("", |i| i.alias.as_str()))
                         {
                             let root = expected.split('.').next().unwrap_or(expected);
-                            let Some(target) = self.module_file(f, &import.spec) else {
+                            let Some(target) = self.module_file(owner, &import.spec) else {
                                 continue;
+                            };
+                            let files = if lang == "Dart" {
+                                self.dart_exported(target, root)
+                            } else {
+                                vec![target]
                             };
                             let mut matching = candidates
                                 .clone()
-                                .filter(|s| s.file_path == self.path(target));
+                                .filter(|s| files.iter().any(|&i| s.file_path == self.path(i)));
                             if import
                                 .filters
                                 .iter()

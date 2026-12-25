@@ -1199,7 +1199,6 @@ impl<'a> Calls<'a> {
             "Java" => self.java_chains(idx, from, &stripped, emit),
             "Swift" => self.swift_calls(idx, from, &stripped, &vars, &mut calls, emit),
             "PHP" => self.php_calls(idx, from, &stripped, emit),
-            "Rust" if stripped.contains("::") => self.rust_paths(from, &stripped, emit),
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }

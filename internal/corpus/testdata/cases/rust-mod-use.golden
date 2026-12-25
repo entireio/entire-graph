@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=12 relations=25 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=12 relations=26 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/jobs.rs" Rust
@@ -8,7 +8,6 @@ external external:config:toml/edition config "toml/edition"
 external external:config:toml/name config "toml/name"
 external external:config:toml/package config "toml/package"
 external external:config:toml/version config "toml/version"
-external external:import:wrap::Wrapper import "wrap::Wrapper"
 symbol TOML:Cargo.toml:section:package 1-1 "section package"
 symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
@@ -21,9 +20,10 @@ symbol Rust:src/wrap.rs:struct:Wrapper 1-1 "pub struct Wrapper"
 symbol Rust:src/wrap.rs:method:Wrapper.new 3-3 "pub fn new() -> Self" qualified "Wrapper.new" in Rust:src/wrap.rs:struct:Wrapper
 symbol Rust:src/wrap.rs:method:Wrapper.save 4-4 "pub fn save(&self)" qualified "Wrapper.save" in Rust:src/wrap.rs:struct:Wrapper
 symbol Rust:src/wrap.rs:method:Wrapper.helper 5-5 "fn helper(&self)" qualified "Wrapper.helper" in Rust:src/wrap.rs:struct:Wrapper
-CALLS Rust:src/main.rs:function:main -> Rust:src/jobs.rs:function:enqueue name_only 0.68 workspace/symbol
+CALLS Rust:src/main.rs:function:main -> Rust:src/jobs.rs:function:enqueue import_resolved 0.86 module/symbol
 CALLS Rust:src/main.rs:function:main -> Rust:src/main.rs:function:name exact 0.92 file/symbol
 CALLS Rust:src/main.rs:function:main -> Rust:src/main.rs:function:verify exact 0.92 file/symbol
+CALLS Rust:src/main.rs:function:main -> Rust:src/wrap.rs:method:Wrapper.new import_resolved 0.86 module/symbol
 CALLS Rust:src/main.rs:function:main -> Rust:src/wrap.rs:method:Wrapper.save type_inferred 0.77 module/symbol
 CALLS Rust:src/wrap.rs:method:Wrapper.save -> Rust:src/wrap.rs:method:Wrapper.helper type_inferred 0.9 file/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
@@ -45,5 +45,5 @@ DEFINES file:src/wrap.rs -> Rust:src/wrap.rs:method:Wrapper.helper exact 1 file/
 DEFINES file:src/wrap.rs -> Rust:src/wrap.rs:method:Wrapper.new exact 1 file/symbol
 DEFINES file:src/wrap.rs -> Rust:src/wrap.rs:method:Wrapper.save exact 1 file/symbol
 DEFINES file:src/wrap.rs -> Rust:src/wrap.rs:struct:Wrapper exact 1 file/symbol
-IMPORTS file:src/main.rs -> external:import:wrap::Wrapper name_only 0.8 external/external
-records sha256 64aa860e21aa74410ea883660f477d977334edeb9bb7d507f08a68797cdf9604
+IMPORTS file:src/main.rs -> file:src/wrap.rs import_resolved 0.88 module/file
+records sha256 e67d0f3a736ac81a7299ffff45593499d0435458b793fe28cbe83a39695fd6c9

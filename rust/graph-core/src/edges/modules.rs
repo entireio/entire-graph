@@ -462,6 +462,71 @@ impl<'a> Modules<'a> {
             .copied()
     }
 
+    // PHP searches the include path, then the including file's directory.
+    // Without a configured include path, try that directory, then the root.
+    // A ./ or ../ path is relative to the including file only.
+    fn php_include(&self, path: &str, spec: &str) -> Option<usize> {
+        let spec = spec.trim();
+        let lower = spec.to_ascii_lowercase();
+        if !spec.contains('/')
+            && ![".php", ".inc", ".phtml"]
+                .iter()
+                .any(|e| lower.ends_with(e))
+        {
+            return None;
+        }
+        if spec.contains("://") || spec.starts_with('/') {
+            return None;
+        }
+        let near = self.local.file(&clean(directory(path), spec));
+        if spec.starts_with("./") || spec.starts_with("../") {
+            return near;
+        }
+        near.or_else(|| self.local.file(&clean("", spec)))
+    }
+
+    // The file declaring a C# type, else the namespace of that name.
+    pub(super) fn csharp_type(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+        self.csharp
+            .resolve_type(spec)
+            .or_else(|| self.csharp.resolve(spec))
+    }
+
+    pub(super) fn rust_is_child(&self, path: &str, head: &str) -> bool {
+        self.rust.is_child(path, head)
+    }
+
+    // The local file of the Rust module that a whole path names, if any.
+    pub(super) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.rust.module(path, spec)
+    }
+
+    // Files a PHP source includes. Their functions are global once loaded.
+    // Includes are followed transitively, with cycle detection and a bound,
+    // so a namespaced function loaded through another file is not missed.
+    pub(super) fn php_included(&self, f: &File) -> Vec<usize> {
+        let mut found = vec![];
+        let mut seen = HashSet::new();
+        let mut queue = vec![(f.path.as_str(), f.content.as_slice())];
+        while let Some((path, content)) = queue.pop() {
+            if found.len() >= 256 {
+                break;
+            }
+            for spec in imports::php_includes(&String::from_utf8_lossy(content)) {
+                let Some(i) = self.php_include(path, &spec) else {
+                    continue;
+                };
+                let file = &self.inv.files[i];
+                if file.path != f.path && seen.insert(i) {
+                    found.push(i);
+                    queue.push((file.path.as_str(), file.content.as_slice()));
+                }
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
         let ext = extension(path);
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
@@ -482,6 +547,11 @@ impl<'a> Modules<'a> {
             return Some((i, 0.95, "relative import resolved to local file"));
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
+        if ext == "php" {
+            if let Some(i) = self.php_include(path, spec).filter(different) {
+                return Some((i, 0.9, "PHP include resolved to local file"));
+            }
+        }
         match ext {
             "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
                 .packages_by_name

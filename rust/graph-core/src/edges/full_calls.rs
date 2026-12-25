@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 mod direct;
 mod hierarchy;
+mod scope_chain;
 pub(super) use hierarchy::has_bases;
 mod nominal;
 mod python_calls;
@@ -139,7 +140,7 @@ impl Calls<'_> {
         if lang == "Python" {
             self.python_calls(index, from, block, offset, emit);
         } else {
-            self.direct(from, block, emit);
+            self.direct(from, block, offset, emit);
         }
         if let Some(from) = from {
             async_calls(
@@ -347,7 +348,13 @@ impl Calls<'_> {
         targets
     }
 
-    fn direct(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn direct(
+        &self,
+        from: Option<&Symbol>,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
         let template = (lang == "Rust")
@@ -383,6 +390,11 @@ impl Calls<'_> {
             rust = resolver::masked(block);
             for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
                 names.insert(c.get(1).unwrap().as_str(), false);
+            }
+            // Emit path calls before bare names: the first edge to a target
+            // is the one kept, and a path names its module.
+            if let Some(from) = from {
+                self.rust_paths(from, &rust, offset, emit);
             }
         }
         if let Some(extra) = self

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=9 relations=16 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=9 relations=18 partial_failures=0 completeness=ok
 languages Dart=semantic YAML=semantic
 file "lib/lib.dart" Dart
 file "lib/src/part_a.dart" Dart
@@ -12,7 +12,7 @@ symbol Dart:lib/src/part_a.dart:method:Logging.log 6-6 "void log(String m)" qual
 symbol Dart:lib/src/part_a.dart:class:Service 9-16 "class Service with Logging"
 symbol Dart:lib/src/part_a.dart:method:Service.Service 11-11 "Service(this.repo)" qualified "Service.Service" in Dart:lib/src/part_a.dart:class:Service
 symbol Dart:lib/src/part_a.dart:method:Service.run 12-15 "int run()" qualified "Service.run" in Dart:lib/src/part_a.dart:class:Service
-CALLS Dart:lib/lib.dart:method:Repo.load -> Dart:lib/src/part_a.dart:function:helperInPart name_only 0.68 workspace/symbol
+CALLS Dart:lib/lib.dart:method:Repo.load -> Dart:lib/src/part_a.dart:function:helperInPart import_resolved 0.9 module/symbol
 CALLS Dart:lib/src/part_a.dart:method:Service.run -> Dart:lib/src/part_a.dart:method:Logging.log exact 0.92 file/symbol
 CONTAINS Dart:lib/lib.dart:class:Repo -> Dart:lib/lib.dart:method:Repo.load exact 1 file/symbol
 CONTAINS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:method:Service.Service exact 1 file/symbol
@@ -28,4 +28,6 @@ DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.Serv
 DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.run exact 1 file/symbol
 DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:trait:Logging exact 1 file/symbol
 IMPLEMENTS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:trait:Logging exact 0.9 file/symbol
-records sha256 8396e55f61c487b77be37bb14a011d27d5a4cd7967cc607c4cc0169f9e8dabe0
+IMPORTS file:lib/lib.dart -> file:lib/src/part_a.dart import_resolved 0.9 module/file
+IMPORTS file:lib/src/part_a.dart -> file:lib/lib.dart import_resolved 0.9 module/file
+records sha256 d7535013d00459ec3a9536b7bab9bd3b0834bf53a432df975a623d8807a2c0ca

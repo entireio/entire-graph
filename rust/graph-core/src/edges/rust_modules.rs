@@ -9,6 +9,21 @@ pub(super) struct Registry {
     default_crate: String,
     modules: HashMap<String, usize>,
     aliases: HashMap<String, String>,
+    // Out-of-line `mod name;` declarations per declaring file. In Rust 2018
+    // a use path may start with such a child module instead of `self::`.
+    // Keyed by file: src/lib.rs and src/main.rs share a module key but are
+    // separate crates, and a library's child is not in the binary's scope.
+    children: HashMap<String, HashSet<String>>,
+    // Crate root files (lib.rs, main.rs) by path. Both map to the package's
+    // module key, but `crate` in each names its own root.
+    crate_roots: HashMap<String, usize>,
+    // Every file-level `mod name;`, including names that are ambiguous for
+    // the line-based use scan and so left out of `children`.
+    top_modules: HashMap<String, HashSet<String>>,
+    // Child names that a `use` inside an inline module also spells.
+    ambiguous_uses: HashMap<String, HashSet<String>>,
+    // Per crate: dependency name used in code -> package name.
+    renames: HashMap<String, HashMap<String, String>>,
 }
 
 fn join(base: &str, rest: &str) -> String {
@@ -18,10 +33,30 @@ fn join(base: &str, rest: &str) -> String {
     }
 }
 
-fn manifest(content: &str) -> (String, String) {
+fn crate_name(name: &str) -> String {
+    name.trim()
+        .trim_matches(['"', '\''])
+        .to_lowercase()
+        .replace('-', "_")
+}
+
+#[derive(Default)]
+struct Manifest {
+    package: String,
+    lib: String,
+    // Dependency key used in code -> package name, where they differ.
+    renames: HashMap<String, String>,
+    // The same for [workspace.dependencies], which members inherit.
+    workspace_renames: HashMap<String, String>,
+    // Keys declared `name.workspace = true` or `name = { workspace = true }`.
+    inherited: HashSet<String>,
+}
+
+// The package name, the [lib] path, and renamed dependencies: a key that
+// differs from its `package = "..."` is the name the crate's code uses.
+fn manifest(content: &str) -> Manifest {
     let mut section = "";
-    let mut package = String::new();
-    let mut lib = String::new();
+    let mut m = Manifest::default();
     for line in content.lines() {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.starts_with('[') && line.ends_with(']') {
@@ -31,14 +66,69 @@ fn manifest(content: &str) -> (String, String) {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
+        let table = section.trim_matches(['[', ']']).trim();
+        let dependencies = |name: &str| {
+            name == "dependencies"
+                || name.ends_with("-dependencies")
+                || (name.starts_with("target.") && name.ends_with(".dependencies"))
+        };
+        let workspace = |name: &str| name == "workspace.dependencies";
+        if dependencies(table) || workspace(table) {
+            let renames = if workspace(table) {
+                &mut m.workspace_renames
+            } else {
+                &mut m.renames
+            };
+            // nick = { package = "real", ... }
+            if let Some(c) = re!(r#"\bpackage\s*=\s*["']([^"']+)["']"#).captures(value) {
+                renames.insert(crate_name(key), crate_name(&c[1]));
+            }
+            // nick.workspace = true, or nick = { workspace = true }
+            let key = key.trim();
+            let inline = re!(r"\bworkspace\s*=\s*true\b").is_match(value);
+            let dotted = key.strip_suffix(".workspace").map(str::trim);
+            if let Some(name) = dotted.filter(|_| value.trim() == "true") {
+                m.inherited.insert(crate_name(name));
+            } else if inline && dependencies(table) {
+                m.inherited.insert(crate_name(key));
+            }
+            continue;
+        }
+        // [dependencies.nick] workspace = true
+        if key.trim() == "workspace" && value.trim() == "true" {
+            if let Some((parent, name)) = table.rsplit_once('.') {
+                if dependencies(parent) {
+                    m.inherited.insert(crate_name(name));
+                    continue;
+                }
+            }
+        }
+        if key.trim() == "package" {
+            // [dependencies.nick] package = "real"
+            if let Some((parent, name)) = table.rsplit_once('.') {
+                if dependencies(parent) {
+                    m.renames.insert(crate_name(name), crate_name(value));
+                    continue;
+                }
+                if workspace(parent) {
+                    m.workspace_renames
+                        .insert(crate_name(name), crate_name(value));
+                    continue;
+                }
+            }
+        }
         let value = value.trim().trim_matches(['"', '\'']);
-        if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && package.is_empty() {
-            package = value.to_lowercase().replace('-', "_");
-        } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && lib.is_empty() {
-            lib = value.to_owned();
+        if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && m.package.is_empty()
+        {
+            m.package = value.to_lowercase().replace('-', "_");
+        } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && m.lib.is_empty()
+        {
+            m.lib = value.to_owned();
         }
     }
-    (package, lib)
+    m.renames.retain(|alias, real| alias != real);
+    m.workspace_renames.retain(|alias, real| alias != real);
+    m
 }
 
 fn normalize(spec: &str) -> &str {
@@ -82,7 +172,12 @@ pub(in crate::edges) fn rust_bindings(content: &str, bind: &mut dyn FnMut(&str, 
             } else {
                 if !item.is_empty() {
                     let (item, alias) = item.rsplit_once(" as ").unwrap_or((item, ""));
-                    let path = join(&prefix, item.trim());
+                    let mut path = join(&prefix, item.trim());
+                    // Keep the root of `use ::name::...`: it names an extern
+                    // crate, never a child module of the same name.
+                    if expr.starts_with("::") {
+                        path.insert_str(0, "::");
+                    }
                     let path = path.strip_suffix("::self").unwrap_or(&path);
                     let local = if alias.trim().is_empty() {
                         path.rsplit("::").next().unwrap()
@@ -115,25 +210,56 @@ fn relative(current: &str, mut spec: &str) -> String {
 impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
-        for (path, content) in manifest_sources(inv) {
-            if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
-                continue;
-            }
-            let (package, lib) = manifest(&String::from_utf8_lossy(content));
+        let manifests: Vec<_> = manifest_sources(inv)
+            .filter(|(path, _)| *path == "Cargo.toml" || path.ends_with("/Cargo.toml"))
+            .map(|(path, content)| (path, manifest(&String::from_utf8_lossy(content))))
+            .collect();
+        // A member inherits a renamed key from the nearest enclosing
+        // workspace manifest that declares it.
+        let workspace_rename = |dir: &str, name: &str| {
+            manifests
+                .iter()
+                .filter(|(path, m)| {
+                    let root = directory(path);
+                    !m.workspace_renames.is_empty()
+                        && (root.is_empty()
+                            || dir == root
+                            || dir.strip_prefix(root).is_some_and(|r| r.starts_with('/')))
+                })
+                .max_by_key(|(path, _)| path.len())
+                .and_then(|(_, m)| m.workspace_renames.get(name).cloned())
+        };
+        for (path, m) in &manifests {
+            let Manifest {
+                package,
+                lib,
+                renames,
+                inherited,
+                ..
+            } = m;
             if package.is_empty() {
                 continue;
             }
             let dir = directory(path);
+            let mut renames = renames.clone();
+            for name in inherited {
+                if let Some(real) = workspace_rename(dir, name) {
+                    renames.entry(name.clone()).or_insert(real);
+                }
+            }
+            if !renames.is_empty() {
+                this.renames.insert(package.clone(), renames);
+            }
             let root = if lib.is_empty() {
                 clean(dir, "src")
             } else {
-                directory(&clean(dir, &lib)).to_owned()
+                directory(&clean(dir, lib)).to_owned()
             };
             if dir.is_empty() {
                 this.default_crate = package.clone();
             }
             this.crates.insert(package.clone());
-            this.roots.push((format!("{root}/"), package));
+            this.roots.push((format!("{root}/"), package.clone()));
         }
         this.roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
         // Inventory paths are sorted. When both lib.rs and main.rs declare
@@ -147,7 +273,88 @@ impl Registry {
             if !current.is_empty() {
                 this.modules.entry(current.clone()).or_insert(i);
             }
+            // A binary, test, example or bench target is its own crate.
+            if current == package || this.separate_target(&file.path) {
+                this.crate_roots.insert(file.path.clone(), i);
+            }
             let source = String::from_utf8_lossy(&file.content);
+            // A file outside every source root has no module path to extend.
+            let rooted = file.path.starts_with("src/")
+                || this
+                    .roots
+                    .iter()
+                    .any(|(root, _)| file.path.starts_with(root));
+            let masked = (rooted && source.contains("mod ")).then(|| resolver::masked(&source));
+            // Only a file-level `mod name;` is a child of this module. A name
+            // an inline `mod outer { mod name; }` also declares is ambiguous
+            // without the use statement's lexical module, so it stays unresolved.
+            let mut top = HashSet::new();
+            let mut nested = HashSet::new();
+            // Each open brace: its start, and whether it opens an inline module.
+            // This feeds the line-based `use` scan, which has no syntax tree;
+            // path calls use the lexical scope chain instead.
+            let mut blocks: Vec<(usize, bool)> = vec![];
+            let mut inline_top = HashSet::new();
+            let mut spans = vec![];
+            for c in re!(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])|[{}]")
+                .captures_iter(masked.as_deref().unwrap_or_default())
+            {
+                // Only a declaration outside every brace is file-level.
+                let at = c.get(0).unwrap();
+                match (c.get(1), &c[0]) {
+                    (Some(name), _) if &c[2] == ";" => {
+                        if blocks.is_empty() {
+                            &mut top
+                        } else {
+                            &mut nested
+                        }
+                        .insert(name.as_str());
+                    }
+                    (Some(name), _) => {
+                        if blocks.is_empty() {
+                            inline_top.insert(name.as_str());
+                        }
+                        blocks.push((at.start(), true));
+                    }
+                    (None, "{") => blocks.push((at.start(), false)),
+                    _ => {
+                        if let Some((start, true)) = blocks.pop() {
+                            spans.push(start..at.end());
+                        }
+                    }
+                }
+            }
+            // A `use name::...` inside an inline module names that module's
+            // scope, where the file's children are not visible. The use scan
+            // has no position, so such a name resolves nowhere in this file.
+            for c in
+                re!(r"(?m)^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?use[ \t]+([A-Za-z_][A-Za-z0-9_]*)")
+                    .captures_iter(masked.as_deref().unwrap_or_default())
+            {
+                let at = c.get(0).unwrap().start();
+                if top.contains(&c[1])
+                    && spans
+                        .iter()
+                        .any(|span: &std::ops::Range<usize>| span.contains(&at))
+                {
+                    this.ambiguous_uses
+                        .entry(file.path.clone())
+                        .or_default()
+                        .insert(c[1].to_owned());
+                }
+            }
+            if !top.is_empty() || !inline_top.is_empty() {
+                this.top_modules.insert(
+                    file.path.clone(),
+                    top.union(&inline_top).map(|n| (*n).to_owned()).collect(),
+                );
+            }
+            for name in top.difference(&nested) {
+                this.children
+                    .entry(file.path.clone())
+                    .or_default()
+                    .insert((*name).to_owned());
+            }
             for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
                 let (target,_) = this.context(&clean(directory(&file.path),&c[1]));
                 if !target.is_empty() { this.aliases.insert(join(&current,&c[2]),target); }
@@ -176,6 +383,17 @@ impl Registry {
         this
     }
 
+    // A file outside every library source root (tests/, examples/, benches/)
+    // or a binary root under src/bin/ is the root of its own crate.
+    fn separate_target(&self, path: &str) -> bool {
+        let rooted = path.starts_with("src/")
+            || self
+                .roots
+                .iter()
+                .any(|(root, _)| path.starts_with(root.as_str()));
+        !rooted || re!(r"(?:^|/)src/bin/(?:[^/]+\.rs|[^/]+/main\.rs)$").is_match(path)
+    }
+
     fn context(&self, path: &str) -> (String, &str) {
         let Some((rel, package)) = self
             .roots
@@ -202,16 +420,84 @@ impl Registry {
         )
     }
 
+    // Whether the file declares a top-level module of this name.
+    pub fn is_child(&self, path: &str, head: &str) -> bool {
+        self.top_modules
+            .get(path)
+            .is_some_and(|children| children.contains(head))
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
+        self.lookup(path, spec, false)
+    }
+
+    // The file of the module a path names, without dropping trailing
+    // segments: a missing module never falls back to an ancestor.
+    pub fn module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.lookup(path, spec, true)
+    }
+
+    fn lookup(&self, path: &str, spec: &str, exact: bool) -> Option<usize> {
         if self.modules.is_empty() {
             return None;
         }
+        // `::name` is an extern crate in Rust 2018, never a child module.
+        let absolute = spec.trim_start().starts_with("::");
         let spec = normalize(spec);
         let (current, package) = self.context(path);
-        let mut key = match spec.split_once("::").unwrap_or((spec, "")) {
-            ("crate", rest) => join(package, rest),
-            ("self" | "super", _) if spec.contains("::") => relative(&current, spec),
-            (head, _) if self.crates.contains(head) => spec.to_owned(),
+        let (head, rest) = spec.split_once("::").unwrap_or((spec, ""));
+        // A declared child module is local, ahead of any crate name. A
+        // dependency key that renames a package means only that package.
+        let renamed = self.renames.get(package).and_then(|r| r.get(head));
+        let mut key = match head {
+            // In a separate target `crate` is that file; its submodules are
+            // not mapped, so an exact lookup below it has no answer.
+            "crate" if exact && self.separate_target(path) => {
+                return if rest.is_empty() {
+                    self.crate_roots.get(path).copied()
+                } else {
+                    None
+                };
+            }
+            "crate" => join(package, rest),
+            "self" if rest.is_empty() => current.clone(),
+            "super" if rest.is_empty() => current.rsplit_once("::").map_or("", |p| p.0).to_owned(),
+            "self" | "super" if spec.contains("::") => relative(&current, spec),
+            _ if !exact
+                && !absolute
+                && self
+                    .ambiguous_uses
+                    .get(path)
+                    .is_some_and(|names| names.contains(head)) =>
+            {
+                return None
+            }
+            _ if !absolute
+                && self
+                    .children
+                    .get(path)
+                    .is_some_and(|children| children.contains(head)) =>
+            {
+                join(&current, spec)
+            }
+            // A file-level module of this name that is also declared inside a
+            // block is ambiguous here, but it still is not a crate.
+            _ if !absolute
+                && self
+                    .top_modules
+                    .get(path)
+                    .is_some_and(|names| names.contains(head)) =>
+            {
+                return None
+            }
+            _ if renamed.is_some() => {
+                let real = renamed?;
+                if !self.crates.contains(real) {
+                    return None;
+                }
+                join(real, rest)
+            }
+            _ if self.crates.contains(head) => spec.to_owned(),
             _ => return None,
         };
         let mut seen = HashSet::new();
@@ -219,6 +505,13 @@ impl Registry {
         // prefix, finally remove an item name and try its enclosing module.
         for _ in 0..256 {
             if let Some(&i) = self.modules.get(&key) {
+                // Only `crate`, `self` or `super` name the importing root; the
+                // package name from main.rs is the library crate.
+                if key == package && matches!(head, "crate" | "self" | "super") {
+                    if let Some(&own) = self.crate_roots.get(path) {
+                        return Some(own);
+                    }
+                }
                 return Some(i);
             }
             if key.is_empty() || !seen.insert(key.clone()) {
@@ -235,6 +528,8 @@ impl Registry {
             }
             if let Some(next) = expanded.filter(|next| *next != key) {
                 key = next;
+            } else if exact {
+                return None;
             } else {
                 let (parent, _) = key.rsplit_once("::")?;
                 key.truncate(parent.len());
