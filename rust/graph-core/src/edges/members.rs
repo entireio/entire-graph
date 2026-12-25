@@ -15,6 +15,11 @@ pub(super) fn resolve<'a>(
     emit: &mut dyn FnMut(Relation),
 ) -> Vec<Diagnostic> {
     let (constants, mut failures) = constants(inv);
+    // Files by path, and each file's base lists read once from its parse
+    // tree and shared by every pass; None inside for a parse that ran out
+    // of time, reported once.
+    let by_path: HashMap<&str, &File> = inv.files.iter().map(|f| (f.path.as_str(), f)).collect();
+    let base_lists: std::cell::RefCell<HashMap<&str, Option<Vec<BaseList>>>> = Default::default();
     // Every declared member by (container ID, name), for lookups that stop
     // at the nearest type declaring a name.
     let mut declared: HashMap<(&str, &str), Vec<&Symbol>> = HashMap::new();
@@ -47,7 +52,8 @@ pub(super) fn resolve<'a>(
     files.sort_unstable_by_key(|f| &f.path);
     for f in files {
         let mut pass = Pass::new(f, modules, all, annotations, &constants);
-        pass.inv = Some(inv);
+        pass.files = Some(&by_path);
+        pass.base_lists = Some(&base_lists);
         pass.declared = Some(&declared);
         failures.extend(pass.run(inv.scope_timeout.as_ref(), emit));
     }
@@ -173,6 +179,7 @@ fn scope_timeout(path: &str, budget: Option<&(u64, String)>, skipped: &str) -> D
 type BaseList = (std::ops::Range<usize>, Vec<std::ops::Range<usize>>);
 
 // What a type declares under a name, its own or inherited.
+#[derive(Clone, Copy)]
 enum Member<'a> {
     // A constant: the read is of it.
     Constant(&'a Symbol),
@@ -205,11 +212,12 @@ struct Pass<'p, 'a> {
     field_index: HashMap<&'a str, Vec<(usize, usize)>>,
     // Field and property symbols by (container ID, name), built once.
     members: Option<HashMap<(&'a str, &'a str), &'a Symbol>>,
-    // The inventory, for the base lists of types in other files, and each
-    // file's base lists read from its parse tree.
-    inv: Option<&'a Inventory>,
+    // Files by path and their shared base lists, for the bases of types in
+    // any file, and the walks already made, by (type ID, name).
+    files: Option<&'p HashMap<&'a str, &'a File>>,
+    base_lists: Option<&'p std::cell::RefCell<HashMap<&'a str, Option<Vec<BaseList>>>>>,
     declared: Option<&'p HashMap<(&'a str, &'a str), Vec<&'a Symbol>>>,
-    bases: HashMap<&'a str, Option<Vec<BaseList>>>,
+    walked: HashMap<(&'a str, String), Member<'a>>,
     scopes: Option<Option<crate::syntax::lexical::Scopes>>,
     budget: Option<&'a (u64, String)>,
     failures: Vec<Diagnostic>,
@@ -248,9 +256,10 @@ impl<'p, 'a> Pass<'p, 'a> {
             fields: None,
             field_index: HashMap::new(),
             members: None,
-            inv: None,
+            files: None,
+            base_lists: None,
             declared: None,
-            bases: HashMap::new(),
+            walked: HashMap::new(),
             scopes: None,
             budget: None,
             failures: Vec::new(),
@@ -1549,6 +1558,21 @@ impl<'p, 'a> Pass<'p, 'a> {
         if depth > 8 || !seen.insert(ty.id.as_str()) {
             return Member::Nothing;
         }
+        if let Some(&known) = self.walked.get(&(ty.id.as_str(), name.to_owned())) {
+            return known;
+        }
+        let found = self.walk_members(ty, name, depth, seen);
+        self.walked.insert((ty.id.as_str(), name.to_owned()), found);
+        found
+    }
+
+    fn walk_members(
+        &mut self,
+        ty: &'a Symbol,
+        name: &str,
+        depth: usize,
+        seen: &mut HashSet<&'a str>,
+    ) -> Member<'a> {
         let all = self.all;
         let direct: Vec<&'a Symbol> = self
             .declared
@@ -1575,8 +1599,12 @@ impl<'p, 'a> Pass<'p, 'a> {
         if direct.iter().any(|m| counts(m)) {
             return Member::Other;
         }
+        // Without the base lists, an inherited member may hide the name.
+        let Some(bases) = self.bases_of(ty) else {
+            return Member::Other;
+        };
         let mut found = Member::Nothing;
-        for base in self.bases_of(ty) {
+        for base in bases {
             let leaf = base.rsplit(['.', ':', '\\']).next().unwrap_or(base).trim();
             let candidates: Vec<&'a Symbol> = all
                 .get(leaf)
@@ -1587,6 +1615,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let candidates = self.narrow(ty, base, candidates);
             let several = candidates.len() > 1;
             for candidate in candidates {
                 match self.member_of(candidate, name, depth + 1, seen) {
@@ -1603,28 +1632,91 @@ impl<'p, 'a> Pass<'p, 'a> {
         found
     }
 
-    // The base types `ty` names, read from its file's parse tree.
-    fn bases_of(&mut self, ty: &'a Symbol) -> Vec<&'a str> {
-        let Some(inv) = self.inv else {
-            return Vec::new();
+    // The base types `ty` names, read from its file's parse tree; None when
+    // that parse ran out of time, which is reported once per file.
+    fn bases_of(&mut self, ty: &'a Symbol) -> Option<Vec<&'a str>> {
+        let (Some(files), Some(lists)) = (self.files, self.base_lists) else {
+            return Some(Vec::new());
         };
-        let Some(file) = inv.files.iter().find(|f| f.path == ty.file_path) else {
-            return Vec::new();
+        let Some(&file) = files.get(ty.file_path.as_str()) else {
+            return Some(Vec::new());
         };
         let budget = self.budget;
-        let lists = self
-            .bases
-            .entry(file.path.as_str())
-            .or_insert_with(|| crate::syntax::field_types::bases(file, budget));
+        let mut lists = lists.borrow_mut();
+        let entry = lists.entry(file.path.as_str()).or_insert_with(|| {
+            let parsed = crate::syntax::field_types::bases(file, budget);
+            if parsed.is_none() && matches!(file.language.as_str(), "Java" | "C#" | "PHP") {
+                self.failures.push(scope_timeout(
+                    &file.path,
+                    budget,
+                    "inherited constant lookup",
+                ));
+            }
+            parsed
+        });
         let text =
             |r: &std::ops::Range<usize>| std::str::from_utf8(file.content.get(r.clone())?).ok();
         let range = ty.source_start_byte..ty.source_end_byte.max(ty.source_start_byte + 1);
-        lists
+        match entry {
+            None if matches!(file.language.as_str(), "Java" | "C#" | "PHP") => None,
+            None => Some(Vec::new()),
+            Some(lists) => Some(
+                lists
+                    .iter()
+                    .find(|(n, _)| range.contains(&n.start) && text(n) == Some(ty.name.as_str()))
+                    .map(|(_, bases)| bases.iter().filter_map(text).collect())
+                    .unwrap_or_default(),
+            ),
+        }
+    }
+
+    // The types a base spelling in `ty`'s declaration can name. A qualified
+    // spelling names the type whose full name ends with it. A bare spelling
+    // that several types share names one in `ty`'s file, else one in `ty`'s
+    // package or namespace; otherwise all stay, and the caller treats the
+    // base as unknown.
+    fn narrow(&self, ty: &Symbol, base: &str, candidates: Vec<&'a Symbol>) -> Vec<&'a Symbol> {
+        let index = &self.modules.type_imports;
+        let norm = |n: &str| n.trim_start_matches('\\').replace('\\', ".");
+        let base = norm(base.trim());
+        if base.contains('.') {
+            return candidates
+                .into_iter()
+                .filter(|c| {
+                    index
+                        .full_name(&c.id)
+                        .map(norm)
+                        .is_some_and(|full| full == base || full.ends_with(&format!(".{base}")))
+                })
+                .collect();
+        }
+        if candidates.len() < 2 {
+            return candidates;
+        }
+        let local: Vec<_> = candidates
             .iter()
-            .flatten()
-            .find(|(n, _)| range.contains(&n.start) && text(n) == Some(ty.name.as_str()))
-            .map(|(_, bases)| bases.iter().filter_map(text).collect())
-            .unwrap_or_default()
+            .copied()
+            .filter(|c| c.file_path == ty.file_path)
+            .collect();
+        if local.len() == 1 {
+            return local;
+        }
+        let namespace = |s: &Symbol| {
+            index
+                .full_name(&s.id)
+                .map(norm)
+                .and_then(|full| full.rsplit_once('.').map(|(ns, _)| ns.to_owned()))
+        };
+        let own = namespace(ty);
+        let same: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|c| own.is_some() && namespace(c) == own)
+            .collect();
+        if same.len() == 1 {
+            return same;
+        }
+        candidates
     }
 
     // A bare Go name reads a constant of its own package.

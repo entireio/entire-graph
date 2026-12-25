@@ -615,6 +615,23 @@ mod tests {
         );
     }
 
+    // A base-list parse past its budget answers None, which the lookup
+    // treats as an unknown base.
+    #[test]
+    fn bases_time_out_to_none() {
+        let mut src = String::new();
+        for i in 0..2000 {
+            src.push_str(&format!("class A{i} extends B{i} {{}}\n"));
+        }
+        let file = File {
+            path: "A.java".into(),
+            language: "Java".into(),
+            content: src.into_bytes(),
+            ..Default::default()
+        };
+        assert!(bases(&file, Some(&(1, "1us".into()))).is_none());
+    }
+
     #[test]
     fn typescript_csharp_and_java_names_are_not_types() {
         let ts = "import * as ns from './c';\nclass Order {\n  a: ns.Customer;\n  b: (Customer: number) => Invoice;\n  c: { Customer: number };\n}\n";

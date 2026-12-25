@@ -24,6 +24,14 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			nobody:  []string{"Inner.read", "Derived.read", "Own.read"},
 		},
 		{
+			fixture: "java-bases", args: []string{"--symbol", "LIMIT", "--file", "a/Base.java"},
+			readers: []string{"C.read", "D.read"},
+		},
+		{
+			fixture: "java-bases", args: []string{"--symbol", "LIMIT", "--file", "b/Base.java"},
+			nobody: []string{"C.read", "D.read"},
+		},
+		{
 			fixture: "csharp", args: []string{"--symbol", "Limit", "--line", "10"},
 			readers: []string{"Free.Read"},
 			nobody:  []string{"Inner.Read", "Prop.Read", "Method.Read", "Derived.Read", "Nested.Read"},
