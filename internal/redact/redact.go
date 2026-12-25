@@ -434,7 +434,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		// The password of a (user, password) pair under an auth keyword,
 		// auth=(user, "…"), 'auth' => ['admin', '…'], or of a basic-auth
 		// constructor, HTTPBasicAuth("user", "…"), req.SetBasicAuth(user, "…").
-		if authPassword(text, i, closes) {
+		if authPassword(text, i, closes) || state.authArgument(i) {
 			before = "password = "
 		}
 		// The key being read, and the key of an object entry
@@ -1080,6 +1080,100 @@ func authPassword(text string, i int, closes bool) bool {
 		return closes && authKeyword(head)
 	}
 	return false
+}
+
+// authArgument reports whether the literal at i sits, at any depth, inside
+// the password of a (user, password) pair: the second argument of a
+// basic-auth constructor (HTTPBasicAuth("admin", str("…"))) or the second
+// and last element of a pair under an auth keyword (auth=(user, f("…"))),
+// as the Rust engine names that whole argument. It reads the enclosing
+// brackets within maxBinding bytes, eight at most.
+func (state *scanState) authArgument(i int) bool {
+	text := state.text
+	for at, seen := len(state.stack)-1, 0; at >= 0 && seen < 8; at, seen = at-1, seen+1 {
+		open := state.openers[state.stack[at]].pos
+		if i-open > maxBinding {
+			return false
+		}
+		if text[open] != '(' && text[open] != '[' {
+			continue
+		}
+		// The callee or keyword window and the arguments up to the literal.
+		*state.steps += min(open, maxBinding) + (i - open)
+		head := strings.TrimRight(text[max(0, open-maxBinding):open], " \t")
+		before, inside := topLevelCommas(text[open+1 : i])
+		if !inside || before != 1 {
+			continue
+		}
+		if text[open] == '(' && authCallee(trailingIdentifier(head)) {
+			return true
+		}
+		if authKeyword(head) {
+			// The pair ends after this element: no further element follows.
+			*state.steps += min(len(text)-i, maxBinding)
+			if after, closed := topLevelCommasToClose(text[i:min(len(text), i+maxBinding)]); closed && after == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// topLevelCommas counts the commas outside nested brackets and quotes in
+// text; inside is false when text closes the bracket it starts in.
+func topLevelCommas(text string) (int, bool) {
+	commas, depth := 0, 0
+	for k := 0; k < len(text); k++ {
+		switch c := text[k]; c {
+		case '"', '\'', '`':
+			end := closingQuote(text, k+1, c)
+			if end < 0 {
+				return commas, true
+			}
+			k = end
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return commas, false
+			}
+			depth--
+		case ',':
+			if depth == 0 {
+				commas++
+			}
+		}
+	}
+	return commas, true
+}
+
+// topLevelCommasToClose counts the commas outside nested brackets before the
+// bracket text sits in closes; closed is false when it does not close in
+// text. A trailing comma right before the close is not counted.
+func topLevelCommasToClose(text string) (int, bool) {
+	commas, depth := 0, 0
+	for k := 0; k < len(text); k++ {
+		switch c := text[k]; c {
+		case '"', '\'', '`':
+			end := closingQuote(text, k+1, c)
+			if end < 0 {
+				return commas, false
+			}
+			k = end
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return commas, true
+			}
+			depth--
+		case ',':
+			if depth == 0 && strings.TrimLeft(text[k+1:], " \t\r\n") != "" && strings.IndexByte(")]", strings.TrimLeft(text[k+1:], " \t\r\n")[0]) < 0 {
+				commas++
+			}
+		}
+	}
+	return commas, false
 }
 
 // oneElement reports whether text holds no top-level comma: one element of
