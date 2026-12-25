@@ -624,6 +624,12 @@ impl Calls<'_> {
                 !(bound.java_on_demand || lang == "Java")
                     || is_type(s)
                     || s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
+                        // A Kotlin companion's `@JvmStatic` member is a static
+                        // of the enclosing class: K.Companion.foo is K.foo.
+                        let owner = match owner.rsplit_once('.') {
+                            Some((outer, "Companion")) if s.language == "Kotlin" => outer,
+                            _ => owner,
+                        };
                         let owner = owner.rsplit('.').next().unwrap_or(owner);
                         bound
                             .raw

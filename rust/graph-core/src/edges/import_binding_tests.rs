@@ -1763,3 +1763,25 @@ fn java_package_access_is_checked_at_every_inheritance_step() {
         );
     }
 }
+
+#[test]
+fn java_static_import_of_a_kotlin_companion_member() {
+    let rows = graph(&[
+        (
+            "src/main/kotlin/p/K.kt",
+            "package p\n\nclass K {\n    companion object {\n        @JvmStatic fun foo(): Int = 1\n    }\n}\n",
+        ),
+        (
+            "src/main/kotlin/p/Other.kt",
+            "package p\n\nclass Other {\n    companion object {\n        @JvmStatic fun foo(): Int = 2\n    }\n}\n",
+        ),
+        (
+            "src/main/java/app/App.java",
+            "package app;\n\nimport static p.K.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/main/java/app/App.java:App.go"),
+        ["CALLS src/main/java/app/App.java:App.go -> src/main/kotlin/p/K.kt:K.Companion.foo"]
+    );
+}
