@@ -124,9 +124,8 @@ cache. CI additionally runs the POSIX shell suite
   review split from behavior changes.
 - Describe how you verified the change, including the command you ran. A claim
   with no command behind it will be asked for one.
-- Report security-relevant findings through
-  [GitHub Issues](https://github.com/entireio/entire-graph/issues) if they are
-  already public, and privately to the maintainers if they are not.
+- Report a suspected vulnerability privately as described in
+  [SECURITY.md](SECURITY.md), not in a public issue.
 
 ## Repository orientation
 

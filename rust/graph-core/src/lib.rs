@@ -5,6 +5,8 @@ mod c;
 #[cfg(test)]
 mod declaration_tests;
 mod dotnet;
+// Not yet converted to the crate-wide unwrap lint (see [lints] in Cargo.toml).
+#[allow(clippy::unwrap_used)]
 mod edges;
 mod encoding;
 mod fallback;
@@ -20,6 +22,8 @@ mod raw;
 mod similarity;
 mod stream;
 mod symbols;
+// Not yet converted to the crate-wide unwrap lint (see [lints] in Cargo.toml).
+#[allow(clippy::unwrap_used)]
 mod syntax;
 mod unicode;
 mod yaml;
@@ -176,7 +180,9 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
             }));
         }
         for t in tasks {
-            let (w, r) = t.join().unwrap();
+            let (w, r) = t
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
             warnings.extend(w);
             retry.extend(r);
         }

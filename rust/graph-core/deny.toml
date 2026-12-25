@@ -1,0 +1,44 @@
+# cargo-deny policy for the Rust engine. The security workflow runs
+# `cargo deny check` against this file on every pull request, every push to
+# main and weekly, and proves with scripts/cargo-deny-canary.py that a seeded
+# advisory and a seeded licence fail it.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every RustSec advisory fails the check: vulnerabilities, unmaintained and
+# unsound crates, and yanked versions. An accepted advisory goes in `ignore`
+# with its ID and a reason.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licences compatible with the release archives, whose NOTICES-RUST carries
+# each crate's licence text.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+[licenses.private]
+# The engine crate itself is `publish = false` and carries no licence field.
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Dependencies come from crates.io only: no other registry, no git source.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

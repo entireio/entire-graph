@@ -125,7 +125,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             .text
             .rsplit(':')
             .next()
-            .unwrap()
+            .unwrap_or_default()
             .to_ascii_lowercase();
         // Descend into executable top-level wrappers in source order.
         // The scan ignores closing tokens, so this needs no recursion.

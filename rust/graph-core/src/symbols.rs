@@ -212,7 +212,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
-            (owner, e.name.rsplit('.').next().unwrap())
+            (owner, e.name.rsplit('.').next().unwrap_or_default())
         };
         let container_id = owner
             .map(|j| {
@@ -284,7 +284,7 @@ fn directory(path: &str) -> &str {
 pub fn registration_aliases(inv: &mut Inventory) {
     use std::{collections::BTreeSet, sync::LazyLock};
     static HANDLER: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#).unwrap()
+        regex::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#).expect("static pattern")
     });
     let mut aliases = HashMap::<String, BTreeSet<String>>::new();
     for file in &inv.files {

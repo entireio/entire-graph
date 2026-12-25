@@ -271,7 +271,7 @@ If your task is modifying this repository (not just using it), the build/test su
 ```sh
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + the Go tests CI runs + Rust tests + build
+mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
 ```
 
 `check` runs the Go tests CI runs and no more: the plain suite (`test`), the

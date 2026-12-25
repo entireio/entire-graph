@@ -250,7 +250,12 @@ impl<W: Write> Stream<W> {
             }
         }
         for (id, source) in &records {
-            let (kind, value) = id["external:".len()..].split_once(':').unwrap();
+            let Some((kind, value)) = id
+                .strip_prefix("external:")
+                .and_then(|rest| rest.split_once(':'))
+            else {
+                continue;
+            };
             let mut row = External {
                 record_type: "external",
                 id,

@@ -38,14 +38,15 @@ H = "tools/ci-bench/windows-production"
 
 # The contract names which action each step runs and how it must be pinned, not
 # which release: a version bump (Dependabot's or anyone's) is not a change to the
-# test path. `<version>` accepts a full release tag (`v7.0.1`) or a commit SHA,
-# never a moving ref such as `v7` or `main`. `<sha>` accepts only a 40-character
-# commit SHA, for the actions that move artifacts and caches between jobs.
+# test path. `<sha>` accepts only a 40-character commit SHA, never a tag or a
+# branch, which can be moved to other code after review; every action in the
+# repository is pinned so (scripts/check-action-pins.py). `<version>` would
+# also accept a full release tag (`v7.0.1`); no step uses it any more.
 VERSION = "<version>"
 SHA = "<sha>"
-CHECKOUT = f"actions/checkout@{VERSION}"
-SETUP_GO = f"actions/setup-go@{VERSION}"
-SETUP_PYTHON = f"actions/setup-python@{VERSION}"
+CHECKOUT = f"actions/checkout@{SHA}"
+SETUP_GO = f"actions/setup-go@{SHA}"
+SETUP_PYTHON = f"actions/setup-python@{SHA}"
 UPLOAD = f"actions/upload-artifact@{SHA}"
 DOWNLOAD = f"actions/download-artifact@{SHA}"
 CACHE = SHA
@@ -632,13 +633,16 @@ def replace_every(pattern, new):
 
 
 # Edits to action references that are not a change to the test path: a newer
-# release tag, a newer commit, or a tag tightened to a commit.
+# commit for the same action.
 ACCEPTED_ACTION_BUMPS = [
-    ("setup-python release bump", replace_every(r"actions/setup-python@v\d+\.\d+\.\d+", "actions/setup-python@v99.1.2")),
-    ("checkout release bump", replace_every(r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@v99.0.0")),
-    ("setup-go release bump", replace_every(r"actions/setup-go@v\d+\.\d+\.\d+", "actions/setup-go@v99.0.0")),
-    ("checkout tightened to a commit", replace_every(
-        r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@" + "ab" * 20 + " # v99.0.0"
+    ("setup-python commit bump", replace_every(
+        r"actions/setup-python@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-python@" + "12" * 20 + " # v99.1.2"
+    )),
+    ("checkout commit bump", replace_every(
+        r"actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/checkout@" + "ab" * 20 + " # v99.0.0"
+    )),
+    ("setup-go commit bump", replace_every(
+        r"actions/setup-go@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-go@" + "34" * 20 + " # v99.0.0"
     )),
     ("download-artifact commit bump", replace_every(
         r"actions/download-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/download-artifact@" + "cd" * 20 + " # v99.0.0"
@@ -829,9 +833,18 @@ def workflow_mutations():
             r"actions/download-artifact@", "someone-else/download-artifact@"
         )),
         ("checkout swapped for another action", replace_every(r"actions/checkout@", "actions/checkout-fork@")),
-        ("checkout on a moving major tag", replace_every(r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@v7")),
-        ("setup-go on a branch", replace_every(r"actions/setup-go@v\d+\.\d+\.\d+", "actions/setup-go@main")),
-        ("setup-python without a ref", replace_every(r"actions/setup-python@v\d+\.\d+\.\d+", "actions/setup-python")),
+        ("checkout on a moving major tag", replace_every(
+            r"actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/checkout@v7"
+        )),
+        ("checkout unpinned to its release tag", replace_every(
+            r"actions/checkout@[0-9a-f]{40} # (v\d+\.\d+\.\d+)", r"actions/checkout@\1"
+        )),
+        ("setup-go on a branch", replace_every(
+            r"actions/setup-go@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-go@main"
+        )),
+        ("setup-python without a ref", replace_every(
+            r"actions/setup-python@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-python"
+        )),
     ]
     return mutations
 

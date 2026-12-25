@@ -45,20 +45,21 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         return result;
     }
     let lines: Vec<_> = text.split('\n').collect();
-    let filename = path.rsplit('/').next().unwrap();
+    let filename = path.rsplit('/').next().unwrap_or(path);
     let stem = filename.rsplit_once('.').map_or(filename, |x| x.0);
     if matches!(lang, "Vue" | "Svelte") {
-        out.push(simple(
+        let component = simple(
             "component",
             stem,
             &format!("{lang} component {stem}"),
             1,
             lines.len(),
             stem,
-        ));
+        );
         if lang == "Vue" {
-            return vue::component(path, src, out.pop().unwrap());
+            return vue::component(path, src, component);
         }
+        out.push(component);
         return result;
     }
     match lang {
@@ -120,20 +121,21 @@ pub fn parse(path: &str, lang: &str, src: &[u8]) -> Parsed {
         "JSON" | "JSON5" | "TOML" | "Make" | "Kustomize" | "CSS" | "XML" => {}
         _ => {
             let base = if stem.is_empty() { filename } else { stem };
-            out.push(simple(
+            let document = simple(
                 "document",
                 base,
                 &format!("{} document {base}", lang.to_lowercase()),
                 1,
                 lines.len(),
                 &text,
-            ));
+            );
+            if lang == "Razor" {
+                return templates::razor(path, &text, document);
+            }
+            out.push(document);
             if matches!(lang, "Visual Basic .NET" | "MSBuild Project" | "XAML") {
                 crate::dotnet::parse(path, lang, &text, &mut result);
                 return result;
-            }
-            if lang == "Razor" {
-                return templates::razor(path, &text, out.pop().unwrap());
             }
             if lang == "GraphQL" {
                 graphql::fields(&text, out);

@@ -121,7 +121,9 @@ impl Source {
 
     fn close_to(&mut self, depth: usize, end: usize) {
         while self.stack.len() > depth {
-            let symbol = self.stack.pop().unwrap();
+            let Some(symbol) = self.stack.pop() else {
+                break;
+            };
             while self
                 .blocks
                 .last()

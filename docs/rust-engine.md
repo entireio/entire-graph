@@ -109,6 +109,16 @@ detector, which outlasts the 30-minute package limit on an 8-core machine.
 After changing Go code that shares state across goroutines, also run
 `mise run test:race`.
 
+The engine parses files it does not control, so `Cargo.toml` denies
+Clippy's `unwrap_used` in non-test code: handle the missing case, or
+state the invariant with `expect("...")`. `mise run lint:rust` (part of
+`check`) enforces it. The `edges` and `syntax` modules are not yet
+converted and carry an `allow` at their `mod` declarations in `lib.rs`.
+The security workflow also runs `cargo deny` against
+`rust/graph-core/deny.toml` for advisories, licences and sources, and
+`scripts/cargo-deny-canary.py` proves the policy fails on a seeded
+advisory and a seeded licence.
+
 Without mise, build the companion and CLI in the repository root. Test
 binaries live in temporary directories, so pass an absolute path to the
 trusted companion for direct Go tests. On Windows append `.exe`.

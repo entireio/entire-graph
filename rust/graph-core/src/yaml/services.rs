@@ -57,7 +57,8 @@ pub(super) fn relations(
             }
             let Some((level, key)) = parent else { continue };
             let value = if level == depth {
-                pair.unwrap().1
+                let Some((_, value)) = pair else { continue };
+                value
             } else if let Some(v) = line.trim().strip_prefix('-') {
                 unquote(v)
             } else if let Some((k, v)) = pair {
@@ -81,7 +82,7 @@ pub(super) fn relations(
             }
             match key {
                 "environment" => {
-                    let v = unquote(value.split('=').next().unwrap());
+                    let v = unquote(value.split('=').next().unwrap_or_default());
                     if !v.is_empty() {
                         env.insert(v);
                     }
@@ -133,12 +134,14 @@ pub(super) fn relations(
             "compose_service",
             false,
         ));
-        static IMAGE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r#"(?im)^\s*image:\s*["']?([^"'\s#]+)"#).unwrap());
+        static IMAGE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"(?im)^\s*image:\s*["']?([^"'\s#]+)"#).expect("static pattern")
+        });
         let block = lines.join("\n");
         for image in IMAGE
             .captures_iter(&block)
-            .map(|c| c.get(1).unwrap().as_str())
+            .filter_map(|c| c.get(1))
+            .map(|m| m.as_str())
             .collect::<BTreeSet<_>>()
         {
             emit(external(
@@ -180,6 +183,6 @@ fn reference(value: &str) -> &str {
             .unwrap_or(value)
             .split(':')
             .next()
-            .unwrap(),
+            .unwrap_or_default(),
     )
 }

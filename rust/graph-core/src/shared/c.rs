@@ -350,7 +350,10 @@ fn functions(lines: &[&[u8]], out: &mut Vec<Entity>, stop: &Stop) {
             }
             pending.extend_from_slice(text);
             if line.contains(&b'{') {
-                let brace = pending.iter().position(|&c| c == b'{').unwrap();
+                let brace = pending
+                    .iter()
+                    .position(|&c| c == b'{')
+                    .unwrap_or(pending.len());
                 if let Some(name) = function_name(trim(&pending[..brace])) {
                     let end = end_line(lines, i, true, stop);
                     out.push(Entity {

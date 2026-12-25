@@ -221,7 +221,8 @@ pub(crate) fn member_syntax(text: &str) -> std::borrow::Cow<'_, [u8]> {
 }
 
 pub(crate) fn member_code(text: &str) -> String {
-    String::from_utf8(mask_csharp(text, true)).unwrap()
+    String::from_utf8(mask_csharp(text, true))
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 fn block_end(text: &str, mut i: usize) -> usize {
@@ -279,8 +280,8 @@ fn component_tag<'a>(
 ) -> Option<(usize, bool)> {
     let s = &text[pos..];
     let tag = re!(r#"^<([A-Za-z][\w.-]*)(?:\s+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>"#).captures(s)?;
-    let name = tag.get(1).unwrap().as_str();
-    let end = pos + tag.get(0).unwrap().end();
+    let name = tag.get(1)?.as_str();
+    let end = pos + tag.get_match().end();
     if name.as_bytes()[0].is_ascii_uppercase() {
         visit(pos, Site::Component(name));
     }
@@ -489,7 +490,7 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
         } else if let Some(d) =
             re!(r"^@(using|inject|model)[ \t]+([\w.]+)(?:<[^>\n]*>)?(?:[ \t]+(\w+))?").captures(s)
         {
-            let target = d.get(2).unwrap().as_str();
+            let target = d.get(2).map_or("", |m| m.as_str());
             match &d[1] {
                 "using" => visit(pos, Site::Using(target)),
                 "model" => visit(pos, Site::Type(target, "Model")),
@@ -499,7 +500,7 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
                     }
                 }
             }
-            pos += d.get(0).unwrap().end();
+            pos += d.get_match().end();
         } else {
             pos += implicit_expression(s);
         }
@@ -509,7 +510,7 @@ pub(crate) fn scan<'a>(lang: &str, text: &'a str, mut visit: impl FnMut(usize, S
 fn liquid<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
     let mut pos = 0;
     while let Some(tag) = re!(r"(?s)\{\{.*?\}\}|\{%-?(.*?)-?%\}").captures_at(text, pos) {
-        let span = tag.get(0).unwrap();
+        let span = tag.get_match();
         pos = span.end();
         let Some(body) = tag.get(1) else { continue };
         let body = body.as_str().trim();
@@ -530,7 +531,7 @@ fn liquid<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
             re!(r#"^(render|include|section)\s+(?:'([\w./-]+)'|"([\w./-]+)")(?:\s|,|$)"#)
                 .captures(body)
         {
-            let name = d.get(2).or(d.get(3)).unwrap().as_str();
+            let name = d.get(2).or(d.get(3)).map_or("", |m| m.as_str());
             let site = if &d[1] == "section" {
                 Site::Section(name)
             } else {

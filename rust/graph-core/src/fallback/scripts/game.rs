@@ -52,10 +52,13 @@ fn lines(src: &str, godot: bool, out: &mut Scan) -> Vec<String> {
                     b')' => depth -= 1,
                     _ => {}
                 }
-                pos += rest.chars().next().unwrap().len_utf8()
+                pos += rest.chars().next().map_or(1, char::len_utf8)
             }
         }
-        result.push(String::from_utf8(code).unwrap());
+        result.push(
+            String::from_utf8(code)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        );
     }
     if !block.is_empty() {
         out.error = Some("unterminated string or block comment".into())
@@ -85,7 +88,9 @@ fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local
                 continue;
             }
             out.call(caller, &m[1], line);
-            out.references.last_mut().unwrap().binding = local.and_then(|l| l.import);
+            if let Some(reference) = out.references.last_mut() {
+                reference.binding = local.and_then(|l| l.import);
+            }
         }
     }
 }
@@ -143,7 +148,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let stem = path
         .rsplit('/')
         .next()
-        .unwrap()
+        .unwrap_or(path)
         .rsplit_once('.')
         .map_or(path, |p| p.0);
     let (line, name) = code
@@ -152,7 +157,8 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         .find_map(|(i, s)| {
             re!(r"^class_name\s+(\w+)")
                 .captures(s)
-                .map(|c| (i + 1, c.get(1).unwrap().as_str()))
+                .and_then(|c| c.get(1))
+                .map(|m| (i + 1, m.as_str()))
         })
         .unwrap_or((1, stem));
     let root = out.define("class", name, &format!("class {name}"), line);
@@ -183,7 +189,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             continue;
         }
-        while classes.len() > 1 && classes.last().unwrap().0 >= indent {
+        while classes.len() > 1 && classes.last().is_some_and(|c| c.0 >= indent) {
             classes.pop();
         }
         for &(_, idx) in classes.iter().skip(1) {
@@ -196,7 +202,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         while locals.last().is_some_and(|l| l.indent > indent) {
             locals.pop();
         }
-        let mut class = classes.last().unwrap().1;
+        let mut class = classes.last().map_or(root, |c| c.1);
         if let Some(c) = re!(r"^class\s+(\w+)").captures(s) {
             if classes.len() >= 64 {
                 out.error = Some(format!("class nesting limit exceeded at line {line}"));
@@ -210,7 +216,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             re!(r#"^\s*(?:(?:class_name|class)\s+\w+\s+)?extends\s+["']?([\w.]+| +)["']?"#)
                 .captures(masked)
         {
-            let name = &raw[c.get(1).unwrap().range()];
+            let name = c.get(1).map_or("", |m| &raw[m.range()]);
             if name.ends_with(".gd") {
                 out.imports.push((name.into(), line))
             }
@@ -219,12 +225,12 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         let declaration = re!(r"^\s*(?:const|var)\s+(\w+)").captures(masked);
         let mut binding = None;
         for c in re!(r#"\b(?:preload|load)\s*\(\s*["']( *)["']"#).captures_iter(masked) {
-            let path = &raw[c.get(1).unwrap().range()];
+            let path = c.get(1).map_or("", |m| &raw[m.range()]);
             if !path.ends_with(".gd") {
                 continue;
             }
-            if let Some(alias) = re!(r"\b(?:const|var)\s+(\w+)[^=]*=\s*$")
-                .captures(&masked[..c.get(0).unwrap().start()])
+            if let Some(alias) =
+                re!(r"\b(?:const|var)\s+(\w+)[^=]*=\s*$").captures(&masked[..c.get_match().start()])
             {
                 if function.is_some() {
                     binding = Some(out.imports.len());
@@ -241,7 +247,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             if let Some(decl) = declaration {
                 locals.push(Local {
                     indent,
-                    name: decl.get(1).unwrap().as_str(),
+                    name: decl.get(1).map_or("", |m| m.as_str()),
                     import: binding,
                 });
             }
@@ -341,7 +347,7 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         }
         let path = format!("{prefix}/{}", c[1].trim_matches('/'));
         if let Some((_, tail)) = s.split_once('(') {
-            let (base, name) = path.rsplit_once('/').unwrap();
+            let (base, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
             let (owner, kind) = if let Some(t) = base.strip_suffix("/verb") {
                 (t, "verb")
             } else {

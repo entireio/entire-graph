@@ -157,7 +157,7 @@ def verify_release(pair):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "test", "stage", "smoke", "verify-release"])
+    parser.add_argument("action", choices=["build", "test", "lint", "stage", "smoke", "verify-release"])
     parser.add_argument("directory", nargs="?", type=Path, default=ROOT)
     args = parser.parse_args()
     dest = args.directory.resolve()
@@ -173,6 +173,12 @@ def main():
     if args.action == "test":
         run("cargo", "fmt", "--manifest-path", MANIFEST, "--", "--check", env=env)
         run("cargo", "test", *flags, env=env)
+        return
+    if args.action == "lint":
+        # Enforce only the restriction lints that Cargo.toml denies, such as
+        # unwrap_used, not clippy's default style groups.
+        run("cargo", "clippy", "--locked", "--manifest-path", MANIFEST, "--lib", "--bins",
+            "--", "-A", "clippy::all", env=env)
         return
     run("cargo", "build", *flags, env=env)
     config = json.loads(output("cargo", "metadata", "--format-version", "1",
