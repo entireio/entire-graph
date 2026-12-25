@@ -18,6 +18,11 @@ pub(crate) struct Facts {
     pub exports: Option<Vec<String>>,
     /// Clojure vars a file declares private (`defn-`, `^:private`).
     pub private: Vec<String>,
+    /// F# and Haskell names in type positions (annotations, signatures,
+    /// base types), as references with no relation of their own.
+    pub types: Vec<Ref>,
+    /// A Haskell export list re-exports a module (`module X`).
+    pub reexports: bool,
 }
 
 #[derive(Debug)]
@@ -739,6 +744,24 @@ fn fs_long(n: Node, src: &[u8]) -> String {
 }
 
 fn fsharp(root: Node, src: &[u8], facts: &mut Facts) {
+    // Type names in annotations, base types and signatures.
+    preorder(root, |n| {
+        if n.ty() == b"simple_type" {
+            if let Some(ty) = n.child(b"long_identifier") {
+                let full = fs_long(ty, src);
+                let name = full.rsplit('.').next().unwrap_or(&full).to_owned();
+                facts.types.push(Ref {
+                    kind: RefKind::Field,
+                    qualifier: String::new(),
+                    name,
+                    offset: n.start(),
+                    line: line(n),
+                    owner: None,
+                });
+            }
+        }
+        true
+    });
     // Namespaces and modules nest; record each with its full name.
     let mut stack = vec![(root, String::new(), 0)];
     while let Some((n, path, depth)) = stack.pop() {
@@ -914,7 +937,9 @@ fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
         if let Some(module) = header.field(b"module") {
             facts.module = Some(hs_module(module, src));
         }
-        facts.exports = header.field(b"exports").and_then(|e| hs_items(e, src));
+        let exports = header.field(b"exports");
+        facts.exports = exports.and_then(|e| hs_items(e, src));
+        facts.reexports = exports.is_some() && facts.exports.is_none();
     }
     for import in root
         .child(b"imports")
@@ -943,6 +968,24 @@ fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
         return;
     };
     for decl in declarations.children() {
+        // Type constructors in signatures and annotations are `name` nodes.
+        if matches!(decl.ty(), b"function" | b"bind" | b"signature") {
+            if let Some(owner) = decl.field(b"name").map(|n| text(n, src)) {
+                preorder(decl, |n| {
+                    if n.ty() == b"name" {
+                        facts.types.push(Ref {
+                            kind: RefKind::Field,
+                            qualifier: String::new(),
+                            name: text(n, src),
+                            offset: n.start(),
+                            line: line(n),
+                            owner: Some(owner.clone()),
+                        });
+                    }
+                    true
+                });
+            }
+        }
         if !matches!(decl.ty(), b"function" | b"bind") {
             continue;
         }

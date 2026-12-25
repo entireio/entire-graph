@@ -4,6 +4,34 @@ use std::collections::BTreeSet;
 
 use crate::syntax::references::{of, Facts, Import, Ref, RefKind};
 
+/// Whether a qualifier names this import: its alias or its module name.
+fn qualifies(import: &Import, qualifier: &str) -> bool {
+    import.alias.as_deref() == Some(qualifier) || import.spec == qualifier
+}
+
+/// The top-level declaration a reference sits in.
+fn owner_of<'a>(file: &'a File, r: &Ref) -> Option<&'a str> {
+    r.owner
+        .as_deref()
+        .and_then(|owner| {
+            file.symbols
+                .iter()
+                .find(|s| s.kind == "function" && s.name == owner && s.container_id.is_empty())
+        })
+        .map(|s| s.id.as_str())
+        .or_else(|| super::references::caller(file, r.offset))
+}
+
+/// What a constructor reference resolved to.
+enum Outcome<'a> {
+    Resolved((&'a str, &'a Symbol, RefKind, &'static str)),
+    /// A qualifier names an imported module that declares no such
+    /// constructor and re-exports nothing: a same-named one elsewhere is not
+    /// the one used.
+    Withheld(&'a str),
+    Undecided,
+}
+
 /// The files that declare each module, by the module header in their
 /// syntax tree.
 #[derive(Default)]
@@ -83,10 +111,9 @@ impl<'a> Imports<'a> {
 
     /// Reached through a qualifier: the import's alias or module name.
     fn qualified(&self, qualifier: &str, to: &Symbol) -> bool {
-        self.imports.iter().any(|(i, files)| {
-            (i.alias.as_deref() == Some(qualifier) || i.spec == qualifier)
-                && Self::declares(files, to)
-        })
+        self.imports
+            .iter()
+            .any(|(i, files)| qualifies(i, qualifier) && Self::declares(files, to))
     }
 
     pub fn scan(
@@ -253,11 +280,18 @@ pub(super) fn resolve(
             }
             super::references::emit_import(f, &import.spec, import.line, targets, &mut seen, emit);
         }
+        // Type names in type positions: a constructor decision does not
+        // stand for them.
+        for t in &facts.types {
+            if let Some(from) = owner_of(f, t) {
+                decided.typed(from, &t.name);
+            }
+        }
         let mut emitted = HashSet::new();
         for r in &facts.refs {
             let resolved = constructor(f, facts, &imports, r, &constructors, &by_id, &module_of);
             match resolved {
-                Some(resolved) => super::references::emit_reference(
+                Outcome::Resolved(resolved) => super::references::emit_reference(
                     f,
                     inv.full,
                     resolved,
@@ -266,30 +300,8 @@ pub(super) fn resolve(
                     decided,
                     emit,
                 ),
-                // A qualifier naming an imported module, with no such
-                // constructor there, withholds a same-named one elsewhere.
-                None if !r.qualifier.is_empty()
-                    && imports.imports.iter().any(|(i, files)| {
-                        !files.is_empty()
-                            && (i.alias.as_deref() == Some(r.qualifier.as_str())
-                                || i.spec == r.qualifier)
-                    }) =>
-                {
-                    let from = r
-                        .owner
-                        .as_deref()
-                        .and_then(|owner| {
-                            f.symbols.iter().find(|s| {
-                                s.kind == "function" && s.name == owner && s.container_id.is_empty()
-                            })
-                        })
-                        .map(|s| s.id.as_str())
-                        .or_else(|| super::references::caller(f, r.offset));
-                    if let Some(from) = from {
-                        decided.withheld(from, &r.name);
-                    }
-                }
-                None => {}
+                Outcome::Withheld(from) => decided.withheld(from, &r.name),
+                Outcome::Undecided => {}
             }
         }
     }
@@ -303,8 +315,11 @@ fn constructor<'a>(
     constructors: &HashMap<&str, Vec<&'a Symbol>>,
     by_id: &HashMap<&str, &'a Symbol>,
     module_of: &HashMap<&str, &Facts>,
-) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
-    let named = constructors.get(r.name.as_str())?;
+) -> Outcome<'a> {
+    let named = constructors
+        .get(r.name.as_str())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let local = || {
         super::references::unique(
             named
@@ -354,21 +369,40 @@ fn constructor<'a>(
     };
     let q = r.qualifier.as_str();
     let target = if q.is_empty() {
-        local().or_else(|| through(&|import| !import.qualified))?
+        local().or_else(|| through(&|import| !import.qualified))
     } else if facts.module.as_deref() == Some(q) {
-        local()?
+        local()
     } else {
-        through(&|import| import.alias.as_deref() == Some(q) || import.spec == q)?
+        through(&|import| qualifies(import, q))
     };
-    let from = r
-        .owner
-        .as_deref()
-        .and_then(|owner| {
-            file.symbols
+    let Some(from) = owner_of(file, r) else {
+        return Outcome::Undecided;
+    };
+    match target {
+        Some(target) => Outcome::Resolved((from, target, r.kind, "import_resolved")),
+        None if !q.is_empty() => {
+            // Decided only when every module the qualifier names is in the
+            // workspace and re-exports nothing it does not declare.
+            let mut named = imports
+                .imports
                 .iter()
-                .find(|s| s.kind == "function" && s.name == owner && s.container_id.is_empty())
-        })
-        .map(|s| s.id.as_str())
-        .or_else(|| super::references::caller(file, r.offset))?;
-    Some((from, target, r.kind, "import_resolved"))
+                .filter(|(i, _)| qualifies(i, q))
+                .peekable();
+            let closed = named.peek().is_some()
+                && named.all(|(_, files)| {
+                    !files.is_empty()
+                        && files.iter().all(|t| {
+                            module_of
+                                .get(t.path.as_str())
+                                .is_some_and(|facts| !facts.reexports)
+                        })
+                });
+            if closed {
+                Outcome::Withheld(from)
+            } else {
+                Outcome::Undecided
+            }
+        }
+        None => Outcome::Undecided,
+    }
 }

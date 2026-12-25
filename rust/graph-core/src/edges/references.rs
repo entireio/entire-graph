@@ -68,17 +68,31 @@ pub(super) fn kinds(kind: RefKind) -> &'static [&'static str] {
 #[derive(Default)]
 pub(crate) struct Decided {
     sites: HashMap<(String, String), Option<String>>,
+    /// Names a declaration also uses in a type position, by caller: an
+    /// expression decision does not stand for that type reference.
+    typed: HashSet<(String, String)>,
 }
 
 impl Decided {
+    /// A resolution stands over a withheld site of the same caller and name.
     pub(super) fn resolved(&mut self, from: &str, name: &str, to: &str) {
-        self.sites
+        let site = self
+            .sites
             .entry((from.to_owned(), name.to_owned()))
-            .or_insert_with(|| Some(to.to_owned()));
+            .or_default();
+        if site.is_none() {
+            *site = Some(to.to_owned());
+        }
     }
 
     pub(super) fn withheld(&mut self, from: &str, name: &str) {
-        self.sites.insert((from.to_owned(), name.to_owned()), None);
+        self.sites
+            .entry((from.to_owned(), name.to_owned()))
+            .or_insert(None);
+    }
+
+    pub(super) fn typed(&mut self, from: &str, name: &str) {
+        self.typed.insert((from.to_owned(), name.to_owned()));
     }
 
     /// A name-only call, construction or type use from a decided site to a
@@ -92,8 +106,12 @@ impl Decided {
         }
         r.evidence.iter().any(|e| {
             let name = e.detail.rsplit(['/', '.']).next().unwrap_or(&e.detail);
+            let key = (r.from_id.clone(), name.to_owned());
+            if r.kind == "USES_TYPE" && self.typed.contains(&key) {
+                return false;
+            }
             self.sites
-                .get(&(r.from_id.clone(), name.to_owned()))
+                .get(&key)
                 .is_some_and(|decided| decided.as_deref() != Some(r.to_id.as_str()))
         })
     }

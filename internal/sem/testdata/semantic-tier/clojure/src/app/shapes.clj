@@ -11,3 +11,5 @@
   (scale [this k] (->Circle (* r k))))
 
 (defn unit [] (->Circle 1))
+
+(defn missing [] 0)

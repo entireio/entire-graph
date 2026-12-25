@@ -12,3 +12,7 @@
 (defn shadowed [area] (area 1))
 
 (defn shadowed-arity ([unit] (unit)) ([x unit] (unit)))
+
+(defn absent [] (o/missing))
+
+(defn keeps [] (o/unit) (unit))

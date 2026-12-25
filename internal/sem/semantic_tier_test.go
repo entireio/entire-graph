@@ -99,6 +99,9 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 				"from-map CONSTRUCTS Circle",
 				// Through :refer.
 				"referred CALLS unit",
+				// An unqualified call keeps its edge beside a withheld
+				// qualified one of the same name.
+				"keeps CALLS unit",
 				"Square.scale CONSTRUCTS Square",
 			},
 			full: []string{
@@ -117,6 +120,8 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 				// The alias decides the namespace: b.other's area is not
 				// the one called.
 				"total CALLS area",
+				// b.other declares no `missing`: app.shapes' is not it.
+				"absent CALLS missing",
 			},
 		},
 		{
@@ -239,5 +244,64 @@ func TestSemanticTierProtobufScopes(t *testing.T) {
 	// which does not exist, and other.Money is not imported.
 	if want := []string{"Order@shop/order.proto USES_TYPE Money@common/money.proto"}; !slices.Equal(money, want) {
 		t.Fatalf("got %q, want %q", money, want)
+	}
+}
+
+// A decision the tree-based passes make bounds the ordinary name-only scans
+// only for the same kind of reference: a union-case construction does not
+// stand for a type annotation of the same name, and a qualifier through a
+// module that re-exports another module decides nothing.
+func TestSemanticTierDecisionsKeepIndependentReferences(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("the semantic tier for these languages is provided by the Rust engine")
+	}
+	edges := func(files map[string]string) []string {
+		repo := t.TempDir()
+		for path, content := range files {
+			writeFile(t, repo, path, content)
+		}
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]string{}
+		for _, symbol := range snap.Symbols {
+			names[symbol.ID] = symbol.QualifiedName + "@" + symbol.FilePath
+		}
+		var out []string
+		for _, edge := range snap.Relations {
+			out = append(out, names[edge.FromID]+" "+edge.Type+" "+names[edge.ToID])
+		}
+		return out
+	}
+	fsharp := edges(map[string]string{
+		"Types.fs":  "module Types\ntype Circle = { R: int }\n",
+		"Shapes.fs": "module Shapes\ntype Shape =\n    | Circle of int\n",
+		"Use.fs":    "module Use\nopen Types\nlet make (c: Circle) = Shapes.Circle c.R\n",
+	})
+	for _, want := range []string{
+		"make@Use.fs CONSTRUCTS Shape.Circle@Shapes.fs",
+		"make@Use.fs USES_TYPE Circle@Types.fs",
+		"make@Use.fs PARAM_TYPE Circle@Types.fs",
+	} {
+		if !slices.Contains(fsharp, want) {
+			t.Errorf("missing %q in\n%s", want, strings.Join(fsharp, "\n"))
+		}
+	}
+	haskell := edges(map[string]string{
+		"src/Geo/Types.hs": "module Geo.Types where\ndata Point = Point Int Int\n",
+		"src/Geo.hs":       "module Geo (module Geo.Types) where\nimport Geo.Types\n",
+		"src/Shapes.hs":    "module Shapes where\ndata Shape = Circle Double\n",
+		"src/Extra.hs":     "module Extra where\ndata Nope = Nope Int\n",
+		"src/Use.hs":       "module Use where\nimport qualified Geo as G\nimport qualified Shapes as S\nfacade = G.Point 1 2\nmissing = S.Nope 3\n",
+	})
+	if want := "facade@src/Use.hs USES_TYPE Point@src/Geo/Types.hs"; !slices.Contains(haskell, want) {
+		t.Errorf("missing %q in\n%s", want, strings.Join(haskell, "\n"))
+	}
+	for _, edge := range haskell {
+		// Shapes declares no Nope and re-exports nothing.
+		if strings.HasPrefix(edge, "missing@") && strings.Contains(edge, "Nope") {
+			t.Errorf("unexpected %q", edge)
+		}
 	}
 }
