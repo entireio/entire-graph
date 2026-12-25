@@ -108,44 +108,6 @@ including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
 and hashes; genuinely malformed files still surface as partial failures.
 
-With the default Rust engine, Clojure, F#, Haskell, R and Protocol Buffers
-read imports and cross-file references from each file's syntax tree. Each
-emits `IMPORTS` to the local file it names, or to an `external:import:` target
-when no workspace file declares it:
-
-- Clojure `ns` `:require` and `:use` clauses and top-level `require` resolve
-  to the file declaring that namespace. A call through an alias, a referred var
-  or a `:refer :all` reaches a function or a protocol method; `->Record`,
-  `map->Record`, `Record.` and `new` construct a record or type. Protocol
-  method signatures and inline record methods are `method` symbols, and a
-  record or type `IMPLEMENTS` the protocols it lists.
-- F# `open` resolves to the files declaring that namespace or module. Union
-  cases are `field` symbols of their union type; constructing one, bare or
-  qualified by its type or module, is `CONSTRUCTS`, while a pattern is not.
-  `inherit` gives `EXTENDS` and `INHERITS`, `interface ... with` gives
-  `IMPLEMENTS`.
-- Haskell `import` resolves to the file whose header declares the module.
-  Data, newtype and GADT constructors are `field` symbols of their type;
-  using one in an expression is `CONSTRUCTS`, honouring qualified aliases,
-  import lists and `hiding`.
-- R `library`, `require`, `requireNamespace` and `loadNamespace` import a
-  package; `source` and `sys.source` import the file, relative to the script's
-  directory or an ancestor. A function assigned rightwards,
-  `(function(x) x) -> f`, is a symbol; without the parentheses the function
-  body extends over `->` and nothing is assigned. `setClass` declares an S4
-  class and `setGeneric` a function. `new("Class")` constructs the class,
-  `contains =` gives `EXTENDS` and `INHERITS`, and calls reach functions in
-  sourced files.
-- Protocol Buffers `import` resolves relative to the importing file or, as an
-  include path, to the one file that ends with it. Field types give
-  `USES_TYPE`, and rpc request and response types `PARAM_TYPE` and
-  `RETURNS_TYPE`, resolved through package and nested-message scopes in the
-  file, its imports and their public imports.
-
-A reference becomes an edge only when exactly one declaration is visible;
-otherwise none is emitted. `EXTENDS`, `INHERITS`, `IMPLEMENTS` and the type
-relations are full-profile relations.
-
 With the default Rust engine, JavaScript, TypeScript and Vue imports resolve
 path aliases and `baseUrl` from the nearest `tsconfig.json` above each source
 file, or `jsconfig.json` when that folder has no `tsconfig.json`. Configs are
@@ -364,6 +326,46 @@ can use library extensions declared at file or contract scope. Full analysis
 adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
 `EMITS` for emitted events. Resolution uses source declarations and repository
 paths. External remappings, bytecode and ABI analysis are outside its scope.
+
+## Clojure, F#, Haskell, R and Protocol Buffers
+
+With the default Rust engine, Clojure, F#, Haskell, R and Protocol Buffers
+read imports and cross-file references from each file's syntax tree. Each
+emits `IMPORTS` to the local file it names, or to an `external:import:` target
+when no workspace file declares it:
+
+- Clojure `ns` `:require` and `:use` clauses and top-level `require` resolve
+  to the file declaring that namespace. A call through an alias, a referred var
+  or a `:refer :all` reaches a function or a protocol method; `->Record`,
+  `map->Record`, `Record.` and `new` construct a record or type. Protocol
+  method signatures and inline record methods are `method` symbols, and a
+  record or type `IMPLEMENTS` the protocols it lists.
+- F# `open` resolves to the files declaring that namespace or module. Union
+  cases are `field` symbols of their union type; constructing one, bare or
+  qualified by its type or module, is `CONSTRUCTS`, while a pattern is not.
+  `inherit` gives `EXTENDS` and `INHERITS`, `interface ... with` gives
+  `IMPLEMENTS`.
+- Haskell `import` resolves to the file whose header declares the module.
+  Data, newtype and GADT constructors are `field` symbols of their type;
+  using one in an expression is `CONSTRUCTS`, honouring qualified aliases,
+  import lists and `hiding`.
+- R `library`, `require`, `requireNamespace` and `loadNamespace` import a
+  package; `source` and `sys.source` import the file, relative to the script's
+  directory or an ancestor. A function assigned rightwards,
+  `(function(x) x) -> f`, is a symbol; without the parentheses the function
+  body extends over `->` and nothing is assigned. `setClass` declares an S4
+  class and `setGeneric` a function. `new("Class")` constructs the class,
+  `contains =` gives `EXTENDS` and `INHERITS`, and calls reach functions in
+  sourced files.
+- Protocol Buffers `import` resolves relative to the importing file or, as an
+  include path, to the one file that ends with it. Field types give
+  `USES_TYPE`, and rpc request and response types `PARAM_TYPE` and
+  `RETURNS_TYPE`, resolved through package and nested-message scopes in the
+  file, its imports and their public imports.
+
+A reference becomes an edge only when exactly one declaration is visible;
+otherwise none is emitted. `EXTENDS`, `INHERITS`, `IMPLEMENTS` and the type
+relations are full-profile relations.
 
 ## Script languages
 
