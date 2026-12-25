@@ -26,6 +26,8 @@ pub(crate) enum Init {
 pub(crate) struct Member {
     /// Start byte of the declaring class or object, which scopes the member.
     pub(crate) class: usize,
+    /// The name that class or object declares.
+    pub(crate) owner: String,
     pub(crate) name: String,
     /// One-based lines the declaration spans, modifiers included.
     pub(crate) lines: (usize, usize),
@@ -73,6 +75,14 @@ fn capitalized(s: &str) -> bool {
     s.starts_with(char::is_uppercase)
 }
 
+// A dotted path of plain identifiers, such as `ui.Fallback`.
+fn path(s: &str) -> bool {
+    s.split('.').all(|p| {
+        let p = p.trim();
+        !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
 fn init(n: Node, src: &[u8]) -> Init {
     match n.ty() {
         b"simple_identifier" => Init::Reference {
@@ -80,13 +90,9 @@ fn init(n: Node, src: &[u8]) -> Init {
             qualified: false,
         },
         b"navigation_expression" => {
-            // `pkg.Name`: only a dotted path of identifiers names an object.
-            let path = text(n, src);
-            let ok = path.split('.').all(|p| {
-                !p.trim().is_empty() && p.trim().chars().all(|c| c.is_alphanumeric() || c == '_')
-            });
-            match path.rsplit('.').next().map(str::trim) {
-                Some(last) if ok && capitalized(last) => Init::Reference {
+            let whole = text(n, src);
+            match whole.rsplit('.').next().map(str::trim) {
+                Some(last) if path(whole) && capitalized(last) => Init::Reference {
                     name: last.to_owned(),
                     qualified: true,
                 },
@@ -95,15 +101,11 @@ fn init(n: Node, src: &[u8]) -> Init {
         }
         b"call_expression" => {
             let children = n.all_children();
-            let callee = children.first().copied();
             let suffix = children.iter().any(|c| c.ty() == b"call_suffix");
-            let name = callee.and_then(|c| match c.ty() {
-                b"simple_identifier" => Some(text(c, src).to_owned()),
-                b"navigation_expression" => {
-                    let path = text(c, src);
-                    path.split('.')
-                        .all(|p| p.trim().chars().all(|c| c.is_alphanumeric() || c == '_'))
-                        .then(|| path.rsplit('.').next().unwrap().trim().to_owned())
+            let name = children.first().and_then(|c| match c.ty() {
+                b"simple_identifier" => Some(text(*c, src).to_owned()),
+                b"navigation_expression" if path(text(*c, src)) => {
+                    Some(text(*c, src).rsplit('.').next().unwrap().trim().to_owned())
                 }
                 _ => None,
             });
@@ -123,21 +125,17 @@ fn line(src: &[u8], byte: usize) -> usize {
         .count()
 }
 
-/// Every class member of a Kotlin file, in source order.
-pub(crate) fn members(path: &str, src: &[u8]) -> Vec<Member> {
+/// Every class member of a Kotlin file, in source order, or `None` when the
+/// file cannot be parsed: no members is then not known.
+pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
     let mut masked = mask::kotlin(src, path.ends_with(".kts"));
     let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
-    let Some(mut tree) = parser.parse(&masked) else {
-        return Vec::new();
-    };
+    let mut tree = parser.parse(&masked)?;
     for _ in 0..4 {
         if !mask::kotlin_lost(unsafe { ts_tree_root_node(tree.0) }, &mut masked) {
             break;
         }
-        let Some(next) = parser.parse(&masked) else {
-            return Vec::new();
-        };
-        tree = next;
+        tree = parser.parse(&masked)?;
     }
     let root = unsafe { ts_tree_root_node(tree.0) };
     let src = &masked[..];
@@ -148,6 +146,11 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Vec<Member> {
             continue;
         }
         if matches!(n.ty(), b"class_declaration" | b"object_declaration") {
+            let owner = n
+                .all_children()
+                .into_iter()
+                .find(|c| c.ty() == b"type_identifier")
+                .map_or_else(String::new, |c| text(c, src).to_owned());
             for part in n.all_children() {
                 match part.ty() {
                     b"primary_constructor" => {
@@ -163,6 +166,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Vec<Member> {
                             };
                             out.push(Member {
                                 class: n.start(),
+                                owner: owner.clone(),
                                 name: text(*name, src).to_owned(),
                                 lines: (line(src, p.start()), line(src, p.end())),
                                 private: private(p, src),
@@ -172,7 +176,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Vec<Member> {
                             });
                         }
                     }
-                    b"class_body" => {
+                    b"class_body" | b"enum_class_body" => {
                         for p in part
                             .all_children()
                             .into_iter()
@@ -200,6 +204,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Vec<Member> {
                                 .and_then(|i| kids.get(i + 1).copied());
                             out.push(Member {
                                 class: n.start(),
+                                owner: owner.clone(),
                                 name: text(*name, src).to_owned(),
                                 lines: (line(src, p.start()), line(src, p.end())),
                                 private: private(p, src),
@@ -222,20 +227,30 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Vec<Member> {
         }
     }
     out.sort_by_key(|m| (m.lines.0, m.class));
-    out
+    Some(out)
 }
 
-/// The property among `members` that a field symbol of that name spanning
-/// `lines` is: their spans overlap (a constructor property's symbol can start
-/// at its class header).
+/// The property among `members` that a field symbol of that name, declared
+/// by a class named `owner` and spanning `lines`, is: same owner, and their
+/// spans overlap (a constructor property's symbol can start at its class
+/// header). Two candidates leave it unknown.
 pub(crate) fn find<'m>(
     members: &'m [Member],
+    owner: &str,
     name: &str,
     lines: (usize, usize),
 ) -> Option<&'m Member> {
-    members
-        .iter()
-        .find(|m| m.property && m.name == name && m.lines.0 <= lines.1 && lines.0 <= m.lines.1)
+    let mut found = members.iter().filter(|m| {
+        m.property
+            && m.owner == owner
+            && m.name == name
+            && m.lines.0 <= lines.1
+            && lines.0 <= m.lines.1
+    });
+    match (found.next(), found.next()) {
+        (Some(m), None) => Some(m),
+        _ => None,
+    }
 }
 
 /// The type of a member under the fail-safe rule: a declared type, else
@@ -279,7 +294,7 @@ mod tests {
     #[test]
     fn members_modifiers_types_and_initializers() {
         let src = b"open class Base(\n    private\n    val Hidden: Other,\n    protected val Fallback: Other,\n    Plain: Fallback\n) {\n    @Volatile private\n    var Body: Other = Other()\n    val Alias = Plain\n    val Obj = ui.Fallback\n    val Lazy by lazy { Other() }\n    val Getter get() = Other()\n    val Called = make()\n}\n";
-        let members = members("A.kt", src);
+        let members = members("A.kt", src).unwrap();
         let get = |name: &str| members.iter().find(|m| m.name == name).unwrap();
         assert!(get("Hidden").private && get("Hidden").property);
         assert!(!get("Fallback").private);
@@ -293,14 +308,26 @@ mod tests {
         for unknown in ["Lazy", "Getter", "Called"] {
             assert_eq!(resolved_type(&members, get(unknown)), "", "{unknown}");
         }
+        let found = |owner: &str, name: &str, lines| find(&members, owner, name, lines);
         assert_eq!(
-            find(&members, "Body", (7, 8)).map(|m| &m.name[..]),
+            found("Base", "Body", (7, 8)).map(|m| &m.name[..]),
             Some("Body")
         );
         assert_eq!(
-            find(&members, "Hidden", (1, 3)).map(|m| &m.name[..]),
+            found("Base", "Hidden", (1, 3)).map(|m| &m.name[..]),
             Some("Hidden")
         );
-        assert!(find(&members, "Plain", (5, 5)).is_none(), "not a property");
+        assert!(found("Other", "Body", (7, 8)).is_none(), "another owner");
+        assert!(found("Base", "Plain", (5, 5)).is_none(), "not a property");
+    }
+
+    #[test]
+    fn one_line_classes_and_enum_bodies_keep_their_owner() {
+        let src = b"class A(val Fallback: Other); class B(val Fallback: Third) {\n    fun f() = 1\n}\nenum class E { ONE; val Fallback: Other = Other() }\n";
+        let members = members("A.kt", src).unwrap();
+        let b = find(&members, "B", "Fallback", (1, 3)).unwrap();
+        assert_eq!(resolved_type(&members, b), "Third");
+        let e = find(&members, "E", "Fallback", (4, 4)).unwrap();
+        assert_eq!(resolved_type(&members, e), "Other");
     }
 }

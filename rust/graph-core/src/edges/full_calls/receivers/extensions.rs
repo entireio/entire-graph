@@ -130,6 +130,29 @@ impl<'a> Calls<'a> {
         }
         let mut source = None;
         let declaring = owner;
+        // An enum's body properties have no symbols. Read the enum's own
+        // properties named like a type from its syntax tree instead.
+        if kotlin {
+            let enum_name = from.qualified_name.rsplit_once('.').and_then(|(o, _)| {
+                let name = o.rsplit('.').next().unwrap();
+                self.named(name)
+                    .any(|s| s.id == from.container_id && s.kind == "enum")
+                    .then_some(name)
+            });
+            let members = enum_name
+                .and_then(|_| self.modules.file(&from.file_path))
+                .and_then(|f| idx.kotlin_members(f));
+            if let (Some(name), Some(all)) = (enum_name, members.as_deref()) {
+                for m in all.iter().filter(|m| {
+                    m.property && m.owner == name && m.name.starts_with(char::is_uppercase)
+                }) {
+                    vars.properties.entry(m.name.clone()).or_insert((
+                        crate::syntax::kotlin_members::resolved_type(all, m),
+                        Source::Property,
+                    ));
+                }
+            }
+        }
         for _ in 0..32 {
             for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
                 let ty = field_type(field).map(str::to_owned).or_else(|| {
@@ -159,26 +182,35 @@ impl<'a> Calls<'a> {
                 // the syntax tree: an ancestor's private member is not
                 // inherited, and its type follows the fail-safe rule
                 // (declared, constructed or referenced, else unknown).
-                let members = (kotlin && field.name.starts_with(char::is_uppercase))
+                let named = kotlin && field.name.starts_with(char::is_uppercase);
+                let members = named
                     .then(|| {
                         self.modules
                             .file(&field.file_path)
-                            .map(|f| idx.kotlin_members(f))
+                            .and_then(|f| idx.kotlin_members(f))
                     })
                     .flatten();
+                let declarer = field
+                    .qualified_name
+                    .rsplit_once('.')
+                    .map_or("", |(owner, _)| owner.rsplit('.').next().unwrap());
                 let member = members.as_deref().and_then(|all| {
                     crate::syntax::kotlin_members::find(
                         all,
+                        declarer,
                         &field.name,
                         (field.start_line, field.end_line),
                     )
                     .map(|m| (all, m))
                 });
                 let hidden = owner != declaring && member.is_some_and(|(_, m)| m.private);
-                if members.is_some() && !hidden {
-                    let ty = member.map_or_else(String::new, |(all, m)| {
-                        crate::syntax::kotlin_members::resolved_type(all, m)
-                    });
+                if named && !hidden {
+                    // Without a tree member (an unparsed file), the declared
+                    // type on the symbol is all that is known.
+                    let ty = member.map_or_else(
+                        || field_type(field).unwrap_or_default().to_owned(),
+                        |(all, m)| crate::syntax::kotlin_members::resolved_type(all, m),
+                    );
                     vars.properties
                         .entry(field.name.clone())
                         .or_insert((ty, Source::Property));

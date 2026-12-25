@@ -44,23 +44,25 @@ pub(super) struct Index<'a> {
 }
 
 impl Index<'_> {
+    // A file that fails to parse is not cached, so it is never read as one
+    // without members.
     fn kotlin_members(
         &self,
         file: &File,
-    ) -> std::sync::Arc<Vec<crate::syntax::kotlin_members::Member>> {
+    ) -> Option<std::sync::Arc<Vec<crate::syntax::kotlin_members::Member>>> {
         let mut cache = self
             .kotlin_members
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        cache
-            .entry(file.path.clone())
-            .or_insert_with(|| {
-                std::sync::Arc::new(crate::syntax::kotlin_members::members(
-                    &file.path,
-                    &file.content,
-                ))
-            })
-            .clone()
+        if let Some(members) = cache.get(&file.path) {
+            return Some(members.clone());
+        }
+        let members = std::sync::Arc::new(crate::syntax::kotlin_members::members(
+            &file.path,
+            &file.content,
+        )?);
+        cache.insert(file.path.clone(), members.clone());
+        Some(members)
     }
 }
 

@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Members.kt" 2543
+file "Members.kt" 2741
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -72,6 +72,14 @@ class GetterOnly {
 class TypedGetter {
     val Fallback: Other get() = Other()
     fun typed() = Fallback.icon()
+}
+class OneA(val Fallback: Other); class OneB(val Fallback: Third) {
+    fun oneB() = Fallback.icon()
+}
+enum class Kind {
+    ONE;
+    val Fallback: Other = Other()
+    fun kind() = Fallback.icon()
 }
 fun <Fallback> factory() { val x = make(); x.icon() }
 class Holder(val item: Fallback) {

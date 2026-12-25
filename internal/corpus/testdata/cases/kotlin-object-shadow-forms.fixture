@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Forms.kt" 1619
+file "Forms.kt" 1737
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -33,6 +33,11 @@ fun nested(flag: Boolean): Int {
     return Fallback.icon()
 }
 fun pick(x: Other): Other = x
+fun makeOther(): Other = Other()
+fun fromFactory(): Int {
+    val Fallback = makeOther()
+    return Fallback.icon()
+}
 fun conditional(flag: Boolean): Int {
     val Fallback = if (flag)
         Fallback.icon()

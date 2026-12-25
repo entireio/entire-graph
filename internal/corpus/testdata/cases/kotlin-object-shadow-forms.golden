@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=31 relations=82 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=33 relations=90 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Forms.kt" Kotlin
 external external:type:Exception type "Exception"
@@ -32,9 +32,14 @@ symbol Kotlin:Forms.kt:function:genericBefore 24-24 "fun genericBefore()"
 symbol Kotlin:Forms.kt:function:oneLine 25-28 "fun oneLine(flag: Boolean): Int"
 symbol Kotlin:Forms.kt:function:nested 29-32 "fun nested(flag: Boolean): Int"
 symbol Kotlin:Forms.kt:function:pick 33-33 "fun pick(x: Other): Other"
-symbol Kotlin:Forms.kt:function:conditional 34-40 "fun conditional(flag: Boolean): Int"
+symbol Kotlin:Forms.kt:function:makeOther 34-34 "fun makeOther(): Other"
+symbol Kotlin:Forms.kt:function:fromFactory 35-38 "fun fromFactory(): Int"
+symbol Kotlin:Forms.kt:function:conditional 39-45 "fun conditional(flag: Boolean): Int"
 CALLS Kotlin:Forms.kt:function:conditional -> Kotlin:Forms.kt:method:Fallback.icon exact 0.82 file/symbol
+CALLS Kotlin:Forms.kt:function:fromFactory -> Kotlin:Forms.kt:function:makeOther exact 0.92 file/symbol
+CALLS Kotlin:Forms.kt:function:fromFactory -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Forms.kt:function:nested -> Kotlin:Forms.kt:function:pick exact 0.92 file/symbol
+CALLS Kotlin:Forms.kt:function:nested -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.alias -> Kotlin:Forms.kt:method:Fallback.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:method:Fallback.icon exact 0.82 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
@@ -51,6 +56,7 @@ CONSTRUCTS Kotlin:Forms.kt:function:ctorBefore -> Kotlin:Forms.kt:class:Maker ex
 CONSTRUCTS Kotlin:Forms.kt:function:ctorInit -> Kotlin:Forms.kt:class:Maker exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Forms.kt:function:ctorOutside -> Kotlin:Forms.kt:class:Maker exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Forms.kt:function:genericBefore -> Kotlin:Forms.kt:class:Boxed exact 0.92 file/symbol
+CONSTRUCTS Kotlin:Forms.kt:function:makeOther -> Kotlin:Forms.kt:class:Other exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Forms.kt:function:nested -> Kotlin:Forms.kt:class:Other exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Forms.kt:function:oneLine -> Kotlin:Forms.kt:class:Other exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:class:Other exact 0.92 file/symbol
@@ -82,7 +88,9 @@ DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:ctorBefore exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:ctorInit exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:ctorInvoked exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:ctorOutside exact 1 file/symbol
+DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:fromFactory exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:genericBefore exact 1 file/symbol
+DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:makeOther exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:nested exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:oneLine exact 1 file/symbol
 DEFINES file:Forms.kt -> Kotlin:Forms.kt:function:pick exact 1 file/symbol
@@ -109,10 +117,12 @@ PARAM_TYPE Kotlin:Forms.kt:method:Forms.invoked -> Kotlin:Forms.kt:class:Other e
 PARAM_TYPE Kotlin:Forms.kt:method:Forms.loop -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Forms.kt:method:Forms.qualified -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Forms.kt:method:Forms.visit -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:Forms.kt:function:makeOther -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Forms.kt:function:pick -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Forms.kt:function:makeOther -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:function:pick -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.invoked -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.loop -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.qualified -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.visit -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
-records sha256 839c6cf298fd78462a577e8ed7c4baff9afed76b2e2fbb18b1b61b22b635afce
+records sha256 848261e4636605262f2cfb1c12529fa7c29cb4332ef98ef7ed5c9ccda6bc76c1
