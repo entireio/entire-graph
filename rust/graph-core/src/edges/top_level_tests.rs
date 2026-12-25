@@ -589,3 +589,95 @@ fn ocaml_top_level_call_sees_only_earlier_bindings() {
         "{rows:#?}"
     );
 }
+
+// The calls from the file of one OCaml file, by target name.
+fn ocaml_file_calls(files: &[(&str, &str)], path: &str) -> Vec<String> {
+    let (_, rows) = snapshot(files);
+    let mut out: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == format!("file:{path}"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap().to_owned())
+        .collect();
+    out.sort();
+    out
+}
+
+const OCAML_LIB: (&str, &str) = (
+    "lib.ml",
+    "let run x = x\nlet config () = 1\nlet helper () = 2\nlet start x = x\n",
+);
+
+#[test]
+fn ocaml_top_level_items_span_lines() {
+    // Applications split over lines, a pipeline, a begin ... end body, a
+    // comment between lines and CRLF endings: each item is one syntax node.
+    let cases = [
+        "open Lib\nlet () =\n  run\n    (config ())\n",
+        "open Lib\nlet () =\n  config ()\n  |> run\n  |> ignore\n",
+        "open Lib\nlet () =\n  begin\n    ignore (helper ());\n    ignore (start 1)\n  end\n",
+        "open Lib\nlet () =\n  run\n    (* the settings *)\n    (config ())\n",
+        "open Lib\r\nlet () =\r\n  run\r\n    (config ())\r\n",
+    ];
+    let want = [
+        vec!["lib.run", "lib.config"],
+        vec!["lib.run", "lib.config"],
+        vec!["lib.helper", "lib.start"],
+        vec!["lib.run", "lib.config"],
+        vec!["lib.run", "lib.config"],
+    ];
+    for (text, want) in cases.iter().zip(want) {
+        let got = ocaml_file_calls(&[OCAML_LIB, ("main.ml", text)], "main.ml");
+        for name in want {
+            let short = name.rsplit('.').next().unwrap();
+            assert!(
+                got.iter().any(|g| g.ends_with(short)),
+                "{text:?}: {got:?} lacks {short}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ocaml_top_level_reads_nothing_from_a_broken_tree() {
+    // Control first: the same call in a well-formed file is found.
+    let good = ocaml_file_calls(
+        &[
+            OCAML_LIB,
+            ("ok.ml", "open Lib\nlet () = ignore (helper ())\n"),
+        ],
+        "ok.ml",
+    );
+    assert!(good.iter().any(|g| g.ends_with("helper")), "{good:?}");
+    // A syntax error anywhere leaves the file's top level unread.
+    let broken = ocaml_file_calls(
+        &[
+            OCAML_LIB,
+            (
+                "bad.ml",
+                "open Lib\nlet () = ignore (helper ())\nlet x = (\n",
+            ),
+        ],
+        "bad.ml",
+    );
+    assert!(broken.is_empty(), "{broken:?}");
+}
+
+#[test]
+fn ocaml_comment_mentions_are_not_calls() {
+    let got = ocaml_file_calls(
+        &[
+            OCAML_LIB,
+            (
+                "c.ml",
+                "open Lib\n(* run (config ()) *)\nlet () = ignore (helper ())\n",
+            ),
+        ],
+        "c.ml",
+    );
+    assert!(got.iter().any(|g| g.ends_with("helper")), "{got:?}");
+    assert!(
+        !got.iter()
+            .any(|g| g.ends_with("run") || g.ends_with("config")),
+        "{got:?}"
+    );
+}

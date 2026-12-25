@@ -943,9 +943,8 @@ pub(crate) fn resolve_masked_with_sites(
             }
         }
         if let Some(opens) = &opens {
-            let top = String::from_utf8_lossy(&top);
-            specialists::scan(f, 0..top.len(), sites, emit, |emit| {
-                ocaml::scan_top(f, &top, &global, opens, inv.full, emit)
+            specialists::scan(f, 0..source.len(), sites, emit, |emit| {
+                ocaml::scan_top(f, &source, &global, opens, inv.full, emit)
             });
         }
         if matches!(f.language.as_str(), "Erlang" | "Haskell" | "OCaml") {

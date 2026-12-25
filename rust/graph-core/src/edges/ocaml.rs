@@ -85,42 +85,38 @@ fn reference_target(symbol: &Symbol) -> bool {
     false
 }
 
-/// Applications outside every binding, such as `let () = main ()`, are calls
-/// from the file. `top` is the source with every declaration blanked.
+/// Applications in the code an OCaml file runs at its top level, such as
+/// `let () = main ()`, are calls from the file. Each item comes from the
+/// syntax tree, whatever lines it spans, and sees only the bindings declared
+/// before it, so a later `let helper` does not shadow an opened module's
+/// `helper`. A file whose tree has an error gives no such calls.
 pub(super) fn scan_top(
     file: &File,
-    top: &str,
+    source: &str,
     global: &ByName,
     opens: &[&str],
     full: bool,
     emit: &mut dyn FnMut(Relation),
 ) {
-    // Comments and strings are blanked first, keeping their line breaks, so
-    // each line can be read on its own.
-    let code =
-        re!(r#"(?s)\(\*.*?\*\)|"(?:\\.|[^"\\])*""#).replace_all(top, |c: &regex::Captures| {
-            let breaks = "\n".repeat(c[0].matches('\n').count());
-            if c[0].starts_with('"') {
-                format!("\"\"{breaks}")
-            } else {
-                format!(" {breaks}")
-            }
-        });
-    // Each line is a caller that sees only the bindings declared up to it,
-    // so a later `let helper` does not shadow an opened module's `helper`.
+    if file.path.ends_with(".mli") {
+        return;
+    }
+    let Some(items) = crate::syntax::ocaml_top_level(source.as_bytes()) else {
+        return;
+    };
     let mut seen = std::collections::HashSet::new();
-    for (index, line) in code.lines().enumerate() {
-        if line.trim().is_empty() {
+    for item in items {
+        let Some(code) = source.get(item.clone()) else {
             continue;
-        }
+        };
         let from = Symbol {
             id: file.id.clone(),
             kind: "function".into(),
             file_path: file.path.as_str().into(),
-            end_line: index + 1,
+            end_line: 1 + source[..item.start].matches('\n').count(),
             ..Default::default()
         };
-        scan(&from, line, global, opens, full, &mut |mut r| {
+        scan(&from, code, global, opens, full, &mut |mut r| {
             if !seen.insert((r.kind.clone(), r.to_id.clone())) {
                 return;
             }

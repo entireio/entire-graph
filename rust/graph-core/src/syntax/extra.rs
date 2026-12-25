@@ -106,6 +106,38 @@ fn clojure_symbol(n: Node, src: &[u8]) -> Option<&[u8]> {
         .next()
 }
 
+/// Byte ranges of the code an OCaml implementation runs at its top level,
+/// read from the syntax tree whatever lines it spans: the body of a `let`
+/// that binds no name (`let () = ...`, `let _ = ...`) and a top-level
+/// expression item. None when the tree has an error, so nothing is guessed.
+pub(crate) fn ocaml_top_level(src: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+    let masked = module_sites::masked(Language::OCaml, src);
+    let mut parser = Parser::new(unsafe { tree_sitter_ocaml() });
+    let tree = parser.parse(&masked)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for n in root.children() {
+        match n.ty() {
+            b"value_definition" if !ocaml_binds_name(n, &masked) => {
+                for binding in n.children() {
+                    if let Some(body) = binding
+                        .field(b"body")
+                        .filter(|_| binding.ty() == b"let_binding")
+                    {
+                        out.push(body.start()..body.end());
+                    }
+                }
+            }
+            b"expression_item" => out.push(n.start()..n.end()),
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
 // Whether a let definition binds any name: a unit or wildcard pattern in
 // every binding binds none.
 fn ocaml_binds_name(n: Node, src: &[u8]) -> bool {
