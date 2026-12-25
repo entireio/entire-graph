@@ -1,0 +1,66 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "cdb5707480cf",
+  "session_id": "f5dd19cf-5480-43b8-bdac-19dbc2d7628d",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T04:43:20.421829Z",
+  "branch": "codex/3495-security-ci",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "SECURITY.md",
+    "rust/graph-core/src/dotnet/vb.rs",
+    "rust/graph-core/src/fallback/components.rs",
+    "rust/graph-core/src/fallback/scripts/game.rs",
+    "rust/graph-core/src/fallback/scripts/lisp.rs",
+    "rust/graph-core/src/fallback/templates.rs",
+    "rust/graph-core/src/fallback/templates/blade.rs",
+    "rust/graph-core/src/hostile_input_tests.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/legacy/fortran.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/pascal.rs",
+    "rust/graph-core/src/routes.rs",
+    "rust/graph-core/src/symbols.rs",
+    "rust/graph-core/src/yaml.rs",
+    "rust/graph-core/src/yaml/services.rs",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "c93ec9d553e1",
+  "previous_checkpoint_id": "0bc89d35a04f",
+  "checkpoint_transcript_start": 979,
+  "transcript_lines_at_start": 979,
+  "compact_transcript_start": 139,
+  "token_usage": {
+    "input_tokens": 55,
+    "cache_creation_tokens": 48557,
+    "cache_read_tokens": 7640242,
+    "output_tokens": 18142,
+    "api_call_count": 28
+  },
+  "session_token_usage": {
+    "input_tokens": 318,
+    "cache_creation_tokens": 283991,
+    "cache_read_tokens": 28615807,
+    "output_tokens": 101378,
+    "api_call_count": 159
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
