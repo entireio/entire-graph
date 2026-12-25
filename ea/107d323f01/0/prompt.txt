@@ -1,0 +1,85 @@
+Run the same performance comparison on large repositories to verify there's no regression for agent workflows. Use sub-agents for all work and keep this thread for orchestration.
+
+---
+
+Update the RFD on trail 1299 with the large-repository benchmark results and complete all work until all phases are ready for review. Use sub-agents for all work and keep this thread for orchestration.
+
+---
+
+Is the RFD now fully implemented?
+
+---
+
+Check the SCIP spec. What has changed since we created the RFD?
+
+---
+
+Did you use the validation tooling?
+
+---
+
+Run `scip lint` and `scip snapshot --strict` against the generated indexes, including the large repositories. Fix any issues you find. Use sub-agents for all work and keep this thread for orchestration.
+
+---
+
+How big is the upstream fix?
+
+---
+
+Check for overlap with existing PRs. Then check if there are any contribution guidelines. Then, draft the PR description and send them to me for review. Triple check that for AI slop and shit no human would say.
+
+---
+
+Did you review the PR title/description and code changes with Claude?
+
+---
+
+Have Claude independently review the PR title, description and code changes. Address any valid findings and send me the revised version for review before submitting.
+
+---
+
+Where in the Django files are those locations? Send me links to the code.
+
+---
+
+Hm, but the upstream repo has a "a Django index" with two files?
+
+---
+
+Why does the index matter here?
+
+---
+
+Ok, give me the new description. Make it readable for somebody without explaining what graph does.
+
+---
+
+Did you re-review it with Claude?
+
+---
+
+Did Claude also review the patch? How many lines is it?
+
+---
+
+Ok, submit the PR upstream with the reviewed patch and the latest title and description. Send me the link.
+
+---
+
+What is left on our own repo?
+
+---
+
+Resolve the conflicts on PR #152, rerun all tests, SCIP validation and the performance comparisons against current main. Get it ready for review. Use sub-agents for all work and keep this thread for orchestration.
+
+---
+
+What exactly are you doing?
+
+---
+
+Why do we need 20 TiDB cold indexes?
+
+---
+
+Stop the benchmarking, I never approved that. Your only job is to get the trail ready to be merged.
