@@ -265,6 +265,7 @@ pub(super) fn rust_inline_modules(source: &str) -> Vec<InlineMod> {
             let open = c.get(2).unwrap().start();
             let mut depth = 0usize;
             let mut end = m.len();
+            let mut body_end = m.len();
             for (j, &b) in m.iter().enumerate().skip(open) {
                 if b == b'{' {
                     depth += 1;
@@ -272,11 +273,13 @@ pub(super) fn rust_inline_modules(source: &str) -> Vec<InlineMod> {
                     depth -= 1;
                     if depth == 0 {
                         end = j + 1;
+                        body_end = j;
                         break;
                     }
                 }
             }
-            let body = &masked[open + 1..end.saturating_sub(1).max(open + 1)];
+            // An unclosed body runs to the end of the file.
+            let body = masked.get(open + 1..body_end).unwrap_or_default();
             InlineMod {
                 span: open..end,
                 children: modules
@@ -984,6 +987,14 @@ mod mod_decl_tests {
             rust_mod_decls(source),
             [decl("util", Some("actual.rs"), false)]
         );
+    }
+
+    #[test]
+    fn an_unclosed_inline_module_ending_in_a_multibyte_character() {
+        let inline = rust_inline_modules("mod a {\n fn é");
+        assert_eq!(inline.len(), 1);
+        assert_eq!(inline[0].span, 6.."mod a {\n fn é".len());
+        assert!(!inline[0].glob_super && inline[0].children.is_empty());
     }
 
     #[test]

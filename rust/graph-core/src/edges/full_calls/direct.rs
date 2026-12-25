@@ -274,7 +274,14 @@ impl Calls<'_> {
     // Whether a Java member of one of the supertypes is inherited: a private
     // member is not, nor is an interface's static method. Its abstract and
     // default methods are, even into an abstract class.
-    fn java_member_of(&self, member: &Symbol, supers: &HashMap<String, bool>) -> bool {
+    // A package-private member is inherited only by a class of its package,
+    // `origin` being the package of the class that inherits.
+    fn java_member_of(
+        &self,
+        member: &Symbol,
+        supers: &HashMap<String, bool>,
+        origin: &str,
+    ) -> bool {
         let head = member.signature.split('(').next().unwrap_or_default();
         if re!(r"\bprivate\b").is_match(head) {
             return false;
@@ -283,14 +290,19 @@ impl Calls<'_> {
             return false;
         };
         let package = self.type_imports.namespace(&member.file_path, 0);
+        let declared_access = re!(r"\b(?:public|protected)\b").is_match(head);
         let owner = if package.is_empty() {
             owner.to_owned()
         } else {
             format!("{package}.{owner}")
         };
-        supers
-            .get(&owner)
-            .is_some_and(|&interface| !interface || !re!(r"\bstatic\b").is_match(head))
+        supers.get(&owner).is_some_and(|&interface| {
+            if interface {
+                !re!(r"\bstatic\b").is_match(head)
+            } else {
+                declared_access || package == origin
+            }
+        })
     }
     pub(super) fn bound_targets(
         &self,
@@ -429,9 +441,10 @@ impl Calls<'_> {
                 if let Some(owner) = owner {
                     let files = HashSet::from([self.source.path.as_str()]);
                     let supers = self.java_supers(owner, &files, true);
+                    let origin = self.type_imports.namespace(&self.source.path, 0);
                     let inherited: Vec<_> = candidates
                         .clone()
-                        .filter(|s| self.java_member_of(s, &supers))
+                        .filter(|s| self.java_member_of(s, &supers, origin))
                         .collect();
                     match inherited[..] {
                         [] => {}
@@ -541,9 +554,14 @@ impl Calls<'_> {
                     let class = class.rsplit('.').next().unwrap_or(class);
                     supers.extend(self.java_supers(class, &bound.resolved, false));
                 }
+                let origin = bound
+                    .resolved
+                    .iter()
+                    .next()
+                    .map_or("", |path| self.type_imports.namespace(path, 0));
                 let mut inherited = candidates
                     .clone()
-                    .filter(|s| self.java_member_of(s, &supers));
+                    .filter(|s| self.java_member_of(s, &supers, origin));
                 if let (Some(to), None) = (inherited.next(), inherited.next()) {
                     return vec![build(
                         to,

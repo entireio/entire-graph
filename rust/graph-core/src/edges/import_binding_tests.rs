@@ -1414,3 +1414,34 @@ fn java_non_ascii_class_keeps_its_supertype() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn java_package_private_methods_are_not_inherited_across_packages() {
+    let rows = graph(&[
+        (
+            "src/base/Parent.java",
+            "package base;\n\npublic class Parent {\n    static int run() {\n        return 1;\n    }\n}\n",
+        ),
+        (
+            "src/tools/Tools.java",
+            "package tools;\n\npublic class Tools {\n    public static int run() {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "src/app/Child.java",
+            "package app;\n\nimport base.Parent;\nimport static tools.Tools.run;\n\npublic class Child extends Parent {\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+        // Control: in the same package the method is inherited.
+        (
+            "src/base/Sibling.java",
+            "package base;\n\nimport static tools.Tools.run;\n\npublic class Sibling extends Parent {\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/Child.java:Child.go"),
+        ["CALLS src/app/Child.java:Child.go -> src/tools/Tools.java:Tools.run"]
+    );
+    assert_eq!(
+        calls(&rows, "src/base/Sibling.java:Sibling.go"),
+        ["CALLS src/base/Sibling.java:Sibling.go -> src/base/Parent.java:Parent.run"]
+    );
+}
