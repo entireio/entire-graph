@@ -70,42 +70,60 @@ fn type_list(text: &str) -> Vec<String> {
 }
 
 // Java source with comments and literals blanked, offsets and newlines
-// kept. A text block (`"""` ... `"""`) spans lines, which the shared masker's
-// strings do not, so it is blanked first.
+// kept, in one pass: `//` and `/* */` comments, text blocks (`"""` to an
+// unescaped `"""`, across lines), strings and char literals with escapes.
+// Whichever starts first wins, so a `"""` inside a comment or a string
+// opens nothing.
 fn java_masked(source: &str) -> String {
-    let mut bytes = source.as_bytes().to_vec();
-    let mut i = 0;
-    while let Some(open) = source[i..].find("\"\"\"").map(|p| i + p) {
-        let mut j = open + 3;
-        let close = loop {
-            match source[j..].find("\"\"\"") {
-                None => break source.len(),
-                Some(p) => {
-                    let at = j + p;
-                    // An escaped quote does not end the block.
-                    let escapes = source[..at]
-                        .bytes()
-                        .rev()
-                        .take_while(|&b| b == b'\\')
-                        .count();
-                    if escapes % 2 == 0 {
-                        break at + 3;
-                    }
-                    j = at + 1;
-                }
-            }
-        };
-        for b in &mut bytes[open..close] {
-            if *b != b'\n' {
+    let src = source.as_bytes();
+    let mut out = src.to_vec();
+    let n = src.len();
+    let mut blank = |from: usize, to: usize| {
+        for b in &mut out[from..to.min(n)] {
+            if *b != b'\n' && *b != b'\r' {
                 *b = b' ';
             }
         }
-        i = close;
-        if i >= source.len() {
-            break;
-        }
+    };
+    let mut i = 0;
+    while i < n {
+        let rest = &src[i..];
+        let end = if rest.starts_with(b"//") {
+            rest.iter().position(|&b| b == b'\n').map_or(n, |p| i + p)
+        } else if rest.starts_with(b"/*") {
+            src[i + 2..]
+                .windows(2)
+                .position(|w| w == b"*/")
+                .map_or(n, |p| i + 2 + p + 2)
+        } else if rest.starts_with(b"\"\"\"") {
+            let mut j = i + 3;
+            loop {
+                if j + 3 > n {
+                    break n;
+                }
+                if src[j] == b'\\' {
+                    j += 2;
+                } else if &src[j..j + 3] == b"\"\"\"" {
+                    break j + 3;
+                } else {
+                    j += 1;
+                }
+            }
+        } else if rest[0] == b'"' || rest[0] == b'\'' {
+            let quote = rest[0];
+            let mut j = i + 1;
+            while j < n && src[j] != quote && src[j] != b'\n' {
+                j += if src[j] == b'\\' { 2 } else { 1 };
+            }
+            (j + 1).min(n)
+        } else {
+            i += 1;
+            continue;
+        };
+        blank(i, end);
+        i = end.max(i + 1);
     }
-    resolver::masked(&String::from_utf8_lossy(&bytes))
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub(super) fn java_class_header(source: &str) -> JavaHeader {
@@ -285,6 +303,22 @@ mod tests {
         );
         let names: Vec<_> = header.classes.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["A"]);
+    }
+
+    #[test]
+    fn a_triple_quote_in_a_comment_or_string_opens_no_text_block() {
+        let header = java_class_header(
+            "class Child /* \"\"\" */ extends Parent {}\n// \"\"\"\nclass Other extends Base { String s = \"\\\"\\\"\\\"\"; char c = '\"'; }\nimport static real.Tools.*;\n",
+        );
+        assert_eq!(class(&header, "Child").extends, ["Parent"]);
+        assert_eq!(class(&header, "Other").extends, ["Base"]);
+        assert_eq!(
+            header.static_imports,
+            [StaticImport {
+                class: "real.Tools".into(),
+                member: None
+            }]
+        );
     }
 
     #[test]
