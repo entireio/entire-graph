@@ -704,7 +704,7 @@ pub(crate) fn resolve_masked_with_sites(
             downstream(relation)
         };
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
-        let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
+        let ocaml_scope = (f.language == "OCaml").then(|| ocaml::scope(&source, &f.symbols));
         let mut top = direct.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {
             let mut masked = top.clone();
@@ -749,6 +749,7 @@ pub(crate) fn resolve_masked_with_sites(
                 || matches!(
                     f.language.as_str(),
                     "Julia"
+                        | "OCaml"
                         | "Dart"
                         | "C#"
                         | "C"
@@ -809,9 +810,9 @@ pub(crate) fn resolve_masked_with_sites(
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     imports.scan(from, block, &global, emit)
                 });
-            } else if let Some(opens) = &opens {
+            } else if let Some(scope) = &ocaml_scope {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
-                    ocaml::scan(from, executable, &global, opens, inv.full, emit)
+                    ocaml::scan(from, executable, &global, scope, inv.full, emit)
                 });
             } else if f.language == "Python" && from.kind == "class" {
                 if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {

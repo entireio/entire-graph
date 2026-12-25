@@ -2724,6 +2724,52 @@ let rec build n =
     }
 
     #[test]
+    fn ocaml_method_cannot_call_its_enclosing_nonrecursive_binding() {
+        let source = r#"let build n =
+  object
+    method again = build (n + 1)
+  end
+"#;
+        assert_ocaml_calls_by_line(&format!("let build n = n\n{source}"), &[(4, 1)]);
+        assert_ocaml_calls_by_line(source, &[]);
+    }
+
+    #[test]
+    fn ocaml_same_line_method_and_enclosing_binding_own_distinct_calls() {
+        let source = r#"let build n = n
+let step n = n + 1
+let build n = let x = step n in object method again = build x end
+"#;
+        for full in [false, true] {
+            let inv = inventory(&[("code.ml", source)], full);
+            let endpoint = |id: &str| {
+                let s = inv.files[0].symbols.iter().find(|s| s.id == id).unwrap();
+                (s.name.as_str(), s.start_line)
+            };
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((endpoint(&r.from_id), endpoint(&r.to_id)));
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [(("again", 3), ("build", 1)), (("build", 3), ("step", 2))],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn ocaml_recursive_module_member_hides_the_outer_binding() {
+        assert_ocaml_calls_by_line(
+            "let build n = n\nmodule M = struct let rec build n = build (n - 1) end\n",
+            &[],
+        );
+    }
+
+    #[test]
     fn ocaml_recursive_group_hides_earlier_bindings() {
         let source = r#"let odd n = false
 let before n = odd n
