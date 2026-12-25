@@ -655,3 +655,46 @@ fn relation_text_is_computed_once_per_file() {
         .get()
         .is_some_and(Option::is_some));
 }
+
+// An `if` statement's `elseif` and `else` stay as written in a Luau file; only
+// an `if` expression's clauses become `or`.
+#[test]
+fn luau_if_statements_keep_their_clauses() {
+    let source = "local function pick(n: number): number
+  if n > 2 then
+    return one()
+  elseif n > 1 then
+    return two()
+  else
+    return n
+  end
+end
+local function one(): number return 1 end
+local function two(): number return 2 end
+local function expr(n: number): number
+  return if n > 1 then one() elseif n > 0 then two() else 0
+end
+return pick
+";
+    let inv = inventory(&[("Lua", "branches.luau", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    let calls = internal_calls(&inv);
+    let callees =
+        |from: &str| -> Vec<&str> { calls[from].iter().map(|(to, _)| to.as_str()).collect() };
+    assert_eq!(callees("pick"), ["one", "two"]);
+    assert_eq!(callees("expr"), ["one", "two"]);
+    let mut out = source.as_bytes().to_vec();
+    assert_eq!(
+        super::syntax::dialect::Dialect::project_for_test(source.as_bytes(), &mut out),
+        Some(true)
+    );
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("  elseif n > 1 then\n") && text.contains("  else\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("   n > 1 and  one() or     n > 0 and  two() or   0"),
+        "{text}"
+    );
+}

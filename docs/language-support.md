@@ -111,8 +111,10 @@ type aliases are erased; compound assignment, `continue`, `if` expressions and
 interpolated strings become Lua of the same length. An ArkTS `struct` is read
 as a class, ArkUI component blocks and attribute chains as statements, and
 `@interface` as an interface. Attribute calls such as `.width(...)` are erased,
-so they never become calls to a same-named function. Calls inside a Luau
-interpolated string get no edge. A file the dialect grammar also rejects keeps
+so they never become calls to a same-named function. `import lazy` binds as
+`import` does. Relation scans read the same rewritten text, so a call inside
+the braces of a Luau interpolated string is a call of its enclosing function,
+while the literal text around the braces never is. A file the dialect grammar also rejects keeps
 its partial failure. So does a valid file with a construct that cannot be
 rewritten, and its detail says the file is valid ArkTS or Luau.
 

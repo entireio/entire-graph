@@ -71,6 +71,11 @@ impl Dialect {
     /// Rewrite the dialect's syntax in `out`, a position-preserving view of
     /// `src`. None when the dialect grammar rejects `src` as well, leaving
     /// `out` untouched; otherwise whether anything was rewritten.
+    #[cfg(test)]
+    pub(crate) fn project_for_test(src: &[u8], out: &mut [u8]) -> Option<bool> {
+        Self::Luau.project(src, out)
+    }
+
     pub(super) fn project(self, src: &[u8], out: &mut [u8]) -> Option<bool> {
         debug_assert_eq!(src.len(), out.len());
         #[cfg(test)]
@@ -218,10 +223,16 @@ fn luau(root: Node, edits: &mut Edits) {
                 edits.push((n.start()..n.end(), Fill::Bytes(b"do end  ")));
             }
             // `if c then a elseif d then b else e` becomes
-            // `   c and  a or     d and  b or   e`.
-            b"if_expression" | b"elseif_clause" | b"else_clause" => {
-                for c in &children {
-                    let fill: &'static [u8] = match (named(*c), c.ty()) {
+            // `   c and  a or     d and  b or   e`. Only the clauses of this
+            // expression are rewritten; an `if` statement's clauses are other
+            // nodes and stay as written.
+            b"if_expression" => {
+                let clauses = children
+                    .iter()
+                    .filter(|c| matches!(c.ty(), b"elseif_clause" | b"else_clause"))
+                    .flat_map(|c| c.all_children());
+                for c in children.iter().copied().chain(clauses) {
+                    let fill: &'static [u8] = match (named(c), c.ty()) {
                         (false, b"if") => b"  ",
                         (false, b"then") => b"and ",
                         (false, b"elseif") => b"or    ",
