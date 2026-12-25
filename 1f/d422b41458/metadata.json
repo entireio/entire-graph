@@ -1,0 +1,53 @@
+{
+  "cli_version": "main-3a67cc77",
+  "checkpoint_id": "1fd422b41458",
+  "strategy": "manual-commit",
+  "branch": "codex/3633-ocaml-local-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/ocaml.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/1f/d422b41458/0/metadata.json",
+      "transcript": "/1f/d422b41458/0/full.jsonl",
+      "compact_transcript": "/1f/d422b41458/0/transcript.jsonl",
+      "content_hash": "/1f/d422b41458/0/content_hash.txt",
+      "prompt": "/1f/d422b41458/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 101566,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7801541,
+    "output_tokens": 17728,
+    "api_call_count": 101,
+    "subagent_tokens": {
+      "input_tokens": 143292,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 18592462,
+      "output_tokens": 13329,
+      "api_call_count": 124
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 428,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 426,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "e4894884250ef613ce481d648402ccaccd706f14"
+  ]
+}
