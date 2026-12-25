@@ -56,7 +56,7 @@ func InstallReported(root string, render func() (string, error)) (InstallReport,
 	if err != nil {
 		return report, err
 	}
-	result, err := install(root, render, io.Discard)
+	result, err := install(root, render, io.Discard, nil)
 	if err != nil {
 		return report, err
 	}

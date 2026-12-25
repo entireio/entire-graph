@@ -785,20 +785,27 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     .entry(scope)
                     .and_modify(|target| *target = None)
                     .or_insert(Some(symbol));
-                if let Some(sel) = controllers::Selector::parse(&kind, src) {
-                    expressions.push((
+                // A selector value holding a template expression is unknown
+                // until rendered, so the whole selector matches nothing: its
+                // literal matchLabels alone would match too much.
+                match controllers::Selector::parse(&kind, src) {
+                    Some(sel) if sel.templated() => (),
+                    Some(sel) => expressions.push((
                         symbol,
                         Namespaces::for_selector(&kind, namespace, src),
                         kind == "servicemonitor",
                         sel,
-                    ));
-                } else if let Some(sel) = selector(&kind, src) {
-                    selectors.push((
-                        symbol,
-                        Namespaces::for_selector(&kind, namespace, src),
-                        kind == "servicemonitor",
-                        sel,
-                    ));
+                    )),
+                    None => match selector(&kind, src) {
+                        Some((labels, ..)) if labels.values().any(|v| templated(v)) => (),
+                        Some(sel) => selectors.push((
+                            symbol,
+                            Namespaces::for_selector(&kind, namespace, src),
+                            kind == "servicemonitor",
+                            sel,
+                        )),
+                        None => (),
+                    },
                 }
                 if matches!(
                     kind.as_str(),
