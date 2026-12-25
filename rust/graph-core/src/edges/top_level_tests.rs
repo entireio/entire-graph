@@ -1082,3 +1082,23 @@ fn groovy_division_after_a_postfix_increment_is_not_a_slashy_string() {
     assert_eq!((later.start_line, later.end_line), (3, 5));
     assert!(calls(&rows, "file:s.groovy", "Widget.m02"), "{rows:#?}");
 }
+
+#[test]
+fn nested_task_body_belongs_to_the_inner_task_only() {
+    let (_, rows) = snapshot(&[
+        (
+            "w.rb",
+            "class Widget\n  def self.tally; end\n  def self.setup; end\nend\n",
+        ),
+        (
+            "nested.rb",
+            "task :outer do\n  Widget.setup\n  task :inner do\n    Widget.tally\n  end\nend\n",
+        ),
+    ]);
+    let outer = "local/unit:Ruby:nested.rb:task:outer";
+    let inner = "local/unit:Ruby:nested.rb:task:inner";
+    assert!(calls(&rows, inner, "Widget.tally"), "{rows:#?}");
+    assert!(!calls(&rows, outer, "Widget.tally"), "{rows:#?}");
+    // Control: the outer task's own call stays with it.
+    assert!(calls(&rows, outer, "Widget.setup"), "{rows:#?}");
+}

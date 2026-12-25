@@ -819,7 +819,44 @@ pub(crate) fn resolve_masked_with_sites(
                 .as_deref()
                 .and_then(|s| s.get(range.clone()))
                 .unwrap_or(block);
-            let call_block = owner.as_deref().unwrap_or(executable);
+            // A named block's own calls: the body of a block nested in it (a
+            // task a task registers) runs only when that block runs. Its
+            // registration header stays with the enclosing block.
+            let nested: Vec<_> = if matches!(f.language.as_str(), "Ruby" | "Zig")
+                && matches!(from.kind.as_str(), "task" | "test")
+            {
+                f.symbols
+                    .iter()
+                    .filter(|s| {
+                        matches!(s.kind.as_str(), "task" | "test")
+                            && s.id != from.id
+                            && range.start <= s.source_start_byte
+                            && s.source_end_byte <= range.end
+                    })
+                    .map(|s| s.source_start_byte - range.start..s.source_end_byte - range.start)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let own = |text: &str| -> Option<String> {
+                if nested.is_empty() {
+                    return None;
+                }
+                let mut bytes = text.as_bytes().to_vec();
+                for r in &nested {
+                    for c in bytes.get_mut(r.clone()).into_iter().flatten() {
+                        if *c != b'\n' {
+                            *c = b' ';
+                        }
+                    }
+                }
+                String::from_utf8(bytes).ok()
+            };
+            let own_executable = own(executable);
+            let call_block = owner
+                .as_deref()
+                .or(own_executable.as_deref())
+                .unwrap_or(executable);
             if f.language == "Erlang" {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     erlang::scan(from, block, &global, &erlang_modules, emit)
@@ -853,8 +890,12 @@ pub(crate) fn resolve_masked_with_sites(
                 } else if scans(&f.language) {
                     // Module resolution masks consumed callees. Other languages
                     // use their syntax exclusions and Python owner ranges.
+                    let own_direct = f
+                        .module_sites
+                        .as_ref()
+                        .and_then(|_| own(&direct[range.clone()]));
                     let direct_block = if f.module_sites.is_some() {
-                        &direct[range.clone()]
+                        own_direct.as_deref().unwrap_or(&direct[range.clone()])
                     } else {
                         call_block
                     };
