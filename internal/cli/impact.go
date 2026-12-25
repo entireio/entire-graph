@@ -160,6 +160,8 @@ type impactResponse struct {
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
 	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
 	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 }
 
 func runImpact(ctx context.Context, opts Options, args []string) error {
@@ -181,6 +183,7 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 	}
 	switch flags.Format {
 	case "json":
+		response.NextSteps = impactNextSteps(response, flags)
 		response.Warnings = response.quoted.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
@@ -1191,7 +1194,15 @@ func writeImpactDegenerate(out io.Writer, response impactResponse, reason string
 			name = display
 		}
 	}
-	fmt.Fprintf(out, "%s: %s has %s\n", impactDegenerateMarker, name, reason)
+	// "No callees" is a statement about the records, not the body: a call the
+	// graph could not attach to any target leaves no record. Said on the marker
+	// line, which consumers read as one line.
+	callees := ""
+	if focus := response.Focus; focus != nil && reason == impactDegenerateNoRelations && impactCallableKind(focus.Kind) {
+		callees = fmt.Sprintf("; no callee recorded: calls the graph could not resolve to any target leave no record, read %s:%d-%d for them (entire graph unresolved --symbol %s lists recorded external and heuristic calls)",
+			termsafe.Line(focus.FilePath), focus.StartLine, focus.EndLine, impactSelectorText(*focus))
+	}
+	fmt.Fprintf(out, "%s: %s has %s%s\n", impactDegenerateMarker, name, reason, callees)
 	// "No callers" is exactly the answer a function used only as a value gets, so
 	// the one-line verdict is the place a missing caller most needs disclosing. The
 	// marker line itself is unchanged: consumers match on its prefix.
@@ -1209,6 +1220,15 @@ func writeImpactDegenerate(out io.Writer, response impactResponse, reason string
 	if response.EvidenceState == sem.EvidenceRequiresVerification && response.EvidenceNote != "" {
 		fmt.Fprintf(out, "Evidence: requires_verification -- %s\n", response.EvidenceNote)
 	}
+}
+
+// impactCallableKind reports whether a symbol kind has a body that can call.
+func impactCallableKind(kind string) bool {
+	switch strings.ToLower(kind) {
+	case "function", "method", "constructor", "procedure", "subroutine", "macro", "lambda", "closure", "initializer":
+		return true
+	}
+	return false
 }
 
 // EVIDENCE STATE

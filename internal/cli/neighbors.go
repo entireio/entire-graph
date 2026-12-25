@@ -164,6 +164,8 @@ type neighborResponse struct {
 	// verification path a reader should follow instead of trusting the edges above as
 	// complete. Empty whenever EvidenceState is not requires_verification.
 	EvidenceNote string `json:"evidence_note,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 
 	// endpointTruncated distinguishes a bounded neighbor list from the JSON-only
 	// explicit path expansion. Agent output can express the full Cartesian path
@@ -227,6 +229,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// file whose rewritten lines it shows is named.
 	switch flags.Format {
 	case "json":
+		response.NextSteps = neighborNextSteps(response, flags)
 		response.Warnings = rewrites.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)

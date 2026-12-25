@@ -151,6 +151,8 @@ type defResponse struct {
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
 	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
 	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 }
 
 func runDef(ctx context.Context, opts Options, args []string) error {
@@ -257,6 +259,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		}
 		switch flags.Format {
 		case "json":
+			response.NextSteps = defNextSteps(response, query)
 			share := nameBudget
 			if flags.MaxContextBytes > 0 && len(symbols) > 1 {
 				// max(…, 1): a spent budget must refuse the answer, and 0 would mean unbounded.
@@ -532,6 +535,9 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 	}
 	fitted := response
 	fitted.Truncated = true
+	// The hints are the first thing a tight budget gives up: the answer itself
+	// matters more than what to ask next.
+	fitted.NextSteps = nil
 	omission := defBudgetOmission{}
 	attempt := func() ([]byte, bool, error) {
 		total := omission.Members + omission.Declarations + omission.Warnings + omission.PartialFailures
