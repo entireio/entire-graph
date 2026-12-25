@@ -89,6 +89,18 @@ def escape_property(value):
     return escape_data(value).replace(":", "%3A").replace(",", "%2C")
 
 
+def plain(value):
+    """Make untrusted text (a path from the pull request, Git's error text)
+    safe for a plain stdout line.
+
+    The runner reads any stdout line whose text, after leading whitespace,
+    starts with "::" as a workflow command. Escaping CR and LF keeps a path
+    with a newline on one line; every caller also prints untrusted text after
+    a fixed prefix that is not whitespace, so it can never start a line.
+    """
+    return escape_data(value)
+
+
 def describe(path, kinds):
     labels = kinds.get(path)
     return f"{path} ({', '.join(labels)})" if labels else path
@@ -118,7 +130,7 @@ def report_conflict(files, kinds, base_name):
     print(headline)
     print("Conflicting files:")
     for path in files:
-        print(f"  {describe(path, kinds)}")
+        print(f"  - {plain(describe(path, kinds))}")
     print(remedy)
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -144,12 +156,12 @@ def main(argv):
     status, files, kinds, error = merge(args.base, args.head)
     if status == ERROR:
         print(f"::error title=Merge check failed::{escape_data(error)}")
-        print(f"Could not merge {args.head} into {base_name}: {error}")
+        print(f"Could not merge {plain(args.head)} into {plain(base_name)}: {plain(error)}")
         return ERROR
     if status == CONFLICT:
         report_conflict(files, kinds, base_name)
         return CONFLICT
-    print(f"{args.head} merges into {base_name} without conflicts.")
+    print(f"Merges into {plain(base_name)} without conflicts: {plain(args.head)}")
     return CLEAN
 
 

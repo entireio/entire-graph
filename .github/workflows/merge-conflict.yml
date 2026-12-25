@@ -21,7 +21,8 @@ name: merge-conflict
 #   * the pull request head is fetched as Git objects and merged in memory by
 #     `git merge-tree`, which writes no working tree, runs no hooks and uses
 #     only built-in merge drivers;
-#   * the token is read-only and the job uses no secrets.
+#   * the token is read-only, is given only to the fetch step's Git through
+#     its environment, and the job uses no secrets.
 #
 # Keep it that way: do not add a checkout of the pull request head, a build,
 # a secret or a write permission to this workflow.
@@ -41,6 +42,7 @@ on:
     paths:
       - "scripts/merge-conflict-check.py"
       - "scripts/merge-conflict-check-test.py"
+      - "scripts/check-action-pins.py"
       - ".github/workflows/merge-conflict.yml"
 
 permissions:
@@ -57,8 +59,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The script comes from the default branch, like this file.
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
@@ -69,8 +73,18 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Authenticate this step's fetches, including the blobs that the
+          # partial clone fetches lazily during the merge, with the read-only
+          # token, so a private repository works too. It is set in this step's
+          # environment only and never written to the repository's config.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="$auth"
           # Fetch the base branch as it is now, not as it was when the event
           # fired, so a re-run sees a conflict that main has since resolved.
           git fetch --no-tags --filter=blob:none origin \
@@ -87,7 +101,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 -I scripts/merge-conflict-check-test.py
+      # The privileged job pins its actions to commit SHAs; keep it that way.
+      # The system python3 carries PyYAML, which the pin check needs.
+      - run: /usr/bin/python3 scripts/check-action-pins.py .github/workflows/merge-conflict.yml

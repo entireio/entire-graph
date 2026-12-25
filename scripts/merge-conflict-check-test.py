@@ -83,7 +83,7 @@ class MergeConflictCheckTest(unittest.TestCase):
         status, out = self.run_check(base, head)
 
         self.assertEqual(status, 0, out)
-        self.assertIn("merges into main without conflicts", out)
+        self.assertIn("Merges into main without conflicts", out)
         self.assertNotIn("::error", out)
         self.assertEqual(self.read_summary(), "")
 
@@ -106,9 +106,9 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertIn("no test has run on this commit", out)
         self.assertIn("Merge main into this branch", out)
         self.assertIn("the test workflow still needs a push", out)
-        self.assertIn("  shared.txt (contents)\n", out)
-        self.assertIn("  gone.txt (modify/delete)\n", out)
-        self.assertIn("  dir, with: comma/notes.txt (contents)\n", out)
+        self.assertIn("  - shared.txt (contents)\n", out)
+        self.assertIn("  - gone.txt (modify/delete)\n", out)
+        self.assertIn("  - dir, with: comma/notes.txt (contents)\n", out)
         # One file-scoped annotation per file; property values are escaped so a
         # comma or colon in a path cannot end the file= property early.
         self.assertIn("::error file=shared.txt,title=Conflicts with main::", out)
@@ -117,6 +117,35 @@ class MergeConflictCheckTest(unittest.TestCase):
         summary = self.read_summary()
         self.assertIn("### Merge conflict with main", summary)
         self.assertIn("- <code>gone.txt</code> (modify/delete)", summary)
+
+    def test_a_path_cannot_inject_a_workflow_command(self):
+        # A pull request controls its file names. A name holding a newline, or
+        # one that starts with "::", must not put a workflow command on a line
+        # of its own: the runner reads any line that starts with "::" after
+        # leading whitespace as a command.
+        names = ["x\n::warning::injected", "::notice::injected"]
+        for name in names:
+            self.write(name, "base\n")
+        self.commit("add files with hostile names")
+        self.branch_pr()
+        for name in names:
+            self.write(name, "pr\n")
+        head = self.commit("pr")
+        self.git("checkout", "-q", "main")
+        for name in names:
+            self.write(name, "main\n")
+        base = self.commit("main")
+
+        status, out = self.run_check(base, head)
+
+        self.assertEqual(status, 1, out)
+        self.assertIn("2 files conflict", out)
+        for line in out.splitlines():
+            if line.lstrip().startswith("::"):
+                self.assertRegex(line, r"^::error (title|file)=", line)
+        self.assertIn("  - x%0A::warning::injected (contents)\n", out)
+        self.assertIn("  - ::notice::injected (contents)\n", out)
+        self.assertIn("::error file=x%0A%3A%3Awarning%3A%3Ainjected,", out)
 
     def test_conflict_without_summary_file_still_reports(self):
         self.branch_pr()
