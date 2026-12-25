@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=2 relations=5 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=5 relations=11 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic
 file "a.ts" TypeScript
 file "b.ts" TypeScript
@@ -9,9 +9,18 @@ external external:import:next import "next"
 external external:import:next/image import "next/image"
 symbol TypeScript:a.ts:function:a 2-2 "function a()"
 symbol TypeScript:b.ts:function:b 3-3 "function b()"
+symbol JSON:package.json:dependency:@scope/pkg 1-1 "dependencies: @scope/pkg 1.0.0"
+symbol JSON:package.json:dependency:next 1-1 "dependencies: next 14.0.0"
+symbol JSON:package.json:dependency:react 1-1 "dependencies: react 18.0.0"
 DEFINES file:a.ts -> TypeScript:a.ts:function:a exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:function:b exact 1 file/symbol
+DEFINES file:package.json -> JSON:package.json:dependency:@scope/pkg exact 1 file/symbol
+DEFINES file:package.json -> JSON:package.json:dependency:next exact 1 file/symbol
+DEFINES file:package.json -> JSON:package.json:dependency:react exact 1 file/symbol
 IMPORTS file:a.ts -> external:import:next name_only 0.8 external/external
+IMPORTS file:a.ts -> JSON:package.json:dependency:next import_resolved 0.85 module/symbol
 IMPORTS file:b.ts -> external:import:@scope/pkg/sub name_only 0.8 external/external
 IMPORTS file:b.ts -> external:import:next/image name_only 0.8 external/external
-records sha256 5508a50121f95f3b480e4482cd3e2da4be7aa64722d2e7827e35dd37e0c1f05b
+IMPORTS file:b.ts -> JSON:package.json:dependency:@scope/pkg import_resolved 0.85 module/symbol
+IMPORTS file:b.ts -> JSON:package.json:dependency:next import_resolved 0.85 module/symbol
+records sha256 4af4a1372e769e1ba05b4e4fa9524f86b96967aaf5e64bcebb3499e6c998893f

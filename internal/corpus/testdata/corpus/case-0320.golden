@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=2 relations=5 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=3 relations=7 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic
 file "package.json" JSON
 file "packages/app/package.json" JSON
@@ -6,11 +6,14 @@ file "packages/app/src/main.ts" TypeScript
 file "packages/lib/code/index.ts" TypeScript
 file "packages/lib/package.json" JSON
 file "tsconfig.json" JSON
+symbol JSON:packages/app/package.json:dependency:@acme/lib 1-1 "dependencies: @acme/lib workspace:*"
 symbol TypeScript:packages/app/src/main.ts:function:main 2-2 "function main()"
 symbol TypeScript:packages/lib/code/index.ts:function:root 1-1 "function root()"
 CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/code/index.ts:function:root import_resolved 0.86 module/symbol
 DATA_FLOWS TypeScript:packages/lib/code/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:packages/app/package.json -> JSON:packages/app/package.json:dependency:@acme/lib exact 1 file/symbol
 DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1 file/symbol
 DEFINES file:packages/lib/code/index.ts -> TypeScript:packages/lib/code/index.ts:function:root exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> JSON:packages/app/package.json:dependency:@acme/lib import_resolved 0.85 module/symbol
 IMPORTS file:packages/app/src/main.ts -> file:packages/lib/code/index.ts import_resolved 0.91 module/file
-records sha256 758a051e2c723ee68152ab997089abaeb9ad4d393870ee8253ec04950f5c8f8a
+records sha256 da882c2c94143fb1b560b6d8777fe962f623ad21ea110ca3bc5211965a53985b
