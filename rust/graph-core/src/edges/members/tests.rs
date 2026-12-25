@@ -1142,3 +1142,15 @@ fn nested_templates_cost_one_step_per_byte() {
         src.len()
     );
 }
+
+// The package clause comes first but for comments.
+#[test]
+fn go_package_reads_the_clause_after_comments() {
+    assert_eq!(
+        super::go_package(b"// doc\n/* more */\npackage p_test\n"),
+        Some("p_test")
+    );
+    assert_eq!(super::go_package(b"package main\n"), Some("main"));
+    assert_eq!(super::go_package(b"// no clause\nfunc f() {}\n"), None);
+    assert_eq!(super::go_package(b"packagex\n"), None);
+}

@@ -135,6 +135,11 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			others:  []string{"R.nowdoc", "R.heredoc", "R.multiline"},
 		},
 		{
+			fixture: "go-xtest", args: []string{"--symbol", "Limit", "--file", "p/p.go"},
+			readers: []string{"Read", "readInner"},
+			nobody:  []string{"read"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
