@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bmvk6rl88</task-id>
+<tool-use-id>toolu_018h67HUNaTJmBzazgvzH5Yh</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bmvk6rl88.output</output-file>
+<status>completed</status>
+<summary>Background command "Confirm CI start and wait on 97f43444" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>be4kyzya0</task-id>
+<tool-use-id>toolu_01MQrCGVqtKVU4AkxUJRJLrm</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/be4kyzya0.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 7d880f8d" completed (exit code 0)</summary>
+</task-notification>
