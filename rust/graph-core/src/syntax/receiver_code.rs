@@ -68,7 +68,16 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
 // safe-navigation or spread mark (`?.`, `*.`) reads as the plain operator.
 fn groovy(src: &[u8]) -> Vec<u8> {
     let mut out = src.to_vec();
-    groovy_code(src, 0, &mut out, false, 0);
+    groovy_code(src, 0, &mut out, false, 0, true);
+    out
+}
+
+/// Groovy source with comments and every string literal blanked, offsets
+/// and line breaks unchanged: the one Groovy lexer, shared with the
+/// declaration scan in `syntax/groovy.rs`.
+pub(crate) fn groovy_masked(src: &[u8]) -> Vec<u8> {
+    let mut out = src.to_vec();
+    groovy_code(src, 0, &mut out, false, 0, false);
     out
 }
 
@@ -92,10 +101,13 @@ fn groovy_keyword(word: &[u8]) -> bool {
     )
 }
 
-// Lexes code from `i`; inside an interpolation it stops after the brace
-// that closes it and returns the position after it.
 // Interpolations nested deeper than this are blanked rather than lexed.
 const GROOVY_NESTING: usize = 32;
+
+// Lexes code from `i`; inside an interpolation it stops after the brace
+// that closes it and returns the position after it. With `keep` false every
+// string is blanked whole (interpolations included) and operators are left
+// as written, for the Groovy declaration scan.
 
 fn groovy_code(
     src: &[u8],
@@ -103,6 +115,7 @@ fn groovy_code(
     out: &mut [u8],
     interpolation: bool,
     level: usize,
+    keep: bool,
 ) -> usize {
     // Whether the previous token is an operand, after which `/` divides.
     let mut operand = false;
@@ -139,7 +152,15 @@ fn groovy_code(
             None
         };
         if let Some((open, close, gstring)) = literal {
-            i = groovy_string(src, i + open.len(), close, gstring, out, start, level);
+            i = groovy_string(
+                src,
+                i + open.len(),
+                close,
+                gstring && keep,
+                out,
+                start,
+                level,
+            );
             operand = true;
             continue;
         }
@@ -164,7 +185,7 @@ fn groovy_code(
             operand = !groovy_keyword(&src[word..i]);
             continue;
         }
-        if matches!(c, b'?' | b'*') && src.get(i + 1) == Some(&b'.') {
+        if keep && matches!(c, b'?' | b'*') && src.get(i + 1) == Some(&b'.') {
             out[i] = b' ';
         }
         if !c.is_ascii_whitespace() {
@@ -197,7 +218,7 @@ fn groovy_string(
         }
         if gstring && src[i..].starts_with(b"${") {
             blank(out, i, i + 2);
-            i = groovy_code(src, i + 2, out, true, level + 1);
+            i = groovy_code(src, i + 2, out, true, level + 1, true);
             continue;
         }
         blank(out, i, i + 1);
