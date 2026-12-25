@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"strconv"
@@ -54,7 +55,11 @@ func writeRiskMarkdown(out io.Writer, report riskReport) error {
 			thresholds = append(thresholds, mdCode(threshold))
 		}
 		fmt.Fprintf(&b, "%s **Gate %s** (%s)\n", icon, strings.ToLower(gate.verdict()), strings.Join(thresholds, ", "))
-		for _, reason := range gate.Reasons {
+		for i, reason := range gate.Reasons {
+			if i == riskMarkdownListItems {
+				fmt.Fprintf(&b, "- … and %d more reason%s\n", len(gate.Reasons)-i, plural(len(gate.Reasons)-i))
+				break
+			}
 			fmt.Fprintf(&b, "- %s\n", mdText(reason))
 		}
 		for _, note := range gate.Notes {
@@ -90,9 +95,9 @@ func writeRiskMarkdown(out io.Writer, report riskReport) error {
 				break
 			}
 			callers, consumers, tests := "—", "—", "—"
-			if entry.graphResolved {
+			if entry.GraphResolved {
 				callers = strconv.Itoa(entry.Evidence.DirectCallers)
-				consumers = strconv.Itoa(entry.Evidence.TypeConsumers)
+				consumers = strconv.Itoa(entry.Evidence.IncomingTypeConsumers)
 				tests = strconv.Itoa(entry.Evidence.TestCallers)
 			} else {
 				unresolved = true
@@ -151,8 +156,21 @@ func writeRiskMarkdown(out io.Writer, report riskReport) error {
 		}
 		warnings = append(warnings, line)
 	}
-	if total := len(report.PartialFailures) + report.PartialFailuresOmitted; total > 0 {
-		warnings = append(warnings, mdText(fmt.Sprintf("the graph could not fully read %d file%s (partial_failure_scope: %s)", total, plural(total), report.PartialFailureScope)))
+	for _, failure := range report.PartialFailures {
+		line := "partial failure " + mdCode(failure.Code)
+		if failure.FilePath != "" {
+			line += " " + mdCode(failure.FilePath)
+		}
+		if detail := cmp.Or(failure.Detail, failure.EffectOnCompleteness); detail != "" {
+			line += ": " + mdText(detail)
+		}
+		warnings = append(warnings, line)
+	}
+	if report.PartialFailuresOmitted > 0 {
+		warnings = append(warnings, mdText(fmt.Sprintf("and %d more file%s the graph could not fully read", report.PartialFailuresOmitted, plural(report.PartialFailuresOmitted))))
+	}
+	if len(report.PartialFailures) > 0 && report.PartialFailureScope == "repository" {
+		warnings = append(warnings, "None of these files can hold a caller or consumer of an assessed entity.")
 	}
 	if len(warnings) > 0 {
 		var b strings.Builder
@@ -239,11 +257,22 @@ func capRunes(value string, limit int) string {
 	return value
 }
 
-// mdCell renders value as a code span inside a table cell. A pipe is
-// escaped so the span cannot end the cell; GFM removes that backslash inside
-// a table, but anywhere else it would show, so only cells use mdCell.
+// mdCell renders value for a table cell. GFM splits a row at every pipe a
+// backslash does not escape before it parses code spans, so a pipe in a code
+// span is written \| (and only cells use mdCell: elsewhere the backslash would
+// show). A backslash in the value would make that \\|, an escaped backslash
+// followed by a cell boundary, so such a value is written as escaped prose
+// instead, where mdText escapes the backslash and the pipe alike.
+//
+// The report command's markdownTableCell is not reused: it escapes only the
+// table syntax, while text in a pull-request comment must also not inject
+// HTML, emphasis or @mentions.
 func mdCell(value string) string {
-	return codeSpan(strings.ReplaceAll(mdValue(value), "|", "\\|"))
+	value = mdValue(value)
+	if strings.Contains(value, "\\") {
+		return mdText(value)
+	}
+	return codeSpan(strings.ReplaceAll(value, "|", "\\|"))
 }
 
 // mdCode renders value as an inline code span. Inside a code span GitHub

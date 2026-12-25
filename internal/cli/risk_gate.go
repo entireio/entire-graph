@@ -36,10 +36,11 @@ func riskLevelRank(level riskLevel) int {
 }
 
 // riskGraphDependents is the gate's dependent count for one entity: the
-// production callers and type consumers the graph resolved to it. It is not
+// production callers and the symbols that use it as a type, as the graph
+// resolved them. Types the entity itself uses are not dependents. It is not
 // the diff's short-name dependents_count, which collides on common names.
 func riskGraphDependents(entry riskEntry) int {
-	return entry.Evidence.DirectCallers + entry.Evidence.TypeConsumers
+	return entry.Evidence.DirectCallers + entry.Evidence.IncomingTypeConsumers
 }
 
 // applyRiskGate records the gate on report and returns the ResultError that
@@ -65,13 +66,13 @@ func applyRiskGate(report *riskReport, flags riskFlags) error {
 			if entry.Level == riskNotAssessed {
 				continue
 			}
-			if !entry.graphResolved {
+			if !entry.GraphResolved {
 				unmeasured++
 				continue
 			}
 			if count := riskGraphDependents(entry); count > limit {
 				gate.Reasons = append(gate.Reasons, fmt.Sprintf("%s (%s) has %d graph dependent%s (%d direct caller%s, %d type consumer%s), above --max-dependents %d",
-					entry.Name, riskEntryLocation(entry), count, plural(count), entry.Evidence.DirectCallers, plural(entry.Evidence.DirectCallers), entry.Evidence.TypeConsumers, plural(entry.Evidence.TypeConsumers), limit))
+					entry.Name, riskEntryLocation(entry), count, plural(count), entry.Evidence.DirectCallers, plural(entry.Evidence.DirectCallers), entry.Evidence.IncomingTypeConsumers, plural(entry.Evidence.IncomingTypeConsumers), limit))
 			}
 		}
 		if unmeasured > 0 {

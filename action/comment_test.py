@@ -34,7 +34,25 @@ class UpsertTest(unittest.TestCase):
         self.assertEqual((action, second), ("updated", first))
         self.assertEqual(len(self.state.comments), 1)
         self.assertEqual(self.state.comments[0]["body"], comment.marker("default") + "\nsecond push")
-        self.assertEqual(self.methods(), ["GET", "POST", "GET", "PATCH"])
+        self.assertEqual(self.methods(), ["GET", "POST", "GET", "GET", "PATCH"])
+
+    def test_overlapping_runs_leave_one_comment(self):
+        # Run B created a comment while run A was between its lookup and its
+        # POST: A must move its summary to B's older comment and delete its own.
+        github = self.start()
+        real_post = github.request
+
+        def racing(method, path, body=None):
+            if method == "POST" and not self.state.comments:
+                real_post("POST", path, {"body": comment.marker("default") + "\nrun B"})
+            return real_post(method, path, body)
+
+        github.request = racing
+        action, comment_id = comment.upsert(github, "o/r", 7, "default", "github-actions[bot]", "run A")
+        self.assertEqual(len(self.state.comments), 1)
+        self.assertEqual((action, comment_id), ("updated", self.state.comments[0]["id"]))
+        self.assertEqual(self.state.comments[0]["body"], comment.marker("default") + "\nrun A")
+        self.assertIn("DELETE", self.methods())
 
     def test_never_edits_a_marked_comment_by_someone_else(self):
         planted = {"id": 1, "issue": 7, "user": {"login": "someone"}, "body": comment.marker("default") + "\nplanted"}
@@ -67,6 +85,7 @@ class UpsertTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             comment.upsert(github, "o/r", 7, "default", "github-actions[bot]", "summary")
         self.assertEqual(caught.exception.code, 401)
+        caught.exception.close()
         self.assertEqual(self.state.comments, [])
 
 

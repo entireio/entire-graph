@@ -15,7 +15,7 @@ entire graph risk --base "$BASE" --head HEAD --fail-on high --max-dependents 20 
 | Flag | Fails the gate when |
 | --- | --- |
 | `--fail-on low\|medium\|high` | The overall risk is at or above the level. Levels order `low` < `medium` < `high`. |
-| `--max-dependents N` | An analyzed entity has more than `N` graph dependents: production direct callers plus type consumers that the graph resolved. Test callers are not counted. This is not the diff's short-name `dependents_count`, which collides on common names. |
+| `--max-dependents N` | An analyzed entity has more than `N` graph dependents: the production direct callers plus the distinct production symbols that use it as a type (JSON `incoming_type_consumers`), as the graph resolved them. Types the entity itself uses and test code are not counted. This is not the diff's short-name `dependents_count`, which collides on common names. |
 
 The command always writes the whole report first, then exits:
 
@@ -35,7 +35,8 @@ names what it left out as gate notes (JSON `gate.notes`):
   empty range or a change only in inventory-only languages) never meets
   `--fail-on`.
 - An entity the graph did not resolve in the current snapshot, such as a
-  removal, has no dependent count for `--max-dependents`. Its level still
+  removal, has no dependent count for `--max-dependents`; JSON marks it
+  `graph_resolved: false`, so a missing count is not read as zero. Its level still
   counts toward `--fail-on`, and a removal or signature change is at least
   `medium`.
 - Entities beyond `--max-entities` (default 5 for the command, 20 for the
@@ -61,6 +62,13 @@ on: pull_request
 permissions:
   contents: read
   pull-requests: write   # to write the summary comment
+
+# One run per pull request at a time, so two pushes in quick succession do
+# not race on the comment. (If runs overlap anyway, the action keeps the
+# oldest marked comment and deletes the duplicate it created.)
+concurrency:
+  group: risk-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   risk:
@@ -97,7 +105,9 @@ The action:
 3. Creates or updates one comment on the pull request. The comment starts
    with the marker `<!-- entire-graph-risk-gate:<comment-key> -->`. On the
    next push the action edits that comment in place, and it edits only a
-   comment by `comment-author` (default `github-actions[bot]`). A pull request
+   comment by `comment-author` (default `github-actions[bot]`). When two runs
+   overlap and both create one, each keeps the oldest marked comment and
+   deletes the newer one it created. A pull request
    from a fork gets a read-only token, so the comment fails with a warning and
    the summary stays in the job summary.
 4. Fails the job when the gate failed (exit 5) or the command failed.
@@ -145,4 +155,5 @@ of the GitHub API (`action/testdata/mock_github.py`):
 A separate job installs the newest published release through the action's
 download and checksum path. `action/comment_test.py` covers the comment
 lookup: pagination, the marker on the first line, the comment key, other
-authors' comments, a bad token, and refusing to send the token in clear text.
+authors' comments, overlapping runs, a bad token, and refusing to send the
+token in clear text.

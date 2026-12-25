@@ -3,7 +3,7 @@
 and the action end to end without touching a real pull request.
 
 It serves GET (paginated) and POST on /repos/<owner>/<name>/issues/<n>/comments
-and PATCH on /repos/<owner>/<name>/issues/comments/<id>, answers 401 without
+and PATCH and DELETE on /repos/<owner>/<name>/issues/comments/<id>, answers 401 without
 the expected token, and writes its state (comments and the request log) to a
 JSON file after every request. Run as a script it listens on 127.0.0.1 and
 writes its URL to --url-file.
@@ -73,6 +73,15 @@ def make_handler(state):
                         state.comments.append(comment)
                         return self.reply(201, comment)
                     match = ONE.fullmatch(url.path)
+                    if match and method == "DELETE":
+                        kept = [c for c in state.comments if c["id"] != int(match.group(2))]
+                        if len(kept) == len(state.comments):
+                            return self.reply(404, {"message": "Not Found"})
+                        state.comments = kept
+                        self.send_response(204)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return None
                     if match and method == "PATCH":
                         for comment in state.comments:
                             if comment["id"] == int(match.group(2)):
@@ -91,6 +100,9 @@ def make_handler(state):
 
         def do_PATCH(self):
             self.handle_any("PATCH")
+
+        def do_DELETE(self):
+            self.handle_any("DELETE")
 
     return Handler
 

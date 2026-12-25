@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func TestMdCodeEscapesFencesAndPipes(t *testing.T) {
@@ -49,8 +51,8 @@ func TestRiskMarkdownRendersGateTableAndEscapedValues(t *testing.T) {
 		OverallRisk: riskHigh, EntitiesChanged: 2, EntitiesAnalyzed: 2, Base: "abc", Head: "def",
 		Gate: &riskGate{FailOn: riskHigh, MaxDependents: &limit, Failed: true, Reasons: []string{"overall risk HIGH is at or above --fail-on high"}},
 		Entries: []riskEntry{
-			{Name: "Pipe|Name<b>", Kind: "function", ChangeType: "signature_changed", FilePath: "a.go", StartLine: 3, Level: riskHigh, graphResolved: true,
-				Evidence:  riskEvidence{DirectCallers: 7, TypeConsumers: 1, TestCallers: 2, TopCallers: []neighborEndpoint{{Name: "Use0", FilePath: "use.go", StartLine: 3}}},
+			{Name: "Pipe|Name<b>", Kind: "function", ChangeType: "signature_changed", FilePath: "a.go", StartLine: 3, Level: riskHigh, GraphResolved: true,
+				Evidence:  riskEvidence{DirectCallers: 7, TypeConsumers: 1, IncomingTypeConsumers: 1, TestCallers: 2, TopCallers: []neighborEndpoint{{Name: "Use0", FilePath: "use.go", StartLine: 3}}},
 				Inference: "signature_changed change with 7 direct graph callers → HIGH risk."},
 			{Name: "Gone", Kind: "function", ChangeType: "removed", FilePath: "b.go", StartLine: 9, Level: riskMedium, Limitations: []string{"changed symbol is absent"}},
 		},
@@ -91,7 +93,7 @@ func TestRiskMarkdownStaysUnderTheCommentLimit(t *testing.T) {
 		for range 30 {
 			callers = append(callers, neighborEndpoint{Name: long, FilePath: long, StartLine: 1})
 		}
-		report.Entries = append(report.Entries, riskEntry{Name: long, ChangeType: "body_changed", FilePath: long, StartLine: 1, Level: riskMedium, graphResolved: true,
+		report.Entries = append(report.Entries, riskEntry{Name: long, ChangeType: "body_changed", FilePath: long, StartLine: 1, Level: riskMedium, GraphResolved: true,
 			Evidence: riskEvidence{DirectCallers: 30, TopCallers: callers}, Inference: long, Limitations: []string{long, long}})
 		report.RecommendedTests = append(report.RecommendedTests, long)
 	}
@@ -133,5 +135,37 @@ func TestRiskMarkdownFormatEndToEnd(t *testing.T) {
 	}
 	if strings.Contains(out, "— means") {
 		t.Errorf("the legend for unresolved rows is printed with every row resolved:\n%s", out)
+	}
+}
+
+// A backslash before a pipe must not end the table cell: such a value is
+// written as escaped prose, where \\ and \| are both escapes.
+func TestMdCellKeepsABackslashPipeInsideTheCell(t *testing.T) {
+	if got := mdCell(`a\|b`); got != `a\\\|b` {
+		t.Errorf("mdCell = %q", got)
+	}
+}
+
+// Many gate reasons are capped, so the verdict line always fits, and the
+// partial failures are listed with their codes, like the text report.
+func TestRiskMarkdownCapsReasonsAndListsPartialFailures(t *testing.T) {
+	gate := &riskGate{Failed: true}
+	for i := range 500 {
+		gate.Reasons = append(gate.Reasons, strings.Repeat("r", 900)+string(rune('a'+i%26)))
+	}
+	report := riskReport{OverallRisk: riskHigh, Gate: gate, PartialFailureScope: "repository", PartialFailuresOmitted: 3,
+		PartialFailures: []sem.PartialFailure{{Code: "E_PARSE", FilePath: "bad.go", Detail: "syntax error"}}}
+	var out bytes.Buffer
+	if err := writeRiskMarkdown(&out, report); err != nil {
+		t.Fatal(err)
+	}
+	md := out.String()
+	for _, want := range []string{"❌ **Gate failed**", "- … and 480 more reasons\n", "partial failure `E_PARSE` `bad.go`: syntax error", "and 3 more files the graph could not fully read", "None of these files can hold a caller"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown lacks %q", want)
+		}
+	}
+	if strings.Contains(md, "_Summary truncated") {
+		t.Error("the capped gate still overflowed the summary")
 	}
 }

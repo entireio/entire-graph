@@ -138,7 +138,7 @@ func TestRiskMaxDependentsCountsProductionGraphCallers(t *testing.T) {
 
 	report, _, err := riskGateRun(t, repo, "--max-dependents", "2")
 	wantExitThreshold(t, err)
-	if len(report.Entries) != 1 || report.Entries[0].Evidence.DirectCallers != 3 || report.Entries[0].Evidence.TestCallers == 0 {
+	if len(report.Entries) != 1 || !report.Entries[0].GraphResolved || report.Entries[0].Evidence.DirectCallers != 3 || report.Entries[0].Evidence.TestCallers == 0 {
 		t.Fatalf("entries = %+v", report.Entries)
 	}
 	if reason := report.Gate.Reasons[0]; !strings.Contains(reason, "Target (target.go:3) has 3 graph dependents") || !strings.Contains(reason, "--max-dependents 2") {
@@ -166,6 +166,10 @@ func TestRiskMaxDependentsNamesUnresolvedEntities(t *testing.T) {
 	}
 	if report.Gate == nil || report.Gate.Failed || len(report.Gate.Notes) != 1 || !strings.Contains(report.Gate.Notes[0], "could not count its dependents") {
 		t.Fatalf("gate = %+v", report.Gate)
+	}
+	out, _ := runCLIInRepo(t, repo, "risk", "--format", "json")
+	if !strings.Contains(out, `"graph_resolved":false`) {
+		t.Fatalf("JSON does not mark the unresolved entity:\n%s", out)
 	}
 }
 
@@ -211,5 +215,35 @@ func TestRiskTextPrintsTheGate(t *testing.T) {
 	wantExitThreshold(t, err)
 	if !strings.Contains(out, "GATE: FAILED (--fail-on high, --max-dependents 10)\n  - overall risk HIGH is at or above --fail-on high\n") {
 		t.Fatalf("text report:\n%s", out)
+	}
+}
+
+// Types an entity uses are not its dependents: an uncalled F(x T) T passes
+// --max-dependents 0. Control: a type that other code uses as a parameter has
+// incoming type consumers and fails it.
+func TestRiskMaxDependentsCountsOnlyIncomingTypeConsumers(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"t.go": "package main\n\ntype T int\n\nfunc F(x T) T { return x }\n",
+		"g.go": "package main\n\nfunc G(x T) int { return int(x) }\n",
+	})
+	commitRiskScopeChange(t, repo, map[string]string{"t.go": "package main\n\ntype T int\n\nfunc F(x T) T { return x + 1 }\n"})
+	report, _, err := riskGateRun(t, repo, "--max-dependents", "0")
+	if err != nil {
+		t.Fatalf("an uncalled function failed --max-dependents 0 for the types it uses: %v\n%+v", err, report.Gate)
+	}
+	if len(report.Entries) != 1 || report.Entries[0].Name != "F" || !report.Entries[0].GraphResolved || report.Entries[0].Evidence.IncomingTypeConsumers != 0 || report.Entries[0].Evidence.TypeConsumers == 0 {
+		t.Fatalf("entries = %+v", report.Entries)
+	}
+
+	// Re-declaring T changes T itself. F and G use it: two consumers,
+	// although F has three type relations to it.
+	commitRiskScopeChange(t, repo, map[string]string{"t.go": "package main\n\ntype T int64\n\nfunc F(x T) T { return x + 1 }\n"})
+	report, _, err = riskGateRun(t, repo, "--max-dependents", "1")
+	wantExitThreshold(t, err)
+	if len(report.Entries) != 1 || report.Entries[0].Name != "T" || report.Entries[0].Evidence.IncomingTypeConsumers != 2 {
+		t.Fatalf("entries = %+v", report.Entries)
+	}
+	if _, _, err := riskGateRun(t, repo, "--max-dependents", "2"); err != nil {
+		t.Fatalf("two consumers exceeded --max-dependents 2: %v", err)
 	}
 }

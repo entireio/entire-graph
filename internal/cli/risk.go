@@ -62,13 +62,17 @@ type riskFlags struct {
 // symbol is a way to verify the change, not something it can break, so tests
 // are counted and listed separately and never raise the risk level.
 type riskEvidence struct {
-	DirectCallers     int                `json:"direct_callers"`
-	TransitiveCallers int                `json:"transitive_callers"`
-	TestCallers       int                `json:"test_callers"`
-	TypeConsumers     int                `json:"type_consumers"`
-	Callees           int                `json:"callees"`
-	TopCallers        []neighborEndpoint `json:"top_callers"`
-	TopTestCallers    []neighborEndpoint `json:"top_test_callers,omitempty"`
+	DirectCallers     int `json:"direct_callers"`
+	TransitiveCallers int `json:"transitive_callers"`
+	TestCallers       int `json:"test_callers"`
+	TypeConsumers     int `json:"type_consumers"`
+	// IncomingTypeConsumers counts only the symbols that use the entity as a
+	// type. TypeConsumers is the whole type section, which also counts the
+	// types the entity itself uses.
+	IncomingTypeConsumers int                `json:"incoming_type_consumers"`
+	Callees               int                `json:"callees"`
+	TopCallers            []neighborEndpoint `json:"top_callers"`
+	TopTestCallers        []neighborEndpoint `json:"top_test_callers,omitempty"`
 }
 
 type riskEntry struct {
@@ -85,9 +89,9 @@ type riskEntry struct {
 	Tests           []string     `json:"affected_tests"`
 	Inference       string       `json:"inference"`
 	Limitations     []string     `json:"limitations,omitempty"`
-	// graphResolved reports that Evidence was read from the graph for this
-	// entity, so its dependent count is a measurement rather than a zero.
-	graphResolved bool
+	// GraphResolved reports that Evidence was read from the graph for this
+	// entity, so its counts are measurements rather than zeros.
+	GraphResolved bool `json:"graph_resolved"`
 }
 
 type riskReport struct {
@@ -555,7 +559,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 	annotateImpactCallSites(&impact, readSource)
 	evidence := riskEvidence{
 		DirectCallers: impact.Callers.Direct - impact.Callers.TestsDirect, TransitiveCallers: impact.Callers.Transitive - (impact.Callers.Tests - impact.Callers.TestsDirect),
-		TestCallers: impact.Callers.Tests, TypeConsumers: impact.TypeConsumers.Total, Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{},
+		TestCallers: impact.Callers.Tests, TypeConsumers: impact.TypeConsumers.Total, IncomingTypeConsumers: riskIncomingTypeConsumers(snapshot, impact.Focus.ID), Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{},
 	}
 	for _, caller := range impact.Callers.Entries {
 		if endpointIsTest(caller.Endpoint) {
@@ -565,7 +569,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		}
 	}
 	entry.Evidence = evidence
-	entry.graphResolved = true
+	entry.GraphResolved = true
 	entry.Tests = collectAffectedTests(impact)
 	// The short-name dependent count cannot tell test code from production
 	// code. Discount the direct callers the graph resolved to tests, so a
@@ -578,6 +582,31 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		entry.Limitations = append(entry.Limitations, impact.DegenerateReason)
 	}
 	return entry
+}
+
+// riskIncomingTypeConsumers counts the distinct production symbols that use
+// the focus as a type (USES_TYPE, PARAM_TYPE or RETURNS_TYPE pointing at it).
+// The impact section counts relations in both directions, so a function that
+// merely takes a type would count that type, and one consumer with three
+// type relations would count three times. A relation whose source is not a
+// known symbol is not counted.
+func riskIncomingTypeConsumers(snapshot sem.ProviderSnapshot, focusID string) int {
+	sources := map[string]bool{}
+	for _, relation := range snapshot.Relations {
+		if relation.ToID == focusID && relation.FromID != focusID && impactTypeRelation(relation.Type) {
+			sources[relation.FromID] = true
+		}
+	}
+	if len(sources) == 0 {
+		return 0
+	}
+	count := 0
+	for _, symbol := range snapshot.Symbols {
+		if sources[symbol.ID] && !endpointIsTest(endpointForSymbol(symbol)) {
+			count++
+		}
+	}
+	return count
 }
 
 // riskFailureScope decides which of the snapshot's partial failures can affect

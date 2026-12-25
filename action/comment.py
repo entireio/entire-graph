@@ -68,8 +68,9 @@ class GitHub:
         return json.loads(payload) if payload else None
 
 
-def find_comment(github, repository, number, mark, author):
-    """Return the oldest comment by author whose first line is mark."""
+def find_comments(github, repository, number, mark, author):
+    """Return every comment by author whose first line is mark, oldest first."""
+    found = []
     for page in range(1, MAX_PAGES + 1):
         comments = github.request("GET", f"/repos/{repository}/issues/{number}/comments?per_page={PER_PAGE}&page={page}")
         if not isinstance(comments, list):
@@ -78,21 +79,33 @@ def find_comment(github, repository, number, mark, author):
             user = comment.get("user") or {}
             body = comment.get("body") or ""
             if user.get("login") == author and body.split("\n", 1)[0].strip() == mark:
-                return comment
+                found.append(comment)
         if len(comments) < PER_PAGE:
-            return None
-    return None
+            break
+    return sorted(found, key=lambda comment: int(comment["id"]))
 
 
 def upsert(github, repository, number, key, author, summary):
+    """Write body to the oldest marked comment, creating it when there is
+    none. Two runs for successive pushes can overlap, both find nothing and
+    both create a comment; so after creating, the run lists again and, when
+    an older marked comment exists, moves its body there and deletes its own.
+    Both runs agree on the oldest, so one comment remains."""
     mark = marker(key)
     body = mark + "\n" + summary
-    existing = find_comment(github, repository, number, mark, author)
-    if existing is None:
-        created = github.request("POST", f"/repos/{repository}/issues/{number}/comments", {"body": body})
-        return "created", created["id"]
-    github.request("PATCH", f"/repos/{repository}/issues/comments/{int(existing['id'])}", {"body": body})
-    return "updated", existing["id"]
+    existing = find_comments(github, repository, number, mark, author)
+    if existing:
+        oldest = int(existing[0]["id"])
+        github.request("PATCH", f"/repos/{repository}/issues/comments/{oldest}", {"body": body})
+        return "updated", oldest
+    created = int(github.request("POST", f"/repos/{repository}/issues/{number}/comments", {"body": body})["id"])
+    marked = find_comments(github, repository, number, mark, author)
+    if marked and int(marked[0]["id"]) < created:
+        oldest = int(marked[0]["id"])
+        github.request("PATCH", f"/repos/{repository}/issues/comments/{oldest}", {"body": body})
+        github.request("DELETE", f"/repos/{repository}/issues/comments/{created}")
+        return "updated", oldest
+    return "created", created
 
 
 def main():
