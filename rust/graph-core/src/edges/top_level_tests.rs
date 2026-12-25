@@ -1102,3 +1102,15 @@ fn nested_task_body_belongs_to_the_inner_task_only() {
     // Control: the outer task's own call stays with it.
     assert!(calls(&rows, outer, "Widget.setup"), "{rows:#?}");
 }
+
+#[test]
+fn static_block_does_not_run_the_functions_it_declares() {
+    let (_, rows) = snapshot(&[(
+        "c.js",
+        "function helper() {}\nfunction boot() {}\nclass C {\n  static {\n    function later() { helper(); }\n    boot();\n  }\n}\n",
+    )]);
+    let block = "local/unit:JavaScript:c.js:block:C.static";
+    assert!(!calls(&rows, block, "function:helper"), "{rows:#?}");
+    // Control: the initializer's own call stays with the block.
+    assert!(calls(&rows, block, "function:boot"), "{rows:#?}");
+}

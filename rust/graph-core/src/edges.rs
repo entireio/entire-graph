@@ -820,15 +820,18 @@ pub(crate) fn resolve_masked_with_sites(
                 .and_then(|s| s.get(range.clone()))
                 .unwrap_or(block);
             // A named block's own calls: the body of a block nested in it (a
-            // task a task registers) runs only when that block runs. Its
-            // registration header stays with the enclosing block.
-            let nested: Vec<_> = if matches!(f.language.as_str(), "Ruby" | "Zig")
-                && matches!(from.kind.as_str(), "task" | "test")
+            // task a task registers) runs only when that block runs, and a
+            // function or class declared in a class static block runs only
+            // when called. Its header stays with the enclosing block.
+            let static_block = js(&f.language) && from.kind == "block";
+            let nested: Vec<_> = if static_block
+                || matches!(f.language.as_str(), "Ruby" | "Zig")
+                    && matches!(from.kind.as_str(), "task" | "test")
             {
                 f.symbols
                     .iter()
                     .filter(|s| {
-                        matches!(s.kind.as_str(), "task" | "test")
+                        (static_block || matches!(s.kind.as_str(), "task" | "test"))
                             && s.id != from.id
                             && range.start <= s.source_start_byte
                             && s.source_end_byte <= range.end
