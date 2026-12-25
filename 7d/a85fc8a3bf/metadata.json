@@ -1,0 +1,65 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7da85fc8a3bf",
+  "strategy": "manual-commit",
+  "branch": "codex/3490-graph-lookups",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/commands.md",
+    "internal/cli/argnorm.go",
+    "internal/cli/file_card.go",
+    "internal/cli/graph_lookups_test.go",
+    "internal/cli/help.go",
+    "internal/cli/help_test.go",
+    "internal/cli/impact.go",
+    "internal/cli/impact_text.go",
+    "internal/cli/next_steps.go",
+    "internal/cli/root.go",
+    "internal/cli/stats.go",
+    "internal/cli/stats_displacement.go",
+    "internal/cli/symbol_path.go",
+    "internal/cli/unresolved.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/7d/a85fc8a3bf/0/metadata.json",
+      "transcript": "/7d/a85fc8a3bf/0/full.jsonl",
+      "compact_transcript": "/7d/a85fc8a3bf/0/transcript.jsonl",
+      "content_hash": "/7d/a85fc8a3bf/0/content_hash.txt",
+      "prompt": "/7d/a85fc8a3bf/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 161,
+    "cache_creation_tokens": 484353,
+    "cache_read_tokens": 33506425,
+    "output_tokens": 34294,
+    "api_call_count": 81,
+    "subagent_tokens": {
+      "input_tokens": 90,
+      "cache_creation_tokens": 130073,
+      "cache_read_tokens": 3463216,
+      "output_tokens": 15062,
+      "api_call_count": 45
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "2604b1e396ffd0c0b54d27208d47ce1878f561b7"
+  ]
+}
