@@ -59,10 +59,13 @@ type pathResponse struct {
 	// Direction is "forward" for a path from --from to --to, "reverse" when
 	// only --to reaches --from (the steps then run from --to), and
 	// "undirected" under --undirected.
-	Direction string     `json:"direction,omitempty"`
-	Hops      int        `json:"hops"`
-	Steps     []pathStep `json:"steps"`
-	Note      string     `json:"note,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	Hops      int    `json:"hops"`
+	// Start is the definition the path starts from: one of FromMatches, or of
+	// ToMatches for a reverse path.
+	Start *neighborEndpoint `json:"start,omitempty"`
+	Steps []pathStep        `json:"steps"`
+	Note  string            `json:"note,omitempty"`
 	// DependencyEnd reports that an end is a manifest dependency record, which
 	// only files reach (Note says how to find them).
 	DependencyEnd   bool                  `json:"dependency_end,omitempty"`
@@ -302,6 +305,8 @@ func buildPathResponse(snapshot sem.ProviderSnapshot, flags pathFlags, read line
 		return response
 	}
 	response.Found = true
+	startEndpoint := endpointOrID(endpoints, start)
+	response.Start = &startEndpoint
 	current := start
 	for _, edge := range chain {
 		response.Steps = append(response.Steps, pathStep{
@@ -413,8 +418,8 @@ func writePathText(out io.Writer, response pathResponse) error {
 	default:
 		write("Path from %s to %s, %d hop(s):\n", response.From, response.To, response.Hops)
 	}
-	if len(response.Steps) == 0 {
-		write("- %s is both ends\n", endpointDisplayName(response.FromMatches[0]))
+	if len(response.Steps) == 0 && response.Start != nil {
+		write("- %s (%s) is both ends\n", endpointDisplayName(*response.Start), endpointFileLine(*response.Start))
 	}
 	for position, step := range response.Steps {
 		if position == 0 {

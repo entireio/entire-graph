@@ -563,3 +563,29 @@ func TestRelationDiffReportsChangedFiltersByFileAndLimits(t *testing.T) {
 		t.Fatalf("HEAD hint: %+v", steps)
 	}
 }
+
+func TestFileCardTakesPathsAfterTheSeparator(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"-dash.go": "package a\n\nfunc Dash() {}\n"})
+	card := decodeLookup[fileCardResponse](t, mustLookup(t, repo, "file", "--format", "json", "--", "-dash.go"))
+	if !card.Found || card.Path != "-dash.go" || card.SymbolsTotal != 1 {
+		t.Fatalf("path after --: %+v", card)
+	}
+	// Control: without the separator the dash path reads as a flag.
+	var stdout, stderr bytes.Buffer
+	if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}, Stdout: &stdout, Stderr: &stderr}, []string{"file", "-dash.go"}); err == nil {
+		t.Fatal("a dash path without -- was taken as a path")
+	}
+}
+
+// A name matching several definitions may itself be the path: the answer
+// names the definition it selected, not the first candidate.
+func TestPathZeroHopNamesTheSelectedDefinition(t *testing.T) {
+	repo := newLookupFixture(t)
+	response := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "Run", "--to", "U.Run", "--format", "json"))
+	if !response.Found || response.Hops != 0 || response.Start == nil || response.Start.QualifiedName != "U.Run" || len(response.FromMatches) != 2 {
+		t.Fatalf("zero-hop path: %+v", response)
+	}
+	if text := mustLookup(t, repo, "path", "--from", "Run", "--to", "U.Run"); !strings.Contains(text, "- U.Run (pkg/b/b.go:11) is both ends") {
+		t.Fatalf("text:\n%s", text)
+	}
+}

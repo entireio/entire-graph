@@ -6,7 +6,7 @@ package cli
 // question about the symbol found. They never repeat the query just answered.
 
 func neighborNextSteps(response neighborResponse, flags neighborFlags) []nextStep {
-	view := lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	view := flags.view()
 	if len(response.Matches) == 0 {
 		return nil
 	}
@@ -18,7 +18,7 @@ func neighborNextSteps(response neighborResponse, flags neighborFlags) []nextSte
 }
 
 func impactNextSteps(response impactResponse, flags impactFlags) []nextStep {
-	view := lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	view := flags.view()
 	if response.Focus == nil {
 		if len(response.Definitions) == 0 {
 			return nil
@@ -40,11 +40,23 @@ func defNextSteps(response defResponse, flags defFlags) []nextStep {
 	if len(response.Declarations) == 0 {
 		return nil
 	}
-	view := lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	view := flags.view()
 	first := response.Declarations[0]
 	declaration := neighborEndpoint{Name: first.Name, QualifiedName: first.QualifiedName, Kind: first.Kind, FilePath: first.FilePath, StartLine: first.StartLine}
 	return []nextStep{
 		suggest("the blast radius of changing the first declaration", "impact", declaration, view),
 		newNextStep("what else its file defines and imports", append([]string{"file", first.FilePath}, view.args()...)...),
 	}
+}
+
+func (flags neighborFlags) view() lookupView {
+	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+}
+
+func (flags impactFlags) view() lookupView {
+	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+}
+
+func (flags defFlags) view() lookupView {
+	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 }

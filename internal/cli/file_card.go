@@ -64,6 +64,12 @@ type fileCardResponse struct {
 func parseFileCardFlags(args []string) (fileCardFlags, error) {
 	flags := fileCardFlags{graphLookupFlags: newGraphLookupFlags(defaultFileCardLimit)}
 	for index := 0; index < len(args); index++ {
+		if args[index] == "--" {
+			// Everything after the separator is a path, even one that
+			// starts with a dash.
+			flags.Paths = append(flags.Paths, args[index+1:]...)
+			break
+		}
 		next, ok, err := flags.parseShared(args, index)
 		if err != nil {
 			return flags, err
