@@ -151,12 +151,13 @@ fn text(n: Node, source: &str) -> String {
         .to_owned()
 }
 
-/// The declared name and whether a pointer declarator led to it.
-fn declarator(mut n: Node, source: &str) -> Option<(String, bool)> {
+/// The declared name, whether a pointer declarator led to it, and where
+/// the name ends.
+fn declarator(mut n: Node, source: &str) -> Option<(String, bool, usize)> {
     let mut pointer = false;
     for _ in 0..16 {
         match n.ty() {
-            b"identifier" => return Some((text(n, source), pointer)),
+            b"identifier" => return Some((text(n, source), pointer, n.end())),
             b"pointer_declarator" => pointer = true,
             b"init_declarator" | b"parenthesized_declarator" => {}
             _ => return None,
@@ -169,7 +170,9 @@ fn declarator(mut n: Node, source: &str) -> Option<(String, bool)> {
 }
 
 /// Every declarator in `children` after a `type_identifier`, bound in
-/// `visible`. A name gets a class only when its declarator is a pointer.
+/// `visible` but never before the name itself, so an initializer already
+/// sees the name it initializes, as in C. A name gets a class only when its
+/// declarator is a pointer.
 fn declare(
     children: &[Node],
     source: &str,
@@ -190,13 +193,13 @@ fn declare(
         }
         // In a declaration an identifier child can only be a declarator
         // when it follows the type; the type itself is a type_identifier.
-        let Some((name, pointer)) = declarator(*child, source) else {
+        let Some((name, pointer, end)) = declarator(*child, source) else {
             continue;
         };
         out.push(Binding {
             name,
             class: ty.clone().filter(|_| pointer),
-            visible: visible.clone(),
+            visible: visible.start.max(end)..visible.end,
             parameter,
         });
     }
@@ -361,7 +364,7 @@ pub(crate) fn facts(
                 declare(
                     &children,
                     source,
-                    n.end()..parent_end,
+                    n.start()..parent_end,
                     false,
                     &mut out.bindings,
                 );
@@ -381,19 +384,19 @@ pub(crate) fn facts(
                 }
             }
             b"for_statement" => {
-                // `for (Cache *c in items)` declares its element directly.
+                // `for (Cache *c in items)` declares its element directly,
+                // visible in the body after the header, not in `items`.
                 let elements: Vec<Node> = children
                     .iter()
                     .copied()
                     .filter(|c| matches!(c.ty(), b"type_identifier" | b"pointer_declarator"))
                     .collect();
-                declare(
-                    &elements,
-                    source,
-                    n.start()..n.end(),
-                    false,
-                    &mut out.bindings,
-                );
+                let body = n
+                    .all_children()
+                    .into_iter()
+                    .find(|c| c.ty() == b")" && !unsafe { ts_node_is_named(*c) })
+                    .map_or(n.end(), |c| c.end());
+                declare(&elements, source, body..n.end(), false, &mut out.bindings);
             }
             b"message_expression" => {
                 if let Some(send) = send(n, source) {

@@ -432,6 +432,31 @@ void after(Worker *item) { @try { } @catch (Wrong *item) { } [item hit]; }
     }
 
     #[test]
+    fn a_declaration_is_visible_in_its_own_initializer_and_a_loop_variable_only_in_its_body() {
+        let src = "@implementation Worker
+- (void)hit { }
+- (Worker *)items { return nil; }
+@end
+@implementation Wrong
+- (void)hit { }
+- (Wrong *)items { return nil; }
+@end
+void initializer(Worker *item) { Wrong *item = [item hit]; }
+void later(Worker *item) { Wrong *other = nil, *item = [other hit]; }
+void loop(Worker *item) { for (Wrong *item in [item items]) { [item hit]; } }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[
+                ("initializer", "-Wrong.hit"),
+                ("later", "-Wrong.hit"),
+                ("loop", "-Worker.items"),
+                ("loop", "-Wrong.hit"),
+            ])
+        );
+    }
+
+    #[test]
     fn a_file_whose_sends_cannot_be_parsed_in_time_reports_it_and_binds_none() {
         let src = format!(
             "@implementation Cache\n+ (void)refresh {{ }}\n@end\nvoid user(void) {{\n{}}}\n",
