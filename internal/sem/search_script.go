@@ -363,36 +363,28 @@ func searchLatinAccentPrefixes() []string {
 // working tree when empty) that may spell a term with accents: text files that
 // hold a searchLatinAccentPrefixes byte string, and files Git calls binary
 // only by attribute (`-diff`, `binary`) that hold one, since the term scan
-// keeps those as text too. A file binary by content (an image, an archive)
-// holds those bytes by chance and is left out: the scorer skips it anyway.
+// keeps those as text too. One content scan reads the text files (-I); the
+// attribute-binary files, found without reading content, get their own scan,
+// usually of nothing. A file binary by content (an image, an archive) holds
+// those bytes by chance and is left out: the scorer skips it anyway.
 func searchAccentedFiles(ctx context.Context, repo, treeish string, paths []string) ([]string, error) {
 	prefixes := searchLatinAccentPrefixes()
 	text, err := gitutil.GrepTextPathsCaseSensitiveInFiles(ctx, repo, treeish, prefixes, paths)
 	if err != nil {
 		return nil, err
 	}
-	var all []string
-	if treeish == "" {
-		all, err = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repo, prefixes, paths)
-	} else {
-		all, err = gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repo, treeish, prefixes, paths)
-	}
-	if err != nil {
-		return nil, err
-	}
-	isText := make(map[string]bool, len(text))
-	for _, path := range text {
-		isText[path] = true
+	byAttribute, err := gitutil.AttributeBinaryPaths(ctx, repo, paths)
+	if err != nil || len(byAttribute) == 0 {
+		return text, err
 	}
 	var binary []string
-	for _, path := range all {
-		if !isText[path] {
-			binary = append(binary, path)
-		}
+	if treeish == "" {
+		binary, err = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repo, prefixes, byAttribute)
+	} else {
+		binary, err = gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repo, treeish, prefixes, byAttribute)
 	}
-	byAttribute, err := gitutil.AttributeBinaryPaths(ctx, repo, binary)
 	if err != nil {
 		return nil, err
 	}
-	return append(text, byAttribute...), nil
+	return appendUnique(text, binary...), nil
 }
