@@ -800,7 +800,9 @@ impl<'p, 'a> Pass<'p, 'a> {
                 None => return,
             },
             _ => match s.signature.trim().split_once(char::is_whitespace) {
-                Some((_, ty)) => type_names(ty),
+                // A qualified type keeps its qualifier, resolved directly or
+                // not at all.
+                Some((_, ty)) => type_paths(ty),
                 None => return,
             },
         };
@@ -859,10 +861,10 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 }
             }
-            // Python class-body annotations come from the parse tree. A
-            // dotted annotation resolves through an import of its root or not
-            // at all.
-            "Python" => {
+            // Python class-body annotations and Scala fields and class
+            // parameters come from the parse tree. A qualified type resolves
+            // through an import of its root or not at all.
+            "Python" | "Scala" => {
                 let scope = Symbol {
                     id: String::new(),
                     ..s.clone()
@@ -884,27 +886,9 @@ impl<'p, 'a> Pass<'p, 'a> {
                 };
                 let mut seen = HashSet::new();
                 for (at, t) in self.declared_type_spans(s) {
-                    for name in type_names(t) {
+                    for name in type_paths(t) {
                         if seen.insert(name) {
                             self.hold(s, &scope, name, at, emit);
-                        }
-                    }
-                }
-                return;
-            }
-            // Scala fields and class parameters come from the parse tree. A
-            // qualified type resolves through an import of its root or not at
-            // all.
-            "Scala" => {
-                let scope = Symbol {
-                    id: String::new(),
-                    ..s.clone()
-                };
-                let mut seen = HashSet::new();
-                for (at, t) in self.declared_type_spans(s) {
-                    for path in type_paths(t) {
-                        if seen.insert(path) {
-                            self.hold(s, &scope, path, at, emit);
                         }
                     }
                 }
@@ -996,7 +980,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     .filter(|n| likely_type(n.rsplit('\\').next().unwrap_or(n)))
                     .collect()
             } else {
-                type_names(text)
+                type_paths(text)
             };
             for name in names {
                 self.hold(s, &scope, name, from, emit);
@@ -1033,12 +1017,8 @@ impl<'p, 'a> Pass<'p, 'a> {
                 return;
             };
             let args = &sig[begin + 1..end];
-            // A qualified Java or C# argument keeps its qualifier.
-            let names = if matches!(self.f.language.as_str(), "Java" | "C#") {
-                type_paths(args)
-            } else {
-                type_names(args)
-            };
+            // A qualified argument keeps its qualifier.
+            let names = type_paths(args);
             for name in names {
                 if !signature::type_parameter(self.f, s, args, name, true, &mut self.generics) {
                     self.link(
@@ -1307,7 +1287,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                         "typeof operand",
                         false,
                     ));
-                    for name in type_names(args) {
+                    for name in type_paths(args) {
                         let offset = name.as_ptr() as usize - masked.as_ptr() as usize;
                         sites.push((offset, name.into(), "USES_TYPE", "typeof operand", false));
                     }
@@ -1788,19 +1768,6 @@ fn csharp_type_arguments(
             sites.push((offset, name.into(), "USES_TYPE", "type argument", true));
         }
     }
-}
-
-// The identifiers of a type expression that can name a declared type: the
-// last segment of each path, never a qualifier or a builtin.
-fn type_names(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    for path in type_paths(text) {
-        let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
-        if !out.contains(&leaf) {
-            out.push(leaf);
-        }
-    }
-    out
 }
 
 // Each path of a type expression whose last segment can name a declared

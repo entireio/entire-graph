@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=11 relations=21 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=11 relations=20 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Ctl.swift" Swift
 file "Data.swift" Swift
@@ -36,5 +36,4 @@ DEFINES file:Use.swift -> Swift:Use.swift:method:Holder.size exact 1 file/symbol
 DEFINES file:Use.swift -> Swift:Use.swift:struct:Holder exact 1 file/symbol
 IMPORTS file:Use.swift -> external:import:Foundation name_only 0.8 external/external
 USES_TYPE Swift:Ctl.swift:struct:P -> Swift:NSLock.swift:class:Engine name_only 0.75 module/symbol
-USES_TYPE Swift:Use.swift:struct:Holder -> Swift:Data.swift:class:Data import_resolved 0.85 module/symbol
-records sha256 2756f055be5f7b27f2fe34144967801c990cb98a0409661797ca2f10f423f0e8
+records sha256 fdc2f041e9f64bc4a52069dcf5156e85fc1259add58502b292ec65fe44547f7f

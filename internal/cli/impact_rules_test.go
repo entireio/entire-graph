@@ -249,6 +249,11 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			others: []string{"Line"},
 		},
 		{
+			fixture: "cpp-qualified", args: []string{"--symbol", "Customer", "--file", "model.h"},
+			holders: []string{"Local"},
+			others:  []string{"Order"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
