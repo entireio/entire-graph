@@ -2,7 +2,7 @@
   "cli_version": "0.14.2-nightly.202612240615.360fff117",
   "checkpoint_id": "cec6c622cf5e",
   "strategy": "manual-commit",
-  "checkpoints_count": 5,
+  "checkpoints_count": 6,
   "files_touched": [
     "CHANGELOG.md",
     "docs/language-support.md",
@@ -42,14 +42,20 @@
       "transcript": "/ce/c6c622cf5e/4/full.jsonl",
       "content_hash": "/ce/c6c622cf5e/4/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/ce/c6c622cf5e/5/metadata.json",
+      "transcript": "/ce/c6c622cf5e/5/full.jsonl",
+      "content_hash": "/ce/c6c622cf5e/5/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 619515,
+    "input_tokens": 797574,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 8015265,
-    "output_tokens": 58650,
-    "api_call_count": 76
+    "cache_read_tokens": 12136954,
+    "output_tokens": 106684,
+    "api_call_count": 113
   },
   "redaction": {
     "replacements": 1,
