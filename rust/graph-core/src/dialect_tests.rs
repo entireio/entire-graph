@@ -685,7 +685,7 @@ return pick
     assert_eq!(callees("expr"), ["one", "two"]);
     let mut out = source.as_bytes().to_vec();
     assert_eq!(
-        super::syntax::dialect::Dialect::project_for_test(source.as_bytes(), &mut out),
+        syntax::dialect::Dialect::Luau.project(source.as_bytes(), &mut out),
         Some(true)
     );
     let text = String::from_utf8(out).unwrap();

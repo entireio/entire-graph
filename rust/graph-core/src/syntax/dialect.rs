@@ -71,12 +71,7 @@ impl Dialect {
     /// Rewrite the dialect's syntax in `out`, a position-preserving view of
     /// `src`. None when the dialect grammar rejects `src` as well, leaving
     /// `out` untouched; otherwise whether anything was rewritten.
-    #[cfg(test)]
-    pub(crate) fn project_for_test(src: &[u8], out: &mut [u8]) -> Option<bool> {
-        Self::Luau.project(src, out)
-    }
-
-    pub(super) fn project(self, src: &[u8], out: &mut [u8]) -> Option<bool> {
+    pub(crate) fn project(self, src: &[u8], out: &mut [u8]) -> Option<bool> {
         debug_assert_eq!(src.len(), out.len());
         #[cfg(test)]
         DIALECT_PARSES.lock().unwrap().push(src.to_vec());
