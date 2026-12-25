@@ -4,6 +4,8 @@ mod boundaries;
 mod c;
 #[cfg(test)]
 mod declaration_tests;
+#[cfg(test)]
+mod dialect_tests;
 mod dotnet;
 mod edges;
 mod encoding;

@@ -197,6 +197,13 @@ pub(crate) fn scopes(path: &str, language: &str, src: &[u8]) -> Option<Vec<Scope
     };
     let mut parser = Parser::new(grammar);
     let mut tree = parser.parse(&masked)?;
+    // An ArkTS file is read through the same projection as its declarations.
+    if language == "TypeScript" && unsafe { ts_tree_root_node(tree.0) }.has_error() {
+        let dialect = super::dialect::Dialect::of(Language::TypeScript, path);
+        if dialect.and_then(|d| d.project(src, &mut masked)) == Some(true) {
+            tree = parser.parse(&masked)?;
+        }
+    }
     // Recover Kotlin declarations read as annotated expressions, with the
     // same passes as the declaration parse.
     for _ in 0..4 {

@@ -745,14 +745,21 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             let lua_name;
             let name = if lang == Language::Lua && n.ty() == b"function_statement" {
                 // Both "A.B" and "A:B" publish the qualified name "A.B".
-                lua_name = n
-                    .child(b"function_name")
-                    .into_iter()
-                    .flat_map(Node::children)
-                    .filter(|child| child.ty() == b"identifier")
-                    .map(|child| trim(child.text(src)))
-                    .collect::<Vec<_>>()
-                    .join(&b'.');
+                // A local function's name is its own identifier, so text
+                // the head carries before "(" (Luau's `<T>`) stays out.
+                lua_name = match n.child(b"function_name") {
+                    Some(qualified) => qualified
+                        .children()
+                        .into_iter()
+                        .filter(|child| child.ty() == b"identifier")
+                        .map(|child| trim(child.text(src)))
+                        .collect::<Vec<_>>()
+                        .join(&b'.'),
+                    None => n
+                        .child(b"identifier")
+                        .map(|id| trim(id.text(src)).to_vec())
+                        .unwrap_or_default(),
+                };
                 if lua_name.is_empty() {
                     name
                 } else {

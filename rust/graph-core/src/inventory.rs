@@ -1228,7 +1228,12 @@ mod tests {
 
     #[test]
     fn dialect_recovery_keeps_symbols_and_reports_failure() {
+        // Valid Luau is read through its projection onto Lua.
         let inv = fixture("lib.luau", "function keep() end\nlocal x: number = 42\n");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        // Invalid source keeps its recovered symbols and its failure.
+        let inv = fixture("lib.luau", "function keep() end\nlocal x: = 42\n");
         assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
         assert!(inv
             .failures
