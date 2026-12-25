@@ -50,11 +50,14 @@ jobs:
           sparse-checkout: |
             scripts
             .github/workflows
-      # The runner's system Python ships PyYAML; nothing is installed here.
+      # The check needs PyYAML. The runner's system Python ships it (Ubuntu's
+      # python3-yaml); call that interpreter by path so no other Python on
+      # PATH can stand in, and fail here if the module is missing.
       - name: Require commit-pinned actions and digest-pinned images
         run: |
-          python3 scripts/check-action-pins-test.py
-          python3 scripts/check-action-pins.py .github/workflows/release.yml
+          /usr/bin/python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
+          /usr/bin/python3 scripts/check-action-pins-test.py
+          /usr/bin/python3 scripts/check-action-pins.py .github/workflows/release.yml
 
   build:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})

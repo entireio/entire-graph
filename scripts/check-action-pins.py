@@ -18,7 +18,16 @@ anchors and aliases all reach the same checks:
 import re
 import sys
 
-import yaml
+# PyYAML is this script's one dependency, stated here and checked by the
+# release workflow, which runs the script with the runner's system
+# /usr/bin/python3 (Ubuntu's python3-yaml), not a setup-python interpreter.
+# The standard-library reader in tools/ci-bench refuses anchors, aliases and
+# nested flow collections, which this check must read.
+try:
+    import yaml
+except ImportError:
+    sys.exit("check-action-pins.py needs PyYAML: install python3-yaml or "
+             "`pip install pyyaml`, or run it with /usr/bin/python3 on an Ubuntu runner")
 
 COMMIT = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 DIGEST = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
