@@ -693,8 +693,8 @@ fn a_cpp_namespace_qualified_property_type_is_no_declaration_id() {
 
 #[test]
 fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
-    let source = "package ui\nimport lib.Bound\nimport java.io.Closeable\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun make(): Other = Other()\nclass CtorB<Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorTwo<A, Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorLine<\n    Fallback : Other\n>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorWhere<Fallback>(val Fallback: Fallback) where Fallback : Third { fun s() = Fallback.icon() }\nclass CtorG<Fallback>(val Fallback: Fallback = make()) { fun s() = Fallback.icon() }\nclass Outer<Fallback : Other> {\n    inner class In { fun s(Fallback: Fallback) = Fallback.icon() }\n    class Nested { fun s(Fallback: Fallback) = Fallback.icon() }\n    inner class Deeper {\n        inner class Deepest {\n            fun s(Fallback: Fallback) = Fallback.icon()\n        }\n    }\n    fun local(): Int { val Fallback: Fallback = error(\"x\"); return Fallback.icon() }\n    fun param(Fallback: Fallback) = Fallback.icon()\n}\nclass Body<Fallback : Other> { val Fallback: Fallback = error(\"x\"); fun s() = Fallback.icon() }\nfun <Fallback : Other> fn(x: Fallback) = x.icon()\nfun <Fallback : Third> Fallback.ext() = icon()\nclass Box2<Fallback : Other> { fun take(): Fallback = error(\"x\") }\nfun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }\nopen class GenericBase<Fallback : Other>(val Fallback: Fallback)\nclass GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }\nfun <Fallback : Bound> Fallback.bounded() = boundOnly()\nfun f(x: Fallback) {\n    fun <Fallback> f() {}\n    x.icon()\n}\nfun f2(x: Fallback) {\n    fun <Fallback : Other> f2(y: Fallback) = y.icon()\n}\nfun helper() = 1\nfun <Fallback : Closeable> Fallback.unindexed() = helper()\nclass Qualified<Other> {\n    val Fallback: ui.Other = ui.Other()\n    fun q() = Fallback.icon()\n}\nclass QualifiedCtor<Other> {\n    val Fallback = ui.Other()\n    fun q() = Fallback.icon()\n}\nfun <Fallback : Bound> Fallback.localWins(): Int {\n    fun boundOnly() = 2\n    return boundOnly()\n}\nfun <Fallback : Bound> Fallback.objectMember(): Int {\n    val o = object { fun boundOnly() = 3 }\n    return boundOnly() + o.boundOnly()\n}\nfun <Fallback : Bound> Fallback.nestedLocal(flag: Boolean): Int {\n    if (flag) {\n        fun boundOnly() = 2\n        return boundOnly()\n    }\n    return 0\n}\nfun helperPriv() = 2\nfun <Fallback : Bound> Fallback.privateMember() = helperPriv()\nfun <Fallback : Bound> Fallback.withLiteral(k: Any = Bound::class): Int {\n    fun boundOnly() = 2\n    return boundOnly()\n}\nfun <Fallback : Bound> Fallback.wrapped(): Int {\n    fun boundOnly() = 2\n    return listOf(boundOnly()).size\n}\nfun control() = Fallback.icon()\n";
-    let all = relations(&[("TypeParameters.kt", source), ("lib/Lib.kt", TP_LIB)]);
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nfun make(): Other = Other()\nclass CtorB<Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorTwo<A, Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorLine<\n    Fallback : Other\n>(val Fallback: Fallback) { fun s() = Fallback.icon() }\nclass CtorWhere<Fallback>(val Fallback: Fallback) where Fallback : Third { fun s() = Fallback.icon() }\nclass CtorG<Fallback>(val Fallback: Fallback = make()) { fun s() = Fallback.icon() }\nclass Outer<Fallback : Other> {\n    inner class In { fun s(Fallback: Fallback) = Fallback.icon() }\n    class Nested { fun s(Fallback: Fallback) = Fallback.icon() }\n    inner class Deeper {\n        inner class Deepest {\n            fun s(Fallback: Fallback) = Fallback.icon()\n        }\n    }\n    fun local(): Int { val Fallback: Fallback = error(\"x\"); return Fallback.icon() }\n    fun param(Fallback: Fallback) = Fallback.icon()\n}\nclass Body<Fallback : Other> { val Fallback: Fallback = error(\"x\"); fun s() = Fallback.icon() }\nfun <Fallback : Other> fn(x: Fallback) = x.icon()\nclass Box2<Fallback : Other> { fun take(): Fallback = error(\"x\") }\nfun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }\nopen class GenericBase<Fallback : Other>(val Fallback: Fallback)\nclass GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }\nfun f(x: Fallback) {\n    fun <Fallback> f() {}\n    x.icon()\n}\nfun f2(x: Fallback) {\n    fun <Fallback : Other> f2(y: Fallback) = y.icon()\n}\nclass Qualified<Other> {\n    val Fallback: ui.Other = ui.Other()\n    fun q() = Fallback.icon()\n}\nclass QualifiedCtor<Other> {\n    val Fallback = ui.Other()\n    fun q() = Fallback.icon()\n}\nopen class Holder(val Fallback: Other)\nfun <Receiver : Holder> Receiver.viaBound() = Fallback.icon()\nfun <Fallback : Holder> Fallback.viaNamedBound() = Fallback.icon()\nfun control() = Fallback.icon()\n";
+    let all = relations(&[("TypeParameters.kt", source)]);
     let icons = |caller: &str| {
         from(&all, caller)
             .into_iter()
@@ -747,61 +747,15 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
             "{caller}"
         );
     }
-    // A local function of the bound method's name is what Kotlin calls.
-    assert!(
-        from(&all, "localWins")
-            .iter()
-            .all(|r| !r.ends_with("-> Bound.boundOnly")),
-        "{:?}",
-        from(&all, "localWins")
-    );
-    // A local function in a nested block is visible to the calls in it.
-    assert!(
-        from(&all, "nestedLocal")
-            .iter()
-            .all(|r| !r.ends_with("-> Bound.boundOnly")),
-        "{:?}",
-        from(&all, "nestedLocal")
-    );
-    // A local function seen from a nested call, or behind a class literal
-    // on the body's own line, is what Kotlin calls.
-    for caller in ["withLiteral", "wrapped"] {
-        assert!(
-            from(&all, caller)
-                .iter()
-                .all(|r| !r.ends_with("-> Bound.boundOnly")),
-            "{caller}: {:?}",
-            from(&all, caller)
+    // Inside an extension on a bounded type parameter, a property of the
+    // bound class shadows the object, whichever name the parameter has.
+    for caller in ["viaBound", "viaNamedBound"] {
+        assert_eq!(
+            icons(caller),
+            [format!("CALLS {caller} -> Other.icon")],
+            "{caller}"
         );
     }
-    // A private method of the bound is not reachable: the top-level function
-    // of that name is.
-    let private = from(&all, "privateMember");
-    assert!(
-        private.iter().all(|r| !r.contains("Bound.helperPriv")),
-        "{private:?}"
-    );
-    assert!(
-        private.iter().any(|r| r.ends_with("-> helperPriv")),
-        "{private:?}"
-    );
-    // A same-named member of an anonymous object is in a nested scope: the
-    // receiver-less call is still the bound's method.
-    assert!(
-        from(&all, "objectMember")
-            .iter()
-            .any(|r| r.ends_with("-> Bound.boundOnly")),
-        "{:?}",
-        from(&all, "objectMember")
-    );
-    // An unindexed bound proves nothing: the call stays a plain call.
-    assert!(
-        from(&all, "unindexed")
-            .iter()
-            .any(|r| r.ends_with("-> helper")),
-        "{:?}",
-        from(&all, "unindexed")
-    );
     // No type use of the object from a type-parameter name.
     for caller in [
         "CtorB.constructor",
@@ -818,43 +772,4 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
             "{caller}"
         );
     }
-}
-
-const TP_LIB: &str =
-    "package lib\nopen class Bound { fun boundOnly() = 1; private fun helperPriv() = 1 }\n";
-
-#[test]
-fn a_bounded_type_parameter_receiver_resolves_through_its_bound() {
-    let source = "package ui\nimport lib.Bound\nobject Fallback { fun icon() = 2 }\nfun <Fallback : Bound> Fallback.bounded() = boundOnly()\n";
-    let files = [("A.kt", source), ("lib/Lib.kt", TP_LIB)]
-        .iter()
-        .map(|&(path, text)| File {
-            id: format!("file:{path}"),
-            path: path.into(),
-            language: "Kotlin".into(),
-            content: text.into(),
-            ..Default::default()
-        })
-        .collect();
-    let mut inv = Inventory {
-        files,
-        full: true,
-        ..Default::default()
-    };
-    crate::populate_with_options(&mut inv, 1, false);
-    let mut reasons = Vec::new();
-    crate::edges::resolve(&inv, &mut |r| {
-        if r.kind == "CALLS" && r.to_id.ends_with("Bound.boundOnly") {
-            reasons.push(r.reason.clone());
-        }
-    });
-    // Resolved through the receiver's bound, and only so: the direct pass
-    // leaves the call to it, so this is the edge the graph keeps.
-    assert!(!reasons.is_empty(), "{reasons:?}");
-    assert!(
-        reasons
-            .iter()
-            .all(|r| r.contains("method of the extension receiver type")),
-        "{reasons:?}"
-    );
 }

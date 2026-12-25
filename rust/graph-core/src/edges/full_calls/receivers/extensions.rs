@@ -28,104 +28,6 @@ pub(super) fn field_type(s: &Symbol) -> Option<&str> {
         .next()?;
     (!ty.is_empty()).then_some(ty)
 }
-/// For each name a Kotlin body declares as a local function, how many of
-/// the body's receiver-less calls of that name can see such a function and
-/// how many calls there are. A local function is visible from its
-/// declaration to the end of its enclosing block, at any depth (an `if`
-/// block or a lambda), unless that block is a class, object or interface
-/// body, where it is a member. Linear in the body apart from a binary search
-/// per call.
-pub(in crate::edges::full_calls) fn local_function_calls(
-    block: &str,
-) -> HashMap<String, (usize, usize)> {
-    let masked = resolver::masked(block);
-    let text = masked.as_bytes();
-    let declarations: Vec<(usize, String)> = re!(r"\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)\s*\(")
-        .captures_iter(&masked)
-        .map(|c| (c.get(0).unwrap().start(), c[1].to_owned()))
-        .collect();
-    // The function's own header has no enclosing brace and is skipped below.
-    if declarations.is_empty() {
-        return HashMap::new();
-    }
-    // Innermost open brace at each declaration, and every brace's close.
-    let (mut stack, mut close) = (Vec::new(), HashMap::new());
-    let mut enclosing = Vec::with_capacity(declarations.len());
-    let mut next = declarations.iter().peekable();
-    for (i, &c) in text.iter().enumerate() {
-        while next.peek().is_some_and(|d| d.0 == i) {
-            enclosing.push(stack.last().copied());
-            next.next();
-        }
-        match c {
-            b'{' => stack.push(i),
-            b'}' => {
-                if let Some(open) = stack.pop() {
-                    close.insert(open, i);
-                }
-            }
-            _ => {}
-        }
-    }
-    // A class, object or interface body: only the tokens on the brace's own
-    // line decide, and `X::class` is a class literal. Checked once per brace.
-    let mut member_body: HashMap<usize, bool> = HashMap::new();
-    let mut scopes: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
-    for ((at, name), open) in declarations.iter().zip(enclosing) {
-        let Some(open) = open else {
-            continue;
-        };
-        let member = *member_body.entry(open).or_insert_with(|| {
-            let head = &masked[..open];
-            let line = &head[head.rfind('\n').map_or(0, |i| i + 1)..];
-            re!(r"(?:^|[^:\w])(?:class|object|interface)\b").is_match(line)
-        });
-        if member {
-            continue;
-        }
-        let end = close.get(&open).copied().unwrap_or(text.len());
-        scopes.entry(name.as_str()).or_default().push((*at, end));
-    }
-    // Merge each name's ranges into sorted, disjoint intervals.
-    for ranges in scopes.values_mut() {
-        ranges.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-        for &(start, end) in ranges.iter() {
-            match merged.last_mut() {
-                Some(last) if start <= last.1 => last.1 = last.1.max(end),
-                _ => merged.push((start, end)),
-            }
-        }
-        *ranges = merged;
-    }
-    let mut out = HashMap::new();
-    for name in re!(r"([A-Za-z_]\w*)\s*\(")
-        .captures_iter(&masked)
-        .map(|c| c.get(1).unwrap())
-    {
-        // A receiver-less call: not a member access or part of a longer name.
-        let before = masked[..name.start()].chars().next_back();
-        if before.is_some_and(|c| c == '.' || c == '$' || c.is_alphanumeric() || c == '_') {
-            continue;
-        }
-        let Some(ranges) = scopes.get(name.as_str()) else {
-            continue;
-        };
-        if masked[..name.start()].trim_end().ends_with("fun") {
-            continue;
-        }
-        let at = name.start();
-        let index = ranges.partition_point(|r| r.0 <= at);
-        let seen = index > 0 && at < ranges[index - 1].1;
-        let entry = out.entry(name.as_str().to_owned()).or_insert((0, 0));
-        entry.1 += 1;
-        if seen {
-            entry.0 += 1;
-        }
-    }
-    out
-}
-
 impl<'a> Calls<'a> {
     fn kotlin_extension(&self, from: &Symbol, name: &str, ty: Option<&str>) -> Option<&'a Symbol> {
         let mut types = HashSet::new();
@@ -276,7 +178,7 @@ impl<'a> Calls<'a> {
 
     /// The indexed class a Kotlin extension's type-parameter receiver is
     /// bounded by, as in `fun <T : Bound> T.f()`.
-    pub(in crate::edges::full_calls) fn kotlin_receiver_bound_class(
+    pub(super) fn kotlin_receiver_bound_class(
         &self,
         idx: &Index<'_>,
         from: &Symbol,
@@ -289,32 +191,6 @@ impl<'a> Calls<'a> {
         (!bound.is_empty())
             .then(|| self.named(&bound).find(|s| is_type(s)))
             .flatten()
-    }
-
-    /// A method `name` of the bound class that a receiver-less call in the
-    /// extension can reach: declared on it (or inherited) and not private,
-    /// as its syntax tree records.
-    pub(in crate::edges::full_calls) fn kotlin_accessible_method<'i>(
-        &self,
-        idx: &Index<'i>,
-        class: &Symbol,
-        name: &str,
-    ) -> Option<&'i Symbol> {
-        let (method, _) = idx.lookup(&class.id, name)?;
-        let private = self
-            .modules
-            .file(&method.file_path)
-            .and_then(|f| idx.kotlin_members(f))
-            .is_some_and(|all| {
-                all.iter().any(|m| {
-                    m.function_decl
-                        && m.private
-                        && m.owner == format!("fun {name}")
-                        && (m.binding == method.source_start_byte
-                            || m.lines.0 <= method.start_line && method.start_line <= m.lines.1)
-                })
-            });
-        (!private).then_some(method)
     }
 
     /// A symbol by its id.
@@ -470,18 +346,8 @@ impl<'a> Calls<'a> {
                 if let Some(t) = class {
                     owner = &t.id
                 }
-                // Computed once: a visible local function of a name is what a
-                // receiver-less call of it reaches in Kotlin.
-                let local = local_function_calls(block);
                 for name in resolver::scan_names(block, false, false, false).into_keys() {
-                    // A bounded type-parameter receiver is known exactly: its
-                    // bound decides before a same-named free target does.
-                    let bounded = bound_class
-                        .is_some_and(|c| self.kotlin_accessible_method(idx, c, name).is_some())
-                        && !local.get(name).is_some_and(|&(seen, all)| seen == all);
-                    if name == from.name
-                        || (!bounded && !self.targets(Some(from), name, false).is_empty())
-                    {
+                    if name == from.name || !self.targets(Some(from), name, false).is_empty() {
                         continue;
                     }
                     let (to, why) = if let Some((m, _)) = idx.lookup(owner, name) {

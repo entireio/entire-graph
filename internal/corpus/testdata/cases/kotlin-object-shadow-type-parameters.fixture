@@ -1,8 +1,6 @@
 fixture-archive v1
-file "TypeParameters.kt" 2745
+file "TypeParameters.kt" 1978
 package ui
-import lib.Bound
-import java.io.Closeable
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
 class Third { fun icon() = 4 }
@@ -27,12 +25,10 @@ class Outer<Fallback : Other> {
 }
 class Body<Fallback : Other> { val Fallback: Fallback = error("x"); fun s() = Fallback.icon() }
 fun <Fallback : Other> fn(x: Fallback) = x.icon()
-fun <Fallback : Third> Fallback.ext() = icon()
 class Box2<Fallback : Other> { fun take(): Fallback = error("x") }
 fun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }
 open class GenericBase<Fallback : Other>(val Fallback: Fallback)
 class GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }
-fun <Fallback : Bound> Fallback.bounded() = boundOnly()
 fun f(x: Fallback) {
     fun <Fallback> f() {}
     x.icon()
@@ -40,8 +36,6 @@ fun f(x: Fallback) {
 fun f2(x: Fallback) {
     fun <Fallback : Other> f2(y: Fallback) = y.icon()
 }
-fun helper() = 1
-fun <Fallback : Closeable> Fallback.unindexed() = helper()
 class Qualified<Other> {
     val Fallback: ui.Other = ui.Other()
     fun q() = Fallback.icon()
@@ -50,34 +44,8 @@ class QualifiedCtor<Other> {
     val Fallback = ui.Other()
     fun q() = Fallback.icon()
 }
-fun <Fallback : Bound> Fallback.localWins(): Int {
-    fun boundOnly() = 2
-    return boundOnly()
-}
-fun <Fallback : Bound> Fallback.objectMember(): Int {
-    val o = object { fun boundOnly() = 3 }
-    return boundOnly() + o.boundOnly()
-}
-fun <Fallback : Bound> Fallback.nestedLocal(flag: Boolean): Int {
-    if (flag) {
-        fun boundOnly() = 2
-        return boundOnly()
-    }
-    return 0
-}
-fun helperPriv() = 2
-fun <Fallback : Bound> Fallback.privateMember() = helperPriv()
-fun <Fallback : Bound> Fallback.withLiteral(k: Any = Bound::class): Int {
-    fun boundOnly() = 2
-    return boundOnly()
-}
-fun <Fallback : Bound> Fallback.wrapped(): Int {
-    fun boundOnly() = 2
-    return listOf(boundOnly()).size
-}
+open class Holder(val Fallback: Other)
+fun <Receiver : Holder> Receiver.viaBound() = Fallback.icon()
+fun <Fallback : Holder> Fallback.viaNamedBound() = Fallback.icon()
 fun control() = Fallback.icon()
-
-file "lib/Lib.kt" 83
-package lib
-open class Bound { fun boundOnly() = 1; private fun helperPriv() = 1 }
 

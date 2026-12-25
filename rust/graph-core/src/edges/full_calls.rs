@@ -171,7 +171,7 @@ impl Calls<'_> {
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
-                self.direct(index, from, block, offset, emit);
+                self.direct(from, block, offset, emit);
             }
         };
         let Some(from) = from else {
@@ -408,7 +408,6 @@ impl Calls<'_> {
 
     fn direct(
         &self,
-        index: &Index<'_>,
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
@@ -452,21 +451,6 @@ impl Calls<'_> {
         );
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
-            // A receiver-less call in an extension on a bounded type
-            // parameter names a method of the bound: the receiver pass
-            // resolves it there, so it is not also read as a free call.
-            if let Some(class) = (lang == "Kotlin")
-                .then(|| self.kotlin_receiver_bound_class(index, from))
-                .flatten()
-            {
-                // Only an accessible method of the bound; a call that sees a
-                // local function of that name targets it.
-                let local = receivers::local_function_calls(block);
-                names.retain(|name, _| {
-                    self.kotlin_accessible_method(index, class, name).is_none()
-                        || local.get(*name).is_some_and(|&(seen, _)| seen > 0)
-                });
-            }
             // Inside the scope of a Kotlin parameter or local named like a
             // type, such as one of function type, `Name()` invokes that value
             // and constructs nothing. A name is dropped only when every call
