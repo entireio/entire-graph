@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "ff7f75350933",
+  "strategy": "manual-commit",
+  "branch": "graph/3654-golden-per-fixture",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/rust-engine.md",
+    "mise.toml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ff/7f75350933/0/metadata.json",
+      "transcript": "/ff/7f75350933/0/full.jsonl",
+      "compact_transcript": "/ff/7f75350933/0/transcript.jsonl",
+      "content_hash": "/ff/7f75350933/0/content_hash.txt",
+      "prompt": "/ff/7f75350933/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 16282,
+    "cache_read_tokens": 3854397,
+    "output_tokens": 8794,
+    "api_call_count": 29
+  },
+  "redaction": {
+    "replacements": 18,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 16,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
