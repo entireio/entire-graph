@@ -1,6 +1,6 @@
 # Fixture corpus
 
-About 1,800 small fixtures (1,760 distinct), each a few files that exercise
+About 1,800 small fixtures, each a few files that exercise
 one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
 every one of them in `go test`, and so in `mise run check` (inside the plain

@@ -22,7 +22,7 @@
       "expectedTestMainDeclarations": [
         {
           "file": "testmain_unix_test.go",
-          "normalizedSourceSha256": "d0578b7e2c52f1365cd4b44c8aec695dcd45deca978f1cdb3da7a7766e863803"
+          "normalizedSourceSha256": "e16cd5ebc9a281aca43b8c1681cc562b6c7e3df7ad7fea0fe37bcc3ecc02f502"
         }
       ]
     },
@@ -33,7 +33,7 @@
       "expectedTestMainDeclarations": [
         {
           "file": "testmain_unix_test.go",
-          "normalizedSourceSha256": "d0578b7e2c52f1365cd4b44c8aec695dcd45deca978f1cdb3da7a7766e863803"
+          "normalizedSourceSha256": "77e68b728ecd0478d979da13e282398374f4967bc732634225c0ae03222e1cde"
         }
       ]
     },

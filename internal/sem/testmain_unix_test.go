@@ -9,4 +9,7 @@ import (
 	"github.com/entireio/entire-graph/internal/testenv"
 )
 
-func TestMain(m *testing.M) { os.Exit(testenv.Run(m.Run, true)) }
+func TestMain(m *testing.M) {
+	SetCompanionDigestForTest(testenv.CompanionDigest)
+	os.Exit(testenv.Run(m.Run, true))
+}

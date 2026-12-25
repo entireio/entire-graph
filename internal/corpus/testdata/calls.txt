@@ -249,8 +249,8 @@ corpus/case-0902 Kotlin calls on an imported object exclude an unrelated typed r
 - Kotlin:use.kt:method:Entry.explicit -> Kotlin:Rule.kt:method:Typed.ready
 
 corpus/case-0935 Objective-C selectors distinguish one and two arguments
-- Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run#sig:a147fcdeebcb074f
-+ Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run#sig:cb94b05d51fdf8c2
+- Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run:
++ Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run:with:
 + Objective-C:Demo.m:method:Controller.go -> Objective-C:Demo.m:method:Worker.show
 
 corpus/case-0987 PHP treats a member invocation on an unknown receiver as distinct from a free function

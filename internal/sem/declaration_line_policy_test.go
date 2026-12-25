@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-type finderLanguageCase struct {
-	name, symbol string
-	want         int
-	src          string
-}
-
 // The Julia declaration follows the closing triple quotes at index 4.
 // The text fallback also has two language-specific expectations here.
 //
@@ -21,8 +15,13 @@ type finderLanguageCase struct {
 //     name Ledger; the text fallback cannot tell which symbol it is asked about and takes the
 //     first definition-shaped line, the module. With a parser name line the symbol's own token is
 //     used instead (TestParserNameLineIsTheNameToken covers both the module and the type).
-func finderLanguageCases() []finderLanguageCase {
-	return []finderLanguageCase{
+func TestRev2FinderLanguages(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, symbol string
+		want         int
+		src          string
+	}{
 		{"go-method-receiver", "Handle", 0, "func (s *Server) Handle(w http.ResponseWriter) {\n\ts.Handle2(w)\n}"},
 		{"go-func-literal-var", "handle", 0, "var handle = func(x int) int {\n\treturn x\n}"},
 		{"go-grouped-type", "Config", 0, "\tConfig struct {\n\t\tName string\n\t}"},
@@ -58,19 +57,18 @@ func finderLanguageCases() []finderLanguageCase {
 		{"haskell-sig", "parse", 0, "parse :: String -> Int\nparse s = length s"},
 		{"fsharp-module", "Ledger", 0, "module Fixtures.Ledger\n\ntype Ledger = { Total: int }"},
 	}
-}
+	for _, c := range cases {
+		lines := strings.Split(c.src, "\n")
+		if got, ok := DeclarationLineIndex(lines, 0, len(lines)-1, c.symbol); !ok || got != c.want {
+			t.Errorf("%s: declaration index = %d (found %t), want %d", c.name, got, ok, c.want)
+		}
 
-// Bound the scan on both sides. A declaration outside the span must not win,
-// and the returned index is relative to the file, even with a nonzero start.
-func TestFinderLanguagesAsserted(t *testing.T) {
-	t.Parallel()
-	for _, c := range finderLanguageCases() {
+		// Bound the scan with decoys on both sides. The returned index
+		// stays relative to the file even with a nonzero start.
 		other := "func " + c.symbol + "() {}"
-		lines := strings.Split(other+"\n"+c.src+"\n"+other, "\n")
-		got, ok := DeclarationLineIndex(lines, 1, len(lines)-2, c.symbol)
-		want := c.want + 1
-		if !ok || got != want {
-			t.Errorf("%s: bounded declaration index = %d (found %t), want %d (%q)", c.name, got, ok, want, lines[want])
+		bounded := append(append([]string{other}, lines...), other)
+		if got, ok := DeclarationLineIndex(bounded, 1, len(lines), c.symbol); !ok || got != c.want+1 {
+			t.Errorf("%s: bounded declaration index = %d (found %t), want %d", c.name, got, ok, c.want+1)
 		}
 	}
 }

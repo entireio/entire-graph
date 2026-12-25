@@ -7,8 +7,55 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+// Exercise TestMain's full setup on ordinary CI runs, even when the job
+// itself has not opted into pinning. Return a failure code to check cleanup.
+func TestRunPinsCompanionAndCleansUp(t *testing.T) {
+	tmp := t.TempDir()
+	source := filepath.Join(tmp, "source")
+	raw := []byte("test companion")
+	if err := os.WriteFile(source, raw, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	if runtime.GOOS == "darwin" {
+		// Simulate the default layout even on runners with a custom TMPDIR.
+		t.Setenv("TMPDIR", "/var/folders/xx/example/T/")
+	}
+	t.Setenv("ENTIRE_GRAPH_TEST_PIN", "1")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", source)
+	saved := privateCore
+	t.Cleanup(func() { privateCore = saved })
+	var root string
+	code := Run(func() int {
+		path := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
+		root = filepath.Dir(path)
+		sum := sha256.Sum256(raw)
+		if path == source || !bytes.Equal(CompanionDigest(path), sum[:]) || CompanionDigest(source) != nil {
+			t.Error("expected a pinned private copy and an unpinned original")
+		}
+		if _, ok := os.LookupEnv("ENTIRE_GRAPH_TEST_PIN"); ok {
+			t.Error("child processes would copy the companion again")
+		}
+		if runtime.GOOS == "darwin" {
+			if filepath.Dir(root) != "/private/tmp" || os.TempDir() != root {
+				t.Errorf("expected shallow private TMPDIR, got %q for %q", os.TempDir(), root)
+			}
+		} else if os.TempDir() != tmp || filepath.Dir(root) != tmp {
+			t.Errorf("custom TMPDIR changed from %q to %q for %q", tmp, os.TempDir(), root)
+		}
+		return 17
+	}, true)
+	if code != 17 || root == "" {
+		t.Fatalf("Run returned %d with root %q", code, root)
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("private directory %q after Run: %v", root, err)
+	}
+}
 
 func TestOnlyPrivateGenerationHasPinnedDigest(t *testing.T) {
 	root := t.TempDir()

@@ -72,6 +72,7 @@ func CompanionDigest(path string) []byte {
 	}
 	// Only copies created here qualify. Also reject replacement, chmod
 	// and in-place writes even if a test restores the original mtime.
+	// x/sys/unix.Stat_t calls the change time Ctim on both Darwin and Linux.
 	var st unix.Stat_t
 	old := &privateCore.info
 	if unix.Lstat(path, &st) != nil || st.Dev != old.Dev || st.Ino != old.Ino || st.Ctim != old.Ctim ||

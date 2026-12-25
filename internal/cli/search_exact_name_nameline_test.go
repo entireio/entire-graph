@@ -90,39 +90,33 @@ func TestExactNameAnchorPrefersParserNameLine(t *testing.T) {
 	}
 }
 
-type exactNameFallbackCase struct {
-	name, file, symbol, snippet string
-	want                        int
-}
-
-func exactNameFallbackCases() []exactNameFallbackCase {
-	return []exactNameFallbackCase{
+// Without a parser name line, anchor the smallest block on the real declaration.
+func TestExactNameFallbackAnchorsRealDeclaration(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, file, symbol, snippet string
+		want                        int
+	}{
 		{"cs-lazy-property", "src/Cfg.cs", "Options", "    public Options Options\n    {\n        get { return _options ??= new Options(); }\n    }\n", 0},
 		{"ruby-self-hashkey", "lib/app.rb", "config", "def self.config\n  @config ||= Config.load(config: path)\nend\n", 0},
 		{"py-decorator-trailing-comment", "app/net.py", "fetch", "@retry  # fetch() may raise\n@lru_cache()\ndef fetch(url):\n    return get(url)\n", 2},
 	}
-}
-
-func (c exactNameFallbackCase) row(first int) sem.SearchResult {
-	last := first + strings.Count(c.snippet, "\n") - 1
-	return sem.SearchResult{Rank: 1, Score: 10, FilePath: c.file, StartLine: first, EndLine: last, FocusLine: first,
-		SnippetStartLine: first, SnippetEndLine: last, SymbolStartLine: first, SymbolEndLine: last,
-		SymbolName: c.symbol, QualifiedName: c.symbol, Snippet: c.snippet}
-}
-
-// Without a parser name line, anchor the smallest block on the real declaration.
-func TestExactNameFallbackAnchorsRealDeclaration(t *testing.T) {
-	t.Parallel()
-	for _, c := range exactNameFallbackCases() {
-		r := c.row(10)
+	for _, c := range cases {
+		// The decorated declaration crosses from two to three digits.
+		const first = 99
+		last := first + strings.Count(c.snippet, "\n") - 1
+		r := sem.SearchResult{Rank: 1, Score: 10, FilePath: c.file, StartLine: first, EndLine: last, FocusLine: first,
+			SnippetStartLine: first, SnippetEndLine: last, SymbolStartLine: first, SymbolEndLine: last,
+			SymbolName: c.symbol, QualifiedName: c.symbol, Snippet: c.snippet}
 		anchor, ok := agentExactNameAnchor(r, c.symbol)
 		if !ok || anchor.named != c.want || anchor.parsed {
 			t.Errorf("%s: anchored=%v named=%d parsed=%v; want the real declaration at %d", c.name, ok, anchor.named, anchor.parsed, c.want)
 			continue
 		}
 		line := strings.Split(c.snippet, "\n")[c.want]
-		if block := string(agentExactNameBlock(anchor, 2, 0)); !strings.Contains(block, "\n"+line+"\n") {
-			t.Errorf("%s: smallest block does not print %q:\n%s", c.name, line, block)
+		want := c.file + ":" + strconv.Itoa(r.SnippetStartLine+c.want) + " *\n" + line + "\n"
+		if block := string(agentExactNameBlock(anchor, 2, 0)); block != want {
+			t.Errorf("%s: minimal declaration block = %q, want %q", c.name, block, want)
 		}
 	}
 }

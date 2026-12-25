@@ -324,8 +324,18 @@ func TestDotImport(*T) {}
 	if got := strings.Join(searchVerifyGoTestNames(src), ","); got != "TestReal,TestDotImport" {
 		t.Fatalf("recovered Go tests = %q", got)
 	}
-	if got := searchVerifyGoTestNames(src + "func TestPartial("); len(got) != 0 {
-		t.Fatalf("recovered names from a partial file: %v", got)
+	for _, edit := range []string{"func TestPartial(", "func TestMissingBody(t *testing.T)", "var unfinished ="} {
+		if got := strings.Join(searchVerifyGoTestNames(src+edit), ","); got != "TestReal,TestDotImport" {
+			t.Errorf("after appending %q, recovered Go tests = %q", edit, got)
+		}
+	}
+	results, evidence := verifyTierFixture(map[string]string{
+		"go.mod":        "module example.com/m\n",
+		"pkg/a.go":      "package a\n",
+		"pkg/a_test.go": "package a\nfunc TestTarget(t *testing.T) {}\nfunc TestPartial(",
+	}, "pkg/a.go", "go")
+	if cmd := buildSearchVerifyCommand(results, evidence); cmd == nil || cmd.Scope != "test" || cmd.Command != "go test ./pkg -run '^TestTarget$'" {
+		t.Errorf("unfinished test widened selection: %+v", cmd)
 	}
 }
 
@@ -336,7 +346,8 @@ func TestVerifySuiteAvoidsUnconditionalRunAdvice(t *testing.T) {
 	cmd := buildSearchVerifyCommand(results, evidence)
 	out := string(RenderSearchVerifyCommand(cmd))
 	if cmd == nil || cmd.Scope != "suite" || cmd.Tier != searchVerifyTierSuite || !cmd.RunnerMissing ||
-		!strings.Contains(out, "scope=suite") || strings.Contains(strings.ToLower(out), "run it once") {
+		!strings.Contains(out, "scope=suite") || strings.Count(out, "runner is not installed") != 1 ||
+		strings.Contains(strings.ToLower(out), "run it once") {
 		t.Fatalf("suite advice: %+v\n%s", cmd, out)
 	}
 }

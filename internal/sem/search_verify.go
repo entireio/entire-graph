@@ -108,7 +108,8 @@ const (
 	// annotation and never a suppression: the command is still the right one, and a caller who cannot
 	// run it needs to be told to stop rather than to go toolchain-hunting. Measured: suppressing such
 	// commands instead of annotating them moved Haiku from -49.5% to -42.5%.
-	searchVerifyRunnerNote = "\n  NOTE: this command's runner is not installed in this checkout. Run it once; if it fails" +
+	searchVerifyMissingRunner = "\n  NOTE: this command's runner is not installed in this checkout."
+	searchVerifyRunnerNote    = searchVerifyMissingRunner + " Run it once; if it fails" +
 		" on the invocation rather than on your code, do NOT go looking for a toolchain — syntax-check" +
 		" the file you changed and stop."
 
@@ -3268,7 +3269,7 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 	broad := command.Scope == searchVerifyScopePackage || command.Scope == searchVerifyScopeSuite || command.Scope == searchVerifyScopeTarget
 	if command.RunnerMissing {
 		if broad {
-			evidenceLine += "\n  NOTE: this command's runner is not installed in this checkout."
+			evidenceLine += searchVerifyMissingRunner
 		} else {
 			evidenceLine += searchVerifyRunnerNote
 		}
@@ -3476,8 +3477,10 @@ func searchVerifyGoTestName(name string) bool {
 // A line scan also picks up declarations in fixture strings and comments.
 // Only recover names from top-level functions with Go's test signature.
 func searchVerifyGoTestNames(content string) []string {
-	file, err := parser.ParseFile(token.NewFileSet(), "", content, parser.SkipObjectResolution)
-	if err != nil {
+	// An incomplete edit elsewhere in the file must not widen an exact
+	// selection to a package run. Inspect the parser's recovered declarations.
+	file, _ := parser.ParseFile(token.NewFileSet(), "", content, parser.SkipObjectResolution|parser.AllErrors)
+	if file == nil {
 		return nil
 	}
 	var names []string

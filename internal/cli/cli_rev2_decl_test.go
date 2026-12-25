@@ -175,24 +175,6 @@ func TestRev2ExactNameMinimalRungRecovery(t *testing.T) {
 	}
 }
 
-// A use in a getter, hash key or comment must not replace the declaration.
-func TestRev2ExactNameAnchorWrongPick(t *testing.T) {
-	for _, c := range exactNameFallbackCases() {
-		// The decorated declaration crosses from two to three digits.
-		r := c.row(99)
-		anchor, ok := agentExactNameAnchor(r, c.symbol)
-		if !ok || anchor.named != c.want {
-			t.Errorf("%s: anchor index = %d (found %t), want %d", c.name, anchor.named, ok, c.want)
-			continue
-		}
-		smallest := agentExactNameBlock(anchor, 2, 0)
-		want := fmt.Sprintf("%s:%d *\n%s", c.file, r.SnippetStartLine+c.want, strings.Split(c.snippet, "\n")[c.want])
-		if strings.TrimSuffix(string(smallest), "\n") != want {
-			t.Errorf("%s: minimal declaration block = %q, want %q", c.name, smallest, want)
-		}
-	}
-}
-
 func termsafeLine(s string) string { return s }
 
 // REV2-F: an absorbed member whose recorded declaration (sem's finder) is BELOW its real one (C#

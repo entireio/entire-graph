@@ -5,17 +5,6 @@ import (
 	"testing"
 )
 
-// REV2 finder sweep: for each shape, the index DeclarationLineIndex picks vs the real declaration.
-func TestRev2FinderLanguages(t *testing.T) {
-	for _, c := range finderLanguageCases() {
-		lines := strings.Split(c.src, "\n")
-		got, ok := DeclarationLineIndex(lines, 0, len(lines)-1, c.symbol)
-		if !ok || got != c.want {
-			t.Errorf("%s: declaration index = %d (found %t), want %d", c.name, got, ok, c.want)
-		}
-	}
-}
-
 // REV2: the tail tersify replaces a focus window that SHOWED the real declaration with one at a
 // wrongly picked line, so the demoted row no longer prints its declaration (no heads guard here).
 func TestRev2TersifyDropsRealDeclOnWrongPick(t *testing.T) {

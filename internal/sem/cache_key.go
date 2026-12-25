@@ -6,9 +6,16 @@ import (
 	"fmt"
 	"io"
 	"os"
-
-	"github.com/entireio/entire-graph/internal/testenv"
 )
+
+var companionDigestForTest func(string) []byte
+
+// SetCompanionDigestForTest lets the CLI and sem test binaries recognize
+// their own read-only copy. Only call it in TestMain before starting tests.
+// Production builds leave the hook nil and never import the test harness.
+func SetCompanionDigestForTest(lookup func(string) []byte) {
+	companionDigestForTest = lookup
+}
 
 // writeCacheKeyField writes an unambiguous typed field. Both the tag and value
 // are length-prefixed, so attacker-controlled bytes (including NULs and bytes
@@ -56,8 +63,10 @@ func cacheEngineDigest() ([]byte, error) {
 	}
 	// Only TestMain can register a private copy. The original path and
 	// every explicit replacement still take the full hashing path.
-	if digest := testenv.CompanionDigest(path); digest != nil {
-		return digest, nil
+	if companionDigestForTest != nil {
+		if digest := companionDigestForTest(path); digest != nil {
+			return digest, nil
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {
