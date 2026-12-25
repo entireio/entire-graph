@@ -42,6 +42,9 @@ pub(crate) fn hidden(
     let mut declared: HashMap<usize, HashMap<&str, usize>> = HashMap::new();
     // The declaring identifiers themselves, which never read anything.
     let mut sites = HashSet::new();
+    // Names a Python function declares `global` or `nonlocal`, which its
+    // assignments do not make local.
+    let mut freed: Vec<(usize, &str)> = Vec::new();
     let mut scopes: Vec<Node> = Vec::new();
     let mut functions: Vec<usize> = Vec::new();
     let mut stack = vec![(root, false)];
@@ -56,6 +59,15 @@ pub(crate) fn hidden(
             continue;
         }
         let scope = lang.scope(n.ty());
+        if lang == Lang::Python && matches!(n.ty(), b"global_statement" | b"nonlocal_statement") {
+            if let Some(&i) = functions.last() {
+                for c in n.children() {
+                    if let Some(name) = name_of(c).filter(|_| c.ty() == b"identifier") {
+                        freed.push((scopes[i].id as usize, name));
+                    }
+                }
+            }
+        }
         let mut bind =
             |target: Node, level: Level, from: usize, scopes: &[Node], functions: &[usize]| {
                 let into = match level {
@@ -101,6 +113,11 @@ pub(crate) fn hidden(
         }
         for c in n.children().into_iter().rev() {
             stack.push((c, false));
+        }
+    }
+    for (scope, name) in freed {
+        if let Some(d) = declared.get_mut(&scope) {
+            d.remove(name);
         }
     }
     // Pass 2: each use against the declaring scopes around it.
@@ -699,6 +716,19 @@ function w() { return { LIMIT }; }\n";
         let l11 = uses_on(src, "LIMIT", &[11]);
         want.extend(&l11[..2]);
         want.sort();
+        assert_eq!(got, want);
+    }
+
+    // A name a function declares global or nonlocal stays the outer one,
+    // whatever the function later assigns to it.
+    #[test]
+    fn python_global_and_nonlocal_names_stay_outer() {
+        let src = "def tracked(f):\n    return f\n\n\ndef outer():\n    global tracked\n\n    @tracked\n    def inner():\n        pass\n    tracked = inner\n\n\ndef shadow():\n    @tracked\n    def inner():\n        pass\n    tracked = inner\n\n\ndef enclosing():\n    tracked = 1\n\n    def middle():\n        nonlocal tracked\n\n        @tracked\n        def inner():\n            pass\n        tracked = inner\n";
+        let got = hidden_in("Python", "a.py", src, "tracked");
+        // Line 8 reads the module function; line 15 a local of `shadow`,
+        // lines 25 and 27 the local of `enclosing`. Lines 11, 18, 22 and 30
+        // assign.
+        let want = uses_on(src, "tracked", &[11, 15, 18, 22, 25, 27, 30]);
         assert_eq!(got, want);
     }
 

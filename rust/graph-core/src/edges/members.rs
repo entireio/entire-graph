@@ -417,8 +417,25 @@ impl<'p, 'a> Pass<'p, 'a> {
         let at = name_offset(self.f, s);
         // A Go qualifier always names an imported package, so `other.Customer`
         // resolves through that import, never to a local Customer.
+        // A JavaScript or TypeScript path through an import, `ns.Customer`,
+        // names that module's member; any other path its leaf.
         let names = if s.language == "Go" {
             type_paths(ty)
+        } else if js(&s.language) {
+            let mut names = Vec::new();
+            for path in type_paths(ty) {
+                let root = path.split(['.', ':', '\\']).next().unwrap().trim();
+                let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
+                let name = if root != leaf && self.bindings().contains_key(root) {
+                    path
+                } else {
+                    leaf
+                };
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            names
         } else {
             type_names(ty)
         };

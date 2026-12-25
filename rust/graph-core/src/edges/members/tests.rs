@@ -1077,3 +1077,27 @@ fn a_timed_out_scope_parse_reports_and_emits_no_read() {
         "{failures:?}"
     );
 }
+
+// A field typed through a namespace import holds the imported type, not a
+// local type of the same name.
+#[test]
+fn a_namespace_qualified_field_type_holds_the_imported_type() {
+    let rows = edges_shown(
+        "TypeScript",
+        &[
+            ("src/customer.ts", "export class Customer {}\n"),
+            (
+                "src/order.ts",
+                "import * as ns from './customer';\nclass Customer {}\nexport class Order {\n  buyer: ns.Customer;\n  local: Customer;\n}\n",
+            ),
+        ],
+        true,
+    );
+    assert_eq!(
+        rows,
+        want(&[
+            "Order USES_TYPE src/customer.ts:Customer",
+            "Order USES_TYPE src/order.ts:Customer",
+        ])
+    );
+}
