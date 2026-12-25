@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "d4ac987e3bdc",
+  "strategy": "manual-commit",
+  "branch": "codex/3493-semantic-tier-five",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/semantic_tier_test.go",
+    "internal/sem/testdata/semantic-tier/clojure/src/app/use.clj",
+    "internal/sem/testdata/semantic-tier/clojure/src/b/other.clj",
+    "internal/sem/testdata/semantic-tier/haskell/src/Extra.hs",
+    "internal/sem/testdata/semantic-tier/haskell/src/Geo/Use.hs",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/fsharp.rs",
+    "rust/graph-core/src/edges/haskell.rs",
+    "rust/graph-core/src/edges/references.rs",
+    "rust/graph-core/src/lib.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d4/ac987e3bdc/0/metadata.json",
+      "transcript": "/d4/ac987e3bdc/0/full.jsonl",
+      "compact_transcript": "/d4/ac987e3bdc/0/transcript.jsonl",
+      "content_hash": "/d4/ac987e3bdc/0/content_hash.txt",
+      "prompt": "/d4/ac987e3bdc/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 25457,
+    "cache_read_tokens": 12579519,
+    "output_tokens": 15595,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 3,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "232a8628b58202a6d4c04d6a5dbc2b61d294e212"
+  ]
+}
