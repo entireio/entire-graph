@@ -12,6 +12,9 @@ pub(crate) struct Script {
     // Only named declarations change the owner of a CALLS edge.
     pub parents: Vec<Option<usize>>,
     pub body_scopes: Vec<usize>,
+    // One per declaration in entity order: the scope modifier written on a
+    // function's name. The name itself never carries it.
+    pub modifiers: Vec<Scope>,
     pub root_module: Option<String>,
     pub default_prefix: String,
     // None means default exports. An explicit empty list exports nothing.
@@ -24,6 +27,17 @@ pub(crate) struct Command {
     pub owner: Option<usize>,
     pub line: usize,
     pub kind: Invocation,
+    // The scope modifier written on a called command, as in `script:Get-X`.
+    pub selector: Option<Scope>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Scope {
+    #[default]
+    Local,
+    Private,
+    Script,
+    Global,
 }
 
 #[derive(Debug)]
@@ -40,6 +54,25 @@ pub(crate) struct ModuleImport {
     pub global: Option<bool>,
     // None means all functions. An empty set keeps only the IMPORTS edge.
     pub functions: Option<regex::RegexSet>,
+}
+
+// A scope modifier selects where a function is defined or looked up. It is
+// not part of the name: `function script:Get-X` declares `Get-X`, and
+// `script:Get-X` calls it. Drive-qualified names such as `function:` are not
+// scope modifiers. Returns the modifier and the bare name.
+pub(crate) fn scope_modifier(name: &[u8]) -> Option<(Scope, &[u8])> {
+    let colon = name.iter().position(|&b| b == b':')?;
+    let (scope, bare) = (&name[..colon], &name[colon + 1..]);
+    let scope = [
+        (b"local".as_slice(), Scope::Local),
+        (b"private", Scope::Private),
+        (b"script", Scope::Script),
+        (b"global", Scope::Global),
+    ]
+    .into_iter()
+    .find(|(written, _)| scope.eq_ignore_ascii_case(written))?
+    .1;
+    (!bare.is_empty()).then_some((scope, bare))
 }
 
 // Export-ModuleMember commands are additive. Keep only static names and
@@ -100,7 +133,9 @@ fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Opti
     }
     let export = text.eq_ignore_ascii_case("Export-ModuleMember");
     if !export && !text.eq_ignore_ascii_case("Import-Module") {
-        return Some(Invocation::Call(text.to_lowercase()));
+        let bare = scope_modifier(text.as_bytes())
+            .map_or(text, |(_, bare)| &text[text.len() - bare.len()..]);
+        return Some(Invocation::Call(bare.to_lowercase()));
     }
     if export {
         exports.get_or_insert_with(Vec::new);
@@ -291,7 +326,16 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                 scope = Some(script.parents.len() - 1);
                 in_block = false;
                 script.owners.push(owner);
-                owner = Some(declarations.emit(node, kind, owner, name.text(src), flags));
+                // The signature keeps the written modifier; the name drops it.
+                let mut name = name.text(src);
+                let mut modifier = Scope::Local;
+                if kind == Kind::Function {
+                    if let Some((scope, bare)) = scope_modifier(name) {
+                        (modifier, name) = (scope, bare);
+                    }
+                }
+                script.modifiers.push(modifier);
+                owner = Some(declarations.emit(node, kind, owner, name, flags));
             }
         } else if !in_block && read_manifest && node.ty() == b"hash_literal_body" && owner.is_none()
         {
@@ -307,11 +351,19 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             // A script block may never execute. Retain its static calls
             // without installing imports or exports in the caller.
             if let Some(kind) = kind.filter(|k| !in_block || matches!(k, Invocation::Call(_))) {
+                let selector = match kind {
+                    Invocation::Call(_) => node
+                        .field(b"command_name")
+                        .and_then(|name| scope_modifier(name.text(src)))
+                        .map(|(scope, _)| scope),
+                    _ => None,
+                };
                 script.commands.push(Command {
                     scope,
                     owner,
                     line: unsafe { ts_node_start_point(node).row as usize + 1 },
                     kind,
+                    selector,
                 });
             }
         }

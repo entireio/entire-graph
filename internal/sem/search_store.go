@@ -47,8 +47,11 @@ import (
 // the type card; v5 stores lack it and are rebuilt.
 // v7 removes the redundant table of edges with one-sided flow evidence.
 // v8 adds the JS lexical block bounds used by selective call resolution.
-// v9 preserves dense relation IDs while allowing sparse private rowids.
-const searchStoreVersion = "search-store-sqlite-v9"
+// v9 folds name_fold and qname_fold in Unicode Normalization Form D, so the
+// focused lookup matches names as exact resolution does; v8 stores folded raw
+// names and are rebuilt.
+// v10 preserves dense relation IDs while allowing sparse private rowids.
+const searchStoreVersion = "search-store-sqlite-v10"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store

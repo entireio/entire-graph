@@ -13,7 +13,7 @@ fn rust_variant_prefix(prefix: &str) -> bool {
                 .rsplit(|ch: char| !ch.is_alphanumeric() && ch != '_')
                 .next()
         })
-        .is_some_and(|name| name.starts_with(char::is_uppercase))
+        .is_some_and(crate::unicode::capitalised)
 }
 
 pub(super) struct PhpProperties<'a> {

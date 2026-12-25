@@ -6,6 +6,7 @@ pub(crate) mod apex;
 mod bindings;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
+pub(crate) mod change;
 mod extra;
 mod flow;
 pub(crate) mod generics;
@@ -250,8 +251,15 @@ impl Node {
         })
     }
     fn signature(self, src: &[u8]) -> String {
-        let end = self
-            .field(b"body")
+        let end = self.header_end(src);
+        normalize(&String::from_utf8_lossy(&src[self.start()..end]))
+            .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
+            .trim()
+            .to_owned()
+    }
+    // The declaration header ends where its body starts, or at its end.
+    fn header_end(self, src: &[u8]) -> usize {
+        self.field(b"body")
             .or_else(|| {
                 self.function_value()
                     .and_then(|v| v.field(b"body").or_else(|| v.first_body()))
@@ -259,11 +267,7 @@ impl Node {
             .or_else(|| self.first_body())
             .map(Node::start)
             .filter(|&b| b > self.start() && b <= src.len())
-            .unwrap_or_else(|| self.end());
-        normalize(&String::from_utf8_lossy(&src[self.start()..end]))
-            .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
-            .trim()
-            .to_owned()
+            .unwrap_or_else(|| self.end())
     }
     fn field_type(self, src: &[u8]) -> &[u8] {
         self.field(b"type")
@@ -763,6 +767,11 @@ fn parse_masked(
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
     let js = matches!(lang, Language::TypeScript | Language::JavaScript);
+    // These grammars reject some identifiers outside ASCII. The others accept
+    // them, and their trees are left exactly as before.
+    if let Some(names) = mask::names_for(lang).filter(|_| !masked.is_ascii()) {
+        mask::identifiers(masked.to_mut(), names);
+    }
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(

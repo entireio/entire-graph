@@ -27,7 +27,7 @@ up to 71% depending on the coding scenario. As always, your mileage may vary.
 - Semantic parsing for 36 languages, including Go, Python, JavaScript, TypeScript, Java, Rust, C, C++, C#, Ruby, PHP, Swift, and Kotlin, plus inventory support for 149 additional language and filetype names. entire graph capabilities --json reports the installed build’s coverage.
 - Definition lookup and focused relationship queries for callers, callees, inheritance, type usage, field access, and supported framework routes.
 - Change-impact reports combining direct and transitive callers, callees, type consumers, data-flow relationships, same-container symbols, and files that historically change together.
-- Entity-level semantic diffs between Git revisions, including added, removed, renamed, signature-changed, and body-changed symbols, with heuristic dependent counts.
+- Entity-level semantic diffs between Git revisions, including added, removed, renamed, signature-changed, body-changed, and decoration-changed symbols, with heuristic dependent counts.
 - Commit and Entire checkpoint analysis for reviewing changes in their repository context.
 - Working-tree queries that include uncommitted edits by default, with explicit committed-tree queries and reusable caches for matching repository states and options.
 - Full graph export through versioned NDJSON snapshots, stable symbol identifiers, a compact NDJSON format, and experimental SCIP export.
