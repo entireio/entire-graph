@@ -402,7 +402,8 @@ Relation vocabulary:
   the build files of modules included by the nearest Gradle settings file,
   using the default directory layout. A leading colon selects the build root.
   Other paths start at the declaring module. Competing settings scripts
-  suppress project links. Literal `tasks.register` declarations
+  suppress project links. Projects with overridden directories are excluded.
+  Literal `tasks.register` declarations
   define `task` symbols. Their `dependsOn` edges target local task symbols or
   module-scoped external config nodes for names such as `compileJava`.
   Qualified task paths containing a colon are skipped. The root module uses

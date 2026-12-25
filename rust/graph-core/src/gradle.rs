@@ -242,27 +242,62 @@ fn applied(ts: &[Token], mut i: usize) -> bool {
     at(ts, i) != "apply" || at(ts, i + 1 + usize::from(at(ts, i + 1) == "(")) == "true"
 }
 
-// A project lookup can also be used for logging or reading metadata.
-// Require a direct dependency argument in command or call syntax.
-fn dependency_argument(ts: &[Token], i: usize) -> bool {
-    if i == 0 || at(ts, i + 3) != ")" || matches!(at(ts, i + 4), "." | "?" | "[") {
-        return false;
-    }
-    let caller = match at(ts, i - 1) {
-        "(" if i >= 2 => i - 2,
-        "," if i >= 4
-            && at(ts, i - 4) == "add"
-            && at(ts, i - 3) == "("
-            && literal(at(ts, i - 2)).is_some() =>
-        {
-            i - 4
+// Walk arguments from a configuration declaration, rather than treating
+// arbitrary project lookups inside a dependencies block as dependencies.
+fn project_arguments<'a>(ts: &[Token<'a>], mut i: usize, out: &mut Vec<(usize, &'a str)>) {
+    i += usize::from(at(ts, i) == "(");
+    loop {
+        // Literal coordinates or the configuration name in add("...", ...).
+        if literal(at(ts, i)).is_some() && at(ts, i + 1) == "," {
+            i += 2;
+            continue;
         }
-        _ => i - 1,
-    };
-    if caller > 0 && at(ts, caller - 1) == "." {
-        return false;
+        let mut wrappers = 0;
+        while matches!(at(ts, i), "testFixtures" | "platform" | "enforcedPlatform")
+            && at(ts, i + 1) == "("
+        {
+            wrappers += 1;
+            i += 2;
+        }
+        if at(ts, i) != "project" || at(ts, i + 1) != "(" {
+            break;
+        }
+        let line = ts[i].line;
+        i += 2;
+        if at(ts, i) == "path" && matches!(at(ts, i + 1), "=" | ":") {
+            i += 2;
+        }
+        let Some(path) = complete_literal(ts, i, true) else {
+            break;
+        };
+        i += 1;
+        if at(ts, i) == "," {
+            i += 1;
+            if at(ts, i) == "configuration" && matches!(at(ts, i + 1), "=" | ":") {
+                i += 2;
+            }
+            if literal(at(ts, i)).is_some() {
+                i += 1;
+            }
+        }
+        for _ in 0..=wrappers {
+            if at(ts, i) != ")" {
+                return;
+            }
+            i += 1;
+        }
+        if matches!(at(ts, i), "." | "?" | "[" | "+") {
+            break;
+        }
+        out.push((line, path));
+        if at(ts, i) != "," {
+            break;
+        }
+        i += 1;
     }
-    let name = at(ts, caller);
+}
+
+fn configuration(name: &str) -> bool {
     matches!(
         name,
         "implementation"
@@ -277,16 +312,15 @@ fn dependency_argument(ts: &[Token], i: usize) -> bool {
             | "runtime"
             | "testCompile"
             | "testRuntime"
-    ) || (name == "add" && caller + 4 == i)
-        || [
-            "Implementation",
-            "Api",
-            "RuntimeOnly",
-            "CompileOnly",
-            "AnnotationProcessor",
-        ]
-        .iter()
-        .any(|suffix| name.ends_with(suffix))
+    ) || [
+        "Implementation",
+        "Api",
+        "RuntimeOnly",
+        "CompileOnly",
+        "AnnotationProcessor",
+    ]
+    .iter()
+    .any(|suffix| name.ends_with(suffix))
 }
 
 fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
@@ -378,15 +412,16 @@ fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
                 out.dependencies
                     .extend(arguments(ts, i + 1).map(|name| (t.line, task.name, name)));
             }
-            "project"
-                if unqualified
-                    && next == "("
-                    && (depth == 0 || (depth == 1 && block == "dependencies"))
-                    && dependency_argument(ts, i) =>
+            name if unqualified
+                && (depth == 0 || (depth == 1 && block == "dependencies"))
+                && (configuration(name)
+                    || (name == "add"
+                        && depth == 1
+                        && next == "("
+                        && literal(at(ts, i + 2)).is_some()
+                        && at(ts, i + 3) == ",")) =>
             {
-                if let Some(name) = arguments(ts, i + 1).next() {
-                    out.projects.push((t.line, name));
-                }
+                project_arguments(ts, i + 1, &mut out.projects);
             }
             // Kotlin DSL accessors for core Gradle plugins.
             name if depth == 1
@@ -502,6 +537,43 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                         let path = name.trim_start_matches(':');
                         included.insert(path.to_owned());
                     }
+                }
+            }
+            // We only bind default directories. A descriptor override can
+            // leave a build file at the old location, including descendants.
+            for (i, t) in ts.iter().enumerate() {
+                if t.text != "projectDir" || at(&ts, i + 1) != "=" {
+                    continue;
+                }
+                let Some(path) = i.checked_sub(5).and_then(|j| {
+                    if at(&ts, j) == "project"
+                        && at(&ts, j + 1) == "("
+                        && at(&ts, j + 3) == ")"
+                        && at(&ts, j + 4) == "."
+                    {
+                        literal(at(&ts, j + 2))
+                    } else {
+                        None
+                    }
+                }) else {
+                    // A dynamic project selector can change any mapping.
+                    included.clear();
+                    break;
+                };
+                let path = path.trim_start_matches(':');
+                if path.is_empty() {
+                    included.clear();
+                    break;
+                }
+                included.remove(path);
+                let prefix = format!("{path}:");
+                let children: Vec<_> = included
+                    .range(prefix.clone()..)
+                    .take_while(|name| name.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                for child in children {
+                    included.remove(&child);
                 }
             }
             // Two competing settings scripts are ambiguous. Retain the
@@ -734,11 +806,38 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
     implementation(project(":rates").name)
     testImplementation(project(":lib"))
     add("custom", project(":other"))
+    implementation(platform(project(":bom")))
+    testImplementation(testFixtures(project(":fixtures")))
+    implementation(project(":configured", "cfg"))
+    api(project(path = ":named", configuration = "cfg"))
 }"#;
         let ts = tokens("build.gradle.kts", src);
         assert_eq!(
             script("build.gradle.kts", &ts).projects,
-            [(6, ":lib"), (7, ":other")]
+            [
+                (6, ":lib"),
+                (7, ":other"),
+                (8, ":bom"),
+                (9, ":fixtures"),
+                (10, ":configured"),
+                (11, ":named")
+            ]
+        );
+    }
+
+    #[test]
+    fn groovy_project_lists_and_wrappers() {
+        let ts = tokens(
+            "build.gradle",
+            r#"dependencies {
+    implementation project(':a'), project(':b')
+    api enforcedPlatform(project(':bom'))
+    implementation platform(project(':extra'))
+}"#,
+        );
+        assert_eq!(
+            script("build.gradle", &ts).projects,
+            [(2, ":a"), (2, ":b"), (3, ":bom"), (4, ":extra")]
         );
     }
 
@@ -853,6 +952,29 @@ tasks.register("real") { dependsOn "compileJava" }
         let mut targets = vec![];
         resolve(&inv, &mut |r| targets.push(r.to_id));
         assert_eq!(targets, ["external:config:gradle:task:.:compileJava"]);
+    }
+
+    #[test]
+    fn project_dir_overrides_exclude_old_directories() {
+        let mut inv = crate::inventory::fixture_files(&[
+            ("settings.gradle".into(), "include ':app', ':rates', ':rates:part', ':kept'\nproject(':rates').projectDir = file('pricing')".into()),
+            ("app/build.gradle".into(), "dependencies { implementation project(':rates'), project(':rates:part'), project(':kept') }".into()),
+            ("rates/build.gradle".into(), "dependencies { implementation project(':app') }".into()),
+            ("rates/part/build.gradle".into(), "plugins {}".into()),
+            ("kept/build.gradle".into(), "plugins {}".into()),
+        ]);
+        crate::populate(&mut inv);
+        let mut targets = vec![];
+        resolve(&inv, &mut |r| targets.push(r.to_id));
+        assert_eq!(
+            targets,
+            [inv.files
+                .iter()
+                .find(|f| f.path == "kept/build.gradle")
+                .unwrap()
+                .id
+                .clone()]
+        );
     }
 
     #[test]
