@@ -343,10 +343,11 @@ func TestDoctorRepoTakesTheRepoFlagEverywhere(t *testing.T) {
 	}
 }
 
-// TestDoctorRunsTheRegisteredHookProgram: a hook rewritten to an absolute path is checked at that
-// path, not by running whatever `entire` PATH finds first, and one whose program cannot be told is
-// reported as unverified instead of passing.
-func TestDoctorRunsTheRegisteredHookProgram(t *testing.T) {
+// TestDoctorNeverRunsAHookProgramFromSettings: settings.local.json can come from the repository, so
+// doctor runs only setup's own hook command (`entire` through PATH). A hook rewritten to an
+// absolute program is checked for existence and reported as unverified, never run; a missing one
+// fails; one whose program cannot be told is unverified.
+func TestDoctorNeverRunsAHookProgramFromSettings(t *testing.T) {
 	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
 		t.Skip("ENTIRE_GRAPH_RUST_BINARY is not set")
 	}
@@ -361,26 +362,41 @@ func TestDoctorRunsTheRegisteredHookProgram(t *testing.T) {
 		}
 		writeLocalSettings(t, repo, `{"hooks":{"SubagentStart":[{"matcher":"*","hooks":[{"type":"command","command":`+string(encoded)+`}]}]}}`+"\n")
 	}
-	missing := filepath.Join(t.TempDir(), "bin", "entire")
-	settings(missing + " " + strings.TrimPrefix(agentsetup.SubagentHookCommand, "entire ") + " 2>/dev/null || true")
-	// The probe seam answers healthy, as PATH's entire would: the missing program must still fail.
-	opts := Options{homeDir: home, claudeHookProbe: healthyHook}
-	if out, err := runDoctorForTest(t, opts, "--repo", repo); err == nil || !strings.Contains(err.Error(), missing) {
-		t.Fatalf("doctor --repo with the hook's program missing: err %v\n%s", err, out)
-	}
-
-	settings("env X=1 " + agentsetup.SubagentHookCommand)
-	out, err := runDoctorForTest(t, opts, "--repo", repo, "--json")
-	var report struct {
+	type result struct {
 		Hook     string   `json:"claude_hook"`
 		Warnings []string `json:"warnings"`
 	}
-	if err != nil || json.Unmarshal([]byte(out), &report) != nil || report.Hook != "unverified" || len(report.Warnings) == 0 {
-		t.Fatalf("doctor --repo with a wrapped hook: err %v, report %+v\n%s", err, report, out)
+	doctor := func() (result, string, error) {
+		// The probe seam stays nil: a run of PATH's entire would be real, and must not happen here.
+		out, err := runDoctorForTest(t, Options{homeDir: home}, "--repo", repo, "--json")
+		var report result
+		_ = json.Unmarshal([]byte(out), &report)
+		return report, out, err
 	}
+	args := " " + strings.TrimPrefix(agentsetup.SubagentHookCommand, "entire ")
 
-	settings(agentsetup.SubagentHookCommand)
-	if out, err := runDoctorForTest(t, opts, "--repo", repo); err != nil {
-		t.Fatalf("control: a plain entire hook: %v\n%s", err, out)
+	settings("env X=1 " + agentsetup.SubagentHookCommand)
+	if report, out, err := doctor(); err != nil || report.Hook != "unverified" || len(report.Warnings) == 0 {
+		t.Fatalf("a wrapped hook: err %v, report %+v\n%s", err, report, out)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	bin := t.TempDir()
+	missing := filepath.Join(bin, "missing", "entire")
+	settings(missing + args + " 2>/dev/null || true")
+	if report, out, err := doctor(); err == nil || !strings.Contains(err.Error(), missing) || report.Hook != "unresolvable" {
+		t.Fatalf("a hook whose program is missing: err %v, report %+v\n%s", err, report, out)
+	}
+	marker := filepath.Join(bin, "ran")
+	planted := filepath.Join(bin, "entire")
+	writeExecutableForTest(t, planted, "#!/bin/sh\ntouch '"+marker+"'\n")
+	settings(planted + args)
+	report, out, err := doctor()
+	if err != nil || report.Hook != "unverified" || len(report.Warnings) == 0 {
+		t.Fatalf("a hook naming an existing program: err %v, report %+v\n%s", err, report, out)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatalf("doctor ran %s, a program named by settings.local.json", planted)
 	}
 }

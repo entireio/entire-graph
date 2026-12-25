@@ -246,17 +246,23 @@ func RegisteredSubagentHookCommands(root string) ([]string, error) {
 // executable path (a wrapper, an environment assignment, a shell construct): what runs cannot be
 // told, and a caller must not guess.
 func SubagentHookProgram(command string) (program string, ok bool) {
+	return subagentHookProgram(command, runtime.GOOS)
+}
+
+// subagentHookProgram is SubagentHookProgram for goos. On Windows Claude Code runs the command in
+// PowerShell, whose quoting shellWords does not model, so only setup's own commands are told.
+func subagentHookProgram(command, goos string) (program string, ok bool) {
 	for _, ours := range []string{subagentShellCommand("linux"), subagentShellCommand("windows"), legacyWindowsHook} {
 		if command == ours {
 			return "entire", true
 		}
 	}
 	index := strings.Index(command, SubagentHookCommand)
-	if index < 0 {
+	if index < 0 || goos == "windows" {
 		return "", false
 	}
 	words, ok := shellWords(command[:index+len("entire")])
-	if !ok || len(words) != 1 || (words[0] != "entire" && !filepath.IsAbs(words[0])) {
+	if !ok || len(words) != 1 || (words[0] != "entire" && !strings.HasPrefix(words[0], "/")) {
 		return "", false
 	}
 	return words[0], true

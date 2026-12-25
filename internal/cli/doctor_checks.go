@@ -189,10 +189,9 @@ func (c *doctorChecks) installation(ctx context.Context, opts Options, root stri
 		c.problem("Claude hook: " + where + " has no `" + agentsetup.SubagentHookCommand + "` SubagentStart hook, so Explore and Plan subagents never hear of the graph; " + setupHint)
 		return
 	}
-	// Run the hook the way Claude Code would: the program the registered command names. setup's
-	// own commands run `entire` through PATH; a command a user rewrote to an absolute path runs
-	// that file, and one whose program cannot be told is reported as unverified rather than
-	// checked by running a different executable.
+	// Only setup's own command is run: `entire`, resolved through PATH, as Claude Code resolves
+	// it. The settings file can come from the repository, so a program spelled there is never run;
+	// a missing one is a problem, and anything else is reported as unverified.
 	commands, err := agentsetup.RegisteredSubagentHookCommands(settingsRoot)
 	if err != nil || len(commands) == 0 {
 		c.report["claude_hook"] = "unresolvable"
@@ -200,23 +199,24 @@ func (c *doctorChecks) installation(ctx context.Context, opts Options, root stri
 		return
 	}
 	program, known := agentsetup.SubagentHookProgram(commands[0])
-	if !known {
+	switch {
+	case !known:
 		c.report["claude_hook"] = "unverified"
-		c.warning("Claude hook: cannot tell which program `" + commands[0] + "` in " + where + " runs, so it was not run; check it by hand")
+		c.warning("Claude hook: cannot tell which program `" + commands[0] + "` in " + where + " runs, so it was not checked; check it by hand")
 		return
-	}
-	if program != "entire" {
+	case program != "entire":
 		if _, err := exec.LookPath(program); err != nil {
 			c.report["claude_hook"] = "unresolvable"
 			c.problem("Claude hook: `" + commands[0] + "` in " + where + " runs " + program + ", which is missing or not executable (" + err.Error() + "); the hook discards errors, so subagents get nothing")
 			return
 		}
+		c.report["claude_hook"] = "unverified"
+		c.warning("Claude hook: `" + commands[0] + "` in " + where + " runs " + program + ", which doctor does not run (a path in that file may come from the repository); check its answer by hand")
+		return
 	}
 	probe := opts.claudeHookProbe
 	if probe == nil {
-		probe = func(ctx context.Context, root string) string {
-			return probeClaudeHookOnPath(ctx, root, func(string) (string, error) { return exec.LookPath(program) })
-		}
+		probe = func(ctx context.Context, root string) string { return probeClaudeHookOnPath(ctx, root, exec.LookPath) }
 	}
 	if problem := probe(ctx, root); problem != "" {
 		c.report["claude_hook"] = "unresolvable"

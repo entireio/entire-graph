@@ -255,7 +255,9 @@ The dry run never asks about the status line; pass `--statusline` or
 is missing or stale (the dry run would change something), when the Claude Code
 hook is missing from the settings file Claude Code reads (in a linked worktree,
 the main checkout's), or when the hook command does not answer with this
-build's directive through PATH. It also fails when the Rust engine is missing
+build's directive through PATH. A hook rewritten to name another program is
+never run, because the settings file can come from the repository: doctor
+reports it as unverified, or as a problem when that program is missing. It also fails when the Rust engine is missing
 or does not start, and warns when PATH holds more than one `entire`.
 
 ### Recovering from invalid instruction files

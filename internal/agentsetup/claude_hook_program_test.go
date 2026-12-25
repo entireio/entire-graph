@@ -24,9 +24,16 @@ func TestSubagentHookProgram(t *testing.T) {
 		{"$(which entire) graph hook claude-subagent-start", "", false},
 		{"something else", "", false},
 	} {
-		program, ok := SubagentHookProgram(tc.command)
+		program, ok := subagentHookProgram(tc.command, "linux")
 		if program != tc.program || ok != tc.ok {
 			t.Errorf("SubagentHookProgram(%q) = %q, %v; want %q, %v", tc.command, program, ok, tc.program, tc.ok)
+		}
+	}
+	// Windows runs the command in PowerShell: only setup's own commands are told there.
+	for command, want := range map[string]bool{subagentShellCommand("windows"): true, legacyWindowsHook: true,
+		"/opt/bin/entire graph hook claude-subagent-start": false, `C:\tools\entire graph hook claude-subagent-start`: false} {
+		if _, ok := subagentHookProgram(command, "windows"); ok != want {
+			t.Errorf("subagentHookProgram(%q, windows) ok = %v, want %v", command, ok, want)
 		}
 	}
 }
