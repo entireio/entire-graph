@@ -34,4 +34,4 @@ EXTENDS Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent -> external:type:NSObj
 INHERITS Objective-C:App/Ctl.m:class:Ctl#sig:105758acce2b1a62 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:App/Holder.m:class:Holder#sig:6369f8a05f279f16 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Kit/Event/ToolEvent.h:class:ToolEvent -> external:type:NSObject name_only 0.8 external/external
-records sha256 223042a275a680f467be532638a182384df5ee82e605d00563a31218b3203ca5
+records sha256 46130a9fd7edb8b59ef1ce21735b5218d640944e80952609227566ce535d04f1
