@@ -11,13 +11,8 @@ import (
 
 // semanticTierEdges builds a snapshot of one testdata/semantic-tier fixture
 // and lists its relations other than DEFINES and CONTAINS as
-// "from TYPE to", naming symbols by qualified name and files by path.
+// "from TYPE to", naming files by path and symbols as "name@path".
 func semanticTierEdges(t *testing.T, dir string, profile Profile) []string {
-	return semanticTierEdgesNamed(t, dir, profile, false)
-}
-
-// semanticTierEdgesNamed can also suffix each symbol with "@path".
-func semanticTierEdgesNamed(t *testing.T, dir string, profile Profile, withFiles bool) []string {
 	t.Helper()
 	repo := t.TempDir()
 	root := filepath.Join("testdata", "semantic-tier", dir)
@@ -48,10 +43,7 @@ func semanticTierEdgesNamed(t *testing.T, dir string, profile Profile, withFiles
 		names[file.ID] = file.Path
 	}
 	for _, symbol := range snap.Symbols {
-		names[symbol.ID] = symbol.QualifiedName
-		if withFiles {
-			names[symbol.ID] += "@" + symbol.FilePath
-		}
+		names[symbol.ID] = symbol.QualifiedName + "@" + symbol.FilePath
 	}
 	var edges []string
 	for _, edge := range snap.Relations {
@@ -68,84 +60,47 @@ func semanticTierEdgesNamed(t *testing.T, dir string, profile Profile, withFiles
 	return edges
 }
 
-// Each fixture gives the cross-file edge its language could not resolve
-// before: Protocol Buffers imports and field types. Each also holds a case
-// that must stay unresolved.
-func TestSemanticTierCrossFileEdges(t *testing.T) {
+// The Protocol Buffers fixture gives the cross-file import and type edges.
+// `Money unqualified` names shop.Money, which does not exist, and
+// other/money.proto is not imported, so neither may resolve there.
+func TestSemanticTierProtobufCrossFileEdges(t *testing.T) {
 	if !RustEngineEnabled() {
-		t.Skip("the semantic tier for these languages is provided by the Rust engine")
+		t.Skip("Protocol Buffers type references are provided by the Rust engine")
 	}
-	for _, tc := range []struct {
-		dir string
-		// Required in both profiles.
-		calls []string
-		// Required in the full profile only.
-		full []string
-		// Never emitted.
-		absent []string
-	}{
-		{
-			dir: "protobuf",
-			calls: []string{
-				"shop/order.proto IMPORTS common/money.proto",
-				// The ordinary scan's external edge stays beside it.
-				"shop/order.proto IMPORTS external:import:common/money.proto",
-			},
-			full: []string{
-				"Order USES_TYPE Money",
-				"Order USES_TYPE Currency",
-				"Order USES_TYPE Order.Line",
-				"Order.Line USES_TYPE Order.Line.Kind",
-				"Shop.Get PARAM_TYPE Order",
-				"Shop.Get RETURNS_TYPE Money",
-			},
-		},
-	} {
-		t.Run(tc.dir, func(t *testing.T) {
-			for _, profile := range []Profile{ProfileFast, ProfileFull} {
-				edges := semanticTierEdges(t, tc.dir, profile)
-				want := tc.calls
-				if profile == ProfileFull {
-					want = append(slices.Clone(tc.calls), tc.full...)
-				}
-				for _, edge := range want {
-					if !slices.Contains(edges, edge) {
-						t.Errorf("%s: missing %q in\n%s", profile, edge, strings.Join(edges, "\n"))
-					}
-				}
-				for _, edge := range tc.absent {
-					if slices.Contains(edges, edge) {
-						t.Errorf("%s: unexpected %q", profile, edge)
-					}
-				}
-				if profile == ProfileFast {
-					for _, edge := range tc.full {
-						if slices.Contains(edges, edge) {
-							t.Errorf("fast profile emitted the full-profile relation %q", edge)
-						}
-					}
-				}
+	imports := []string{
+		"shop/order.proto IMPORTS common/money.proto",
+		// The external target stays beside the local file.
+		"shop/order.proto IMPORTS external:import:common/money.proto",
+	}
+	types := []string{
+		"Order@shop/order.proto USES_TYPE Money@common/money.proto",
+		"Order@shop/order.proto USES_TYPE Currency@common/money.proto",
+		"Order@shop/order.proto USES_TYPE Order.Line@shop/order.proto",
+		"Order.Line@shop/order.proto USES_TYPE Order.Line.Kind@shop/order.proto",
+		"Shop.Get@shop/order.proto PARAM_TYPE Order@shop/order.proto",
+		"Shop.Get@shop/order.proto RETURNS_TYPE Money@common/money.proto",
+	}
+	absent := []string{
+		"shop/order.proto IMPORTS other/money.proto",
+		"Order@shop/order.proto USES_TYPE Money@other/money.proto",
+	}
+	for _, profile := range []Profile{ProfileFast, ProfileFull} {
+		edges := semanticTierEdges(t, "protobuf", profile)
+		for _, edge := range imports {
+			if !slices.Contains(edges, edge) {
+				t.Errorf("%s: missing %q in\n%s", profile, edge, strings.Join(edges, "\n"))
 			}
-		})
-	}
-}
-
-// Two Protocol Buffers messages share a short name in different packages;
-// an unqualified reference resolves in its own package only, and a file
-// that is not imported is not searched.
-func TestSemanticTierProtobufScopes(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("the semantic tier for these languages is provided by the Rust engine")
-	}
-	var money []string
-	for _, edge := range semanticTierEdgesNamed(t, "protobuf", ProfileFull, true) {
-		if strings.HasPrefix(edge, "Order@shop/order.proto USES_TYPE Money@") {
-			money = append(money, edge)
 		}
-	}
-	// `common.Money total` resolves; `Money unqualified` names shop.Money,
-	// which does not exist, and other.Money is not imported.
-	if want := []string{"Order@shop/order.proto USES_TYPE Money@common/money.proto"}; !slices.Equal(money, want) {
-		t.Fatalf("got %q, want %q", money, want)
+		for _, edge := range types {
+			// Type relations belong to the full profile.
+			if got := slices.Contains(edges, edge); got != (profile == ProfileFull) {
+				t.Errorf("%s: %q present=%v in\n%s", profile, edge, got, strings.Join(edges, "\n"))
+			}
+		}
+		for _, edge := range absent {
+			if slices.Contains(edges, edge) {
+				t.Errorf("%s: unexpected %q", profile, edge)
+			}
+		}
 	}
 }

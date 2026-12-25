@@ -242,19 +242,23 @@ impl<'a> Index<'a> {
 
     // Import paths, packages and nested scopes.
 
+    /// The one file an import path names: relative to the importing file or
+    /// to an include root, as a path suffix on a directory boundary. Two or
+    /// more candidates name none.
     fn import(&self, unit: usize, spec: &str) -> Vec<usize> {
         if spec.starts_with('/') {
             return Vec::new();
         }
         let dir = directory(&self.units[unit].file.path);
-        let relative = modules::clean(dir, spec);
-        if let Some(&t) = self.paths.get(&relative) {
-            return vec![t];
-        }
-        // Otherwise the path is relative to an include root: one file whose
-        // path ends with it on a directory boundary.
-        match self.suffixes.get(spec).map(Vec::as_slice) {
-            Some(&[t]) => vec![t],
+        let mut candidates: BTreeSet<usize> = self
+            .paths
+            .get(&modules::clean(dir, spec))
+            .copied()
+            .into_iter()
+            .collect();
+        candidates.extend(self.suffixes.get(spec).into_iter().flatten().copied());
+        match candidates.len() {
+            1 => candidates.into_iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -501,6 +505,43 @@ mod tests {
     }
 
     #[test]
+    fn protobuf_import_beside_the_file_and_under_a_root_is_undecided() {
+        // `common/money.proto` from api/ names api/common/money.proto
+        // relatively and common/money.proto from the root: two files, so
+        // neither is imported and neither file's types resolve.
+        let files = [
+            (
+                "api/use.proto",
+                "syntax = \"proto3\";\nimport \"common/money.proto\";\nmessage U { Money m = 1; }\n",
+            ),
+            ("api/common/money.proto", "syntax = \"proto3\";\nmessage Money {}\n"),
+            ("common/money.proto", "syntax = \"proto3\";\nmessage Money {}\n"),
+        ];
+        let rows = edges("Protocol Buffers", true, &files);
+        assert!(
+            has(
+                &rows,
+                "api/use.proto IMPORTS external:import:common/money.proto"
+            ),
+            "{rows:?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.starts_with("api/use.proto IMPORTS") && !r.contains("external:")),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().any(|r| r.contains("USES_TYPE")), "{rows:?}");
+        // With only the relative file, it is imported and its type resolves.
+        let rows = edges("Protocol Buffers", true, &files[..2]);
+        assert!(
+            has(&rows, "api/use.proto IMPORTS api/common/money.proto"),
+            "{rows:?}"
+        );
+        assert!(has(&rows, "U USES_TYPE Money"), "{rows:?}");
+    }
+
+    #[test]
     fn protobuf_include_path_that_two_files_end_with_is_undecided() {
         let files = [
             (
@@ -516,6 +557,13 @@ mod tests {
                 &rows,
                 "a/use.proto IMPORTS external:import:common/money.proto"
             ),
+            "{rows:?}"
+        );
+        // Neither candidate file is imported.
+        assert!(
+            !rows.iter().any(|r| r.starts_with("a/use.proto IMPORTS")
+                && r.ends_with("/common/money.proto")
+                && !r.contains("external:")),
             "{rows:?}"
         );
     }
@@ -538,6 +586,7 @@ mod tests {
             has(&rows, "a.proto IMPORTS external:import:b.proto"),
             "{rows:?}"
         );
+        assert!(has(&rows, "a.proto IMPORTS b.proto"), "{rows:?}");
         // A package within the limit resolves.
         let short = src.replace(&package, "a.b");
         let files = [("a.proto", short.as_str()), files[1]];
