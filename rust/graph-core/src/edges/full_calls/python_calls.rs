@@ -87,13 +87,31 @@ impl Calls<'_> {
                     }
                     continue;
                 }
-                for (member, module) in scopes.targets(from, name) {
+                for (binding, (member, module)) in scopes.targets(from, name).iter().enumerate() {
                     let targets = self.python_target(from, name, member, module, false);
                     if let Some(from) = from.filter(|_| targets.is_empty()) {
-                        external(from, module, member, member, emit);
+                        external(from, module, member, member, &mut |edge| {
+                            if let Some(output) = self.sites {
+                                output.record_offsets(
+                                    &edge,
+                                    name,
+                                    0,
+                                    scopes.direct_sites(Some(from), name, Some(binding)),
+                                );
+                            }
+                            emit(edge)
+                        });
                     }
                     for mut r in targets {
                         self.call_site(&mut r, from, name);
+                        if let Some(sites) = self.sites {
+                            sites.record_offsets(
+                                &r,
+                                name,
+                                0,
+                                scopes.direct_sites(from, name, Some(binding)),
+                            );
+                        }
                         emit(r)
                     }
                 }
@@ -101,6 +119,9 @@ impl Calls<'_> {
                 let targets = self.targets(from, name, false);
                 for mut r in targets {
                     self.call_site(&mut r, from, name);
+                    if let (Some(sites), Some(scopes)) = (self.sites, &self.py) {
+                        sites.record_offsets(&r, name, 0, scopes.direct_sites(from, name, None));
+                    }
                     emit(r)
                 }
             }
@@ -120,14 +141,13 @@ impl Calls<'_> {
     }
 
     fn python_attributes(&self, from: &Symbol, emit: &mut dyn FnMut(Relation)) {
-        let Some(calls) = self
-            .py
-            .as_ref()
-            .and_then(|p| p.attribute_calls.get(&from.id))
-        else {
+        let Some(scopes) = self.py.as_ref() else {
             return;
         };
-        for call in calls {
+        let Some(calls) = scopes.attribute_calls.get(&from.id) else {
+            return;
+        };
+        for (index, call) in calls.iter().enumerate() {
             let (typ, field, name) = (&call.typ, &call.field, &call.method);
             let module = call.module.replace('.', "/");
             let mut owners = self
@@ -185,6 +205,11 @@ impl Calls<'_> {
                 "type_inferred",
             );
             evidence(&mut r, from, "call_site", &format!("self.{field}.{name}"));
+            if let Some(output) = self.sites {
+                if let Some(site) = scopes.attribute_site(&from.id, index) {
+                    output.token(&r, name, site);
+                }
+            }
             emit(r)
         }
     }
@@ -198,6 +223,7 @@ impl Calls<'_> {
         emit: &mut dyn FnMut(Relation),
     ) {
         let mut groups = BTreeMap::<&str, Vec<(String, bool)>>::new();
+        let mut sites = self.sites.map(|_| HashMap::<String, scip::Tokens>::new());
         for c in re!(r"\b([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*\(").captures_iter(block) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
             let alias = pieces.next().unwrap();
@@ -218,6 +244,7 @@ impl Calls<'_> {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join(".");
+            let measured = self.python_selector_site(Some(from), offset, &c, name);
             if tail.is_empty() {
                 if self
                     .py
@@ -227,7 +254,11 @@ impl Calls<'_> {
                     continue;
                 }
                 if let Some(target) = self.python_forwarded(bound, name) {
-                    emit(self.python_module_call(Some(from), target, name));
+                    let edge = self.python_module_call(Some(from), target, name);
+                    if let (Some(output), Some((_, pos))) = (self.sites, measured) {
+                        output.token(&edge, name, pos);
+                    }
+                    emit(edge);
                     continue;
                 }
             }
@@ -259,6 +290,11 @@ impl Calls<'_> {
                 } else {
                     module.clone()
                 };
+                if let (Some(sites), Some((spec, pos))) = (&mut sites, measured) {
+                    if bases.len() == 1 || spec == module {
+                        sites.entry(target.clone()).or_default().push(name, pos);
+                    }
+                }
                 if group.iter().any(|(m, external)| *external && m == &target) {
                     continue;
                 }
@@ -310,6 +346,13 @@ impl Calls<'_> {
                     }
                     if matches(path.strip_suffix("/__init__").unwrap_or(path), &spec) {
                         matched = true;
+                        if let (Some(output), Some(sites)) = (self.sites, &sites) {
+                            if let Some(tokens) = sites.get(module).filter(|_| to.kind != "method")
+                            {
+                                let edge = self.python_module_call(Some(from), to, name);
+                                output.record(&edge, name, 0, tokens);
+                            }
+                        }
                     }
                 }
                 if matched && to.kind != "method" {
@@ -320,7 +363,14 @@ impl Calls<'_> {
             if !local {
                 for (module, ext) in modules {
                     if ext {
-                        external(from, &module, name, name, emit)
+                        external(from, &module, name, name, &mut |edge| {
+                            if let (Some(output), Some(sites)) = (self.sites, &sites) {
+                                if let Some(tokens) = sites.get(&module) {
+                                    output.record(&edge, name, 0, tokens);
+                                }
+                            }
+                            emit(edge);
+                        })
                     }
                 }
             }
