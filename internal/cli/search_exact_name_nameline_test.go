@@ -90,24 +90,31 @@ func TestExactNameAnchorPrefersParserNameLine(t *testing.T) {
 	}
 }
 
-// Round 2's TestRev2ExactNameAnchorWrongPick only logs. The invariant, asserted: with no parser
-// name line, the text fallback anchors each shape on its real declaration, and the smallest block
-// prints that line.
-func TestExactNameFallbackAnchorsRealDeclaration(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name, file, symbol, snippet string
-		want                        int
-	}{
+type exactNameFallbackCase struct {
+	name, file, symbol, snippet string
+	want                        int
+}
+
+func exactNameFallbackCases() []exactNameFallbackCase {
+	return []exactNameFallbackCase{
 		{"cs-lazy-property", "src/Cfg.cs", "Options", "    public Options Options\n    {\n        get { return _options ??= new Options(); }\n    }\n", 0},
 		{"ruby-self-hashkey", "lib/app.rb", "config", "def self.config\n  @config ||= Config.load(config: path)\nend\n", 0},
 		{"py-decorator-trailing-comment", "app/net.py", "fetch", "@retry  # fetch() may raise\n@lru_cache()\ndef fetch(url):\n    return get(url)\n", 2},
 	}
-	for _, c := range cases {
-		n := strings.Count(c.snippet, "\n")
-		r := sem.SearchResult{Rank: 1, Score: 10, FilePath: c.file, StartLine: 10, EndLine: 10 + n - 1, FocusLine: 10,
-			SnippetStartLine: 10, SnippetEndLine: 10 + n - 1, SymbolStartLine: 10, SymbolEndLine: 10 + n - 1,
-			SymbolName: c.symbol, QualifiedName: c.symbol, Snippet: c.snippet}
+}
+
+func (c exactNameFallbackCase) row(first int) sem.SearchResult {
+	last := first + strings.Count(c.snippet, "\n") - 1
+	return sem.SearchResult{Rank: 1, Score: 10, FilePath: c.file, StartLine: first, EndLine: last, FocusLine: first,
+		SnippetStartLine: first, SnippetEndLine: last, SymbolStartLine: first, SymbolEndLine: last,
+		SymbolName: c.symbol, QualifiedName: c.symbol, Snippet: c.snippet}
+}
+
+// Without a parser name line, anchor the smallest block on the real declaration.
+func TestExactNameFallbackAnchorsRealDeclaration(t *testing.T) {
+	t.Parallel()
+	for _, c := range exactNameFallbackCases() {
+		r := c.row(10)
 		anchor, ok := agentExactNameAnchor(r, c.symbol)
 		if !ok || anchor.named != c.want || anchor.parsed {
 			t.Errorf("%s: anchored=%v named=%d parsed=%v; want the real declaration at %d", c.name, ok, anchor.named, anchor.parsed, c.want)

@@ -1458,13 +1458,14 @@ func TestSearchRepositoryGitPreselectionKeepsFallbackTiers(t *testing.T) {
 }
 
 func TestSearchGitPreselectionThresholdTargetsLargeWorktrees(t *testing.T) {
-	if shouldUseGitGrepPreselection(true, minGitGrepPreselectionFiles-1) {
+	worktree := SearchOptions{Worktree: true}
+	if shouldUseGitGrepPreselection(worktree, minGitGrepPreselectionFiles-1) {
 		t.Fatal("small worktree selected git-grep accelerator")
 	}
-	if !shouldUseGitGrepPreselection(true, minGitGrepPreselectionFiles) {
+	if !shouldUseGitGrepPreselection(worktree, minGitGrepPreselectionFiles) {
 		t.Fatal("large worktree did not select git-grep accelerator")
 	}
-	if shouldUseGitGrepPreselection(false, minGitGrepPreselectionFiles*2) {
+	if shouldUseGitGrepPreselection(SearchOptions{}, minGitGrepPreselectionFiles*2) {
 		t.Fatal("immutable tree selected worktree-only accelerator")
 	}
 }
@@ -2800,13 +2801,18 @@ func TestSearchReviewRoundThreeRegressions(t *testing.T) {
 	})
 }
 
+// TestSearchRepositoryGitPreselectionKeepsFallbackTiers crosses the real
+// 10,000-file threshold. Alias and encoding fixtures just need more files
+// than the candidate pool and the same real Git backend.
+const gitGrepFixtureFiles = 64
+
 func TestSearchLargeWorktreeAliasBoundariesBeforePoolLimit(t *testing.T) {
 	repo := t.TempDir()
 	t.Setenv("LC_ALL", "C")
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
 	git(t, repo, "config", "user.email", "graph@example.com")
-	for index := 0; index < minGitGrepPreselectionFiles-1; index++ {
+	for index := 0; index < gitGrepFixtureFiles-1; index++ {
 		content := "package app\n"
 		if index < 12 {
 			content += strings.Repeat("// common\n", 40) + "func Print() {}\nfunc ReadAuth() {}\n"
@@ -2820,7 +2826,9 @@ func TestSearchLargeWorktreeAliasBoundariesBeforePoolLimit(t *testing.T) {
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "large alias corpus")
 	for _, query := range []string{"integer", "integer common", "issue authentication", "integer database", "authentication configuration database integer identifier environment"} {
-		response, err := SearchRepository(t.Context(), repo, "test", query, SearchOptions{Worktree: true, Profile: ProfileSyntaxOnly, MaxIndexedFiles: 1, TopK: 5})
+		response, err := SearchRepository(t.Context(), repo, "test", query, SearchOptions{
+			Worktree: true, Profile: ProfileSyntaxOnly, MaxIndexedFiles: 1, TopK: 5, minGitGrepFilesForTest: gitGrepFixtureFiles,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

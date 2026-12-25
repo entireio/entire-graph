@@ -2,6 +2,7 @@ package sem
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -508,24 +509,50 @@ type refitSweepCorpus struct {
 // corpus exists for never added anything.
 func sweepRefitCorpus(t *testing.T, corpus refitSweepCorpus, levers map[string]SearchOptions) {
 	t.Helper()
+	// Only the allocator inputs vary. Parse the unchanged source once and
+	// compare a representative, non-empty result to a fresh end-to-end run.
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), corpus.repo, "test", ProviderSnapshotOptions{
+		Worktree: true, NoNetwork: true, Profile: ProfileFast,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const first, step = 160, 487
+	const controlBudget = first + 10*step
+	search := func(label string, options SearchOptions) SearchResponse {
+		t.Helper()
+		response, err := SearchRepository(t.Context(), corpus.repo, "test", corpus.query, options)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if err := response.Validate(); err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		assertSearchRefitIdle(t, label, response)
+		return response
+	}
+	var prepared []SearchResult
 	seen := map[string]bool{}
 	for name, lever := range levers {
-		for ceiling := 160; ceiling <= 9000; ceiling += 487 {
+		for ceiling := first; ceiling <= 9000; ceiling += step {
 			options := lever
 			options.Worktree, options.Profile, options.MaxContextBytes = true, ProfileFast, ceiling
+			options.worktreeSnapshotForTest = &snapshot
 			label := fmt.Sprintf("%s/%s at %d", corpus.name, name, ceiling)
-			response, err := SearchRepository(t.Context(), corpus.repo, "test", corpus.query, options)
-			if err != nil {
-				t.Fatalf("%s: %v", label, err)
+			response := search(label, options)
+			if name == "everything-on" && ceiling == controlBudget {
+				prepared = response.Results
 			}
-			if err := response.Validate(); err != nil {
-				t.Fatalf("%s: %v", label, err)
-			}
-			assertSearchRefitIdle(t, label, response)
 			for pass, fired := range corpus.fired {
 				seen[pass] = seen[pass] || fired(response)
 			}
 		}
+	}
+	control := levers["everything-on"]
+	control.Worktree, control.Profile, control.MaxContextBytes = true, ProfileFast, controlBudget
+	cold := search(corpus.name+" cold", control)
+	if len(cold.Results) == 0 || !reflect.DeepEqual(cold.Results, prepared) {
+		t.Fatalf("%s: expected identical nonempty prepared and cold results at %d", corpus.name, controlBudget)
 	}
 	for pass := range corpus.fired {
 		if !seen[pass] {

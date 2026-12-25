@@ -19,13 +19,23 @@
       "argument": "./internal/sem",
       "importPath": "github.com/entireio/entire-graph/internal/sem",
       "binaryName": "sem.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "testmain_unix_test.go",
+          "normalizedSourceSha256": "d0578b7e2c52f1365cd4b44c8aec695dcd45deca978f1cdb3da7a7766e863803"
+        }
+      ]
     },
     {
       "argument": "./internal/cli",
       "importPath": "github.com/entireio/entire-graph/internal/cli",
       "binaryName": "cli.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "testmain_unix_test.go",
+          "normalizedSourceSha256": "d0578b7e2c52f1365cd4b44c8aec695dcd45deca978f1cdb3da7a7766e863803"
+        }
+      ]
     },
     {
       "argument": "./internal/gitutil",

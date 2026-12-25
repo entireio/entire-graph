@@ -178,7 +178,7 @@ func TestRustDiffDecodesSourceEncodings(t *testing.T) {
 func TestSearchLargeWorktreeFindsByteOrderMarkedSource(t *testing.T) {
 	repo := t.TempDir()
 	initRepo(t, repo)
-	for index := 0; index < minGitGrepPreselectionFiles; index++ {
+	for index := 0; index < gitGrepFixtureFiles; index++ {
 		writeFile(t, repo, fmt.Sprintf("filler/file_%05d.go", index), "package filler\n")
 	}
 	source := "class LeBox:\n    def measure_le(self):  # Größe €\n        return 1\n"
@@ -187,11 +187,12 @@ func TestSearchLargeWorktreeFindsByteOrderMarkedSource(t *testing.T) {
 	git(t, repo, "commit", "-m", "large worktree")
 	response, err := SearchRepository(t.Context(), repo, "test", "measure_le", SearchOptions{
 		Worktree: true, Profile: ProfileSyntaxOnly, TopK: 5, MaxIndexedFiles: 2, DisableCache: true,
+		minGitGrepFilesForTest: gitGrepFixtureFiles,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") {
+	if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") || response.Stats.FilesContentRead >= gitGrepFixtureFiles {
 		t.Fatalf("expected the large worktree path: %+v", response.Stats)
 	}
 	if len(response.Results) == 0 || response.Results[0].FilePath != "le.py" || !strings.Contains(response.Results[0].Snippet, "# Größe €") {
@@ -242,7 +243,7 @@ func TestSearchNeedleGrepCountsByteOrderMarkedSources(t *testing.T) {
 func TestSearchLargeWorktreeFindsWindows1252SourceByAccentedTerm(t *testing.T) {
 	repo := t.TempDir()
 	initRepo(t, repo)
-	for index := 0; index < minGitGrepPreselectionFiles; index++ {
+	for index := 0; index < gitGrepFixtureFiles; index++ {
 		writeFile(t, repo, fmt.Sprintf("filler/file_%05d.go", index), "package filler\n")
 	}
 	writeFile(t, repo, "cp.py", string(windows1252(t, "def measure():\n    return 1  # Größe Übermaß\n")))
@@ -252,11 +253,12 @@ func TestSearchLargeWorktreeFindsWindows1252SourceByAccentedTerm(t *testing.T) {
 	for _, query := range []string{"Größe", "Übermaß"} {
 		response, err := SearchRepository(t.Context(), repo, "test", query, SearchOptions{
 			Worktree: true, Profile: ProfileSyntaxOnly, TopK: 5, MaxIndexedFiles: 2, DisableCache: true,
+			minGitGrepFilesForTest: gitGrepFixtureFiles,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") || response.Stats.FilesContentRead >= minGitGrepPreselectionFiles {
+		if !strings.HasPrefix(response.Stats.PreselectionBackend, "git-index-grep") || response.Stats.FilesContentRead >= gitGrepFixtureFiles {
 			t.Fatalf("%s: expected the large worktree path without a full read: %+v", query, response.Stats)
 		}
 		found := map[string]bool{}

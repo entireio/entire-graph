@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 // writeCacheKeyField writes an unambiguous typed field. Both the tag and value
@@ -51,6 +53,11 @@ func cacheEngineDigest() ([]byte, error) {
 	path, err := rustEnginePath()
 	if err != nil || path == "" {
 		return nil, err
+	}
+	// Only TestMain can register a private copy. The original path and
+	// every explicit replacement still take the full hashing path.
+	if digest := testenv.CompanionDigest(path); digest != nil {
+		return digest, nil
 	}
 	file, err := os.Open(path)
 	if err != nil {

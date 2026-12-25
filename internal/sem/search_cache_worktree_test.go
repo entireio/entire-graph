@@ -12,11 +12,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 func cacheTestRepo(t *testing.T) string {
 	t.Helper()
-	repo := t.TempDir()
+	repo := testenv.FixtureDir(t)
 	runCacheGit := func(args ...string) {
 		t.Helper()
 		command := exec.Command("git", args...)

@@ -11,11 +11,19 @@ run = "gofmt -s -w ."
 # the one that bites -- is paid once per fixture commit. Neutering both files
 # took the dependents tests from 27s to 0.3s locally. CI never noticed: its
 # runners have no user config to inherit.
+# Full runs give each long-lived CLI and semantic test process a private,
+# read-only companion on macOS and Linux. Explicit overrides still hash on use.
 [tasks.test]
 description = "Run the Go suite with the default Rust engine"
 depends = ["build:rust"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
+
+[tasks."test:focus"]
+description = "Check exact Go test names in one package and retain a local log"
+depends = ["build:rust"]
+env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "python3 -B tools/ci-bench/windows-production/run_focused.py"
 
 # The fixture corpus alone. check replays it once, inside the plain suite
 # (test); test:race skips it under -race.
@@ -38,7 +46,7 @@ description = "Run the Go suite with race detection (opt-in, not part of check)"
 depends = ["build:rust"]
 # The corpus shards skip under -race; the plain suite (test) replays them.
 # Under CI=true that skip must name the replay or the shards fail.
-env = { ENTIRE_GRAPH_CORPUS_REPLAYED_BY = "mise test", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_CORPUS_REPLAYED_BY = "mise test", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -race -timeout 30m ./..."
 
 # The one race test CI runs (the equivalence-guard-race job): every lookup verb
@@ -52,7 +60,7 @@ run = "go test -race -timeout 30m ./..."
 description = "Run the sidecar/full-load equivalence guard with race detection, as CI does"
 depends = ["build:rust"]
 wait_for = ["test"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = 'go test -race -count=1 -timeout 25m -run "^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$" ./internal/cli'
 
 # The lint job's cache-encoder fallback step: the buffering encoder that Go
@@ -61,7 +69,7 @@ run = 'go test -race -count=1 -timeout 25m -run "^TestLookupsAnswerIdenticallyFr
 description = "Run the cache encoder tests without the jsonv2 experiment, as CI's lint job does"
 depends = ["build:rust"]
 wait_for = ["test"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null", GOEXPERIMENT = "nojsonv2" }
+env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null", GOEXPERIMENT = "nojsonv2" }
 run = 'go test -count=1 -run "Cache|EncodeCacheValue" ./internal/sem'
 
 [tasks."test:statusline"]

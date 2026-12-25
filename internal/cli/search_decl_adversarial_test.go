@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/entireio/entire-graph/internal/sem"
 )
@@ -209,8 +208,8 @@ func TestAgentBlockAdvHugeDecl(t *testing.T) {
 	}
 }
 
-// Worst-case timing: long snippet, decl far from focus, long name to defeat the header floor.
-func TestAgentBlockAdvTiming(t *testing.T) {
+// Exercise a distant declaration and a long name that defeats the header floor.
+func forEachAdversarialBlock(run func(sem.SearchResult, int)) {
 	for _, n := range []int{500, 1000, 2000, 5000} {
 		for _, longName := range []bool{false, true} {
 			name := "bigFunc"
@@ -229,17 +228,37 @@ func TestAgentBlockAdvTiming(t *testing.T) {
 				SnippetStartLine: 1, SnippetEndLine: n, SymbolStartLine: 1, SymbolEndLine: n, SymbolName: name,
 				QualifiedName: name, Snippet: strings.Join(lines, "\n")}
 			for _, budget := range []int{2048, 8192} {
-				view := agentSearchBlockViewOf(res)
-				t0 := time.Now()
-				agentSearchFocusWindow(view, budget)
-				plainT := time.Since(t0)
-				t0 = time.Now()
-				agentSearchPrimaryBlock(res, budget, false)
-				allT := time.Since(t0)
-				t.Logf("n=%d longName=%v budget=%d plain=%v total=%v (decl overhead %v)", n, longName, budget, plainT, allT, allT-plainT)
+				run(res, budget)
 			}
 		}
 	}
+}
+
+func TestAgentBlockAdvTiming(t *testing.T) {
+	forEachAdversarialBlock(func(res sem.SearchResult, budget int) {
+		block := agentSearchPrimaryBlock(res, budget, false)
+		if len(block) == 0 || !strings.Contains(string(block), "func "+res.SymbolName+"() {") {
+			t.Fatalf("%d lines, %d bytes: missing declaration", res.EndLine, budget)
+		}
+		declAdvCheck(t, fmt.Sprint(res.EndLine), block, res, budget)
+	})
+}
+
+func BenchmarkAgentBlockAdversarial(b *testing.B) {
+	forEachAdversarialBlock(func(res sem.SearchResult, budget int) {
+		name := fmt.Sprintf("lines=%d/name=%d/budget=%d", res.EndLine, len(res.SymbolName), budget)
+		b.Run("focus/"+name, func(b *testing.B) {
+			view := agentSearchBlockViewOf(res)
+			for b.Loop() {
+				agentSearchFocusWindow(view, budget)
+			}
+		})
+		b.Run("primary/"+name, func(b *testing.B) {
+			for b.Loop() {
+				agentSearchPrimaryBlock(res, budget, false)
+			}
+		})
+	})
 }
 
 // Realistic: Flask routes merged into one span; decorator string names the function.

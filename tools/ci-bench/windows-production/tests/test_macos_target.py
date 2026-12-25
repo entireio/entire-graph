@@ -106,9 +106,9 @@ class TargetSettingsTests(unittest.TestCase):
         for item in darwin["heavyPackages"]:
             self.assertTrue(item["binaryName"].endswith(".test"))
             self.assertNotIn(".exe", item["binaryName"])
-            # Go selects no *_windows_test.go file on darwin, and no other test
-            # file of these packages declares TestMain.
-            self.assertEqual(item["expectedTestMainDeclarations"], [])
+            filename = ("testmain_unix_test.go" if item["argument"] in ("./internal/cli", "./internal/sem")
+                        else "temp_darwin_test.go")
+            self.assertEqual([entry["file"] for entry in item["expectedTestMainDeclarations"]], [filename])
         for key in ("timeout", "shuffle", "testParallel", "goMaxProcs", "defaultWeightSeconds"):
             self.assertEqual(darwin[key], windows[key], key)
 

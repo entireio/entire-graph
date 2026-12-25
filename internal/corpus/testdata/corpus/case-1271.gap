@@ -6,4 +6,4 @@ shadow resolving to the nested helper rather than the module-level one.
 
 check: lacks CALLS Python:n.py:function:sibling -> Python:n.py:function:inner
 check: lacks CALLS Python:n.py:function:outer -> Python:n.py:function:sibling
-check: lacks CALLS Python:n.py:function:shadow -> 
+check: lacks CALLS Python:n.py:function:shadow -> Python:n.py:function:helper#sig:4fd83bc1b168c988#2
