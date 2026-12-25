@@ -6,9 +6,14 @@ use super::*;
 use crate::syntax::references::{facts, Facts, Ref, RefKind};
 use std::collections::BTreeSet;
 
-/// A package, scope or type name longer than this is not resolved: each
-/// declaration and each enclosing scope copies it. Imports still resolve.
+/// A type name, scope or reference longer than this is skipped by itself:
+/// that one declaration or reference gets no edge, and the rest of the file
+/// resolves as before.
 const SCOPE_LIMIT: usize = 1024;
+
+/// The most enclosing scopes a reference is searched through; a reference
+/// nested deeper gets no edge.
+const DEPTH_LIMIT: usize = 32;
 
 /// Finding each reference's owner scans the file's symbols, so a file whose
 /// references times symbols exceed this gets no type edges.
@@ -24,23 +29,6 @@ struct Unit<'a> {
     /// The file each import names, or `None` when it names no single
     /// workspace file other than this one.
     targets: Vec<Option<usize>>,
-}
-
-impl Unit<'_> {
-    /// Whether a name or scope in the file is over `SCOPE_LIMIT`, or its
-    /// package is unreadable: then no type of the file is resolved or
-    /// resolved against.
-    fn long(&self) -> bool {
-        let package = self.facts.module.as_deref().map_or(0, str::len);
-        self.facts.opaque
-            || package > SCOPE_LIMIT
-            || self.facts.refs.iter().any(|r| r.name.len() > SCOPE_LIMIT)
-            || self
-                .file
-                .symbols
-                .iter()
-                .any(|s| package + 1 + s.qualified_name.len() > SCOPE_LIMIT)
-    }
 }
 
 struct Index<'a> {
@@ -154,8 +142,8 @@ fn budget_failure(file: &File) -> Diagnostic {
         severity: "warning".into(),
         file_path: file.path.to_string(),
         effect_scope: "file".into(),
-        effect_on_semantic_completeness: "Protocol Buffers type resolution exceeded its scope, owner or import-walk budget; the file's field and rpc type relations are omitted".into(),
-        detail: "An unreadable package, a package, scope or type name over 1024 bytes, references times symbols over 50 million, or an import walk over 4096 files".into(),
+        effect_on_semantic_completeness: "Protocol Buffers type resolution exceeded a size or work budget; the skipped references, or with a work budget all of the file's field and rpc type relations, are omitted".into(),
+        detail: "A type name or scope over 1024 bytes was skipped, references times symbols exceeded 50 million, or an import walk exceeded 4096 files".into(),
         ..Default::default()
     }
 }
@@ -198,6 +186,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
     let mut paths = HashMap::new();
     let mut types: HashMap<_, Vec<_>> = HashMap::new();
     let mut suffixes: HashMap<_, Vec<_>> = HashMap::new();
+    let mut oversized = HashSet::new();
     for (i, u) in units.iter().enumerate() {
         let path = u.file.path.as_str();
         paths.insert(path.to_owned(), i);
@@ -205,7 +194,8 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
         for start in starts {
             suffixes.entry(&path[start..]).or_default().push(i);
         }
-        if u.long() {
+        // A file whose package is unreadable offers no targets.
+        if u.facts.opaque {
             continue;
         }
         for s in u
@@ -218,7 +208,13 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
                 Some(package) if !package.is_empty() => format!("{package}.{}", s.qualified_name),
                 _ => s.qualified_name.clone(),
             };
-            types.entry(full).or_default().push((i, s));
+            // Only this declaration is left out; no lookup builds a name this
+            // long, so nothing resolves past it either.
+            if full.len() <= SCOPE_LIMIT {
+                types.entry(full).or_default().push((i, s));
+            } else {
+                oversized.insert(i);
+            }
         }
     }
     let mut index = Index {
@@ -248,26 +244,37 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
         if !inv.full {
             continue;
         }
-        let over =
-            u.long() || u.facts.refs.len().saturating_mul(u.file.symbols.len()) > OWNER_BUDGET;
+        let over = u.facts.refs.len().saturating_mul(u.file.symbols.len()) > OWNER_BUDGET;
         let Some((visible, uncertain)) = (!over).then(|| index.visible(i)).flatten() else {
             failures.push(budget_failure(u.file));
             continue;
         };
+        // An import outside the workspace could declare any name that is not
+        // fully qualified, and an unreadable package leaves the file's own
+        // scope unknown: only a leading-dot name binds then.
+        let uncertain = uncertain || u.facts.opaque;
         let mut emitted = HashSet::new();
+        let mut skipped = oversized.contains(&i);
         for r in &u.facts.refs {
-            // An import outside the workspace could declare any name that is
-            // not fully qualified, so only a leading-dot name binds then.
             if uncertain && !r.name.starts_with('.') {
                 continue;
             }
-            if let Some(resolved) = index.resolve(i, &visible, r) {
-                emit_reference(u.file, resolved, r, &mut emitted, emit);
+            match index.resolve(i, &visible, r) {
+                Ok(Some(resolved)) => emit_reference(u.file, resolved, r, &mut emitted, emit),
+                Ok(None) => {}
+                Err(TooLong) => skipped = true,
             }
+        }
+        if skipped {
+            failures.push(budget_failure(u.file));
         }
     }
     failures
 }
+
+/// A reference whose name, or a scope it is searched through, is over
+/// `SCOPE_LIMIT`.
+struct TooLong;
 
 impl<'a> Index<'a> {
     // Import paths, packages and nested scopes.
@@ -332,7 +339,10 @@ impl<'a> Index<'a> {
         unit: usize,
         visible: &BTreeSet<usize>,
         r: &Ref,
-    ) -> Option<(&'a str, &'a Symbol, RefKind)> {
+    ) -> Result<Option<(&'a str, &'a Symbol, RefKind)>, TooLong> {
+        if r.name.len() > SCOPE_LIMIT {
+            return Err(TooLong);
+        }
         let package = |t: usize| self.units[t].facts.module.as_deref().unwrap_or("");
         let full = |t: usize, s: &Symbol| {
             let p = package(t);
@@ -353,8 +363,11 @@ impl<'a> Index<'a> {
             )
         };
         let from = match r.kind {
-            RefKind::Field => owner(self.units[unit].file, r.offset, |s| s.kind == "message")?,
-            _ => owner(self.units[unit].file, r.offset, |s| s.kind == "rpc")?,
+            RefKind::Field => owner(self.units[unit].file, r.offset, |s| s.kind == "message"),
+            _ => owner(self.units[unit].file, r.offset, |s| s.kind == "rpc"),
+        };
+        let Some(from) = from else {
+            return Ok(None);
         };
         // Search the enclosing scopes from the innermost outwards. A leading
         // dot names the type from the root.
@@ -369,7 +382,10 @@ impl<'a> Index<'a> {
                 package(unit).to_owned()
             };
             if scope.len() > SCOPE_LIMIT {
-                return None;
+                return Err(TooLong);
+            }
+            if scope.split('.').count() > DEPTH_LIMIT {
+                return Ok(None);
             }
             loop {
                 scopes.push(if scope.is_empty() {
@@ -384,11 +400,16 @@ impl<'a> Index<'a> {
             }
         }
         for name in &scopes {
+            // No declaration this long is indexed, so one could hide here:
+            // stop rather than resolve to an outer scope.
+            if name.len() > SCOPE_LIMIT {
+                return Err(TooLong);
+            }
             if let Some(target) = lookup(name, &|t| visible.contains(&t)) {
-                return Some((from.id.as_str(), target, r.kind));
+                return Ok(Some((from.id.as_str(), target, r.kind)));
             }
         }
-        None
+        Ok(None)
     }
 }
 
@@ -823,7 +844,61 @@ mod tests {
         let name = format!("{}.T", vec!["a"; SCOPE_LIMIT / 2 + 1].join("."));
         assert_eq!(count(&file("M", &name)), (0, 1));
         // A package that is not a clean dotted name.
+        // A package that is not a clean dotted name: the file offers no
+        // targets and binds no name that is not fully qualified, and the
+        // parser's own error is the only report.
         let opaque = file("M", "T").replace("package a;", "package a.;");
-        assert_eq!(count(&opaque).0, 0);
+        assert_eq!(count(&opaque), (0, 0));
+    }
+
+    #[test]
+    fn protobuf_oversized_declaration_is_skipped_by_itself() {
+        // An unrelated message over the limit does not take p.T out of the
+        // index, so `T` still names p.T and never the root-package T.
+        let types =
+            |extra: &str| format!("syntax = \"proto3\";\npackage p;\nmessage T {{}}\n{extra}");
+        let consumer = "syntax = \"proto3\";\npackage p;\nimport \"types.proto\";\nimport \"root.proto\";\nmessage U { T t = 1; }\n";
+        let root = ("root.proto", "syntax = \"proto3\";\nmessage T {}\n");
+        for (extra, failures) in [
+            (format!("message {} {{}}\n", "M".repeat(SCOPE_LIMIT + 1)), 1),
+            (String::new(), 0),
+        ] {
+            let types = types(&extra);
+            let files = [
+                ("types.proto", types.as_str()),
+                ("use.proto", consumer),
+                root,
+            ];
+            let rows = detailed("Protocol Buffers", &files, "USES_TYPE");
+            assert_eq!(
+                rows,
+                ["U@use.proto -> T@types.proto import_resolved 0.88 module"],
+                "{extra:.20}"
+            );
+            assert_eq!(budget_failures(&files), vec!["types.proto"; failures]);
+        }
+    }
+
+    #[test]
+    fn protobuf_reference_nested_deeper_than_the_limit_gets_no_edge() {
+        let nested = |depth: usize| {
+            let mut src = String::from("syntax = \"proto3\";\nmessage T {}\n");
+            for level in 0..depth {
+                src.push_str(&format!("message N{level} {{\n"));
+            }
+            src.push_str("T t = 1;\n");
+            src.push_str(&"}\n".repeat(depth));
+            src
+        };
+        let uses = |depth: usize| {
+            let src = nested(depth);
+            edges("Protocol Buffers", true, &[("a.proto", src.as_str())])
+                .into_iter()
+                .filter(|r| r.contains("USES_TYPE"))
+                .count()
+        };
+        assert_eq!(uses(3), 1);
+        assert_eq!(uses(DEPTH_LIMIT), 1);
+        assert_eq!(uses(DEPTH_LIMIT + 1), 0);
     }
 }
