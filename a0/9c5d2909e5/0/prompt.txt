@@ -1,0 +1,15 @@
+Trail #3492. Decision by the orchestrator on finding 01MAPYP7FGD1 (cache-version bump):
+1. FIRST test the claim end to end: index a fixture with a `main` build into a shared cache directory, then run the branch build on the same cache: are the new dependency records missing (old cache reused)? Two other reviewers today found on other trails that cache keys include the companion binary's hash, so a new build never reuses an old cache. If that holds here, NO bump: resolve the finding with that evidence (the commands and what they showed) and add the test if it is cheap.
+2. ONLY if an old cache IS reused wrongly: bump the NARROWEST version that fixes it. Assigned numbers: provider-records **v55**; search-snapshot **v60**; search store **v11**. Use `IdentityRevision` only if nothing narrower works: then it is **59** (57 and 58 are held by trails #3583 and #3503; numbers need not be contiguous, only above `main`'s value when you merge; if `main` is at 59 or higher, STOP and report). Say in the report which one you used and why.
+Then push your local fixes, and stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false on the current head (wait for the agents to finish on each head), no conflict. THERE IS NO PUSH LIMIT. Manifests are read by real parsers only; a manifest that does not parse yields a diagnostic and no records (fail safe), never partial guesses.
+Report (at most 8 lines): RESULT; head; the cache test and the version decision; each done-when item; findings; the three gating agent rows; one proposed changelog line; minutes spent on builds, local tests and waiting for CI.
+
+---
+
+<task-notification>
+<task-id>b9bcfpnoi</task-id>
+<tool-use-id>toolu_01FEnAWnqKc9gxR2g6mseJJ6</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/68186f21-7d33-4024-a9af-b7226e4cb2fd/tasks/b9bcfpnoi.output</output-file>
+<status>completed</status>
+<summary>Background command "until s=$(gh pr checks 556 2&gt;/dev/null); [ -n "$s" ] &amp;&amp; [ "$(echo "$s" | grep pending | grep -vc 'Entire Gates')" = "0" ] || echo "$s" | grep -qE "\bfail\b"; do sleep 60; done; date -u +%H:%M; gh pr checks 556 2&gt;/dev/null | awk -F'\t' '{print $2}' | sort | uniq -c; gh pr checks 556 2&gt;/dev/null | grep -E "\bfail\b" | cut -f1" completed (exit code 0)</summary>
+</task-notification>
