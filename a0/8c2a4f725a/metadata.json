@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "a08c2a4f725a",
+  "strategy": "manual-commit",
+  "branch": "codex/3480-top-level-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/semantic-provider-requirements.md",
+    "internal/corpus/testdata/cases/js-prototype.golden",
+    "internal/corpus/testdata/corpus/case-1600.golden",
+    "internal/corpus/testdata/corpus/case-1601.golden",
+    "internal/sem/provider_test.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/top_level_tests.rs",
+    "rust/graph-core/src/syntax/blocks.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a0/8c2a4f725a/0/metadata.json",
+      "transcript": "/a0/8c2a4f725a/0/full.jsonl",
+      "compact_transcript": "/a0/8c2a4f725a/0/transcript.jsonl",
+      "content_hash": "/a0/8c2a4f725a/0/content_hash.txt",
+      "prompt": "/a0/8c2a4f725a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 154,
+    "cache_creation_tokens": 114701,
+    "cache_read_tokens": 30080855,
+    "output_tokens": 45887,
+    "api_call_count": 77
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3ed29fff2d429acbe8e26576794ed2be8f441263"
+  ]
+}
