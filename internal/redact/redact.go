@@ -306,7 +306,13 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		*steps++
 		if text[i] == '\n' {
 			lineStart = i + 1
-			state.endCarry(len(state.stack))
+			// Inside parentheses or brackets an expression continues on the
+			// next line (password="a" if on\n else "b"); outside them, or
+			// in a block or object, a line break ends the value of a
+			// credential name.
+			if len(state.stack) == 0 || text[state.openers[state.stack[len(state.stack)-1]].pos] == '{' {
+				state.endCarry(len(state.stack))
+			}
 			continue
 		}
 		// A line comment (# or // after a blank or at a line start) is
@@ -1109,9 +1115,12 @@ func (state *scanState) authArgument(i int) bool {
 			return true
 		}
 		if authKeyword(head) {
-			// The pair ends after this element: no further element follows.
-			*state.steps += min(len(text)-i, maxBinding)
-			if after, closed := topLevelCommasToClose(text[i:min(len(text), i+maxBinding)]); closed && after == 0 {
+			// Exactly two elements: counted from the pair's own opener to
+			// its own close, so commas of a call nested in the password
+			// (decode("…", "utf-8")) do not count, and a third element does.
+			window := text[open+1 : min(len(text), open+1+2*maxBinding)]
+			*state.steps += len(window)
+			if commas, closed := topLevelCommasToClose(window); closed && commas == 1 {
 				return true
 			}
 		}
