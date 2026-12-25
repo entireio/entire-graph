@@ -566,13 +566,21 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     included.clear();
                     break;
                 }
-                included.remove(path);
+                let explicit = included.remove(path);
                 let prefix = format!("{path}:");
                 let children: Vec<_> = included
                     .range(prefix.clone()..)
                     .take_while(|name| name.starts_with(&prefix))
                     .cloned()
                     .collect();
+                // The removed subtree may be the only evidence that its
+                // parent was implicitly included. One entry also preserves
+                // all higher ancestors through the prefix lookup below.
+                if explicit || !children.is_empty() {
+                    if let Some((parent, _)) = path.rsplit_once(':') {
+                        included.insert(parent.to_owned());
+                    }
+                }
                 for child in children {
                     included.remove(&child);
                 }
@@ -974,6 +982,43 @@ tasks.register("real") { dependsOn "compileJava" }
         let mut targets = vec![];
         resolve(&inv, &mut |r| targets.push(r.to_id));
         assert_eq!(targets, ["external:config:gradle:task:.:compileJava"]);
+    }
+
+    #[test]
+    fn moving_a_child_preserves_implicit_parent_dependencies() {
+        let mut inv = crate::inventory::fixture_files(&[
+            (
+                "settings.gradle".into(),
+                "include ':parent:child'\nproject(':parent:child').projectDir = file('elsewhere')"
+                    .into(),
+            ),
+            (
+                "build.gradle".into(),
+                "dependencies { implementation project(':parent'), project(':parent:child') }"
+                    .into(),
+            ),
+            (
+                "parent/build.gradle".into(),
+                "dependencies { implementation project(':') }".into(),
+            ),
+            ("parent/child/build.gradle".into(), "plugins {}".into()),
+        ]);
+        crate::populate(&mut inv);
+        let id = |path: &str| {
+            inv.files
+                .iter()
+                .find(|f| f.path == path)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let root = id("build.gradle");
+        let parent = id("parent/build.gradle");
+        let mut edges = vec![];
+        resolve(&inv, &mut |r| edges.push((r.from_id, r.to_id)));
+        assert_eq!(edges.len(), 2);
+        assert!(edges.contains(&(root.clone(), parent.clone())));
+        assert!(edges.contains(&(parent, root)));
     }
 
     #[test]
