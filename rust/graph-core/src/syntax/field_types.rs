@@ -49,17 +49,18 @@ pub(crate) fn declarations(
         "Rust" => Lang::Rust,
         "Dart" => Lang::Dart,
         "Python" => Lang::Python,
+        "Scala" => Lang::Scala,
         _ => return None,
     };
     let tree = if matches!(lang, Lang::Rust) {
         let source = std::str::from_utf8(&file.content).ok()?;
         receiver_tree(file, source, budget).ok()?
-    } else if matches!(lang, Lang::Dart | Lang::Python) {
+    } else if matches!(lang, Lang::Dart | Lang::Python | Lang::Scala) {
         let grammar = unsafe {
-            if matches!(lang, Lang::Dart) {
-                tree_sitter_dart()
-            } else {
-                tree_sitter_python()
+            match lang {
+                Lang::Dart => tree_sitter_dart(),
+                Lang::Python => tree_sitter_python(),
+                _ => tree_sitter_scala(),
             }
         };
         let mut parser = Parser::new(grammar);
@@ -277,6 +278,7 @@ enum Lang {
     Rust,
     Dart,
     Python,
+    Scala,
 }
 
 impl Lang {
@@ -370,6 +372,44 @@ impl Lang {
                                 | b"const_builtin"
                         )
                     }));
+                }
+            }
+            return Some((name, types));
+        }
+        // A Scala class, trait or object holds the types of its fields and
+        // class parameters; a method's types are its own.
+        if matches!(self, Self::Scala) {
+            if !matches!(
+                n.ty(),
+                b"class_definition" | b"trait_definition" | b"object_definition"
+            ) {
+                return None;
+            }
+            let name = n.field(b"name")?;
+            let mut types = Vec::new();
+            for part in n.children() {
+                match part.ty() {
+                    b"class_parameters" => types.extend(
+                        part.children()
+                            .into_iter()
+                            .filter(|p| p.ty() == b"class_parameter")
+                            .filter_map(|p| p.field(b"type")),
+                    ),
+                    b"template_body" => types.extend(
+                        part.children()
+                            .into_iter()
+                            .filter(|d| {
+                                matches!(
+                                    d.ty(),
+                                    b"val_definition"
+                                        | b"var_definition"
+                                        | b"val_declaration"
+                                        | b"var_declaration"
+                                )
+                            })
+                            .filter_map(|d| d.field(b"type")),
+                    ),
+                    _ => {}
                 }
             }
             return Some((name, types));
@@ -532,6 +572,10 @@ impl Lang {
                 ),
                 Self::Dart => (false, kind == b"type_identifier"),
                 Self::Python => (false, false),
+                Self::Scala => (
+                    kind == b"stable_type_identifier",
+                    kind == b"type_identifier",
+                ),
             };
             if whole || name {
                 out.push(n.start()..n.end());
@@ -659,6 +703,20 @@ mod tests {
             steps <= 6 * src.len() + 1024,
             "{steps} steps for {} bytes",
             src.len()
+        );
+    }
+
+    // A method declaration after a field on one line, and a comment in a
+    // field's type, name no type of the holder.
+    #[test]
+    fn scala_fields_and_parameters_read_their_types() {
+        let src = "abstract class Holder(val owner: Account, n: Int) {\n  val size: Int; def use(c: Customer): Unit\n  var items: List[Line] = Nil\n  val count: Int /* Customer */ = 0\n  val x: p.Remote = null\n}\n";
+        assert_eq!(
+            types_of("Scala", "a.scala", src),
+            vec![row(
+                &["Holder"],
+                &["Account", "Int", "Int", "List", "Line", "Int", "p.Remote"]
+            )]
         );
     }
 

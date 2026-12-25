@@ -899,43 +899,22 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
                 return;
             }
+            // Scala fields and class parameters come from the parse tree.
             "Scala" => {
-                let depth = depths(masked);
-                for c in re!(r"(?m)^[ \t]*(?:(?:private|protected|override|lazy|final|implicit)(?:\[\w+\])?\s+)*(?:val|var)\s+[A-Za-z_]\w*\s*:\s*([^=\n]+)").captures_iter(masked) {
-                    let m = c.get(1).unwrap();
-                    if depth[m.start()] == 1 {
-                        found.push((start + m.start(), start + m.end()));
-                    }
-                }
-                // Class parameters: every case class parameter is a field,
-                // otherwise only a `val` or `var` one.
-                let case = re!(r"\bcase\s+class\b").is_match(&s.signature);
-                if let Some(open) = after_name(masked, &s.name).and_then(|i| {
-                    let rest = &masked[i..];
-                    let skip = if rest.trim_start().starts_with('[') {
-                        rest.find('[').and_then(|o| balanced(rest, o, b'[', b']'))? + 1
-                    } else {
-                        0
-                    };
-                    let p = rest[skip..].find(|c: char| !c.is_whitespace())?;
-                    (rest[skip + p..].starts_with('(')).then_some(i + skip + p)
-                }) {
-                    if let Some(close) = balanced(masked, open, b'(', b')') {
-                        for (from, to) in split_top(masked, open + 1, close) {
-                            let param = &masked[from..to];
-                            if let Some(c) = re!(r"^\s*(?:(?:private|protected|override|implicit)\s+)*(val|var)?\s*[A-Za-z_]\w*\s*:\s*(.+?)\s*(?:=.*)?$").captures(param) {
-                                if case || c.get(1).is_some() {
-                                    let m = c.get(2).unwrap();
-                                    found.push((start + from + m.start(), start + from + m.end()));
-                                }
-                            }
+                let scope = Symbol {
+                    id: String::new(),
+                    ..s.clone()
+                };
+                let mut seen = HashSet::new();
+                for (at, t) in self.declared_type_spans(s) {
+                    for name in type_names(t) {
+                        if seen.insert(name) {
+                            self.hold(s, &scope, name, at, emit);
                         }
                     }
                 }
+                return;
             }
-            // Tuple struct elements and enum variant payloads come from the
-            // parse tree, so comments and attribute strings in them name no
-            // type.
             "Rust" => {
                 if matches!(s.kind.as_str(), "struct" | "enum") {
                     let scope = Symbol {
@@ -992,10 +971,8 @@ impl<'p, 'a> Pass<'p, 'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         for (from, to) in found {
-            // A span can end beside masked text, which is not always on a
-            // character boundary of the source.
-            // The masked source: a comment or a string in a member's span
-            // names no type.
+            // The masked source, so a comment or a string in a member's span
+            // names no type; a span off a character boundary is skipped.
             let Some(text) = self.masked.get(from..to).map(str::to_owned) else {
                 continue;
             };

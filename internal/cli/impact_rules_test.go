@@ -223,6 +223,14 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			holders: []string{"Event"},
 		},
 		{
+			fixture: "scala-boundary", args: []string{"--symbol", "Customer"},
+			others: []string{"Holder"},
+		},
+		{
+			fixture: "scala-boundary", args: []string{"--symbol", "Account"},
+			holders: []string{"Holder"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
