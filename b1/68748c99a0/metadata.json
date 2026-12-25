@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "b168748c99a0",
+  "strategy": "manual-commit",
+  "branch": "codex/3503-arkts-luau-dialects",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/dialect_tests.rs",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/model.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b1/68748c99a0/0/metadata.json",
+      "transcript": "/b1/68748c99a0/0/full.jsonl",
+      "compact_transcript": "/b1/68748c99a0/0/transcript.jsonl",
+      "content_hash": "/b1/68748c99a0/0/content_hash.txt",
+      "prompt": "/b1/68748c99a0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 10167,
+    "cache_read_tokens": 3888367,
+    "output_tokens": 5186,
+    "api_call_count": 8
+  },
+  "redaction": {
+    "replacements": 3,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b292bdce7f4dfafdd33f545b837982d89f71a224"
+  ]
+}
