@@ -172,6 +172,10 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			holders: []string{"Account"},
 		},
 		{
+			fixture: "rust-alias-path", args: []string{"--symbol", "Customer"},
+			others: []string{"Order"},
+		},
+		{
 			fixture: "ts-namespace", args: []string{"--symbol", "Customer", "--file", "model.ts", "--line", "1"},
 			others: []string{"Order"},
 		},

@@ -558,16 +558,9 @@ impl<'p, 'a> Pass<'p, 'a> {
             // `crate::`, `self::`, `super::` or a declared child module.
             if self.f.language == "Rust" && spelling.contains("::") {
                 let module = spelling.rsplit_once("::").map_or("", |p| p.0).trim();
-                // `super::X` and `crate::X` name the module itself, which the
-                // path lookup reaches by dropping the item.
-                let anchored = ["crate", "self", "super"]
-                    .iter()
-                    .any(|r| module == *r || module.starts_with(&format!("{r}::")));
-                let found = self.modules.rust_module(&self.f.path, module).or_else(|| {
-                    anchored
-                        .then(|| self.modules.resolve(&self.f.path, spelling).map(|r| r.0))
-                        .flatten()
-                });
+                // Only the exact module the prefix names: an ancestor file
+                // may hold a namesake the path does not name.
+                let found = self.modules.rust_module(&self.f.path, module);
                 if let Some(i) = found {
                     let file = self.modules.path(i);
                     return unique(all.get(leaf)?.iter().copied().filter(|to| {
@@ -799,8 +792,9 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
                 names
             }
-            // A Rust path resolves through a `use` of its root or not at all;
-            // other languages read the type from the signature.
+            // A Rust path resolves through the module its prefix names
+            // (crate::, self::, super:: or a declared child module) or a `use`
+            // of its root, or not at all.
             "Rust" => match s.signature.trim().split_once(char::is_whitespace) {
                 Some((_, ty)) => type_paths(ty),
                 None => return,
@@ -953,7 +947,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     };
                     let mut seen = HashSet::new();
                     for (at, t) in self.declared_type_spans(s) {
-                        // A path resolves through a `use` of its root or not at all.
+                        // A path resolves through the module its prefix names or a `use` of its root, or not at all.
                         for name in type_paths(t) {
                             if seen.insert(name) {
                                 self.hold(s, &scope, name, at, emit);
