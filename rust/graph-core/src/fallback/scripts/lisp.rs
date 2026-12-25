@@ -101,6 +101,16 @@ fn components(t: &[Token], start: usize, end: usize, out: &mut Scan) {
     }
 }
 
+// Calls in a top-level form come from the file, in the package IN-PACKAGE
+// made current.
+fn top_level(t: &[Token], start: usize, end: usize, package: &str, out: &mut Scan) {
+    let first = out.references.len();
+    calls(t, start, end, FILE, out);
+    for r in &mut out.references[first..] {
+        r.package = package.to_owned();
+    }
+}
+
 pub(super) fn scan(src: &str, out: &mut Scan) {
     let t = match tokens(src) {
         Ok(t) => t,
@@ -123,7 +133,7 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         }
         if pos < i + 4 {
             // A short form such as `(main)` is a call from the file.
-            calls(&t, i, pos, FILE, out);
+            top_level(&t, i, pos, package, out);
             continue;
         }
         let head = t[i + 1]
@@ -171,15 +181,23 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             "defsystem" => "system",
             // A global's initial value runs when the file is loaded.
             "defvar" | "defparameter" | "defconstant" => {
-                calls(&t, i + 3, pos, FILE, out);
+                top_level(&t, i + 3, pos, package, out);
                 continue;
             }
-            // Other definitions are data to the reader: slot, type and
-            // declaration lists are not calls.
-            h if h.starts_with("def") || h.starts_with("define-") || h == "declaim" => continue,
+            // Standard definitions the scanner does not declare hold slot,
+            // type and declaration lists, which are data, not calls.
+            "deftype"
+            | "define-condition"
+            | "defsetf"
+            | "define-setf-expander"
+            | "define-modify-macro"
+            | "define-compiler-macro"
+            | "define-method-combination"
+            | "define-symbol-macro"
+            | "declaim" => continue,
             _ => {
                 // Any other top-level form runs when the file is loaded.
-                calls(&t, i, pos, FILE, out);
+                top_level(&t, i, pos, package, out);
                 continue;
             }
         };

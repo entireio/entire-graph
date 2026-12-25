@@ -128,7 +128,10 @@ impl Calls<'_> {
         if self.nested_declaration(s, name) {
             return true;
         }
+        // A test or task block is never a call target, so a call spelled
+        // like its name is a call of something else.
         if s.name != name
+            || matches!(s.kind.as_str(), "test" | "task")
             || self
                 .py
                 .as_ref()

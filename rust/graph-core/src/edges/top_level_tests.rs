@@ -411,3 +411,83 @@ fn lisp_definition_forms_are_not_top_level_calls() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn block_named_like_its_callee_still_calls_it() {
+    // A test or task is never the target, so a same-named call is not
+    // recursion.
+    let (_, rows) = snapshot(&[
+        (
+            "a.zig",
+            "fn helper() i32 {\n    return 1;\n}\ntest \"helper\" {\n    _ = helper();\n}\n",
+        ),
+        (
+            "tasks.rb",
+            "def build\n  1\nend\ntask :build do\n  build()\nend\n",
+        ),
+    ]);
+    assert!(
+        calls(&rows, "local/unit:Zig:a.zig:test:helper", "function:helper"),
+        "{rows:#?}"
+    );
+    assert!(
+        calls(
+            &rows,
+            "local/unit:Ruby:tasks.rb:task:build",
+            "function:build"
+        ),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn php_top_level_receiver_never_uses_the_wrong_namespace() {
+    // The `use` in force at the call is not known to a whole-file caller,
+    // so the global class is not guessed.
+    let (_, rows) = snapshot(&[
+        (
+            "Widget.php",
+            "<?php\nclass Widget { public static function run() {} }\n",
+        ),
+        (
+            "Other.php",
+            "<?php\nnamespace Other;\nclass Widget { public static function run() {} }\n",
+        ),
+        (
+            "main.php",
+            "<?php\nnamespace App;\nuse Other\\Widget;\nWidget::run();\n",
+        ),
+    ]);
+    assert!(
+        !calls(&rows, "file:main.php", "Widget.php:method:Widget.run"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn lisp_top_level_call_resolves_in_the_current_package() {
+    let (_, rows) = snapshot(&[
+        ("app.lisp", "(in-package :app)\n(defun main () 1)\n"),
+        ("other.lisp", "(in-package :other)\n(defun main () 2)\n"),
+        (
+            "run.lisp",
+            "(in-package :app)\n(defun default-config () 3)\n(main)\n(default-config)\n",
+        ),
+    ]);
+    let top: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:run.lisp")
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert!(
+        top.iter()
+            .any(|t| t.ends_with("app.lisp:function:app.main")),
+        "{rows:#?}"
+    );
+    assert!(!top.iter().any(|t| t.contains("other.lisp")), "{rows:#?}");
+    // A name that merely starts with `def` is an ordinary call.
+    assert!(
+        top.iter().any(|t| t.ends_with("default-config")),
+        "{rows:#?}"
+    );
+}

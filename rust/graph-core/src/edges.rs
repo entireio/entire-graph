@@ -965,14 +965,19 @@ pub(crate) fn resolve_masked_with_sites(
         } else {
             None
         };
-        let mut receiver_top = top.clone();
+        // Only Python stubs shorten `top` before the receiver pass reads it.
+        let mut receiver_top = None;
         if let Some(stub) = stubs {
-            receiver_top = stub
-                .replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
-                .into_owned();
+            let blank = |top: &str| {
+                stub.replace_all(top, |m: &regex::Captures| " ".repeat(m[0].len()))
+                    .into_owned()
+            };
             top = if sites.is_some() {
-                receiver_top.clone()
+                blank(&top)
             } else {
+                if f.language == "Python" {
+                    receiver_top = Some(blank(&top));
+                }
                 stub.replace_all(&top, "").into_owned()
             };
         }
@@ -1007,9 +1012,16 @@ pub(crate) fn resolve_masked_with_sites(
             // Receiver calls outside every declaration, such as
             // `Widget.tally` in a script, belong to the file. JavaScript and
             // its dialects resolve their top-level receivers above, with the
-            // scope scan's shadowing and re-export rules.
-            if let Some(extra) = extra.as_ref().filter(|_| !js(&f.language)) {
-                calls.top_level_receivers(extra, &receiver_top, &seen, emit);
+            // scope scan's shadowing and re-export rules. A PHP file's
+            // namespace and `use` scope depends on the call's offset, which a
+            // caller for the whole file cannot give: no edge rather than one
+            // through the wrong scope.
+            if let Some(extra) = extra
+                .as_ref()
+                .filter(|_| !js(&f.language) && f.language != "PHP")
+            {
+                let top = receiver_top.as_deref().unwrap_or(&top);
+                calls.top_level_receivers(extra, top, &seen, emit);
             }
             // Finish top-level calls (including Vue renders) before class edges.
             vue_renders.flush(emit);

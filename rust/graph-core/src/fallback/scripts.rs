@@ -78,6 +78,8 @@ struct Reference {
     parent: bool,
     // An import selected at the call site, before later bindings can shadow it.
     binding: Option<usize>,
+    // For a call from the file, the package current at the call.
+    package: String,
 }
 
 #[derive(Default)]
@@ -111,6 +113,7 @@ impl Scan {
             line,
             parent: false,
             binding: None,
+            package: String::new(),
         });
     }
     fn extends(&mut self, caller: usize, name: &str, line: usize) {
@@ -120,6 +123,7 @@ impl Scan {
             line,
             parent: true,
             binding: None,
+            package: String::new(),
         });
     }
 }
@@ -452,7 +456,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             } else {
                 ("", r.name.as_str())
             };
-            let caller_owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            let caller_owner = if r.caller == FILE {
+                r.package.as_str()
+            } else {
+                from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
+            };
             let parent = parents.get(caller_owner).copied();
             let alias = if lang == "GDScript" && !owner.is_empty() {
                 r.binding

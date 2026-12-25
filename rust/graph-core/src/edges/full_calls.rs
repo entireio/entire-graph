@@ -836,7 +836,7 @@ pub(super) fn async_calls(
         }
     }
     for (name, offsets) in names {
-        if name == from.name {
+        if name == from.name && !matches!(from.kind.as_str(), "test" | "task") {
             continue;
         }
         for mut r in targets(name, &offsets) {
