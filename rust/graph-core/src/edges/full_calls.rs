@@ -147,22 +147,17 @@ pub(super) fn compatible(source: &str, target: &str) -> bool {
 }
 
 // Whether a file of the target language can be the module an import names,
-// asked of a unique path match. Both languages are the classified file
-// languages. A same-family pair (`compatible`) always can. Beyond that, an
-// importer listed here loads only the languages beside it, so a same-named
-// file in any other language is a different module; an importer not listed
-// keeps every path match.
+// asked of a unique path match; both are classified file languages. Beyond
+// its own family, a listed importer loads only the languages its arm names,
+// so a same-named file in any other language is a different module. An
+// importer not listed keeps every path match.
 pub(super) fn importable(source: &str, target: &str) -> bool {
-    if compatible(source, target) {
-        return true;
-    }
-    match source {
-        // Native extension modules and cgo reach C-family code.
-        "Python" | "Go" | "Swift" => source == target || native(target),
-        _ if js(source) => js(target),
-        _ if jvm(source) => jvm(target),
-        _ => true,
-    }
+    compatible(source, target)
+        || match source {
+            // Native extension modules, cgo and Clang modules.
+            "Python" | "Go" | "Swift" => native(target),
+            _ => !js(source) && !jvm(source),
+        }
 }
 
 impl Calls<'_> {

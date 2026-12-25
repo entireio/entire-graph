@@ -3,17 +3,15 @@
 // binding exactly as it is when no file of that name exists (#3581).
 use super::*;
 
-// The classified language of each fixture file. A header holding
-// Objective-C is classified Objective-C, as content classification does.
+// The classified language of each fixture file. The one header fixture
+// holds Objective-C, so content classification makes it Objective-C.
 fn language(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
-        "py" | "pyi" => "Python",
+        "py" => "Python",
         "ts" => "TypeScript",
         "js" => "JavaScript",
         "c" => "C",
-        "h" if path.contains("objc") => "Objective-C",
-        "h" => "C",
-        "rb" => "Ruby",
+        "h" => "Objective-C",
         _ => "",
     }
 }
