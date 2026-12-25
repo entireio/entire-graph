@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "be35c1d3d054",
+  "session_id": "384fe2cc-edaa-4ed3-b9c4-a6f1cc1d1dee",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T16:09:27.50226Z",
+  "branch": "codex/3484-setup-dry-run-doctor",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/agents.md",
+    "internal/agentsetup/claude_hook.go",
+    "internal/agentsetup/claude_hook_program_test.go",
+    "internal/cli/doctor_checks.go",
+    "internal/cli/doctor_checks_test.go",
+    "internal/cli/help.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "68b413557ca9",
+  "previous_checkpoint_id": "c709ef8d2b9d",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 14966,
+    "cache_read_tokens": 3354738,
+    "output_tokens": 9632,
+    "api_call_count": 10
+  },
+  "session_token_usage": {
+    "input_tokens": 322,
+    "cache_creation_tokens": 332082,
+    "cache_read_tokens": 33984327,
+    "output_tokens": 123142,
+    "api_call_count": 160
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}

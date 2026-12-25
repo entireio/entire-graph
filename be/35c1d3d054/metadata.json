@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "be35c1d3d054",
+  "strategy": "manual-commit",
+  "branch": "codex/3484-setup-dry-run-doctor",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/agents.md",
+    "internal/agentsetup/claude_hook.go",
+    "internal/agentsetup/claude_hook_program_test.go",
+    "internal/cli/doctor_checks.go",
+    "internal/cli/doctor_checks_test.go",
+    "internal/cli/help.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/be/35c1d3d054/0/metadata.json",
+      "transcript": "/be/35c1d3d054/0/full.jsonl",
+      "compact_transcript": "/be/35c1d3d054/0/transcript.jsonl",
+      "content_hash": "/be/35c1d3d054/0/content_hash.txt",
+      "prompt": "/be/35c1d3d054/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 14966,
+    "cache_read_tokens": 3354738,
+    "output_tokens": 9632,
+    "api_call_count": 10
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b898e743c6a47d2c4613b2a553655c1a61a85089"
+  ]
+}
