@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=18 relations=57 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=18 relations=56 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Forms.kt" Kotlin
 external external:type:Exception type "Exception"
@@ -33,7 +33,6 @@ CALLS Kotlin:Forms.kt:method:Forms.qualified -> Kotlin:Forms.kt:method:Fallback.
 CALLS Kotlin:Forms.kt:method:Forms.subject -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.typedLambda -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
 CONSTRUCTS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:class:Other exact 0.92 file/symbol
-CONSTRUCTS Kotlin:Forms.kt:method:Forms.invoked -> Kotlin:Forms.kt:class:Fallback exact 0.92 file/symbol
 CONSTRUCTS Kotlin:Forms.kt:method:Forms.subject -> Kotlin:Forms.kt:class:Other exact 0.92 file/symbol
 CONTAINS Kotlin:Forms.kt:class:Fallback -> Kotlin:Forms.kt:method:Fallback.icon exact 1 file/symbol
 CONTAINS Kotlin:Forms.kt:class:Forms -> Kotlin:Forms.kt:method:Forms.alias exact 1 file/symbol
@@ -77,4 +76,4 @@ USES_TYPE Kotlin:Forms.kt:method:Forms.invoked -> Kotlin:Forms.kt:class:Other ex
 USES_TYPE Kotlin:Forms.kt:method:Forms.loop -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.qualified -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.visit -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
-records sha256 12442c831a1a05ec1b35f931c766b14e79cc8c0c1ac4929c9ae2265ffcded363
+records sha256 af2f51975c35e7123ff69e56315ccbbe498a244cc873b7ad3d6e5c651a6ddf81

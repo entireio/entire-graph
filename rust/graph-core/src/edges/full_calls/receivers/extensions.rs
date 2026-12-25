@@ -129,6 +129,7 @@ impl<'a> Calls<'a> {
             }
         }
         let mut source = None;
+        let declaring = owner;
         for _ in 0..32 {
             for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
                 let ty = field_type(field).map(str::to_owned).or_else(|| {
@@ -154,12 +155,32 @@ impl<'a> Calls<'a> {
                         None
                     }
                 });
-                if kotlin {
+                // A private property of an ancestor is not visible here. Only
+                // names that can spell a type are read back, so only theirs
+                // are checked.
+                let hidden = kotlin
+                    && owner != declaring
+                    && field.name.starts_with(char::is_uppercase)
+                    && self
+                        .modules
+                        .file(&field.file_path)
+                        .and_then(|f| {
+                            let text = std::str::from_utf8(&f.content).ok()?;
+                            text.lines()
+                                .nth(field.start_line.saturating_sub(1))
+                                .map(str::to_owned)
+                        })
+                        .is_some_and(|line| {
+                            line.split(field.name.as_str())
+                                .next()
+                                .is_some_and(|head| re!(r"\bprivate\b").is_match(head))
+                        });
+                if kotlin && !hidden {
                     vars.properties
                         .entry(field.name.clone())
                         .or_insert_with(|| (ty.clone().unwrap_or_default(), Source::Property));
                 }
-                if let Some(t) = ty {
+                if let Some(t) = ty.filter(|_| !hidden) {
                     vars.methods
                         .entry(field.name.clone())
                         .or_insert((t, Source::Property));

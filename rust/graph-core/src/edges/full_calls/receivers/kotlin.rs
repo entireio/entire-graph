@@ -331,49 +331,54 @@ pub(super) fn shadows(
 // Type parameters a Kotlin declaration binds that are also the names of
 // types, with the bound each declares (empty when it declares none). Inside
 // their scope such a name is the type parameter, never the type it spells.
+// Only the list right after `fun`, or after the name a class or interface
+// declares, binds: an extension receiver's or a supertype's type arguments
+// do not.
 pub(super) fn type_parameters(
-    signatures: &[&str],
+    signature: &str,
+    class: bool,
     names_type: impl Fn(&str) -> bool,
 ) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    for signature in signatures {
-        // `fun <A : B> f(` and `class Box<A : B>(`, before any parameters.
-        let head = signature.split('(').next().unwrap_or_default();
-        let Some(open) = head.find('<') else {
+    let start = if class {
+        re!(r"\b(?:class|interface)\s+[A-Za-z_]\w*\s*<").find(signature)
+    } else {
+        re!(r"\bfun\s*<").find(signature)
+    };
+    let Some(start) = start else {
+        return out;
+    };
+    let open = start.end() - 1;
+    let mut depth = 0;
+    let Some(close) = signature[open..].find(|c| {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    }) else {
+        return out;
+    };
+    for item in items(&signature[open + 1..open + close]) {
+        let Some(c) =
+            re!(r"^\s*(?:(?:reified|in|out)\s+)*([A-Za-z_]\w*)\s*(?::\s*([A-Za-z_][\w.]*))?")
+                .captures(item)
+        else {
             continue;
         };
-        let mut depth = 0;
-        let Some(close) = head[open..].find(|c| {
-            match c {
-                '<' => depth += 1,
-                '>' => depth -= 1,
-                _ => {}
-            }
-            depth == 0
-        }) else {
-            continue;
-        };
-        for item in items(&head[open + 1..open + close]) {
-            let Some(c) =
-                re!(r"^\s*(?:(?:reified|in|out)\s+)*([A-Za-z_]\w*)\s*(?::\s*([A-Za-z_][\w.]*))?")
-                    .captures(item)
-            else {
-                continue;
-            };
-            let name = &c[1];
-            if names_type(name) {
-                let bound = c.get(2).map(|m| m.as_str()).or_else(|| {
-                    re!(r"\bwhere\b(.*)$").captures(signature).and_then(|w| {
-                        w.get(1)?.as_str().split(',').find_map(|clause| {
-                            let (n, b) = clause.split_once(':')?;
-                            (n.trim() == name)
-                                .then(|| b.trim().split(['<', ' ', '{', '=']).next())?
-                        })
+        let name = &c[1];
+        if names_type(name) {
+            let bound = c.get(2).map(|m| m.as_str()).or_else(|| {
+                re!(r"\bwhere\b(.*)$").captures(signature).and_then(|w| {
+                    w.get(1)?.as_str().split(',').find_map(|clause| {
+                        let (n, b) = clause.split_once(':')?;
+                        (n.trim() == name).then(|| b.trim().split(['<', ' ', '{', '=']).next())?
                     })
-                });
-                out.entry(name.to_owned())
-                    .or_insert_with(|| bound.unwrap_or_default().to_owned());
-            }
+                })
+            });
+            out.entry(name.to_owned())
+                .or_insert_with(|| bound.unwrap_or_default().to_owned());
         }
     }
     out

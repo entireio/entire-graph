@@ -569,17 +569,33 @@ impl<'a> Calls<'a> {
                 self.named(owner.rsplit('.').next().unwrap())
                     .find(|s| s.id == from.container_id)
             });
-            let mut signatures = vec![from.signature.as_str()];
-            signatures.extend(container.map(|c| c.signature.as_str()));
-            let parameters = kotlin::type_parameters(&signatures, names_type);
-            if !parameters.is_empty() {
-                let types = vars
+            // A function's parameters scope its own bindings; a class's also
+            // scope the properties that class declares, not inherited ones.
+            let function = kotlin::type_parameters(&from.signature, false, names_type);
+            let class = container
+                .map(|c| kotlin::type_parameters(&c.signature, true, names_type))
+                .unwrap_or_default();
+            if !function.is_empty() || !class.is_empty() {
+                let own = |name: &str| {
+                    idx.field_declaration(&from.container_id, name)
+                        .is_some_and(|f| f.container_id == from.container_id)
+                };
+                let bindings = vars
                     .methods
-                    .values_mut()
-                    .map(|(ty, _)| ty)
-                    .chain(vars.shadows.values_mut().flatten().map(|s| &mut s.ty));
-                for ty in types {
-                    if let Some(bound) = parameters.get(ty.as_str()) {
+                    .iter_mut()
+                    .map(|(name, (ty, source))| (name.as_str(), ty, *source))
+                    .chain(vars.shadows.iter_mut().flat_map(|(name, shadows)| {
+                        shadows
+                            .iter_mut()
+                            .map(move |s| (name.as_str(), &mut s.ty, s.source))
+                    }));
+                for (name, ty, source) in bindings {
+                    let property = matches!(source, Source::Property);
+                    let bound = (!property)
+                        .then(|| function.get(ty.as_str()))
+                        .flatten()
+                        .or_else(|| (!property || own(name)).then(|| class.get(ty.as_str()))?);
+                    if let Some(bound) = bound {
                         ty.clone_from(bound);
                     }
                 }

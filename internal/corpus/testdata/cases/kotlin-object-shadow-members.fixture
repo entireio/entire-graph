@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Members.kt" 902
+file "Members.kt" 1314
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -32,4 +32,17 @@ class Box<Fallback : Other>(val item: Fallback) {
     fun member(x: Fallback) = x.icon()
 }
 fun objectTyped(x: Fallback) = x.icon()
+fun List<Fallback>.extension(x: Fallback) = x.icon()
+class Holder(val item: Fallback) {
+    fun <Fallback> method() = item.icon()
+}
+open class Base2<T>
+class Adapter : Base2<Fallback>() {
+    fun draw(x: Fallback) = x.icon()
+}
+@Suppress("x") fun <Fallback : Other> annotated(x: Fallback) = x.icon()
+open class Secret(private val Fallback: Other)
+class Peek : Secret(Other()) {
+    fun peek() = Fallback.icon()
+}
 

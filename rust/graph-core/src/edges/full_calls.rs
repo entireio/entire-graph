@@ -367,6 +367,23 @@ impl Calls<'_> {
         call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
+            // A Kotlin parameter or local named like a type, such as one of
+            // function type, is invoked: the call constructs nothing.
+            if lang == "Kotlin" && !names.is_empty() {
+                let params =
+                    signature::kotlin_parameters(signature::parameter_list(&from.signature));
+                let locals: HashSet<&str> = re!(r"\b(?:val|var)\s+([A-Za-z_]\w*)")
+                    .captures_iter(block)
+                    .map(|c| c.get(1).unwrap().as_str())
+                    .collect();
+                names.retain(|name, _| {
+                    !((params.iter().any(|p| p.1 == *name) || locals.contains(name))
+                        && self
+                            .global
+                            .get(*name)
+                            .is_some_and(|s| s.iter().any(|s| is_type(s))))
+                });
+            }
         }
         let scope = julia_mask
             .as_deref()

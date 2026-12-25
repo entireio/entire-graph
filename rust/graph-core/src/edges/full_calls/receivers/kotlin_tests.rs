@@ -31,7 +31,7 @@ fn relations(sources: &[(&str, &str)]) -> Vec<String> {
     let mut add = |r: Relation| {
         if matches!(
             r.kind.as_str(),
-            "CALLS" | "USES_TYPE" | "PARAM_TYPE" | "RETURNS_TYPE"
+            "CALLS" | "CONSTRUCTS" | "USES_TYPE" | "PARAM_TYPE" | "RETURNS_TYPE"
         ) {
             let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
             out.insert(format!(
@@ -95,7 +95,10 @@ fn local_named_like_an_object_is_the_local() {
     );
     assert_eq!(
         from(&all, "Panel.viaLocal"),
-        ["CALLS Panel.viaLocal -> Other.icon"]
+        [
+            "CALLS Panel.viaLocal -> Other.icon",
+            "CONSTRUCTS Panel.viaLocal -> Other"
+        ]
     );
     assert_eq!(
         from(&all, "Panel.real"),
@@ -299,6 +302,13 @@ fn catch_parameters_when_subjects_and_function_values_are_bindings() {
     };
     // Invoking a function-typed parameter constructs nothing.
     assert_eq!(calls("Panel.ft"), Vec::<&str>::new());
+    assert_eq!(
+        from(&all, "Panel.ft")
+            .iter()
+            .filter(|r| r.starts_with("CONSTRUCTS "))
+            .count(),
+        0
+    );
     assert_eq!(calls("Panel.made"), ["CALLS Panel.made -> Fallback.icon"]);
     // The caught exception is the binding inside its block only.
     assert_eq!(
@@ -365,7 +375,7 @@ fn a_local_class_constructor_property_is_no_local_of_the_function() {
 
 #[test]
 fn class_properties_and_type_parameters_named_like_an_object() {
-    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nclass P(val Fallback: Other) {\n    fun bare() = Fallback.icon()\n    fun self() = this.Fallback.icon()\n    fun local(): Int { val Fallback = Third(); return Fallback.icon() }\n    fun param(Fallback: Third) = this.Fallback.icon()\n}\nclass Q {\n    val Fallback: Third = Third()\n    fun body() = Fallback.icon()\n}\nclass R {\n    val Fallback = make()\n    fun make(): Any = 1\n    fun unknown() = Fallback.icon()\n}\nopen class Base(val Fallback: Other)\nclass Sub : Base(Other()) {\n    fun inherited() = Fallback.icon()\n}\nclass Plain {\n    fun control() = Fallback.icon()\n}\nfun <Fallback : Other> bounded(x: Fallback) = x.icon()\nfun <Fallback> free(x: Fallback) = x.icon()\nclass Box<Fallback : Other>(val item: Fallback) {\n    fun member(x: Fallback) = x.icon()\n}\nfun objectTyped(x: Fallback) = x.icon()\n";
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nclass P(val Fallback: Other) {\n    fun bare() = Fallback.icon()\n    fun self() = this.Fallback.icon()\n    fun local(): Int { val Fallback = Third(); return Fallback.icon() }\n    fun param(Fallback: Third) = this.Fallback.icon()\n}\nclass Q {\n    val Fallback: Third = Third()\n    fun body() = Fallback.icon()\n}\nclass R {\n    val Fallback = make()\n    fun make(): Any = 1\n    fun unknown() = Fallback.icon()\n}\nopen class Base(val Fallback: Other)\nclass Sub : Base(Other()) {\n    fun inherited() = Fallback.icon()\n}\nclass Plain {\n    fun control() = Fallback.icon()\n}\nfun <Fallback : Other> bounded(x: Fallback) = x.icon()\nfun <Fallback> free(x: Fallback) = x.icon()\nclass Box<Fallback : Other>(val item: Fallback) {\n    fun member(x: Fallback) = x.icon()\n}\nfun objectTyped(x: Fallback) = x.icon()\nfun List<Fallback>.extension(x: Fallback) = x.icon()\nclass Holder(val item: Fallback) {\n    fun <Fallback> method() = item.icon()\n}\nopen class Base2<T>\nclass Adapter : Base2<Fallback>() {\n    fun draw(x: Fallback) = x.icon()\n}\n@Suppress(\"x\") fun <Fallback : Other> annotated(x: Fallback) = x.icon()\nopen class Secret(private val Fallback: Other)\nclass Peek : Secret(Other()) {\n    fun peek() = Fallback.icon()\n}\n";
     let all = relations(&[("Members.kt", source)]);
     let calls = |caller: &str| {
         from(&all, caller)
@@ -396,6 +406,20 @@ fn class_properties_and_type_parameters_named_like_an_object() {
         ["CALLS Plain.control -> Fallback.icon"]
     );
     assert_eq!(calls("objectTyped"), ["CALLS objectTyped -> Fallback.icon"]);
+    // Type arguments of an extension receiver or a supertype bind nothing,
+    // a function's type parameter does not retype a class property, an
+    // annotated generic function still binds its own, and a private property
+    // of an ancestor is not visible.
+    for caller in ["extension", "Holder.method", "Adapter.draw", "Peek.peek"] {
+        assert_eq!(
+            calls(caller),
+            [format!("CALLS {caller} -> Fallback.icon")],
+            "{caller}"
+        );
+    }
+    // The annotation hides the parameter types from the flat inference, so
+    // nothing is inferred; what matters is that the object is not called.
+    assert!(calls("annotated").iter().all(|r| !r.contains("Fallback")));
     // No type use of the object from a property or type parameter name.
     for caller in [
         "P.constructor",
