@@ -559,6 +559,7 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
         let mut sequential: Vec<(Node, Option<Rc<CljScope>>)> = Vec::new();
         let mut skip = None;
         let mut body = None;
+        let mut otherwise = None;
         if n.ty() == b"list_lit" {
             let values = clj_values(n);
             let head = values
@@ -618,9 +619,13 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
                                 earlier = clj_push(earlier, bound);
                             }
                         }
-                        // The body sees every binding, through the same chain.
+                        // The body sees every binding, through the same chain,
+                        // except the else branch of `if-let` and `if-some`.
                         body = Some(earlier);
                         skip = Some(bindings.id);
+                        if matches!(h, "if-let" | "if-some") {
+                            otherwise = values.get(3).map(|v| v.id);
+                        }
                     }
                 }
                 Some("letfn") => {
@@ -646,6 +651,7 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
                 None => {}
             }
         }
+        let outer = scope.clone();
         let inner = if let Some(body) = body {
             body
         } else if names.is_empty() {
@@ -661,7 +667,12 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
                 continue;
             }
             let defines = definitions.contains(&child.id);
-            stack.push((child, inner.clone(), depth + 1, defines));
+            let child_scope = if Some(child.id) == otherwise {
+                outer.clone()
+            } else {
+                inner.clone()
+            };
+            stack.push((child, child_scope, depth + 1, defines));
         }
     }
     out

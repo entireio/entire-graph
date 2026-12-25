@@ -522,11 +522,15 @@ impl<'a> Index<'a> {
         } else {
             "class"
         };
+        // R names are literal: `my.Circle` and `read.thing` are whole names,
+        // not qualified ones, so match the declaration's full name.
         let named = |units: &dyn Fn(usize) -> bool| {
             unique(
-                self.named(&r.name, units)
+                self.named(last(&r.name), units)
                     .map(|(_, s)| s)
-                    .filter(|s| s.kind == kind && s.container_id.is_empty()),
+                    .filter(|s| {
+                        s.kind == kind && s.qualified_name == r.name && s.container_id.is_empty()
+                    }),
             )
         };
         // This file, then the files it sources, then (for S4 classes, which
@@ -1195,6 +1199,43 @@ mod tests {
         let rows = edges("F#", false, &files);
         assert!(has(&rows, "make CONSTRUCTS T.Circle"), "{rows:?}");
         assert!(!has(&rows, "make CONSTRUCTS K.Circle"), "{rows:?}");
+    }
+
+    #[test]
+    fn r_dotted_names_resolve_whole() {
+        let files = [
+            ("R/classes.R", "setClass(\"my.Base\", representation(\"VIRTUAL\"))\nsetClass(\"my.Circle\", contains = \"my.Base\")\nread.thing <- function(p) p\n"),
+            ("R/run.R", "source(\"R/classes.R\")\nmake <- function() new(\"my.Circle\")\nuse <- function() read.thing(1)\nother <- function() new(\"Circle\")\n"),
+        ];
+        let constructs = detailed("R", &files, "CONSTRUCTS");
+        assert_eq!(
+            constructs,
+            ["make@R/run.R -> my.Circle@R/classes.R import_resolved 0.88 module"]
+        );
+        let calls = detailed("R", &files, "CALLS");
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("use@R/run.R -> read.thing@R/classes.R ")),
+            "{calls:?}"
+        );
+        let extends = detailed("R", &files, "EXTENDS");
+        assert_eq!(
+            extends,
+            ["my.Circle@R/classes.R -> my.Base@R/classes.R exact 0.92 file"]
+        );
+    }
+
+    #[test]
+    fn clojure_if_let_binding_is_not_in_scope_in_the_else_branch() {
+        let files = [(
+            "src/a.clj",
+            "(ns a)\n(defn helper [] 1)\n(defn otherwise [] (if-let [helper nil] helper (helper)))\n\
+(defn then [f] (if-let [helper f] (helper) 0))\n",
+        )];
+        let rows = both("Clojure", &files);
+        assert!(has(&rows, "otherwise CALLS helper"), "{rows:?}");
+        assert!(!has(&rows, "then CALLS helper"), "{rows:?}");
     }
 
     #[test]
