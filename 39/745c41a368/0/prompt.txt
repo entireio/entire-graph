@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b6d0autoh</task-id>
+<tool-use-id>toolu_01JFjTXn95F5QTqXJtTTGert</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/248609ca-ec47-4505-b577-ea175732e350/tasks/b6d0autoh.output</output-file>
+<status>completed</status>
+<summary>Background command "n=0; until [ $n -ge 9 ] || ! entire trail finding 3493 2&gt;/dev/null | grep -qE "queued|running"; do n=$((n+1)); sleep 60; done; entire trail finding 3493 2&gt;/dev/null | sed -n '/Agents/,$p'" completed (exit code 0)</summary>
+</task-notification>
