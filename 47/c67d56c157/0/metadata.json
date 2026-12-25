@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "47c67d56c157",
+  "session_id": "fa1bf52e-9c0a-49c5-af3a-3b30bb851824",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T23:26:47.589145Z",
+  "branch": "graph/3657-changelog-fragments",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    "scripts/changelog_test.py",
+    "scripts/testdata/changelog-before-fragments.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "2a24b88cc6d4",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 20987,
+    "cache_read_tokens": 2842836,
+    "output_tokens": 10206,
+    "api_call_count": 21
+  },
+  "session_token_usage": {
+    "input_tokens": 128,
+    "cache_creation_tokens": 132328,
+    "cache_read_tokens": 6772980,
+    "output_tokens": 52680,
+    "api_call_count": 64
+  },
+  "redaction": {
+    "replacements": 21,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 19,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}
