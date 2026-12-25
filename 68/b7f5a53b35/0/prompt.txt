@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b8i5isoay</task-id>
+<tool-use-id>toolu_01M2BNHxayBbB31j6j6M9nM6</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/944156ee-6a34-41b5-955a-77b9d84a78bf/tasks/b8i5isoay.output</output-file>
+<status>completed</status>
+<summary>Background command "Build branch binaries with mise" completed (exit code 0)</summary>
+</task-notification>
