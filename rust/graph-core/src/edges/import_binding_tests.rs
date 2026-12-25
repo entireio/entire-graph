@@ -1445,3 +1445,58 @@ fn java_package_private_methods_are_not_inherited_across_packages() {
         ["CALLS src/base/Sibling.java:Sibling.go -> src/base/Parent.java:Parent.run"]
     );
 }
+
+#[test]
+fn java_static_import_of_a_package_private_inherited_member() {
+    let rows = graph(&[
+        (
+            "src/base/Parent.java",
+            "package base;\n\npublic class Parent {\n    static int hidden() {\n        return 1;\n    }\n}\n",
+        ),
+        // Another package's subclass does not inherit `hidden`.
+        (
+            "src/other/Child.java",
+            "package other;\n\nimport base.Parent;\n\npublic class Child extends Parent {\n}\n",
+        ),
+        // A subclass in Parent's package does.
+        ("src/base/Kin.java", "package base;\n\npublic class Kin extends Parent {\n}\n"),
+        (
+            "src/app/Far.java",
+            "package app;\n\nimport static other.Child.hidden;\n\npublic class Far {\n    public int go() {\n        return hidden();\n    }\n}\n",
+        ),
+        (
+            "src/app/Near.java",
+            "package app;\n\nimport static base.Kin.hidden;\n\npublic class Near {\n    public int go() {\n        return hidden();\n    }\n}\n",
+        ),
+    ]);
+    assert!(
+        !calls(&rows, "src/app/Far.java:Far.go")
+            .iter()
+            .any(|r| r.contains("Parent")),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        calls(&rows, "src/app/Near.java:Near.go"),
+        ["CALLS src/app/Near.java:Near.go -> src/base/Parent.java:Parent.hidden"]
+    );
+}
+
+#[test]
+fn rust_inline_module_scope_reads_only_its_own_items() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\n\n[dependencies]\nutil = \"1\"\n"),
+        // `outer` itself never imports its parent: only `nested` does.
+        (
+            "src/lib.rs",
+            "mod util;\nmod outer {\n    pub fn run() {\n        util::f();\n    }\n    mod nested {\n        use super::*;\n    }\n}\n",
+        ),
+        ("src/util.rs", "pub fn f() {}\n"),
+        ("src/other.rs", "pub fn f() {}\n"),
+    ]);
+    assert!(
+        !calls(&rows, "src/lib.rs:run")
+            .iter()
+            .any(|r| r.contains("src/util.rs")),
+        "{rows:#?}"
+    );
+}

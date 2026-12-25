@@ -312,12 +312,12 @@ impl Calls<'_> {
     // member is not, nor is an interface's static method. Its abstract and
     // default methods are, even into an abstract class.
     // A package-private member is inherited only by a class of its package,
-    // `origin` being the package of the class that inherits.
+    // `origins` being the packages of the classes that inherit.
     fn java_member_of(
         &self,
         member: &Symbol,
         supers: &HashMap<String, bool>,
-        origin: &str,
+        origins: &[&str],
     ) -> bool {
         let head = member.signature.split('(').next().unwrap_or_default();
         if re!(r"\bprivate\b").is_match(head) {
@@ -337,7 +337,7 @@ impl Calls<'_> {
             if interface {
                 !re!(r"\bstatic\b").is_match(head)
             } else {
-                declared_access || package == origin
+                declared_access || origins.contains(&package)
             }
         })
     }
@@ -522,7 +522,7 @@ impl Calls<'_> {
                     let origin = self.type_imports.namespace(&self.source.path, 0);
                     let inherited: Vec<_> = candidates
                         .clone()
-                        .filter(|s| self.java_member_of(s, &supers, origin))
+                        .filter(|s| self.java_member_of(s, &supers, &[origin]))
                         .collect();
                     match inherited[..] {
                         [] => {}
@@ -632,14 +632,17 @@ impl Calls<'_> {
                     let class = class.rsplit('.').next().unwrap_or(class);
                     supers.extend(self.java_supers(class, &bound.resolved, false));
                 }
-                let origin = bound
+                // Every imported class's package, independent of set order.
+                let mut origins: Vec<&str> = bound
                     .resolved
                     .iter()
-                    .next()
-                    .map_or("", |path| self.type_imports.namespace(path, 0));
+                    .map(|path| self.type_imports.namespace(path, 0))
+                    .collect();
+                origins.sort_unstable();
+                origins.dedup();
                 let mut inherited = candidates
                     .clone()
-                    .filter(|s| self.java_member_of(s, &supers, origin));
+                    .filter(|s| self.java_member_of(s, &supers, &origins));
                 if let (Some(to), None) = (inherited.next(), inherited.next()) {
                     return vec![build(
                         to,

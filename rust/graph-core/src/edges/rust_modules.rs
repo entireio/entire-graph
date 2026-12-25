@@ -231,7 +231,11 @@ pub(super) fn rust_mod_decls(source: &str) -> Vec<ModDecl> {
     if !source.contains("mod") {
         return vec![];
     }
-    let masked = String::from_utf8_lossy(&rust_tests::mask(source.as_bytes())).into_owned();
+    mod_decls(source, &rust_masked(source))
+}
+
+// rust_mod_decls over `masked`, the masked `source`.
+fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
     let m = masked.as_bytes();
     let raw = source.as_bytes();
     let n = m.len().min(raw.len());
@@ -338,49 +342,72 @@ pub(super) struct InlineMod {
     pub span: std::ops::Range<usize>,
     pub children: Vec<String>,
     pub glob_super: bool,
+    // Declared outside every brace of the file.
+    pub top: bool,
 }
 
 // The inline modules of a Rust file, from masked source.
+#[cfg(test)]
 pub(super) fn rust_inline_modules(source: &str) -> Vec<InlineMod> {
     if !source.contains("mod") {
         return vec![];
     }
-    let m = rust_tests::mask(source.as_bytes());
-    let masked = String::from_utf8_lossy(&m);
-    let modules = re!(r"\bmod\s+([\w\x{80}-\x{10FFFF}]+)\s*([;{])");
-    modules
-        .captures_iter(&masked)
-        .filter(|c| &c[2] == "{")
-        .map(|c| {
-            let open = c.get(2).unwrap().start();
-            let mut depth = 0usize;
-            let mut end = m.len();
-            let mut body_end = m.len();
-            for (j, &b) in m.iter().enumerate().skip(open) {
-                if b == b'{' {
-                    depth += 1;
-                } else if b == b'}' {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = j + 1;
-                        body_end = j;
-                        break;
+    inline_modules(&rust_masked(source))
+}
+
+// At most this many inline modules are read from one file.
+const INLINE_MODULES: usize = 4096;
+
+// One pass over masked source: each inline module records only the `mod`
+// items and the `use super::*;` in its own scope, not in nested blocks. A
+// module left open runs to the end of the file.
+fn inline_modules(masked: &str) -> Vec<InlineMod> {
+    let mut out: Vec<InlineMod> = vec![];
+    // Each open brace, and the inline module it opens, if any.
+    let mut blocks: Vec<Option<usize>> = vec![];
+    let items = re!(r"\bmod\s+([\w\x{80}-\x{10FFFF}]+)\s*([;{])|\buse\s+super\s*::\s*\*\s*;|[{}]");
+    for c in items.captures_iter(masked) {
+        let at = c.get(0).unwrap();
+        let scope = blocks.last().copied().flatten();
+        match (c.get(1), at.as_str()) {
+            (Some(name), _) => {
+                if let Some(parent) = scope {
+                    out[parent].children.push(name.as_str().to_owned());
+                }
+                if &c[2] == "{" {
+                    if out.len() < INLINE_MODULES {
+                        out.push(InlineMod {
+                            name: name.as_str().to_owned(),
+                            span: at.end() - 1..masked.len(),
+                            children: vec![],
+                            glob_super: false,
+                            top: blocks.is_empty(),
+                        });
+                        blocks.push(Some(out.len() - 1));
+                    } else {
+                        blocks.push(None);
                     }
                 }
             }
-            // An unclosed body runs to the end of the file.
-            let body = masked.get(open + 1..body_end).unwrap_or_default();
-            InlineMod {
-                name: c[1].to_owned(),
-                span: open..end,
-                children: modules
-                    .captures_iter(body)
-                    .map(|c| c[1].to_owned())
-                    .collect(),
-                glob_super: re!(r"\buse\s+super\s*::\s*\*\s*;").is_match(body),
+            (None, "{") => blocks.push(None),
+            (None, "}") => {
+                if let Some(Some(index)) = blocks.pop() {
+                    out[index].span.end = at.end();
+                }
             }
-        })
-        .collect()
+            _ => {
+                if let Some(index) = scope {
+                    out[index].glob_super = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+// Rust source with comments and literals blanked, offsets kept.
+fn rust_masked(source: &str) -> String {
+    String::from_utf8_lossy(&rust_tests::mask(source.as_bytes())).into_owned()
 }
 
 // The bounds of a declared root's module walk: a module nested deeper, or
@@ -711,14 +738,18 @@ impl Registry {
                 this.crate_roots.insert(file.path.clone(), i);
             }
             let source = String::from_utf8_lossy(&file.content);
-            let decls = rust_mod_decls(&source);
+            // Mask once; both readers and the inline `use` scan share it.
+            let masked = source.contains("mod").then(|| rust_masked(&source));
+            let decls = masked
+                .as_deref()
+                .map_or_else(Vec::new, |masked| mod_decls(&source, masked));
             // A file outside every source root and every target has no module
             // path to extend.
             let rooted = this.in_library(&file.path)
                 || this.target(&file.path).is_some()
                 || this.explicit.contains_key(&file.path)
                 || this.reached.contains_key(&file.path);
-            if rooted && !decls.is_empty() || source.contains("mod ") {
+            if let Some(masked) = masked.as_deref().filter(|_| rooted) {
                 // Only a file-level `mod name;` is a child of this module. A
                 // name an inline `mod outer { mod name; }` also declares is
                 // ambiguous without the use statement's lexical module, so it
@@ -733,30 +764,20 @@ impl Registry {
                     .filter(|d| d.nested)
                     .map(|d| d.name.as_str())
                     .collect();
-                let inline = if rooted {
-                    rust_inline_modules(&source)
-                } else {
-                    vec![]
-                };
+                let inline = inline_modules(masked);
                 let inline_top: HashSet<&str> = inline
                     .iter()
-                    .filter(|m| {
-                        !inline
-                            .iter()
-                            .any(|o| o.span != m.span && o.span.contains(&m.span.start))
-                    })
+                    .filter(|m| m.top)
                     .map(|m| m.name.as_str())
                     .collect();
                 // A `use name::...` inside an inline module names that module's
                 // scope, where the file's children are not visible. The use scan
                 // has no position, so such a name resolves nowhere in this file.
-                if rooted && !inline.is_empty() {
-                    let masked = rust_tests::mask(source.as_bytes());
-                    let masked = String::from_utf8_lossy(&masked);
+                if !inline.is_empty() {
                     for c in re!(
                         r"(?m)^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?use[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
                     )
-                    .captures_iter(&masked)
+                    .captures_iter(masked)
                     {
                         let at = c.get(0).unwrap().start();
                         if top.contains(&c[1]) && inline.iter().any(|m| m.span.contains(&at)) {
@@ -767,7 +788,7 @@ impl Registry {
                         }
                     }
                 }
-                if rooted && (!top.is_empty() || !inline_top.is_empty()) {
+                if !top.is_empty() || !inline_top.is_empty() {
                     this.top_modules.insert(
                         file.path.clone(),
                         top.union(&inline_top).map(|n| (*n).to_owned()).collect(),
@@ -776,13 +797,11 @@ impl Registry {
                 if !inline.is_empty() {
                     this.inline.insert(file.path.clone(), inline);
                 }
-                if rooted {
-                    for name in top.difference(&nested) {
-                        this.children
-                            .entry(file.path.clone())
-                            .or_default()
-                            .insert((*name).to_owned());
-                    }
+                for name in top.difference(&nested) {
+                    this.children
+                        .entry(file.path.clone())
+                        .or_default()
+                        .insert((*name).to_owned());
                 }
             }
             let flat_root = this
@@ -1273,6 +1292,28 @@ mod mod_decl_tests {
         assert_eq!(inline.len(), 1);
         assert_eq!(inline[0].span, 6.."mod a {\n fn é".len());
         assert!(!inline[0].glob_super && inline[0].children.is_empty());
+    }
+
+    #[test]
+    fn inline_modules_record_only_their_own_scope_in_linear_time() {
+        let inline = rust_inline_modules(
+            "mod a {\n    mod b {\n        use super::*;\n        mod c;\n    }\n    fn f() { mod local; }\n    mod d;\n}\n",
+        );
+        let a = inline.iter().find(|m| m.name == "a").unwrap();
+        assert_eq!(
+            (a.children.clone(), a.glob_super, a.top),
+            (vec!["b".to_owned(), "d".to_owned()], false, true)
+        );
+        let b = inline.iter().find(|m| m.name == "b").unwrap();
+        assert_eq!(
+            (b.children.clone(), b.glob_super, b.top),
+            (vec!["c".to_owned()], true, false)
+        );
+        // Unclosed, deeply nested modules stay bounded.
+        let deep = "mod a{".repeat(20_000);
+        let inline = rust_inline_modules(&deep);
+        assert_eq!(inline.len(), INLINE_MODULES);
+        assert!(inline.iter().all(|m| m.children.len() <= 1));
     }
 
     #[test]
