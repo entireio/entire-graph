@@ -9,7 +9,7 @@ pub(super) struct Base<'a> {
     confidence: f64,
 }
 
-pub(super) fn strip_generics(text: &str) -> String {
+pub(in crate::edges) fn strip_generics(text: &str) -> String {
     let mut depth = 0usize;
     text.chars()
         .filter(|ch| match ch {
@@ -39,10 +39,10 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
         && file
             .symbols
             .iter()
-            .any(|s| is_type(s) && !bases(s).is_empty())
+            .any(|s| is_type(s) && !bases(s, &file.content).is_empty())
 }
 
-fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
+fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
     let mut add = |part: &str, extends: bool| {
@@ -64,7 +64,20 @@ fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
         }
     };
     match lang {
-        "Java" | "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
+        // Java headers come from the shared reader, which ends each clause
+        // at `permits` and skips annotations, over the header as written.
+        "Java" => {
+            let header = java_header::java_header_source(content, symbol);
+            if let Some(class) = java_header::java_class_header(header)
+                .classes
+                .into_iter()
+                .next()
+            {
+                add(&class.extends.join(","), true);
+                add(&class.implements.join(","), false);
+            }
+        }
+        "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
             let signature = strip_generics(&symbol.signature);
             if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
             {
@@ -440,7 +453,7 @@ impl<'a> Index<'a> {
                 }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
                 edges.extend(
-                    bases(from)
+                    bases(from, &file.content)
                         .into_iter()
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );

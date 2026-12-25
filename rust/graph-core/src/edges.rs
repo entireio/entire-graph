@@ -65,6 +65,7 @@ pub(crate) fn resolved_call(
     }
 }
 mod imports;
+mod java_header;
 mod js_calls;
 mod jsx;
 
@@ -1920,6 +1921,8 @@ import(unbound);
     }
 }
 
+#[cfg(test)]
+mod import_binding_tests;
 #[cfg(test)]
 mod non_calls;
 

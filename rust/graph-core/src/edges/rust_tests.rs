@@ -386,7 +386,7 @@ fn ident(b: u8) -> bool {
 
 /// Blanks comments and string and character literals, keeping offsets and
 /// newlines, so brackets and attributes inside them are not read as code.
-fn mask(src: &[u8]) -> Vec<u8> {
+pub(super) fn mask(src: &[u8]) -> Vec<u8> {
     let mut out = src.to_vec();
     let blank = |out: &mut [u8], from: usize, to: usize| {
         for b in &mut out[from..to.min(src.len())] {
@@ -448,12 +448,14 @@ fn mask(src: &[u8]) -> Vec<u8> {
         } else if b == b'\'' {
             // A character literal is one (possibly escaped) character between
             // quotes; anything else is a lifetime or a label.
+            // The escaped character itself may be a quote, as in '\''.
             let end = if next == Some(b'\\') {
-                src[i + 2..]
+                src.get(i + 3..)
+                    .unwrap_or_default()
                     .iter()
                     .take(12)
                     .position(|&c| c == b'\'')
-                    .map(|p| i + 2 + p + 1)
+                    .map(|p| i + 3 + p + 1)
             } else {
                 let width = next.map_or(1, |c| match c {
                     0xF0.. => 4,
