@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bfc819ztx</task-id>
+<tool-use-id>toolu_01CbxV5t1ZVDf6JgTMRJE95i</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bfc819ztx.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for post-merge check results" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bg3y2ex79</task-id>
+<tool-use-id>toolu_016vWtC1rjdmoNyi1Cd4gt2r</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bg3y2ex79.output</output-file>
+<status>completed</status>
+<summary>Background command "Post-merge focused checks" completed (exit code 0)</summary>
+</task-notification>
