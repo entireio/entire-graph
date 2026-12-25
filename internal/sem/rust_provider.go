@@ -27,6 +27,7 @@ type rustProvider struct {
 	reused           int
 	full             bool
 	flowBufferBudget int
+	scip             *scipSiteSink
 }
 
 type rustSource struct {
@@ -47,7 +48,7 @@ func (p *rustProvider) close() {
 	}
 }
 
-func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int) (*rustProvider, error) {
+func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
 	cmd := rustCommand(ctx, engine, false)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -62,8 +63,14 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 		return nil, err
 	}
 	p := &rustProvider{extraction: sc.extraction, cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out), flowBufferBudget: spec.flowBufferBudget}
-	if p.extraction != nil && p.full {
-		p.output = out
+	if p.full {
+		p.scip = scip
+		if scip != nil {
+			// SCIP needs fresh source positions, which cached relations omit.
+			p.extraction = nil
+		} else if p.extraction != nil {
+			p.output = out
+		}
 	}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
@@ -85,6 +92,9 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	header := map[string]any{
 		"version": 2, "key": rustWirePath(sc.key), "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
+	}
+	if p.scip != nil {
+		header["scip_sites"] = true
 	}
 	// Committed symlinks to listed files, so imports through a link resolve to
 	// the file it names. Omitted when there are none.
@@ -255,7 +265,14 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 	}
 	// A companion must explicitly confirm reuse. Older binaries can still
 	// serve a fresh request after the host discards the overlay.
-	if (p.reused == 0 && len(header) != 2) || (p.reused > 0 && (len(header) != 3 || header[2] != p.reused)) || header[0] != 2 || header[1] != p.count {
+	if p.scip != nil {
+		// Older companions ignore unknown request fields. Never interpret
+		// their whole-declaration evidence as measured references.
+		if len(header) != 4 || header[0] != 2 || header[1] != p.count || header[2] != p.reused || header[3] != 1 {
+			return fmt.Errorf("Rust companion did not acknowledge SCIP reference positions (header %v)", header)
+		}
+		p.scip.begin()
+	} else if (p.reused == 0 && len(header) != 2) || (p.reused > 0 && (len(header) != 3 || header[2] != p.reused)) || header[0] != 2 || header[1] != p.count {
 		return fmt.Errorf("invalid Rust provider header %v", header)
 	}
 	for _, r := range p.pending {
@@ -369,7 +386,7 @@ type rustDiagnostics struct {
 	Warnings []ProviderWarning
 }
 
-type providerRelation struct {
+type rustRelationRow struct {
 	RelationRecord
 	rustDiagnostics
 	ResolutionData  json.RawMessage       `json:"resolution_data"`
@@ -390,8 +407,12 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 	}()
 	finished := 0
 	for {
-		var row providerRelation
-		if err := p.decode(ctx, &row); err != nil {
+		var row rustRelationRow
+		if p.scip != nil {
+			if err := p.decodeSCIPRelation(ctx, &row); err != nil {
+				return rustDiagnostics{}, err
+			}
+		} else if err := p.decode(ctx, &row); err != nil {
 			return rustDiagnostics{}, err
 		}
 		row.FromID, row.ToID = rustHostPath(row.FromID), rustHostPath(row.ToID)

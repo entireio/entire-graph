@@ -54,6 +54,17 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 55: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
+	// decorator arguments, recovered declarations) show a redaction marker in
+	// place of credential values: literals under a credential-named binding,
+	// key, pair or read fallback, or with a credential's shape. HCL settings
+	// with a URL password containing `/`, a scheme-less DSN, a computed key or
+	// a credential line in a heredoc are redacted too. IDs are unchanged (the
+	// ID digest uses the signature as written), but cached snapshots of the
+	// same tree must not keep serving the credential values the old
+	// signatures carried. Development builds of this change wrote caches under
+	// revisions 39, 48 and 53, which are therefore not reused.
+	//
 	// Revision 54: identifiers outside ASCII are read whole. The Rust engine
 	// masks non-ASCII identifier characters before parsing, so grammars that
 	// accept only ASCII or Latin-1 names (SQL, Elixir, Haskell, OCaml,
@@ -242,7 +253,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "54"
+	IdentityRevision     = "55"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -813,6 +824,9 @@ type ProviderSnapshotOptions struct {
 	// can move underneath it. A caller reading the manifest itself gets none of
 	// that. Called at most once, before the summary.
 	ProjectVersion func(string)
+	// Only a complete SCIP export opts into private Rust reference frames.
+	// No site data is part of the provider records or either cache family.
+	scip *scipSiteSink
 	// Progress, when non-nil, receives coarse local-only indexing telemetry.
 	// Callbacks run synchronously and should return quickly.
 	Progress func(ProgressEvent)
@@ -927,6 +941,7 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
+	scipEOF         bool   // retain decoded source bounds only for SCIP exports
 	callResolution  string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
@@ -1911,6 +1926,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// left unassigned.
 	startPhase()
 	spec := resolveProfile(options.Profile)
+	spec.scipEOF = options.scip != nil
 	if options.flowBufferBudget != nil {
 		spec.flowBufferBudget = *options.flowBufferBudget
 	}
@@ -1952,7 +1968,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 				sc.extraction.start()
 			}
 		}
-		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
+		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
 			return err
 		}
@@ -2033,6 +2049,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		lc := completenessLangs[result.language]
 		lc.Files++
 
+		if result.scipBounds != nil {
+			options.scip.fileEnd(result.path, *result.scipBounds)
+		}
 		if result.parsed {
 			parsedFileCount++
 			if core == nil {

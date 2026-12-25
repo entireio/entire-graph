@@ -1,5 +1,6 @@
 //! Go declaration and receiver facts. Only compact paths leave the syntax tree.
 use super::*;
+pub(crate) mod sites;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -25,7 +26,15 @@ pub(crate) struct Dispatch {
 pub(crate) struct Plan {
     incomplete: bool,
     pub flat: HashSet<String>,
-    pub sites: Vec<(Receiver, String, String, bool)>,
+    pub sites: Vec<(Receiver, String, String, Selector)>,
+}
+
+// Fits the padding previously occupied by the flat flag. A field token
+// follows its operand and dot, so byte zero cannot be a selector offset.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Selector {
+    pub flat: bool,
+    pub offset: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -326,7 +335,13 @@ impl Dispatch {
                         self.results.insert(id.clone(), dispatch_type(t, src));
                     }
                     if let Some(body) = decl.field(b"body").filter(|n| text(*n).contains('.')) {
-                        let p = plan(decl, body, src, masks);
+                        let p = plan(
+                            decl,
+                            body,
+                            src,
+                            masks,
+                            f.call_exclusions.validation().is_some(),
+                        );
                         if !p.incomplete {
                             self.plans.insert(id.clone(), p);
                         }
@@ -404,23 +419,100 @@ fn variables(n: Node, src: &str, bindings: &Scope) -> Vec<(Node, Receiver)> {
         .collect()
 }
 
-fn plan(decl: Node, body: Node, src: &str, masks: &[(usize, usize)]) -> Plan {
+fn plan(decl: Node, body: Node, src: &str, masks: &[(usize, usize)], measured: bool) -> Plan {
     let mut plan = Plan::default();
-    scan_scope(decl, body, src, masks, None, &mut plan, 0);
+    let mut incomplete = false;
+    scan_scope::<false>(
+        decl,
+        body,
+        src,
+        None,
+        &mut |callee, bindings, call| {
+            if call && callee.ty() == b"selector_expression" {
+                record_selector(callee, src, masks, bindings, &mut plan, measured);
+            }
+        },
+        &mut incomplete,
+        0,
+    );
+    plan.incomplete = incomplete;
     plan
 }
 
-fn scan_scope(
+// Keep only facts needed to verify tokens selected by the resolver.
+// A parameter, local value or local type can shadow a package function for
+// part of a body. Its initializer still sees the preceding binding.
+pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sites::Validation) {
+    let ranges = &mut facts.excluded;
+    let Ok(src) = std::str::from_utf8(src) else {
+        return;
+    };
+    let go = facts.go.get_or_insert_with(Default::default);
+    for decl in root.children() {
+        go.declaration(decl);
+        let body = match decl.ty() {
+            b"function_declaration" | b"method_declaration" => {
+                if let Some(name) = decl.field(b"name") {
+                    ranges.push(name.start()..name.end());
+                }
+                let Some(body) = decl.field(b"body") else {
+                    continue;
+                };
+                body
+            }
+            b"var_declaration" => decl,
+            _ => continue,
+        };
+        let mut incomplete = false;
+        scan_scope::<true>(
+            decl,
+            body,
+            src,
+            None,
+            &mut |callee, bindings, call| {
+                if !call {
+                    go.field(callee, bindings, src);
+                } else if callee.ty() == b"selector_expression" {
+                    if let (Some(base), Some(member)) =
+                        (callee.field(b"operand"), callee.field(b"field"))
+                    {
+                        let name = &src[base.start()..base.end()];
+                        if base.ty() == b"identifier"
+                            && bindings.get(name).is_none()
+                            && !bindings.shadows(name)
+                        {
+                            go.qualifiers.push(member.start() as u32);
+                        }
+                    }
+                } else if callee.ty() == b"identifier" {
+                    let name = &src[callee.start()..callee.end()];
+                    if bindings.get(name).is_some() || bindings.shadows(name) {
+                        facts.bindings.insert(callee.start(), None);
+                    }
+                }
+            },
+            &mut incomplete,
+            0,
+        );
+        if incomplete {
+            ranges.push(body.start()..body.end());
+        }
+    }
+    // The receiver pass uses binary search for unshadowed package names.
+    go.qualifiers.sort_unstable();
+}
+
+fn scan_scope<const FIELDS: bool>(
     decl: Node,
     body: Node,
     src: &str,
-    masks: &[(usize, usize)],
     parent: Option<&Scope>,
-    plan: &mut Plan,
+    visit_call: &mut impl FnMut(Node, &Scope, bool),
+    incomplete: &mut bool,
     depth: usize,
 ) {
     if depth >= 64 {
-        plan.incomplete = true;
+        *incomplete = true;
         return;
     }
     let text = |n: Node| &src[n.start()..n.end()];
@@ -499,12 +591,28 @@ fn scan_scope(
             | b"communication_case"
                 if n.start() != body.start() || n.end() != body.end() =>
             {
-                scan_scope(n, n, src, masks, Some(&bindings), plan, depth + 1);
+                scan_scope::<FIELDS>(
+                    n,
+                    n,
+                    src,
+                    Some(&bindings),
+                    visit_call,
+                    incomplete,
+                    depth + 1,
+                );
                 continue;
             }
             b"func_literal" => {
                 if let Some(body) = n.field(b"body") {
-                    scan_scope(n, body, src, masks, Some(&bindings), plan, depth + 1);
+                    scan_scope::<FIELDS>(
+                        n,
+                        body,
+                        src,
+                        Some(&bindings),
+                        visit_call,
+                        incomplete,
+                        depth + 1,
+                    );
                 }
                 continue;
             }
@@ -532,12 +640,10 @@ fn scan_scope(
                     }
                 }
             }
+            b"selector_expression" if FIELDS => visit_call(n, &bindings, false),
             b"call_expression" => {
-                if let Some(sel) = n
-                    .field(b"function")
-                    .filter(|s| s.ty() == b"selector_expression")
-                {
-                    record_selector(sel, src, masks, &bindings, plan);
+                if let Some(callee) = n.field(b"function") {
+                    visit_call(callee, &bindings, true);
                 }
             }
             _ => {}
@@ -554,6 +660,7 @@ fn record_selector(
     masks: &[(usize, usize)],
     bindings: &Scope,
     plan: &mut Plan,
+    measured: bool,
 ) {
     let text = |n: Node| &src[n.start()..n.end()];
     let (Some(base), Some(method)) = (sel.field(b"operand"), sel.field(b"field")) else {
@@ -566,6 +673,11 @@ fn record_selector(
         return;
     }
     let (p, detail) = expr(base, src, bindings, 0);
+    let offset = if measured {
+        std::num::NonZeroU32::new(method.start() as u32)
+    } else {
+        None
+    };
     let method = text(method);
     let known = !p.root.is_empty()
         && (p.stored_at != 0 || !bindings.shadows(p.root.trim_start_matches('*')));
@@ -573,8 +685,12 @@ fn record_selector(
     let flat = base.ty() == b"identifier" && bindings.get(text(base)).is_none_or(|b| b.first_multi);
     // Even an unresolved first result participates in per-site flat lookup.
     if known || (flat && p.first_multi) {
-        plan.sites
-            .push((p, method.into(), format!("{detail}.{method}"), flat));
+        plan.sites.push((
+            p,
+            method.into(),
+            format!("{detail}.{method}"),
+            Selector { flat, offset },
+        ));
     } else if flat {
         plan.flat.insert(format!("{}.{method}", text(base)));
     }

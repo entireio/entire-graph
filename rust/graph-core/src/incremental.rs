@@ -421,7 +421,7 @@ impl Plan {
             let mut state = Box::new(Resolution {
                 words,
                 handled_routes: Default::default(),
-                exclusions: f.call_exclusions.clone(),
+                exclusions: f.call_exclusions.native().to_vec(),
                 package: Default::default(),
                 dispatch: Default::default(),
                 routes: Default::default(),

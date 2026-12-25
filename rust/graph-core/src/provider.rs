@@ -16,6 +16,8 @@ struct Request {
     key: String,
     profile: String,
     workers: usize,
+    #[serde(default)]
+    scip_sites: bool,
     scope_timeout_us: Option<u64>,
     scope_timeout_label: Option<String>,
     #[serde(default)]
@@ -164,6 +166,9 @@ pub(crate) fn run() -> io::Result<()> {
     if req.version != 2 || !matches!(req.profile.as_str(), "full" | "fast" | "syntax-only") {
         return Err(io::Error::other("unsupported provider request"));
     }
+    if req.scip_sites && req.profile != "full" {
+        return Err(io::Error::other("SCIP sites require the full profile"));
+    }
     let syntax_only = req.profile == "syntax-only";
     let mut inv = Inventory {
         key: req.key,
@@ -285,7 +290,12 @@ pub(crate) fn run() -> io::Result<()> {
             });
         }
     }
-    crate::populate_with_options(&mut inv, req.workers.clamp(1, 8), syntax_only);
+    crate::populate_for_provider(
+        &mut inv,
+        req.workers.clamp(1, 8),
+        syntax_only,
+        req.scip_sites,
+    );
     // The resolver needs source views and scripts even when the entity
     // parser was skipped. Diagnostics for cached parses stay with the host.
     for &index in &cached {
@@ -320,14 +330,18 @@ pub(crate) fn run() -> io::Result<()> {
     }
     crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    if cached.is_empty() {
+    if req.scip_sites {
+        // Confirm range support before sending declarations. A v2 companion
+        // unaware of the request can silently ignore unknown fields.
+        row(&mut out, (2, inv.files.len(), cached.len(), 1))?;
+    } else if cached.is_empty() {
         row(&mut out, (2, inv.files.len()))?;
     } else {
         row(&mut out, (2, inv.files.len(), cached.len()))?;
     }
     // Validate cached dependencies while the host consumes declaration
     // rows. Complete both before changing the inventory or resolving edges.
-    let capture = req.capture_resolution && inv.full;
+    let capture = req.capture_resolution && inv.full && !req.scip_sites;
     let plan = if capture && !cached.is_empty() && inv.workers > 1 {
         std::thread::scope(|scope| -> io::Result<_> {
             let task = scope.spawn(|| crate::incremental::prepare(&inv, raw));
@@ -349,34 +363,32 @@ pub(crate) fn run() -> io::Result<()> {
     }
     let mut summary = plan.map(|plan| plan.apply(&mut inv));
     let mut captured = std::collections::BTreeMap::new();
-    let mut status = Ok(());
-    let mut compact = Vec::new();
-    let short = req.compact_relations && req.capture_resolution && inv.full;
-    let mut emit = |mut r: Relation| {
-        if status.is_ok() {
-            if r.record_type == "flow_end" {
-                status = row(
-                    &mut out,
-                    serde_json::json!({"record_type":"flow_end","flow_file":r.flow_file}),
-                );
-                return;
-            }
-            r.record_type = if r.flow_file > 0 { "flow" } else { "relation" };
-            status = if short {
-                index_relation(&mut out, &r, &mut compact)
-            } else {
-                row(&mut out, r)
-            };
-        }
+    let mut stream = Records {
+        out: &mut out,
+        status: Ok(()),
+        compact: (req.compact_relations && capture).then(Vec::new),
     };
     if syntax_only {
-        crate::symbols::syntax_only(&inv, &mut emit);
+        crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
     } else {
-        crate::resolve_base_relations(&mut inv, &mut emit);
+        if req.scip_sites {
+            // Both synchronous callbacks write to the same stream. Only the
+            // opt-in export needs a second callback or a checked borrow.
+            let writer = std::cell::RefCell::new(&mut stream);
+            crate::resolve_with_sites(
+                &mut inv,
+                |r| writer.borrow_mut().relation(r),
+                Some(&|frame| writer.borrow_mut().send(frame)),
+            );
+        } else {
+            crate::resolve_base_relations(&mut inv, |r| stream.relation(r));
+        }
         if inv.full {
             // Propagate a partial write before emitting any cache frames or
             // installing the similarity sink.
-            status?;
+            if stream.status.is_err() {
+                return stream.status;
+            }
             if req.capture_facts {
                 for f in &mut inv.files {
                     if let Some(facts) = f.facts.take() {
@@ -402,33 +414,21 @@ pub(crate) fn run() -> io::Result<()> {
                 }
                 for f in &inv.files {
                     if let Some(state) = f.resolution.as_ref().filter(|s| !s.reused) {
-                        row(
-                            &mut out,
-                            Frame {
-                                record_type: "resolution",
-                                path: &f.path,
-                                resolution_data: (!state.overflowed()).then_some(state),
-                            },
-                        )?;
+                        stream.send(Frame {
+                            record_type: "resolution",
+                            path: &f.path,
+                            resolution_data: (!state.overflowed()).then_some(state),
+                        });
                     }
                 }
             }
-            status = Ok(());
-            let mut emit = |mut r: Relation| {
-                if status.is_ok() {
-                    r.record_type = "relation";
-                    status = if short {
-                        index_relation(&mut out, &r, &mut compact)
-                    } else {
-                        row(&mut out, r)
-                    };
-                }
-            };
             // The provider only needs diagnostics after similarity.
-            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut emit);
+            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut |r| {
+                stream.relation(r)
+            });
         }
     }
-    status?;
+    stream.status?;
     for (path, facts) in captured {
         row(
             &mut out,
@@ -481,4 +481,33 @@ fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
         }
     }
     out.flush()
+}
+
+struct Records<W> {
+    out: W,
+    status: io::Result<()>,
+    compact: Option<Vec<u8>>,
+}
+
+impl<W: Write> Records<W> {
+    fn send(&mut self, value: impl Serialize) {
+        if self.status.is_ok() {
+            self.status = row(&mut self.out, value);
+        }
+    }
+
+    fn relation(&mut self, mut r: Relation) {
+        if r.record_type == "flow_end" {
+            self.send(serde_json::json!({"record_type":"flow_end","flow_file":r.flow_file}));
+            return;
+        }
+        r.record_type = if r.flow_file > 0 { "flow" } else { "relation" };
+        if let Some(buf) = &mut self.compact {
+            if self.status.is_ok() {
+                self.status = index_relation(&mut self.out, &r, buf);
+            }
+        } else {
+            self.send(r);
+        }
+    }
 }

@@ -30,14 +30,14 @@ func (d *indexDecoder) Decode(value any) error {
 	if line[0] != 0 {
 		return json.Unmarshal(line, value)
 	}
-	r, ok := value.(*providerRelation)
+	r, ok := value.(*rustRelationRow)
 	if !ok {
 		return errors.New("unexpected compact relation")
 	}
 	return r.decodeCompact(line[1 : len(line)-1])
 }
 
-func (r *providerRelation) decodeCompact(data []byte) error {
+func (r *rustRelationRow) decodeCompact(data []byte) error {
 	invalid := errors.New("invalid compact relation")
 	var fields [14]string
 	n := 0

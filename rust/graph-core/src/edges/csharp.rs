@@ -5,6 +5,9 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Registry {
     namespaces: HashMap<String, Option<(usize, bool)>>,
+    // Full type paths for `using static` and aliases. A partial type
+    // declared in several files has no single target.
+    types: HashMap<String, Option<usize>>,
 }
 
 fn normalize(value: &str) -> String {
@@ -90,6 +93,14 @@ impl Registry {
             if !extension(&f.path).eq_ignore_ascii_case("cs") {
                 continue;
             }
+            for ty in f.symbols.iter().filter(|s| is_type(s)) {
+                if let Some(path) = scopes.type_path(&ty.id) {
+                    let item = registry.types.entry(path.to_owned()).or_insert(Some(i));
+                    if item.is_some_and(|file| file != i) {
+                        *item = None;
+                    }
+                }
+            }
             for ns in scopes.namespaces(&f.path) {
                 let name = normalize(ns);
                 add(name.clone(), i, false);
@@ -107,6 +118,15 @@ impl Registry {
             }
         }
         registry
+    }
+
+    pub fn resolve_type(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+        let i = self.types.get(&normalize(spec)).copied().flatten()?;
+        Some((
+            i,
+            0.86,
+            "C# type import resolved through local type declaration",
+        ))
     }
 
     pub fn resolve(&self, spec: &str) -> Option<(usize, f64, &'static str)> {

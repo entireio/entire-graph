@@ -183,7 +183,8 @@ excludes `pkg/client.key/**`. This behavior is intentional.
 Classification is based on PATHS, not content: Entire Graph does not inspect a
 file's bytes to decide whether an otherwise-unrecognized path contains a
 secret. A credential store whose path gives no signal — `deploy/prod-values.yaml`
-holding an inline API key — is not covered. Public halves (`.crt`, `.cer`,
+holding an inline API key — is not excluded. Its values are still redacted where
+they would be shown, as the next section describes. Public halves (`.crt`, `.cer`,
 `.pub`) are deliberately not excluded, and source code under
 `internal/secrets/` or `pkg/credentials/` stays fully searchable.
 
@@ -322,6 +323,102 @@ command does so.
   command first in repositories you do not trust.
 - No command executes repository code or a caller-supplied command. The only
   subprocess this binary starts is `git`.
+
+### Credential values in records and quoted source
+
+Files that are indexed can still hold credentials, so values are redacted where
+the graph would show them. One rule applies to symbol records and to quoted
+source alike: any string literal, or run of adjacent or `+`-joined literals, is
+replaced when it is the value, at any nesting depth, of a binding, keyword
+argument, object or dictionary key, two-element pair (`("secret", …)`) or
+default whose name is credential-shaped, or when its joined text has a
+credential's shape (below), including a `NAME=value` or `name: value` line
+inside it. The deciding name may also be the key a read uses for the literal
+it falls back to (`os.environ.get("DB_PASSWORD", …)`, `getenv`, `config.get`,
+`ENV.fetch`, `process.env.DB_PASSWORD || …`, `??`, `or`), or the label of an
+HCL `variable` or `output` block for its `default` or `value`. The key read is
+a name and stays readable only for calls whose first argument is a name by
+their API: `getenv`, `get_env`, `get_secret`, `read_secret` and `env` in any
+case (`os.Getenv`, `GetSecret`), `get`, `getOrDefault`, `getProperty` and
+the typed getters (`get_str`, `getString`, `get_int`, `getBool`, …) as methods
+(`os.environ.get`, `config.get`, `cfg.get_str`), and
+`ENV.fetch`. Any other method `fetch` (`settings.fetch("DB_PASSWORD", …)`)
+still names its fallback by its key, but the key is a value under a
+credential name. Any other call under a credential name, a bare `fetch("…")`
+included, has its literals replaced. Only the literals that are values are
+replaced, so `token=os.environ["TOKEN"]` or an empty `password=""` keep their
+text. A run is joined across blanks, `+`, grouping parentheses that hold
+only literals (`"…" + ("…")`, `("…" + "…") + "…"`) and comments of any length; a
+comment that holds a credential is masked on its own, and a run of more than
+4,096 literals is replaced whole. A
+two-element `(user, password)` tuple or list bound to `auth`, `basic_auth` or
+`http_auth` (`auth=("admin", …)`, `'auth' => [...]`) has its second element
+replaced, as does the second argument of a basic-auth constructor or setter
+(`HTTPBasicAuth("admin", …)`, `HTTPDigestAuth`, `SetBasicAuth`); `auth=None`
+and arguments that are variables stay as written.
+Decorator arguments in a class, method or function signature follow the same
+rule. Names end in a credential noun (`password`, `secret`, `token`,
+`api_key`, `credential`, `creds`, `authorization` and similar); bare `auth`,
+`tokens` and `keys` are left out because they name ordinary settings and
+collections far more often than credentials. A case table in `internal/redact/testdata/secret-cases.json` is run
+by both the Go and the Rust tests:
+
+- **Symbol records.** A Python, JavaScript, TypeScript, Kotlin or PHP default argument that
+  holds a string, and a top-level HCL setting (`.tf`, `.tfvars`, `.hcl`), show
+  `<redacted>` in the `signature` in place of the value when it is bound to a credential-shaped
+  name (one ending in `password`, `secret`, `token`, `api_key`, `credential` and
+  similar nouns), when an HCL object key inside it is credential-shaped or
+  computed (`(local.name) = …`, `"${var.name}" = …`), or when the value has a
+  credential's shape whatever its name: a URL whose user information carries a
+  password (also one holding an unencoded `/`), a scheme-less DSN such as
+  `user:pass@tcp(host)/db`, a PEM private key header, or a token in a known
+  provider format. An HCL block's signature is its header. IDs, body hashes and
+  fingerprints are computed from the source as written, so redaction re-keys
+  nothing and change detection still sees an edited value.
+- **Quoted source.** `query` (all formats), `def`, `neighbors` and
+  `impact` apply the same rules to the source they quote: a string literal bound
+  to a credential-shaped name or computed key, or credential-shaped by content,
+  is replaced by `<redacted>` (or, when shorter than the marker, by as many `*`),
+  so quoted text never grows and a byte budget still holds. A `query` result
+  whose body was rewritten loses the `complete-symbol` signal.
+
+Multi-line literals count too: triple-quoted strings, backtick strings and
+heredocs (`<<EOT … EOT`) are masked line by line, keeping every line break, and
+a PEM private key block is masked from its BEGIN line to its END line. A
+credential-shaped token outside any literal (a bare `KEY=value`, or a quoted
+window that starts mid-string) has its value masked.
+
+Outside string literals, a bare `NAME=value` (`.env`, shell) or `name: value`
+leading its line (YAML, properties) is masked when the name is credential-shaped
+and the value reads as a credential: token characters with at least one letter
+and one digit, so a type annotation such as `password: str` stays readable.
+`query` redacts each quoted window with its whole file in view, so a window
+inside a long multi-line literal is masked as the literal is.
+
+Because of these rewrites, quoted source is not always the file's own bytes.
+`def`, `neighbors` and `impact` then add a `W_QUOTED_SOURCE_REWRITTEN` warning
+naming each file whose rewritten lines the answer actually shows (`warnings`
+in JSON, a `- warning` line in text); read that file before using a quoted
+line as an edit anchor.
+
+The rules are heuristic. A credential assembled at run time, or bound to a name
+with no credential noun and with no recognizable shape, is shown as written.
+
+Snapshot, symbols and edges streams name no checkout path: their header's
+`repo_root` is `.` (see [snapshot-format.md](snapshot-format.md)).
+
+### Prompt-steering characters in quoted source
+
+Quoted source is meant for an agent's context, so the same commands neutralise
+two kinds of content that change how text is read rather than what it says.
+Bidirectional control characters (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F,
+U+061C), which reorder a drawn line, become U+FFFD (`??` for the two-byte
+U+061C). Chat-template control tokens — `<|name|>`, its full-width form, and
+`<start_of_turn>`/`<end_of_turn>` — keep their text but trade their angle
+brackets for square ones (`[|im_start|]`), so no template delimiter survives.
+Both rewrites keep the text's length. Symbol `signature` fields get the same
+neutralisation wherever they are shown (records, `def`, `neighbors`, `impact`,
+`query`); IDs are computed from the signature as written.
 
 ## Payload integrity (`text` and `agent` formats)
 

@@ -305,8 +305,9 @@ func TestCollidingRepoKeysShareEntriesUnderTheirOwnRoot(t *testing.T) {
 		t.Fatalf("search cache holds %d entries for one tree, want 1", entries)
 	}
 
-	// The second persistent family replays serialized bytes, so its header line is
-	// restamped literally; both encodings carry repo_root there.
+	// The second persistent family replays serialized bytes. Its header names no
+	// checkout at all (sem.PortableRepoRoot), so a shared entry cannot carry the
+	// other checkout's path either.
 	for _, format := range []string{"ndjson", "compact-ndjson"} {
 		for _, repo := range []string{left, right} {
 			var out bytes.Buffer
@@ -326,12 +327,12 @@ func TestCollidingRepoKeysShareEntriesUnderTheirOwnRoot(t *testing.T) {
 				return string(encoded)
 			}
 			firstLine, _, _ := strings.Cut(out.String(), "\n")
-			if !strings.Contains(firstLine, `"repo_root":`+jsonPath(repo)) {
-				t.Fatalf("%s snapshot header for %s does not carry its own repo_root: %s", format, repo, firstLine)
+			if !strings.Contains(firstLine, `"repo_root":`+jsonPath(sem.PortableRepoRoot)) {
+				t.Fatalf("%s snapshot header for %s does not carry the portable repo_root: %s", format, repo, firstLine)
 			}
-			for _, other := range []string{left, right} {
-				if other != repo && strings.Contains(out.String(), strings.Trim(jsonPath(other), `"`)) {
-					t.Fatalf("%s snapshot for %s carries the other checkout's path %s", format, repo, other)
+			for _, checkout := range []string{left, right} {
+				if strings.Contains(out.String(), strings.Trim(jsonPath(checkout), `"`)) {
+					t.Fatalf("%s snapshot for %s carries the checkout path %s", format, repo, checkout)
 				}
 			}
 		}

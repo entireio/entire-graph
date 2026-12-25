@@ -71,6 +71,7 @@ fn interface_calls_require_all_signatures_and_reject_nonmatching_results() {
         0,
         &Default::default(),
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(
         relations
@@ -102,6 +103,7 @@ fn field_access_and_method_call_evidence_have_distinct_kinds() {
         0,
         &Default::default(),
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(
         relations
@@ -130,6 +132,7 @@ fn bare_async_call_and_conversion_keep_evidence() {
         "func run(){ go work(); x:= ID(2) }",
         0,
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(
         relations
@@ -192,6 +195,7 @@ fn import_bindings_distinguish_direct_calls_and_method_flow_targets() {
         "func run(){ sync() }",
         0,
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(relations[0].to_id, "external:symbol:sync.sync");
     let targets = idx.targets(&f.symbols[0], "sync");
@@ -228,6 +232,7 @@ fn channel_returns_do_not_compete_with_watch_factories() {
         0,
         &Default::default(),
         &mut |r| relations.push(r),
+        None,
     );
     assert!(relations
         .iter()
@@ -311,7 +316,19 @@ func Unresolved() { x, err := ext.New(); if err == nil { x.M() } }
     let mut inv = inventory(vec![caller, method]);
     inv.files[0].content = src.as_bytes().to_vec();
     let mut index = Index::new(&inv);
-    index.index_dispatch(&inv, &HashMap::new(), &mut |_| {});
+    index.index_dispatch(&inv, &HashMap::new(), &mut |_| {}, None);
     assert!(index.dispatch.plans["Unresolved"].flat.contains("x.M"));
-    assert!(index.dispatch_hits(&inv.files[0].symbols[0]).is_empty());
+    assert!(index
+        .dispatch_hits(&inv.files[0].symbols[0], None)
+        .is_empty());
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn selector_positions_fit_existing_dispatch_plan_storage() {
+    use crate::syntax::go_dispatch::{Receiver, Selector};
+    assert_eq!(
+        std::mem::size_of::<(Receiver, String, String, Selector)>(),
+        std::mem::size_of::<(Receiver, String, String, bool)>(),
+    );
 }
