@@ -10,7 +10,7 @@ mod module_calls;
 mod packages;
 #[path = "rust_modules.rs"]
 mod rust_modules;
-pub(super) use rust_modules::{mask_codegen, rust_bindings};
+pub(super) use rust_modules::{mask_codegen, rust_bindings, rust_inline_module_spans};
 
 // Scan masked source at statement boundaries. Re-exports with a following
 // "from" cannot make a same-named private declaration visible.

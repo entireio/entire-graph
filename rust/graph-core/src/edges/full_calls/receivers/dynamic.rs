@@ -129,7 +129,17 @@ impl Calls<'_> {
                 .is_none()
                 .then(|| self.modules.rust_module(&self.source.path, &module))
                 .flatten()
-                .map(|i| self.modules.path(i));
+                .map(|i| self.modules.path(i))
+                // Inside an inline module a bare first segment names that
+                // module's child, which no file holds.
+                .filter(|_| {
+                    !prefix.is_empty()
+                        || !modules::rust_inline_module_spans(&String::from_utf8_lossy(
+                            &self.source.content,
+                        ))
+                        .iter()
+                        .any(|span| span.contains(&from.source_start_byte))
+                });
             if bound.is_none() && child.is_none() {
                 continue;
             }

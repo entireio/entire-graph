@@ -1348,3 +1348,24 @@ fn rust_module_path_calls_need_the_exact_declared_module() {
         assert!(local.is_empty(), "{from}: {local:#?}");
     }
 }
+
+#[test]
+fn rust_module_path_call_inside_an_inline_module_starts_there() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+        (
+            "src/lib.rs",
+            "mod util;\nmod inner {\n    mod util {\n        pub fn f() {}\n    }\n    pub fn run() {\n        util::f();\n    }\n}\npub fn top() {\n    util::f();\n}\n",
+        ),
+        ("src/util.rs", "pub fn f() {}\n"),
+    ]);
+    assert!(
+        !calls(&rows, "src/lib.rs:run")
+            .iter()
+            .any(|r| r.contains("src/util.rs")),
+        "{rows:#?}"
+    );
+    // Control: at file level the bare segment names the file module.
+    assert!(calls(&rows, "src/lib.rs:top")
+        .contains(&"CALLS src/lib.rs:top -> src/util.rs:f".to_owned()));
+}

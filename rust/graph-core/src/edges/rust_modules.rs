@@ -239,6 +239,36 @@ pub(super) fn rust_mod_decls(source: &str) -> Vec<ModDecl> {
     out
 }
 
+// The byte spans of inline `mod name { ... }` bodies, from masked source.
+// A path inside one starts from that inline module, not from the file's.
+pub(in crate::edges) fn rust_inline_module_spans(source: &str) -> Vec<std::ops::Range<usize>> {
+    if !source.contains("mod") {
+        return vec![];
+    }
+    let m = rust_tests::mask(source.as_bytes());
+    let masked = String::from_utf8_lossy(&m);
+    re!(r"\bmod\s+[\w\x{80}-\x{10FFFF}]+\s*\{")
+        .find_iter(&masked)
+        .map(|found| {
+            let open = found.end() - 1;
+            let mut depth = 0usize;
+            let mut end = m.len();
+            for (j, &b) in m.iter().enumerate().skip(open) {
+                if b == b'{' {
+                    depth += 1;
+                } else if b == b'}' {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = j + 1;
+                        break;
+                    }
+                }
+            }
+            open..end
+        })
+        .collect()
+}
+
 // The bounds of a declared root's module walk: a module nested deeper, or
 // a walk past this many files, is not followed.
 const MODULE_DEPTH: usize = 32;
