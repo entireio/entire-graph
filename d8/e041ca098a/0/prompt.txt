@@ -1,0 +1,14 @@
+<task-notification>
+<task-id>b46adyuvp</task-id>
+<tool-use-id>toolu_01MbRSM7MtFeBYYbnCU5afNy</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ffa3e986-ee1e-43a3-9912-bc183f9ace90/tasks/b46adyuvp.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3460 (URGENT; head 5b5a9a31). The reviewer verified all three rulings fixed (cycles finish in 0.6 s at 20 MB) and left ONE medium finding, 01MAN5RQVE70: every module file reached from a `[[test]]`/`[[bin]]`/`[[example]]`/`[[bench]]` `path` root resolves `crate::` to the LIBRARY, a false edge (minimal case: `checks/helper.rs` under `[[test]] path = "checks/x.rs"` links `src/common.rs`, while `tests/name/helper.rs` resolves correctly; `main` is wrong the same way, but the intent's first Ships item is exactly this). Required: the module walk maps EVERY file it reaches (through `mod`, `#[path]`, nested directories) to the target crate whose root reached it, and `crate::` in that file resolves against that root; a file reachable from several roots stays unresolved (as you already do for `tests/common/mod.rs`); a file the caps cut off stays unresolved and never falls back to the library. Tests: the minimal case; a three-level chain under a `path` root; a 40-level chain and 4,100 siblings (count edges to the library: zero; assert on counts, not time); a file shared by two roots.
+Also from the review, same code, fix with a test: with `#[path]` on its own line (and with another attribute such as `#[allow(...)]` between `#[path]` and `mod a;`) the import resolves but the call into that module gets no edge: make the call edge resolve.
+Corpus goldens only if they move, by cause. Merge `origin/main` (6d84e604 or later) only on conflict; no `IdentityRevision` change. Fix further real agent findings with a test; one asking for an exotic form outside the done-when gets a reply and stays for the reviewer. Stop when: all checks passed, no medium or high finding open, no conflict.
+Report (at most 10 lines): RESULT; head; the mapping in two sentences; tests; findings; the three gating agent rows.
