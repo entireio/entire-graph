@@ -589,7 +589,10 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 // The impact section counts relations in both directions, so a function that
 // merely takes a type would count that type, and one consumer with three
 // type relations would count three times. A relation whose source is not a
-// known symbol is not counted.
+// known symbol is not counted, nor is test code: a conventional test path, or
+// a symbol that is test code or test support by scope (a helper in a Rust
+// #[cfg(test)] module, see sem.TestScopedSymbolIDs), which a path check
+// cannot see.
 func riskIncomingTypeConsumers(snapshot sem.ProviderSnapshot, focusID string) int {
 	sources := map[string]bool{}
 	for _, relation := range snapshot.Relations {
@@ -600,11 +603,16 @@ func riskIncomingTypeConsumers(snapshot sem.ProviderSnapshot, focusID string) in
 	if len(sources) == 0 {
 		return 0
 	}
+	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
 	count := 0
 	for _, symbol := range snapshot.Symbols {
-		if sources[symbol.ID] && !endpointIsTest(endpointForSymbol(symbol)) {
-			count++
+		if !sources[symbol.ID] {
+			continue
 		}
+		if _, test := scoped[symbol.ID]; test || endpointIsTest(endpointForSymbol(symbol)) {
+			continue
+		}
+		count++
 	}
 	return count
 }

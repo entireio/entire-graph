@@ -15,7 +15,7 @@ entire graph risk --base "$BASE" --head HEAD --fail-on high --max-dependents 20 
 | Flag | Fails the gate when |
 | --- | --- |
 | `--fail-on low\|medium\|high` | The overall risk is at or above the level. Levels order `low` < `medium` < `high`. |
-| `--max-dependents N` | An analyzed entity has more than `N` graph dependents: the production direct callers plus the distinct production symbols that use it as a type (JSON `incoming_type_consumers`), as the graph resolved them. Types the entity itself uses and test code are not counted. This is not the diff's short-name `dependents_count`, which collides on common names. |
+| `--max-dependents N` | An analyzed entity has more than `N` graph dependents: the production direct callers plus the distinct production symbols that use it as a type (JSON `incoming_type_consumers`), as the graph resolved them. Types the entity itself uses and test code are not counted, including test helpers that only scope marks as tests, such as a function in a Rust `#[cfg(test)]` module. The Markdown table shows this count as "Used as a type by". Each entity's evidence also gives the two-way type-relation count that its inference and level use. This is not the diff's short-name `dependents_count`, which collides on common names. |
 
 The command always writes the whole report first, then exits:
 

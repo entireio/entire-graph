@@ -71,7 +71,7 @@ func applyRiskGate(report *riskReport, flags riskFlags) error {
 				continue
 			}
 			if count := riskGraphDependents(entry); count > limit {
-				gate.Reasons = append(gate.Reasons, fmt.Sprintf("%s (%s) has %d graph dependent%s (%d direct caller%s, %d type consumer%s), above --max-dependents %d",
+				gate.Reasons = append(gate.Reasons, fmt.Sprintf("%s (%s) has %d graph dependent%s (%d direct caller%s, used as a type by %d symbol%s), above --max-dependents %d",
 					entry.Name, riskEntryLocation(entry), count, plural(count), entry.Evidence.DirectCallers, plural(entry.Evidence.DirectCallers), entry.Evidence.IncomingTypeConsumers, plural(entry.Evidence.IncomingTypeConsumers), limit))
 			}
 		}

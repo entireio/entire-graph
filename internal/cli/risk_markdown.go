@@ -88,7 +88,7 @@ func writeRiskMarkdown(out io.Writer, report riskReport) error {
 	if len(report.Entries) > 0 {
 		unresolved := false
 		var table strings.Builder
-		table.WriteString("| Risk | Entity | Change | Location | Direct callers | Type consumers | Test callers |\n")
+		table.WriteString("| Risk | Entity | Change | Location | Direct callers | Used as a type by | Test callers |\n")
 		table.WriteString("| --- | --- | --- | --- | ---: | ---: | ---: |\n")
 		for i, entry := range report.Entries {
 			if i == riskMarkdownTableRows {
@@ -209,6 +209,13 @@ func writeRiskMarkdown(out io.Writer, report riskReport) error {
 func riskMarkdownEntryDetails(entry riskEntry) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<details><summary>%s %s</summary>\n\n", riskIcon(entry.Level), mdHTML(mdValue(entry.Name)+" ["+entry.ChangeType+"]"))
+	if entry.GraphResolved {
+		// The inference and level count type relations in both directions
+		// (the types the entity uses too); the table and the gate count only
+		// the symbols that use it. Say both, so the two numbers agree.
+		fmt.Fprintf(&b, "Graph evidence: %d direct caller%s; used as a type by %d symbol%s; %d type relation%s in both directions, which the inference counts as type consumers.\n\n",
+			entry.Evidence.DirectCallers, plural(entry.Evidence.DirectCallers), entry.Evidence.IncomingTypeConsumers, plural(entry.Evidence.IncomingTypeConsumers), entry.Evidence.TypeConsumers, plural(entry.Evidence.TypeConsumers))
+	}
 	fmt.Fprintf(&b, "Inference: %s\n", mdText(entry.Inference))
 	if len(entry.Evidence.TopCallers) > 0 {
 		b.WriteString("\nCallers:\n\n")

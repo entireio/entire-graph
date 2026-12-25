@@ -73,6 +73,8 @@ func TestRiskMarkdownRendersGateTableAndEscapedValues(t *testing.T) {
 		"### Recommended tests (1)\n",
 		"Base `abc`, head `def`.",
 		"— means the graph did not resolve",
+		"| Direct callers | Used as a type by | Test callers |",
+		"Graph evidence: 7 direct callers; used as a type by 1 symbol; 1 type relation in both directions, which the inference counts as type consumers.",
 	} {
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)

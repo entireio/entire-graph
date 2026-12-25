@@ -247,3 +247,50 @@ func TestRiskMaxDependentsCountsOnlyIncomingTypeConsumers(t *testing.T) {
 		t.Fatalf("two consumers exceeded --max-dependents 2: %v", err)
 	}
 }
+
+// A helper inside a Rust #[cfg(test)] module that returns the changed type is
+// test support by scope, not a production consumer, although its path is
+// src/lib.rs. Control: a production function returning the type counts.
+func TestRiskMaxDependentsIgnoresRustTestScopedTypeConsumers(t *testing.T) {
+	const testOnly = `pub struct Widget(pub i32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Widget {
+        Widget(1)
+    }
+
+    #[test]
+    fn widget_test() {
+        assert_eq!(fixture().0, 1);
+    }
+}
+`
+	cargo := "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+	repo := newRiskScopeRepo(t, map[string]string{"Cargo.toml": cargo, "src/lib.rs": testOnly})
+	commitRiskScopeChange(t, repo, map[string]string{"src/lib.rs": strings.Replace(testOnly, "pub struct Widget(pub i32);", "pub struct Widget(pub i64);", 1)})
+	report, _, err := riskGateRun(t, repo, "--max-dependents", "0")
+	if err != nil {
+		t.Fatalf("a #[cfg(test)] helper counted as a production type consumer: %v\n%+v", err, report.Entries)
+	}
+	if len(report.Entries) != 1 || report.Entries[0].Name != "Widget" || !report.Entries[0].GraphResolved || report.Entries[0].Evidence.IncomingTypeConsumers != 0 {
+		t.Fatalf("entries = %+v", report.Entries)
+	}
+
+	withProduction := strings.Replace(testOnly, "pub struct Widget(pub i32);\n", "pub struct Widget(pub i32);\n\npub fn build() -> Widget {\n    Widget(2)\n}\n", 1)
+	repo = newRiskScopeRepo(t, map[string]string{"Cargo.toml": cargo, "src/lib.rs": withProduction})
+	commitRiskScopeChange(t, repo, map[string]string{"src/lib.rs": strings.Replace(withProduction, "pub struct Widget(pub i32);", "pub struct Widget(pub i64);", 1)})
+	report, _, err = riskGateRun(t, repo, "--max-dependents", "0")
+	wantExitThreshold(t, err)
+	var widget *riskEntry
+	for i := range report.Entries {
+		if report.Entries[i].Name == "Widget" {
+			widget = &report.Entries[i]
+		}
+	}
+	if widget == nil || widget.Evidence.IncomingTypeConsumers != 1 || !strings.Contains(report.Gate.Reasons[0], "used as a type by 1 symbol") {
+		t.Fatalf("entries = %+v, gate = %+v", report.Entries, report.Gate)
+	}
+}
