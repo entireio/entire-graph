@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "fe622ca31b3c",
+  "strategy": "manual-commit",
+  "branch": "codex/3578-kotlin-object-shadow",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/full_calls/receivers/extensions.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/kotlin.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/kotlin_tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fe/622ca31b3c/0/metadata.json",
+      "transcript": "/fe/622ca31b3c/0/full.jsonl",
+      "compact_transcript": "/fe/622ca31b3c/0/transcript.jsonl",
+      "content_hash": "/fe/622ca31b3c/0/content_hash.txt",
+      "prompt": "/fe/622ca31b3c/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 11229,
+    "cache_read_tokens": 4181176,
+    "output_tokens": 6120,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 16,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 14,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "83d998682725d27835cb66541b723f8dc80ff402"
+  ]
+}
