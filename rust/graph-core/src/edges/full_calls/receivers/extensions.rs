@@ -155,46 +155,33 @@ impl<'a> Calls<'a> {
                         None
                     }
                 });
-                // A private property of an ancestor is not visible here. Only
-                // names that can spell a type are read back, so only theirs
-                // are checked.
-                let hidden = kotlin
-                    && owner != declaring
-                    && field.name.starts_with(char::is_uppercase)
-                    && self
-                        .modules
-                        .file(&field.file_path)
-                        .and_then(|f| {
-                            let text = std::str::from_utf8(&f.content).ok()?;
-                            text.lines()
-                                .nth(field.start_line.saturating_sub(1))
-                                .map(str::to_owned)
-                        })
-                        .is_some_and(|line| {
-                            // `private` in this property's own modifiers.
-                            re!(r"\bprivate\s+(?:(?:open|override|final|lateinit|const|internal|protected|public)\s+|@[\w.:]+(?:\([^)]*\))?\s+)*(?:val|var)\s+([A-Za-z_]\w*)")
-                                .captures_iter(&line)
-                                .any(|c| c[1] == *field.name)
-                        });
-                if kotlin && !hidden {
-                    // A property initialized with an object, as in
-                    // `val Fallback = ui.Fallback`, has that object's type.
-                    let alias = || {
-                        let file = self.modules.file(&field.file_path)?;
-                        let text = std::str::from_utf8(&file.content).ok()?;
-                        let line = text.lines().nth(field.start_line.saturating_sub(1))?;
-                        re!(r"=\s*(?:[a-z_]\w*\.)*([A-Z]\w*)\s*(?:;|//|$)")
-                            .captures(line)
-                            .map(|c| c[1].to_owned())
-                    };
+                // A Kotlin property whose name can spell a type is read from
+                // the syntax tree: an ancestor's private member is not
+                // inherited, and its type follows the fail-safe rule
+                // (declared, constructed or referenced, else unknown).
+                let members = (kotlin && field.name.starts_with(char::is_uppercase))
+                    .then(|| {
+                        self.modules
+                            .file(&field.file_path)
+                            .map(|f| idx.kotlin_members(f))
+                    })
+                    .flatten();
+                let member = members.as_deref().and_then(|all| {
+                    crate::syntax::kotlin_members::find(
+                        all,
+                        &field.name,
+                        (field.start_line, field.end_line),
+                    )
+                    .map(|m| (all, m))
+                });
+                let hidden = owner != declaring && member.is_some_and(|(_, m)| m.private);
+                if members.is_some() && !hidden {
+                    let ty = member.map_or_else(String::new, |(all, m)| {
+                        crate::syntax::kotlin_members::resolved_type(all, m)
+                    });
                     vars.properties
                         .entry(field.name.clone())
-                        .or_insert_with(|| {
-                            (
-                                ty.clone().or_else(alias).unwrap_or_default(),
-                                Source::Property,
-                            )
-                        });
+                        .or_insert((ty, Source::Property));
                 }
                 if let Some(t) = ty.filter(|_| !hidden) {
                     vars.methods

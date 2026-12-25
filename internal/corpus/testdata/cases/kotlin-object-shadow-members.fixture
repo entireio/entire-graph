@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Members.kt" 1745
+file "Members.kt" 2543
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -37,6 +37,41 @@ fun make(): Fallback = Fallback
 class Aliased {
     val Fallback = ui.Fallback
     fun aliased() = Fallback.icon()
+}
+class FromParam(Other: Fallback) {
+    val Fallback = Other
+    fun fromParam() = Fallback.icon()
+}
+open class SplitPrivate(
+    private
+    val Fallback: Other
+)
+class SplitSub : SplitPrivate(Other()) {
+    fun split() = Fallback.icon()
+}
+open class AnnotatedPrivate {
+    private
+    @Volatile
+    var Fallback: Other = Other()
+}
+class AnnotatedSub : AnnotatedPrivate() {
+    fun annotated() = Fallback.icon()
+}
+open class Prot(protected val Fallback: Other)
+class ProtSub : Prot(Other()) {
+    fun prot() = Fallback.icon()
+}
+class Lazy {
+    val Fallback by lazy { Other() }
+    fun lazy() = Fallback.icon()
+}
+class GetterOnly {
+    val Fallback get() = Other()
+    fun getter() = Fallback.icon()
+}
+class TypedGetter {
+    val Fallback: Other get() = Other()
+    fun typed() = Fallback.icon()
 }
 fun <Fallback> factory() { val x = make(); x.icon() }
 class Holder(val item: Fallback) {

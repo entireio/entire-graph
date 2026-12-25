@@ -203,7 +203,12 @@ pub(in crate::edges::full_calls) fn shadows(
         add(name, ty, 0..text.len(), Source::Parameter);
     }
     // The type of a local from its annotation or its `= ...` initializer.
-    let local_type = |name: &str, annotation: Option<&str>, init: &str| {
+    // The type of a local under the fail-safe rule: its annotation, the
+    // class a constructor call builds, or the type of the value a bare name
+    // refers to, resolved through the same scope (a parameter or property of
+    // that name first, the object of that name otherwise). Anything else,
+    // such as a call result, is unknown: shadowed, with no edge.
+    let local_type = |annotation: Option<&str>, init: &str| {
         annotation
             .map(str::to_owned)
             .or_else(|| {
@@ -213,9 +218,6 @@ pub(in crate::edges::full_calls) fn shadows(
                     .map(|t| t[1].to_owned())
             })
             .or_else(|| {
-                // An alias. A bare name may be a parameter or another value,
-                // whose type it copies; otherwise it names an object, as in
-                // `val Fallback = Fallback`.
                 let c = re!(r"^\s*=\s*((?:[a-z_]\w*\.)*)([A-Z]\w*(?:\.[A-Z]\w*)*)\s*$")
                     .captures(init)?;
                 let alias = c.get(2).unwrap().as_str();
@@ -223,17 +225,17 @@ pub(in crate::edges::full_calls) fn shadows(
                     if let Some(&(_, _, ty)) = params.iter().find(|p| p.1 == alias) {
                         return Some(ty.to_owned());
                     }
-                    if let Some((ty, _)) = methods.get(alias) {
+                    if let Some((ty, _)) = properties.get(alias) {
+                        return Some(ty.clone());
+                    }
+                    if let Some((ty, _)) = methods
+                        .get(alias)
+                        .filter(|(_, s)| matches!(s, Source::Local | Source::Parameter))
+                    {
                         return Some(ty.clone());
                     }
                 }
                 Some(alias.to_owned())
-            })
-            .or_else(|| {
-                methods
-                    .get(name)
-                    .filter(|(_, s)| matches!(s, Source::Local | Source::Factory))
-                    .map(|(t, _)| t.clone())
             })
             .unwrap_or_default()
     };
@@ -244,11 +246,7 @@ pub(in crate::edges::full_calls) fn shadows(
         let start = statement_end(block, whole.end());
         let end = delimiters.block_end(whole.start());
         if let Some(name) = c.get(1).map(|m| m.as_str()) {
-            let ty = local_type(
-                name,
-                c.get(3).map(|m| m.as_str()),
-                &block[whole.end()..start],
-            );
+            let ty = local_type(c.get(3).map(|m| m.as_str()), &block[whole.end()..start]);
             add(name, &ty, start..end, Source::Local);
         } else if let Some(list) = c.get(2) {
             for item in items(list.as_str()) {
@@ -305,7 +303,7 @@ pub(in crate::edges::full_calls) fn shadows(
                 };
                 let name = h.get(1).unwrap().as_str();
                 let init = &header[h.get(0).unwrap().end()..];
-                let ty = local_type(name, h.get(2).map(|m| m.as_str()), init);
+                let ty = local_type(h.get(2).map(|m| m.as_str()), init);
                 add(name, &ty, header_end..end, Source::Local);
             }
             _ => {}

@@ -375,7 +375,7 @@ fn a_local_class_constructor_property_is_no_local_of_the_function() {
 
 #[test]
 fn class_properties_and_type_parameters_named_like_an_object() {
-    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nclass P(val Fallback: Other) {\n    fun bare() = Fallback.icon()\n    fun self() = this.Fallback.icon()\n    fun local(): Int { val Fallback = Third(); return Fallback.icon() }\n    fun param(Fallback: Third) = this.Fallback.icon()\n}\nclass Q {\n    val Fallback: Third = Third()\n    fun body() = Fallback.icon()\n}\nclass R {\n    val Fallback = make()\n    fun make(): Any = 1\n    fun unknown() = Fallback.icon()\n}\nopen class Base(val Fallback: Other)\nclass Sub : Base(Other()) {\n    fun inherited() = Fallback.icon()\n}\nclass Plain {\n    fun control() = Fallback.icon()\n}\nfun <Fallback : Other> bounded(x: Fallback) = x.icon()\nfun <Fallback> free(x: Fallback) = x.icon()\nclass Box<Fallback : Other>(val item: Fallback) {\n    fun member(x: Fallback) = x.icon()\n}\nfun objectTyped(x: Fallback) = x.icon()\nfun List<Fallback>.extension(x: Fallback) = x.icon()\nfun make(): Fallback = Fallback\nclass Aliased {\n    val Fallback = ui.Fallback\n    fun aliased() = Fallback.icon()\n}\nfun <Fallback> factory() { val x = make(); x.icon() }\nclass Holder(val item: Fallback) {\n    fun <Fallback> method() = item.icon()\n}\nopen class Base2<T>\nclass Adapter : Base2<Fallback>() {\n    fun draw(x: Fallback) = x.icon()\n}\n@Suppress(\"x\") fun <Fallback : Other> annotated(x: Fallback) = x.icon()\nopen class Secret(private val Fallback: Other)\nclass Peek : Secret(Other()) {\n    fun peek() = Fallback.icon()\n}\nopen class Mixed(private val id: Int, val Fallback: Other)\nclass MixedSub : Mixed(1, Other()) {\n    fun mixed() = Fallback.icon()\n}\nprivate open class PrivBase(val Fallback: Other)\nprivate class PrivSub : PrivBase(Other()) {\n    fun priv() = Fallback.icon()\n}\n";
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nclass P(val Fallback: Other) {\n    fun bare() = Fallback.icon()\n    fun self() = this.Fallback.icon()\n    fun local(): Int { val Fallback = Third(); return Fallback.icon() }\n    fun param(Fallback: Third) = this.Fallback.icon()\n}\nclass Q {\n    val Fallback: Third = Third()\n    fun body() = Fallback.icon()\n}\nclass R {\n    val Fallback = make()\n    fun make(): Any = 1\n    fun unknown() = Fallback.icon()\n}\nopen class Base(val Fallback: Other)\nclass Sub : Base(Other()) {\n    fun inherited() = Fallback.icon()\n}\nclass Plain {\n    fun control() = Fallback.icon()\n}\nfun <Fallback : Other> bounded(x: Fallback) = x.icon()\nfun <Fallback> free(x: Fallback) = x.icon()\nclass Box<Fallback : Other>(val item: Fallback) {\n    fun member(x: Fallback) = x.icon()\n}\nfun objectTyped(x: Fallback) = x.icon()\nfun List<Fallback>.extension(x: Fallback) = x.icon()\nfun make(): Fallback = Fallback\nclass Aliased {\n    val Fallback = ui.Fallback\n    fun aliased() = Fallback.icon()\n}\nclass FromParam(Other: Fallback) {\n    val Fallback = Other\n    fun fromParam() = Fallback.icon()\n}\nopen class SplitPrivate(\n    private\n    val Fallback: Other\n)\nclass SplitSub : SplitPrivate(Other()) {\n    fun split() = Fallback.icon()\n}\nopen class AnnotatedPrivate {\n    private\n    @Volatile\n    var Fallback: Other = Other()\n}\nclass AnnotatedSub : AnnotatedPrivate() {\n    fun annotated() = Fallback.icon()\n}\nopen class Prot(protected val Fallback: Other)\nclass ProtSub : Prot(Other()) {\n    fun prot() = Fallback.icon()\n}\nclass Lazy {\n    val Fallback by lazy { Other() }\n    fun lazy() = Fallback.icon()\n}\nclass GetterOnly {\n    val Fallback get() = Other()\n    fun getter() = Fallback.icon()\n}\nclass TypedGetter {\n    val Fallback: Other get() = Other()\n    fun typed() = Fallback.icon()\n}\nfun <Fallback> factory() { val x = make(); x.icon() }\nclass Holder(val item: Fallback) {\n    fun <Fallback> method() = item.icon()\n}\nopen class Base2<T>\nclass Adapter : Base2<Fallback>() {\n    fun draw(x: Fallback) = x.icon()\n}\n@Suppress(\"x\") fun <Fallback : Other> annotated(x: Fallback) = x.icon()\nopen class Secret(private val Fallback: Other)\nclass Peek : Secret(Other()) {\n    fun peek() = Fallback.icon()\n}\nopen class Mixed(private val id: Int, val Fallback: Other)\nclass MixedSub : Mixed(1, Other()) {\n    fun mixed() = Fallback.icon()\n}\nprivate open class PrivBase(val Fallback: Other)\nprivate class PrivSub : PrivBase(Other()) {\n    fun priv() = Fallback.icon()\n}\n";
     let all = relations(&[("Members.kt", source)]);
     let calls = |caller: &str| {
         from(&all, caller)
@@ -410,6 +410,29 @@ fn class_properties_and_type_parameters_named_like_an_object() {
     // a function's type parameter does not retype a class property, an
     // annotated generic function still binds its own, and a private property
     // of an ancestor is not visible.
+    // A bare name in an initializer is the constructor parameter of that
+    // name first.
+    assert_eq!(
+        calls("FromParam.fromParam"),
+        ["CALLS FromParam.fromParam -> Fallback.icon"]
+    );
+    // A private base property is not inherited, wherever its modifiers sit;
+    // a protected one is.
+    for caller in ["SplitSub.split", "AnnotatedSub.annotated"] {
+        assert_eq!(
+            calls(caller),
+            [format!("CALLS {caller} -> Fallback.icon")],
+            "{caller}"
+        );
+    }
+    assert_eq!(calls("ProtSub.prot"), ["CALLS ProtSub.prot -> Other.icon"]);
+    // A delegate or an untyped getter is a value of unknown type: no edge.
+    assert_eq!(calls("Lazy.lazy"), Vec::<&str>::new());
+    assert_eq!(calls("GetterOnly.getter"), Vec::<&str>::new());
+    assert_eq!(
+        calls("TypedGetter.typed"),
+        ["CALLS TypedGetter.typed -> Other.icon"]
+    );
     // A property initialized with the object has the object's type.
     assert_eq!(
         calls("Aliased.aliased"),

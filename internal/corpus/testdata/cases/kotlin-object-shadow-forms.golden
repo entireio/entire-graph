@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=31 relations=83 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=31 relations=82 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Forms.kt" Kotlin
 external external:type:Exception type "Exception"
@@ -35,7 +35,6 @@ symbol Kotlin:Forms.kt:function:pick 33-33 "fun pick(x: Other): Other"
 symbol Kotlin:Forms.kt:function:conditional 34-40 "fun conditional(flag: Boolean): Int"
 CALLS Kotlin:Forms.kt:function:conditional -> Kotlin:Forms.kt:method:Fallback.icon exact 0.82 file/symbol
 CALLS Kotlin:Forms.kt:function:nested -> Kotlin:Forms.kt:function:pick exact 0.92 file/symbol
-CALLS Kotlin:Forms.kt:function:nested -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.alias -> Kotlin:Forms.kt:method:Fallback.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:method:Fallback.icon exact 0.82 file/symbol
 CALLS Kotlin:Forms.kt:method:Forms.before -> Kotlin:Forms.kt:method:Other.icon type_inferred 0.85 file/symbol
@@ -116,4 +115,4 @@ USES_TYPE Kotlin:Forms.kt:method:Forms.invoked -> Kotlin:Forms.kt:class:Other ex
 USES_TYPE Kotlin:Forms.kt:method:Forms.loop -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.qualified -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Forms.kt:method:Forms.visit -> Kotlin:Forms.kt:class:Other exact 0.85 file/symbol
-records sha256 573dd5e530f9d22ac2e0e6446e69a637dde0db1114667eb611a1b73786fffbaa
+records sha256 839c6cf298fd78462a577e8ed7c4baff9afed76b2e2fbb18b1b61b22b635afce

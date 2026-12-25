@@ -36,6 +36,32 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
+    // Kotlin class members read from each file's syntax tree, parsed once
+    // and only for files whose type-named properties are asked about.
+    kotlin_members: std::sync::Mutex<
+        HashMap<String, std::sync::Arc<Vec<crate::syntax::kotlin_members::Member>>>,
+    >,
+}
+
+impl Index<'_> {
+    fn kotlin_members(
+        &self,
+        file: &File,
+    ) -> std::sync::Arc<Vec<crate::syntax::kotlin_members::Member>> {
+        let mut cache = self
+            .kotlin_members
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache
+            .entry(file.path.clone())
+            .or_insert_with(|| {
+                std::sync::Arc::new(crate::syntax::kotlin_members::members(
+                    &file.path,
+                    &file.content,
+                ))
+            })
+            .clone()
+    }
 }
 
 fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {
