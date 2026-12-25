@@ -688,6 +688,31 @@ impl Lang {
                         bind(left, Level::Function, 0);
                     }
                 }
+                // `with cm as name`, `except E as name` and `name := value`
+                // bind too.
+                b"as_pattern" => {
+                    if let Some(alias) = n.field(b"alias").or_else(|| {
+                        n.children()
+                            .into_iter()
+                            .find(|c| c.ty() == b"as_pattern_target")
+                    }) {
+                        for c in std::iter::once(alias).chain(alias.children()) {
+                            if c.ty() == b"identifier" {
+                                bind(c, Level::Function, 0);
+                            }
+                        }
+                    }
+                }
+                b"except_clause" => {
+                    if let Some(name) = n.field(b"alias") {
+                        bind(name, Level::Function, 0);
+                    }
+                }
+                b"named_expression" => {
+                    if let Some(name) = n.field(b"name") {
+                        bind(name, Level::Function, 0);
+                    }
+                }
                 b"for_statement" => {
                     if let Some(left) = n.field(b"left") {
                         bind(left, Level::Function, 0);
@@ -955,6 +980,17 @@ function w() { return { LIMIT }; }\n";
         let l11 = uses_on(src, "LIMIT", &[11]);
         want.extend(&l11[..2]);
         want.sort();
+        assert_eq!(got, want);
+    }
+
+    // A `with` alias, an `except` alias and a walrus target bind in their
+    // function.
+    #[test]
+    fn python_with_except_and_walrus_bind_in_their_function() {
+        let src = "def tracked(f):\n    return f\n\ndef w(cm):\n    with cm as tracked:\n        @tracked\n        def a():\n            pass\n\ndef e():\n    try:\n        pass\n    except ValueError as tracked:\n        @tracked\n        def b():\n            pass\n\ndef n(x):\n    if (tracked := x):\n        @tracked\n        def c():\n            pass\n\ndef plain():\n    @tracked\n    def d():\n        pass\n";
+        let got = hidden_in("Python", "a.py", src, "tracked");
+        // Line 25 reads the module function.
+        let want = uses_on(src, "tracked", &[5, 6, 13, 14, 19, 20]);
         assert_eq!(got, want);
     }
 

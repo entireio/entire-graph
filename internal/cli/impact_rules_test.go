@@ -100,6 +100,11 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			nobody:  []string{"m", "C.m", "LIMIT.m"},
 		},
 		{
+			fixture: "py-with", args: []string{"--symbol", "tracked", "--kind", "function"},
+			callers: []string{"Plain.m"},
+			strays:  []string{"Local.m"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
