@@ -250,6 +250,15 @@ pub(super) struct Selector<'a> {
 }
 
 impl<'a> Selector<'a> {
+    /// Whether a label or expression value holds a template expression.
+    pub fn templated(&self) -> bool {
+        self.labels.values().any(|v| templated(v))
+            || self
+                .tests
+                .iter()
+                .any(|t| t.values.iter().any(|v| templated(v)))
+    }
+
     pub fn matches(&self, labels: &Labels) -> bool {
         self.labels.iter().all(|(k, v)| labels.get(k) == Some(v))
             && self.tests.iter().all(|t| t.matches(labels))

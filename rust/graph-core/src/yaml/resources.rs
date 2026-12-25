@@ -14,11 +14,7 @@ pub(super) fn map_at<'a>(content: &'a str, path: &[&str]) -> Labels<'a> {
         }
         if let Some((key, value)) = pair(line) {
             let value = clean(value);
-            // A templated value names nothing until rendered.
-            if !value.is_empty()
-                && !templated(value)
-                && stack.iter().map(|(_, k)| *k).eq(path.iter().copied())
-            {
+            if !value.is_empty() && stack.iter().map(|(_, k)| *k).eq(path.iter().copied()) {
                 values.insert(key, value);
             }
             stack.push((depth, key));
@@ -738,18 +734,10 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         for (symbols, src) in
             scoped_documents(file, text).filter(|(_, doc)| manifest(&file.path, doc))
         {
-            // Every value of a templated document may be an expression,
-            // or sit inside a conditional, until rendered: derive no
-            // reference, selector or label match from it.
-            let template = templated(src);
             let metadata = map_at(src, &["metadata"]);
             let namespace = metadata.get("namespace").copied().unwrap_or("");
-            let mut deps = if template {
-                References::new()
-            } else {
-                references(src)
-            };
-            if !namespace.is_empty() && !template {
+            let mut deps = references(src);
+            if !namespace.is_empty() {
                 deps.insert(
                     ("namespace".into(), namespace.into(), String::new()),
                     (0.84, "kubernetes_metadata_namespace"),
@@ -797,17 +785,20 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     .entry(scope)
                     .and_modify(|target| *target = None)
                     .or_insert(Some(symbol));
-                if template {
-                    continue;
-                }
-                if let Some(sel) = controllers::Selector::parse(&kind, src) {
+                // A selector value holding a template expression is unknown
+                // until rendered, so the selector matches nothing.
+                if let Some(sel) =
+                    controllers::Selector::parse(&kind, src).filter(|s| !s.templated())
+                {
                     expressions.push((
                         symbol,
                         Namespaces::for_selector(&kind, namespace, src),
                         kind == "servicemonitor",
                         sel,
                     ));
-                } else if let Some(sel) = selector(&kind, src) {
+                } else if let Some(sel) = selector(&kind, src)
+                    .filter(|(labels, _, _)| !labels.values().any(|v| templated(v)))
+                {
                     selectors.push((
                         symbol,
                         Namespaces::for_selector(&kind, namespace, src),
