@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bsifpw9aj</task-id>
+<tool-use-id>toolu_01D7oYyhyQCxg2ZB9j4CnRip</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/86ff64b0-8e56-45c5-9aab-92549cdf10eb/tasks/bsifpw9aj.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and all agents on 696fa3f8e" completed (exit code 0)</summary>
+</task-notification>
