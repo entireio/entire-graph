@@ -6,6 +6,9 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/release.sh
+      - scripts/release-smoke.sh
+      - scripts/release-distro-smoke.sh
+      - scripts/release-glibc.sh
       - scripts/graph-core.py
       - rust/graph-core/Cargo.*
       - rust/graph-core/build.rs
@@ -18,6 +21,12 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Linux archives are built in a Rocky Linux 8 container, so they need glibc
+  # 2.28 or later. Keep this in step with the build container and the documented
+  # minimum in docs/operations.md.
+  RELEASE_MIN_GLIBC: "2.28"
 
 # A tag push and a nightly's explicit dispatch can both build the same release.
 # Serialize them by release version so an existing draft is completed in place.
@@ -32,12 +41,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The runner's own glibc would set the archive's minimum. Build
+          # Linux in the oldest supported container instead.
           - runner: ubuntu-24.04
             goos: linux
             goarch: amd64
+            container: rockylinux:8
           - runner: ubuntu-24.04-arm
             goos: linux
             goarch: arm64
+            container: rockylinux:8
           - runner: macos-15-intel
             goos: darwin
             goarch: amd64
@@ -48,14 +61,30 @@ jobs:
             goos: windows
             goarch: amd64
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
     steps:
+      - name: Install the Linux build toolchain
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf install -y -q findutils gcc gcc-c++ git gzip make python3.11 tar xz
+          ln -sf /usr/bin/python3.11 /usr/local/bin/python3
+          ln -sf /usr/bin/python3.11 /usr/local/bin/python
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Trust the checkout in the build container
+        if: matrix.goos == 'linux'
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
       - uses: actions/setup-python@v7.1.0
+        if: matrix.goos != 'linux'
         with: { python-version: "3.12" }
       - name: Install the native GNU Rust toolchain for MinGW
         if: matrix.goos == 'windows'
@@ -106,6 +135,10 @@ jobs:
           test -s "$verify_dir/NOTICES-RUST"
           python scripts/graph-core.py verify-release "$verify_dir"
           test "$("$verify_dir/$binary" version)" = "$VERSION"
+          if [[ "$GOOS" == linux ]]; then
+            scripts/release-glibc.sh "$RELEASE_MIN_GLIBC" \
+              "$verify_dir/entire-graph" "$verify_dir/standalone-graph"
+          fi
 
           if command -v sha256sum >/dev/null 2>&1; then
             (cd dist && sha256sum -c checksums.txt)
@@ -151,13 +184,110 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Unpack each archive on a fresh runner that did not build it and has no
+  # Go or Rust setup, and answer one query through the companion.
+  smoke:
+    name: smoke (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+          - runner: ubuntu-24.04-arm
+            goos: linux
+            goarch: arm64
+          - runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+          - runner: macos-15
+            goos: darwin
+            goarch: arm64
+          - runner: windows-2025
+            goos: windows
+            goarch: amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release-smoke.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist
+      - name: Query through the unpacked archive
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version=$GITHUB_REF_NAME
+          else
+            version=v0.0.0-ci
+          fi
+          extension=tar.gz
+          if [[ "$GOOS" == windows ]]; then
+            extension=zip
+          fi
+          sh scripts/release-smoke.sh \
+            "dist/entire-graph_${version#v}_${GOOS}_${GOARCH}.${extension}" "$version"
+
+  # Run each Linux archive in distribution containers: the stated minimum
+  # (Rocky Linux 8, glibc 2.28) and current releases it must cover.
+  distros:
+    name: distro (${{ matrix.image }} ${{ matrix.goarch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+        image:
+          - rockylinux:8-minimal
+          - rockylinux:9-minimal
+          - debian:12-slim
+          - ubuntu:22.04
+    runs-on: ${{ matrix.goarch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux-${{ matrix.goarch }}
+          path: dist
+      - name: Run the archive in ${{ matrix.image }}
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version=$GITHUB_REF_NAME
+          else
+            version=v0.0.0-ci
+          fi
+          sh scripts/release-distro-smoke.sh "$IMAGE" \
+            "dist/entire-graph_${version#v}_linux_${GOARCH}.tar.gz" "$version"
+
   publish:
     name: publish GitHub release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, smoke, distros]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Signed build provenance for each archive (Sigstore via GitHub OIDC).
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -183,6 +313,20 @@ jobs:
           done
           (cd dist && sha256sum entire-graph_* > checksums.txt)
           test "$(wc -l < dist/checksums.txt)" -eq 5
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/entire-graph_*
+      - name: Verify build provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for asset in dist/entire-graph_*; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
       # The publish job downloads artifacts only, so the release notes need the
       # repository checked out to read CHANGELOG.md.
       - uses: actions/checkout@v7.0.1

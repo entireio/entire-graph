@@ -462,9 +462,34 @@ precedence and the script writes only the `.sig` file.
 The script does not publish artifacts. The GitHub `release` workflow builds and
 verifies five platform archives. A manual workflow run on a branch only validates
 them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
+
 Release notes come from the tag's `CHANGELOG.md` section when one exists, and
 fall back to auto-generated commit notes otherwise, which is the path nightly
 prereleases take.
+
+Linux archives need glibc 2.28 or later on amd64 and arm64. That covers
+RHEL 8 and 9 and their rebuilds, Debian 12 and Ubuntu 22.04. The workflow
+builds them in a Rocky Linux 8 container. `scripts/release-glibc.sh`
+fails the build when either binary has a strong reference to a newer glibc
+symbol. Optional newer symbols, which load only when present, are allowed.
+
+The workflow checks every archive before it publishes. A fresh runner per
+platform, without the build toolchain, unpacks the archive and runs
+`scripts/release-smoke.sh`. That script answers one query through the
+companion, both as unpacked and as a host-only installation. It also requires
+a query to fail when the companion cannot load. `scripts/release-distro-smoke.sh`
+repeats the check for each Linux archive in Rocky Linux 8 and 9,
+Debian 12 and Ubuntu 22.04 containers. Run either script locally on a
+downloaded archive. The container check needs Docker.
+
+The publish job attests build provenance for each archive with GitHub
+artifact attestations, and verifies the attestations before upload. Check a
+download with the GitHub CLI:
+
+```sh
+gh attestation verify entire-graph_<version>_linux_amd64.tar.gz --repo entireio/entire-graph
+```
+
 ## Graph health
 
 `entire graph health` always reports indexing health, including `ok`. The default
