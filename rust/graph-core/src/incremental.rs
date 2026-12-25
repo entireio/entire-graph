@@ -292,6 +292,23 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
             field(&mut context, &f.content);
         }
     }
+    // A package can change its canonical file without gaining or losing a
+    // declaration. Index that choice under the last identifier of the import
+    // path, which is present in the caller's spelling set even on a miss.
+    // Sorting makes collisions (e.g. two packages named util) deterministic.
+    let mut targets: Vec<_> = crate::edges::go_targets(inv).into_iter().collect();
+    targets.sort_unstable();
+    for (spec, i) in targets {
+        let key = spec
+            .rsplit(|c: char| !unicode_ident::is_xid_continue(c))
+            .find(|s| !s.is_empty());
+        let bucket = match key {
+            Some(name) => env.names.entry(name.to_owned()).or_default(),
+            None => &mut env.shared,
+        };
+        field(bucket, spec.as_bytes());
+        field(bucket, inv.files[i].path.as_bytes());
+    }
     for (dir, package) in env.packages {
         field(&mut env.shared, dir.as_bytes());
         field(&mut env.shared, package.as_bytes());
@@ -364,6 +381,8 @@ impl Plan {
             context,
             fallback,
         } = self;
+        // Same initial allowance as maxExtractionBytes in internal/sem/index_extraction.go.
+        // This estimates retained rows and sketches. Go checks encoded bytes separately.
         let remaining = Arc::new(AtomicUsize::new(192 << 20));
         for (f, input) in inv.files.iter_mut().filter(|f| replayable(f)).zip(inputs) {
             let Some(Inputs {
@@ -417,7 +436,16 @@ fn lookup_names_for_source(content: &[u8], symbols: &[crate::model::Symbol]) -> 
             words.insert(name);
         }
     }
-    words.into_iter().map(str::to_owned).collect()
+    let mut result = Vec::with_capacity(words.len());
+    for word in words {
+        if let std::borrow::Cow::Owned(normalized) = crate::unicode::nfc(word) {
+            if normalized != word {
+                result.push(normalized);
+            }
+        }
+        result.push(word.to_owned());
+    }
+    result
 }
 
 // A registration in another file can suppress a generic route literal even

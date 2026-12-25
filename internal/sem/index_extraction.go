@@ -44,6 +44,9 @@ type declarationFrames struct {
 }
 
 const extractionVersion = "v2-" + IdentityRevision
+
+// Keep in step with Plan::apply in rust/graph-core/src/incremental.rs.
+// The companion bounds capture memory and the host caps serialized payloads.
 const maxExtractionBytes = 192 << 20
 
 func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opts ProviderSnapshotOptions) *indexExtraction {

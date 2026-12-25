@@ -79,6 +79,7 @@ fn append_evidence(edge: &mut Relation, item: Evidence) {
 }
 mod js_maps;
 mod modules;
+pub(crate) use modules::go_targets;
 mod python;
 mod python_modules;
 pub(crate) mod routes;

@@ -478,3 +478,43 @@ func TestIndexResolutionOverflowExcludesWholeFile(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexResolutionPackageTarget(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	write(t, repo, "go.mod", "module example.com/m\n")
+	write(t, repo, "main.go", "package app\nimport _ \"example.com/m/pkg\"\n")
+	write(t, repo, "pkg/b.go", "package pkg\n")
+	step := func(msg, target string, cold bool) {
+		t.Helper()
+		ancestorTestCommit(t, repo, msg)
+		fresh := t.TempDir()
+		var stats IndexResolutionStats
+		opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexResolution: &stats}
+		snap, hit, err := PreindexProviderSnapshot(t.Context(), repo, "packages", opts, dir)
+		if err != nil || hit || stats.ResolutionFallback != cold {
+			t.Fatalf("%s hit=%v stats=%+v err=%v", msg, hit, stats, err)
+		}
+		var got string
+		for _, r := range snap.Relations {
+			if r.Type == "IMPORTS" && strings.HasSuffix(r.FromID, ":file:main.go") {
+				got = r.ToID
+			}
+		}
+		if !strings.HasSuffix(got, ":file:pkg/"+target) {
+			t.Fatalf("%s import target=%q, want %s", msg, got, target)
+		}
+		opts.ForceRebuild = true
+		if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "packages", opts, fresh); err != nil {
+			t.Fatal(err)
+		}
+		compareIndexWithForce(t, dir, fresh)
+	}
+	step("base", "b.go", true)
+	write(t, repo, "pkg/a.go", "package pkg\n")
+	step("earlier package member", "a.go", false)
+	git(t, repo, "rm", "pkg/a.go")
+	write(t, repo, "pkg/aaa_test.go", "package pkg\n")
+	step("prefer non-test member", "b.go", false)
+}
