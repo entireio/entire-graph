@@ -1,0 +1,16 @@
+<task-notification>
+<task-id>bihhsoww3</task-id>
+<tool-use-id>toolu_01XCGwSLqs9fa2RWDovhE1cB</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ddbce07d-85f2-4989-9d5c-9c72640288f9/tasks/bihhsoww3.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 5057cde2" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3533 (URGENT; head 5057cde2). The cold reviewer ran 77 adversarial pairs through the built binary: PowerShell hid nothing; all whole-intent cases hold; your two open findings are dismissed. Markdown hides a real change in 4 pairs: three findings, all must change (a hidden real change is the worst outcome this command has):
+- 01MAN7NR4ZY5 (HIGH): a file starting with a UTF-8 BOM: the reader misses a fence or front matter on the first line, so an edit inside that fence reports nothing.
+- 01MAN7NTEJ3F (HIGH): assumed front matter that contains a fence opener (`---`, a fence, `---`) hides the edit to the comment line that follows.
+- 01MAN7NX3223 (MEDIUM): text equal to the placeholder (byte 0x04 + `<!---->`) keys the same as a comment.
+Fix the CLASS, not the three instances, using the fail-safe rule from #3452: the Markdown tokenizer returns "not exact" (byte comparison) for anything it does not read exactly. Concretely: handle the BOM (and add the same BOM test for PowerShell and for every other tokenizer that reads a first line: if any fails, fix it here and say so); front matter only when it is unambiguous, otherwise not exact; no in-band placeholder that file content can equal (use an out-of-band representation such as a span list, or fall back when the sentinel byte occurs). Then look for siblings yourself before the reviewer does: other leading bytes (form feed, zero-width space, CRLF before the first fence), front matter with `...` terminator or TOML `+++`, a file that is only front matter, sentinel-like control bytes anywhere. Each gets a test that runs END TO END through the built binary from files on disk (helper-only tests are not evidence) and asserts the change IS reported. Update the fall-back list in `docs/commands.md`. Corpus goldens only by cause. Merge `origin/main` only on conflict; no `IdentityRevision` change. Resolve the three findings naming the commit; fix further real agent findings with a test. Stay until green (all checks passed, 0 open findings, three gating agents false, no conflict).
+Report (at most 10 lines): RESULT; head; the rule in two sentences; siblings found; tests end to end; findings; the three gating agent rows.
