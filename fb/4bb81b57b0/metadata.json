@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "fb4bb81b57b0",
+  "strategy": "manual-commit",
+  "branch": "codex/3583-objc-selectors",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/full_calls/objc.rs",
+    "rust/graph-core/src/syntax/objc.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/fb/4bb81b57b0/0/metadata.json",
+      "transcript": "/fb/4bb81b57b0/0/full.jsonl",
+      "compact_transcript": "/fb/4bb81b57b0/0/transcript.jsonl",
+      "content_hash": "/fb/4bb81b57b0/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 21278,
+    "cache_read_tokens": 6871757,
+    "output_tokens": 15252,
+    "api_call_count": 13
+  },
+  "redaction": {
+    "replacements": 14,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 12,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "c375819534c68b29a8772c8a32abd27878e47aa6"
+  ]
+}
