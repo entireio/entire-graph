@@ -1,0 +1,65 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "5be1ea254b34",
+  "session_id": "01a2ae13-0cc1-79f0-a89d-db17cd0d9b3f",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T21:16:20.159871Z",
+  "branch": "codex/faster-tests-and-smaller-release",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "internal/cli/cli_rev2_decl_test.go",
+    "internal/cli/search_exact_name_nameline_test.go",
+    "internal/cli/testmain_unix_test.go",
+    "internal/corpus/testdata/README.md",
+    "internal/corpus/testdata/calls.txt",
+    "internal/sem/cache_key.go",
+    "internal/sem/declaration_line_policy_test.go",
+    "internal/sem/search_verify.go",
+    "internal/sem/search_verify_tiers_test.go",
+    "internal/sem/sem_rev2_decl_test.go",
+    "internal/sem/testmain_unix_test.go",
+    "internal/testenv/companion.go",
+    "internal/testenv/companion_other.go",
+    "internal/testenv/companion_test.go",
+    "tools/ci-bench/windows-production/settings.darwin-arm64.json",
+    "tools/ci-bench/windows-production/settings.linux-amd64.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "5982632e7989",
+  "previous_checkpoint_id": "05a088d60dd7",
+  "checkpoint_transcript_start": 8498,
+  "transcript_lines_at_start": 8498,
+  "compact_transcript_start": 1169,
+  "token_usage": {
+    "input_tokens": 92233,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12995516,
+    "output_tokens": 27028,
+    "api_call_count": 85
+  },
+  "session_token_usage": {
+    "input_tokens": 1651380,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 139736972,
+    "output_tokens": 405774,
+    "api_call_count": 1023
+  },
+  "redaction": {
+    "replacements": 187,
+    "layers": {
+      "betterleaks": 288,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 8,
+      "credentialed_uri": 72,
+      "entropy": 126,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 10
+  }
+}
