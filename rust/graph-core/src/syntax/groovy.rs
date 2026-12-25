@@ -5,7 +5,46 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 fn masked(src: &[u8]) -> Vec<u8> {
-    super::receiver_code::groovy_masked(src)
+    let mut out = src.to_vec();
+    let mut i = 0;
+    while i < src.len() {
+        let rest = &src[i..];
+        let (op, close): (&[u8], &[u8]) = if rest.starts_with(b"//") {
+            (b"//", b"\n")
+        } else if rest.starts_with(b"/*") {
+            (b"/*", b"*/")
+        } else if rest.starts_with(b"$/") {
+            (b"$/", b"/$")
+        } else if rest.starts_with(b"'''") || (rest.len() >= 3 && rest[..3] == [34; 3]) {
+            (&rest[..3], &rest[..3])
+        } else if matches!(rest[0], 39 | 34) {
+            (&rest[..1], &rest[..1])
+        } else if rest[0] == b'/'
+            && trim(&out[..i])
+                .last()
+                .is_some_and(|b| matches!(*b, b'=' | b'(' | b',' | b'['))
+        {
+            (b"/", b"/")
+        } else {
+            i += 1;
+            continue;
+        };
+        let start = i;
+        i += op.len();
+        while i < src.len() && !src[i..].starts_with(close) {
+            if src[i] == b'\\' && i + 1 < src.len() && src[i + 1] != b'\n' {
+                i += 1
+            }
+            i += 1
+        }
+        i = (i + close.len()).min(src.len());
+        for b in &mut out[start..i] {
+            if *b != b'\n' {
+                *b = b' '
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {

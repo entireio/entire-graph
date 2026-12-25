@@ -11,16 +11,13 @@ use super::*;
 pub(crate) fn supported(language: &str) -> bool {
     matches!(
         language,
-        "Ruby" | "Python" | "Swift" | "Kotlin" | "Scala" | "Julia" | "PHP" | "Groovy"
+        "Ruby" | "Python" | "Swift" | "Kotlin" | "Scala" | "Julia" | "PHP"
     )
 }
 
 pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
     if !supported(language) {
         return None;
-    }
-    if language == "Groovy" {
-        return Some(groovy(src));
     }
     let (lang, grammar) = grammar_for(language, path, false, false)?;
     let masked: std::borrow::Cow<[u8]> = match lang {
@@ -59,201 +56,6 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
-}
-
-// Groovy has no grammar here, so its own lexer decides: comments, strings,
-// slashy and dollar-slashy strings and `~/regex/` are blanked, while the code
-// of an interpolation (`${...}` in a double-quoted, triple-double-quoted,
-// slashy or dollar-slashy string) stays and is lexed the same way. A
-// safe-navigation or spread mark (`?.`, `*.`) reads as the plain operator.
-fn groovy(src: &[u8]) -> Vec<u8> {
-    let mut out = src.to_vec();
-    groovy_code(src, 0, &mut out, false, 0, true);
-    out
-}
-
-/// Groovy source with comments and every string literal blanked, offsets
-/// and line breaks unchanged: the one Groovy lexer, shared with the
-/// declaration scan in `syntax/groovy.rs`.
-pub(crate) fn groovy_masked(src: &[u8]) -> Vec<u8> {
-    let mut out = src.to_vec();
-    groovy_code(src, 0, &mut out, false, 0, false);
-    out
-}
-
-// Words after which `/` begins a slashy string, not a division.
-fn groovy_keyword(word: &[u8]) -> bool {
-    matches!(
-        word,
-        b"return"
-            | b"in"
-            | b"case"
-            | b"assert"
-            | b"throw"
-            | b"else"
-            | b"yield"
-            | b"def"
-            | b"new"
-            | b"and"
-            | b"or"
-            | b"not"
-            | b"instanceof"
-    )
-}
-
-// Interpolations nested deeper than this are blanked rather than lexed.
-const GROOVY_NESTING: usize = 32;
-
-// Whether a `/` at `i` opens a slashy string. The declaration scan
-// (`keep` false) keeps the opener rule it has always had: only after `=`,
-// `(`, `,` or `[` in the code so far. Top-level calls read the token
-// context: after anything but an operand.
-fn slashy(keep: bool, operand: bool, rest: &[u8], out: &[u8], i: usize) -> bool {
-    if !keep {
-        return trim(&out[..i])
-            .last()
-            .is_some_and(|b| matches!(*b, b'=' | b'(' | b',' | b'['));
-    }
-    !operand && !rest.starts_with(b"/=")
-}
-
-// Lexes code from `i`; inside an interpolation it stops after the brace
-// that closes it and returns the position after it. With `keep` false every
-// string is blanked whole (interpolations included) and operators are left
-// as written, for the Groovy declaration scan.
-
-fn groovy_code(
-    src: &[u8],
-    mut i: usize,
-    out: &mut [u8],
-    interpolation: bool,
-    level: usize,
-    keep: bool,
-) -> usize {
-    // Whether the previous token is an operand, after which `/` divides.
-    let mut operand = false;
-    let mut depth = 0usize;
-    while i < src.len() {
-        let rest = &src[i..];
-        let start = i;
-        let c = src[i];
-        if rest.starts_with(b"//") || (rest.starts_with(b"#!") && i == 0) {
-            while i < src.len() && src[i] != b'\n' {
-                i += 1;
-            }
-            blank(out, start, i);
-            continue;
-        }
-        if rest.starts_with(b"/*") {
-            i = find(src, i + 2, b"*/").map_or(src.len(), |e| e + 2);
-            blank(out, start, i);
-            continue;
-        }
-        let literal: Option<(&[u8], &[u8], bool)> = if rest.starts_with(b"$/") {
-            Some((b"$/", b"/$", true))
-        } else if rest.starts_with(b"'''") {
-            Some((b"'''", b"'''", false))
-        } else if rest.starts_with(b"\"\"\"") {
-            Some((b"\"\"\"", b"\"\"\"", true))
-        } else if c == b'\'' {
-            Some((b"'", b"'", false))
-        } else if c == b'"' {
-            Some((b"\"", b"\"", true))
-        } else if c == b'/' && slashy(keep, operand, rest, out, i) {
-            Some((b"/", b"/", true))
-        } else {
-            None
-        };
-        if let Some((open, close, gstring)) = literal {
-            i = groovy_string(
-                src,
-                i + open.len(),
-                close,
-                gstring && keep,
-                out,
-                start,
-                level,
-            );
-            operand = true;
-            continue;
-        }
-        if interpolation {
-            match c {
-                b'{' => depth += 1,
-                b'}' if depth == 0 => {
-                    blank(out, i, i + 1);
-                    return i + 1;
-                }
-                b'}' => depth -= 1,
-                _ => {}
-            }
-        }
-        if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' {
-            let word = i;
-            while i < src.len()
-                && (src[i].is_ascii_alphanumeric() || src[i] == b'_' || src[i] == b'$')
-            {
-                i += 1;
-            }
-            operand = !groovy_keyword(&src[word..i]);
-            continue;
-        }
-        // A postfix `++` or `--` leaves an operand, as in `i++ / 2`.
-        if operand && matches!(c, b'+' | b'-') && src.get(i + 1) == Some(&c) {
-            i += 2;
-            continue;
-        }
-        if keep && matches!(c, b'?' | b'*') && src.get(i + 1) == Some(&b'.') {
-            out[i] = b' ';
-        }
-        if !c.is_ascii_whitespace() {
-            // A closing brace ends an operand too, as in
-            // `xs.sum { it } / xs.size()`.
-            operand = matches!(c, b')' | b']' | b'}');
-        }
-        i += 1;
-    }
-    i
-}
-
-// Blanks a string from `start` (its opening delimiter) to its closing
-// delimiter, keeping the code of its interpolations; returns the position
-// after it.
-fn groovy_string(
-    src: &[u8],
-    mut i: usize,
-    close: &[u8],
-    gstring: bool,
-    out: &mut [u8],
-    start: usize,
-    level: usize,
-) -> usize {
-    let gstring = gstring && level < GROOVY_NESTING;
-    blank(out, start, i);
-    while i < src.len() && !src[i..].starts_with(close) {
-        if src[i] == b'\\' && close != b"/$" {
-            blank(out, i, (i + 2).min(src.len()));
-            i += 2;
-            continue;
-        }
-        if gstring && src[i..].starts_with(b"${") {
-            blank(out, i, i + 2);
-            i = groovy_code(src, i + 2, out, true, level + 1, true);
-            continue;
-        }
-        blank(out, i, i + 1);
-        i += 1;
-    }
-    let end = (i + close.len()).min(src.len());
-    blank(out, i.min(src.len()), end);
-    end
-}
-
-fn find(src: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    src.get(from..)?
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|p| p + from)
 }
 
 // A byte of a member operator in code: `.`, `&.`, `?.`, `::`, `->`, `?->`.
@@ -485,19 +287,10 @@ mod tests {
         let depth = 6000;
         let src = format!("x = {}1{}\nw.go()\n", "(".repeat(depth), ")".repeat(depth));
         let ruby = format!("x = {}1{}\nW.go\n", "[".repeat(depth), "]".repeat(depth));
-        let groovy = format!(
-            "println {}1{}\nW.go()\n",
-            "\"${".repeat(depth),
-            "}\"".repeat(depth)
-        );
         std::thread::Builder::new()
             .stack_size(1 << 20)
             .spawn(move || {
-                for (lang, path, text) in [
-                    ("Python", "a.py", &src),
-                    ("Ruby", "a.rb", &ruby),
-                    ("Groovy", "a.groovy", &groovy),
-                ] {
+                for (lang, path, text) in [("Python", "a.py", &src), ("Ruby", "a.rb", &ruby)] {
                     let out = super::read(path, lang, text.as_bytes());
                     assert!(out.is_some_and(|o| o.len() == text.len()), "{lang}");
                 }

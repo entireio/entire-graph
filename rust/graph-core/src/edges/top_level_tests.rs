@@ -989,50 +989,6 @@ fn swift_multiline_string_blanks_only_itself() {
 }
 
 #[test]
-fn groovy_lexer_keeps_gstring_code_and_drops_strings_and_regexes() {
-    let methods = widget_methods("    static void mNN() {}\n");
-    let lib = format!("class Widget {{\n{methods}}}\n");
-    let (_, rows) = snapshot(&[
-        ("Lib.groovy", lib.as_str()),
-        (
-            "run.groovy",
-            "println \"${Widget.m01()}\"\nWidget.m02()\ndef b = '''Widget.m03()'''\ndef c = ~/Widget.m04()/\n// Widget.m05()\n/* Widget.m06() */\ndef d = 'Widget.m08()'\nWidget?.m07()\n",
-        ),
-    ]);
-    let got = file_targets(&rows, "run.groovy");
-    for want in ["m01", "m02", "m07"] {
-        assert!(got.iter().any(|t| t.ends_with(want)), "{want}: {got:?}");
-    }
-    for none in ["m03", "m04", "m05", "m06", "m08"] {
-        assert!(!got.iter().any(|t| t.ends_with(none)), "{none}: {got:?}");
-    }
-}
-
-#[test]
-fn groovy_interpolations_are_lexed_and_slashy_strings_follow_tokens() {
-    let methods = widget_methods("    static void mNN() {}\n");
-    let lib = format!("class Widget {{\n{methods}}}\n");
-    let (_, rows) = snapshot(&[
-        ("Lib.groovy", lib.as_str()),
-        (
-            "s.groovy",
-            // m01: in a slashy string's interpolation; m02: in a
-            // dollar-slashy one; m03: a string inside an interpolation; m04:
-            // a slashy string after `return`; m05: a call after a nested
-            // string's `}`; m06: division, then a call (the control).
-            "println(/${Widget.m01()}/)\nprintln($/${Widget.m02()}/$)\nprintln(\"${x ?: 'Widget.m03()'}\")\nreturn /Widget.m04()/\nprintln(\"${'}'} ${Widget.m05()}\")\nn = 4 / 2; Widget.m06()\n",
-        ),
-    ]);
-    let got = file_targets(&rows, "s.groovy");
-    for want in ["m01", "m02", "m05", "m06"] {
-        assert!(got.iter().any(|t| t.ends_with(want)), "{want}: {got:?}");
-    }
-    for none in ["m03", "m04"] {
-        assert!(!got.iter().any(|t| t.ends_with(none)), "{none}: {got:?}");
-    }
-}
-
-#[test]
 fn swift_spaced_comparison_and_multiline_interpolation_give_no_edge() {
     let (_, rows) = snapshot(&[
         (
@@ -1050,37 +1006,6 @@ fn swift_spaced_comparison_and_multiline_interpolation_give_no_edge() {
     let got = file_targets(&rows, "main.swift");
     assert!(!got.iter().any(|t| t == "Box.make"), "{got:?}");
     assert!(!got.iter().any(|t| t == "Widget.m01"), "{got:?}");
-}
-
-#[test]
-fn groovy_division_after_a_closure_is_not_a_slashy_string() {
-    let (inv, rows) = snapshot(&[
-        ("Lib.groovy", "class Widget { static void m02() {} }\n"),
-        (
-            "s.groovy",
-            "def avg = xs.sum { it } / xs.size()\nWidget.m02()\n// a / note\nclass Later {\n  def m() { 1 }\n}\n",
-        ),
-    ]);
-    // The declarations after the division are still read, at their lines.
-    let later = symbol(&inv, "local/unit:Groovy:s.groovy:class:Later")
-        .unwrap_or_else(|| panic!("{:#?}", inv.files));
-    assert_eq!((later.start_line, later.end_line), (4, 6));
-    assert!(calls(&rows, "file:s.groovy", "Widget.m02"), "{rows:#?}");
-}
-
-#[test]
-fn groovy_division_after_a_postfix_increment_is_not_a_slashy_string() {
-    let (inv, rows) = snapshot(&[
-        ("Lib.groovy", "class Widget { static void m02() {} }\n"),
-        (
-            "s.groovy",
-            "def n = i++ / 2\nWidget.m02()\nclass Later {\n  def m() { 1 }\n}\n",
-        ),
-    ]);
-    let later = symbol(&inv, "local/unit:Groovy:s.groovy:class:Later")
-        .unwrap_or_else(|| panic!("{:#?}", inv.files));
-    assert_eq!((later.start_line, later.end_line), (3, 5));
-    assert!(calls(&rows, "file:s.groovy", "Widget.m02"), "{rows:#?}");
 }
 
 #[test]
@@ -1113,4 +1038,20 @@ fn static_block_does_not_run_the_functions_it_declares() {
     assert!(!calls(&rows, block, "function:helper"), "{rows:#?}");
     // Control: the initializer's own call stays with the block.
     assert!(calls(&rows, block, "function:boot"), "{rows:#?}");
+}
+
+#[test]
+fn groovy_top_level_receiver_calls_are_left_to_follow_up() {
+    // Groovy has no grammar here and is outside this trail: its top level
+    // gets no receiver edges, as on main.
+    let (_, rows) = snapshot(&[
+        ("Lib.groovy", "class Widget { static void m02() {} }\n"),
+        ("run.groovy", "Widget.m02()\n"),
+    ]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.from_id == "file:run.groovy" && r.to_id.ends_with("Widget.m02")),
+        "{rows:#?}"
+    );
 }
