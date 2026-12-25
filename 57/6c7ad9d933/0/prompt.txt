@@ -1,0 +1,21 @@
+Stop the work. Analyze what you have been doing for hours with no progress. Race testing was never relevant here.
+
+---
+
+Is the trail green and ready to be merged?
+
+---
+
+What is the performance improvement since we started the work?
+
+---
+
+That's good enough. Check for approval and merge #3590 if all gates are green. No more benchmarks.
+
+---
+
+Check again for approval and merge #3590 if all gates are green.
+
+---
+
+Resolve the conflicts with main, push, and merge #3590 once all gates are green. No more benchmarks.
