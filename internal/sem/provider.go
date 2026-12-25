@@ -54,6 +54,12 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 58: ArkTS (.ets) and Luau files the TypeScript or Lua grammar
+	// rejects are read through their dialect grammars, so their declarations
+	// are recovered whole: an ArkTS struct is a class with its members, and a
+	// Luau local function is `helper` rather than `helper<T>`. A Lua local
+	// function takes its name from its identifier node.
+	//
 	// Revision 56: Gradle task registrations use the declared task name and
 	// task kind instead of a synthetic register function.
 	//
@@ -256,7 +262,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "56"
+	IdentityRevision     = "58"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

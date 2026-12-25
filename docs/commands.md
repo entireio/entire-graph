@@ -89,7 +89,7 @@ default**; `--head` switches to the committed tree.
 | `def` | Declarations, fields, and methods for one or more names. Defaults to text. |
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
-| `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
+| `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings, and the files that import the symbol when any do. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names
@@ -149,6 +149,47 @@ to `I:hit`/`I:miss` under a tight byte budget and potentially omitting it under
 an extreme cap. `query --format text` and `explain` report no cache state.
 `explain` alone skips the per-user fallback cache directory. See the
 [operations cache guide](operations.md#cache).
+
+### Package dependencies
+
+Each dependency declared in `package.json`, `Cargo.toml`, `pyproject.toml`,
+`pom.xml` and `go.mod` is a symbol of kind `dependency`. It sits on the
+manifest line that declares it, and its signature holds the section and the
+version constraint as written, for example `devDependencies: jest 29`,
+`dependencies: json (package serde_json) 1` or
+`require: golang.org/x/sync v0.7.0 (indirect)`. `impact` on such a record
+lists its importers, the files that import the package:
+
+```sh
+entire graph impact --repo . --symbol react --kind dependency
+```
+
+`--kind dependency` is often needed: the generic key record of a JSON or TOML
+manifest has the same name on the same line. An import is linked to the
+nearest manifest that declares the package. npm looks in every enclosing
+`package.json`. A Maven module also looks in the parent POM its `<parent>`
+names (`<relativePath>`, by default `../pom.xml`; none with `<relativePath/>`). A crate, a Python
+project and a Go module use only their own manifest. Cargo matches the
+dependency key, so renamed and `workspace = true` dependencies resolve. Python
+names are compared after PEP 503 normalization. An import that resolves to a module of the
+repository links only to a path dependency (Poetry `path` or a
+`[tool.uv.sources]` `path`) whose directory contains that module. Go takes the longest required
+module path that prefixes the import. Maven needs a `groupId` that prefixes the
+imported package and narrows to one artifact. An import of a class in another module of
+the repository links to the dependency that names that module's own `groupId`
+and `artifactId`, with `${project.groupId}` read as the declaring module's own. When no rule decides, there is no
+link: `import yaml` is not linked to `PyYAML`. A dependency record with no
+importers is not proof that nothing uses the package. A dependency declared with a local
+path (Cargo or Poetry `path`, a `[tool.uv.sources]` `path`, npm `file:` or
+`link:`, a go.mod `replace` by a local directory) links only when that
+directory holds the ecosystem's manifest and, for an import resolved to a file
+of the repository, contains that file. A path outside the repository links nothing; an npm
+tarball (`file:pkg-1.0.0.tgz`) is linked by name. A versioned `replace` applies
+only to that version. Maven `${...}` references in a
+dependency are read from the module's coordinates and the `<properties>` of the
+module and its parents; one that cannot be read matches nothing. A manifest its parser
+rejects is reported as an `E_PARSE_ERROR` partial failure and has no
+dependency records. Registries and lockfiles are not read.
 
 ### Dependency paths and tests
 

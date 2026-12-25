@@ -1054,10 +1054,14 @@ mod tests {
         assert!(languages::for_path("other.mod").is_none());
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
-        assert_eq!(symbols.len(), 1);
+        // The module, then its one required dependency.
+        assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].kind, "module");
         assert_eq!(symbols[0].name, "example.org/~user/a.b");
         assert_eq!(symbols[0].start_line, 2);
+        assert_eq!(symbols[1].kind, "dependency");
+        assert_eq!(symbols[1].name, "example.org/dep");
+        assert_eq!(symbols[1].start_line, 3);
     }
 
     #[test]
@@ -1262,7 +1266,12 @@ mod tests {
 
     #[test]
     fn dialect_recovery_keeps_symbols_and_reports_failure() {
+        // Valid Luau is read through its projection onto Lua.
         let inv = fixture("lib.luau", "function keep() end\nlocal x: number = 42\n");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        // Invalid source keeps its recovered symbols and its failure.
+        let inv = fixture("lib.luau", "function keep() end\nlocal x: = 42\n");
         assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
         assert!(inv
             .failures

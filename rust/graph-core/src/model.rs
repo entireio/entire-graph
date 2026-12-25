@@ -143,6 +143,9 @@ pub(crate) mod lazy_facts {
 pub struct File {
     #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
+    // The dialect projection the relation scans read, computed once.
+    #[serde(skip)]
+    pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
     #[serde(skip)]
     pub(crate) resolution_frame: Vec<u8>,
     #[serde(skip)]

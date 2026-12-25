@@ -4,6 +4,8 @@ mod boundaries;
 mod c;
 #[cfg(test)]
 mod declaration_tests;
+#[cfg(test)]
+mod dialect_tests;
 mod dotnet;
 mod edges;
 mod encoding;
@@ -13,6 +15,7 @@ mod hcl;
 mod incremental;
 mod inventory;
 mod legacy;
+mod manifests;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -451,11 +454,13 @@ fn resolve_with_sites(
     // Every profile that resolves calls marks Rust test scopes: without them a
     // test in an inline #[cfg(test)] module reads as a production caller.
     let mut rust_tests = edges::rust_tests::Scopes::new(inv);
+    let mut dependencies = manifests::Links::new(inv);
     let mut observe = |r: Relation| {
         if full {
             bridges.observe(&r)
         }
         rust_tests.observe(&r);
+        dependencies.observe(&r);
         emit(r)
     };
     symbols::structural(inv, &mut observe);
@@ -515,6 +520,8 @@ fn resolve_with_sites(
     if full {
         bridges.finish(inv, &mut emit);
     }
+    // After every pass that emits imports, before the passes that follow.
+    dependencies.finish(inv, &mut emit);
     // Ahead of the naming-convention TESTS pass: when both relate one pair,
     // the scope-evidenced relation is the one kept, so the test stays marked.
     rust_tests.finish(&mut emit);
