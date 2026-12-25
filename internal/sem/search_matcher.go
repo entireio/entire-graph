@@ -105,21 +105,26 @@ func (matcher *searchTermMatcher) buildFailures() {
 func (matcher searchTermMatcher) match(text string) []bool {
 	found := make([]bool, matcher.termCount)
 	scanText := text
-	folded := ""
+	var views []string
 	if !asciiString(text) {
 		scanText = strings.ToLower(text)
-		// An accent-free term (`impot`) names accented text (`impôt`).
-		folded = searchFoldedText(scanText)
+		// Decomposed text matches a term in composed form, and an
+		// accent-free term (`impot`) names accented text (`impôt`).
+		views = searchTextViews(scanText)
 	}
-	if remaining := matcher.scan(scanText, found, matcher.termCount); folded != "" {
-		matcher.scan(folded, found, remaining)
+	remaining := matcher.scan(scanText, found, matcher.termCount)
+	for _, view := range views {
+		remaining = matcher.scan(view, found, remaining)
 	}
 	if len(matcher.fallback) > 0 {
 		lower := strings.ToLower(text)
 		for _, fallback := range matcher.fallback {
-			if !found[fallback.index] && (strings.Contains(lower, fallback.term) ||
-				folded != "" && strings.Contains(folded, fallback.term)) {
-				found[fallback.index] = true
+			if found[fallback.index] {
+				continue
+			}
+			found[fallback.index] = strings.Contains(lower, fallback.term)
+			for _, view := range views {
+				found[fallback.index] = found[fallback.index] || strings.Contains(view, fallback.term)
 			}
 		}
 	}

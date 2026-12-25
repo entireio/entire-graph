@@ -35,8 +35,11 @@ var searchModuleEntryStems = []string{"__init__", "index", "mod"}
 // and the module paths they name by dotted path, lowercased. A word names a
 // file when its extension is one a language claims (`billing.py`,
 // `app/billing.py`); it names a module when it is two or more identifiers
-// joined by dots and names no file (`pkg.util.strings`).
-func searchQueryNamedPaths(tokens []string) (files, modules []string) {
+// joined by dots and names no file (`pkg.util.strings`), unless it is
+// written as a call (`SegmentInfos.replace()`, one of dottedCalls): that
+// names a member, not a module.
+func searchQueryNamedPaths(tokens, dottedCalls []string) (files, modules []string) {
+tokens:
 	for _, token := range tokens {
 		token = strings.ToLower(strings.Trim(token, ".:/-"))
 		token = strings.TrimPrefix(token, "./")
@@ -46,6 +49,11 @@ func searchQueryNamedPaths(tokens []string) (files, modules []string) {
 		if _, known := languageForPath(token); known && path.Ext(token) != "" {
 			files = appendUnique(files, token)
 			continue
+		}
+		for _, call := range dottedCalls {
+			if token == call || strings.HasSuffix(token, "."+call) {
+				continue tokens
+			}
 		}
 		if module, ok := DottedModulePath(token); ok {
 			modules = appendUnique(modules, module)

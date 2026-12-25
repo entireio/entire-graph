@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Queries in any script, end to end: every case runs the CLI entry point on a
@@ -192,22 +194,76 @@ func TestDefAnyScriptResolution(t *testing.T) {
 	}
 }
 
-// impact and neighbors resolve the same names without asking to disambiguate.
+// impact and neighbors resolve the same names to the same one definition.
 func TestImpactAndNeighborsPreferExactCaseAndCode(t *testing.T) {
 	repo := newRiskScopeRepo(t, anyScriptRepoFiles)
-	for _, args := range [][]string{
-		{"impact", "--repo", repo, "--format", "json", "--symbol", "render_page"},
-		{"impact", "--repo", repo, "--format", "json", "--symbol", "parser"},
-		{"neighbors", "--repo", repo, "--format", "json", "--symbol", "Parser"},
-		{"neighbors", "--repo", repo, "--format", "json", "--symbol", "impot"},
+	type symbol struct {
+		Name     string `json:"name"`
+		Kind     string `json:"kind"`
+		FilePath string `json:"file_path"`
+	}
+	for _, tc := range []struct {
+		verb, name string
+		want       symbol
+	}{
+		{"impact", "render_page", symbol{"render_page", "function", "app/render.py"}},
+		{"impact", "parser", symbol{"parser", "function", "app/parser.py"}},
+		{"impact", "Parser", symbol{"Parser", "class", "app/parser.py"}},
+		{"neighbors", "Parser", symbol{"Parser", "class", "app/parser.py"}},
+		{"neighbors", "impot", symbol{"impôt", "function", "app/tax.py"}},
+		{"neighbors", "render_page", symbol{"render_page", "function", "app/render.py"}},
 	} {
-		out, err := runCLIInRepo(t, repo, args...)
+		out, err := runCLIInRepo(t, repo, tc.verb, "--repo", repo, "--format", "json", "--symbol", tc.name)
 		if err != nil {
-			t.Errorf("%v: %v\n%s", args, err, out)
+			t.Errorf("%s %s: %v\n%s", tc.verb, tc.name, err, out)
 			continue
 		}
-		if strings.Contains(out, `"disambiguation_required":true`) {
-			t.Errorf("%v asked to disambiguate:\n%s", args, out)
+		var response struct {
+			Focus   *symbol `json:"focus"`
+			Matches []struct {
+				Symbol symbol `json:"symbol"`
+			} `json:"matches"`
+		}
+		if err := json.Unmarshal([]byte(out), &response); err != nil {
+			t.Fatalf("%s %s JSON: %v\n%s", tc.verb, tc.name, err, out)
+		}
+		var got []symbol
+		if response.Focus != nil {
+			got = append(got, *response.Focus)
+		}
+		for _, match := range response.Matches {
+			got = append(got, match.Symbol)
+		}
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("%s %s resolved to %+v, want only %+v", tc.verb, tc.name, got, tc.want)
+		}
+	}
+}
+
+// A name written with combining marks is the same name as its precomposed
+// spelling, and an accent-free query finds a capitalised accented name
+// through Git's preselection (--head) as well as through the full scan.
+func TestQueryDecomposedAndCapitalisedAccents(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"app/cafe.py":    "def cafe\u0301(order):\n    total = order.total()\n    return round(total, 2)\n\n\ndef caf(x):\n    return x\n",
+		"app/quality.py": "def Qualité(score):\n    graded = score * 10\n    return round(graded, 1)\n",
+		"app/other.py":   "def unrelated(value):\n    return value\n",
+	})
+	for _, head := range []bool{false, true} {
+		for _, tc := range []struct{ query, symbol, file string }{
+			{"cafe\u0301", "cafe\u0301", "app/cafe.py"},
+			{"caf\u00e9", "cafe\u0301", "app/cafe.py"},
+			{"qualite", "Qualité", "app/quality.py"},
+			{"caf", "caf", "app/cafe.py"},
+		} {
+			got, err := queryFirstResult(t, repo, head, tc.query)
+			if err != nil {
+				t.Errorf("query %q (head=%v): %v", tc.query, head, err)
+				continue
+			}
+			if norm.NFC.String(got.SymbolName) != norm.NFC.String(tc.symbol) || got.FilePath != tc.file {
+				t.Errorf("query %q (head=%v): first result %q in %s, want %q in %s", tc.query, head, got.SymbolName, got.FilePath, tc.symbol, tc.file)
+			}
 		}
 	}
 }

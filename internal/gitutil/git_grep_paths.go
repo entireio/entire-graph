@@ -217,3 +217,13 @@ func compactGrepPaths(paths []string, selected map[string]bool, tree []string) [
 func GrepPatternPathsInFiles(ctx context.Context, repo, treeish string, patterns, files []string) ([]string, error) {
 	return grepTreePathsInFilesMatching(ctx, repo, treeish, patterns, files, false, true, grepPathBatchBytes(), "-E")
 }
+
+// GrepTextPathsCaseSensitiveInFiles returns which of files in treeish (the
+// tracked working tree when treeish is empty) hold one of the fixed strings,
+// compared byte for byte, leaving out files Git classifies as binary, with the
+// batching and the empty-inventory contract of GrepTreePathsInFiles. Like
+// GrepTreePathsCaseSensitiveIncludingBinaryInFiles it accepts patterns that
+// are not UTF-8.
+func GrepTextPathsCaseSensitiveInFiles(ctx context.Context, repo, treeish string, patterns, files []string) ([]string, error) {
+	return grepTreePathsInFilesMatching(ctx, repo, treeish, patterns, files, true, true, grepPathBatchBytes())
+}

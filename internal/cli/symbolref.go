@@ -637,8 +637,10 @@ type symbolMatchTier int
 const (
 	symbolMatchExact symbolMatchTier = iota
 	symbolMatchCaseInsensitive
-	symbolMatchSeparatorInsensitive
+	// symbolMatchModulePath ranks above the name rungs below it: a dotted
+	// path that names a module file is an address, not a spelling.
 	symbolMatchModulePath
+	symbolMatchSeparatorInsensitive
 	symbolMatchTokenSubset
 	symbolMatchSubstring
 )
@@ -1029,8 +1031,8 @@ func fuzzyKindLabel(fuzzy bool, tier symbolMatchTier) string {
 // how well something matched.
 func symbolMatchTierFromLabel(label string) symbolMatchTier {
 	for _, tier := range []symbolMatchTier{
-		symbolMatchCaseInsensitive, symbolMatchSeparatorInsensitive,
-		symbolMatchModulePath, symbolMatchTokenSubset, symbolMatchSubstring,
+		symbolMatchCaseInsensitive, symbolMatchModulePath, symbolMatchSeparatorInsensitive,
+		symbolMatchTokenSubset, symbolMatchSubstring,
 	} {
 		if tier.label() == label {
 			return tier

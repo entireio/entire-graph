@@ -98,20 +98,29 @@ func storeContextTokens(task string) []string {
 	})
 	seen := make(map[string]struct{}, len(fields))
 	var tokens []string
+	keep := func(token string) {
+		if asciiString(token) && len(token) < 3 || utf8.RuneCountInString(token) < 2 {
+			return
+		}
+		if _, ok := storeContextStopwords[token]; ok {
+			return
+		}
+		if _, ok := seen[token]; ok {
+			return
+		}
+		seen[token] = struct{}{}
+		tokens = append(tokens, token)
+	}
+	// Words first, segments in the slots left, so a long sentence in an
+	// unspaced script cannot crowd out an identifier typed after it.
 	for _, field := range fields {
-		for _, token := range append([]string{field}, searchUnspacedSegments(field)...) {
-			if asciiString(token) && len(token) < 3 || utf8.RuneCountInString(token) < 2 {
-				continue
-			}
-			if _, ok := storeContextStopwords[token]; ok {
-				continue
-			}
-			if _, ok := seen[token]; ok {
-				continue
-			}
-			seen[token] = struct{}{}
-			tokens = append(tokens, token)
-			if len(tokens) == 16 {
+		if keep(field); len(tokens) == 16 {
+			return tokens
+		}
+	}
+	for _, field := range fields {
+		for _, segment := range searchUnspacedSegments(field) {
+			if keep(segment); len(tokens) == 16 {
 				return tokens
 			}
 		}
@@ -207,14 +216,14 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		lowerQualified := strings.ToLower(qualified)
 		lowerPath := strings.ToLower(filePath)
 		foldedName, foldedQualified := FoldLatinAccents(lowerName), FoldLatinAccents(lowerQualified)
-		// Token weight scales with token length: in "render the widget name",
+		// Token weight scales with token length in characters: in "render the widget name",
 		// "render" and "widget" are the content words and "name" matches half
 		// the corpus — a flat per-slot score let one generic exact-name hit
 		// outrank a symbol matching every content word (caught by the fixture
 		// pin: a `Name` field beat `RenderWidget`).
 		score := 0.0
 		for _, token := range tokens {
-			weight := float64(len(token))
+			weight := float64(utf8.RuneCountInString(token))
 			switch {
 			case lowerName == token || foldedName == token:
 				score += 4 * weight

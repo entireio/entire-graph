@@ -102,12 +102,14 @@ func TestSearchMatcherFoldsAccentsInText(t *testing.T) {
 
 func TestSearchQueryNamedPaths(t *testing.T) {
 	t.Parallel()
-	files, modules := searchQueryNamedPaths(searchQueryWordPattern.FindAllString("what does billing.py do in pkg.util.strings, and SegmentInfos.replace() or v1.2 or e.g.", -1))
+	query := "what does billing.py do in pkg.util.strings, and SegmentInfos.replace() or v1.2 or e.g."
+	files, modules := searchQueryNamedPaths(searchQueryWordPattern.FindAllString(query, -1), dottedCallMentionsIn(query))
 	if !slices.Equal(files, []string{"billing.py"}) {
 		t.Errorf("files = %q", files)
 	}
 	// Dotted words are module paths only by shape; a file must still match.
-	if !slices.Contains(modules, "pkg/util/strings") || slices.Contains(modules, "v1/2") {
+	// A call names a member, not a module.
+	if !slices.Contains(modules, "pkg/util/strings") || slices.Contains(modules, "v1/2") || slices.Contains(modules, "segmentinfos/replace") {
 		t.Errorf("modules = %q", modules)
 	}
 	q := searchQuery{namedFiles: files, namedModules: modules}
@@ -120,7 +122,7 @@ func TestSearchQueryNamedPaths(t *testing.T) {
 		"src/pkg/util/strings.py":      true,
 		"pkg/util/strings/__init__.py": true,
 		"pkg/util/strings_test.py":     false,
-		"segmentinfos/replace.java":    true,
+		"segmentinfos/replace.java":    false,
 	} {
 		if got := searchQueryNamesPath(q, strings.ToLower(path)); got != want {
 			t.Errorf("searchQueryNamesPath(%q) = %v, want %v", path, got, want)
@@ -134,9 +136,33 @@ func TestSearchAccentTolerantPatternsSpellEveryAccent(t *testing.T) {
 	if len(patterns) == 0 || !strings.Contains(patterns[0], "ô") || !strings.Contains(patterns[0], "Ô") {
 		t.Fatalf("patterns = %q", patterns)
 	}
-	for _, prefix := range searchLatinAccentPrefixes() {
-		if !strings.Contains(string("ôÔ̂"), prefix) && prefix == "" {
-			t.Fatalf("empty prefix in %q", searchLatinAccentPrefixes())
+	// Every accented spelling starts with one of the scanned prefixes.
+	for _, spelling := range []string{"ô", "Ô", "o\u0302", "ǰ", "ṩ", "\u212a"} {
+		found := false
+		for _, prefix := range searchLatinAccentPrefixes() {
+			found = found || strings.Contains(spelling, prefix)
 		}
+		if !found {
+			t.Errorf("no prefix of %q in %q", spelling, searchLatinAccentPrefixes())
+		}
+	}
+	// A letter without accented forms still matches in either case.
+	if patterns := searchAccentTolerantPatterns(buildSearchQuery("qualite")); len(patterns) == 0 || !strings.HasPrefix(patterns[0], "(q|Q)") {
+		t.Errorf("patterns = %q", patterns)
+	}
+}
+
+func TestStoreContextTokensKeepWordsBeforeSegments(t *testing.T) {
+	t.Parallel()
+	tokens := storeContextTokens("请修复在加载用户配置文件时发生的空指针异常问题 loadUserConfig")
+	if !slices.Contains(tokens, "loaduserconfig") || len(tokens) > 16 {
+		t.Fatalf("tokens = %q", tokens)
+	}
+	if !slices.Contains(tokens, "加载") {
+		t.Fatalf("segments missing: %q", tokens)
+	}
+	// ASCII tasks keep their tokens.
+	if got := storeContextTokens("render the widget name"); !slices.Equal(got, []string{"render", "widget", "name"}) {
+		t.Fatalf("tokens = %q", got)
 	}
 }

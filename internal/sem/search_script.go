@@ -90,6 +90,24 @@ func searchFoldedText(lower string) string {
 	return ""
 }
 
+// searchTextViews returns the spellings of lowered text a query term is also
+// compared with, beside the text itself: the text in Normalization Form C,
+// as query terms are, and the text with the accents on its Latin letters
+// removed. A view equal to the text is left out, so ASCII text has none.
+func searchTextViews(lower string) []string {
+	if asciiString(lower) {
+		return nil
+	}
+	var views []string
+	if !norm.NFC.IsNormalString(lower) {
+		views = append(views, norm.NFC.String(lower))
+	}
+	if folded := searchFoldedText(lower); folded != "" {
+		views = append(views, folded)
+	}
+	return views
+}
+
 // searchUnspacedLetter reports whether r belongs to a script written without
 // spaces between words.
 func searchUnspacedLetter(r rune) bool {
@@ -214,20 +232,33 @@ func searchLatinAccentLiterals() []string {
 }
 
 // searchQueryFoldsAccents reports whether some term could match text only
-// once its accents are removed: a term of Latin letters, typed by the caller
-// rather than inferred.
+// once its accents are removed (searchAccentFoldTerms names them).
 func searchQueryFoldsAccents(q searchQuery) bool {
+	return len(searchAccentFoldTerms(q)) > 0
+}
+
+// searchAccentFoldTerms returns the terms an accented spelling can stand
+// for: ASCII terms of three or more characters, two of them letters, that
+// the caller wrote rather than ones inferred (abbreviations, inflections and
+// fragments weigh less than 1). A shorter term matches too much accented text
+// to be worth a scan of its own.
+func searchAccentFoldTerms(q searchQuery) []string {
+	var terms []string
 	for _, term := range q.terms {
-		if q.inferredAbbreviations[term] {
+		if q.inferredAbbreviations[term] || q.weights[term] < 1 || len(term) < 3 || !asciiString(term) {
 			continue
 		}
-		for _, r := range term {
-			if r < utf8.RuneSelf && unicode.IsLetter(r) || unicode.Is(unicode.Latin, r) {
-				return true
+		letters := 0
+		for index := 0; index < len(term); index++ {
+			if character := lowerASCII(term[index]); character >= 'a' && character <= 'z' {
+				letters++
 			}
 		}
+		if letters >= 2 {
+			terms = append(terms, term)
+		}
 	}
-	return false
+	return terms
 }
 
 var (
@@ -237,8 +268,8 @@ var (
 )
 
 // searchAccentTolerantPatterns returns POSIX extended expressions, one per
-// term of ASCII letters the caller typed, that match the term in any case
-// with any accents on its letters: each letter may be written as an accented
+// searchAccentFoldTerms term, that match the term in any case with any
+// accents on its letters: each letter may be written as an accented
 // precomposed letter that folds to it, and may be followed by combining marks.
 // Terms are taken in query order until the expressions would exceed
 // maxSearchGitAliasPatternBytes.
@@ -260,14 +291,11 @@ func searchAccentTolerantPatterns(q searchQuery) []string {
 	})
 	var patterns []string
 	bytes := 0
-	for _, term := range q.terms {
-		if q.inferredAbbreviations[term] || !asciiString(term) {
-			continue
-		}
+	for _, term := range searchAccentFoldTerms(q) {
 		var pattern strings.Builder
 		for index := 0; index < len(term); index++ {
 			character := lowerASCII(term[index])
-			if len(searchLatinLetterVariants[character]) == 0 {
+			if character < 'a' || character > 'z' {
 				pattern.WriteString(regexp.QuoteMeta(term[index : index+1]))
 				continue
 			}

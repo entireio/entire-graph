@@ -1805,14 +1805,15 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	applySearchBoilerplatePrior(candidates, q)
 	sortSearchCandidates(candidates)
 	candidates = collapseNearDuplicateCandidates(candidates)
-	liftNamedSearchCandidates(candidates, q)
-	sortSearchCandidates(candidates)
 	if options.Ranking == "graph" {
 		stats.Ranking, err = rerankSearchCandidates(ctx, candidates, q, snapshot, graph, options.RankingComponents)
 		if err != nil {
 			return SearchResponse{}, err
 		}
 	}
+	// After every reordering, so no later score mix undoes it.
+	liftNamedSearchCandidates(candidates, q)
+	sortSearchCandidates(candidates)
 	// The prose unit of retrieval is the SECTION, and which section a region belongs to is decided
 	// from the document's headings — not from whether the region happens to carry a symbol of its
 	// own, which is true only for regions that matched a heading LINE. See attachProseSectionUnits.
@@ -2910,7 +2911,7 @@ func preselectSearchFiles(
 		accented := make(chan markedScan, 1)
 		if searchQueryFoldsAccents(q) {
 			go func() {
-				paths, err := gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, source.commit, searchLatinAccentPrefixes(), source.paths)
+				paths, err := gitutil.GrepTextPathsCaseSensitiveInFiles(ctx, source.absRepo, source.commit, searchLatinAccentPrefixes(), source.paths)
 				accented <- markedScan{paths, err}
 			}()
 		} else {
@@ -3198,7 +3199,7 @@ func preselectSearchFiles(
 			// on its text, which the matcher folds (search_script.go).
 			if searchQueryFoldsAccents(q) {
 				var accented []string
-				accented, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, searchLatinAccentPrefixes(), source.paths)
+				accented, grepErr = gitutil.GrepTextPathsCaseSensitiveInFiles(ctx, source.absRepo, "", searchLatinAccentPrefixes(), source.paths)
 				var pending []string
 				for _, filePath := range accented {
 					// A file the term scan sampled already has its evidence.
@@ -5092,9 +5093,14 @@ func searchQueryTermMatches(q searchQuery, text, lower, term string) bool {
 	if strings.Contains(lower, term) {
 		return true
 	}
-	// An accent-free term (`impot`) names accented text (`impôt`).
-	folded := searchFoldedText(lower)
-	return folded != "" && strings.Contains(folded, term)
+	// Decomposed text matches a term in composed form, and an accent-free
+	// term (`impot`) names accented text (`impôt`).
+	for _, view := range searchTextViews(lower) {
+		if strings.Contains(view, term) {
+			return true
+		}
+	}
+	return false
 }
 
 // Use the same inflection routes for retrieval and name coverage, including
@@ -7032,7 +7038,8 @@ func buildSearchQuery(query string) searchQuery {
 	}
 	rawLower := strings.ToLower(strings.TrimSpace(query))
 	wordSequence := searchQueryWordSequence(rawLower)
-	namedFiles, namedModules := searchQueryNamedPaths(searchQueryWordPattern.FindAllString(query, -1))
+	dottedCalls := dottedCallMentionsIn(query)
+	namedFiles, namedModules := searchQueryNamedPaths(searchQueryWordPattern.FindAllString(query, -1), dottedCalls)
 	return searchQuery{
 		raw:                   query,
 		rawLower:              rawLower,
@@ -7046,7 +7053,7 @@ func buildSearchQuery(query string) searchQuery {
 		wordSequence:          wordSequence,
 		matchableWords:        matchableQueryWords(wordSequence, termSet, nil),
 		identifierTokens:      identifierTokens,
-		dottedCallMentions:    dottedCallMentionsIn(query),
+		dottedCallMentions:    dottedCalls,
 		typedTokens:           rawTokens,
 		namedFiles:            namedFiles,
 		namedModules:          namedModules,
@@ -7269,6 +7276,9 @@ func morphologicalSearchTerms(term string) []string {
 }
 
 func searchUnicodeTokenVariants(raw string) []string {
+	// Composed, as the query is (buildSearchQuery), so a name written with
+	// combining marks yields the same tokens as its precomposed spelling.
+	raw = norm.NFC.String(raw)
 	variants := []string{strings.ToLower(raw)}
 	for _, segment := range strings.FieldsFunc(raw, func(character rune) bool {
 		return !unicode.IsLetter(character) && !unicode.IsDigit(character) && !unicode.IsMark(character)
@@ -7418,11 +7428,15 @@ func countSearchAliases(counts map[string]int, q searchQuery, tokens []string) {
 
 func textMatchesSearchQuery(q searchQuery, text string) bool {
 	lower := strings.ToLower(text)
-	folded := searchFoldedText(lower)
+	views := append([]string{lower}, searchTextViews(lower)...)
 	for _, term := range q.terms {
-		if !q.inferredAbbreviations[term] &&
-			(strings.Contains(lower, term) || folded != "" && strings.Contains(folded, term)) {
-			return true
+		if q.inferredAbbreviations[term] {
+			continue
+		}
+		for _, view := range views {
+			if strings.Contains(view, term) {
+				return true
+			}
 		}
 	}
 	if len(q.aliasTokens) > 0 {
