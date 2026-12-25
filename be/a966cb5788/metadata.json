@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "bea966cb5788",
+  "strategy": "manual-commit",
+  "branch": "codex/3496-release-provenance-glibc",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "scripts/release-smoke.sh"
+  ],
+  "sessions": [
+    {
+      "metadata": "/be/a966cb5788/0/metadata.json",
+      "transcript": "/be/a966cb5788/0/full.jsonl",
+      "compact_transcript": "/be/a966cb5788/0/transcript.jsonl",
+      "content_hash": "/be/a966cb5788/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 3686,
+    "cache_read_tokens": 720222,
+    "output_tokens": 1642,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "4816f7ae06afd457e3b3859fee7c4af741aa44ec"
+  ]
+}
