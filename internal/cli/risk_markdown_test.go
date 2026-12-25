@@ -9,7 +9,7 @@ import (
 func TestMdCodeEscapesFencesAndPipes(t *testing.T) {
 	for input, want := range map[string]string{
 		"Target":     "`Target`",
-		"a|b":        "`a\\|b`",
+		"a|b":        "`a|b`",
 		"x`y":        "``x`y``",
 		"`edge":      "`` `edge ``",
 		"":           "` `",
@@ -19,6 +19,12 @@ func TestMdCodeEscapesFencesAndPipes(t *testing.T) {
 		if got := mdCode(input); got != want {
 			t.Errorf("mdCode(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestMdCellEscapesPipes(t *testing.T) {
+	if got := mdCell("a|b`c"); got != "``a\\|b`c``" {
+		t.Errorf("mdCell = %q", got)
 	}
 }
 

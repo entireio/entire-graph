@@ -19,6 +19,9 @@ const riskMarkdownMaxBytes = 60000
 // so a single pathological identifier cannot crowd out the rest.
 const riskMarkdownValueRunes = 200
 
+// riskMarkdownTruncationNoteBytes bounds the "Summary truncated" line.
+const riskMarkdownTruncationNoteBytes = 160
+
 // riskMarkdownTextRunes caps one sentence of prose, which can quote values.
 const riskMarkdownTextRunes = 1000
 
@@ -98,7 +101,7 @@ func writeRiskMarkdown(out io.Writer, report riskReport) error {
 			if entry.Generated {
 				change += " (generated)"
 			}
-			fmt.Fprintf(&table, "| %s %s | %s | %s | %s | %s | %s | %s |\n", riskIcon(entry.Level), riskLabel(entry.Level), mdCode(entry.Name), change, mdCode(riskEntryLocation(entry)), callers, consumers, tests)
+			fmt.Fprintf(&table, "| %s %s | %s | %s | %s | %s | %s | %s |\n", riskIcon(entry.Level), riskLabel(entry.Level), mdCell(entry.Name), change, mdCell(riskEntryLocation(entry)), callers, consumers, tests)
 		}
 		if more := len(report.Entries) - riskMarkdownTableRows; more > 0 {
 			fmt.Fprintf(&table, "\n%d more entit%s not shown.\n", more, pluralY(more))
@@ -167,11 +170,13 @@ func writeRiskMarkdown(out io.Writer, report riskReport) error {
 	add("<sub>Entire Graph risk report. Graph counts are static evidence and can be incomplete; the level is the tool's inference from them.</sub>\n")
 
 	var body strings.Builder
+	footer := chunks[len(chunks)-1]
 	for i, chunk := range chunks {
 		last := i == len(chunks)-1
-		if !last && body.Len()+len(chunk)+1 > riskMarkdownMaxBytes-200 {
+		// Keep room for the truncation note and the footer after any chunk.
+		if !last && body.Len()+len(chunk)+1+riskMarkdownTruncationNoteBytes+len(footer) > riskMarkdownMaxBytes {
 			fmt.Fprintf(&body, "_Summary truncated: %d more section%s did not fit in one comment. Run `entire graph risk` for the full report._\n\n", len(chunks)-1-i, plural(len(chunks)-1-i))
-			body.WriteString(chunks[len(chunks)-1])
+			body.WriteString(footer)
 			break
 		}
 		body.WriteString(chunk)
@@ -234,12 +239,21 @@ func capRunes(value string, limit int) string {
 	return value
 }
 
-// mdCode renders value as an inline code span. The fence is one backtick
-// longer than the longest run inside, and a pipe is escaped so the span
-// cannot end a table cell (GFM honours \| inside a code span in a table).
-// Inside a code span GitHub does not turn @name or #1 into links.
+// mdCell renders value as a code span inside a table cell. A pipe is
+// escaped so the span cannot end the cell; GFM removes that backslash inside
+// a table, but anywhere else it would show, so only cells use mdCell.
+func mdCell(value string) string {
+	return codeSpan(strings.ReplaceAll(mdValue(value), "|", "\\|"))
+}
+
+// mdCode renders value as an inline code span. Inside a code span GitHub
+// does not turn @name or #1 into links.
 func mdCode(value string) string {
-	value = strings.ReplaceAll(mdValue(value), "|", "\\|")
+	return codeSpan(mdValue(value))
+}
+
+// codeSpan fences value with one backtick more than its longest run.
+func codeSpan(value string) string {
 	if value == "" {
 		return "` `"
 	}
