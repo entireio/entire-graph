@@ -816,9 +816,14 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
+	// Hashing the companion is independent of Git setup. Its once-only
+	// result (including any error) is consumed by both cache keys below.
+	digestDone := make(chan struct{})
+	go func(digest func() ([]byte, error)) { defer close(digestDone); _, _ = digest() }(options.engineDigest)
 	// Resolve HEAD, repository identity and both cache keys under one
 	// setup receipt. Source preparation still validates its own Git inputs.
 	setup, err := WithGitMetadataValidationForSetup(ctx, absRepo)
+	<-digestDone
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
@@ -831,6 +836,7 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// It also sweeps stale staging files unconditionally (see noteIndexCacheVersionUse).
 	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
 	repositoryKey := repoKey(setup, absRepo)
+	options.indexScope = cacheCheckoutScope(absRepo, setup)
 	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, setup)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
@@ -1117,7 +1123,10 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 	cache.Profile = options.Profile
 	cache.MaxParseBytes = options.MaxParseBytes
 	cache.Worktree = options.Worktree
-	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	cache.RepoScope = options.indexScope
+	if cache.RepoScope == "" {
+		cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	}
 	cache.Snapshot = snapshot
 	cache.ByteOrderMarksRecorded = true
 	for _, file := range snapshot.Files {
@@ -1641,6 +1650,9 @@ func searchSnapshotKeyForSchema(schemaVersion, absRepo, repositoryKey, providerV
 // can address the entry an earlier build wrote for the same tree.
 func searchSnapshotKeyForVersions(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, contexts ...context.Context) (string, error) {
 	return searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree, options, func() string {
+		if options.indexScope != "" {
+			return options.indexScope
+		}
 		return cacheCheckoutScope(absRepo, contexts...)
 	})
 }

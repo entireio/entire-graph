@@ -3,6 +3,7 @@ package sem
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"reflect"
@@ -10,11 +11,11 @@ import (
 )
 
 // encodePersistedCacheValue keeps the ordinary cache codec for all fields
-// except the two disk-backed slices. Both the streaming and legacy JSON
+// except the two large or disk-backed slices. Both the streaming and legacy JSON
 // codecs write exactly one trailing newline after each value.
 func encodePersistedCacheValue(w io.Writer, value any) error {
 	cache, ok := value.(cachedSearchSnapshot)
-	if !ok || !cache.indexSpool.active() {
+	if !ok || (!cache.indexSpool.active() && (cache.publication == nil || len(cache.Snapshot.Relations) < 4096)) {
 		return encodeCacheValue(w, value)
 	}
 	out := bufio.NewWriterSize(w, 1<<16)
@@ -47,8 +48,8 @@ func (s *indexSpool) writeObject(w *bufio.Writer, v reflect.Value) error {
 		if options == "omitempty" && (value.IsZero() || ((value.Kind() == reflect.Slice || value.Kind() == reflect.Map) && value.Len() == 0)) {
 			continue
 		}
-		if err := s.ctx.Err(); err != nil {
-			return err
+		if s.active() && s.ctx.Err() != nil {
+			return s.ctx.Err()
 		}
 		if !first {
 			if err := w.WriteByte(','); err != nil {
@@ -64,9 +65,17 @@ func (s *indexSpool) writeObject(w *bufio.Writer, v reflect.Value) error {
 		case "Snapshot":
 			err = s.writeObject(w, value)
 		case "Symbols":
-			err = s.writeArray(w, s.symbols, s.symbolRows)
+			if s.active() {
+				err = s.writeArray(w, s.symbols, s.symbolRows)
+			} else {
+				err = writeIndexSlice(w, value.Interface().([]SymbolRecord))
+			}
 		case "Relations":
-			err = s.writeArray(w, s.refs.n, func(visit func([]byte) error) error { return s.relations(s.ctx, visit) })
+			if s.active() {
+				err = s.writeArray(w, s.refs.n, func(visit func([]byte) error) error { return s.relations(s.ctx, visit) })
+			} else {
+				err = writeIndexSlice(w, value.Interface().([]RelationRecord))
+			}
 		default:
 			err = encodeCacheValue(indexFieldWriter{w}, value.Interface())
 		}
@@ -112,8 +121,8 @@ func (s *indexSpool) writeArray(w *bufio.Writer, count int, rows func(func([]byt
 func (s *indexSpool) symbolRows(visit func([]byte) error) error {
 	reader := bufio.NewReaderSize(io.NewSectionReader(s.file, 0, s.symbolEnd), 1<<20)
 	for range s.symbols {
-		if err := s.ctx.Err(); err != nil {
-			return err
+		if s.active() && s.ctx.Err() != nil {
+			return s.ctx.Err()
 		}
 		data, err := reader.ReadSlice('\n')
 		if err == bufio.ErrBufferFull {
@@ -133,4 +142,42 @@ func (s *indexSpool) symbolRows(visit func([]byte) error) error {
 		}
 	}
 	return nil
+}
+
+// Serialize bounded runs of already reduced rows. Only the ordered consumer
+// writes to gzip, so worker scheduling cannot affect the cache digest.
+func writeIndexSlice[T any](out *bufio.Writer, rows []T) error {
+	const batch = 128
+	if len(rows) <= batch {
+		return encodeCacheValue(indexFieldWriter{out}, rows)
+	}
+	if err := out.WriteByte('['); err != nil {
+		return err
+	}
+	type result struct {
+		buf bytes.Buffer
+		err error
+	}
+	err := runIndexedPipeline(context.Background(), (len(rows)+batch-1)/batch, min(4, defaultProviderWorkerCount()), func(_ context.Context, i int) result {
+		var r result
+		r.err = encodeCacheValue(&r.buf, rows[i*batch:min(len(rows), (i+1)*batch)])
+		return r
+	}, func(i int, r result) error {
+		if r.err != nil {
+			return r.err
+		}
+		if i > 0 {
+			if err := out.WriteByte(','); err != nil {
+				return err
+			}
+		}
+		// encodeCacheValue writes an array and one trailing newline.
+		data := r.buf.Bytes()
+		_, err := out.Write(data[1 : len(data)-2])
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return out.WriteByte(']')
 }

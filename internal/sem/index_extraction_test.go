@@ -395,3 +395,25 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 	}
 	compareIndexWithForce(t, dir, fresh)
 }
+
+// A large preindex uses the same JSON envelope and row bytes as the
+// ordinary cache. Include HTML-sensitive characters and a short final run.
+func TestIndexBatchedEncoding(t *testing.T) {
+	cache := cachedSearchSnapshot{publication: &storePublication{}, CacheVersion: "test"}
+	for i := range 4131 {
+		if i%2 == 0 {
+			cache.Snapshot.Symbols = append(cache.Snapshot.Symbols, SymbolRecord{ID: fmt.Sprint(i), Signature: "List<T> & ok"})
+		}
+		cache.Snapshot.Relations = append(cache.Snapshot.Relations, RelationRecord{FromID: fmt.Sprint(i), ToID: "<callee>&", Type: "CALLS", Evidence: []Evidence{{Detail: "func(a < b)\nλ"}}})
+	}
+	var ordinary, batched bytes.Buffer
+	if err := encodeCacheValue(&ordinary, cache); err != nil {
+		t.Fatal(err)
+	}
+	if err := encodePersistedCacheValue(&batched, cache); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(ordinary.Bytes(), batched.Bytes()) {
+		t.Fatalf("batched JSON diverged (%d vs %d bytes)", batched.Len(), ordinary.Len())
+	}
+}

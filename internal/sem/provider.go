@@ -771,6 +771,7 @@ type ProviderSnapshotOptions struct {
 	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
 	IndexFilesReused *int
 	IndexResolution  *IndexResolutionStats
+	indexScope       string
 	IndexMisses      *[]IndexMiss
 	extraction       *indexExtraction
 	overlay          *bodyOverlay
@@ -1840,10 +1841,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		return err
 	}
 	// A full pack is immutable after validation. Read and verify it during
-	// Git inventory setup when there is ample headroom. A bounded build
-	// still chooses its spool before opening any extraction cache.
+	// Git inventory setup when there is ample headroom. If the listing
+	// selects spooling, discard the pack without replacing it.
 	var loaded chan struct{}
-	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && membudget.Growth() > 8*maxExtractionBytes {
+	growth := membudget.Growth()
+	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (growth == 0 || growth > 2*maxExtractionBytes) {
 		loaded = make(chan struct{})
 		go func() { defer close(loaded); c.start() }()
 	}
@@ -1864,6 +1866,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	}
 	if options.indexSpool != nil {
 		options.indexSpool.start(len(sc.paths))
+		if loaded != nil && options.indexSpool.active() {
+			options.extraction.previous, options.extraction.next = nil, nil
+		}
 	}
 	fileProgressEvery := len(sc.paths) / 100
 	if fileProgressEvery < 1 {
@@ -2568,7 +2573,12 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	if !options.Worktree && headErr == nil {
 		committedRevision = commit
 	}
+	indexReaders := 0
+	if options.extraction != nil {
+		indexReaders = providerWorkersForBudget(defaultProviderWorkerCount(), resolveMaxParseBytes(options.MaxParseBytes), membudget.Growth())
+	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
+		indexReaders:     indexReaders,
 		ignoreFiles:      options.IgnoreFiles,
 		includeFiles:     options.IncludeFiles,
 		cachePolicy:      options.cachePolicy,
@@ -14462,6 +14472,7 @@ func externalParts(id string) (string, string) {
 
 // sourceOptions are the listing and reading bounds openSource enforces.
 type sourceOptions struct {
+	indexReaders int
 	ignoreFiles  []string
 	includeFiles []string
 	cachePolicy  *capturedIgnorePolicy
@@ -14536,6 +14547,18 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		if err != nil {
 			return openedSource{}, err
 		}
+		// Preserve the unfiltered tree for negative manifest probes, including
+		// excluded manifests and symlinks. The filtered paths below are mutated.
+		var listed map[string]bool
+		if options.indexReaders > 0 {
+			listed = make(map[string]bool, len(paths)+len(links))
+			for _, p := range paths {
+				listed[p] = true
+			}
+			for _, link := range links {
+				listed[link.Path] = true
+			}
+		}
 		vendorRules, err := headVendorIgnoreRules(ctx, repo, committedRevision, paths, ignores)
 		if err != nil {
 			return openedSource{}, err
@@ -14574,11 +14597,41 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// file has no record at all and the snapshot drops it for being NAMED
 		// with a newline.
 		fallback := newFallbackOversizeRegistry(repo, committedRevision, maxReadBytes)
-		batch.SetOversizePrefixSelector(func(path string) bool {
-			_, known := fallback.route.forPath(path)
-			return !known
-		})
+		// Each cat-file stream serializes request/response pairs. Distribute
+		// the ordered inventory across bounded readers of the same revision.
+		// Always take oversized metadata from the reader that read the path.
+		batches := []*gitutil.BatchFileReader{batch}
+		var shard map[string]int
+		if count := min(options.indexReaders, len(paths)/256); count > 1 {
+			extra := make([]*gitutil.BatchFileReader, count-1)
+			var start sync.WaitGroup
+			for i := range extra {
+				start.Go(func() { extra[i], _ = gitutil.NewBatchFileReader(ctx, repo, committedRevision) })
+			}
+			start.Wait()
+			for _, other := range extra {
+				if other != nil {
+					other.SetMaxBytes(maxReadBytes)
+					batches = append(batches, other)
+				}
+			}
+		}
+		if len(batches) > 1 {
+			shard = make(map[string]int, len(paths))
+			for i, p := range paths {
+				shard[p] = i % len(batches)
+			}
+		}
+		for _, reader := range batches {
+			reader.SetOversizePrefixSelector(func(path string) bool {
+				_, known := fallback.route.forPath(path)
+				return !known
+			})
+		}
 		read := func(path string) (string, bool) {
+			if listed != nil && !listed[path] && gitutil.IsCanonicalGitTreePath(path) {
+				return "", false
+			}
 			if !batch.IsPathSafe(path) {
 				// The batch protocol is line based, so a newline-bearing Git
 				// path needs the exact-object bounded reader. Sharing it across
@@ -14608,7 +14661,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 				}
 				return result.Content, true
 			}
-			content, ok, err := batch.ReadFile(path)
+			content, ok, err := batches[shard[path]].ReadFile(path)
 			if err != nil || !ok {
 				return "", false
 			}
@@ -14618,7 +14671,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			if over, ok := fallback.lookup(ctx, path); ok {
 				return over, true
 			}
-			blob, ok := batch.TakeOversizeBlob(path)
+			blob, ok := batches[shard[path]].TakeOversizeBlob(path)
 			if !ok {
 				return oversizeFile{}, false
 			}
@@ -14637,7 +14690,11 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return content, true
 		}
 		closeReaders := func() error {
-			return errors.Join(batch.Close(), limited.Close())
+			err := limited.Close()
+			for _, reader := range batches {
+				err = errors.Join(err, reader.Close())
+			}
+			return err
 		}
 		aliases, skipped := resolveTreeLinks(links, paths, ignores, vendored, read, skipped)
 		prime := func(paths []string) error {

@@ -94,7 +94,7 @@ func (c *indexExtraction) start() {
 
 // The payloads are already wire frames. A single bounded read and slices
 // into that buffer avoid a base64 round trip for every unchanged relation.
-// A truncated field rejects the pack; the per-file checksum is checked at use.
+// A truncated field rejects the pack; each frame is verified before reuse.
 func readExtractionPack(data []byte) map[string]declarationFrames {
 	result := make(map[string]declarationFrames)
 	for len(data) > 0 {
