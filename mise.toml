@@ -25,6 +25,16 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./internal/corpus"
 
+# Rewrite the worker-order stream expectations under
+# internal/sem/testdata/streams and nothing else. Every file a change does
+# not touch is rewritten byte for byte, so git diff shows only the fixtures
+# the change touched. Extra arguments reach go test, e.g. -run '^TestX$'.
+[tasks."update:streams"]
+description = "Regenerate the stream expectations the current engine produces"
+depends = ["build:rust"]
+env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "go test -count=1 -timeout 30m ./internal/sem -update-streams"
+
 [tasks.vet]
 description = "Run go vet"
 run = "go vet ./..."

@@ -146,10 +146,13 @@ records only the expectation has (`-`) and only the stream has (`+`).
 `TestStreamExpectationsHaveTests` fails when a file under
 `testdata/streams` belongs to no test in the package. Review the output
 before accepting a change. `-update-streams` rewrites only the stream
-expectations of the tests that run, so the first command below records every
-fixture a change touches and leaves the rest unchanged; add `-run` with the
-printed pattern to record one. `-update` also rewrites them, together with
-the other golden files, as in the second command.
+expectations of the tests that run. `mise run update:streams` builds the
+companion and runs the whole package with it, so it records every fixture a
+change touches and rewrites the rest byte for byte; arguments after `--`
+reach `go test`, so the printed `-run` pattern records one fixture. The
+first command below is the same without mise. `-update` also rewrites the
+stream expectations, together with the other golden files, as in the second
+command.
 
 ```sh
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem -update-streams
