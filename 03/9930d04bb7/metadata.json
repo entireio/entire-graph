@@ -2,7 +2,7 @@
   "cli_version": "0.14.2-nightly.202612240615.360fff117",
   "checkpoint_id": "039930d04bb7",
   "strategy": "manual-commit",
-  "checkpoints_count": 3,
+  "checkpoints_count": 4,
   "files_touched": [
     "CHANGELOG.md",
     "docs/language-support.md",
@@ -49,22 +49,28 @@
       "transcript": "/03/9930d04bb7/2/full.jsonl",
       "content_hash": "/03/9930d04bb7/2/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/03/9930d04bb7/3/metadata.json",
+      "transcript": "/03/9930d04bb7/3/full.jsonl",
+      "content_hash": "/03/9930d04bb7/3/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 910467,
+    "input_tokens": 1204764,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 13891397,
-    "output_tokens": 151362,
-    "api_call_count": 129
+    "cache_read_tokens": 17530675,
+    "output_tokens": 193829,
+    "api_call_count": 153
   },
   "redaction": {
-    "replacements": 1,
+    "replacements": 2,
     "layers": {
       "betterleaks": 1,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 0,
+      "credential_value": 1,
       "credentialed_uri": 0,
       "entropy": 0,
       "key_context": 0,
