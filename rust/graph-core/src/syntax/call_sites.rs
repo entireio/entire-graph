@@ -316,6 +316,7 @@ static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
 pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
         Language::Clojure | Language::Go => true,
+        Language::Ruby => src.windows(3).any(|s| s == b"def"),
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
         Language::Php => src.windows(3).any(|s| s == b"..."),
@@ -381,6 +382,14 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                         b"comment" | b"quote" | b"clojure.core/comment" | b"clojure.core/quote"
                     )
                 }),
+            (Language::Ruby, b"method" | b"singleton_method") => {
+                // An enclosing module sees the entire declaration. Hide only
+                // the declared name so calls in default values remain visible.
+                if let Some(name) = n.field(b"name") {
+                    ranges.push(name.start()..name.end());
+                }
+                false
+            }
             (Language::TypeScript, b"comment" | b"string_fragment") => IMPORT.is_match(n.text(src)),
             (Language::Php, b"arguments") => {
                 children.iter().any(|c| c.ty() == b"variadic_placeholder")
@@ -523,7 +532,7 @@ fn go_scope_end(n: Node) -> Option<usize> {
 pub(crate) fn restore(f: &mut File, full: bool) {
     let parsed = match f.language.as_str() {
         "C" if full => c_family::parse(f),
-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" => {
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" => {
             parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
         }
         _ => return,
@@ -557,6 +566,12 @@ mod tests {
     #[test]
     fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {
         for (path, language, src, excluded) in [
+            (
+                "unit.rb",
+                "Ruby",
+                "class Invoice\n  def self.ghost(amount = live())\n  end\nend",
+                "ghost",
+            ),
             (
                 "test.ts",
                 "TypeScript",

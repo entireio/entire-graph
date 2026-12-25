@@ -115,6 +115,10 @@ uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
 
+For Ruby, `neighbors --direction in` on `Invoice.initialize` excludes a
+module that only declares the nested class. Use `--profile full` to include
+a module that calls `Invoice.new`.
+
 For Vue single-file components, a resolved component tag also creates a
 `CALLS` edge. A child’s callers include the enclosing component, even inside
 slots. Full snapshots record each opening tag as `render_site` evidence on

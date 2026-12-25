@@ -840,6 +840,8 @@ mod tests {
                     "c" | "h" => "C",
                     "java" => "Java",
                     "rb" => "Ruby",
+                    "cr" => "Crystal",
+                    "ex" => "Elixir",
                     "rs" => "Rust",
                     "cs" => "C#",
                     "kt" => "Kotlin",
@@ -880,6 +882,41 @@ mod tests {
                 && r.to_id.ends_with(to)
                 && r.target_kind != "external"
         })
+    }
+
+    #[test]
+    fn nested_declarations_do_not_call_constructors() {
+        for (path, source) in [
+            ("billing.rb", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
+            ("billing.rb", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.rb", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
+            ("billing.rb", "module Billing\n  class Invoice\n  end\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.py", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
+            ("billing.cr", "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.ex", "defmodule Billing do\n  defmodule Invoice do\n    def new(), do: %{}\n  end\nend"),
+        ] {
+            for full in [false, true] {
+                let rows = snapshot(&[(path, source)], full);
+                for row in rows {
+                    assert_ne!(row.kind, "CALLS", "{path} full={full}: {} -> {}\n{source}", row.from_id, row.to_id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nested_ruby_constructor_call_uses_new() {
+        let source = "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\n  Invoice.new\nend";
+        let rows = snapshot(&[("billing.rb", source)], true);
+        assert!(has_edge(
+            &rows,
+            "CALLS",
+            "module:Billing",
+            "method:Invoice.initialize"
+        ));
+        let calls: Vec<_> = rows.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].reason.contains("Class.new"));
     }
 
     #[test]

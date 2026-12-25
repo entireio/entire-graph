@@ -152,6 +152,12 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## Ruby constructor calls
+
+The Rust engine excludes method definition names from call scans, including
+methods in nested classes and modules. In the full profile, a resolved
+`Invoice.new` call targets the class’s `initialize` method.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an
