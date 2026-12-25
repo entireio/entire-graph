@@ -367,8 +367,10 @@ impl Calls<'_> {
         call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
-            // A Kotlin parameter or local named like a type, such as one of
-            // function type, is invoked: the call constructs nothing.
+            // Inside the scope of a Kotlin parameter or local named like a
+            // type, such as one of function type, `Name()` invokes that value
+            // and constructs nothing. A name is dropped only when every call
+            // site lies in such a scope.
             if lang == "Kotlin" && !names.is_empty() {
                 let params =
                     signature::kotlin_parameters(signature::parameter_list(&from.signature));
@@ -376,13 +378,39 @@ impl Calls<'_> {
                     .captures_iter(block)
                     .map(|c| c.get(1).unwrap().as_str())
                     .collect();
-                names.retain(|name, _| {
-                    !((params.iter().any(|p| p.1 == *name) || locals.contains(name))
-                        && self
-                            .global
-                            .get(*name)
-                            .is_some_and(|s| s.iter().any(|s| is_type(s))))
-                });
+                let bound: Vec<&str> = names
+                    .keys()
+                    .copied()
+                    .filter(|name| {
+                        (params.iter().any(|p| p.1 == *name) || locals.contains(name))
+                            && self
+                                .global
+                                .get(*name)
+                                .is_some_and(|s| s.iter().any(|s| is_type(s)))
+                    })
+                    .collect();
+                if !bound.is_empty() {
+                    let masked = resolver::masked(block);
+                    let shadows = receivers::kotlin::shadows(
+                        from,
+                        &masked,
+                        &Default::default(),
+                        &Default::default(),
+                        |name| bound.contains(&name),
+                    );
+                    for name in bound {
+                        let sites =
+                            regex::Regex::new(&format!(r"\b{}\s*\(", regex::escape(name))).unwrap();
+                        let shadowed = |at: usize| {
+                            shadows
+                                .get(name)
+                                .is_some_and(|s| s.iter().any(|s| s.range.contains(&at)))
+                        };
+                        if sites.find_iter(&masked).all(|m| shadowed(m.start())) {
+                            names.remove(name);
+                        }
+                    }
+                }
             }
         }
         let scope = julia_mask

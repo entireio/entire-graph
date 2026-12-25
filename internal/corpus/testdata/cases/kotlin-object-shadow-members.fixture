@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Members.kt" 1314
+file "Members.kt" 1574
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -44,5 +44,13 @@ class Adapter : Base2<Fallback>() {
 open class Secret(private val Fallback: Other)
 class Peek : Secret(Other()) {
     fun peek() = Fallback.icon()
+}
+open class Mixed(private val id: Int, val Fallback: Other)
+class MixedSub : Mixed(1, Other()) {
+    fun mixed() = Fallback.icon()
+}
+private open class PrivBase(val Fallback: Other)
+private class PrivSub : PrivBase(Other()) {
+    fun priv() = Fallback.icon()
 }
 

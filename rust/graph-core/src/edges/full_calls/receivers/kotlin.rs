@@ -121,15 +121,16 @@ impl Delimiters {
     }
 }
 
-pub(super) fn shadows(
+pub(in crate::edges::full_calls) fn shadows(
     from: &Symbol,
     block: &str,
     methods: &Types,
     properties: &Types,
     names_type: impl Fn(&str) -> bool,
 ) -> Shadows {
-    // A receiver, or a value invoked before a call, as in `Fallback().icon()`.
-    let receivers: HashSet<&str> = re!(r"\b([A-Za-z_]\w*)\s*(?:\([^()]*\)\s*)?(?:\?\.|!!\.|\.)")
+    // A receiver, or a value invoked, as in `Fallback().icon()` or a bare
+    // `Fallback()`.
+    let receivers: HashSet<&str> = re!(r"\b([A-Za-z_]\w*)\s*(?:\(|\?\.|!!\.|\.)")
         .captures_iter(block)
         .map(|c| c.get(1).unwrap().as_str())
         .collect();

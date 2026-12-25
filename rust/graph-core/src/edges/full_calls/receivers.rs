@@ -4,7 +4,7 @@ pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
 mod idioms;
-mod kotlin;
+pub(super) mod kotlin;
 mod swift;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;

@@ -171,9 +171,10 @@ impl<'a> Calls<'a> {
                                 .map(str::to_owned)
                         })
                         .is_some_and(|line| {
-                            line.split(field.name.as_str())
-                                .next()
-                                .is_some_and(|head| re!(r"\bprivate\b").is_match(head))
+                            // `private` in this property's own modifiers.
+                            re!(r"\bprivate\s+(?:(?:open|override|final|lateinit|const|internal|protected|public)\s+|@[\w.:]+(?:\([^)]*\))?\s+)*(?:val|var)\s+([A-Za-z_]\w*)")
+                                .captures_iter(&line)
+                                .any(|c| c[1] == *field.name)
                         });
                 if kotlin && !hidden {
                     vars.properties

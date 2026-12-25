@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=47 relations=118 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=58 relations=146 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Members.kt" Kotlin
 symbol Kotlin:Members.kt:class:Fallback 2-2 "object Fallback"
@@ -48,18 +48,31 @@ symbol Kotlin:Members.kt:field:Secret.Fallback 42-42 "Fallback Other" qualified 
 symbol Kotlin:Members.kt:method:Secret.constructor 42-42 "(private val Fallback: Other)" qualified "Secret.constructor" in Kotlin:Members.kt:class:Secret
 symbol Kotlin:Members.kt:class:Peek 43-45 "class Peek : Secret(Other())"
 symbol Kotlin:Members.kt:method:Peek.peek 44-44 "fun peek()" qualified "Peek.peek" in Kotlin:Members.kt:class:Peek
+symbol Kotlin:Members.kt:class:Mixed 46-46 "open class Mixed(private val id: Int, val Fallback: Other)"
+symbol Kotlin:Members.kt:field:Mixed.Fallback 46-46 "Fallback Other" qualified "Mixed.Fallback" in Kotlin:Members.kt:class:Mixed
+symbol Kotlin:Members.kt:method:Mixed.constructor 46-46 "(private val id: Int, val Fallback: Other)" qualified "Mixed.constructor" in Kotlin:Members.kt:class:Mixed
+symbol Kotlin:Members.kt:field:Mixed.id 46-46 "id Int" qualified "Mixed.id" in Kotlin:Members.kt:class:Mixed
+symbol Kotlin:Members.kt:class:MixedSub 47-49 "class MixedSub : Mixed(1, Other())"
+symbol Kotlin:Members.kt:method:MixedSub.mixed 48-48 "fun mixed()" qualified "MixedSub.mixed" in Kotlin:Members.kt:class:MixedSub
+symbol Kotlin:Members.kt:class:PrivBase 50-50 "private open class PrivBase(val Fallback: Other)"
+symbol Kotlin:Members.kt:field:PrivBase.Fallback 50-50 "Fallback Other" qualified "PrivBase.Fallback" in Kotlin:Members.kt:class:PrivBase
+symbol Kotlin:Members.kt:method:PrivBase.constructor 50-50 "(val Fallback: Other)" qualified "PrivBase.constructor" in Kotlin:Members.kt:class:PrivBase
+symbol Kotlin:Members.kt:class:PrivSub 51-53 "private class PrivSub : PrivBase(Other())"
+symbol Kotlin:Members.kt:method:PrivSub.priv 52-52 "fun priv()" qualified "PrivSub.priv" in Kotlin:Members.kt:class:PrivSub
 CALLS Kotlin:Members.kt:function:bounded -> Kotlin:Members.kt:method:Other.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:Members.kt:function:extension -> Kotlin:Members.kt:method:Fallback.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:Members.kt:function:objectTyped -> Kotlin:Members.kt:method:Fallback.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:Members.kt:method:Adapter.draw -> Kotlin:Members.kt:method:Fallback.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:Members.kt:method:Box.member -> Kotlin:Members.kt:method:Other.icon type_inferred 0.83 file/symbol
 CALLS Kotlin:Members.kt:method:Holder.method -> Kotlin:Members.kt:method:Fallback.icon type_inferred 0.8 file/symbol
+CALLS Kotlin:Members.kt:method:MixedSub.mixed -> Kotlin:Members.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:Members.kt:method:P.bare -> Kotlin:Members.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:Members.kt:method:P.local -> Kotlin:Members.kt:method:Third.icon type_inferred 0.85 file/symbol
 CALLS Kotlin:Members.kt:method:P.param -> Kotlin:Members.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:Members.kt:method:P.self -> Kotlin:Members.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:Members.kt:method:Peek.peek -> Kotlin:Members.kt:method:Fallback.icon exact 0.82 file/symbol
 CALLS Kotlin:Members.kt:method:Plain.control -> Kotlin:Members.kt:method:Fallback.icon exact 0.82 file/symbol
+CALLS Kotlin:Members.kt:method:PrivSub.priv -> Kotlin:Members.kt:method:Other.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:Members.kt:method:Q.body -> Kotlin:Members.kt:method:Third.icon type_inferred 0.8 file/symbol
 CALLS Kotlin:Members.kt:method:Sub.inherited -> Kotlin:Members.kt:method:Other.icon type_inferred 0.8 file/symbol
 CONSTRUCTS Kotlin:Members.kt:field:Q.Fallback -> Kotlin:Members.kt:class:Third exact 0.92 file/symbol
@@ -73,6 +86,10 @@ CONTAINS Kotlin:Members.kt:class:Fallback -> Kotlin:Members.kt:method:Fallback.i
 CONTAINS Kotlin:Members.kt:class:Holder -> Kotlin:Members.kt:field:Holder.item exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:Holder -> Kotlin:Members.kt:method:Holder.constructor exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:Holder -> Kotlin:Members.kt:method:Holder.method exact 1 file/symbol
+CONTAINS Kotlin:Members.kt:class:MixedSub -> Kotlin:Members.kt:method:MixedSub.mixed exact 1 file/symbol
+CONTAINS Kotlin:Members.kt:class:Mixed -> Kotlin:Members.kt:field:Mixed.Fallback exact 1 file/symbol
+CONTAINS Kotlin:Members.kt:class:Mixed -> Kotlin:Members.kt:field:Mixed.id exact 1 file/symbol
+CONTAINS Kotlin:Members.kt:class:Mixed -> Kotlin:Members.kt:method:Mixed.constructor exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:Other -> Kotlin:Members.kt:method:Other.icon exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:Peek -> Kotlin:Members.kt:method:Peek.peek exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:Plain -> Kotlin:Members.kt:method:Plain.control exact 1 file/symbol
@@ -82,6 +99,9 @@ CONTAINS Kotlin:Members.kt:class:P -> Kotlin:Members.kt:method:P.constructor exa
 CONTAINS Kotlin:Members.kt:class:P -> Kotlin:Members.kt:method:P.local exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:P -> Kotlin:Members.kt:method:P.param exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:P -> Kotlin:Members.kt:method:P.self exact 1 file/symbol
+CONTAINS Kotlin:Members.kt:class:PrivBase -> Kotlin:Members.kt:field:PrivBase.Fallback exact 1 file/symbol
+CONTAINS Kotlin:Members.kt:class:PrivBase -> Kotlin:Members.kt:method:PrivBase.constructor exact 1 file/symbol
+CONTAINS Kotlin:Members.kt:class:PrivSub -> Kotlin:Members.kt:method:PrivSub.priv exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:Q -> Kotlin:Members.kt:field:Q.Fallback exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:Q -> Kotlin:Members.kt:method:Q.body exact 1 file/symbol
 CONTAINS Kotlin:Members.kt:class:R -> Kotlin:Members.kt:field:R.Fallback exact 1 file/symbol
@@ -97,10 +117,14 @@ DEFINES file:Members.kt -> Kotlin:Members.kt:class:Base2 exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Box exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Fallback exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Holder exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:class:Mixed exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:class:MixedSub exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Other exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:P exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Peek exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Plain exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:class:PrivBase exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:class:PrivSub exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Q exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:R exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Secret exact 1 file/symbol
@@ -108,7 +132,10 @@ DEFINES file:Members.kt -> Kotlin:Members.kt:class:Sub exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:class:Third exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:field:Base.Fallback exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:field:Holder.item exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:field:Mixed.Fallback exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:field:Mixed.id exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:field:P.Fallback exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:field:PrivBase.Fallback exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:field:Q.Fallback exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:field:R.Fallback exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:field:Secret.Fallback exact 1 file/symbol
@@ -124,6 +151,8 @@ DEFINES file:Members.kt -> Kotlin:Members.kt:method:Box.member exact 1 file/symb
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Fallback.icon exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Holder.constructor exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Holder.method exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:method:Mixed.constructor exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:method:MixedSub.mixed exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Other.icon exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:P.bare exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:P.constructor exact 1 file/symbol
@@ -132,6 +161,8 @@ DEFINES file:Members.kt -> Kotlin:Members.kt:method:P.param exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:P.self exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Peek.peek exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Plain.control exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:method:PrivBase.constructor exact 1 file/symbol
+DEFINES file:Members.kt -> Kotlin:Members.kt:method:PrivSub.priv exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Q.body exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:R.make exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:R.unknown exact 1 file/symbol
@@ -139,18 +170,24 @@ DEFINES file:Members.kt -> Kotlin:Members.kt:method:Secret.constructor exact 1 f
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Sub.inherited exact 1 file/symbol
 DEFINES file:Members.kt -> Kotlin:Members.kt:method:Third.icon exact 1 file/symbol
 EXTENDS Kotlin:Members.kt:class:Adapter -> Kotlin:Members.kt:class:Base2 exact 0.9 file/symbol
+EXTENDS Kotlin:Members.kt:class:MixedSub -> Kotlin:Members.kt:class:Mixed exact 0.9 file/symbol
 EXTENDS Kotlin:Members.kt:class:Peek -> Kotlin:Members.kt:class:Secret exact 0.9 file/symbol
+EXTENDS Kotlin:Members.kt:class:PrivSub -> Kotlin:Members.kt:class:PrivBase exact 0.9 file/symbol
 EXTENDS Kotlin:Members.kt:class:Sub -> Kotlin:Members.kt:class:Base exact 0.9 file/symbol
 INHERITS Kotlin:Members.kt:class:Adapter -> Kotlin:Members.kt:class:Base2 exact 0.9 file/symbol
+INHERITS Kotlin:Members.kt:class:MixedSub -> Kotlin:Members.kt:class:Mixed exact 0.9 file/symbol
 INHERITS Kotlin:Members.kt:class:Peek -> Kotlin:Members.kt:class:Secret exact 0.9 file/symbol
+INHERITS Kotlin:Members.kt:class:PrivSub -> Kotlin:Members.kt:class:PrivBase exact 0.9 file/symbol
 INHERITS Kotlin:Members.kt:class:Sub -> Kotlin:Members.kt:class:Base exact 0.9 file/symbol
 PARAM_TYPE Kotlin:Members.kt:function:extension -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Members.kt:function:objectTyped -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Members.kt:method:Adapter.draw -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Members.kt:method:Base.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Members.kt:method:Holder.constructor -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
+PARAM_TYPE Kotlin:Members.kt:method:Mixed.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Members.kt:method:P.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Members.kt:method:P.param -> Kotlin:Members.kt:class:Third exact 0.85 file/symbol
+PARAM_TYPE Kotlin:Members.kt:method:PrivBase.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Members.kt:method:Secret.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 READS_FIELD Kotlin:Members.kt:method:P.param -> Kotlin:Members.kt:field:P.Fallback type_inferred 0.9 file/symbol
 READS_FIELD Kotlin:Members.kt:method:P.self -> Kotlin:Members.kt:field:P.Fallback type_inferred 0.9 file/symbol
@@ -163,7 +200,9 @@ USES_TYPE Kotlin:Members.kt:method:Adapter.draw -> Kotlin:Members.kt:class:Fallb
 USES_TYPE Kotlin:Members.kt:method:Base.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:method:Box.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:method:Holder.constructor -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:method:Mixed.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:method:P.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:method:P.param -> Kotlin:Members.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:method:PrivBase.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:method:Secret.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
-records sha256 2d1619ccce47aa822087dace7ad43c97826c7c88455728f94da0ed4f91740ab7
+records sha256 f0e555b319d10d86174926fbb736dcd781c2bf7fad2e0d5534607eaaaa476481

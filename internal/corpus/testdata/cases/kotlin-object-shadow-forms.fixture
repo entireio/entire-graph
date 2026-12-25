@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Forms.kt" 911
+file "Forms.kt" 1122
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -17,4 +17,9 @@ class Forms {
     fun qualified(Fallback: Other) { ui.Fallback.icon() }
     fun invoked(Fallback: () -> Other) = Fallback().icon()
 }
+class Maker { fun make() = 1 }
+fun ctorBefore() { Maker(); val Maker = 1 }
+fun ctorInit() { val Maker = Maker() }
+fun ctorOutside() { run { val Maker = 1 }; Maker() }
+fun ctorInvoked(Maker: () -> Int) = Maker()
 

@@ -375,7 +375,7 @@ fn a_local_class_constructor_property_is_no_local_of_the_function() {
 
 #[test]
 fn class_properties_and_type_parameters_named_like_an_object() {
-    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nclass P(val Fallback: Other) {\n    fun bare() = Fallback.icon()\n    fun self() = this.Fallback.icon()\n    fun local(): Int { val Fallback = Third(); return Fallback.icon() }\n    fun param(Fallback: Third) = this.Fallback.icon()\n}\nclass Q {\n    val Fallback: Third = Third()\n    fun body() = Fallback.icon()\n}\nclass R {\n    val Fallback = make()\n    fun make(): Any = 1\n    fun unknown() = Fallback.icon()\n}\nopen class Base(val Fallback: Other)\nclass Sub : Base(Other()) {\n    fun inherited() = Fallback.icon()\n}\nclass Plain {\n    fun control() = Fallback.icon()\n}\nfun <Fallback : Other> bounded(x: Fallback) = x.icon()\nfun <Fallback> free(x: Fallback) = x.icon()\nclass Box<Fallback : Other>(val item: Fallback) {\n    fun member(x: Fallback) = x.icon()\n}\nfun objectTyped(x: Fallback) = x.icon()\nfun List<Fallback>.extension(x: Fallback) = x.icon()\nclass Holder(val item: Fallback) {\n    fun <Fallback> method() = item.icon()\n}\nopen class Base2<T>\nclass Adapter : Base2<Fallback>() {\n    fun draw(x: Fallback) = x.icon()\n}\n@Suppress(\"x\") fun <Fallback : Other> annotated(x: Fallback) = x.icon()\nopen class Secret(private val Fallback: Other)\nclass Peek : Secret(Other()) {\n    fun peek() = Fallback.icon()\n}\n";
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nclass P(val Fallback: Other) {\n    fun bare() = Fallback.icon()\n    fun self() = this.Fallback.icon()\n    fun local(): Int { val Fallback = Third(); return Fallback.icon() }\n    fun param(Fallback: Third) = this.Fallback.icon()\n}\nclass Q {\n    val Fallback: Third = Third()\n    fun body() = Fallback.icon()\n}\nclass R {\n    val Fallback = make()\n    fun make(): Any = 1\n    fun unknown() = Fallback.icon()\n}\nopen class Base(val Fallback: Other)\nclass Sub : Base(Other()) {\n    fun inherited() = Fallback.icon()\n}\nclass Plain {\n    fun control() = Fallback.icon()\n}\nfun <Fallback : Other> bounded(x: Fallback) = x.icon()\nfun <Fallback> free(x: Fallback) = x.icon()\nclass Box<Fallback : Other>(val item: Fallback) {\n    fun member(x: Fallback) = x.icon()\n}\nfun objectTyped(x: Fallback) = x.icon()\nfun List<Fallback>.extension(x: Fallback) = x.icon()\nclass Holder(val item: Fallback) {\n    fun <Fallback> method() = item.icon()\n}\nopen class Base2<T>\nclass Adapter : Base2<Fallback>() {\n    fun draw(x: Fallback) = x.icon()\n}\n@Suppress(\"x\") fun <Fallback : Other> annotated(x: Fallback) = x.icon()\nopen class Secret(private val Fallback: Other)\nclass Peek : Secret(Other()) {\n    fun peek() = Fallback.icon()\n}\nopen class Mixed(private val id: Int, val Fallback: Other)\nclass MixedSub : Mixed(1, Other()) {\n    fun mixed() = Fallback.icon()\n}\nprivate open class PrivBase(val Fallback: Other)\nprivate class PrivSub : PrivBase(Other()) {\n    fun priv() = Fallback.icon()\n}\n";
     let all = relations(&[("Members.kt", source)]);
     let calls = |caller: &str| {
         from(&all, caller)
@@ -410,6 +410,14 @@ fn class_properties_and_type_parameters_named_like_an_object() {
     // a function's type parameter does not retype a class property, an
     // annotated generic function still binds its own, and a private property
     // of an ancestor is not visible.
+    // Only this property's own modifiers make it private.
+    for caller in ["MixedSub.mixed", "PrivSub.priv"] {
+        assert_eq!(
+            calls(caller),
+            [format!("CALLS {caller} -> Other.icon")],
+            "{caller}"
+        );
+    }
     for caller in ["extension", "Holder.method", "Adapter.draw", "Peek.peek"] {
         assert_eq!(
             calls(caller),
@@ -434,4 +442,25 @@ fn class_properties_and_type_parameters_named_like_an_object() {
             "{caller}"
         );
     }
+}
+
+#[test]
+fn a_constructor_call_outside_a_binding_scope_still_constructs() {
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Oops : Exception() { fun icon() = 4 }\nclass Forms {\n    fun visit(cb: (Other) -> Unit) {}\n    fun lambda() = visit { Fallback -> Fallback.icon() }\n    fun typedLambda() = run { val f = { Fallback: Other -> Fallback.icon() }; f }\n    fun loop(items: List<Other>) { for (Fallback: Other in items) { Fallback.icon() }; Fallback.icon() }\n    fun caught() { try { } catch (Fallback: Oops) { Fallback.icon() } }\n    fun subject(): Int = when (val Fallback = Other()) { else -> Fallback.icon() }\n    fun branch(x: Any): Int = when (x) { Fallback -> Fallback.icon() else -> 0 }\n    fun before() { Fallback.icon(); val Fallback = Other(); Fallback.icon() }\n    fun alias() { val Fallback = Fallback; Fallback.icon() }\n    fun qualified(Fallback: Other) { ui.Fallback.icon() }\n    fun invoked(Fallback: () -> Other) = Fallback().icon()\n}\nclass Maker { fun make() = 1 }\nfun ctorBefore() { Maker(); val Maker = 1 }\nfun ctorInit() { val Maker = Maker() }\nfun ctorOutside() { run { val Maker = 1 }; Maker() }\nfun ctorInvoked(Maker: () -> Int) = Maker()\n";
+    let all = relations(&[("Forms.kt", source)]);
+    let constructs = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CONSTRUCTS "))
+            .collect::<Vec<_>>()
+    };
+    for caller in ["ctorBefore", "ctorInit", "ctorOutside"] {
+        assert_eq!(
+            constructs(caller),
+            [format!("CONSTRUCTS {caller} -> Maker")],
+            "{caller}"
+        );
+    }
+    assert_eq!(constructs("ctorInvoked"), Vec::<&str>::new());
+    assert_eq!(constructs("Forms.invoked"), Vec::<&str>::new());
 }
