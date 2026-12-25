@@ -923,11 +923,14 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
             if path.is_empty() {
                 return None;
             }
-            Some(if c.get(1).is_some() {
-                format!("./{}", path.trim_start_matches('/'))
-            } else {
-                path.to_owned()
-            })
+            if c.get(1).is_some() {
+                // `__DIR__ . 'x.php'` without a slash appends to the directory
+                // name itself (`app` + `x.php`), a sibling path this scan does
+                // not reconstruct: no edge rather than the wrong file.
+                let rest = path.strip_prefix('/')?;
+                return Some(format!("./{rest}"));
+            }
+            Some(path.to_owned())
         })
         .collect()
 }

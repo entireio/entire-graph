@@ -1783,3 +1783,15 @@ fn a_nested_require_function_shadows_the_loader_in_its_function() {
     );
     resolved(&rows, "CALLS", "function:outer", "lib.js:function:foo");
 }
+
+#[test]
+fn a_php_dir_concatenation_without_a_slash_links_no_file() {
+    let index = "<?php\nrequire __DIR__ . '_bootstrap.php';\nrequire __DIR__ . '/real.php';";
+    let files = [
+        ("app/index.php", index),
+        ("app/_bootstrap.php", "<?php\nreturn 1;"),
+        ("app/real.php", "<?php\nreturn 1;"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(imports(&rows, "app/index.php"), ["file:app/real.php"]);
+}
