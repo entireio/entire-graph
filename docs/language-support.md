@@ -221,8 +221,8 @@ SOQL and metadata XML are outside the Apex analysis.
 
 ## Rust tests
 
-Rust tests often live in the file they test. In the full profile, the Rust
-engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and the
+Rust tests often live in the file they test. In the full and fast profiles,
+the Rust engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and the
 module or block an inner `#![cfg(test)]` sits in (the whole file when it sits at
 the root). Every function declared in those items is test
 code, whatever it calls, and gets one `TESTS` edge to its own file. The edge's
@@ -234,8 +234,11 @@ also gets a `TESTS` edge with `test_scope` evidence; name-only calls do not,
 and helpers get none. `neighbors`, `impact` and `risk` use the evidence to
 treat the function as test code: a test reached only through a helper is a
 test caller, and the helper is listed as a test helper, not a test to run. Files named `tests.rs`, `test.rs`, `*_tests.rs`
-or `*_test.rs` are tests by path. The fast and syntax-only profiles emit no
-`TESTS` edges, so they rely on file paths alone.
+or `*_test.rs` are tests by path. The fast profile emits no other evidence and
+no other `TESTS` edges, but keeps these, each with only its first evidence
+item, so its callers, tests and `--exclude-tests` match the full profile's for
+the calls it resolves. The syntax-only profile resolves no calls and emits no
+`TESTS` edges.
 
 ## Markdown sections
 

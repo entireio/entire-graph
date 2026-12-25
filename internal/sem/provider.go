@@ -944,8 +944,13 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
-	scipEOF         bool   // retain decoded source bounds only for SCIP exports
-	callResolution  string // "full" | "shallow" | "none"
+	// testScopeMarkers keeps TESTS relations that mark their source as test
+	// code by scope, with only that marker as evidence, in a profile that
+	// emits neither TESTS nor evidence. TESTS stays a skipped family: the
+	// profile emits these markers, not the family.
+	testScopeMarkers bool
+	scipEOF          bool   // retain decoded source bounds only for SCIP exports
+	callResolution   string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
 	shareRelationFacts bool
@@ -953,6 +958,28 @@ type profileSpec struct {
 }
 
 func (s profileSpec) emits(relationType string) bool { return s.relations[relationType] }
+
+// keeps reports whether the profile emits a relation and drops the evidence it
+// omits. A test-scope marker (a Rust function in a #[cfg(test)] module) is the
+// only sign that its source is test code in a production file, so a profile
+// with testScopeMarkers keeps it and its first evidence item.
+func (s profileSpec) keeps(r *RelationRecord) bool {
+	marker := s.testScopeMarkers && isTestScopeMarker(*r)
+	if !s.emits(r.Type) && !marker {
+		return false
+	}
+	if s.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
+		return false
+	}
+	if !s.includeEvidence {
+		if marker {
+			r.Evidence = r.Evidence[:1:1]
+		} else {
+			r.Evidence = nil
+		}
+	}
+	return true
+}
 
 // relationSet returns the sorted relation types this profile emits.
 func (s profileSpec) relationSet() []string {
@@ -1040,7 +1067,7 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileSyntaxOnly:
 		return profileSpec{name: ProfileSyntaxOnly, relations: relationTypeSet("DEFINES", "CONTAINS"), includeEvidence: false, callResolution: "none"}
 	case ProfileFast:
-		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, callResolution: "shallow"}
+		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
 	default:
 		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
@@ -2169,14 +2196,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// Profile filter: emit only relation families the profile includes; in
 		// shallow call resolution, keep only high-precision call-like relations; drop
 		// evidence when the profile omits it.
-		if !spec.emits(r.Type) {
+		if !spec.keeps(&r) {
 			return
-		}
-		if spec.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
-			return
-		}
-		if !spec.includeEvidence {
-			r.Evidence = nil
 		}
 		if r.WarningCodes == nil {
 			r.WarningCodes = []string{}
