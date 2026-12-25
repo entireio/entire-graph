@@ -231,7 +231,7 @@ fn is_static(method: &Symbol) -> bool {
 struct Site<'a> {
     receiver: &'a str,
     method: &'a str,
-    // Byte offset of the opening parenthesis or Objective-C message bracket.
+    // Byte offset of the opening parenthesis.
     arg_open: Option<usize>,
     resolved: bool,
 }
@@ -532,7 +532,7 @@ impl<'a> Calls<'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         if is_type(from)
-            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin" | "Objective-C")
+            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin")
                 && !block.contains('.')
                 && !block.contains("->")
                 && !(matches!(from.language.as_str(), "Rust" | "PHP") && block.contains("::")))

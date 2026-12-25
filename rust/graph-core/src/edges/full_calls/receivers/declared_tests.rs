@@ -481,6 +481,7 @@ fn objective_c_typed_message_receivers() {
 - (void)inLoop:(Worker *)item { for (Wrong *item in items) { [item hit]; } }
 - (void)afterLoop:(Worker *)item { for (Wrong *item in items) {} [item hit]; }
 - (void)afterCatch:(Worker *)item { @try {} @catch (Wrong *item) {} [item hit]; }
+- (void)inCatch:(Worker *)item { @try {} @catch (Wrong *item) { [item hit]; } }
 - (void)masked:(Worker *)item { /* Wrong *item = nil; { */ [item hit]; }
 - (void)expired_unknown { { Wrong *item = nil; } [item hit]; }
 @end
@@ -503,6 +504,7 @@ fn objective_c_typed_message_receivers() {
             ("Job.inLoop:", "Wrong.hit"),
             ("Job.afterLoop:", "Worker.hit"),
             ("Job.afterCatch:", "Worker.hit"),
+            ("Job.inCatch:", "Wrong.hit"),
             ("Job.masked:", "Worker.hit"),
         ],
     );

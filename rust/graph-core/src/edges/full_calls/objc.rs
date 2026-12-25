@@ -397,6 +397,84 @@ void prefix(Cache *c) { [c onlyInstance:1]; }
     }
 
     #[test]
+    fn comments_inside_a_send_or_a_selector_do_not_hide_it() {
+        let src = "@implementation Cache
+- (void)refresh { }
+- (void)move:(int)a /* first */ to:(int)b { }
+@end
+void user(Cache *c) { [c /* why */ refresh]; [/* who */ c move:1 /* then */ to:2]; }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[("user", "-Cache.refresh"), ("user", "-Cache.move:to:")])
+        );
+    }
+
+    #[test]
+    fn a_catch_parameter_is_bound_only_in_its_catch_body() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+@implementation Wrong
+- (void)hit { }
+@end
+void inside(Worker *item) { @try { [item hit]; } @catch (Wrong *item) { [item hit]; } }
+void after(Worker *item) { @try { } @catch (Wrong *item) { } [item hit]; }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[
+                ("inside", "-Worker.hit"),
+                ("inside", "-Wrong.hit"),
+                ("after", "-Worker.hit"),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_file_whose_sends_cannot_be_parsed_in_time_reports_it_and_binds_none() {
+        let src = format!(
+            "@implementation Cache\n+ (void)refresh {{ }}\n@end\nvoid user(void) {{\n{}}}\n",
+            "[Cache refresh];\n".repeat(4000)
+        );
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full: true,
+            files: vec![File {
+                path: "C.m".into(),
+                language: "Objective-C".into(),
+                content: src.into_bytes(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        inv.scope_timeout = Some((1, "1µs".into()));
+        let mut sends = 0;
+        let failures = crate::edges::resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" && r.from_id.ends_with(":function:user") {
+                    sends += 1;
+                }
+            },
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(sends, 0);
+        let failure = failures
+            .iter()
+            .find(|f| f.code == "E_PARSE_TIMEOUT" && f.file_path == "C.m")
+            .unwrap_or_else(|| panic!("{failures:?}"));
+        assert!(
+            failure
+                .effect_on_semantic_completeness
+                .contains("Objective-C message sends in this file get no edge"),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
     fn a_selector_two_files_implement_binds_only_to_the_callers_own() {
         let a = "@implementation Cache\n+ (void)refresh { }\n@end\nvoid local(void) { [Cache refresh]; }\n";
         let b = "@implementation Cache\n+ (void)refresh { }\n@end\n";

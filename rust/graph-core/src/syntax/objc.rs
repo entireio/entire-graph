@@ -16,7 +16,9 @@ use std::ops::Range;
 /// without parameters is named by its first identifier. Empty when the tree
 /// holds no selector.
 pub(super) fn method_selector(n: Node, src: &[u8]) -> Vec<u8> {
-    let children = n.children();
+    // A comment between selector parts is not part of the selector.
+    let mut children = n.children();
+    children.retain(|c| c.ty() != b"comment");
     let mut selector = Vec::new();
     let mut keyword = false;
     for (i, child) in children.iter().enumerate() {
@@ -202,7 +204,9 @@ fn declare(
 
 /// The receiver, selector and first selector token of a message expression.
 fn send(n: Node, source: &str) -> Option<Send> {
-    let children = n.all_children();
+    // Comments may sit between the receiver and selector parts.
+    let mut children = n.all_children();
+    children.retain(|c| c.ty() != b"comment");
     let mut named = children
         .iter()
         .copied()
@@ -361,6 +365,20 @@ pub(crate) fn facts(
                     false,
                     &mut out.bindings,
                 );
+            }
+            b"catch_clause" => {
+                // `@catch (Err *e)` binds its parameter in the catch body.
+                let body = children.iter().find(|c| c.ty() == b"compound_statement");
+                let param = children.iter().find(|c| c.ty() == b"type_name");
+                if let (Some(body), Some(param)) = (body, param) {
+                    declare(
+                        &param.children(),
+                        source,
+                        body.start()..body.end(),
+                        false,
+                        &mut out.bindings,
+                    );
+                }
             }
             b"for_statement" => {
                 // `for (Cache *c in items)` declares its element directly.
