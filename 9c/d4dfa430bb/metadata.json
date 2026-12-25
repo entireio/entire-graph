@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "9cd4dfa430bb",
+  "strategy": "manual-commit",
+  "branch": "fr-a",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/9001-one.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9c/d4dfa430bb/0/metadata.json",
+      "transcript": "/9c/d4dfa430bb/0/full.jsonl",
+      "compact_transcript": "/9c/d4dfa430bb/0/transcript.jsonl",
+      "content_hash": "/9c/d4dfa430bb/0/content_hash.txt",
+      "prompt": "/9c/d4dfa430bb/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 4663,
+    "cache_read_tokens": 199533,
+    "output_tokens": 3418,
+    "api_call_count": 3
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
