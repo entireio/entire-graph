@@ -491,3 +491,43 @@ fn lisp_top_level_call_resolves_in_the_current_package() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn one_line_block_leaves_the_rest_of_its_line_to_the_file() {
+    let (_, rows) = snapshot(&[(
+        "inline.rb",
+        "def helper\n  1\nend\ntask :x do end; helper()\n",
+    )]);
+    assert!(
+        calls(&rows, "file:inline.rb", "function:helper"),
+        "{rows:#?}"
+    );
+    assert!(
+        !calls(&rows, "local/unit:Ruby:inline.rb:task:x", "function:helper"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn lisp_binding_forms_and_unknown_definers_give_no_file_calls() {
+    // A local macro shadows the global function, and an unknown definer's
+    // lists may be options: no edge rather than a guess.
+    let (_, rows) = snapshot(&[(
+        "wrap.lisp",
+        "(defun helper (x) x)\n(defun msg (c) c)\n(macrolet ((helper (x) x)) (helper 1))\n(deftest checks ((msg :reader msg)))\n(helper 2)\n",
+    )]);
+    let top: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:wrap.lisp")
+        .map(|r| (r.to_id.as_str(), r.evidence[0].detail.as_str()))
+        .collect();
+    // Control: the plain top-level call still counts, once.
+    assert_eq!(
+        top,
+        [("local/unit:Common Lisp:wrap.lisp:function:helper", "helper")],
+        "{rows:#?}"
+    );
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id == "file:wrap.lisp" && r.to_id.ends_with("function:msg")));
+}

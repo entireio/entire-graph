@@ -101,6 +101,13 @@ fn components(t: &[Token], start: usize, end: usize, out: &mut Scan) {
     }
 }
 
+// A plain symbol token: not a list, quote, string, keyword or number.
+fn symbol(text: &str) -> bool {
+    !matches!(text, "(" | ")" | "'" | "`" | "#")
+        && !text.starts_with(['"', ':'])
+        && text.parse::<f64>().is_err()
+}
+
 // Calls in a top-level form come from the file, in the package IN-PACKAGE
 // made current.
 fn top_level(t: &[Token], start: usize, end: usize, package: &str, out: &mut Scan) {
@@ -120,6 +127,10 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         }
     };
     let mut package = "";
+    // Forms before this token sit in the body of a top-level binding form,
+    // whose local functions and macros the file scan does not track: they
+    // give no calls from the file.
+    let mut bound = 0;
     let mut pos = 0;
     while pos < t.len() {
         let i = pos;
@@ -131,9 +142,12 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
         if t[i].text != "(" {
             continue;
         }
+        let free = i >= bound;
         if pos < i + 4 {
             // A short form such as `(main)` is a call from the file.
-            top_level(&t, i, pos, package, out);
+            if free {
+                top_level(&t, i, pos, package, out);
+            }
             continue;
         }
         let head = t[i + 1]
@@ -152,6 +166,12 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             }
             "eval-when" | "when" | "unless" | "if" | "let" | "let*" | "macrolet"
             | "symbol-macrolet" => {
+                if matches!(
+                    head.as_str(),
+                    "let" | "let*" | "macrolet" | "symbol-macrolet"
+                ) {
+                    bound = bound.max(t[i].next);
+                }
                 let mut arg = i + 2;
                 while arg < pos - 1 && matches!(t[arg].text, "'" | "`" | "#") {
                     arg += 1;
@@ -181,7 +201,9 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             "defsystem" => "system",
             // A global's initial value runs when the file is loaded.
             "defvar" | "defparameter" | "defconstant" => {
-                top_level(&t, i + 3, pos, package, out);
+                if free {
+                    top_level(&t, i + 3, pos, package, out);
+                }
                 continue;
             }
             // Standard definitions the scanner does not declare hold slot,
@@ -195,9 +217,16 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             | "define-method-combination"
             | "define-symbol-macro"
             | "declaim" => continue,
+            // Another definer, such as `(deftest name ...)` or `(define-route
+            // name ...)`: its lists may be options rather than calls.
+            h if (h.starts_with("def") || h.starts_with("define-")) && symbol(t[i + 2].text) => {
+                continue
+            }
             _ => {
                 // Any other top-level form runs when the file is loaded.
-                top_level(&t, i, pos, package, out);
+                if free {
+                    top_level(&t, i, pos, package, out);
+                }
                 continue;
             }
         };

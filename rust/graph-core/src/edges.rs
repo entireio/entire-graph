@@ -745,7 +745,10 @@ pub(crate) fn resolve_masked_with_sites(
                         | "PHP"
                         | "SQL"
                 )
-                || shared.contains(&index))
+                || shared.contains(&index)
+                // A block symbol can share its lines with file-level code.
+                || matches!(f.language.as_str(), "Ruby" | "Zig")
+                    && matches!(from.kind.as_str(), "task" | "test"))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
