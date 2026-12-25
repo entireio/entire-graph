@@ -8,9 +8,12 @@ use crate::syntax::lexical::{self, Scopes};
 use std::rc::Rc;
 
 impl Calls<'_> {
-    /// The lexical scopes of a file, parsed once per resolution pass. `None`
-    /// when the file cannot be parsed in time: callers then withhold the
-    /// import binding rather than guess.
+    /// The lexical scopes of a file, parsed on first use and cached on this
+    /// source file's `Calls`. The cache lives only while that one file is
+    /// resolved: another source file that reaches the same partial part or
+    /// base type parses it again. `None` when the file cannot be parsed in
+    /// time: callers then withhold the import binding rather than guess, and
+    /// the parse failure is recorded.
     pub(in crate::edges) fn lexical(&self, path: &str) -> Option<Rc<Scopes>> {
         if let Some(found) = self.lexical.borrow().get(path) {
             return found.clone();
@@ -78,16 +81,24 @@ impl Calls<'_> {
             let parts = types(&ty.name).filter(|s| {
                 s.id == ty.id || path.is_some() && self.type_imports.type_path(&s.id) == path
             });
+            let parts: Vec<_> = parts.collect();
             for part in parts {
                 let file = if part.file_path == self.source.path {
                     Some(self.source)
                 } else {
                     self.modules.file(&part.file_path)
                 };
+                // A member of any part: the indexing pipeline may attach the
+                // members of every partial declaration to one canonical part,
+                // so compare the container's type path, not its id.
+                let member_of_type = |m: &Symbol| {
+                    m.container_id == part.id
+                        || path.is_some() && self.type_imports.type_path(&m.container_id) == path
+                };
                 if file.is_some_and(|f| {
                     f.symbols
                         .iter()
-                        .any(|m| m.container_id == part.id && m.name == name)
+                        .any(|m| m.name == name && member_of_type(m))
                 }) {
                     return true;
                 }
