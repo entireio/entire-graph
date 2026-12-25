@@ -181,11 +181,12 @@ fn applied(ts: &[Token], mut i: usize) -> bool {
     at(ts, i) != "apply" || at(ts, i + 1 + usize::from(at(ts, i + 1) == "(")) == "true"
 }
 
-fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
+fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
     let mut out = Script::default();
     let mut depth = 0usize;
     let mut block = "";
     let mut task_body: Option<usize> = None;
+    let mut receiver = "";
     for (i, t) in ts.iter().enumerate() {
         let next = at(ts, i + 1);
         // An explicit receiver may select a different project or task.
@@ -237,6 +238,17 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
                 }
                 if at(ts, j + 1) == "{" {
                     task_body = Some(out.tasks.len());
+                    // Kotlin uses a receiver lambda. Groovy closures receive
+                    // the task as an implicit it or a named parameter.
+                    receiver = if path.ends_with(".kts") {
+                        "this"
+                    } else if at(ts, j + 3) == "-" && at(ts, j + 4) == ">" {
+                        at(ts, j + 2)
+                    } else if at(ts, j + 4) == "-" && at(ts, j + 5) == ">" {
+                        at(ts, j + 3)
+                    } else {
+                        "it"
+                    };
                 }
                 out.tasks.push(Task {
                     name,
@@ -245,8 +257,16 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
                     end: j,
                 });
             }
-            "dependsOn" if unqualified && depth == 1 && task_body.is_some() => {
-                let task = out.tasks.last().unwrap();
+            "dependsOn" if depth == 1 => {
+                let Some(owner) = task_body else {
+                    continue;
+                };
+                if !unqualified
+                    && (i < 2 || ts[i - 2].text != receiver || (i >= 3 && ts[i - 3].text == "."))
+                {
+                    continue;
+                }
+                let task = &out.tasks[owner];
                 out.dependencies
                     .extend(arguments(ts, i + 1).map(|name| (t.line, task.name, name)));
             }
@@ -317,7 +337,7 @@ pub fn tasks(path: &str, bytes: &[u8], entities: &mut Vec<Entity>) {
         return;
     };
     let ts = tokens(path, src);
-    let parsed = script(&ts);
+    let parsed = script(path, &ts);
     if parsed.tasks.is_empty() {
         return;
     }
@@ -390,7 +410,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         let Ok(src) = std::str::from_utf8(&f.content) else {
             continue;
         };
-        let parsed = script(&tokens(&f.path, src));
+        let parsed = script(&f.path, &tokens(&f.path, src));
         let mut edge =
             |from: &str, to: String, kind: &str, target: &str, line: usize, detail: &str| {
                 let external = target == "config";
@@ -593,10 +613,22 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
         let mut src = "tasks.register<".repeat(10_000);
         src.push_str(r#"tasks.register<Copy>("assets") {}"#);
         let ts = tokens("build.gradle.kts", &src);
-        let parsed = script(&ts);
+        let parsed = script("build.gradle.kts", &ts);
         assert_eq!(parsed.tasks.len(), 1);
         assert_eq!(parsed.tasks[0].name, "assets");
         assert_eq!(ts[parsed.tasks[0].start].start, src.rfind("tasks").unwrap());
+    }
+
+    #[test]
+    fn explicit_task_receivers_are_local() {
+        let src = r#"tasks.register('a') { it.dependsOn 'compileJava' }
+tasks.register('b') { t -> t.dependsOn 'a'; it.dependsOn 'foreign' }
+tasks.register('c') { Copy job -> job.dependsOn 'b'; other.job.dependsOn 'foreign' }"#;
+        let ts = tokens("build.gradle", src);
+        assert_eq!(
+            script("build.gradle", &ts).dependencies,
+            [(1, "a", "compileJava"), (2, "b", "a"), (3, "c", "b")]
+        );
     }
 
     #[test]
@@ -607,11 +639,11 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
 tasks.register("report") {
     tasks.named("prepare").get().dependsOn("compileJava")
     other?.dependsOn("foreign")
-    dependsOn("prepare")
+    this.dependsOn("prepare")
 }
 other.tasks.register("foreign") {}"#,
         );
-        let parsed = script(&ts);
+        let parsed = script("build.gradle.kts", &ts);
         assert_eq!(parsed.tasks.len(), 2);
         assert_eq!(parsed.dependencies, [(5, "report", "prepare")]);
     }
@@ -720,7 +752,7 @@ tasks.register("real") { dependsOn "compileJava" }
         }"#,
         );
         assert_eq!(
-            script(&ts).plugins,
+            script("build.gradle.kts", &ts).plugins,
             [(2, "kept"), (6, "java"), (9, "catalog")]
         );
     }
@@ -825,7 +857,7 @@ dependencies {
             }
         "#,
         );
-        let parsed = script(&ts);
+        let parsed = script("build.gradle.kts", &ts);
         assert_eq!(parsed.plugins, [(4, "java")]);
         assert!(parsed.projects.is_empty());
         assert_eq!(parsed.tasks.len(), 1);
