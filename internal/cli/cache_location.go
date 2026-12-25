@@ -143,23 +143,44 @@ func excludeCacheDirFromRepo(ctx context.Context, root, rel string) error {
 // is not a regular file (a planted symlink, say) is left alone rather than
 // written through.
 func appendInfoExclude(ctx context.Context, root, comment string, pattern string, equivalent ...string) (string, bool, error) {
+	path, entry, err := infoExcludeEntry(ctx, root, comment, pattern, equivalent...)
+	if err != nil || entry == nil {
+		return path, false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return path, false, err
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return path, false, err
+	}
+	if _, err := file.Write(entry); err != nil {
+		_ = file.Close()
+		return path, false, err
+	}
+	return path, true, file.Close()
+}
+
+// infoExcludeEntry is appendInfoExclude's decision without the write: the exclude file and the
+// bytes appendInfoExclude would append to it, nil when an equivalent line is already there.
+func infoExcludeEntry(ctx context.Context, root, comment string, pattern string, equivalent ...string) (string, []byte, error) {
 	path, err := gitutil.InfoExcludePath(ctx, root)
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return path, false, fmt.Errorf("%s is not a regular file", path)
+		return path, nil, fmt.Errorf("%s is not a regular file", path)
 	} else if err != nil && !os.IsNotExist(err) {
-		return path, false, err
+		return path, nil, err
 	}
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return path, false, err
+		return path, nil, err
 	}
 	for _, line := range strings.Split(string(existing), "\n") {
 		line = strings.TrimRight(line, "\r")
 		if line == pattern || slices.Contains(equivalent, line) {
-			return path, false, nil
+			return path, nil, nil
 		}
 	}
 	var entry bytes.Buffer
@@ -169,18 +190,7 @@ func appendInfoExclude(ctx context.Context, root, comment string, pattern string
 	entry.WriteString(comment + "\n")
 	entry.WriteString(pattern)
 	entry.WriteByte('\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, false, err
-	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return path, false, err
-	}
-	if _, err := file.Write(entry.Bytes()); err != nil {
-		_ = file.Close()
-		return path, false, err
-	}
-	return path, true, file.Close()
+	return path, entry.Bytes(), nil
 }
 
 // escapeExcludePattern makes every byte of a path literal in a gitignore

@@ -334,6 +334,12 @@ func CheckClaudeSubagentHook(root string) error {
 // setup composes a styled row, while InstallClaudeSubagentHook below keeps the
 // plain-line form.
 func InstallClaudeSubagentHookChanged(root string) (path string, created, changed bool, err error) {
+	return installClaudeSubagentHook(root, nil)
+}
+
+// installClaudeSubagentHook is InstallClaudeSubagentHookChanged; with a plan it records the write
+// instead of making it (PlanClaudeSubagentHook).
+func installClaudeSubagentHook(root string, plan *Plan) (path string, created, changed bool, err error) {
 	repo, err := os.OpenRoot(root)
 	if err != nil {
 		return "", false, false, fmt.Errorf("setup: %w", err)
@@ -346,6 +352,10 @@ func InstallClaudeSubagentHookChanged(root string) (path string, created, change
 	path = filepath.Join(root, filepath.FromSlash(ClaudeLocalSettings))
 	if !changed {
 		return path, false, false, nil
+	}
+	if plan != nil {
+		planClaudeSettings(plan, state)
+		return path, state.file == nil, true, nil
 	}
 	if err := writeClaudeSettings(repo, state, rendered); err != nil {
 		return path, false, false, fmt.Errorf("setup: %s: %w", ClaudeLocalSettings, err)
