@@ -1,0 +1,37 @@
+<task-notification>
+<task-id>bstuv0qh6</task-id>
+<tool-use-id>toolu_01XnZTFLzyP6Gf1HiZPs9umB</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bstuv0qh6.output</output-file>
+<status>completed</status>
+<summary>Background command "Run focused Go checks in background" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bpwt91v72</task-id>
+<tool-use-id>toolu_01Q4HBonk9tMXuRCupva5B6a</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bpwt91v72.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for focused Go checks" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b79nd2j7w</task-id>
+<tool-use-id>toolu_013pzXf2uKYjAPJZox9jkUdW</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/b79nd2j7w.output</output-file>
+<status>completed</status>
+<summary>Background command "Go golden, store, corpus, CLI checks" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bg1frdl2u</task-id>
+<tool-use-id>toolu_01AcAaBTo5pQoQJGM32HBiXB</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bg1frdl2u.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
