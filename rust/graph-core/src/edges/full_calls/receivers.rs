@@ -1483,7 +1483,9 @@ impl<'a> Calls<'a> {
                 if call.resolved
                     || is_this_dotted(call)
                     || self.bindings.contains_key(call.receiver)
-                    || js_shadowed(call.receiver, call.arg_open)
+                    || call
+                        .arg_open
+                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
                 {
                     continue;
                 }
@@ -1560,7 +1562,8 @@ impl<'a> Calls<'a> {
                 !(js_like
                     && (is_this_dotted(call)
                         || vars.methods.contains_key(call.receiver)
-                        || js_shadowed(call.receiver, call.arg_open)))
+                        || !self.bindings.get(call.receiver).is_some_and(|b| b.module)
+                            && js_shadowed(call.receiver, call.arg_open)))
                     && !commonjs(call.receiver)
             })
             .chain(&object_calls)
