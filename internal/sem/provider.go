@@ -770,6 +770,7 @@ type ProviderSnapshotOptions struct {
 	IndexStore   *IndexStoreStats
 	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
 	IndexFilesReused *int
+	IndexResolution  *IndexResolutionStats
 	IndexMisses      *[]IndexMiss
 	extraction       *indexExtraction
 	overlay          *bodyOverlay
@@ -1838,7 +1839,18 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if err != nil {
 		return err
 	}
+	// A full pack is immutable after validation. Read and verify it during
+	// Git inventory setup when there is ample headroom. A bounded build
+	// still chooses its spool before opening any extraction cache.
+	var loaded chan struct{}
+	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && membudget.Growth() > 8*maxExtractionBytes {
+		loaded = make(chan struct{})
+		go func() { defer close(loaded); c.start() }()
+	}
 	sc, err := prepareSource(ctx, repo, options)
+	if loaded != nil {
+		<-loaded
+	}
 	if err != nil {
 		return err
 	}
@@ -1931,7 +1943,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if engine != "" {
 		if options.extraction != nil && !options.indexSpool.active() {
 			sc.extraction = options.extraction
-			sc.extraction.start()
+			if loaded == nil {
+				sc.extraction.start()
+			}
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
 		if err != nil {

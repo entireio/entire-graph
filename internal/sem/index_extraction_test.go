@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,27 +96,7 @@ import greet from './lib'
 			if published.Written+published.Kept != forced.Written {
 				t.Fatalf("incremental %+v, force %+v", published, forced)
 			}
-			entries, err := filepath.Glob(filepath.Join(fresh, "search", "*", strings.Repeat("?", 64)+".json.gz"))
-			if err != nil || len(entries) != 1 {
-				t.Fatalf("force entries %v: %v", entries, err)
-			}
-			rel, err := filepath.Rel(fresh, entries[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			read := func(root string) []byte {
-				b, err := os.ReadFile(filepath.Join(root, rel))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return b
-			}
-			if !bytes.Equal(read(dir), read(fresh)) {
-				t.Fatal("persisted snapshot differs from --force")
-			}
-			store := strings.TrimSuffix(rel, ".json.gz") + ".sqlite"
-			previous = filepath.Join(dir, store)
-			comparePublishedStores(t, previous, filepath.Join(fresh, store))
+			previous = compareIndexWithForce(t, dir, fresh)
 		}) {
 			return
 		}
@@ -136,7 +117,7 @@ func TestIndexExtractionCorruptPack(t *testing.T) {
 		}
 	}
 	run(0)
-	files, err := filepath.Glob(filepath.Join(dir, "extraction", "*", "*.pack.gz"))
+	files, err := filepath.Glob(filepath.Join(dir, "extraction", "*", "*.pack"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("packs=%v err=%v", files, err)
 	}
@@ -181,7 +162,7 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	d.Rows = []byte("{}\n")
 	d.Digest = d.checksum(d.Input)
 	c.previous["app.go"] = d
-	if err := c.entry.write("extraction", c.previous); err != nil {
+	if err := writeExtractionPack(c.entry, c.previous); err != nil {
 		t.Fatal(err)
 	}
 	write(t, repo, "extra.go", "package app\nfunc Extra() {}\n")
@@ -222,4 +203,195 @@ func TestIndexExtractionLegacyCompanion(t *testing.T) {
 			t.Fatalf("cached incomplete %s metadata", lang)
 		}
 	}
+}
+
+func compareIndexWithForce(t *testing.T, dir, fresh string) string {
+	t.Helper()
+	entries, err := filepath.Glob(filepath.Join(fresh, "search", "*", strings.Repeat("?", 64)+".json.gz"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("force entries %v: %v", entries, err)
+	}
+	rel, err := filepath.Rel(fresh, entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(root string) []byte {
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if !bytes.Equal(read(dir), read(fresh)) {
+		t.Fatal("persisted snapshot differs from --force")
+	}
+	store := strings.TrimSuffix(rel, ".json.gz") + ".sqlite"
+	previous := filepath.Join(dir, store)
+	comparePublishedStores(t, previous, filepath.Join(fresh, store))
+	return previous
+}
+
+// Repeatable random walks with forced builds isolated from the next step.
+func TestIndexResolutionAcrossCommits(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	for _, seed := range []uint64{17, 93} {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(seed, 3590))
+			repo, dir := cacheTestRepo(t), t.TempDir()
+			write(t, repo, "caller.go", "package app\nfunc Use(){ Missing() }\n")
+			write(t, repo, "caller.rs", "fn caller(){ pending(); }\n")
+			write(t, repo, "defs.go", "package app\nfunc Spare() {}\n")
+			write(t, repo, "defs.rs", "fn spare() {}\n")
+			write(t, repo, "readme.md", "# Example\n\nSee `Missing` and `pending`.\n")
+			write(t, repo, "stable.py", "def helper(): return 42\ndef caller(): return helper()\n")
+			var relations []RelationRecord
+			checkBinding := func(caller, target string, want bool) {
+				t.Helper()
+				for _, r := range relations {
+					if r.Type == "CALLS" && strings.Contains(r.FromID, ":"+caller+":") && strings.HasSuffix(r.ToID, ":"+target) {
+						if !want {
+							t.Fatalf("unexpected binding %+v", r)
+						}
+						return
+					}
+				}
+				if want {
+					t.Fatalf("no binding from %s to %s", caller, target)
+				}
+			}
+			step := func(msg string, fallback bool) IndexResolutionStats {
+				t.Helper()
+				ancestorTestCommit(t, repo, msg)
+				fresh := t.TempDir()
+				var stats IndexResolutionStats
+				for _, force := range []bool{false, true} {
+					cache := dir
+					var result IndexResolutionStats
+					if force {
+						cache = fresh
+					}
+					opts := ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: force, IndexResolution: &result}
+					snapshot, hit, err := PreindexProviderSnapshot(t.Context(), repo, "resolution", opts, cache)
+					h := snapshot.Header
+					if !force {
+						relations = snapshot.Relations
+					}
+					if err != nil || hit {
+						t.Fatalf("%s: force=%t hit=%t err=%v", msg, force, hit, err)
+					}
+					if result.ResolutionFallback != (force || fallback) || (result.ResolutionFallback && result.FilesResolved != h.Stats.ParsedFiles) {
+						t.Fatalf("%s: force=%t stats=%+v parsed=%d", msg, force, result, h.Stats.ParsedFiles)
+					}
+					if !force {
+						stats = result
+					}
+				}
+				compareIndexWithForce(t, dir, fresh)
+				return stats
+			}
+			step("base", true)
+			checkBinding("caller.go", "Missing", false)
+			checkBinding("caller.rs", "pending", false)
+			write(t, repo, "defs.go", "package app\nfunc Spare() { println(3) }\n")
+			if s := step("body edit", false); s.FilesResolved != 1 {
+				t.Fatalf("unexpected scope %+v", s)
+			}
+			write(t, repo, "defs.go", "package app\nfunc Spare() {}\nfunc Missing() {}\n")
+			if s := step("negative lookup becomes a match", false); s.FilesResolved != 3 {
+				t.Fatalf("expected edited file, caller and Markdown reference: %+v", s)
+			}
+			write(t, repo, "defs.rs", "fn spare() {}\nfn pending() {}\n")
+			if s := step("Rust negative lookup becomes a match", false); s.FilesResolved != 3 {
+				t.Fatalf("expected edited file, caller and Markdown reference: %+v", s)
+			}
+			checkBinding("caller.go", "Missing", true)
+			checkBinding("caller.rs", "pending", true)
+			write(t, repo, "defs.go", "package app\nfunc Spare() {}\nfunc Missing() {}\nfunc Missing(n int) {}\n")
+			step("overloaded name becomes ambiguous", false)
+			write(t, repo, "other.rs", "fn pending() {}\n")
+			step("new declaration makes Rust reference ambiguous", false)
+			checkBinding("caller.rs", "pending", false)
+			git(t, repo, "mv", "other.rs", "a.rs")
+			step("rename before caller", false)
+			git(t, repo, "rm", "a.rs")
+			write(t, repo, "defs.rs", "fn pending() {}\n")
+			step("remove ambiguous declaration", false)
+			checkBinding("caller.rs", "pending", true)
+			git(t, repo, "checkout", "-b", "alternate", "HEAD~3")
+			write(t, repo, "new.rs", "fn branch_only() {}\n")
+			step("branch switch", false)
+			checkBinding("caller.rs", "pending", true)
+			write(t, repo, "addition.go", "package app\nfunc BrandNew() {}\n")
+			if s := step("unrelated declaration in same package", false); s.FilesResolved != 1 {
+				t.Fatalf("unexpected unrelated invalidation %+v", s)
+			}
+			for i := range 8 {
+				path := []string{"defs.go", "defs.rs", "caller.go", "caller.rs"}[rng.IntN(4)]
+				name := []string{"Missing", "pending", "Other"}[rng.IntN(3)]
+				body := fmt.Sprintf("func %s(){ %s() }", name, []string{"Missing", "pending", "Spare"}[rng.IntN(3)])
+				if strings.HasSuffix(path, ".go") {
+					body = "package app\n" + body
+				} else {
+					body = strings.Replace(body, "func ", "fn ", 1) + "\n"
+				}
+				write(t, repo, path, fmt.Sprintf("%s // edit %d\n", body, i))
+				step(fmt.Sprintf("random %d %s", i, path), false)
+			}
+			write(t, repo, "unknown.py", "def untracked(): pass\n")
+			step("unsupported addition", true)
+			write(t, repo, "readme.md", "# Example\n\nSee `pending`.\n")
+			step("Markdown changes require full resolution", true)
+			write(t, repo, "unknown.py", "def renamed(): pass\n")
+			step("unsupported edit", true)
+			git(t, repo, "rm", "unknown.py")
+			// Avoid an exact tree hit when switching back to the supported languages.
+			write(t, repo, "defs.rs", "fn last() {}\n")
+			step("unsupported removal", true)
+		})
+	}
+}
+
+func TestIndexResolutionMissingFragment(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	t.Setenv(searchStoreEnv, "1")
+	var stats IndexResolutionStats
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexResolution: &stats}
+	run := func() {
+		t.Helper()
+		_, hit, err := PreindexProviderSummary(t.Context(), repo, "missing", opts, dir)
+		if err != nil || hit {
+			t.Fatalf("hit=%v err=%v", hit, err)
+		}
+	}
+	run()
+	policy, err := CaptureProviderCachePolicy(repo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), "missing", policy)
+	c.start()
+	d := c.previous["app.go"]
+	if len(d.Resolution) == 0 {
+		t.Fatal("no captured resolution")
+	}
+	d.Resolution = nil
+	d.Digest = d.checksum(d.Input)
+	c.previous["app.go"] = d
+	if err := writeExtractionPack(c.entry, c.previous); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "more.go", "package app\nfunc More(){ Alpha() }\n")
+	ancestorTestCommit(t, repo, "missing resolution")
+	run()
+	if !stats.ResolutionFallback || stats.FilesResolved != 2 {
+		t.Fatalf("missing resolution must invalidate all files: %+v", stats)
+	}
+	fresh := t.TempDir()
+	opts.ForceRebuild = true
+	if _, _, err := PreindexProviderSummary(t.Context(), repo, "missing", opts, fresh); err != nil {
+		t.Fatal(err)
+	}
+	compareIndexWithForce(t, dir, fresh)
 }

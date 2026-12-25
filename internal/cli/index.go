@@ -31,6 +31,7 @@ type indexFlags struct {
 }
 
 type indexResponse struct {
+	sem.IndexResolutionStats
 	Store           sem.IndexStoreStats    `json:"store_publication"`
 	FilesNotReused  []sem.IndexMiss        `json:"files_not_reused"`
 	PhaseTimings    sem.IndexTimings       `json:"phase_timings_ms"`
@@ -102,9 +103,11 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	}
 	var reused int
 	var misses []sem.IndexMiss
+	var resolution sem.IndexResolutionStats
 	var timings sem.IndexTimings
 	var store sem.IndexStoreStats
 	snapOptions := sem.ProviderSnapshotOptions{
+		IndexResolution:  &resolution,
 		IndexFilesReused: &reused,
 		IndexMisses:      &misses,
 		IndexTimings:     &timings,
@@ -160,23 +163,24 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		partialFailures = []sem.PartialFailure{}
 	}
 	response := indexResponse{
-		FormatVersion:   1,
-		Provider:        sem.ProviderName,
-		ProviderVersion: opts.Version,
-		RepoRoot:        header.RepoRoot,
-		Commit:          header.Commit,
-		Tree:            header.Tree,
-		Profile:         header.Profile,
-		FilesReused:     reused,
-		FilesNotReused:  misses,
-		PhaseTimings:    timings,
-		Store:           store,
-		IndexCacheHit:   cacheHit,
-		IndexLatencyMS:  time.Since(started).Milliseconds(),
-		Counts:          header.Stats,
-		Warnings:        warnings,
-		PartialFailures: partialFailures,
-		Completeness:    header.Completeness,
+		FormatVersion:        1,
+		Provider:             sem.ProviderName,
+		ProviderVersion:      opts.Version,
+		RepoRoot:             header.RepoRoot,
+		Commit:               header.Commit,
+		Tree:                 header.Tree,
+		Profile:              header.Profile,
+		IndexResolutionStats: resolution,
+		FilesReused:          reused,
+		FilesNotReused:       misses,
+		PhaseTimings:         timings,
+		Store:                store,
+		IndexCacheHit:        cacheHit,
+		IndexLatencyMS:       time.Since(started).Milliseconds(),
+		Counts:               header.Stats,
+		Warnings:             warnings,
+		PartialFailures:      partialFailures,
+		Completeness:         header.Completeness,
 	}
 	// The skip report is an account of the index, not part of it: a failure
 	// to list it is a warning, so the index result still reaches the caller.
@@ -280,6 +284,7 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 
 	t := r.PhaseTimings
 	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
+	fmt.Fprintf(w, "  %s files resolved (full resolution fallback: %t)\n", humanInt(int64(r.FilesResolved)), r.ResolutionFallback)
 	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
 	if s := r.Store; s.Mode != "" {
 		fmt.Fprintf(w, "  store %s · %d records written · %d kept · %d deleted\n", s.Mode, s.Written, s.Kept, s.Deleted)

@@ -816,7 +816,13 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	commit, tree, err := resolveCommittedHEAD(ctx, absRepo)
+	// Resolve HEAD, repository identity and both cache keys under one
+	// setup receipt. Source preparation still validates its own Git inputs.
+	setup, err := WithGitMetadataValidationForSetup(ctx, absRepo)
+	if err != nil {
+		return ProviderSnapshot{}, false, err
+	}
+	commit, tree, err := resolveCommittedHEAD(setup, absRepo)
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("resolve committed HEAD for preindex: %w", err)
 	}
@@ -824,8 +830,8 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// otherwise noted; noting it here covers both, and the second is a no-op.
 	// It also sweeps stale staging files unconditionally (see noteIndexCacheVersionUse).
 	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
-	repositoryKey := repoKey(ctx, absRepo)
-	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+	repositoryKey := repoKey(setup, absRepo)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, setup)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
@@ -838,13 +844,16 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	var snapshot ProviderSnapshot
 	var cacheHit bool
+	if options.IndexResolution != nil {
+		*options.IndexResolution = IndexResolutionStats{}
+	}
 	if options.IndexMisses != nil {
 		*options.IndexMisses = []IndexMiss{}
 	}
 	if options.IndexTimings != nil {
 		*options.IndexTimings = IndexTimings{}
 	}
-	options.extraction = newIndexExtraction(ctx, cacheDir, absRepo, repositoryKey, providerVersion, options)
+	options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, providerVersion, options)
 	pub := newStorePublication(options)
 	if options.IndexStore != nil {
 		defer func() { *options.IndexStore = pub.stats }()
@@ -861,14 +870,16 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// the hit's sidecar repair checks it again.
 	hitCtx := withEntryDigestMemo(ctx)
 	damage := &cacheDamageNote{}
-	if options.ForceRebuild {
-		// --force: rebuild from HEAD regardless of any cached entry. The fresh
-		// snapshot overwrites that entry below so later queries serve it.
-		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
-	} else {
+	// Setup has already pinned a complete, non-derived entry. Use the
+	// same validating reader as queries without repeating HEAD and key discovery.
+	if !options.ForceRebuild {
 		options.cacheDamage = damage
-		// The complete entry is persisted below, verified, rather than best effort here.
-		snapshot, cacheHit, err = loadOrBuildSearchSnapshotPersisting(hitCtx, absRepo, providerVersion, options, cacheDir, false, nil, false)
+		if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
+			snapshot, cacheHit = cached.Snapshot, true
+		}
+	}
+	if !cacheHit {
+		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
 		// A damaged frame or a companion that does not implement reuse
 		// cannot prevent a normal index. Never retry cancellation.
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
@@ -938,14 +949,17 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		}
 		return snapshot, true, nil
 	}
+	if stats := options.IndexResolution; stats != nil {
+		*stats = IndexResolutionStats{FilesResolved: snapshot.Header.Stats.ParsedFiles, ResolutionFallback: true}
+		if options.extraction != nil && options.extraction.resolution != nil {
+			*stats = *options.extraction.resolution
+		}
+	}
 	if options.extraction != nil && options.IndexFilesReused != nil {
 		*options.IndexFilesReused = options.extraction.reused
 	}
-	if options.ForceRebuild {
-		// Match loadOrBuildSearchSnapshot's re-stamp: report the commit this call
-		// serves, not whatever HEAD happened to be mid-build on a same-tree race.
-		snapshot.Header.Commit = commit
-	}
+	// An empty commit can move HEAD without changing the validated tree.
+	snapshot.Header.Commit = commit
 	if partialFailuresRunDependent(snapshot.Header.PartialFailures) {
 		// The durable artifact `index` promises is this tree's answer, and a
 		// parse timeout is not part of it. Report the snapshot as built, leave

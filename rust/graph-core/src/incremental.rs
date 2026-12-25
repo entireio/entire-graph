@@ -1,0 +1,323 @@
+//! Private index-only relation fragments. Global passes (including dispatch,
+//! registrations, similarity and history) still see the entire inventory.
+//! Within a pass replay is indistinguishable from a fresh call to emit.
+use crate::model::{File, Inventory, Relation};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, MutexGuard};
+
+type Fingerprint = [u8; 32];
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Resolution {
+    pub exclusions: Vec<std::ops::Range<usize>>,
+    #[serde(with = "crate::model::lazy_facts")]
+    pub package: std::sync::OnceLock<crate::edges::full_go::PackageFacts>,
+    pub dispatch: Mutex<Option<crate::syntax::go_dispatch::Dispatch>>,
+    pub routes: Mutex<Option<crate::syntax::registrations::GoRoutes>>,
+    pub sketches: Vec<(String, Vec<u64>)>,
+    // Spelling set includes misses. A lookup can succeed for the first
+    // time without the caller or any of its old targets having changed.
+    words: Vec<String>,
+    handled_routes: Fingerprint,
+    declarations: Fingerprint,
+    lookups: Fingerprint,
+    context: Fingerprint,
+    // Main file walk followed by the three signature stripes.
+    passes: [Mutex<Vec<Relation>>; 4],
+    #[serde(skip)]
+    pub reused: bool,
+}
+
+pub(crate) fn decode(bytes: &[u8], len: usize) -> Option<Box<Resolution>> {
+    let state: Box<Resolution> = serde_json::from_slice(bytes).ok()?;
+    if state.sketches.iter().any(|(_, v)| v.len() != 64)
+        || state
+            .exclusions
+            .iter()
+            .any(|r| r.start > r.end || r.end > len)
+    {
+        return None;
+    }
+    Some(state)
+}
+
+pub(crate) fn reused(f: &File) -> bool {
+    f.resolution.as_ref().is_some_and(|s| s.reused)
+}
+
+type Rows<'a> = Option<MutexGuard<'a, Vec<Relation>>>;
+pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
+    f.resolution
+        .as_ref()
+        .map(|s| s.passes[pass].lock().unwrap())
+}
+
+pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation)) -> bool {
+    if !reused(f) {
+        return false;
+    }
+    for mut r in rows.take().unwrap().drain(..) {
+        r.record_type = "relation";
+        emit(r);
+    }
+    true
+}
+
+pub(crate) fn capture(rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation), r: Relation) {
+    if let Some(out) = rows {
+        out.push(r.clone());
+    }
+    emit(r)
+}
+
+#[derive(Serialize)]
+pub(crate) struct Summary {
+    pub files_resolved: usize,
+    resolution_fallback: bool,
+}
+
+// Only edits to Go and Rust support selective invalidation. Two additional
+// readers have differential coverage while their entire language partition
+// is identical. Changing *any* other input invalidates the whole partition.
+fn replayable(f: &File) -> bool {
+    supported(f) || (!f.skip && matches!(f.language.as_str(), "Python" | "Markdown"))
+}
+
+fn supported(f: &File) -> bool {
+    !f.skip && matches!(f.language.as_str(), "Go" | "Rust")
+}
+
+fn field(h: &mut Sha256, value: &[u8]) {
+    h.update((value.len() as u64).to_le_bytes());
+    h.update(value);
+}
+
+// A name denotes an ordered bucket of candidates, not just the winner.
+// Rebuilding the buckets also accounts for deleted declarations, including
+// the last candidate for a name. Keep module and receiver facts that do not
+// have a single spelling in a shared dependency.
+#[derive(Default)]
+struct Environment {
+    names: HashMap<String, Sha256>,
+    shared: Sha256,
+    packages: BTreeSet<(String, String)>,
+}
+impl Environment {
+    fn declare(&mut self, f: &File) -> Fingerprint {
+        let mut declarations = Sha256::new();
+        // A module can be imported before it declares its first symbol.
+        // Include both foo.rs and foo/mod.rs in the bucket for foo.
+        let stem = f.path.strip_suffix("/mod.rs").unwrap_or(&f.path);
+        let stem = stem.rsplit('/').next().unwrap_or_default();
+        let stem = stem.rsplit_once('.').map_or(stem, |(name, _)| name);
+        field(
+            self.names.entry(stem.into()).or_default(),
+            f.path.as_bytes(),
+        );
+        field(&mut declarations, f.path.as_bytes());
+        let mut end = 0;
+        for s in &f.symbols {
+            let mut h = Sha256::new();
+            // Hash the declaration visible to consumers, excluding the body.
+            for text in [
+                s.id.as_str(),
+                &s.name,
+                &s.qualified_name,
+                &s.signature,
+                s.kind.as_str(),
+                s.container_id.as_str(),
+                &f.path,
+            ] {
+                field(&mut h, text.as_bytes());
+            }
+
+            h.update(s.start_line.to_le_bytes());
+            h.update(s.declaration_line.to_le_bytes());
+            h.update([s.local as u8, s.bodyless as u8]);
+            if !matches!(s.kind.as_str(), "function" | "method") {
+                if let Some(body) = f.content.get(s.source_start_byte..s.source_end_byte) {
+                    field(&mut h, body);
+                }
+            }
+            let digest = h.finalize();
+            declarations.update(digest);
+            self.names.entry(s.name.clone()).or_default().update(digest);
+            if s.kind != "function" {
+                // A change to an embedded type, method set, field or type
+                // alias can affect dispatch via an inferred receiver.
+                self.shared.update(digest);
+            }
+            if s.source_start_byte >= end
+                && s.source_end_byte <= f.content.len()
+                && s.source_end_byte > s.source_start_byte
+            {
+                self.module_text(f, &f.content[end..s.source_start_byte]);
+                end = s.source_end_byte;
+            }
+        }
+        self.module_text(f, &f.content[end..]);
+        declarations.finalize().into()
+    }
+
+    fn module_text(&mut self, f: &File, bytes: &[u8]) {
+        // Non-symbol inputs include imports, module declarations, package
+        // names and Go package-level assignments. Ignore empty gaps between
+        // declarations, e.g. when adding an otherwise unrelated function.
+        let bytes = bytes.trim_ascii();
+        // The package is a directory property. A second file declaring the
+        // same package does not change that property.
+        if f.language == "Go" {
+            if let Some(name) = bytes
+                .strip_prefix(b"package ")
+                .and_then(|b| std::str::from_utf8(b.trim_ascii()).ok())
+                .filter(|s| !s.is_empty() && s.chars().all(unicode_ident::is_xid_continue))
+            {
+                let dir = f.path.rsplit_once('/').map_or("", |(d, _)| d);
+                self.packages.insert((dir.into(), name.into()));
+                return;
+            }
+        }
+        if !bytes.is_empty() {
+            field(&mut self.shared, f.path.as_bytes());
+            field(&mut self.shared, bytes);
+        }
+    }
+}
+
+pub(crate) fn raw_input(h: &mut Sha256, path: &str, bytes: &[u8]) {
+    field(h, path.as_bytes());
+    field(h, bytes);
+}
+
+pub(crate) fn prepare(inv: &mut Inventory, mut context: Sha256) -> Summary {
+    context.update([0xff]);
+    for (name, bytes) in &inv.manifests {
+        field(&mut context, name.as_bytes());
+        field(&mut context, bytes);
+    }
+    for (link, target) in &inv.aliases {
+        field(&mut context, link.as_bytes());
+        field(&mut context, target.as_bytes());
+    }
+    let mut env = Environment::default();
+    let mut declarations = Vec::new();
+    for f in &inv.files {
+        if replayable(f) {
+            declarations.push(env.declare(f));
+        }
+        if !supported(f) {
+            field(&mut context, f.path.as_bytes());
+            field(&mut context, f.language.as_bytes());
+            field(&mut context, &f.content);
+        }
+    }
+    for (dir, package) in env.packages {
+        field(&mut env.shared, dir.as_bytes());
+        field(&mut env.shared, package.as_bytes());
+    }
+    let context: Fingerprint = context.finalize().into();
+    let fallback = !inv.files.iter().any(|f| supported(f) && f.cached)
+        || inv.files.iter().any(|f| {
+            replayable(f) && f.cached && f.resolution.as_ref().is_none_or(|s| s.context != context)
+        });
+    let names: HashMap<_, _> = env
+        .names
+        .into_iter()
+        .map(|(name, h)| (name, h.finalize()))
+        .collect();
+
+    for (f, declarations) in inv
+        .files
+        .iter_mut()
+        .filter(|f| replayable(f))
+        .zip(declarations)
+    {
+        // Over-approximate candidates with the scanner's identifier alphabet.
+        // Importantly a negative lookup contributes its spelling too. Include
+        // synthetic lookups made by the naming-convention TESTS pass.
+        let words = match &mut f.resolution {
+            Some(old) => std::mem::take(&mut old.words),
+            None => lookup_names_for_source(&f.content, &f.symbols),
+        };
+        let mut h = env.shared.clone();
+        for word in &words {
+            field(&mut h, word.as_bytes());
+            if let Some(bucket) = names.get(word) {
+                field(&mut h, bucket);
+            } else {
+                field(&mut h, &[]);
+            }
+        }
+        let lookups = h.finalize().into();
+        if !fallback && f.cached {
+            if let Some(old) = f.resolution.as_mut() {
+                if old.declarations == declarations && old.lookups == lookups {
+                    old.reused = true;
+                    continue;
+                }
+            }
+        }
+        f.resolution = Some(Box::new(Resolution {
+            words,
+            handled_routes: Default::default(),
+            exclusions: f.call_exclusions.clone(),
+            package: Default::default(),
+            dispatch: Default::default(),
+            routes: Default::default(),
+            sketches: crate::similarity::sketches(f),
+            declarations,
+            lookups,
+            context,
+            passes: Default::default(),
+            reused: false,
+        }));
+    }
+    Summary {
+        files_resolved: 0,
+        resolution_fallback: fallback,
+    }
+}
+
+fn lookup_names_for_source(content: &[u8], symbols: &[crate::model::Symbol]) -> Vec<String> {
+    let text = String::from_utf8_lossy(content);
+    let mut words: BTreeSet<_> = text
+        .split(|c: char| !unicode_ident::is_xid_continue(c))
+        .filter(|w| !w.is_empty())
+        .collect();
+    for s in symbols {
+        if let Some(name) = crate::edges::signature::subject(&s.name) {
+            words.insert(name);
+        }
+    }
+    words.into_iter().map(str::to_owned).collect()
+}
+
+// A registration in another file can suppress a generic route literal even
+// if every named declaration stayed the same. Compare after collecting all
+// registrations and before the first file slot is replayed.
+pub(crate) fn check_routes(inv: &mut Inventory, handled: &std::collections::HashSet<String>) {
+    if !inv.files.iter().any(|f| f.resolution.is_some()) {
+        return;
+    }
+    let mut hash = Sha256::new();
+    for name in handled.iter().collect::<BTreeSet<_>>() {
+        field(&mut hash, name.as_bytes());
+    }
+    let digest: Fingerprint = hash.finalize().into();
+    for f in &mut inv.files {
+        if !matches!(f.language.as_str(), "Go" | "Python") {
+            continue;
+        }
+        if let Some(state) = &mut f.resolution {
+            if state.handled_routes != digest {
+                if state.reused {
+                    state.reused = false;
+                    state.passes = Default::default();
+                    state.words = lookup_names_for_source(&f.content, &f.symbols);
+                }
+                state.handled_routes = digest;
+            }
+        }
+    }
+}

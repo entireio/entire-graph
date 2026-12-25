@@ -2,9 +2,9 @@ package sem
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"io"
 	"strings"
 )
@@ -21,6 +21,7 @@ type IndexMiss struct {
 // The outer namespace includes the engine digest and all parser options,
 // but deliberately no revision. Concurrent publishers only affect hit rate.
 type indexExtraction struct {
+	resolution     *IndexResolutionStats
 	entry          cacheEntry
 	force          bool
 	retry          bool
@@ -33,16 +34,17 @@ type indexExtraction struct {
 }
 
 type declarationFrames struct {
-	Input    string
-	Excluded string
-	Language string
-	Rows     []byte
-	Facts    []byte
-	Digest   string
+	Input      string
+	Excluded   string
+	Language   string
+	Rows       []byte
+	Facts      []byte
+	Resolution []byte
+	Digest     string
 }
 
-const extractionVersion = "v1-" + IdentityRevision
-const maxExtractionBytes = 64 << 20
+const extractionVersion = "v2-" + IdentityRevision
+const maxExtractionBytes = 192 << 20
 
 func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opts ProviderSnapshotOptions) *indexExtraction {
 	namespace, err := searchSnapshotKey(repo, key, version, "", opts, ctx)
@@ -57,7 +59,7 @@ func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opt
 		return nil
 	}
 	// Complete snapshot discovery reserves the .json.gz suffix.
-	entry.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".pack.gz"
+	entry.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".pack"
 	return &indexExtraction{entry: entry, force: opts.ForceRebuild}
 }
 
@@ -76,24 +78,75 @@ func (c *indexExtraction) start() {
 	}
 	defer f.Close()
 	c.unavailable = "unreadable extraction cache"
-	z, err := gzip.NewReader(f)
-	if err != nil {
+	info, err := f.Stat()
+	if err != nil || info.Size() <= 0 || info.Size() > 2*maxExtractionBytes {
 		return
 	}
-	defer z.Close()
-	limited := &io.LimitedReader{R: z, N: 2 * maxExtractionBytes}
-	if decodeCacheValue(limited, &c.previous) != nil || limited.N == 0 {
-		c.previous = nil
-	} else {
+	data := make([]byte, info.Size())
+	if _, err = io.ReadFull(f, data); err != nil {
+		return
+	}
+	c.previous = readExtractionPack(data)
+	if c.previous != nil {
 		c.unavailable = ""
 	}
+}
+
+// The payloads are already wire frames. A single bounded read and slices
+// into that buffer avoid a base64 round trip for every unchanged relation.
+// A truncated field rejects the pack; the per-file checksum is checked at use.
+func readExtractionPack(data []byte) map[string]declarationFrames {
+	result := make(map[string]declarationFrames)
+	for len(data) > 0 {
+		var fields [8][]byte
+		for i := range fields {
+			n, k := binary.Uvarint(data)
+			if k <= 0 || n > uint64(len(data)-k) {
+				return nil
+			}
+			data = data[k:]
+			fields[i], data = data[:n:n], data[n:]
+		}
+		path := string(fields[0])
+		if path == "" || len(fields[1]) != 64 {
+			return nil
+		}
+		frame := declarationFrames{Input: string(fields[1]), Excluded: string(fields[2]), Language: string(fields[3]), Digest: string(fields[4]), Rows: fields[5], Facts: fields[6], Resolution: fields[7]}
+		// Validate before offering any dependency reuse. A damaged entry
+		// means the previous inventory is incomplete, even for a deleted file.
+		if frame.Excluded == "" && frame.checksum(frame.Input) != frame.Digest {
+			return nil
+		}
+		result[path] = frame
+	}
+	return result
+}
+
+func writeExtractionPack(entry cacheEntry, files map[string]declarationFrames) error {
+	_, err := entry.writeEncoded("extraction", false, func(w io.Writer) error {
+		var buf [binary.MaxVarintLen64]byte
+		for path, d := range files {
+			for _, field := range [][]byte{[]byte(path), []byte(d.Input), []byte(d.Excluded), []byte(d.Language), []byte(d.Digest), d.Rows, d.Facts, d.Resolution} {
+				n := binary.PutUvarint(buf[:], uint64(len(field)))
+				if _, err := w.Write(buf[:n]); err != nil {
+					return err
+				}
+				if _, err := w.Write(field); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 func (d declarationFrames) checksum(key string) string {
 	h := sha256.New()
 	writeCacheKeyString(h, "input", key)
 	writeCacheKeyString(h, "language", d.Language)
-	writeCacheKeyString(h, "facts", string(d.Facts))
+	writeCacheKeyField(h, "facts", d.Facts)
+	writeCacheKeyField(h, "resolution", d.Resolution)
 	h.Write(d.Rows)
 	return cacheDigest(h.Sum(nil)).String()
 }
@@ -124,11 +177,11 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		c.misses[r.path] = "content or language changed"
 	case d.Excluded != "":
 		c.misses[r.path] = d.Excluded
-	case d.Language == "" || d.checksum(key) != d.Digest:
+	case d.Language == "":
 		c.misses[r.path] = "invalid cached extraction"
 	default:
 		c.next[path] = d
-		c.size += len(d.Rows) + len(d.Facts)
+		c.size += len(d.Rows) + len(d.Facts) + len(d.Resolution)
 		c.reused++
 		return d, true
 	}
@@ -153,6 +206,28 @@ func (c *indexExtraction) capture(r providerFileResult, rows *bytes.Buffer) {
 	c.size += len(d.Rows)
 }
 
+// IndexResolutionStats counts files entering the per-file resolver. Global
+// passes and the ordered reducer always run, including for reused files.
+type IndexResolutionStats struct {
+	FilesResolved      int  `json:"files_resolved"`
+	ResolutionFallback bool `json:"resolution_fallback"`
+}
+
+func (c *indexExtraction) addResolution(path string, data []byte) {
+	d, ok := c.next[path]
+	if !ok || d.Excluded != "" {
+		return
+	}
+	c.size -= len(d.Resolution)
+	d.Resolution = nil
+	if len(data)+c.size <= maxExtractionBytes {
+		d.Resolution = data
+		c.size += len(data)
+	}
+	d.Digest = d.checksum(d.Input)
+	c.next[path] = d
+}
+
 func (c *indexExtraction) addFacts(path string, facts []byte) {
 	d, ok := c.next[path]
 	if !ok || d.Excluded != "" || c.size+len(facts) > maxExtractionBytes {
@@ -175,7 +250,7 @@ func (c *indexExtraction) publish(h SnapshotHeader) {
 	for _, w := range h.Warnings {
 		c.exclude(w.FilePath, "previous warning "+w.Code)
 	}
-	_ = c.entry.write("extraction", c.next)
+	_ = writeExtractionPack(c.entry, c.next)
 }
 
 func (opts ProviderSnapshotOptions) recordIndexMiss(r providerFileResult, engine string) {

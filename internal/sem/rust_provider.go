@@ -20,7 +20,8 @@ import (
 type rustProvider struct {
 	extraction       *indexExtraction
 	cmd              *exec.Cmd
-	decoder          *json.Decoder
+	decoder          interface{ Decode(any) error }
+	output           io.Reader
 	pending          []providerFileResult
 	count            int
 	reused           int
@@ -29,13 +30,14 @@ type rustProvider struct {
 }
 
 type rustSource struct {
-	Facts    json.RawMessage `json:"facts,omitempty"`
-	Path     string          `json:"path"`
-	ID       string          `json:"id"`
-	Language string          `json:"language"`
-	Size     int             `json:"size"`
-	Skip     bool            `json:"skip"`
-	Cached   *int            `json:"cached,omitempty"`
+	ResolutionSize int             `json:"resolution_size,omitempty"`
+	Facts          json.RawMessage `json:"facts,omitempty"`
+	Path           string          `json:"path"`
+	ID             string          `json:"id"`
+	Language       string          `json:"language"`
+	Size           int             `json:"size"`
+	Skip           bool            `json:"skip"`
+	Cached         *int            `json:"cached,omitempty"`
 }
 
 func (p *rustProvider) close() {
@@ -60,6 +62,9 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 		return nil, err
 	}
 	p := &rustProvider{extraction: sc.extraction, cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out), flowBufferBudget: spec.flowBufferBudget}
+	if p.extraction != nil && p.full {
+		p.output = out
+	}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
 	if err == nil {
@@ -92,6 +97,8 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	}
 	if p.extraction != nil && p.full {
 		header["capture_facts"] = true
+		header["capture_resolution"] = true
+		header["compact_relations"] = true
 	}
 	if err := enc.Encode(header); err != nil {
 		return err
@@ -116,6 +123,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 					count = bytes.Count(frames.Rows, []byte{'\n'})
 					src.Language = frames.Language
 					src.Facts = frames.Facts
+					src.ResolutionSize = len(frames.Resolution)
 				}
 				src.Cached = &count
 				p.reused++
@@ -131,6 +139,14 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			if r.reused && p.extraction != nil {
 				if _, err := w.Write(frames.Rows); err != nil {
 					return err
+				}
+				if src.ResolutionSize > 0 {
+					if _, err := w.Write(frames.Resolution); err != nil {
+						return err
+					}
+					if err := w.WriteByte('\n'); err != nil {
+						return err
+					}
 				}
 			} else if r.reused {
 				for _, s := range r.symbols {
@@ -306,6 +322,16 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		}
 	}
 	p.pending = nil
+	if p.output != nil {
+		// Switch at the end of the declaration stream. The JSON decoder
+		// may have read into the next frame, including the final newline.
+		src := io.MultiReader(p.decoder.(*json.Decoder).Buffered(), p.output)
+		reader := bufio.NewReaderSize(src, 128<<10)
+		if b, err := reader.ReadByte(); err != nil || b != '\n' {
+			return errors.New("missing Rust frame delimiter")
+		}
+		p.decoder = &indexDecoder{reader}
+	}
 	return nil
 }
 
@@ -343,6 +369,16 @@ type rustDiagnostics struct {
 	Warnings []ProviderWarning
 }
 
+type providerRelation struct {
+	RelationRecord
+	rustDiagnostics
+	ResolutionData  json.RawMessage       `json:"resolution_data"`
+	ResolutionStats *IndexResolutionStats `json:"resolution_stats"`
+	FlowFile        int                   `json:"flow_file"`
+	Path            string                `json:"path"`
+	Facts           json.RawMessage       `json:"facts"`
+}
+
 func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) error) (result rustDiagnostics, err error) {
 	// Rust resolves each flow and reports the later endpoint's file.
 	// Use the same ordered, spillable reducer as the native producer.
@@ -354,13 +390,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 	}()
 	finished := 0
 	for {
-		var row struct {
-			RelationRecord
-			rustDiagnostics
-			FlowFile int             `json:"flow_file"`
-			Path     string          `json:"path"`
-			Facts    json.RawMessage `json:"facts"`
-		}
+		var row providerRelation
 		if err := p.decode(ctx, &row); err != nil {
 			return rustDiagnostics{}, err
 		}
@@ -370,6 +400,11 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			row.Evidence[i].Detail = rustHostPath(row.Evidence[i].Detail)
 		}
 		switch row.RecordType {
+		case "resolution":
+			if p.extraction == nil || !p.full || finished != p.count || len(row.ResolutionData) == 0 {
+				return rustDiagnostics{}, fmt.Errorf("unexpected Rust resolution fragment")
+			}
+			p.extraction.addResolution(row.Path, row.ResolutionData)
 		case "facts":
 			if p.extraction == nil || !p.full || finished != p.count {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust file facts")
@@ -407,6 +442,9 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 				return rustDiagnostics{}, err
 			}
 		case "done":
+			if p.extraction != nil {
+				p.extraction.resolution = row.ResolutionStats
+			}
 			if (p.full && finished != p.count) || row.Failures == nil || row.Warnings == nil || p.decoder.Decode(new(any)) != io.EOF {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust provider trailer")
 			}

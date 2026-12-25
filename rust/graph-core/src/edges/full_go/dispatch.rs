@@ -34,7 +34,20 @@ impl<'a> Index<'a> {
                     scope.spawn(move || {
                         let mut part = Dispatch::default();
                         for f in group {
-                            part.scan(f, masks.get(&f.path).map_or(&[], Vec::as_slice))
+                            let spans = masks.get(&f.path).map_or(&[][..], Vec::as_slice);
+                            if let Some(state) = &f.resolution {
+                                let mut slot = state.dispatch.lock().unwrap();
+                                if let Some(saved) = slot.take() {
+                                    part.merge(saved);
+                                } else {
+                                    let mut local = Dispatch::default();
+                                    local.scan(f, spans);
+                                    *slot = Some(local.clone());
+                                    part.merge(local);
+                                }
+                            } else {
+                                part.scan(f, spans);
+                            }
                         }
                         part
                     })
