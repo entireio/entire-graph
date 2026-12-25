@@ -91,14 +91,57 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
 impl Calls<'_> {
     pub(super) fn rust_paths(&self, from: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
         for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
-            let Some(bound) = self.bindings.get(&c[1]) else {
-                continue;
+            // `util::f()` names a `use` binding, or else a child module this
+            // file declares with `mod util;` (with or without `#[path]`).
+            // The whole path before the call names the module: a leading
+            // `crate::a::` or `super::` is part of it, a bare first segment
+            // is a child module of this file.
+            let first = c.get(1).unwrap().start();
+            let mut start = first;
+            loop {
+                let before = block[..start].trim_end();
+                let Some(head) = before.strip_suffix("::") else {
+                    break;
+                };
+                let head = head.trim_end();
+                let ident = head.len()
+                    - head
+                        .bytes()
+                        .rev()
+                        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                        .count();
+                if ident == head.len() {
+                    break;
+                }
+                start = ident;
+            }
+            let prefix: String = block[start..first]
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let bound = self.bindings.get(&c[1]);
+            let module = if prefix.is_empty() {
+                format!("self::{}", &c[1])
+            } else {
+                format!("{prefix}{}", &c[1])
             };
+            let child = bound
+                .is_none()
+                .then(|| self.modules.resolve(&self.source.path, &module))
+                .flatten()
+                .map(|(i, ..)| self.modules.path(i));
+            if bound.is_none() && child.is_none() {
+                continue;
+            }
             for to in self.named(&c[2]).filter(|s| {
                 s.id != from.id
                     && s.kind != "field"
                     && s.name == c[2]
-                    && bound.matches(&from.file_path, &s.file_path)
+                    && match (bound, child) {
+                        (Some(bound), _) => bound.matches(&from.file_path, &s.file_path),
+                        (None, Some(path)) => s.file_path == path,
+                        _ => false,
+                    }
             }) {
                 let mut r = resolved_call(
                     from,

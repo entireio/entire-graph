@@ -20,6 +20,12 @@ pub(super) struct Registry {
     // is a crate root of its own: path -> crate key. Only the modules it
     // declares belong to it; other files in its directory keep their crate.
     explicit: HashMap<String, String>,
+    // For a file a declared root's walk reached: the module key and crate
+    // `crate::` names inside it, or None when several roots reach it.
+    reached: HashMap<String, Option<(String, String)>>,
+    // Directories of declared roots outside every library root. A file there
+    // that no walk reached (the walk's bounds cut it off) names no crate.
+    explicit_dirs: Vec<String>,
 }
 
 // Cargo's auto-discovered target directories, relative to the package.
@@ -464,9 +470,46 @@ impl Registry {
             this.modules.entry(krate.clone()).or_insert(i);
             let (declared, _) = declared_modules(inv, &index, i, &krate);
             for (key, file) in declared {
-                this.modules.entry(key).or_insert(file);
+                this.modules.entry(key.clone()).or_insert(file);
+                let reached = inv.files[file].path.clone();
+                match this.reached.get(&reached) {
+                    None => {
+                        this.reached.insert(reached, Some((key, krate.clone())));
+                    }
+                    Some(Some((_, other))) if *other != krate => {
+                        this.reached.insert(reached, None);
+                    }
+                    Some(_) => {}
+                }
+            }
+            if !this.in_library(&path) {
+                this.explicit_dirs.push(format!("{}/", directory(&path)));
             }
             this.explicit.insert(path, krate);
+        }
+        // A reached file in a library's tree that the library declares too
+        // belongs to both crates; one the library never declares is the
+        // declared root's alone.
+        if this.reached.keys().any(|path| this.in_library(path)) {
+            let mut library = HashSet::new();
+            for (i, file) in inv.files.iter().enumerate() {
+                if !file.path.ends_with(".rs") || !this.in_library(&file.path) {
+                    continue;
+                }
+                let (current, _) = this.context(&file.path);
+                if this.crates.contains(&current) {
+                    let (declared, _) = declared_modules(inv, &index, i, &current);
+                    library.extend(declared.into_iter().map(|(_, j)| j));
+                }
+            }
+            for (path, owner) in this.reached.iter_mut() {
+                if index
+                    .get(path.as_str())
+                    .is_some_and(|i| library.contains(i))
+                {
+                    *owner = None;
+                }
+            }
         }
         // Inventory paths are sorted. When both lib.rs and main.rs declare
         // the crate, take the first file as the module's canonical target.
@@ -547,6 +590,35 @@ impl Registry {
         (!nested).then_some((stem, target))
     }
 
+    // Whether a library source root (or the package-less src/) holds `path`.
+    fn in_library(&self, path: &str) -> bool {
+        path.starts_with("src/")
+            || self
+                .roots
+                .iter()
+                .any(|(prefix, _)| path.starts_with(prefix.as_str()))
+    }
+
+    // The module and crate `crate::`, `self::` and `super::` name in `path`,
+    // or None when no single crate can be named: a module several roots
+    // load, or a file beside a declared root that no walk reached.
+    fn scope(&self, path: &str) -> Option<(String, String)> {
+        if let Some(owner) = self.reached.get(path) {
+            return owner.clone();
+        }
+        if !self.explicit.contains_key(path)
+            && self.target(path).is_none()
+            && !self.in_library(path)
+            && self
+                .explicit_dirs
+                .iter()
+                .any(|dir| path.starts_with(dir.as_str()))
+        {
+            return None;
+        }
+        Some(self.context(path))
+    }
+
     fn context(&self, path: &str) -> (String, String) {
         if let Some(krate) = self.explicit.get(path) {
             return (krate.clone(), krate.clone());
@@ -600,11 +672,13 @@ impl Registry {
             return None;
         }
         let spec = normalize(spec);
-        let (current, package) = self.context(path);
-        let mut key = match spec.split_once("::").unwrap_or((spec, "")) {
-            ("crate", rest) => join(&package, rest),
-            ("self" | "super", _) if spec.contains("::") => relative(&current, spec),
-            (head, _) if self.crates.contains(head) => spec.to_owned(),
+        let scope = self.scope(path);
+        let mut key = match (spec.split_once("::").unwrap_or((spec, "")), &scope) {
+            (("crate", rest), Some((_, package))) => join(package, rest),
+            (("self" | "super", _), Some((current, _))) if spec.contains("::") => {
+                relative(current, spec)
+            }
+            ((head, _), _) if self.crates.contains(head) => spec.to_owned(),
             _ => return None,
         };
         let mut seen = HashSet::new();

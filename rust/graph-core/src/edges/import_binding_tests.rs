@@ -1187,3 +1187,133 @@ fn java_relative_nested_superclass_resolves_through_its_outer_type() {
         ["CALLS src/app/App.java:App.go -> src/p/Outer.java:Base.foo"]
     );
 }
+
+fn edges_into(rows: &[String], prefix: &str) -> usize {
+    rows.iter()
+        .filter(|r| !r.starts_with("EXTENDS ") && r.contains(&format!("-> {prefix}")))
+        .count()
+}
+
+#[test]
+fn rust_files_a_declared_root_reaches_resolve_crate_against_that_root() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[test]]\nname = \"x\"\npath = \"checks/x.rs\"\n",
+        ),
+        ("src/lib.rs", "pub mod common;\n"),
+        ("src/common.rs", "pub fn setup() -> i32 {\n    1\n}\n"),
+        ("checks/x.rs", "mod common;\nmod helper;\nmod a;\n"),
+        ("checks/common.rs", "pub fn setup() -> i32 {\n    2\n}\n"),
+        (
+            "checks/helper.rs",
+            "use crate::common::setup;\npub fn h() -> i32 {\n    setup()\n}\n",
+        ),
+        // Three levels down, through nested directories.
+        ("checks/a.rs", "pub mod b;\n"),
+        ("checks/a/b.rs", "pub mod c;\n"),
+        (
+            "checks/a/b/c.rs",
+            "use crate::common::setup;\npub fn deep() -> i32 {\n    setup()\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "checks/helper.rs:h"),
+        ["CALLS checks/helper.rs:h -> checks/common.rs:setup"]
+    );
+    assert_eq!(
+        calls(&rows, "checks/a/b/c.rs:deep"),
+        ["CALLS checks/a/b/c.rs:deep -> checks/common.rs:setup"]
+    );
+    assert_eq!(edges_into(&rows, "src/"), 0, "{rows:#?}");
+}
+
+#[test]
+fn rust_files_past_the_walk_bounds_or_shared_by_roots_never_reach_the_library() {
+    let mut files: Vec<(String, String)> = vec![
+        (
+            "Cargo.toml".into(),
+            "[package]\nname = \"demo\"\n\n[[test]]\nname = \"deep\"\npath = \"deep/root.rs\"\n\n[[test]]\nname = \"wide\"\npath = \"wide/root.rs\"\n\n[[test]]\nname = \"a\"\npath = \"two/a.rs\"\n\n[[test]]\nname = \"b\"\npath = \"two/b.rs\"\n".into(),
+        ),
+        ("src/lib.rs".into(), "pub mod common;\n".into()),
+        ("src/common.rs".into(), "pub fn setup() -> i32 {\n    1\n}\n".into()),
+        // Two roots load the same module: it names neither crate.
+        ("two/a.rs".into(), "mod shared;\n".into()),
+        ("two/b.rs".into(), "mod shared;\n".into()),
+        (
+            "two/shared.rs".into(),
+            "use crate::common::setup;\npub fn s() -> i32 {\n    setup()\n}\n".into(),
+        ),
+        (
+            "deep/root.rs".into(),
+            "mod common;\n#[path = \"m0.rs\"]\nmod next;\n".into(),
+        ),
+        ("deep/common.rs".into(), "pub fn setup() -> i32 {\n    2\n}\n".into()),
+        ("wide/common.rs".into(), "pub fn setup() -> i32 {\n    3\n}\n".into()),
+    ];
+    // A 40-level chain: the walk stops at its depth bound.
+    for k in 0..40 {
+        files.push((
+            format!("deep/m{k}.rs"),
+            format!("#[path = \"m{}.rs\"]\nmod next;\nuse crate::common::setup;\npub fn f{k}() -> i32 {{\n    setup()\n}}\n", k + 1),
+        ));
+    }
+    // 4,100 siblings, each with a child: the walk stops reading at its file
+    // bound, so the children of the siblings it never read are cut off.
+    let mut wide = String::from("mod common;\n");
+    for k in 0..4100 {
+        wide.push_str(&format!("mod s{k};\n"));
+        files.push((format!("wide/s{k}.rs"), "pub mod t;\n".into()));
+        files.push((
+            format!("wide/s{k}/t.rs"),
+            format!("use crate::common::setup;\npub fn g{k}() -> i32 {{\n    setup()\n}}\n"),
+        ));
+    }
+    files.push(("wide/root.rs".into(), wide));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let rows = graph(&files);
+    assert_eq!(edges_into(&rows, "src/"), 0);
+    // Within the bounds each root's modules reach that root's `common`;
+    // past them, and in the shared module, `crate::` names no crate.
+    assert_eq!(
+        calls(&rows, "deep/m0.rs:f0"),
+        ["CALLS deep/m0.rs:f0 -> deep/common.rs:setup"]
+    );
+    let deep = edges_into(&rows, "deep/common.rs:setup");
+    assert!(deep > 0 && deep < 40, "{deep}");
+    let wide = edges_into(&rows, "wide/common.rs:setup");
+    assert!(wide > 0 && wide < 4100, "{wide}");
+    assert_eq!(edges_into(&rows, "two/"), 0);
+}
+
+#[test]
+fn rust_calls_through_a_path_attributed_module_resolve() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[bin]]\nname = \"cli\"\npath = \"tools/cli.rs\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "#[path = \"gen/db.rs\"]\n#[allow(dead_code)]\npub mod storage;\npub fn run() -> i32 {\n    storage::close()\n}\n",
+        ),
+        ("src/gen/db.rs", "pub fn close() -> i32 {\n    1\n}\n"),
+        ("src/other.rs", "pub fn close() -> i32 {\n    2\n}\npub fn g() -> i32 {\n    3\n}\n"),
+        ("tools/actual.rs", "pub fn g() -> i32 {\n    4\n}\n"),
+        (
+            "tools/cli.rs",
+            "#[path = \"actual.rs\"]\n#[allow(dead_code)]\nmod a;\nfn main() {\n    a::g();\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/lib.rs:run"),
+        ["CALLS src/lib.rs:run -> src/gen/db.rs:close"]
+    );
+    assert_eq!(
+        calls(&rows, "tools/cli.rs:main"),
+        ["CALLS tools/cli.rs:main -> tools/actual.rs:g"]
+    );
+}
