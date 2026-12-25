@@ -16,6 +16,12 @@ fn language(path: &str) -> &'static str {
         "lisp" => "Common Lisp",
         "sol" => "Solidity",
         "ml" => "OCaml",
+        "kts" | "kt" => "Kotlin",
+        "sc" | "scala" => "Scala",
+        "jl" => "Julia",
+        "groovy" => "Groovy",
+        "rake" => "Ruby",
+        _ if path.rsplit('/').next() == Some("Rakefile") => "Ruby",
         _ => "",
     }
 }
@@ -680,4 +686,244 @@ fn ocaml_comment_mentions_are_not_calls() {
             .any(|g| g.ends_with("run") || g.ends_with("config")),
         "{got:?}"
     );
+}
+
+// The targets the file calls, by their last ID segment.
+fn file_targets(rows: &[Relation], path: &str) -> Vec<String> {
+    let mut out: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == format!("file:{path}"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap().to_owned())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn widget_methods(def: &str) -> String {
+    (1..=8)
+        .map(|i| def.replace("NN", &format!("{i:02}")))
+        .collect()
+}
+
+// m01 in an interpolation is a call and m02 a plain call (the control);
+// m03 to m08 sit in a string, regular expression, %q or comment.
+#[test]
+fn top_level_receiver_calls_come_from_the_tree() {
+    let ruby = widget_methods("  def self.mNN; end\n");
+    let kotlin = widget_methods("    fun mNN() {}\n");
+    let scala = widget_methods("  def mNN(): Unit = ()\n");
+    let julia = widget_methods("mNN() = 1\n");
+    let cases: Vec<(Vec<(&str, String)>, &str)> = vec![
+        (
+            vec![
+                ("w.rb", format!("class Widget\n{ruby}end\n")),
+                (
+                    "main.rb",
+                    "x = /Widget.m05()/\r\ny = %q(Widget.m08())\n\t\"#{Widget.m01}\"\n# Widget.m04()\nWidget.m02\nWidget&.m02\n".into(),
+                ),
+            ],
+            "main.rb",
+        ),
+        (
+            vec![
+                ("W.kt", format!("object Widget {{\n{kotlin}}}\n")),
+                (
+                    "main.kts",
+                    "val s = \"\"\"Widget.m03()\"\"\"\nval t = \"${Widget.m01()}\"\n// Widget.m04()\nWidget.m02()\n".into(),
+                ),
+            ],
+            "main.kts",
+        ),
+        (
+            vec![
+                ("W.scala", format!("object Widget {{\n{scala}}}\n")),
+                (
+                    "main.sc",
+                    "val s = \"\"\"Widget.m03()\"\"\"\nval t = s\"${Widget.m01()}\"\n/* Widget.m04() */\nWidget.m02()\n".into(),
+                ),
+            ],
+            "main.sc",
+        ),
+        (
+            vec![
+                ("w.jl", format!("module Widget\n{julia}end\n")),
+                (
+                    "main.jl",
+                    "s = \"\"\"Widget.m03()\"\"\"\nt = \"$(Widget.m01())\"\nd = 1 # Widget.m04()\n#= Widget.m06() =#\nWidget.m02()\n".into(),
+                ),
+            ],
+            "main.jl",
+        ),
+    ];
+    for (files, main) in cases {
+        let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let (_, rows) = snapshot(&refs);
+        let got = file_targets(&rows, main);
+        assert!(got.iter().any(|t| t.ends_with("m01")), "{main}: {got:?}");
+        assert!(got.iter().any(|t| t.ends_with("m02")), "{main}: {got:?}");
+        for none in ["m03", "m04", "m05", "m06", "m08"] {
+            assert!(
+                !got.iter().any(|t| t.ends_with(none)),
+                "{main} {none}: {got:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn python_and_swift_top_level_receivers_from_the_tree() {
+    let (_, rows) = snapshot(&[
+        (
+            "widget.py",
+            "def m01():\n    pass\ndef m02():\n    pass\ndef m03():\n    pass\n",
+        ),
+        (
+            "main.py",
+            "import widget\nprint(f\"{widget.m01()}\")\nwidget.m02()\ns = \"widget.m03()\"\n",
+        ),
+        (
+            "Widget.swift",
+            "struct Widget { static func m01() -> Int { 1 }\n static func m02() -> Int { 2 }\n static func m03() -> Int { 3 } }\nstruct Box<T> { static func make() -> Int { 0 } }\n",
+        ),
+        (
+            "main.swift",
+            "print(\"\\(Widget.m01())\")\nWidget.m02()\nlet s = \"Widget.m03()\"\nBox<Int>.make()\n",
+        ),
+    ]);
+    let py = file_targets(&rows, "main.py");
+    assert!(
+        py.iter().any(|t| t == "m01") && py.iter().any(|t| t == "m02"),
+        "{py:?}"
+    );
+    assert!(!py.iter().any(|t| t == "m03"), "{py:?}");
+    let swift = file_targets(&rows, "main.swift");
+    for want in ["Widget.m01", "Widget.m02"] {
+        assert!(swift.iter().any(|t| t == want), "{want}: {swift:?}");
+    }
+    assert!(!swift.iter().any(|t| t == "Widget.m03"), "{swift:?}");
+    // The grammar reads `Box<Int>.make()` as two comparisons: with no call
+    // with a receiver in the tree, there is no edge rather than a guess.
+    assert!(!swift.iter().any(|t| t.ends_with("make")), "{swift:?}");
+}
+
+#[test]
+fn top_level_receiver_prefers_the_local_type() {
+    let (_, rows) = snapshot(&[
+        (
+            "Other.swift",
+            "struct Widget { static func spin() -> Int { 1 } }\n",
+        ),
+        (
+            "main.swift",
+            "struct Widget { static func spin() -> Int { 2 } }\nWidget.spin()\n",
+        ),
+    ]);
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|r| r.from_id == "file:main.swift" && r.kind == "CALLS")
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert!(
+        ids.iter()
+            .any(|t| t.contains("main.swift:method:Widget.spin")),
+        "{ids:?}"
+    );
+    assert!(!ids.iter().any(|t| t.contains("Other.swift")), "{ids:?}");
+}
+
+#[test]
+fn groovy_has_no_tree_and_gives_no_top_level_receiver_edges() {
+    let (_, rows) = snapshot(&[
+        ("W.groovy", "class Widget { static void m02() {} }\n"),
+        ("main.groovy", "def s = '''Widget.m02()'''\nWidget.m02()\n"),
+    ]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.from_id == "file:main.groovy" && r.to_id.ends_with("Widget.m02")),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn php_top_level_receivers_use_the_scope_at_the_call() {
+    let (_, rows) = snapshot(&[
+        (
+            "Widget.php",
+            "<?php\nclass Widget { public static function tally() {} public function run() {} }\n",
+        ),
+        (
+            "Gadget.php",
+            "<?php\nclass Gadget { public static function spin() {} }\n",
+        ),
+        (
+            "AppGadget.php",
+            "<?php\nnamespace App;\nclass Gadget { public static function spin() {} }\n",
+        ),
+        (
+            "main.php",
+            "<?php\nWidget::tally();\n$w = new Widget();\n$w->run();\necho \"Widget::nope()\";\n",
+        ),
+        (
+            "app.php",
+            "<?php\nnamespace App;\nuse App\\Gadget;\nGadget::spin();\n",
+        ),
+    ]);
+    let main = file_targets(&rows, "main.php");
+    assert!(main.iter().any(|t| t == "Widget.tally"), "{main:?}");
+    assert!(main.iter().any(|t| t == "Widget.run"), "{main:?}");
+    let app: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:app.php")
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert!(app.iter().any(|t| t.contains("AppGadget.php")), "{rows:#?}");
+    assert!(!app.iter().any(|t| t.contains(":Gadget.php")), "{app:?}");
+}
+
+#[test]
+fn lisp_function_designator_at_top_level_is_a_reference() {
+    let (_, rows) = snapshot(&[(
+        "m.lisp",
+        "(defun qb (x) x)\n(defun qc (x) x)\n(defun qd (x) x)\n(mapcar #'qb (list 1 2))\n(print '(#'qc))\n#| (qd) #'qd |#\n",
+    )]);
+    let got = file_targets(&rows, "m.lisp");
+    assert!(got.iter().any(|t| t == "qb"), "{got:?}");
+    assert!(!got.iter().any(|t| t == "qc" || t == "qd"), "{got:?}");
+}
+
+#[test]
+fn rakefile_and_rake_files_have_task_symbols() {
+    for path in ["Rakefile", "lib/tasks/ops.rake"] {
+        let (inv, rows) = snapshot(&[
+            WIDGET_RB,
+            (
+                path,
+                "namespace :ops do\n  task :fix do\n    Widget.tally\n  end\nend\n",
+            ),
+        ]);
+        let id = format!("local/unit:Ruby:{path}:task:ops:fix");
+        assert!(symbol(&inv, &id).is_some(), "{path}: {:#?}", inv.files);
+        assert!(
+            calls(&rows, &id, "method:Widget.tally"),
+            "{path}: {rows:#?}"
+        );
+    }
+}
+
+#[test]
+fn top_level_statement_with_a_syntax_error_gives_no_receiver_edge() {
+    let (_, rows) = snapshot(&[
+        (
+            "w.rb",
+            "class Widget\n  def self.ok; end\n  def self.bad; end\nend\n",
+        ),
+        ("good.rb", "Widget.ok\n"),
+        ("bad.rb", "Widget.ok\nif (Widget.bad(\n"),
+    ]);
+    // Control: the well-formed file gives the edge.
+    assert!(calls(&rows, "file:good.rb", "Widget.ok"), "{rows:#?}");
+    // The statement the parser could not read is not guessed at.
+    assert!(!calls(&rows, "file:bad.rb", "Widget.bad"), "{rows:#?}");
 }

@@ -49,6 +49,28 @@ func TestListedNamesRouteToTheirLanguageOnTheRustEngine(t *testing.T) {
 	}
 }
 
+// Rake files are Ruby on the Rust engine (trail #3480); the frozen Go engine
+// keeps a Rakefile as inventory-only Rake and does not list *.rake.
+func TestRakeFilesRouteToRubyOnTheRustEngine(t *testing.T) {
+	rust := func() bool { return true }
+	legacy := func() bool { return false }
+	for _, path := range []string{"Rakefile", "lib/tasks/ops.rake"} {
+		if spec, ok := languageForPathWithEngine(path, rust); !ok || spec.language != "Ruby" || spec.inventoryOnly {
+			t.Errorf("%s: rust language=%q ok=%t", path, spec.language, ok)
+		}
+	}
+	if spec, ok := languageForPathWithEngine("Rakefile", legacy); !ok || spec.language != "Rake" {
+		t.Errorf("Rakefile: legacy language=%q ok=%t", spec.language, ok)
+	}
+	if spec, ok := languageForPathWithEngine("lib/tasks/ops.rake", legacy); ok {
+		t.Errorf("ops.rake: the Go engine now routes it to %q", spec.language)
+	}
+	// Control: a name that merely contains "rake" is not routed.
+	if spec, ok := languageForPathWithEngine("rakefile.txt.bak", rust); ok && spec.language == "Ruby" {
+		t.Errorf("rakefile.txt.bak routed to Ruby")
+	}
+}
+
 func TestRscriptShebangRoutesToROnlyOnTheRustEngine(t *testing.T) {
 	for content, want := range map[string]string{
 		"#!/usr/bin/env Rscript\nprint(1)\n":         "R",

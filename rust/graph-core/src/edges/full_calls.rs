@@ -219,12 +219,16 @@ impl Calls<'_> {
         &self,
         index: &Index<'_>,
         top: &str,
+        at: usize,
         seen: &HashSet<(String, String)>,
         emit: &mut dyn FnMut(Relation),
     ) {
+        // `at` places the caller in the file, for the namespace and `use`
+        // scope a PHP section is resolved in.
         let file = Symbol {
             file_path: self.source.path.as_str().into(),
             language: self.source.language.as_str().into(),
+            source_start_byte: at,
             ..Default::default()
         };
         self.receivers(index, &file, top, 0, &mut |mut r| {

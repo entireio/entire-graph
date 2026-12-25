@@ -9,6 +9,7 @@ pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
 mod extra;
+pub(crate) mod receiver_code;
 pub(crate) use extra::ocaml_top_level;
 mod flow;
 pub(crate) mod generics;

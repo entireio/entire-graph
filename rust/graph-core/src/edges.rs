@@ -179,6 +179,21 @@ fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
     text.into()
 }
 
+// The tree-read code of a file's top level (`receiver_code::read`) with the
+// declarations and the sites other passes consumed blanked as in `top`.
+fn top_level_receiver_code(f: &File, top: &str) -> Option<String> {
+    let mut code = crate::syntax::receiver_code::read(&f.path, &f.language, &f.content)?;
+    if code.len() != top.len() {
+        return None;
+    }
+    for (c, t) in code.iter_mut().zip(top.bytes()) {
+        if t == b' ' && !c.is_ascii_whitespace() {
+            *c = b' ';
+        }
+    }
+    String::from_utf8(code).ok()
+}
+
 fn is_type(s: &Symbol) -> bool {
     resolver::type_like(s.kind.as_bytes())
 }
@@ -1017,18 +1032,32 @@ pub(crate) fn resolve_masked_with_sites(
                 emit(r)
             });
             // Receiver calls outside every declaration, such as
-            // `Widget.tally` in a script, belong to the file. JavaScript and
-            // its dialects resolve their top-level receivers above, with the
-            // scope scan's shadowing and re-export rules. A PHP file's
-            // namespace and `use` scope depends on the call's offset, which a
-            // caller for the whole file cannot give: no edge rather than one
-            // through the wrong scope.
-            if let Some(extra) = extra
-                .as_ref()
-                .filter(|_| !js(&f.language) && f.language != "PHP")
-            {
+            // `Widget.tally` in a script, belong to the file. The syntax tree
+            // decides which of them are calls (see `receiver_code`); the
+            // shared receiver resolver decides their targets. JavaScript and
+            // its dialects resolve their top-level receivers above, and a
+            // language without a tree here gives none.
+            if let Some(extra) = extra.as_ref() {
                 let top = receiver_top.as_deref().unwrap_or(&top);
-                calls.top_level_receivers(extra, top, &seen, emit);
+                if let Some(code) = top_level_receiver_code(f, top) {
+                    // A PHP namespace section is read with its own scope.
+                    let sections = if f.language == "PHP" {
+                        crate::syntax::receiver_code::php_sections(&f.content)
+                    } else {
+                        vec![0..code.len()]
+                    };
+                    for section in sections {
+                        let mut text = code.clone().into_bytes();
+                        for (i, b) in text.iter_mut().enumerate() {
+                            if !section.contains(&i) && *b != b'\n' {
+                                *b = b' ';
+                            }
+                        }
+                        if let Ok(text) = String::from_utf8(text) {
+                            calls.top_level_receivers(extra, &text, section.start, &seen, emit);
+                        }
+                    }
+                }
             }
             // Finish top-level calls (including Vue renders) before class edges.
             vue_renders.flush(emit);

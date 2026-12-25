@@ -312,6 +312,23 @@ fn calls(t: &[Token], start: usize, end: usize, caller: usize, out: &mut Scan) {
             i = t[i].next;
             continue;
         }
+        // `#'name` designates the function `name`, as in
+        // `(mapcar #'qb items)`: at the top level it is a reference from the
+        // file. A quoted list and `#'(lambda ...)` stay data.
+        if caller == FILE
+            && t[i].text == "#"
+            && t.get(i + 1).is_some_and(|q| q.text == "'")
+            && t.get(i + 2).is_some_and(|n| symbol(n.text))
+            && i + 2 < end
+            // A local function (flet, labels) is not the global one.
+            && !locals
+                .get(&t[i + 2].text.to_lowercase())
+                .is_some_and(|until| i < *until)
+        {
+            out.call(caller, t[i + 2].text, t[i + 2].line);
+            i += 3;
+            continue;
+        }
         if matches!(t[i].text, "'" | "`") {
             i = t[i + 1].next;
             continue;

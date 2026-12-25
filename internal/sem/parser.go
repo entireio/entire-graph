@@ -4029,6 +4029,10 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 	if (base == "jenkinsfile" || strings.HasSuffix(base, ".jenkinsfile")) && rustEnabled() {
 		return treeSitterLanguages[".groovy"], true
 	}
+	// Rake files are Ruby on the Rust engine, which reads their task blocks.
+	if (base == "rakefile" || strings.HasSuffix(base, ".rake")) && rustEnabled() {
+		return treeSitterLanguages[".rb"], true
+	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
 		if rustTemplateLanguage(spec.language) && rustEnabled() {
 			spec.inventoryOnly = false

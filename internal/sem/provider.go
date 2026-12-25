@@ -58,7 +58,9 @@ const (
 	// binds no name and is no longer a function named after the first value
 	// in its body, so a real `main` beside `let () = main ()` keeps its plain
 	// ID. Rake tasks, declarative Ruby tests, Zig tests and class static
-	// blocks become symbols, and top-level calls leave from the file.
+	// blocks become symbols, and top-level calls leave from the file. On the
+	// Rust engine a Rakefile is Ruby rather than inventory-only Rake, so its
+	// document symbol gives way to Ruby symbols, and *.rake files are read.
 	// Revisions 57 to 59 are held by other trails.
 	//
 	// Revision 56: Gradle task registrations use the declared task name and
