@@ -1047,3 +1047,19 @@ fn swift_spaced_comparison_and_multiline_interpolation_give_no_edge() {
     assert!(!got.iter().any(|t| t == "Box.make"), "{got:?}");
     assert!(!got.iter().any(|t| t == "Widget.m01"), "{got:?}");
 }
+
+#[test]
+fn groovy_division_after_a_closure_is_not_a_slashy_string() {
+    let (inv, rows) = snapshot(&[
+        ("Lib.groovy", "class Widget { static void m02() {} }\n"),
+        (
+            "s.groovy",
+            "def avg = xs.sum { it } / xs.size()\nWidget.m02()\n// a / note\nclass Later {\n  def m() { 1 }\n}\n",
+        ),
+    ]);
+    // The declarations after the division are still read, at their lines.
+    let later = symbol(&inv, "local/unit:Groovy:s.groovy:class:Later")
+        .unwrap_or_else(|| panic!("{:#?}", inv.files));
+    assert_eq!((later.start_line, later.end_line), (4, 6));
+    assert!(calls(&rows, "file:s.groovy", "Widget.m02"), "{rows:#?}");
+}

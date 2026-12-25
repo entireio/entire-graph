@@ -189,7 +189,9 @@ fn groovy_code(
             out[i] = b' ';
         }
         if !c.is_ascii_whitespace() {
-            operand = matches!(c, b')' | b']');
+            // A closing brace ends an operand too, as in
+            // `xs.sum { it } / xs.size()`.
+            operand = matches!(c, b')' | b']' | b'}');
         }
         i += 1;
     }
