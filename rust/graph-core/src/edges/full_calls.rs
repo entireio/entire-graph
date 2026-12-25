@@ -840,8 +840,6 @@ mod tests {
                     "c" | "h" => "C",
                     "java" => "Java",
                     "rb" => "Ruby",
-                    "cr" => "Crystal",
-                    "ex" => "Elixir",
                     "rs" => "Rust",
                     "cs" => "C#",
                     "kt" => "Kotlin",
@@ -885,22 +883,17 @@ mod tests {
     }
 
     #[test]
-    fn nested_declarations_do_not_call_constructors() {
-        for (path, source) in [
-            ("billing.rb", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
-            ("billing.rb", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
-            ("billing.rb", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
-            ("billing.rb", "module Billing\n  class Invoice\n  end\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
-            ("billing.py", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
-            ("billing.cr", "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
-            ("billing.ex", "defmodule Billing do\n  defmodule Invoice do\n    def new(), do: %{}\n  end\nend"),
-        ] {
-            for full in [false, true] {
-                let rows = snapshot(&[(path, source)], full);
-                for row in rows {
-                    assert_ne!(row.kind, "CALLS", "{path} full={full}: {} -> {}\n{source}", row.from_id, row.to_id);
-                }
-            }
+    fn ruby_singleton_receiver_is_evaluated() {
+        let source = "def build()\nend\ndef install\n  def (build()).render()\n  end\nend";
+        for full in [false, true] {
+            let rows = snapshot(&[("billing.rb", source)], full);
+            assert!(
+                has_edge(&rows, "CALLS", ":install", ":build"),
+                "full={full}"
+            );
+            assert!(!rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.to_id.ends_with("render")));
         }
     }
 

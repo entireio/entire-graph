@@ -383,10 +383,15 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                     )
                 }),
             (Language::Ruby, b"method" | b"singleton_method") => {
-                // Hide the declaration through its name, leaving defaults and
-                // the body visible. A dangling self. would bind the next call.
+                // Keep evaluated receivers and defaults. Exclude the separator
+                // with the declared name so self. cannot bind the next call.
                 if let Some(name) = n.field(b"name") {
-                    ranges.push(n.start()..name.end());
+                    let mut start = n.start();
+                    if let Some(receiver) = n.field(b"object") {
+                        ranges.push(start..receiver.start());
+                        start = receiver.end();
+                    }
+                    ranges.push(start..name.end());
                 }
                 false
             }
