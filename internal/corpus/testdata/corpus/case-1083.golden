@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=10 relations=19 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=10 relations=21 partial_failures=0 completeness=ok
 languages Rust=semantic
 file "src/a.rs" Rust
 file "src/lib.rs" Rust
@@ -14,6 +14,8 @@ symbol Rust:src/util.rs:struct:Boxed 1-1 "pub struct Boxed"
 symbol Rust:src/util.rs:method:Boxed.make 2-2 "pub fn make() -> Boxed" qualified "Boxed.make" in Rust:src/util.rs:struct:Boxed
 symbol Rust:src/util.rs:struct:Helper 3-3 "pub struct Helper"
 symbol Rust:src/util.rs:method:Helper.helper 4-4 "pub fn helper()" qualified "Helper.helper" in Rust:src/util.rs:struct:Helper
+CALLS Rust:src/a.rs:function:a1 -> Rust:src/util.rs:method:Boxed.make import_resolved 0.86 module/symbol
+CALLS Rust:src/a.rs:function:a2 -> Rust:src/util.rs:method:Boxed.make import_resolved 0.86 module/symbol
 CALLS Rust:src/a.rs:function:a3 -> Rust:src/util.rs:method:Helper.helper name_only 0.68 workspace/symbol
 CONTAINS Rust:src/other.rs:struct:Other -> Rust:src/other.rs:method:Other.make exact 1 file/symbol
 CONTAINS Rust:src/util.rs:struct:Boxed -> Rust:src/util.rs:method:Boxed.make exact 1 file/symbol
@@ -33,4 +35,4 @@ RETURNS_TYPE Rust:src/other.rs:method:Other.make -> Rust:src/other.rs:struct:Oth
 RETURNS_TYPE Rust:src/util.rs:method:Boxed.make -> Rust:src/util.rs:struct:Boxed exact 0.85 file/symbol
 USES_TYPE Rust:src/other.rs:method:Other.make -> Rust:src/other.rs:struct:Other exact 0.85 file/symbol
 USES_TYPE Rust:src/util.rs:method:Boxed.make -> Rust:src/util.rs:struct:Boxed exact 0.85 file/symbol
-records sha256 db7f7fd02a1b19490911de42d8e96eec555de12a2de3f01218fef21513d7bfe2
+records sha256 72229f7f9b60c2f14de125033f2ae79798870c5a82037d9dd7fecbeed3ae6a31

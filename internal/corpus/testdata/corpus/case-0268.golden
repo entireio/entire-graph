@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=17 relations=42 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=17 relations=43 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/lib.rs" Rust
@@ -28,6 +28,7 @@ symbol Rust:src/types.rs:method:Foo.go 4-4 "pub fn go(&self) -> i32" qualified "
 symbol Rust:src/types.rs:enum:Mode 6-6 "pub enum Mode"
 symbol Rust:src/types.rs:function:helper 7-7 "pub fn helper() -> i32"
 CALLS Rust:src/manager.rs:function:run -> Rust:src/other.rs:function:helper import_resolved 0.86 module/symbol
+CALLS Rust:src/manager.rs:function:run -> Rust:src/other.rs:method:Foo.build import_resolved 0.86 module/symbol
 CALLS Rust:src/manager.rs:function:run -> Rust:src/other.rs:method:Foo.go type_inferred 0.77 module/symbol
 CALLS Rust:src/reexp.rs:function:viaglob -> Rust:src/types.rs:function:helper import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
@@ -69,4 +70,4 @@ SIMILAR_TO Rust:src/other.rs:method:Foo.go -> Rust:src/types.rs:method:Foo.go pa
 USES_TYPE Rust:src/manager.rs:function:run -> Rust:src/other.rs:struct:Foo import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/other.rs:method:Foo.build -> Rust:src/other.rs:struct:Foo exact 0.85 file/symbol
 USES_TYPE Rust:src/types.rs:method:Foo.build -> Rust:src/types.rs:struct:Foo exact 0.85 file/symbol
-records sha256 4b7b63591296a4fe03ad4015632291fbe7889229b49b08bf4a50918efcd93685
+records sha256 f03e227178e11bda7b5e55342130f6ea8fc284d6116ca11f7574d61613b1c7ed

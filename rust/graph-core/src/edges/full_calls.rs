@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 mod direct;
 mod hierarchy;
+mod scope_chain;
 pub(super) use hierarchy::has_bases;
 mod nominal;
 mod python_calls;
@@ -442,6 +443,11 @@ impl Calls<'_> {
                     tokens.push(name.as_str(), name.start());
                 }
                 names.insert(name.as_str(), false);
+            }
+            // Emit path calls before bare names: the first edge to a target
+            // is the one kept, and a path names its module.
+            if let Some(from) = from {
+                self.rust_paths(from, &rust, offset, emit);
             }
         }
         if let Some(extra) = self

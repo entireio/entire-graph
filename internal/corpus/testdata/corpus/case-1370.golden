@@ -27,9 +27,9 @@ symbol Rust:api/src/main.rs:function:main 4-4 "fn main()"
 CALLS Rust:api/src/billing.rs:function:t2 -> Rust:api/src/billing.rs:method:Billing.destroy_inner exact 0.92 file/symbol
 CALLS Rust:api/src/billing.rs:method:Billing.billing_history -> Rust:api/src/billing.rs:method:Billing.checkout_owner type_inferred 0.9 file/symbol
 CALLS Rust:api/src/billing.rs:method:Billing.billing_history -> Rust:api/src/billing.rs:method:Billing.destroy_inner exact 0.92 file/symbol
-CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:enqueue name_only 0.68 workspace/symbol
-CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:worker name_only 0.68 workspace/symbol
-CALLS Rust:api/src/main.rs:function:main -> Rust:api/src/dispatch.rs:function:run name_only 0.68 workspace/symbol
+CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
+CALLS Rust:api/src/dispatch.rs:function:run -> Rust:api/src/jobs.rs:function:worker import_resolved 0.84 module/symbol
+CALLS Rust:api/src/main.rs:function:main -> Rust:api/src/dispatch.rs:function:run import_resolved 0.86 module/symbol
 CONFIGURES TOML:api/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:api/Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
 CONFIGURES TOML:api/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
@@ -57,4 +57,4 @@ IMPORTS file:api/src/dispatch.rs -> file:api/src/jobs.rs import_resolved 0.88 mo
 TESTS Rust:api/src/billing.rs:function:t1 -> file:api/src/billing.rs exact 1 module/file
 TESTS Rust:api/src/billing.rs:function:t2 -> Rust:api/src/billing.rs:method:Billing.destroy_inner exact 0.92 file/symbol
 TESTS Rust:api/src/billing.rs:function:t2 -> file:api/src/billing.rs exact 1 module/file
-records sha256 857979d4f650b78906adfec8b4c88a3b2d8551f717bfa636abe3777925af4c71
+records sha256 fe1fec4d1176e130f7ae4acc21df5e83590339cb24748ccd73a653b98f1c0cff

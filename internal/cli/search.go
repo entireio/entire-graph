@@ -411,6 +411,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if !flags.Worktree {
 		response.Warnings = withHeadDriftWarnings(ctx, response.RepoRoot, response.Tree, response.Warnings, answerPaths)
 	}
+	read, closeRead := openSearchSourceReader(ctx, response, flags.Worktree)
+	response = redactSearchResponse(redactSearchWindows(response, read))
+	closeRead()
 	// With a session active the payload is teed, so the echo replays the exact bytes this call
 	// handed the agent — the stored answer is the rendered output, not a re-render of the response.
 	out := opts.Stdout
