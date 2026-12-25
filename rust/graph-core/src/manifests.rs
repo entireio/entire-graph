@@ -78,8 +78,9 @@ pub(crate) struct Dependency {
     pub constraint: String,
     /// Maven scope, Go `// indirect`.
     pub note: String,
-    /// Python: the directory of a local path dependency, as written
-    /// (Poetry `path`, or a `[tool.uv.sources]` entry's `path`).
+    /// The directory of a local path dependency, as written: Cargo and
+    /// Poetry `path`, a `[tool.uv.sources]` `path`, npm `file:` and `link:`,
+    /// and a go.mod `replace` with a local directory.
     pub local_path: String,
     /// Cargo `[workspace.dependencies]`: a template members inherit, which
     /// code cannot import directly.
@@ -133,6 +134,8 @@ pub(crate) struct Manifest {
     pub coordinates: Option<(String, String)>,
     /// Maven: the groupId of the `<parent>` element.
     pub parent_group: String,
+    /// Maven: the `<properties>` the POM defines.
+    pub properties: HashMap<String, String>,
 }
 
 /// Parses a manifest by its file name. Any other file yields nothing; a
@@ -279,9 +282,15 @@ fn npm(text: &str, lines: &Lines) -> Option<Manifest> {
                 continue;
             };
             let start = offset(value);
+            let local_path = ["file:", "link:"]
+                .iter()
+                .find_map(|scheme| constraint.strip_prefix(scheme))
+                .unwrap_or_default()
+                .to_owned();
             out.dependencies.push(Dependency {
                 section: section.into(),
                 name,
+                local_path,
                 constraint,
                 start_line: lines.line(start),
                 end_line: lines.line(start + value.get().len()),
@@ -346,6 +355,7 @@ fn cargo(text: &str, lines: &Lines) -> Option<Manifest> {
                 TomlValue::String(version) => d.constraint = version.to_string(),
                 TomlValue::Table(spec) => {
                     d.package = toml_str(spec, "package").unwrap_or_default().into();
+                    d.local_path = toml_str(spec, "path").unwrap_or_default().into();
                     let inherited = matches!(
                         spec.get("workspace").map(Spanned::get_ref),
                         Some(TomlValue::Boolean(true))
@@ -618,6 +628,11 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
                     out.parent = Some(t.unescape().ok()?.trim().to_owned());
                     continue;
                 }
+                if path.len() == 3 && path[0] == "project" && path[1] == "properties" {
+                    let value = t.unescape().ok()?.trim().to_owned();
+                    out.properties.insert(path[2].clone(), value);
+                    continue;
+                }
                 let own = |field: &str| path == ["project", field];
                 if own("groupId") || own("artifactId") || path == ["project", "parent", "groupId"] {
                     let value = t.unescape().ok()?.trim().to_owned();
@@ -764,6 +779,8 @@ fn go(text: &str, lines: &Lines) -> Option<Manifest> {
     let mut out = Manifest::default();
     // The verb of the open `verb (` block, if any.
     let mut block: Option<String> = None;
+    // `replace old [version] => new [version]`, as words.
+    let mut replaces: Vec<Vec<&str>> = Vec::new();
     for row in tokens.split(|t| t.1 == GoToken::Newline) {
         let words: Vec<&str> = row
             .iter()
@@ -786,22 +803,34 @@ fn go(text: &str, lines: &Lines) -> Option<Manifest> {
                 continue;
             }
             Some(verb) if verb == "require" => &words[..],
+            Some(verb) if verb == "replace" => {
+                replaces.push(words.clone());
+                continue;
+            }
             Some(_) => continue,
             // `require ( path version )` on one line is a one-line block.
             None if matches!(structure.get(1), Some(GoToken::Open))
                 && structure.len() > 2
                 && structure.last() == Some(&&GoToken::Close) =>
             {
-                if words.first() != Some(&"require") {
-                    continue;
+                match words.first() {
+                    Some(&"require") => &words[1..],
+                    Some(&"replace") => {
+                        replaces.push(words[1..].to_vec());
+                        continue;
+                    }
+                    _ => continue,
                 }
-                &words[1..]
             }
             None if matches!(structure.get(1), Some(GoToken::Open)) => {
                 block = words.first().map(|w| w.to_string());
                 continue;
             }
             None if words.first() == Some(&"require") => &words[1..],
+            None if words.first() == Some(&"replace") => {
+                replaces.push(words[1..].to_vec());
+                continue;
+            }
             None => continue,
         };
         let [path, version] = spec else {
@@ -824,6 +853,22 @@ fn go(text: &str, lines: &Lines) -> Option<Manifest> {
             end_line: line,
             ..Default::default()
         });
+    }
+    // A replacement by a local directory (`./` or `../`) serves the module
+    // from this repository.
+    for words in replaces {
+        let Some(arrow) = words.iter().position(|w| *w == "=>") else {
+            continue;
+        };
+        let (Some(old), Some(new)) = (words.first(), words.get(arrow + 1)) else {
+            continue;
+        };
+        if !(new.starts_with("./") || new.starts_with("../")) {
+            continue;
+        }
+        for d in out.dependencies.iter_mut().filter(|d| d.name == *old) {
+            d.local_path = (*new).to_owned();
+        }
     }
     block.is_none().then_some(out)
 }
@@ -883,6 +928,10 @@ struct Declared {
     parent: Option<String>,
     /// Maven: the module's own groupId and artifactId.
     coordinates: Option<(String, String)>,
+    /// Maven: the groupId of its `<parent>`.
+    parent_group: String,
+    /// Maven: the `<properties>` it defines.
+    properties: HashMap<String, String>,
     /// (dependency, symbol ID)
     records: Vec<(Dependency, String)>,
 }
@@ -890,8 +939,11 @@ struct Declared {
 struct Pending {
     from: String,
     spec: String,
-    /// A JVM import resolved to a file of this repository: that file's ID.
+    /// A JVM or Python import resolved to a file of this repository, which
+    /// needs that ecosystem's own rule: that file's ID.
     module: Option<String>,
+    /// Any import resolved to a file of this repository: that file's ID.
+    target: Option<String>,
     evidence: Vec<Evidence>,
 }
 
@@ -959,10 +1011,12 @@ impl Links {
         } else {
             return;
         };
+        let target = (r.target_kind == "file").then(|| r.to_id.clone());
         self.pending.push(Pending {
             from: r.from_id.clone(),
             spec: spec.to_owned(),
             module,
+            target,
             evidence: r.evidence.clone(),
         });
     }
@@ -998,15 +1052,13 @@ impl Links {
                     }
                     // A local module answers to a declaration only when that
                     // declaration is a path dependency containing it.
-                    Some(target) if ecosystem == Ecosystem::Python => {
+                    Some(_) if ecosystem == Ecosystem::Python => {
                         let Some(package) = package_of(ecosystem, &p.spec) else {
                             continue;
                         };
                         resolve(&manifests, ecosystem, &file.path, package)
                             .into_iter()
-                            .filter(|(manifest, d, _)| {
-                                contains(manifest, &d.local_path, &target.path)
-                            })
+                            .filter(|(_, d, _)| !d.local_path.is_empty())
                             .collect()
                     }
                     _ => continue,
@@ -1016,6 +1068,18 @@ impl Links {
                     None => continue,
                 },
             };
+            let target = p
+                .target
+                .as_deref()
+                .and_then(|t| sources.get(t))
+                .map(|f| f.path.as_str());
+            // A local path dependency serves the package at that path: the
+            // path must hold the ecosystem's manifest, and a resolved import
+            // must land inside it. Otherwise there is no link.
+            let links = links.into_iter().filter(|(manifest, d, _)| {
+                d.local_path.is_empty()
+                    || at_path(&manifests, ecosystem, manifest, &d.local_path, target)
+            });
             for (manifest, dependency, id) in links {
                 if !seen.insert((p.from.clone(), id.to_owned())) {
                     continue;
@@ -1051,24 +1115,8 @@ impl Links {
 /// Records that share a line and a name are paired in order, as their
 /// symbol IDs are.
 fn declared(f: &File) -> Declared {
-    let manifest = parse(&f.path, &f.content).unwrap_or_default();
+    let mut manifest = parse(&f.path, &f.content).unwrap_or_default();
     let coordinates = manifest.coordinates.clone();
-    // Sibling modules are commonly declared by the project's own groupId.
-    let own_group = coordinates
-        .as_ref()
-        .map(|c| c.0.clone())
-        .unwrap_or_default();
-    let mut manifest = manifest;
-    for d in &mut manifest.dependencies {
-        let expanded = match d.group.as_str() {
-            "${project.groupId}" | "${pom.groupId}" | "${groupId}" => &own_group,
-            "${project.parent.groupId}" | "${parent.groupId}" => &manifest.parent_group,
-            _ => continue,
-        };
-        if !expanded.is_empty() {
-            d.group = expanded.clone();
-        }
-    }
     let dir = f.path.rsplit_once('/').map_or("", |p| p.0);
     let parent = manifest
         .parent
@@ -1092,7 +1140,7 @@ fn declared(f: &File) -> Declared {
     }
     let mut used: HashMap<(usize, String), usize> = HashMap::new();
     let mut records = Vec::new();
-    for d in manifest.dependencies {
+    for d in std::mem::take(&mut manifest.dependencies) {
         let n = used.entry((d.start_line, d.name.clone())).or_default();
         let id = ids
             .get(&(d.start_line, d.name.as_str()))
@@ -1107,8 +1155,34 @@ fn declared(f: &File) -> Declared {
         path: f.path.clone(),
         parent,
         coordinates,
+        parent_group: manifest.parent_group,
+        properties: manifest.properties,
         records,
     }
+}
+
+/// The manifests named `name` that enclose `file`, nearest first.
+fn enclosing<'a>(
+    manifests: &'a HashMap<&str, Declared>,
+    file: &str,
+    name: &'static str,
+) -> impl Iterator<Item = &'a Declared> + 'a {
+    // A file at the repository root has the root as its directory.
+    let mut dir = Some(file.rsplit_once('/').map_or("", |p| p.0).to_owned());
+    std::iter::from_fn(move || loop {
+        let current = dir.take()?;
+        let path = if current.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{current}/{name}")
+        };
+        if !current.is_empty() {
+            dir = Some(current.rsplit_once('/').map_or("", |p| p.0).to_owned());
+        }
+        if let Some(m) = manifests.get(path.as_str()) {
+            return Some(m);
+        }
+    })
 }
 
 /// The records an import of `package` from `source` resolves to: those of
@@ -1125,55 +1199,29 @@ fn resolve<'a>(
             .map(|(d, id)| (m.path.as_str(), d, id))
             .collect()
     };
-    // A Maven module inherits from the parent POM it names, which need not
-    // be in an enclosing directory.
-    if ecosystem == Ecosystem::Maven {
-        return maven_chain(manifests, source)
-            .into_iter()
-            .map(found)
-            .find(|links| !links.is_empty())
-            .unwrap_or_default();
-    }
-    let mut dir = source.rsplit_once('/').map_or("", |p| p.0);
-    loop {
-        let path = if dir.is_empty() {
-            ecosystem.manifest().to_owned()
-        } else {
-            format!("{dir}/{}", ecosystem.manifest())
-        };
-        if let Some(m) = manifests.get(path.as_str()) {
-            let links = found(m);
-            match ecosystem {
-                // npm resolves a package from any enclosing node_modules, so
-                // an enclosing manifest may declare it for a whole workspace.
-                Ecosystem::Npm if links.is_empty() => {}
-                // A crate, a Python project and a Go module declare their own.
-                _ => return links,
-            }
-        }
-        if dir.is_empty() {
-            return Vec::new();
-        }
-        dir = dir.rsplit_once('/').map_or("", |p| p.0);
-    }
+    let candidates: Vec<&Declared> = match ecosystem {
+        // A Maven module inherits from the parent POM it names, which need
+        // not be in an enclosing directory.
+        Ecosystem::Maven => maven_chain(manifests, source),
+        // npm resolves a package from any enclosing node_modules, so an
+        // enclosing manifest may declare it for a whole workspace.
+        Ecosystem::Npm => enclosing(manifests, source, ecosystem.manifest()).collect(),
+        // A crate, a Python project and a Go module declare their own.
+        _ => enclosing(manifests, source, ecosystem.manifest())
+            .take(1)
+            .collect(),
+    };
+    candidates
+        .into_iter()
+        .map(found)
+        .find(|links| !links.is_empty())
+        .unwrap_or_default()
 }
 
 /// The nearest Maven module of a file, and that module's parent chain.
 fn maven_chain<'a>(manifests: &'a HashMap<&str, Declared>, file: &str) -> Vec<&'a Declared> {
-    let mut dir = file.rsplit_once('/').map_or("", |p| p.0);
-    let nearest = loop {
-        let path = if dir.is_empty() {
-            "pom.xml".to_owned()
-        } else {
-            format!("{dir}/pom.xml")
-        };
-        if let Some(m) = manifests.get(path.as_str()) {
-            break m;
-        }
-        if dir.is_empty() {
-            return Vec::new();
-        }
-        dir = dir.rsplit_once('/').map_or("", |p| p.0);
+    let Some(nearest) = enclosing(manifests, file, "pom.xml").next() else {
+        return Vec::new();
     };
     let mut chain = vec![nearest];
     let mut seen = HashSet::from([nearest.path.as_str()]);
@@ -1186,6 +1234,36 @@ fn maven_chain<'a>(manifests: &'a HashMap<&str, Declared>, file: &str) -> Vec<&'
         next = parent.parent.as_deref();
     }
     chain
+}
+
+/// A POM value with its `${...}` references replaced: the module's own and
+/// parent coordinates, then `<properties>` of the module and the parents it
+/// inherits from, nearest first. Nothing when a reference cannot be read.
+fn expand(value: &str, chain: &[&Declared]) -> Option<String> {
+    let module = chain.first()?;
+    let mut out = value.to_owned();
+    // A property may refer to another; a cycle ends at the bound.
+    for _ in 0..8 {
+        let Some(start) = out.find("${") else {
+            return Some(out);
+        };
+        let end = start + out[start..].find('}')?;
+        let key = &out[start + 2..end];
+        let replacement = match key {
+            "project.groupId" | "pom.groupId" | "groupId" => {
+                module.coordinates.as_ref().map(|c| c.0.clone())
+            }
+            "project.artifactId" | "pom.artifactId" | "artifactId" => {
+                module.coordinates.as_ref().map(|c| c.1.clone())
+            }
+            "project.parent.groupId" | "parent.groupId" => {
+                Some(module.parent_group.clone()).filter(|g| !g.is_empty())
+            }
+            _ => chain.iter().find_map(|m| m.properties.get(key).cloned()),
+        }?;
+        out.replace_range(start..=end, &replacement);
+    }
+    None
 }
 
 /// The records an import of a class in another module of this repository
@@ -1208,11 +1286,16 @@ fn resolve_module<'a>(
     if chain.first().is_some_and(|m| std::ptr::eq(*m, module)) {
         return Vec::new();
     }
-    for m in chain {
+    for (i, m) in chain.iter().enumerate() {
+        // References in a POM read that POM and the parents it inherits from.
+        let scope = &chain[i..];
         let links: Vec<_> = m
             .records
             .iter()
-            .filter(|(d, _)| &d.group == group && &d.name == artifact)
+            .filter(|(d, _)| {
+                expand(&d.group, scope).as_ref() == Some(group)
+                    && expand(&d.name, scope).as_ref() == Some(artifact)
+            })
             .map(|(d, id)| (m.path.as_str(), d, id.as_str()))
             .collect();
         if !links.is_empty() {
@@ -1222,14 +1305,28 @@ fn resolve_module<'a>(
     Vec::new()
 }
 
-/// Whether the local path dependency `rel`, declared in `manifest`,
-/// contains the repository file `path`.
-fn contains(manifest: &str, rel: &str, path: &str) -> bool {
-    if rel.is_empty() {
-        return false;
-    }
+/// Whether the local path dependency `rel`, declared in `manifest`, names a
+/// directory of this repository that holds the ecosystem's manifest and, for
+/// an import resolved to a file, contains that file.
+fn at_path(
+    manifests: &HashMap<&str, Declared>,
+    ecosystem: Ecosystem,
+    manifest: &str,
+    rel: &str,
+    target: Option<&str>,
+) -> bool {
     let dir = manifest.rsplit_once('/').map_or("", |p| p.0);
-    join(dir, rel).is_some_and(|root| root.is_empty() || path.starts_with(&format!("{root}/")))
+    let rel = rel.trim_end_matches('/');
+    let Some(root) = join(dir, rel) else {
+        return false;
+    };
+    let marker = if root.is_empty() {
+        ecosystem.manifest().to_owned()
+    } else {
+        format!("{root}/{}", ecosystem.manifest())
+    };
+    manifests.contains_key(marker.as_str())
+        && target.is_none_or(|t| root.is_empty() || t.starts_with(&format!("{root}/")))
 }
 
 /// `rel` resolved against the repository directory `dir`, or nothing when it

@@ -179,7 +179,13 @@ imported package and narrows to one artifact. An import of a class in another mo
 the repository links to the dependency that names that module's own `groupId`
 and `artifactId`, with `${project.groupId}` read as the declaring module's own. When no rule decides, there is no
 link: `import yaml` is not linked to `PyYAML`. A dependency record with no
-importers is not proof that nothing uses the package. A manifest its parser
+importers is not proof that nothing uses the package. A dependency declared with a local
+path (Cargo or Poetry `path`, a `[tool.uv.sources]` `path`, npm `file:` or
+`link:`, a go.mod `replace` by a local directory) links only when that
+directory holds the ecosystem's manifest and, for an import resolved to a file
+of the repository, contains that file. Maven `${...}` references in a
+dependency are read from the module's coordinates and the `<properties>` of the
+module and its parents; one that cannot be read matches nothing. A manifest its parser
 rejects is reported as an `E_PARSE_ERROR` partial failure and has no
 dependency records. Registries and lockfiles are not read.
 

@@ -748,3 +748,122 @@ fn a_sibling_declared_by_the_project_group_links_too() {
     .into();
     assert_eq!(links, wanted);
 }
+
+#[test]
+fn a_local_path_dependency_needs_a_manifest_at_its_path() {
+    let files = [
+        // Cargo: a path that holds the crate, and one that does not exist.
+        ("app/Cargo.toml", "[package]\nname = \"app\"\n[dependencies]\ncore = { path = \"../core\" }\ngone = { path = \"../gone\" }\n"),
+        ("app/src/main.rs", "use core::helper;\nuse gone::thing;\nfn main() { helper(); }\n"),
+        ("core/Cargo.toml", "[package]\nname = \"core\"\n"),
+        ("core/src/lib.rs", "pub fn helper() {}\n"),
+        // npm: file: to a package, and file: to a directory without one.
+        ("web/package.json", "{\"name\": \"web\", \"dependencies\": {\"ui\": \"file:../ui\", \"bare\": \"file:../bare\"}}"),
+        ("web/main.js", "import { Button } from \"ui\";\nimport x from \"bare\";\nexport const b = Button;\n"),
+        ("ui/package.json", "{\"name\": \"ui\", \"main\": \"index.js\"}"),
+        ("ui/index.js", "export function Button() {}\n"),
+        ("bare/index.js", "export default 1;\n"),
+        // Go: a replace by a local module, and one by a directory without go.mod.
+        ("svc/go.mod", "module example.org/svc\n\nrequire (\n\texample.org/lib v0.0.0\n\texample.org/none v0.0.0\n)\n\nreplace example.org/lib => ../lib\n\nreplace example.org/none => ../none\n"),
+        ("svc/main.go", "package main\n\nimport (\n\t\"example.org/lib\"\n\t\"example.org/none\"\n)\n\nfunc main() { lib.Run(); none.Run() }\n"),
+        ("lib/go.mod", "module example.org/lib\n"),
+        ("lib/lib.go", "package lib\n\nfunc Run() {}\n"),
+        ("none/none.go", "package none\n\nfunc Run() {}\n"),
+        // Python: a path holding a project, and one without pyproject.toml.
+        ("py/pyproject.toml", "[project]\nname = \"py\"\n\n[tool.poetry.dependencies]\nshared = { path = \"../shared\" }\nloose = { path = \"../loose\" }\n"),
+        ("py/app/main.py", "import shared\nimport loose\n"),
+        ("shared/pyproject.toml", "[project]\nname = \"shared\"\n"),
+        ("shared/src/shared/__init__.py", ""),
+        ("loose/src/loose/__init__.py", ""),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "app/src/main.rs -> TOML:app/Cargo.toml:dependency:core (app/Cargo.toml:4)",
+        "web/main.js -> JSON:web/package.json:dependency:ui (web/package.json:1)",
+        "svc/main.go -> Go Module:svc/go.mod:dependency:example.org/lib (svc/go.mod:4)",
+        "py/app/main.py -> TOML:py/pyproject.toml:dependency:shared (py/pyproject.toml:5)",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(links, wanted);
+    let local = |path: &str, src: &str| -> Vec<(String, String)> {
+        parse(path, src.as_bytes())
+            .unwrap()
+            .dependencies
+            .into_iter()
+            .map(|d| (d.name, d.local_path))
+            .collect()
+    };
+    assert_eq!(
+        local("go.mod", "module m\nrequire a v1\nrequire b v1\nreplace a => ./a\nreplace b v1 => example.org/b v2\n"),
+        [("a".to_owned(), "./a".to_owned()), ("b".to_owned(), String::new())]
+    );
+    assert_eq!(
+        local(
+            "package.json",
+            "{\"dependencies\": {\"a\": \"link:../a\", \"b\": \"workspace:*\", \"c\": \"^1\"}}"
+        ),
+        [
+            ("a".to_owned(), "../a".to_owned()),
+            ("b".to_owned(), String::new()),
+            ("c".to_owned(), String::new())
+        ]
+    );
+}
+
+#[test]
+fn maven_properties_resolve_through_the_parent_chain() {
+    let files = [
+        (
+            "pom.xml",
+            "<project><groupId>com.acme</groupId><artifactId>parent</artifactId>\
+<properties><acme.group>${project.groupId}</acme.group><lib.name>lib</lib.name></properties></project>",
+        ),
+        ("lib/pom.xml", "<project><parent><groupId>com.acme</groupId></parent><artifactId>lib</artifactId></project>"),
+        ("lib/src/main/java/com/acme/lib/Util.java", "package com.acme.lib;\npublic class Util {}\n"),
+        ("tools/pom.xml", "<project><parent><groupId>com.acme</groupId></parent><artifactId>tools</artifactId></project>"),
+        ("tools/src/main/java/com/acme/tools/Tool.java", "package com.acme.tools;\npublic class Tool {}\n"),
+        (
+            "app/pom.xml",
+            "<project><parent><groupId>com.acme</groupId></parent><artifactId>app</artifactId><dependencies>\
+<dependency><groupId>${acme.group}</groupId><artifactId>${lib.name}</artifactId></dependency>\
+<dependency><groupId>${undefined.group}</groupId><artifactId>tools</artifactId></dependency>\
+</dependencies></project>",
+        ),
+        (
+            "app/src/main/java/com/acme/app/App.java",
+            "package com.acme.app;\nimport com.acme.lib.Util;\nimport com.acme.tools.Tool;\nclass App {}\n",
+        ),
+    ];
+    let (_, links) = graph(&files, true);
+    // `${acme.group}` reads the parent's property, which reads the parent's
+    // own groupId; `${undefined.group}` cannot be read, so Tool links nothing.
+    let wanted: BTreeSet<String> = [
+        "app/src/main/java/com/acme/app/App.java -> XML:app/pom.xml:dependency:${lib.name} (app/pom.xml:1)".to_owned(),
+    ]
+    .into();
+    assert_eq!(links, wanted);
+}
+
+#[test]
+fn a_file_at_the_repository_root_uses_the_root_manifest() {
+    let files = [
+        ("package.json", "{\"dependencies\": {\"postgres\": \"^3.0.0\"}}"),
+        ("app.ts", "import postgres from \"postgres\";\nexport const db = postgres;\n"),
+        ("go.mod", "module example.org/m\nrequire github.com/pkg/errors v0.9.1\n"),
+        ("main.go", "package main\n\nimport \"github.com/pkg/errors\"\n\nvar _ = errors.New\n"),
+        ("pom.xml", "<project><dependencies><dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId></dependency></dependencies></project>"),
+        ("App.java", "import org.apache.commons.lang3.StringUtils;\nclass App {}\n"),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "app.ts -> JSON:package.json:dependency:postgres (package.json:1)",
+        "main.go -> Go Module:go.mod:dependency:github.com/pkg/errors (go.mod:2)",
+        "App.java -> XML:pom.xml:dependency:commons-lang3 (pom.xml:1)",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(links, wanted);
+}

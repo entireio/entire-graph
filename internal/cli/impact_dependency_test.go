@@ -128,13 +128,19 @@ func TestImpactOnDependencyRecordsInFiveEcosystems(t *testing.T) {
 		"web/src/app.js":      "import React from \"react\";\nexport const App = () => React.createElement(\"div\");\n",
 		"web/src/other.js":    "import { useState } from \"react\";\nexport const use = useState;\n",
 		"Cargo.toml":          "[workspace]\nmembers = [\"app\"]\n\n[workspace.dependencies]\nserde = \"1.0\"\n",
-		"app/Cargo.toml":      "[package]\nname = \"app\"\n\n[dependencies]\nserde = { workspace = true }\njson = { package = \"serde_json\", version = \"1\" }\n",
-		"app/src/main.rs":     "use serde::Serialize;\nuse json::Value;\nfn main() {}\n",
+		"app/Cargo.toml":      "[package]\nname = \"app\"\n\n[dependencies]\nserde = { workspace = true }\njson = { package = \"serde_json\", version = \"1\" }\ncore = { path = \"../core\" }\ngone = { path = \"../gone\" }\n",
+		"app/src/main.rs":     "use serde::Serialize;\nuse json::Value;\nuse core::helper;\nuse gone::thing;\nfn main() { helper(); }\n",
+		"core/Cargo.toml":     "[package]\nname = \"core\"\n",
+		"core/src/lib.rs":     "pub fn helper() {}\n",
 		"py/pyproject.toml":   "[project]\nname = \"pkg\"\ndependencies = [\"requests>=2.31\"]\n",
 		"py/pkg/main.py":      "import requests\n",
 		"jv/pom.xml":          "<project>\n  <dependencies>\n    <dependency>\n      <groupId>org.apache.commons</groupId>\n      <artifactId>commons-lang3</artifactId>\n      <version>3.12.0</version>\n    </dependency>\n    <dependency>\n      <groupId>com.fasterxml.jackson.core</groupId>\n      <artifactId>jackson-databind</artifactId>\n    </dependency>\n  </dependencies>\n</project>\n",
 		"jv/src/App.java":     "import org.apache.commons.lang3.StringUtils;\nimport com.fasterxml.jackson.databind.ObjectMapper;\npublic class App {}\n",
-		"gosvc/go.mod":        "module example.org/svc\n\ngo 1.22\n\nrequire github.com/pkg/errors v0.9.1\n",
+		"gosvc/go.mod":        "module example.org/svc\n\ngo 1.22\n\nrequire github.com/pkg/errors v0.9.1\n\nrequire (\n\texample.org/lib v0.0.0\n\texample.org/none v0.0.0\n)\n\nreplace example.org/lib => ../golib\n\nreplace example.org/none => ../gonone\n",
+		"gosvc/cmd/third.go":  "package main\n\nimport (\n\t\"example.org/lib\"\n\t\"example.org/none\"\n)\n\nvar _, _ = lib.Run, none.Run\n",
+		"golib/go.mod":        "module example.org/lib\n",
+		"golib/lib.go":        "package lib\n\nfunc Run() {}\n",
+		"gonone/none.go":      "package none\n\nfunc Run() {}\n",
 		"gosvc/cmd/main.go":   "package main\n\nimport \"github.com/pkg/errors\"\n\nfunc main() { _ = errors.New(\"x\") }\n",
 		"gosvc/cmd/second.go": "package main\n\nimport \"github.com/pkg/errors/internal\"\n\nvar _ = internal.X\n",
 	} {
@@ -168,6 +174,12 @@ func TestImpactOnDependencyRecordsInFiveEcosystems(t *testing.T) {
 		{[]string{"--symbol", "requests"}, "py/pyproject.toml", []string{"py/pkg/main.py"}},
 		{[]string{"--symbol", "commons-lang3"}, "jv/pom.xml", []string{"jv/src/App.java"}},
 		{[]string{"--symbol", "github.com/pkg/errors"}, "gosvc/go.mod", []string{"gosvc/cmd/main.go", "gosvc/cmd/second.go"}},
+		// Local path dependencies resolve to the package at their path; a path
+		// without the ecosystem's manifest links nothing.
+		{[]string{"--symbol", "core", "--file", "app/Cargo.toml"}, "app/Cargo.toml", []string{"app/src/main.rs"}},
+		{[]string{"--symbol", "gone"}, "app/Cargo.toml", nil},
+		{[]string{"--symbol", "example.org/lib"}, "gosvc/go.mod", []string{"gosvc/cmd/third.go"}},
+		{[]string{"--symbol", "example.org/none"}, "gosvc/go.mod", nil},
 		// The workspace template is inherited, not imported.
 		{[]string{"--symbol", "serde", "--file", "Cargo.toml"}, "Cargo.toml", nil},
 		// No groupId prefixes com.fasterxml.jackson.databind.
