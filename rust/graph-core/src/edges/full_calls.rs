@@ -883,6 +883,36 @@ mod tests {
     }
 
     #[test]
+    fn ruby_singleton_receiver_is_evaluated() {
+        let source = "def build()\nend\ndef install\n  def (build()).render()\n  end\nend";
+        for full in [false, true] {
+            let rows = snapshot(&[("billing.rb", source)], full);
+            assert!(
+                has_edge(&rows, "CALLS", ":install", ":build"),
+                "full={full}"
+            );
+            assert!(!rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.to_id.ends_with("render")));
+        }
+    }
+
+    #[test]
+    fn nested_ruby_constructor_call_uses_new() {
+        let source = "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\n  Invoice.new\nend";
+        let rows = snapshot(&[("billing.rb", source)], true);
+        assert!(has_edge(
+            &rows,
+            "CALLS",
+            "module:Billing",
+            "method:Invoice.initialize"
+        ));
+        let calls: Vec<_> = rows.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].reason.contains("Class.new"));
+    }
+
+    #[test]
     fn named_default_and_namespace_imports_follow_barrels() {
         let files = [
             (

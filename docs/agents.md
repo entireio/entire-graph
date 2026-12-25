@@ -242,6 +242,24 @@ After preflight succeeds, a rerun:
 - preserves all content outside the managed block; and
 - produces byte-identical files when no inputs have changed.
 
+### Previewing and checking an installation
+
+`entire graph setup --repo . --dry-run` runs the same checks and decisions as
+a real run and lists every file and directory that run would create or change,
+including `.claude/settings.local.json` and the clone's `info/exclude`, then
+writes nothing. A repository `setup` refuses is refused with the same error.
+The dry run never asks about the status line; pass `--statusline` or
+`--no-statusline` to include that decision.
+
+`entire graph doctor --repo .` fails when the guide, `AGENTS.md` or `CLAUDE.md`
+is missing or stale (the dry run would change something), when the Claude Code
+hook is missing from the settings file Claude Code reads (in a linked worktree,
+the main checkout's), or when the hook command does not answer with this
+build's directive through PATH. A hook rewritten to name another program is
+never run, because the settings file can come from the repository: doctor
+reports it as unverified, or as a problem when that program is missing. It also fails when the Rust engine is missing
+or does not start, and warns when PATH holds more than one `entire`.
+
 ### Recovering from invalid instruction files
 
 The error names the file and the condition that blocked the run. To recover:
