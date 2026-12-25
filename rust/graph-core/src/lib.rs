@@ -57,7 +57,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Pascal" => pascal::parse(p, s),
         "Groovy" | "Kotlin" if gradle::build(p) => {
             let mut parsed = syntax::parse_keeping(p, l, s, keep);
-            gradle::tasks(s, &mut parsed.entities);
+            gradle::tasks(p, s, &mut parsed.entities);
             parsed
         }
         l if syntax::supports(l) => syntax::parse_keeping(p, l, s, keep),

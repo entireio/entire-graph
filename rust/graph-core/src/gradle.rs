@@ -2,7 +2,7 @@
 //! Build files are module endpoints. Never infer inclusion from a directory alone.
 use crate::model::*;
 use regex::Regex;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 fn split(path: &str) -> (&str, &str) {
@@ -21,27 +21,56 @@ struct Token<'a> {
 
 // Consume comments and strings as units so braces and DSL examples inside
 // them cannot open a block. Keep byte offsets into the original source.
-fn tokens(src: &str) -> Vec<Token<'_>> {
+fn tokens<'a>(path: &str, src: &'a str) -> Vec<Token<'a>> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r#"(?s)//[^\n]*|/\*.*?(?:\*/|$)|""".*?(?:"""|$)|'''.*?(?:'''|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|`[\w-]+`|[\w$]+|\S"#
     ).unwrap()
     });
+    // As in syntax/groovy.rs, distinguish slashy literals from division
+    // using the preceding expression delimiter. Consume the entire literal
+    // before looking for more tokens, even if it contains quotes or braces.
+    static SLASHY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)^/(?:\\.|[^/\\])*(?:/|$)").unwrap());
+    static DOLLAR_SLASHY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)^\$/(?:\$[$/]|.)*?(?:/\$|$)").unwrap());
+    let groovy = path.ends_with(".gradle");
     let mut line = 1;
     let mut prev = 0;
-    TOKEN
-        .find_iter(src)
-        .filter_map(|m| {
-            line += src[prev..m.start()].bytes().filter(|&b| b == b'\n').count();
-            prev = m.start();
-            let text = m.as_str();
-            (!text.starts_with("//") && !text.starts_with("/*")).then_some(Token {
-                text,
-                start: prev,
-                line,
-            })
-        })
-        .collect()
+    let mut cursor = 0;
+    let mut result: Vec<Token> = Vec::new();
+    while let Some(m) = TOKEN.find_at(src, cursor) {
+        cursor = m.end();
+        let mut text = m.as_str();
+        if text.starts_with("//") || text.starts_with("/*") {
+            continue;
+        }
+        let rest = &src[m.start()..];
+        if groovy {
+            let literal = match text {
+                "$" if rest.starts_with("$/") => DOLLAR_SLASHY.find(rest),
+                "/" if result.last().is_some_and(|t| {
+                    matches!(t.text, "=" | "(" | "," | "[" | "return" | "~" | ":")
+                }) =>
+                {
+                    SLASHY.find(rest)
+                }
+                _ => None,
+            };
+            if let Some(value) = literal {
+                cursor = m.start() + value.end();
+                text = value.as_str();
+            }
+        }
+        line += src[prev..m.start()].bytes().filter(|&b| b == b'\n').count();
+        prev = m.start();
+        result.push(Token {
+            text,
+            start: prev,
+            line,
+        });
+    }
+    result
 }
 
 fn at<'a>(ts: &[Token<'a>], i: usize) -> &'a str {
@@ -238,11 +267,11 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
     out
 }
 
-pub fn tasks(bytes: &[u8], entities: &mut Vec<Entity>) {
+pub fn tasks(path: &str, bytes: &[u8], entities: &mut Vec<Entity>) {
     let Ok(src) = std::str::from_utf8(bytes) else {
         return;
     };
-    let ts = tokens(src);
+    let ts = tokens(path, src);
     let parsed = script(&ts);
     if parsed.tasks.is_empty() {
         return;
@@ -294,20 +323,21 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let Ok(src) = std::str::from_utf8(&f.content) else {
                 continue;
             };
-            let ts = tokens(src);
-            let mut included = HashSet::new();
+            let ts = tokens(&f.path, src);
+            let mut included = BTreeSet::new();
             for (i, t) in ts.iter().enumerate() {
                 if t.text == "include" {
-                    included.extend(
-                        arguments(&ts, i + 1).map(|name| name.trim_start_matches(':').to_owned()),
-                    );
+                    for name in arguments(&ts, i + 1) {
+                        let path = name.trim_start_matches(':');
+                        included.insert(path.to_owned());
+                    }
                 }
             }
             // Two competing settings scripts are ambiguous. Retain the
             // build boundary but do not bind to either inclusion list.
             settings
                 .entry(dir)
-                .and_modify(|set: &mut HashSet<String>| set.clear())
+                .and_modify(|set: &mut BTreeSet<String>| set.clear())
                 .or_insert(included);
         }
     }
@@ -315,7 +345,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         let Ok(src) = std::str::from_utf8(&f.content) else {
             continue;
         };
-        let parsed = script(&tokens(src));
+        let parsed = script(&tokens(&f.path, src));
         let mut edge =
             |from: &str, to: String, kind: &str, target: &str, line: usize, detail: &str| {
                 let external = target == "config";
@@ -382,15 +412,33 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         let Some(included) = settings.get(root) else {
             continue;
         };
+        let project = dir
+            .strip_prefix(root)
+            .unwrap()
+            .trim_start_matches('/')
+            .replace('/', ":");
+        // Including a nested project also includes its ancestors. Check
+        // the sorted names without allocating a string for every prefix.
+        let member = |path: &str| {
+            if included.contains(path) {
+                return true;
+            }
+            let prefix = format!("{path}:");
+            included
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|p| p.starts_with(&prefix))
+        };
+        if !project.is_empty() && !member(&project) {
+            continue;
+        }
         for (line, name) in parsed.projects {
-            let project = dir.strip_prefix(root).unwrap().trim_start_matches('/');
             let path = match name.strip_prefix(':') {
                 Some(absolute) => absolute.to_owned(),
                 None if project.is_empty() => name.to_owned(),
-                None => format!("{}:{name}", project.replace('/', ":")),
+                None => format!("{project}:{name}"),
             };
-            if !included.contains(&path) || path.contains('/') || path.split(':').any(str::is_empty)
-            {
+            if !member(&path) || path.contains('/') || path.split(':').any(str::is_empty) {
                 continue;
             }
             let dir = path.replace(':', "/");
@@ -489,11 +537,36 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
     }
 
     #[test]
+    fn groovy_slashy_strings_are_opaque() {
+        let mut inv = crate::inventory::fixture_files(&[(
+            "build.gradle".into(),
+            r#"def example = /tasks.register("fake") {}/
+def braces = $/} tasks.register("fake2") {/$
+def pattern = /foo\/bar {/
+def ratio = 10 / 2
+tasks.register("real") { dependsOn "compileJava" }
+"#
+            .into(),
+        )]);
+        crate::populate(&mut inv);
+        let tasks: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "task")
+            .map(|s| (s.name.as_str(), s.start_line))
+            .collect();
+        assert_eq!(tasks, [("real", 5)]);
+        let mut targets = vec![];
+        resolve(&inv, &mut |r| targets.push(r.to_id));
+        assert_eq!(targets, ["external:config:gradle:task:.:compileJava"]);
+    }
+
+    #[test]
     fn relative_projects_and_competing_settings() {
         let mut inv = crate::inventory::fixture_files(&[
             (
                 "nested/settings.gradle".into(),
-                "include ':app', ':rates', ':app:rates'".into(),
+                "include ':rates', ':app:rates'".into(),
             ),
             (
                 "nested/app/build.gradle".into(),
@@ -501,6 +574,10 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
             ),
             ("nested/app/rates/build.gradle".into(), "plugins {}".into()),
             ("nested/rates/build.gradle".into(), "plugins {}".into()),
+            (
+                "nested/examples/build.gradle".into(),
+                "dependencies { implementation project(':rates') }".into(),
+            ),
         ]);
         crate::populate(&mut inv);
         let targets = |inv: &Inventory| {
@@ -527,6 +604,7 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
     #[test]
     fn plugin_application_is_local_to_each_declaration() {
         let ts = tokens(
+            "build.gradle.kts",
             r#"plugins {
             id("kept") version "1"
             `java-library` apply false
@@ -607,6 +685,7 @@ dependencies {
     #[test]
     fn skips_unapplied_plugins_dynamic_values_comments_and_strings() {
         let ts = tokens(
+            "build.gradle.kts",
             r#"plugins { id("disabled") version "2" apply false }
             // tasks.register("comment") {}
             val example = """tasks.register("text") {}"""
