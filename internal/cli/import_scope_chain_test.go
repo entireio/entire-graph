@@ -185,3 +185,32 @@ fn control() { j::start(); }
 		{"CALLS", "function:block_use", "src/wrap.rs:method:Wrapper.build", true},
 	})
 }
+
+// Members with no member symbol (events, constants, delegates, nested
+// types), declared in another file's partial part of the enclosing type or
+// in a base type in another file, still hide a static import's member.
+func TestCSharpNonSymbolMembersHideStaticImportEndToEnd(t *testing.T) {
+	kinds := map[string]string{
+		"Event":    "static event System.Action Write;",
+		"Const":    "const int Write = 1;",
+		"Delegate": "delegate void Write();",
+		"Nested":   "class Write {}",
+	}
+	files := map[string]string{"L.cs": csharpLogger}
+	var cases []scopeEdge
+	user := "using static N.Logger;\nnamespace App {\n"
+	for kind, member := range kinds {
+		// Partial part in another file.
+		user += "  public partial class Part" + kind + " { class Inner" + kind + " { void Run() { Write(); } } }\n"
+		files["Part"+kind+".cs"] = "namespace App { public partial class Part" + kind + " { " + member + " } }\n"
+		cases = append(cases, scopeEdge{"CALLS", "method:Inner" + kind + ".Run", "L.cs:method:Logger.Write", false})
+		// Inherited from a base in another file.
+		user += "  public class Derived" + kind + " : Base" + kind + " { void Go() { Write(); } }\n"
+		files["Base"+kind+".cs"] = "namespace App { public class Base" + kind + " { " + member + " } }\n"
+		cases = append(cases, scopeEdge{"CALLS", "method:Derived" + kind + ".Go", "L.cs:method:Logger.Write", false})
+	}
+	files["A.cs"] = user + "}\n"
+	files["E.cs"] = "using static N.Logger;\nnamespace App { public class E { void Control() { Write(); } } }\n"
+	cases = append(cases, scopeEdge{"CALLS", "method:E.Control", "L.cs:method:Logger.Write", true})
+	checkScopeEdges(t, files, cases)
+}

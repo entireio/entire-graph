@@ -106,6 +106,12 @@ impl Calls<'_> {
                     return true;
                 };
                 if let Some(declared) = part_scopes.container(&part.name, part.source_start_byte) {
+                    // Every member kind, read from the part's syntax tree:
+                    // events, constants, delegates and nested types have no
+                    // member symbol to find above.
+                    if declared.members.iter().any(|m| m == name) {
+                        return true;
+                    }
                     for base in &declared.bases {
                         queue.extend(types(base));
                     }

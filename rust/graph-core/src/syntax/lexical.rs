@@ -15,6 +15,11 @@ pub(crate) struct Container {
     pub(crate) name: String,
     /// Base types named in a C# base list, by their last segment.
     pub(crate) bases: Vec<String>,
+    /// Names a C# type declares directly, of every member kind a simple
+    /// name can denote: methods, properties, fields and constants, events
+    /// (field-like and with accessors), delegates and nested types.
+    /// Constructors, finalizers, indexers and operators have no such name.
+    pub(crate) members: Vec<String>,
     pub(crate) module: bool,
 }
 
@@ -126,6 +131,32 @@ fn name_of(n: Node) -> Option<Node> {
     })
 }
 
+// The names one C# member declaration introduces into its type.
+fn csharp_member_names(member: Node) -> Vec<Node> {
+    match member.ty() {
+        b"method_declaration"
+        | b"property_declaration"
+        | b"event_declaration"
+        | b"delegate_declaration"
+        | b"class_declaration"
+        | b"struct_declaration"
+        | b"interface_declaration"
+        | b"enum_declaration"
+        | b"record_declaration"
+        | b"record_struct_declaration" => name_of(member).into_iter().collect(),
+        // Fields, constants and field-like events: each declarator.
+        b"field_declaration" | b"event_field_declaration" => member
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"variable_declaration")
+            .flat_map(|d| d.children())
+            .filter(|d| d.ty() == b"variable_declarator")
+            .filter_map(name_of)
+            .collect(),
+        _ => vec![],
+    }
+}
+
 fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
     let span = n.start()..n.end();
     let ty = n.ty();
@@ -160,11 +191,20 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                     Some(text(name))
                 })
                 .collect();
+            let members = n
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"declaration_list")
+                .flat_map(|list| list.children())
+                .flat_map(|member| csharp_member_names(member))
+                .map(text)
+                .collect();
             if let Some(name) = name_of(n) {
                 out.containers.push(Container {
                     span: span.clone(),
                     name: text(name),
                     bases,
+                    members,
                     module: false,
                 });
             }
@@ -220,6 +260,7 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     span: span.clone(),
                     name: text(name),
                     bases: vec![],
+                    members: vec![],
                     module: true,
                 });
             }
