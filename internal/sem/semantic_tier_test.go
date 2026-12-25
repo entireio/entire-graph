@@ -69,10 +69,9 @@ func semanticTierEdgesNamed(t *testing.T, dir string, profile Profile, withFiles
 }
 
 // Each fixture gives the cross-file edge its language could not resolve
-// before: imports for all five languages, Clojure protocol methods and
-// record constructors, F# inheritance and union cases, Haskell data
-// constructors, R right-assigned functions and S4 classes, and Protocol
-// Buffers field types. Each also holds a case that must stay unresolved.
+// before: imports, F# inheritance and union cases, R right-assigned
+// functions and S4 classes, and Protocol Buffers field types. Each also
+// holds a case that must stay unresolved.
 func TestSemanticTierCrossFileEdges(t *testing.T) {
 	if !RustEngineEnabled() {
 		t.Skip("the semantic tier for these languages is provided by the Rust engine")
@@ -86,44 +85,6 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 		// Never emitted.
 		absent []string
 	}{
-		{
-			dir: "clojure",
-			calls: []string{
-				"src/app/use.clj IMPORTS src/app/shapes.clj",
-				"src/app/use.clj IMPORTS external:import:clojure.string",
-				"src/app/square.clj IMPORTS src/app/shapes.clj",
-				// Through the alias, a protocol method and a record's
-				// positional and map constructors.
-				"total CALLS Shape.area",
-				"total CONSTRUCTS Circle",
-				"from-map CONSTRUCTS Circle",
-				// Through :refer.
-				"referred CALLS unit",
-				// An unqualified call keeps its edge beside a withheld
-				// qualified one of the same name.
-				"keeps CALLS unit",
-				"Square.scale CONSTRUCTS Square",
-			},
-			full: []string{
-				"Square IMPLEMENTS Shape",
-				"Circle IMPLEMENTS Shape",
-			},
-			absent: []string{
-				// The parameter shadows the protocol method.
-				"shadowed CALLS Shape.area",
-				// A record's own method definition is not a call.
-				"Circle.area CALLS Shape.area",
-				"Square.area CALLS Shape.area",
-				// A parameter of each arity shadows the referred var, in
-				// both profiles.
-				"shadowed-arity CALLS unit",
-				// The alias decides the namespace: b.other's area is not
-				// the one called.
-				"total CALLS area",
-				// b.other declares no `missing`: app.shapes' is not it.
-				"absent CALLS missing",
-			},
-		},
 		{
 			dir: "fsharp",
 			calls: []string{
@@ -142,24 +103,6 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 				"size CONSTRUCTS Shape.Square",
 				// Other.fs does not open Geo.
 				"unopened CONSTRUCTS Shape.Circle",
-			},
-		},
-		{
-			dir: "haskell",
-			calls: []string{
-				"src/Geo/Use.hs IMPORTS src/Geo/Shapes.hs",
-				"src/Other.hs IMPORTS src/Geo/Shapes.hs",
-				"make CONSTRUCTS Shape.Circle",
-				"makeSquare CONSTRUCTS Shape.Square",
-			},
-			absent: []string{
-				"size CONSTRUCTS Shape.Circle",
-				"area CONSTRUCTS Shape.Circle",
-				// Other.hs imports only `area`.
-				"unlisted CONSTRUCTS Shape.Circle",
-				// S.Square is Geo.Shapes' constructor, not Extra's type.
-				"makeSquare USES_TYPE Square",
-				"makeSquare CONSTRUCTS Square",
 			},
 		},
 		{
@@ -184,6 +127,8 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 			dir: "protobuf",
 			calls: []string{
 				"shop/order.proto IMPORTS common/money.proto",
+				// The ordinary scan's external edge stays beside it.
+				"shop/order.proto IMPORTS external:import:common/money.proto",
 			},
 			full: []string{
 				"Order USES_TYPE Money",
@@ -192,9 +137,6 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 				"Order.Line USES_TYPE Order.Line.Kind",
 				"Shop.Get PARAM_TYPE Order",
 				"Shop.Get RETURNS_TYPE Money",
-			},
-			absent: []string{
-				"shop/order.proto IMPORTS external:import:common/money.proto",
 			},
 		},
 	} {
@@ -247,10 +189,8 @@ func TestSemanticTierProtobufScopes(t *testing.T) {
 	}
 }
 
-// A decision the tree-based passes make bounds the ordinary name-only scans
-// only for the same kind of reference: a union-case construction does not
-// stand for a type annotation of the same name, and a qualifier through a
-// module that re-exports another module decides nothing.
+// A union-case construction beside a type annotation of the same name
+// leaves the ordinary signature scan's type edges in place.
 func TestSemanticTierDecisionsKeepIndependentReferences(t *testing.T) {
 	if !RustEngineEnabled() {
 		t.Skip("the semantic tier for these languages is provided by the Rust engine")
@@ -286,31 +226,6 @@ func TestSemanticTierDecisionsKeepIndependentReferences(t *testing.T) {
 	} {
 		if !slices.Contains(fsharp, want) {
 			t.Errorf("missing %q in\n%s", want, strings.Join(fsharp, "\n"))
-		}
-	}
-	haskell := edges(map[string]string{
-		"src/Geo/Types.hs": "module Geo.Types where\ndata Point = Point Int Int\n",
-		"src/Geo.hs":       "module Geo (module Geo.Types) where\nimport Geo.Types\n",
-		"src/Shapes.hs":    "module Shapes where\ndata Shape = Circle Double\n",
-		"src/Extra.hs":     "module Extra where\ndata Nope = Nope Int\n",
-		"src/Use.hs":       "module Use where\nimport qualified Geo as G\nimport qualified Shapes as S\nfacade = G.Point 1 2\nmissing = S.Nope 3\n",
-	})
-	if want := "facade@src/Use.hs USES_TYPE Point@src/Geo/Types.hs"; !slices.Contains(haskell, want) {
-		t.Errorf("missing %q in\n%s", want, strings.Join(haskell, "\n"))
-	}
-	// A facade that re-exports single items is not closed either.
-	items := edges(map[string]string{
-		"src/Geo/Types.hs": "module Geo.Types where\ndata Point = Point Int Int\n",
-		"src/Geo.hs":       "module Geo (Point(..)) where\nimport Geo.Types\n",
-		"src/Use.hs":       "module Use where\nimport qualified Geo as G\nfacade = G.Point 1 2\n",
-	})
-	if want := "facade@src/Use.hs USES_TYPE Point@src/Geo/Types.hs"; !slices.Contains(items, want) {
-		t.Errorf("missing %q in\n%s", want, strings.Join(items, "\n"))
-	}
-	for _, edge := range haskell {
-		// Shapes declares no Nope and re-exports nothing.
-		if strings.HasPrefix(edge, "missing@") && strings.Contains(edge, "Nope") {
-			t.Errorf("unexpected %q", edge)
 		}
 	}
 }

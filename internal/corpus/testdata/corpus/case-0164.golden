@@ -1,9 +1,10 @@
-stats files=2 parsed=2 symbols=9 relations=24 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=25 partial_failures=0 completeness=ok
 languages Protocol Buffers=semantic
 file "common/money.proto" Protocol Buffers
 file "orders.proto" Protocol Buffers
 external external:grpc:OrderService/GetOrder grpc "OrderService/GetOrder"
 external external:grpc:OrderService/Watch grpc "OrderService/Watch"
+external external:import:common/money.proto import "common/money.proto"
 symbol Protocol Buffers:common/money.proto:message:Money 4-7 "message Money"
 symbol Protocol Buffers:common/money.proto:enum:Status 8-11 "enum Status"
 symbol Protocol Buffers:orders.proto:message:Order 6-18 "message Order"
@@ -27,6 +28,7 @@ DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:OrderService.Watc
 DEFINES file:orders.proto -> Protocol Buffers:orders.proto:service:OrderService exact 1 file/symbol
 HANDLES_GRPC Protocol Buffers:orders.proto:rpc:OrderService.GetOrder -> external:grpc:OrderService/GetOrder pattern 0.95 external/grpc
 HANDLES_GRPC Protocol Buffers:orders.proto:rpc:OrderService.Watch -> external:grpc:OrderService/Watch pattern 0.95 external/grpc
+IMPORTS file:orders.proto -> external:import:common/money.proto name_only 0.8 external/external
 IMPORTS file:orders.proto -> file:common/money.proto import_resolved 0.95 module/file
 PARAM_TYPE Protocol Buffers:orders.proto:rpc:OrderService.GetOrder -> Protocol Buffers:orders.proto:message:GetOrderRequest exact 0.92 file/symbol
 PARAM_TYPE Protocol Buffers:orders.proto:rpc:OrderService.Watch -> Protocol Buffers:orders.proto:message:GetOrderRequest exact 0.92 file/symbol
@@ -37,4 +39,4 @@ USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:common
 USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:common/money.proto:message:Money import_resolved 0.88 module/symbol
 USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:orders.proto:message:Card exact 0.92 file/symbol
 USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:orders.proto:message:Order.Line exact 0.92 file/symbol
-records sha256 306d9bc66481ab142761e617b095d07a9ecb14cc0cbc204f8fa187899788718d
+records sha256 0e30f2dc4d091c1a740241f652f17e68fd64e27f41b59a71fd8aaea4ce1e5aac

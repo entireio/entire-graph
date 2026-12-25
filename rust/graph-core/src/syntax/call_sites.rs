@@ -352,10 +352,6 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
         return Vec::new();
     }
     let mut ranges = Vec::new();
-    if lang == Language::Clojure {
-        // A call head that names a local is not a call of the var.
-        ranges.extend(super::references::clj_local_heads(root, src));
-    }
     let mut todo = vec![root];
     // Depth-first order keeps a parameter active through nested lambdas,
     // and expires it before scanning the next sibling.

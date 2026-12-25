@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=14 relations=27 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=14 relations=26 partial_failures=0 completeness=ok
 languages Clojure=semantic Scala=semantic
 file "Calc.scala" Scala
 file "src/demo/core.clj" Clojure
@@ -17,9 +17,9 @@ symbol Clojure:src/demo/util.clj:function:helper 3-4 "(defn helper [x]"
 symbol Clojure:src/demo/util.clj:function:other 6-7 "(defn other [x]"
 symbol Clojure:src/demo/util.clj:function:unless 9-10 "(defmacro unless [c & body]"
 symbol Clojure:src/demo/util.clj:variable:answer 12-12 "(def answer"
-CALLS Clojure:src/demo/core.clj:function:refd -> Clojure:src/demo/util.clj:function:other import_resolved 0.88 module/symbol
+CALLS Clojure:src/demo/core.clj:function:refd -> Clojure:src/demo/util.clj:function:other name_only 0.68 workspace/symbol
 CALLS Clojure:src/demo/core.clj:function:run -> Clojure:src/demo/core.clj:function:local exact 0.92 file/symbol
-CALLS Clojure:src/demo/core.clj:function:run -> Clojure:src/demo/util.clj:function:helper import_resolved 0.88 module/symbol
+CALLS Clojure:src/demo/core.clj:function:run -> Clojure:src/demo/util.clj:function:helper name_only 0.68 workspace/symbol
 CALLS Scala:Calc.scala:method:Calc.twice -> Scala:Calc.scala:method:Calc.add exact 0.92 file/symbol
 CALLS Scala:Calc.scala:method:Main.run -> Scala:Calc.scala:method:Calc.twice type_inferred 0.85 file/symbol
 CALLS Scala:Calc.scala:method:Main.run -> Scala:Calc.scala:method:Main.helper exact 0.92 file/symbol
@@ -43,5 +43,4 @@ DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:function:helper exac
 DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:function:other exact 1 file/symbol
 DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:function:unless exact 1 file/symbol
 DEFINES file:src/demo/util.clj -> Clojure:src/demo/util.clj:variable:answer exact 1 file/symbol
-IMPORTS file:src/demo/core.clj -> file:src/demo/util.clj import_resolved 0.95 module/file
-records sha256 e1d102f694ecc73dfc443151b8642253d87175654f5146d713a3bea88aa299b2
+records sha256 74eed22cf6cda75d4a46919fe9c56ae7c74167a43ab822e62864405ea1f6639f

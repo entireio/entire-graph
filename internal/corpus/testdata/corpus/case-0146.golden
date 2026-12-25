@@ -1,8 +1,7 @@
-stats files=2 parsed=2 symbols=18 relations=32 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=21 partial_failures=0 completeness=ok
 languages Clojure=semantic
 file "src/app/core.clj" Clojure
 file "src/app/util.clj" Clojure
-external external:import:clojure.string import "clojure.string"
 symbol Clojure:src/app/core.clj:function:local-fn 7-7 "(defn local-fn [x]"
 symbol Clojure:src/app/core.clj:function:run 9-10 "(defn run [x]"
 symbol Clojure:src/app/core.clj:function:run2 12-13 "(defn run2 [x]"
@@ -14,24 +13,16 @@ symbol Clojure:src/app/util.clj:function:helper 3-3 "(defn helper [x]"
 symbol Clojure:src/app/util.clj:function:other-helper 5-5 "(defn other-helper [x]"
 symbol Clojure:src/app/util.clj:function:unless 7-7 "(defmacro unless [c & body]"
 symbol Clojure:src/app/util.clj:interface:Shape 9-11 "(defprotocol Shape"
-symbol Clojure:src/app/util.clj:method:Shape.area 10-10 "(area [this]" qualified "Shape.area" in Clojure:src/app/util.clj:interface:Shape
-symbol Clojure:src/app/util.clj:method:Shape.perimeter 11-11 "(perimeter [this]" qualified "Shape.perimeter" in Clojure:src/app/util.clj:interface:Shape
 symbol Clojure:src/app/util.clj:class:Circle 13-16 "(defrecord Circle [r]"
-symbol Clojure:src/app/util.clj:method:Circle.area 15-15 "(area [this]" qualified "Circle.area" in Clojure:src/app/util.clj:class:Circle
-symbol Clojure:src/app/util.clj:method:Circle.perimeter 16-16 "(perimeter [this]" qualified "Circle.perimeter" in Clojure:src/app/util.clj:class:Circle
 symbol Clojure:src/app/util.clj:function:render#sig:c6e0acb21bed12a7 18-18 "(defmulti render"
 symbol Clojure:src/app/util.clj:function:render#sig:a373268b4fb60803 19-19 "(defmethod render"
-CALLS Clojure:src/app/core.clj:function:run2 -> Clojure:src/app/util.clj:function:other-helper import_resolved 0.88 module/symbol
+CALLS Clojure:src/app/core.clj:function:let-shadow -> Clojure:src/app/core.clj:function:local-fn exact 0.92 file/symbol
+CALLS Clojure:src/app/core.clj:function:run2 -> Clojure:src/app/util.clj:function:other-helper name_only 0.68 workspace/symbol
 CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/core.clj:function:local-fn exact 0.92 file/symbol
-CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper import_resolved 0.88 module/symbol
+CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/core.clj:function:shadow -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
 CALLS Clojure:src/app/util.clj:function:render#sig:a373268b4fb60803 -> Clojure:src/app/util.clj:function:helper exact 0.92 file/symbol
-CALLS Clojure:src/app/util.clj:method:Circle.perimeter -> Clojure:src/app/util.clj:function:helper exact 0.92 file/symbol
 CALLS file:src/app/core.clj -> Clojure:src/app/core.clj:function:run exact 0.8 file/symbol
-CONSTRUCTS Clojure:src/app/core.clj:function:ctor -> Clojure:src/app/util.clj:class:Circle import_resolved 0.88 module/symbol
-CONTAINS Clojure:src/app/util.clj:class:Circle -> Clojure:src/app/util.clj:method:Circle.area exact 1 file/symbol
-CONTAINS Clojure:src/app/util.clj:class:Circle -> Clojure:src/app/util.clj:method:Circle.perimeter exact 1 file/symbol
-CONTAINS Clojure:src/app/util.clj:interface:Shape -> Clojure:src/app/util.clj:method:Shape.area exact 1 file/symbol
-CONTAINS Clojure:src/app/util.clj:interface:Shape -> Clojure:src/app/util.clj:method:Shape.perimeter exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:ctor exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:discarded exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:let-shadow exact 1 file/symbol
@@ -46,11 +37,4 @@ DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:render#sig:a3
 DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:render#sig:c6e0acb21bed12a7 exact 1 file/symbol
 DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:unless exact 1 file/symbol
 DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:interface:Shape exact 1 file/symbol
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:method:Circle.area exact 1 file/symbol
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:method:Circle.perimeter exact 1 file/symbol
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:method:Shape.area exact 1 file/symbol
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:method:Shape.perimeter exact 1 file/symbol
-IMPLEMENTS Clojure:src/app/util.clj:class:Circle -> Clojure:src/app/util.clj:interface:Shape exact 0.92 file/symbol
-IMPORTS file:src/app/core.clj -> external:import:clojure.string name_only 0.8 external/external
-IMPORTS file:src/app/core.clj -> file:src/app/util.clj import_resolved 0.95 module/file
-records sha256 68c056a27267ae57fba017cc6db9fc406559c7d525e9689a12115d1591f8a752
+records sha256 6c169c7e07bec53b38dc2a750daf15de8d17b4d834ab1e99a203a02d751f5c43

@@ -1,46 +1,28 @@
-stats files=3 parsed=3 symbols=14 relations=25 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=12 partial_failures=0 completeness=ok
 languages Clojure=semantic
 file "src/app/core.clj" Clojure
 file "src/app/other.clj" Clojure
 file "src/app/util.clj" Clojure
-external external:import:clojure.string import "clojure.string"
 symbol Clojure:src/app/core.clj:function:local 6-6 "(defn local [x]"
 symbol Clojure:src/app/core.clj:function:run 7-8 "(defn run [x]"
 symbol Clojure:src/app/core.clj:variable:quoted 9-9 "(def quoted"
 symbol Clojure:src/app/core.clj:class:Sq 12-12 "(defrecord Sq [s]"
-symbol Clojure:src/app/core.clj:method:Sq.area 12-12 "(area [this]" qualified "Sq.area" in Clojure:src/app/core.clj:class:Sq
-symbol Clojure:src/app/core.clj:method:Sq.perimeter 12-12 "(perimeter [this]" qualified "Sq.perimeter" in Clojure:src/app/core.clj:class:Sq
 symbol Clojure:src/app/core.clj:function:speak#sig:abe775b5274061dc 13-13 "(defmulti speak"
 symbol Clojure:src/app/core.clj:function:speak#sig:56df52c57b23ac16 14-14 "(defmethod speak"
 symbol Clojure:src/app/core.clj:function:twice 15-15 "(defmacro twice [x]"
 symbol Clojure:src/app/other.clj:function:o 2-2 "(defn o []"
 symbol Clojure:src/app/util.clj:function:helper 2-2 "(defn helper [x]"
 symbol Clojure:src/app/util.clj:interface:Shape 3-5 "(defprotocol Shape"
-symbol Clojure:src/app/util.clj:method:Shape.area 4-4 "(area [this]" qualified "Shape.area" in Clojure:src/app/util.clj:interface:Shape
-symbol Clojure:src/app/util.clj:method:Shape.perimeter 5-5 "(perimeter [this]" qualified "Shape.perimeter" in Clojure:src/app/util.clj:interface:Shape
 CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/core.clj:function:local exact 0.92 file/symbol
-CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper import_resolved 0.88 module/symbol
-CONTAINS Clojure:src/app/core.clj:class:Sq -> Clojure:src/app/core.clj:method:Sq.area exact 1 file/symbol
-CONTAINS Clojure:src/app/core.clj:class:Sq -> Clojure:src/app/core.clj:method:Sq.perimeter exact 1 file/symbol
-CONTAINS Clojure:src/app/util.clj:interface:Shape -> Clojure:src/app/util.clj:method:Shape.area exact 1 file/symbol
-CONTAINS Clojure:src/app/util.clj:interface:Shape -> Clojure:src/app/util.clj:method:Shape.perimeter exact 1 file/symbol
+CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:class:Sq exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:local exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:run exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:speak#sig:56df52c57b23ac16 exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:speak#sig:abe775b5274061dc exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:twice exact 1 file/symbol
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:method:Sq.area exact 1 file/symbol
-DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:method:Sq.perimeter exact 1 file/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:variable:quoted exact 1 file/symbol
 DEFINES file:src/app/other.clj -> Clojure:src/app/other.clj:function:o exact 1 file/symbol
 DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:helper exact 1 file/symbol
 DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:interface:Shape exact 1 file/symbol
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:method:Shape.area exact 1 file/symbol
-DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:method:Shape.perimeter exact 1 file/symbol
-IMPLEMENTS Clojure:src/app/core.clj:class:Sq -> Clojure:src/app/util.clj:interface:Shape import_resolved 0.88 module/symbol
-IMPORTS file:src/app/core.clj -> external:import:clojure.string name_only 0.8 external/external
-IMPORTS file:src/app/core.clj -> file:src/app/other.clj import_resolved 0.95 module/file
-IMPORTS file:src/app/core.clj -> file:src/app/util.clj import_resolved 0.95 module/file
-SIMILAR_TO Clojure:src/app/core.clj:method:Sq.area -> Clojure:src/app/core.clj:method:Sq.perimeter pattern 1 workspace/symbol
-records sha256 5b3db21fb08252a5e9cb12df523d4b89f5d266aed4b0ff0d415e54bd79706087
+records sha256 4fea6c259389c6cf3d6dbfd49db34d48995ad6203b6d2c778cd22aa1b2ed829a

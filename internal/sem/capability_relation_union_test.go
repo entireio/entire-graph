@@ -37,12 +37,7 @@ var capabilityRelationProbes = map[string]struct {
 	// bare `[p]` parameter of an idiomatic accessor carries no type at all.
 	"Clojure": {path: "src/fixture/core.clj", source: `(ns fixture.core)
 
-(defprotocol Shape
-  (area [this]))
-
-(defrecord Point [x y]
-  Shape
-  (area [this] 0))
+(defrecord Point [x y])
 
 (defn add [a b] (+ a b))
 
@@ -335,12 +330,7 @@ struct Child : public Base { int size() override { return 1; } };
 	// the structural relations for it.
 	"ClojureScript": {path: "src/fixture/core.cljs", source: `(ns fixture.core)
 
-(defprotocol Shape
-  (area [this]))
-
-(defrecord Point [x y]
-  Shape
-  (area [this] 0))
+(defrecord Point [x y])
 
 (defn add [a b] (+ a b))
 

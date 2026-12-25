@@ -15,8 +15,8 @@ symbol R:a.R:function:print.Animal 21-21 "print.Animal <- function(x, ...) { add
 symbol R:a.R:function:read.thing 22-22 "read.thing <- function(p) p" qualified "read.thing"
 symbol R:a.R:function:exported_fn 24-24 "exported_fn <- function() helper(1)"
 symbol R:b.R:function:helper 1-1 "helper <- function(x) x"
-CALLS R:a.R:function:add -> R:b.R:function:helper import_resolved 0.88 module/symbol
-CALLS R:a.R:function:exported_fn -> R:b.R:function:helper import_resolved 0.88 module/symbol
+CALLS R:a.R:function:add -> R:b.R:function:helper name_only 0.68 workspace/symbol
+CALLS R:a.R:function:exported_fn -> R:b.R:function:helper name_only 0.68 workspace/symbol
 CALLS R:a.R:function:print.Animal -> R:a.R:function:add exact 0.92 file/symbol
 CALLS file:a.R -> R:a.R:function:add exact 0.8 file/symbol
 DATA_FLOWS R:a.R:function:print.Animal -> R:a.R:function:add exact 0.7 file/symbol
@@ -36,4 +36,4 @@ IMPORTS file:a.R -> external:import:R6 name_only 0.8 external/external
 IMPORTS file:a.R -> external:import:stats name_only 0.8 external/external
 IMPORTS file:a.R -> file:b.R import_resolved 0.95 module/file
 INHERITS R:a.R:class:Student -> R:a.R:class:Person exact 0.92 file/symbol
-records sha256 0eefdd7cbee145654796d8ccf8b15d66c7f2ebae650aef1d55305fede565ec31
+records sha256 a4b114fa8363f0fc08a6fcad6b70cfb9a4177b9fd02e6390da943f19a633b072

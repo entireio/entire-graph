@@ -106,24 +106,6 @@ fn clojure_symbol(n: Node, src: &[u8]) -> Option<&[u8]> {
         .next()
 }
 
-// A method signature in a protocol or interface, or an inline method of a
-// record or type: a list in a definer's body that starts with a symbol.
-fn clojure_method<'a>(n: Node, values: &[Node], src: &'a [u8]) -> Option<&'a [u8]> {
-    let parent = n.parent().filter(|p| p.ty() == b"list_lit")?;
-    let siblings = clojure_values(parent);
-    let first_body = match clojure_symbol(*siblings.first()?, src)? {
-        b"defprotocol" | b"definterface" => 2,
-        // The name and field vector precede protocols and their methods.
-        b"defrecord" | b"deftype" => 3,
-        _ => return None,
-    };
-    let position = siblings.iter().position(|s| s.id == n.id)?;
-    if position < first_body || values.first()?.field(b"namespace").is_some() {
-        return None;
-    }
-    clojure_symbol(*values.first()?, src)
-}
-
 fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
     let mut other = n.sibling(next)?;
     while matches!(other.ty(), b"comment" | b"haddock" | b"pragma" | b"cpp") {
@@ -504,9 +486,6 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"list_lit" if lang == Language::Clojure => {
             let values = clojure_values(n);
-            if let Some(name) = clojure_method(n, &values, src) {
-                return Some((Method, name));
-            }
             let head = clojure_symbol(*values.first()?, src)?;
             let kind = match head {
                 b"defn" | b"defn-" | b"defmacro" | b"defmulti" | b"defmethod" => Function,
@@ -647,25 +626,10 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
             return vec![n.ident(src)]
         }
         b"enum_member_declaration" if lang == Language::CSharp => return vec![n.ident(src)],
-        // Union cases and data constructors are members of their type.
+        // Union cases are members of their type.
         b"union_type_case" if lang == Language::FSharp => {
             return n
                 .child(b"identifier")
-                .map(|c| vec![c.text(src)])
-                .unwrap_or_default()
-        }
-        b"data_constructor" if lang == Language::Haskell => {
-            return n
-                .field(b"constructor")
-                .and_then(|c| c.field(b"name"))
-                .filter(|c| c.ty() == b"constructor")
-                .map(|c| vec![c.text(src)])
-                .unwrap_or_default()
-        }
-        b"gadt_constructor" | b"newtype_constructor" if lang == Language::Haskell => {
-            return n
-                .field(b"name")
-                .filter(|c| c.ty() == b"constructor")
                 .map(|c| vec![c.text(src)])
                 .unwrap_or_default()
         }

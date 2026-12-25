@@ -1,25 +1,10 @@
-stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
 languages Clojure=semantic
 file "p.clj" Clojure
 symbol Clojure:p.clj:interface:Shape 2-4 "(defprotocol Shape"
-symbol Clojure:p.clj:method:Shape.area 3-3 "(area [this]" qualified "Shape.area" in Clojure:p.clj:interface:Shape
-symbol Clojure:p.clj:method:Shape.perimeter 4-4 "(perimeter [this]" qualified "Shape.perimeter" in Clojure:p.clj:interface:Shape
 symbol Clojure:p.clj:class:Sq 5-8 "(defrecord Sq [s]"
-symbol Clojure:p.clj:method:Sq.area 7-7 "(area [this]" qualified "Sq.area" in Clojure:p.clj:class:Sq
-symbol Clojure:p.clj:method:Sq.perimeter 8-8 "(perimeter [this]" qualified "Sq.perimeter" in Clojure:p.clj:class:Sq
 symbol Clojure:p.clj:function:total 9-9 "(defn total [sh]"
-CALLS Clojure:p.clj:function:total -> Clojure:p.clj:method:Shape.area exact 0.92 file/symbol
-CALLS Clojure:p.clj:function:total -> Clojure:p.clj:method:Shape.perimeter exact 0.92 file/symbol
-CONTAINS Clojure:p.clj:class:Sq -> Clojure:p.clj:method:Sq.area exact 1 file/symbol
-CONTAINS Clojure:p.clj:class:Sq -> Clojure:p.clj:method:Sq.perimeter exact 1 file/symbol
-CONTAINS Clojure:p.clj:interface:Shape -> Clojure:p.clj:method:Shape.area exact 1 file/symbol
-CONTAINS Clojure:p.clj:interface:Shape -> Clojure:p.clj:method:Shape.perimeter exact 1 file/symbol
 DEFINES file:p.clj -> Clojure:p.clj:class:Sq exact 1 file/symbol
 DEFINES file:p.clj -> Clojure:p.clj:function:total exact 1 file/symbol
 DEFINES file:p.clj -> Clojure:p.clj:interface:Shape exact 1 file/symbol
-DEFINES file:p.clj -> Clojure:p.clj:method:Shape.area exact 1 file/symbol
-DEFINES file:p.clj -> Clojure:p.clj:method:Shape.perimeter exact 1 file/symbol
-DEFINES file:p.clj -> Clojure:p.clj:method:Sq.area exact 1 file/symbol
-DEFINES file:p.clj -> Clojure:p.clj:method:Sq.perimeter exact 1 file/symbol
-IMPLEMENTS Clojure:p.clj:class:Sq -> Clojure:p.clj:interface:Shape exact 0.92 file/symbol
-records sha256 a20771d6937fa33a0aad8083c8847826bbdc663b47083cfbad95a38d958aef75
+records sha256 6c0cef5735d8703394e55ff5d2cb9501b3143b8bc61c2d07450727d87e379649

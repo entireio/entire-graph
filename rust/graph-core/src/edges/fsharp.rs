@@ -221,12 +221,7 @@ impl<'a> Project<'a> {
     /// IMPORTS for each `open`, and the union cases, base types and
     /// interfaces the syntax tree names, through the same scopes, opens and
     /// qualifier resolution as calls.
-    pub fn references(
-        &self,
-        inv: &'a Inventory,
-        decided: &mut super::references::Decided,
-        emit: &mut dyn FnMut(Relation),
-    ) {
+    pub fn references(&self, inv: &'a Inventory, emit: &mut dyn FnMut(Relation)) {
         let files: Vec<&File> = inv
             .files
             .iter()
@@ -262,19 +257,6 @@ impl<'a> Project<'a> {
                     emit,
                 );
             }
-            // Type names in type positions: a union-case decision does not
-            // stand for them.
-            for t in &facts.types {
-                for owner in [
-                    super::references::caller(f, t.offset),
-                    super::references::owner(f, t.offset, |_| true).map(|s| s.id.as_str()),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    decided.typed(owner, &t.name);
-                }
-            }
             let mut emitted = HashSet::new();
             for r in &facts.refs {
                 if let Some(resolved) = self.reference(f, facts, r, &by_name, &by_id) {
@@ -284,7 +266,6 @@ impl<'a> Project<'a> {
                         resolved,
                         r,
                         &mut emitted,
-                        decided,
                         emit,
                     );
                 }

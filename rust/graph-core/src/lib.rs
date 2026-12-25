@@ -500,17 +500,8 @@ fn resolve_with_sites(
             .map(|s| s.name.clone()),
     );
     incremental::check_routes(inv, &routes.handled);
-    // The reference sites the tree-based passes decide also bound the
-    // name-only signature pass below.
-    let mut decided = edges::Decided::default();
-    let failures = edges::resolve_masked_with_sites(
-        inv,
-        &mut observe,
-        &routes.masks,
-        &routes.handled,
-        sites,
-        &mut decided,
-    );
+    let failures =
+        edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
     if !failures.is_empty() {
         inv.failures.extend(failures);
@@ -526,12 +517,7 @@ fn resolve_with_sites(
     // the scope-evidenced relation is the one kept, so the test stays marked.
     rust_tests.finish(&mut emit);
     if full {
-        let mut decided_emit = |r: Relation| {
-            if !decided.drops(&r) {
-                emit(r)
-            }
-        };
-        let failures = edges::signature::resolve_with_sites(inv, &mut decided_emit, sites);
+        let failures = edges::signature::resolve_with_sites(inv, &mut emit, sites);
         if !failures.is_empty() {
             inv.failures.extend(failures);
             inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));

@@ -1,17 +1,12 @@
-stats files=3 parsed=3 symbols=13 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=14 partial_failures=0 completeness=ok
 languages Haskell=semantic Literate Haskell=inventory-only
 file "Lit.lhs" Literate Haskell
 file "Main.hs" Haskell
 file "Shapes.hs" Haskell
-external external:import:Data.List import "Data.List"
-external external:import:Data.Map import "Data.Map"
 symbol Literate Haskell:Lit.lhs:document:Lit 1-9 "literate haskell document Lit"
 symbol Haskell:Main.hs:function:main 4-4 "main = print (area (Circle 1.0))"
 symbol Haskell:Shapes.hs:type:Shape 6-6 "data Shape = Circle Double | Rect Double Double"
-symbol Haskell:Shapes.hs:field:Shape.Circle 6-6 "Circle" qualified "Shape.Circle" in Haskell:Shapes.hs:type:Shape
-symbol Haskell:Shapes.hs:field:Shape.Rect 6-6 "Rect" qualified "Shape.Rect" in Haskell:Shapes.hs:type:Shape
 symbol Haskell:Shapes.hs:type:Wrapper 7-7 "newtype Wrapper = Wrapper Int"
-symbol Haskell:Shapes.hs:field:Wrapper.Wrapper 7-7 "Wrapper" qualified "Wrapper.Wrapper" in Haskell:Shapes.hs:type:Wrapper
 symbol Haskell:Shapes.hs:type:Name 8-8 "type Name = String"
 symbol Haskell:Shapes.hs:class:HasName 10-11 "class HasName a where nameOf :: a -> Name"
 symbol Haskell:Shapes.hs:method:HasName.nameOf 11-11 "nameOf :: a -> Name" qualified "HasName.nameOf" in Haskell:Shapes.hs:class:HasName
@@ -20,17 +15,10 @@ symbol Haskell:Shapes.hs:function:area 18-18 "area (Circle r) = sq r * 3.14"
 symbol Haskell:Shapes.hs:function:sq 22-22 "sq x = x * x"
 CALLS Haskell:Main.hs:function:main -> Haskell:Shapes.hs:function:area import_resolved 0.8 module/symbol
 CALLS Haskell:Shapes.hs:function:area -> Haskell:Shapes.hs:function:sq exact 0.92 file/symbol
-CONSTRUCTS Haskell:Main.hs:function:main -> Haskell:Shapes.hs:field:Shape.Circle import_resolved 0.88 module/symbol
 CONTAINS Haskell:Shapes.hs:class:HasName -> Haskell:Shapes.hs:method:HasName.nameOf exact 1 file/symbol
-CONTAINS Haskell:Shapes.hs:type:Shape -> Haskell:Shapes.hs:field:Shape.Circle exact 1 file/symbol
-CONTAINS Haskell:Shapes.hs:type:Shape -> Haskell:Shapes.hs:field:Shape.Rect exact 1 file/symbol
-CONTAINS Haskell:Shapes.hs:type:Wrapper -> Haskell:Shapes.hs:field:Wrapper.Wrapper exact 1 file/symbol
 DEFINES file:Lit.lhs -> Literate Haskell:Lit.lhs:document:Lit exact 1 file/symbol
 DEFINES file:Main.hs -> Haskell:Main.hs:function:main exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:class:HasName exact 1 file/symbol
-DEFINES file:Shapes.hs -> Haskell:Shapes.hs:field:Shape.Circle exact 1 file/symbol
-DEFINES file:Shapes.hs -> Haskell:Shapes.hs:field:Shape.Rect exact 1 file/symbol
-DEFINES file:Shapes.hs -> Haskell:Shapes.hs:field:Wrapper.Wrapper exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:function:area exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:function:nameOf exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:function:sq exact 1 file/symbol
@@ -38,8 +26,5 @@ DEFINES file:Shapes.hs -> Haskell:Shapes.hs:method:HasName.nameOf exact 1 file/s
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:type:Name exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:type:Shape exact 1 file/symbol
 DEFINES file:Shapes.hs -> Haskell:Shapes.hs:type:Wrapper exact 1 file/symbol
-IMPORTS file:Main.hs -> file:Shapes.hs import_resolved 0.95 module/file
-IMPORTS file:Shapes.hs -> external:import:Data.List name_only 0.8 external/external
-IMPORTS file:Shapes.hs -> external:import:Data.Map name_only 0.8 external/external
 USES_TYPE Haskell:Shapes.hs:method:HasName.nameOf -> Haskell:Shapes.hs:type:Name exact 0.85 file/symbol
-records sha256 95fc5dfe41ca0ec010a072d371611ba207dce885405c31727303e653fb6f1b71
+records sha256 f490fd091255bcb56ad36ab0f182a926a7e551061f55d4879c751218a2e0fe74

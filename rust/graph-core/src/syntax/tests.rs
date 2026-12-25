@@ -49,7 +49,7 @@ fn language_matrix() {
             4,
             6,
         ),
-        ("haskell/Ledger.hs", "Haskell", 4, "function", "add", 6, 6),
+        ("haskell/Ledger.hs", "Haskell", 3, "function", "add", 6, 6),
         ("hcl/main.tf", "HCL", 3, "block", "variable.region", 1, 4),
         ("java/Ledger.java", "Java", 4, "method", "Ledger.add", 6, 8),
         ("julia/Ledger.jl", "Julia", 4, "method", "Ledgers.add", 7, 9),

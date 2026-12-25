@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
 languages Clojure=semantic
 file "src/app/core.clj" Clojure
 file "src/app/third.clj" Clojure
@@ -6,11 +6,9 @@ file "src/app/util.clj" Clojure
 symbol Clojure:src/app/core.clj:function:run 3-3 "(defn run [x]"
 symbol Clojure:src/app/third.clj:function:go 3-3 "(defn go [x]"
 symbol Clojure:src/app/util.clj:function:helper 2-2 "(defn helper [x]"
-CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper import_resolved 0.88 module/symbol
-CALLS Clojure:src/app/third.clj:function:go -> Clojure:src/app/util.clj:function:helper import_resolved 0.88 module/symbol
+CALLS Clojure:src/app/core.clj:function:run -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/third.clj:function:go -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
 DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:run exact 1 file/symbol
 DEFINES file:src/app/third.clj -> Clojure:src/app/third.clj:function:go exact 1 file/symbol
 DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:helper exact 1 file/symbol
-IMPORTS file:src/app/core.clj -> file:src/app/util.clj import_resolved 0.95 module/file
-IMPORTS file:src/app/third.clj -> file:src/app/util.clj import_resolved 0.95 module/file
-records sha256 74062dfc3e5642003ab99227ae80625f69cb927dab8e8e4d7ad6466a7e60f97f
+records sha256 132bf337e9e3bca1f05416132d996c15b422de95d833ee1a353d7f7fa35a57f3

@@ -1,23 +1,20 @@
 //! Imports and cross-file references read from each file's syntax tree
-//! (`syntax::references`). Clojure, R and Protocol Buffers resolve here;
-//! Haskell and F# resolve in their own modules (`haskell`, `fsharp`) through
-//! the import and scope model they also use for calls, with the relation
-//! helpers below. A reference becomes an edge only when exactly one
-//! declaration is visible under the language's scoping rules.
+//! (`syntax::references`). R and Protocol Buffers resolve here; F# resolves
+//! in `fsharp` through the import and scope model it also uses for calls,
+//! with the relation helpers below. A reference becomes an edge only when
+//! exactly one declaration is visible under the language's scoping rules.
 use super::*;
 use crate::syntax::references::{of, Facts, ImportKind, Ref, RefKind};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Family {
-    Clojure,
     R,
     Proto,
 }
 
 fn family(language: &str) -> Option<Family> {
     Some(match language {
-        "Clojure" | "ClojureScript" => Family::Clojure,
         "R" => Family::R,
         "Protocol Buffers" => Family::Proto,
         _ => return None,
@@ -34,13 +31,10 @@ struct Index<'a> {
     units: Vec<Unit<'a>>,
     /// Declarations by short name, with their unit.
     by_name: HashMap<&'a str, Vec<(usize, &'a Symbol)>>,
-    by_id: HashMap<&'a str, &'a Symbol>,
     /// Protocol Buffers messages and enums by package-qualified name.
     proto_types: HashMap<String, Vec<(usize, &'a Symbol)>>,
     /// Protocol Buffers files by each path suffix that starts a component.
     proto_suffixes: HashMap<&'a str, Vec<usize>>,
-    /// Declared namespace or package names, per family.
-    modules: HashMap<(Family, String), Vec<usize>>,
     paths: HashMap<(Family, String), usize>,
 }
 
@@ -61,62 +55,6 @@ pub(super) fn kinds(kind: RefKind) -> &'static [&'static str] {
     }
 }
 
-/// The reference sites the tree-based passes decided, by caller and name:
-/// the declaration they resolved to, or `None` when an import named the
-/// scope and nothing in it matched. The ordinary name-only scan may not
-/// override such a decision with another declaration of the same name.
-#[derive(Default)]
-pub(crate) struct Decided {
-    sites: HashMap<(String, String), Option<String>>,
-    /// Names a declaration also uses in a type position, by caller: an
-    /// expression decision does not stand for that type reference.
-    typed: HashSet<(String, String)>,
-}
-
-impl Decided {
-    /// A resolution stands over a withheld site of the same caller and name.
-    pub(super) fn resolved(&mut self, from: &str, name: &str, to: &str) {
-        let site = self
-            .sites
-            .entry((from.to_owned(), name.to_owned()))
-            .or_default();
-        if site.is_none() {
-            *site = Some(to.to_owned());
-        }
-    }
-
-    pub(super) fn withheld(&mut self, from: &str, name: &str) {
-        self.sites
-            .entry((from.to_owned(), name.to_owned()))
-            .or_insert(None);
-    }
-
-    pub(super) fn typed(&mut self, from: &str, name: &str) {
-        self.typed.insert((from.to_owned(), name.to_owned()));
-    }
-
-    /// A name-only call, construction or type use from a decided site to a
-    /// declaration other than the decided one.
-    pub(crate) fn drops(&self, r: &Relation) -> bool {
-        if self.sites.is_empty()
-            || r.resolution != "name_only"
-            || !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "USES_TYPE")
-        {
-            return false;
-        }
-        r.evidence.iter().any(|e| {
-            let name = e.detail.rsplit(['/', '.']).next().unwrap_or(&e.detail);
-            let key = (r.from_id.clone(), name.to_owned());
-            if r.kind == "USES_TYPE" && self.typed.contains(&key) {
-                return false;
-            }
-            self.sites
-                .get(&key)
-                .is_some_and(|decided| decided.as_deref() != Some(r.to_id.as_str()))
-        })
-    }
-}
-
 /// Emits the relations of one resolved reference once each. Structural
 /// relations belong to the full profile.
 pub(super) fn emit_reference<'a>(
@@ -125,10 +63,8 @@ pub(super) fn emit_reference<'a>(
     (from, to, kind, resolution): (&'a str, &'a Symbol, RefKind, &str),
     r: &Ref,
     emitted: &mut HashSet<(&'a str, &'a str, &'static str)>,
-    decided: &mut Decided,
     emit: &mut dyn FnMut(Relation),
 ) {
-    decided.resolved(from, &r.name, &to.id);
     for &relation in kinds(kind) {
         if !full && !matches!(relation, "CALLS" | "CONSTRUCTS") {
             continue;
@@ -275,7 +211,7 @@ pub(super) fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Op
     candidates.all(|s| s.id == first.id).then_some(first)
 }
 
-pub(super) fn resolve(inv: &Inventory, decided: &mut Decided, emit: &mut dyn FnMut(Relation)) {
+pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let units: Vec<_> = inv
         .files
         .iter()
@@ -292,19 +228,11 @@ pub(super) fn resolve(inv: &Inventory, decided: &mut Decided, emit: &mut dyn FnM
     if units.is_empty() {
         return;
     }
-    let mut modules: HashMap<_, Vec<usize>> = HashMap::new();
     let mut paths = HashMap::new();
     for (i, u) in units.iter().enumerate() {
         paths.insert((u.family, u.file.path.to_string()), i);
-        if let Some(name) = &u.facts.module {
-            let entry = modules.entry((u.family, name.clone())).or_default();
-            if !entry.contains(&i) {
-                entry.push(i);
-            }
-        }
     }
     let mut by_name: HashMap<_, Vec<_>> = HashMap::new();
-    let mut by_id = HashMap::new();
     let mut proto_types: HashMap<_, Vec<_>> = HashMap::new();
     let mut proto_suffixes: HashMap<_, Vec<_>> = HashMap::new();
     for (i, u) in units.iter().enumerate() {
@@ -317,7 +245,6 @@ pub(super) fn resolve(inv: &Inventory, decided: &mut Decided, emit: &mut dyn FnM
         }
         for s in &u.file.symbols {
             by_name.entry(last(&s.name)).or_default().push((i, s));
-            by_id.insert(s.id.as_str(), s);
             if u.family == Family::Proto && matches!(s.kind.as_str(), "message" | "enum") {
                 let full = match u.facts.module.as_deref() {
                     Some(package) if !package.is_empty() => {
@@ -332,10 +259,8 @@ pub(super) fn resolve(inv: &Inventory, decided: &mut Decided, emit: &mut dyn FnM
     let index = Index {
         units,
         by_name,
-        by_id,
         proto_types,
         proto_suffixes,
-        modules,
         paths,
     };
     for i in 0..index.units.len() {
@@ -346,17 +271,15 @@ pub(super) fn resolve(inv: &Inventory, decided: &mut Decided, emit: &mut dyn FnM
         let reach = match u.family {
             Family::R => index.r_sourced(i, &imported),
             Family::Proto => index.proto_visible(i, &imported),
-            Family::Clojure => BTreeSet::new(),
         };
         let mut emitted = HashSet::new();
         for r in &u.facts.refs {
             let resolved = match u.family {
-                Family::Clojure => index.clojure(i, &imported, r, decided),
                 Family::R => index.r(i, &reach, r),
                 Family::Proto => index.proto(i, &reach, r),
             };
             if let Some(resolved) = resolved {
-                emit_reference(u.file, inv.full, resolved, r, &mut emitted, decided, emit);
+                emit_reference(u.file, inv.full, resolved, r, &mut emitted, emit);
             }
         }
     }
@@ -373,60 +296,13 @@ impl<'a> Index<'a> {
                 (_, ImportKind::Package) => Vec::new(),
                 (Family::R, ImportKind::Path) => self.r_source(unit, &import.spec),
                 (Family::Proto, _) => self.proto_import(unit, &import.spec),
-                (family, _) => self.declaring(unit, family, &import.spec),
+                (Family::R, _) => Vec::new(),
             };
-            let declared = self.modules.contains_key(&(u.family, import.spec.clone()));
-            if targets.is_empty() && declared && u.family == Family::Clojure {
-                // Several files declare the namespace and none is the one
-                // this file loads: no edge, not an external one.
-                out.push(targets);
-                continue;
-            }
             let files: Vec<&File> = targets.iter().map(|&t| self.units[t].file).collect();
             emit_import(u.file, &import.spec, import.line, &files, &mut seen, emit);
             out.push(targets.into_iter().filter(|&t| t != unit).collect());
         }
         out
-    }
-
-    /// The one file that declares a namespace for this importer. A
-    /// namespace declared in several files resolves to the one in the
-    /// importer's dialect (`.clj` or `.cljs`, both reading `.cljc`), and
-    /// stays undecided when that leaves more than one.
-    fn declaring(&self, unit: usize, family: Family, spec: &str) -> Vec<usize> {
-        let found = self
-            .modules
-            .get(&(family, spec.to_owned()))
-            .cloned()
-            .unwrap_or_default();
-        if found.len() <= 1 {
-            return found;
-        }
-        let dialect = |path: &str| extension(path).to_ascii_lowercase();
-        let own = dialect(&self.units[unit].file.path);
-        let readable: Vec<usize> = found
-            .into_iter()
-            .filter(|&t| {
-                let other = dialect(&self.units[t].file.path);
-                other == own || other == "cljc" || own == "cljc"
-            })
-            .collect();
-        if readable.len() == 1 {
-            return readable;
-        }
-        let exact: Vec<usize> = readable
-            .into_iter()
-            .filter(|&t| dialect(&self.units[t].file.path) == own)
-            .collect();
-        if exact.len() == 1 {
-            exact
-        } else {
-            Vec::new()
-        }
-    }
-
-    fn container(&self, s: &Symbol) -> Option<&'a Symbol> {
-        self.by_id.get(s.container_id.as_str()).copied()
     }
 
     /// Declarations named `name` in the given units.
@@ -441,103 +317,6 @@ impl<'a> Index<'a> {
             .flatten()
             .copied()
             .filter(move |&(t, _)| units(t))
-    }
-
-    // Clojure: namespaces, aliases and referred vars.
-
-    fn clojure(
-        &self,
-        unit: usize,
-        imported: &[Vec<usize>],
-        r: &Ref,
-        decided: &mut Decided,
-    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
-        let u = &self.units[unit];
-        let wanted = |s: &Symbol| match r.kind {
-            RefKind::Construct => s.kind == "class",
-            RefKind::Implements => matches!(s.kind.as_str(), "interface" | "protocol"),
-            // A protocol method dispatches through its protocol, not through
-            // one record's implementation.
-            _ => {
-                s.kind == "function"
-                    || s.kind == "method"
-                        && self.container(s).is_some_and(|c| c.kind == "interface")
-            }
-        };
-        // A private var is reachable only from its own file.
-        let named = |units: &[usize]| {
-            unique(
-                self.named(&r.name, |t| units.contains(&t))
-                    .filter(|&(t, s)| t == unit || !self.units[t].facts.private.contains(&s.name))
-                    .map(|(_, s)| s)
-                    .filter(|s| wanted(s)),
-            )
-        };
-        let (target, resolution) = if r.qualifier.is_empty() {
-            if let Some(s) = named(&[unit]) {
-                (s, "exact")
-            } else {
-                let mut units = Vec::new();
-                for (import, targets) in u.facts.imports.iter().zip(imported) {
-                    // A record is referred through its constructor functions.
-                    let named = |names: &[String]| {
-                        names.iter().any(|n| {
-                            *n == r.name
-                                || r.kind == RefKind::Construct
-                                    && (n.strip_prefix("->") == Some(r.name.as_str())
-                                        || n.strip_prefix("map->") == Some(r.name.as_str()))
-                        })
-                    };
-                    let admits = match &import.names {
-                        Some(names) if import.hiding => !named(names),
-                        Some(names) => named(names),
-                        None => !import.qualified,
-                    };
-                    if admits {
-                        units.extend(targets);
-                    }
-                }
-                (named(&units)?, "import_resolved")
-            }
-        } else {
-            let mut units: Vec<usize> = Vec::new();
-            for (import, targets) in u.facts.imports.iter().zip(imported) {
-                if import.alias.as_deref() == Some(r.qualifier.as_str())
-                    || import.spec == r.qualifier
-                {
-                    units.extend(targets);
-                }
-            }
-            if u.facts.module.as_deref() == Some(r.qualifier.as_str()) {
-                units.push(unit);
-            }
-            match named(&units) {
-                Some(s) => (s, "import_resolved"),
-                None => {
-                    // The qualifier names a namespace this file loads, and
-                    // nothing there matches: a same-named var elsewhere is
-                    // not the one called.
-                    if !units.is_empty() {
-                        if let Some(from) = caller(self.units[unit].file, r.offset) {
-                            decided.withheld(from, &r.name);
-                        }
-                    }
-                    return None;
-                }
-            }
-        };
-        if r.kind == RefKind::Call && resolution == "exact" && target.kind == "function" {
-            // The ordinary call scan resolves function calls within a file.
-            return None;
-        }
-        let from = if r.kind == RefKind::Implements {
-            owner(self.units[unit].file, r.offset, |s| s.kind == "class")?
-                .id
-                .as_str()
-        } else {
-            caller(self.units[unit].file, r.offset)?
-        };
-        (from != target.id).then_some((from, target, r.kind, resolution))
     }
 
     // R: sourced files and S4 classes, which are global within a project.
@@ -817,34 +596,6 @@ mod tests {
     }
 
     #[test]
-    fn haskell_hiding_and_qualified_imports() {
-        let files = [
-            ("src/Shapes.hs", "module Shapes where\ndata Shape = Circle Double | Square Double\n"),
-            ("src/Hide.hs", "module Hide where\nimport Shapes hiding (Circle)\nimport qualified Shapes as S\nhidden = Circle 1\nshown = Square 2\nqual = S.Circle 3\n"),
-        ];
-        let rows = edges("Haskell", false, &files);
-        assert!(!has(&rows, "hidden CONSTRUCTS Shape.Circle"), "{rows:?}");
-        assert!(has(&rows, "shown CONSTRUCTS Shape.Square"), "{rows:?}");
-        assert!(has(&rows, "qual CONSTRUCTS Shape.Circle"), "{rows:?}");
-    }
-
-    #[test]
-    fn clojure_refer_all_use_and_unreferred_names() {
-        let files = [
-            ("src/lib/core.clj", "(ns lib.core)\n(defn helper [] 1)\n(defrecord Box [v])\n"),
-            ("src/a.clj", "(ns a (:require [lib.core :refer :all]))\n(defn run [] (helper) (->Box 1))\n"),
-            ("src/b.clj", "(ns b (:use lib.core))\n(defn run [] (helper))\n"),
-            ("src/c.clj", "(ns c (:require [lib.core :as l]))\n(defn unreferred [] (->Box 1))\n(defn aliased [] (l/->Box 2))\n"),
-        ];
-        let rows = edges("Clojure", false, &files);
-        assert!(has(&rows, "run CALLS helper"), "{rows:?}");
-        assert!(has(&rows, "src/b.clj IMPORTS src/lib/core.clj"), "{rows:?}");
-        assert!(has(&rows, "run CONSTRUCTS Box"), "{rows:?}");
-        assert!(has(&rows, "aliased CONSTRUCTS Box"), "{rows:?}");
-        assert!(!has(&rows, "unreferred CONSTRUCTS Box"), "{rows:?}");
-    }
-
-    #[test]
     fn fsharp_opens_a_nested_module_and_ignores_an_unopened_one() {
         let files = [
             ("Lib.fs", "namespace Lib\nmodule Shapes =\n    type Shape =\n        | Dot\n        | Line of int\n"),
@@ -949,46 +700,6 @@ mod tests {
     }
 
     #[test]
-    fn haskell_export_lists_and_qualified_import_lists_hide_constructors() {
-        let files = [
-            ("src/Abstract.hs", "module Abstract (Shape, area) where\ndata Shape = Circle Double\narea :: Shape -> Double\narea _ = 0\n"),
-            ("src/Shapes.hs", "module Shapes where\ndata Shape = Disc Double | Square Double\n"),
-            ("src/Use.hs", "module Use where\nimport Abstract\nimport qualified Shapes as S (Shape(Square))\nhidden = Circle 1\nlisted = S.Square 2\nunlisted = S.Disc 3\n"),
-        ];
-        let rows = edges("Haskell", false, &files);
-        assert!(!has(&rows, "hidden CONSTRUCTS Shape.Circle"), "{rows:?}");
-        assert!(has(&rows, "listed CONSTRUCTS Shape.Square"), "{rows:?}");
-        assert!(!has(&rows, "unlisted CONSTRUCTS Shape.Disc"), "{rows:?}");
-    }
-
-    #[test]
-    fn clojure_only_exclude_empty_refer_and_private_vars() {
-        let files = [
-            ("src/lib/core.clj", "(ns lib.core)\n(defn helper [] 1)\n(defn other [] 2)\n(defn- secret [] 3)\n(defn ^:private hidden [] 4)\n"),
-            ("src/only.clj", "(ns only (:use [lib.core :only [helper]]))\n(defn a [] (helper))\n(defn b [] (other))\n"),
-            ("src/excl.clj", "(ns excl (:use [lib.core :exclude [helper]]))\n(defn c [] (helper))\n(defn d [] (other))\n"),
-            ("src/none.clj", "(ns none (:require [lib.core :refer []]))\n(defn e [] (helper))\n"),
-            ("src/all.clj", "(ns all (:require [lib.core :refer :all]))\n(defn f [] (secret) (hidden) (other))\n"),
-            ("src/destructure.clj", "(ns destructure (:require [lib.core :refer [helper]]))\n(defn g [{:keys [helper]}] (helper))\n(defn h [[helper]] (helper))\n"),
-        ];
-        let rows = edges("Clojure", false, &files);
-        for edge in ["a CALLS helper", "d CALLS other", "f CALLS other"] {
-            assert!(has(&rows, edge), "{edge}: {rows:?}");
-        }
-        for edge in [
-            "b CALLS other",
-            "c CALLS helper",
-            "e CALLS helper",
-            "f CALLS secret",
-            "f CALLS hidden",
-            "g CALLS helper",
-            "h CALLS helper",
-        ] {
-            assert!(!has(&rows, edge), "{edge}: {rows:?}");
-        }
-    }
-
-    #[test]
     fn r_local_function_shadows_a_sourced_one() {
         let files = [
             ("R/util.R", "helper <- function(x) x\n"),
@@ -1072,20 +783,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn clojure_bindings_shadow_constructor_spellings_and_multi_arity_parameters() {
-        let files = [
-            ("src/lib/core.clj", "(ns lib.core)\n(defn unit [] 1)\n(defrecord Circle [r])\n"),
-            ("src/use.clj", "(ns use (:require [lib.core :refer [unit ->Circle]]))\n(defn make [->Circle] (->Circle 1))\n(defn arity ([unit] (unit)) ([a unit] (unit)))\n(defn doc \"d\" {:a 1} [unit] (unit))\n(defn real [] (unit) (->Circle 2))\n"),
-        ];
-        let rows = edges("Clojure", false, &files);
-        assert!(has(&rows, "real CALLS unit"), "{rows:?}");
-        assert!(has(&rows, "real CONSTRUCTS Circle"), "{rows:?}");
-        assert!(!has(&rows, "make CONSTRUCTS Circle"), "{rows:?}");
-        assert!(!has(&rows, "arity CALLS unit"), "{rows:?}");
-        assert!(!has(&rows, "doc CALLS unit"), "{rows:?}");
-    }
-
     /// The same source must give the same answer in both profiles.
     fn both(language: &str, files: &[(&str, &str)]) -> Vec<String> {
         let fast = edges(language, false, files);
@@ -1103,84 +800,6 @@ mod tests {
             assert!(fast.contains(edge), "full only: {edge}\nfast: {fast:?}");
         }
         full
-    }
-
-    #[test]
-    fn clojure_locals_hide_vars_in_scope_order_in_both_profiles() {
-        let files = [
-            ("src/lib/core.clj", "(ns lib.core)\n(defn unit [] 1)\n"),
-            (
-                "src/p.clj",
-                "(ns p (:require [lib.core :refer [unit]]))\n(defprotocol P (area [x]))\n\
-(defn letfn-local [] (letfn [(area [x] x)] (area 1)))\n\
-(defn named-fn [] ((fn area [x] (area x)) 1))\n\
-(defn macro-binding [] (with-thing [unit 1] (unit)))\n\
-(defn arity ([unit] (unit)) ([a unit] (unit)))\n\
-(defn param [unit] (unit))\n\
-(defn outside [] (area 1) (unit))\n",
-            ),
-        ];
-        let rows = both("Clojure", &files);
-        // Controls: outside any binding the protocol method and the var resolve.
-        assert!(has(&rows, "outside CALLS P.area"), "{rows:?}");
-        assert!(has(&rows, "outside CALLS unit"), "{rows:?}");
-        for edge in [
-            "letfn-local CALLS P.area",
-            "named-fn CALLS P.area",
-            "macro-binding CALLS unit",
-            "arity CALLS unit",
-            "param CALLS unit",
-        ] {
-            assert!(!has(&rows, edge), "{edge}: {rows:?}");
-        }
-    }
-
-    #[test]
-    fn clojure_binding_is_in_scope_after_its_initializer() {
-        let files = [(
-            "src/a.clj",
-            "(ns a)\n(defn helper [] 1)\n(defn init [] (let [helper (helper)] helper))\n\
-(defn body [] (let [helper 1] (helper)))\n\
-(defn later [] (let [x (helper) helper 2 y (helper)] y))\n",
-        )];
-        let rows = both("Clojure", &files);
-        assert!(has(&rows, "init CALLS helper"), "{rows:?}");
-        assert!(!has(&rows, "body CALLS helper"), "{rows:?}");
-        // `later` calls the var once, before the binding.
-        assert!(has(&rows, "later CALLS helper"), "{rows:?}");
-    }
-
-    #[test]
-    fn clojure_and_haskell_imports_of_a_namespace_two_files_declare() {
-        let clojure = [
-            ("src/app/util.clj", "(ns app.util)\n(defn f [] 1)\n"),
-            ("src/app/util.cljs", "(ns app.util)\n(defn f [] 2)\n"),
-            (
-                "src/app/core.clj",
-                "(ns app.core (:require [app.util :as u]))\n",
-            ),
-            (
-                "src/app/shared.cljc",
-                "(ns app.shared (:require [app.util :as u]))\n",
-            ),
-        ];
-        let rows: Vec<_> = edges("Clojure", false, &clojure)
-            .into_iter()
-            .filter(|r| r.contains(" IMPORTS "))
-            .collect();
-        // The JVM file reads the JVM namespace; a portable file could read
-        // either, so it gets no edge at all.
-        assert_eq!(rows, ["src/app/core.clj IMPORTS src/app/util.clj"]);
-        let haskell = [
-            ("a/Lib.hs", "module Lib where\nf = 1\n"),
-            ("b/Lib.hs", "module Lib where\nf = 2\n"),
-            ("Use.hs", "module Use where\nimport Lib\n"),
-        ];
-        let rows: Vec<_> = edges("Haskell", false, &haskell)
-            .into_iter()
-            .filter(|r| r.contains(" IMPORTS "))
-            .collect();
-        assert!(rows.is_empty(), "{rows:?}");
     }
 
     #[test]
@@ -1222,17 +841,6 @@ mod tests {
             }
         });
         assert_eq!(calls, ["local/unit:F#:B.fs:function:area"]);
-    }
-
-    #[test]
-    fn clojure_long_binding_vectors_keep_a_bounded_scope_chain() {
-        // 200k pairs: the chain stops at the depth limit, and beyond it a
-        // name reads as local, so no call resolves and nothing overflows.
-        let pairs = "a 1\n".repeat(200_000);
-        let source =
-            format!("(ns x)\n(defn helper [] 1)\n(defn run [] (let [{pairs}] (helper)))\n");
-        let rows = both("Clojure", &[("src/x.clj", &source)]);
-        assert!(!has(&rows, "run CALLS helper"), "{rows:?}");
     }
 
     #[test]
@@ -1299,113 +907,6 @@ mod tests {
     }
 
     #[test]
-    fn clojure_if_let_binding_is_not_in_scope_in_the_else_branch() {
-        let files = [(
-            "src/a.clj",
-            "(ns a)\n(defn helper [] 1)\n(defn otherwise [] (if-let [helper nil] helper (helper)))\n\
-(defn then [f] (if-let [helper f] (helper) 0))\n",
-        )];
-        let rows = both("Clojure", &files);
-        assert!(has(&rows, "otherwise CALLS helper"), "{rows:?}");
-        assert!(!has(&rows, "then CALLS helper"), "{rows:?}");
-    }
-
-    #[test]
-    fn clojure_map_destructuring_binds_by_position() {
-        let files = [(
-            "src/a.clj",
-            "(ns a)\n(defn helper [] 1)\n\
-(defn defaults [m] (let [{:keys [x] :or {x helper}} m] (helper)))\n\
-(defn lookup [m] (let [{y helper} m] (helper)))\n\
-(defn keyed [m] (let [{:keys [helper]} m] (helper)))\n\
-(defn named [m] (let [{helper :h} m] (helper)))\n\
-(defn whole [m] (let [{:as helper} m] (helper)))\n\
-(defn rest-of [v] (let [[a & helper] v] (helper)))\n",
-        )];
-        let rows = both("Clojure", &files);
-        // An `:or` default and a lookup key are expressions, not bindings.
-        assert!(has(&rows, "defaults CALLS helper"), "{rows:?}");
-        assert!(has(&rows, "lookup CALLS helper"), "{rows:?}");
-        for edge in [
-            "keyed CALLS helper",
-            "named CALLS helper",
-            "whole CALLS helper",
-            "rest-of CALLS helper",
-        ] {
-            assert!(!has(&rows, edge), "{edge}: {rows:?}");
-        }
-    }
-
-    #[test]
-    fn haskell_export_list_restricts_beside_a_module_reexport() {
-        let files = [
-            (
-                "src/A.hs",
-                "module A (T, module Data.List) where\nimport Data.List\ndata T = Just Int\n",
-            ),
-            ("src/Use.hs", "module Use where\nimport A\nmaybe = Just 1\n"),
-            ("src/B.hs", "module B (U(..)) where\ndata U = Open Int\n"),
-            (
-                "src/UseB.hs",
-                "module UseB where\nimport B\nopened = Open 1\n",
-            ),
-        ];
-        let rows = both("Haskell", &files);
-        // T is exported without its constructors.
-        assert!(!has(&rows, "maybe CONSTRUCTS T.Just"), "{rows:?}");
-        assert!(has(&rows, "opened CONSTRUCTS U.Open"), "{rows:?}");
-    }
-
-    #[test]
-    fn haskell_references_share_one_copy_of_their_owner() {
-        // A long declaration name with many uses costs one copy of the name.
-        let name = format!("f{}", "x".repeat(100_000));
-        let uses = "  A,\n".repeat(5_000);
-        let source = format!(
-            "module M where\ndata A = A\n{name} :: (\n{uses}  A)\n{name} = [\n{}  A]\n",
-            "  A,\n".repeat(20_000)
-        );
-        let read = crate::syntax::references::facts("Haskell", source.as_bytes()).unwrap();
-        let owners: Vec<_> = read
-            .types
-            .iter()
-            .chain(&read.refs)
-            .filter_map(|r| r.owner.clone())
-            .collect();
-        assert!(owners.len() >= 10_000, "{}", owners.len());
-        let first = &owners[0];
-        let shared = owners
-            .iter()
-            .filter(|o| std::sync::Arc::ptr_eq(o, first))
-            .count();
-        // One allocation for the signature's references, one for the body's.
-        assert!(shared >= 5_000, "{shared} of {}", owners.len());
-        let distinct: std::collections::HashSet<_> = owners
-            .iter()
-            .map(|o| std::sync::Arc::as_ptr(o) as *const u8 as usize)
-            .collect();
-        assert!(distinct.len() <= 2, "{}", distinct.len());
-    }
-
-    #[test]
-    fn clojure_long_and_wide_prefix_lists_stay_linear() {
-        // A prefix longer than any namespace name, followed by many short
-        // siblings, reads nothing; many short siblings stop at the cap.
-        use crate::syntax::references::{facts, CLJ_IMPORT_LIMIT, CLJ_SPEC_LIMIT};
-        let long = "a".repeat(100_000);
-        let wide = " b".repeat(20_000);
-        let source = format!("(ns x (:require [{long}{wide}]))\n");
-        let read = facts("Clojure", source.as_bytes()).unwrap();
-        assert!(read.imports.is_empty(), "{}", read.imports.len());
-        let source = format!("(ns x (:require [lib{wide}]))\n");
-        let read = facts("Clojure", source.as_bytes()).unwrap();
-        assert_eq!(read.imports.len(), CLJ_IMPORT_LIMIT);
-        let bytes: usize = read.imports.iter().map(|i| i.spec.len()).sum();
-        assert!(bytes <= CLJ_IMPORT_LIMIT * CLJ_SPEC_LIMIT);
-        assert!(read.imports.iter().all(|i| i.spec == "lib.b"));
-    }
-
-    #[test]
     fn r_nested_function_does_not_hide_a_top_level_generic() {
         let mut inv = Inventory {
             key: "local/unit".into(),
@@ -1427,25 +928,6 @@ mod tests {
             "{:?}",
             inv.files[0].symbols
         );
-    }
-
-    #[test]
-    fn haskell_calls_and_constructors_share_one_import_model() {
-        // The module header, not the path, names the module; `hiding`
-        // applies to calls as to constructors.
-        let files = [
-            ("src/Weird/Path.hs", "module Shapes where\ndata S = Circle Double\narea :: S -> Double\narea _ = 0\nperim :: S -> Double\nperim _ = 1\n"),
-            ("src/Use.hs", "module Use where\nimport Shapes hiding (perim)\nrun = area (Circle 1)\nother = perim (Circle 2)\n"),
-        ];
-        let rows = both("Haskell", &files);
-        assert!(
-            has(&rows, "src/Use.hs IMPORTS src/Weird/Path.hs"),
-            "{rows:?}"
-        );
-        assert!(has(&rows, "run CALLS area"), "{rows:?}");
-        assert!(has(&rows, "run CONSTRUCTS S.Circle"), "{rows:?}");
-        assert!(has(&rows, "other CONSTRUCTS S.Circle"), "{rows:?}");
-        assert!(!has(&rows, "other CALLS perim"), "{rows:?}");
     }
 
     #[test]
@@ -1493,19 +975,6 @@ mod tests {
             ["local/unit:F#:A.fs:field:K.Dot"],
             "{rows:?}"
         );
-    }
-
-    #[test]
-    fn clojure_deeply_nested_prefix_lists_stay_bounded() {
-        // Each level is a prefix list; walking them must not recurse.
-        let depth = 20_000;
-        let source = format!(
-            "(ns deep (:require {}x{}))\n(defn f [] 1)\n",
-            "[a ".repeat(depth),
-            "]".repeat(depth)
-        );
-        let rows = edges("Clojure", false, &[("src/deep.clj", &source)]);
-        assert!(rows.iter().all(|r| !r.contains("CALLS")), "{rows:?}");
     }
 
     #[test]

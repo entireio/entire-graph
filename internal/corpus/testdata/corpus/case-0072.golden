@@ -18,9 +18,9 @@ symbol R:main.r:function:piped 24-26 "piped <- function(d) { d |> arrow_fn() |> 
 symbol R:main.r:function:ns_call 27-29 "ns_call <- function(d) { dplyr::filter(d, TRUE) }"
 symbol R:runme:function:script_fn 2-4 "script_fn <- function(x) { helper_fn(x) }"
 CALLS R:Upper.R:function:upper_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
-CALLS R:main.r:function:arrow_fn -> R:helper.r:function:helper_fn import_resolved 0.88 module/symbol
+CALLS R:main.r:function:arrow_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
 CALLS R:main.r:function:eq_fn -> R:main.r:function:arrow_fn exact 0.92 file/symbol
-CALLS R:main.r:function:inner_fn -> R:helper.r:function:helper_fn import_resolved 0.88 module/symbol
+CALLS R:main.r:function:inner_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
 CALLS R:main.r:function:outer_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
 CALLS R:main.r:function:piped -> R:main.r:function:arrow_fn exact 0.92 file/symbol
 CALLS R:main.r:function:piped -> R:main.r:function:eq_fn exact 0.92 file/symbol
@@ -45,4 +45,4 @@ IMPORTS file:main.r -> file:helper.r import_resolved 0.95 module/file
 SIMILAR_TO R:Upper.R:function:upper_fn -> R:main.r:function:arrow_fn pattern 0.88 workspace/symbol
 SIMILAR_TO R:Upper.R:function:upper_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
 SIMILAR_TO R:main.r:function:arrow_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
-records sha256 486ae6bcb842e74ece0cc572ebe94e49b3ee6f44ca74983776f844d6235e4e44
+records sha256 5a41376dbcd57a608898d67b4465357dccf9e9660dfa02440349ed32411cf65f
