@@ -412,7 +412,11 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
         tests.finish(&mut emit);
     }
     if full {
-        edges::signature::resolve(inv, &mut emit);
+        let failures = edges::signature::resolve(inv, &mut emit);
+        if !failures.is_empty() {
+            inv.failures.extend(failures);
+            inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        }
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

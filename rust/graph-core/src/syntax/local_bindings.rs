@@ -8,9 +8,12 @@
 //! scope for a parameter, and for JavaScript, whose `let` and `const` hide
 //! even earlier uses in their block, and Python, whose assignments make a
 //! name local to the whole function; from the end of the declaration in Go,
-//! and from the declared name in Java and C#. The second walks the uses with
-//! the stack of the scopes around them that declare anything. Scopes nested
-//! deeper than the walk limit are not entered.
+//! and from the declared name in Java and C#. A Python class body runs in
+//! order, so its names are in force from the end of the statement that binds
+//! them, and only in the body itself: its methods do not see them. The
+//! second pass walks the uses with the stack of the scopes around them that
+//! declare anything. Scopes nested deeper than the walk limit are not
+//! entered.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -20,15 +23,17 @@ const DEPTH: usize = LIMIT as usize;
 /// The start offsets of identifiers whose name `wanted` accepts and that a
 /// local binding hides, including the declaring identifiers themselves,
 /// and, in JavaScript and TypeScript, the names an import or an export list
-/// declares rather than reads (`export default LIMIT` too). None when the
-/// language has no rules here or the file does not parse within
+/// declares rather than reads (`export default LIMIT` too). Empty when the
+/// language has no rules here; None when the file does not parse within
 /// `timeout_us`, the relation phase's scope budget.
 pub(crate) fn hidden(
     file: &File,
     wanted: &dyn Fn(&str) -> bool,
     timeout_us: Option<u64>,
 ) -> Option<HashSet<usize>> {
-    let lang = Lang::of(file)?;
+    let Some(lang) = Lang::of(file) else {
+        return Some(HashSet::new());
+    };
     let src = &file.content;
     let tree = parse(file, lang, timeout_us)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -58,6 +63,12 @@ pub(crate) fn hidden(
                     Level::Function => functions.last().map(|&i| &scopes[i]),
                 };
                 if let Some(s) = into {
+                    // A class body binds a name once the statement has run.
+                    let from = if lang.class(s.ty()) {
+                        from.max(n.end())
+                    } else {
+                        from
+                    };
                     let mut found = Vec::new();
                     lang.pattern(target, &mut found);
                     for (site, name) in found
@@ -94,17 +105,24 @@ pub(crate) fn hidden(
     }
     // Pass 2: each use against the declaring scopes around it.
     let mut out = sites;
-    let mut around: Vec<&HashMap<&str, usize>> = Vec::new();
+    // Each declaring scope, the count of function scopes around a use in
+    // it, and whether it is a class body, which only its own body sees.
+    let mut around: Vec<(&HashMap<&str, usize>, usize, bool)> = Vec::new();
     let mut depth = 0usize;
+    let mut functions = 0usize;
     let mut stack = vec![(root, 0u8)];
     while let Some((n, exit)) = stack.pop() {
         #[cfg(test)]
         VISITS.with(|v| v.set(v.get() + 1));
-        // 1 closes a scope that declared nothing, 2 one that did.
+        // Bit 1 closes a scope, 2 one that declared something, 4 a
+        // function's.
         if exit > 0 {
             depth -= 1;
-            if exit == 2 {
+            if exit & 2 != 0 {
                 around.pop();
+            }
+            if exit & 4 != 0 {
+                functions -= 1;
             }
             continue;
         }
@@ -122,26 +140,29 @@ pub(crate) fn hidden(
         if lang.reference(ty) {
             if let Some(name) = name_of(n) {
                 let at = n.start();
-                if around
-                    .iter()
-                    .any(|d| d.get(name).is_some_and(|&from| from <= at))
-                {
+                if around.iter().any(|&(d, level, class)| {
+                    (!class || level == functions) && d.get(name).is_some_and(|&from| from <= at)
+                }) {
                     out.insert(at);
                 }
             }
             continue;
         }
-        if n.id != root.id && lang.scope(ty).is_some() {
+        if let Some(function) = lang.scope(ty).filter(|_| n.id != root.id) {
             if depth >= DEPTH {
                 continue;
             }
             depth += 1;
-            if let Some(d) = declared.get(&(n.id as usize)) {
-                around.push(d);
-                stack.push((n, 2));
-            } else {
-                stack.push((n, 1));
+            let mut exit = 1;
+            if function {
+                functions += 1;
+                exit |= 4;
             }
+            if let Some(d) = declared.get(&(n.id as usize)) {
+                around.push((d, functions, lang.class(ty)));
+                exit |= 2;
+            }
+            stack.push((n, exit));
         }
         for c in n.children().into_iter().rev() {
             stack.push((c, 0));
@@ -299,6 +320,11 @@ impl Lang {
         block.then_some(false)
     }
 
+    // Whether a scope is a Python class body.
+    fn class(self, ty: &[u8]) -> bool {
+        self == Self::Python && ty == b"class_definition"
+    }
+
     fn reference(self, ty: &[u8]) -> bool {
         match self {
             // A pattern's shorthand name is its own declaration site.
@@ -405,7 +431,8 @@ impl Lang {
                 _ => {}
             },
             // An assignment anywhere in a Python function makes the name
-            // local to all of it, as do nested definitions and loop targets.
+            // local to all of it, as do nested definitions and loop targets;
+            // in a class body, from the end of the statement.
             Self::Python => match ty {
                 b"assignment" | b"augmented_assignment" => {
                     if let Some(left) = n.field(b"left") {
@@ -666,6 +693,19 @@ function w() { return { LIMIT }; }\n";
         let l11 = uses_on(src, "LIMIT", &[11]);
         want.extend(&l11[..2]);
         want.sort();
+        assert_eq!(got, want);
+    }
+
+    // A class body binds in order and only for itself; a function's locals
+    // reach its nested functions.
+    #[test]
+    fn python_class_bodies_bind_in_order_and_only_for_themselves() {
+        let src = "def log(f):\n    return f\n\n\nclass C:\n    @log\n    def log(self):\n        pass\n\n    def m(self):\n        @log\n        def inner():\n            pass\n\n    @log\n    def n(self):\n        pass\n\n\ndef outer(log):\n    def nested():\n        return log\n";
+        let got = hidden_in("Python", "a.py", src, "log");
+        // Line 7 and line 20 declare; line 15 runs after the method `log`;
+        // line 22 reads `outer`'s parameter. Lines 6 and 11 read the module
+        // function.
+        let want = uses_on(src, "log", &[7, 15, 20, 22]);
         assert_eq!(got, want);
     }
 

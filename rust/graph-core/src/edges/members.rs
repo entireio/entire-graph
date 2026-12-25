@@ -13,7 +13,7 @@ pub(super) fn resolve<'a>(
     modules: &modules::Modules<'a>,
     all: &ByName<'a>,
     emit: &mut dyn FnMut(Relation),
-) {
+) -> Vec<Diagnostic> {
     let constants = constants(inv);
     // Java annotation types are no target of calls or signatures, so only
     // annotation lookups see them.
@@ -34,9 +34,12 @@ pub(super) fn resolve<'a>(
         .filter(|f| supported(&f.language))
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
+    let mut failures = Vec::new();
     for f in files {
-        Pass::new(f, modules, all, annotations, &constants).run(emit);
+        let pass = Pass::new(f, modules, all, annotations, &constants);
+        failures.extend(pass.run(inv.scope_timeout.as_ref(), emit));
     }
+    failures
 }
 
 fn supported(language: &str) -> bool {
@@ -141,8 +144,11 @@ struct Pass<'p, 'a> {
     bindings: Option<imports::Bindings<'a>>,
     generics: Generics<'a>,
     by_id: HashMap<&'a str, &'a Symbol>,
-    // The uses a local binding hides, read from the parse tree on first need.
-    hidden: Option<HashSet<usize>>,
+    // The uses a local binding hides, read from the parse tree on first need;
+    // None inside when that parse ran out of time, which hides every use.
+    hidden: Option<Option<HashSet<usize>>>,
+    budget: Option<&'a (u64, String)>,
+    failures: Vec<Diagnostic>,
 }
 
 impl<'p, 'a> Pass<'p, 'a> {
@@ -175,6 +181,8 @@ impl<'p, 'a> Pass<'p, 'a> {
             generics: Generics::Unknown,
             by_id: f.symbols.iter().map(|s| (s.id.as_str(), s)).collect(),
             hidden: None,
+            budget: None,
+            failures: Vec::new(),
         }
     }
 
@@ -196,19 +204,41 @@ impl<'p, 'a> Pass<'p, 'a> {
     // Whether a local binding hides the identifier at byte `at`: a parameter,
     // a local declaration at any pattern depth, a function or class
     // declaration, or a catch parameter in a scope around it. One parse and
-    // two linear walks per file answer every use.
+    // two linear walks per file answer every use. A parse that runs out of
+    // time hides every use, so the file gets no constant read or decorator
+    // edge rather than false ones, and is reported.
     fn hides(&mut self, at: usize) -> bool {
         if self.hidden.is_none() {
             // Every name: decorators can be any function, and the walk
             // records only what a local binding hides.
-            let budget = self.modules.scope_timeout_us();
-            let hidden = crate::syntax::local_bindings::hidden(self.f, &|_| true, budget);
-            self.hidden = Some(hidden.unwrap_or_default());
+            let micros = self.budget.map(|(micros, _)| *micros);
+            let hidden = crate::syntax::local_bindings::hidden(self.f, &|_| true, micros);
+            if hidden.is_none() {
+                let duration = self.budget.map_or("5s", |(_, label)| label.as_str());
+                let mut d = crate::syntax::diagnostic(
+                    &self.f.path,
+                    "E_PARSE_TIMEOUT",
+                    format!(
+                        "context deadline exceeded: tree-sitter scope parse exceeded {duration}"
+                    ),
+                );
+                d.effect_on_semantic_completeness = "relation-phase scope parse failed; constant reads and decorator edges skipped for this file".into();
+                self.failures.push(d);
+            }
+            self.hidden = Some(hidden);
         }
-        self.hidden.as_ref().is_some_and(|h| h.contains(&at))
+        match &self.hidden {
+            Some(Some(hidden)) => hidden.contains(&at),
+            _ => true,
+        }
     }
 
-    fn run(mut self, emit: &mut dyn FnMut(Relation)) {
+    fn run(
+        mut self,
+        budget: Option<&'a (u64, String)>,
+        emit: &mut dyn FnMut(Relation),
+    ) -> Vec<Diagnostic> {
+        self.budget = budget;
         let f = self.f;
         for s in &f.symbols {
             if s.language != f.language {
@@ -235,6 +265,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             }
         }
         self.bodies(emit);
+        self.failures
     }
 
     // Resolve `spelling` named at byte `at` by `from` and emit `kind`.

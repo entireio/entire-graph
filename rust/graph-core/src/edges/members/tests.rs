@@ -1026,3 +1026,54 @@ fn go_declaration_order_python_decorator_parameter_and_deep_templates() {
     deep.push_str("; }\n");
     let _ = edges("TypeScript", &[("src/a.ts", &deep)]);
 }
+
+// A method decorated by a module function of its own name calls that
+// function: the class body binds the method only once its definition ran.
+#[test]
+fn a_method_decorated_by_its_namesake_calls_the_module_function() {
+    let rows = edges(
+        "Python",
+        &[(
+            "svc.py",
+            "def tracked(fn):\n    return fn\n\n\nclass C:\n    @tracked\n    def tracked(self):\n        pass\n",
+        )],
+    );
+    assert_eq!(rows, want(&["C.tracked CALLS tracked"]));
+}
+
+// A scope parse that runs out of time hides every use and is reported, so
+// shadowed reads never surface as edges.
+#[test]
+fn a_timed_out_scope_parse_reports_and_emits_no_read() {
+    let mut src = String::from(
+        "export const LIMIT = 1;\nexport function f(LIMIT: number) { return LIMIT; }\n",
+    );
+    for i in 0..2000 {
+        src.push_str(&format!("export function g{i}() {{ return LIMIT; }}\n"));
+    }
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    inv.files.push(File {
+        id: "file:src/a.ts".into(),
+        path: "src/a.ts".into(),
+        language: "TypeScript".into(),
+        content: src.into_bytes(),
+        ..Default::default()
+    });
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    // Only the relation phase's scope parse gets the expired budget.
+    inv.scope_timeout = Some((1, "1us".into()));
+    let mut reads = 0;
+    let failures = crate::edges::signature::resolve(&inv, &mut |r| {
+        reads += usize::from(r.kind == "READS_FIELD");
+    });
+    assert_eq!(reads, 0);
+    assert!(
+        failures.iter().any(|d| d.code == "E_PARSE_TIMEOUT"
+            && d.effect_on_semantic_completeness.contains("constant reads")),
+        "{failures:?}"
+    );
+}

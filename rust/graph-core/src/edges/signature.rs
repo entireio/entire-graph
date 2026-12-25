@@ -462,7 +462,8 @@ fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize
     )
 }
 
-pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+// Returns the files whose scope parse ran out of time.
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -714,7 +715,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
-    super::members::resolve(inv, &modules, &all, emit);
+    super::members::resolve(inv, &modules, &all, emit)
 }
 
 // Extension members have a second container, the type they extend.
