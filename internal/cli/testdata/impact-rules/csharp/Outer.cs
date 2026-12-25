@@ -21,8 +21,8 @@ namespace Shop
             public int Read() { return Limit; }
         }
 
-        // No edge from this change: the innermost type does not declare a
-        // Limit constant, as for every nested type here.
+        // The innermost type declares no Limit constant, as for every nested
+        // type here: no edge.
         public class Method
         {
             public int Limit() { return 0; }
@@ -39,7 +39,7 @@ namespace Shop
             public int Read() { return Limit; }
         }
 
-        // No edge from this change, as on main.
+        // An outer constant is not resolved: no edge.
         public class Nested
         {
             public class Limit {}

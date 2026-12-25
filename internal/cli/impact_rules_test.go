@@ -8,11 +8,11 @@ import "testing"
 // A constant read gets an edge only when its owner is decided directly: an
 // explicit `Owner.NAME` or `Owner::NAME` that Owner declares, an import, or
 // a bare name (or `self::NAME`) that the innermost enclosing type declares
-// itself. An outer, inherited or diamond-reached constant gets no edge from
-// this change, as on main.
+// itself. An outer, inherited or diamond-reached constant is not resolved:
+// no edge.
 //
-// A name every edge this change adds resolves through the file's imports
-// first: an alias names the imported declaration, never a local one of the
+// A name in a field type, decorator, annotation, attribute or constant read
+// resolves through the file's imports first: an alias names the imported declaration, never a local one of the
 // alias's spelling, and a default or namespace import names its module's
 // member.
 func TestImpactFollowsLookupRules(t *testing.T) {
@@ -20,8 +20,8 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 	runImpactCases(t, "impact-rules", []impactCase{
 		{
 			fixture: "java", args: []string{"--symbol", "LIMIT", "--file", "p/Outer.java", "--line", "4"},
-			// No edge from this trail for an outer or inherited constant,
-			// as on main; Own reads its own LIMIT.
+			// An outer or inherited constant is not resolved: no edge. Own
+			// reads its own LIMIT.
 			nobody: []string{"Method.read", "Free.read", "FromMethodBase.read", "Inner.read", "Derived.read", "Own.read"},
 		},
 		{
@@ -83,6 +83,21 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			fixture: "csharp-generic", args: []string{"--symbol", "Widget", "--line", "8"},
 			holders: []string{"Box.Local"},
 			others:  []string{"Box.Qualified"},
+		},
+		{
+			fixture: "java-header", args: []string{"--symbol", "Customer", "--file", "q/Customer.java"},
+			holders: []string{"Order"},
+			others:  []string{"Local"},
+		},
+		{
+			fixture: "java-header", args: []string{"--symbol", "Customer", "--file", "p/Customer.java"},
+			holders: []string{"Local"},
+			others:  []string{"Order"},
+		},
+		{
+			fixture: "js-class", args: []string{"--symbol", "LIMIT", "--kind", "variable"},
+			readers: []string{"plain"},
+			nobody:  []string{"m", "C.m", "LIMIT.m"},
 		},
 		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},

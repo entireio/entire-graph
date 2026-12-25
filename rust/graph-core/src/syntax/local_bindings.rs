@@ -406,6 +406,7 @@ impl Lang {
             return Some(true);
         }
         let block = match self {
+            // A class expression's name is bound inside the class only.
             Self::Js => matches!(
                 ty,
                 b"statement_block"
@@ -414,6 +415,7 @@ impl Lang {
                     | b"catch_clause"
                     | b"switch_body"
                     | b"class_static_block"
+                    | b"class"
             ),
             Self::Go => matches!(
                 ty,
@@ -728,6 +730,11 @@ impl Lang {
                 b"catch_clause" => {
                     if let Some(p) = n.field(b"parameter") {
                         bind(p, Level::Block, 0);
+                    }
+                }
+                b"class" => {
+                    if let Some(name) = n.field(b"name") {
+                        bind(name, Level::Block, 0);
                     }
                 }
                 // `var` binds for the whole function, `let` and `const` for

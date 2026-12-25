@@ -14,7 +14,7 @@ namespace Shop
         int Read() { return Limit; }
     }
 
-    // Inherited through I2: no edge from this change, as on main.
+    // Inherited through I2: not resolved, no edge.
     public interface E : I2
     {
         int Read() { return Limit; }

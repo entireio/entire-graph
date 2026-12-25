@@ -3,8 +3,8 @@ package p;
 class Outer {
     static final int LIMIT = 9;
 
-    // An interface constant; D, E and F read no Outer constant from this
-    // change, as on main.
+    // An interface constant. An outer or inherited constant is not
+    // resolved, so D, E and F read no Outer constant.
     interface I0 {
         int LIMIT = 1;
     }
@@ -17,7 +17,7 @@ class Outer {
         int read() { return LIMIT; }
     }
 
-    // Inherited through I2: no edge from this change.
+    // Inherited through I2: not resolved, no edge.
     class E implements I2 {
         int read() { return LIMIT; }
     }

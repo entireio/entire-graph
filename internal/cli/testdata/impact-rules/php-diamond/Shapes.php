@@ -14,8 +14,8 @@ class D implements I1, I2
     public function read(): int { return self::LIMIT; }
 }
 
-// A constant an interface declares is inherited: no edge from this change,
-// as on main.
+// A constant an interface declares is inherited, and an inherited constant
+// is not resolved: no edge.
 class E implements I2
 {
     public function read(): int { return self::LIMIT; }

@@ -3,8 +3,8 @@ package p;
 class Outer {
     static final int LIMIT = 3;
 
-    // Each nested type below reads no Outer constant from this change, as
-    // on main: only the innermost type's own constant is read.
+    // Only the innermost type's own constant is resolved, so no nested type
+    // below reads Outer's LIMIT.
     class Inner {
         int LIMIT;
         int read() { return LIMIT; }

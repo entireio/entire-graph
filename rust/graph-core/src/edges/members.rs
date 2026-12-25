@@ -1520,8 +1520,8 @@ impl<'p, 'a> Pass<'p, 'a> {
     }
 
     // `Owner.NAME` in Java and C#, `Owner::NAME` in PHP: a constant Owner
-    // declares itself. A constant Owner only inherits is not decided here:
-    // no edge, as on main.
+    // declares itself. A constant Owner only inherits is not resolved: no
+    // edge.
     fn member_constant(
         &mut self,
         from: &'a Symbol,
@@ -1537,7 +1537,7 @@ impl<'p, 'a> Pass<'p, 'a> {
     // innermost enclosing type declares it itself; a type's own member wins
     // over any it inherits. A constant of an outer type, one inherited from
     // a base, or a reader nested in another callable (a local function, an
-    // anonymous class) is not decided here: no edge, as on main.
+    // anonymous class) is not resolved: no edge.
     fn enclosing_constant(&self, from: &Symbol, name: &str) -> Option<(&'a Symbol, &'static str)> {
         let ty = innermost_type(&self.by_id, from)?;
         self.own_constant(ty, name).map(|c| (c, "exact"))
