@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "3d43d55aa719",
+  "session_id": "04cef889-83ef-4279-81ed-fa602544f35e",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T00:49:20.363402Z",
+  "branch": "codex/3578-kotlin-object-shadow",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/cases/kotlin-object-shadow-forms.golden",
+    "internal/corpus/testdata/cases/kotlin-object-shadow-members.fixture",
+    "internal/corpus/testdata/cases/kotlin-object-shadow-members.golden",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/extensions.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/kotlin.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/kotlin_tests.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "742ae9e45865",
+  "previous_checkpoint_id": "5ea2a34d17a4",
+  "checkpoint_transcript_start": 1956,
+  "transcript_lines_at_start": 1956,
+  "compact_transcript_start": 254,
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 29519,
+    "cache_read_tokens": 7484778,
+    "output_tokens": 17565,
+    "api_call_count": 17
+  },
+  "session_token_usage": {
+    "input_tokens": 504,
+    "cache_creation_tokens": 443815,
+    "cache_read_tokens": 62763573,
+    "output_tokens": 189883,
+    "api_call_count": 253
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
