@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>buio5f78c</task-id>
+<tool-use-id>toolu_01QuACx5h95E9g7DhgjKNsi8</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/248609ca-ec47-4505-b577-ea175732e350/tasks/buio5f78c.output</output-file>
+<status>failed</status>
+<summary>Background command "for i in $(seq 1 25); do out=$(gh pr checks 562 2&gt;/dev/null); if ! echo "$out" | grep -q "pending"; then break; fi; sleep 60; done; echo "$out" | awk -F'\t' '{print $1"\t"$2}' | grep -v pass" failed with exit code 144</summary>
+</task-notification>
