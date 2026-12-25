@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "d2d564fac2d6",
+  "strategy": "manual-commit",
+  "branch": "codex/3488-any-script-queries",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/query_any_script_test.go",
+    "internal/cli/symbolref.go",
+    "internal/gitutil/git_grep_paths.go",
+    "internal/sem/search.go",
+    "internal/sem/search_matcher.go",
+    "internal/sem/search_named.go",
+    "internal/sem/search_script.go",
+    "internal/sem/search_script_test.go",
+    "internal/sem/search_store_context.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d2/d564fac2d6/0/metadata.json",
+      "transcript": "/d2/d564fac2d6/0/full.jsonl",
+      "compact_transcript": "/d2/d564fac2d6/0/transcript.jsonl",
+      "content_hash": "/d2/d564fac2d6/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 37660,
+    "cache_read_tokens": 8724094,
+    "output_tokens": 22728,
+    "api_call_count": 25
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "280cc7c8b54a2cd15d9a235916c27a3731b6d731"
+  ]
+}
