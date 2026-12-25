@@ -1285,7 +1285,7 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		}
 		var flaggedAt []string
 		for _, section := range []impactSection{response.Callers, response.Callees, response.TypeConsumers,
-			response.DataFlows, response.CoChanges, response.Siblings} {
+			response.readers(), response.DataFlows, response.CoChanges, response.Siblings} {
 			for _, entry := range section.Entries {
 				if entry.EvidenceState == sem.EvidenceRequiresVerification {
 					flaggedAt = append(flaggedAt, endpointLocation(entry.Endpoint, entry.CallSite))

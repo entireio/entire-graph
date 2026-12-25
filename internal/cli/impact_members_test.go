@@ -177,3 +177,29 @@ func TestImpactReadersInAFlaggedFileArePartial(t *testing.T) {
 		t.Fatalf("reader in a flagged file kept %q", got)
 	}
 }
+
+// A reader that requires verification is named among the flagged locations
+// of the answer's verification note, like an entry of any other section.
+func TestImpactVerificationNoteNamesFlaggedReaders(t *testing.T) {
+	t.Parallel()
+	focus := neighborEndpoint{ID: "c", Name: "LIMIT", FilePath: "c.ts", Language: "TypeScript"}
+	confirmed := impactSection{EvidenceState: sem.EvidenceConfirmed}
+	response := impactResponse{
+		Focus:   &focus,
+		Callers: confirmed, Callees: confirmed, TypeConsumers: confirmed,
+		DataFlows: confirmed, CoChanges: confirmed, Siblings: confirmed,
+		Readers: &impactSection{EvidenceState: sem.EvidenceConfirmed, Entries: []impactEntry{{
+			Endpoint:      neighborEndpoint{ID: "r", Name: "read", FilePath: "reader.ts", StartLine: 7},
+			Relation:      "READS_FIELD",
+			EvidenceState: sem.EvidenceRequiresVerification,
+		}}},
+	}
+	header := sem.SnapshotHeader{LanguageTiers: map[string]string{"TypeScript": "semantic"}}
+	finalizeImpactEvidence(&response, &header)
+	if response.EvidenceState != sem.EvidenceRequiresVerification {
+		t.Fatalf("answer kept %q", response.EvidenceState)
+	}
+	if !strings.Contains(response.EvidenceNote, "reader.ts") {
+		t.Fatalf("note leaves out the flagged reader: %q", response.EvidenceNote)
+	}
+}
