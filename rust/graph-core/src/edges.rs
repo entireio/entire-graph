@@ -220,6 +220,8 @@ pub(crate) fn resolve_masked_with_sites(
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
     references::resolve(inv, emit);
+    let haskell_modules = haskell::Modules::new(inv);
+    haskell::resolve(inv, &haskell_modules, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
@@ -410,6 +412,7 @@ pub(crate) fn resolve_masked_with_sites(
         }
     }
     let fsharp = fsharp::Project::new(inv);
+    fsharp.references(inv, emit);
     let pascal = crate::pascal::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files
@@ -692,7 +695,8 @@ pub(crate) fn resolve_masked_with_sites(
             renders.merge(&mut relation);
             downstream(relation)
         };
-        let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
+        let haskell_imports =
+            (f.language == "Haskell").then(|| haskell::Imports::new(f, &haskell_modules));
         let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
         let mut top = direct.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {

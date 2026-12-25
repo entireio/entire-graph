@@ -2,30 +2,93 @@
 use super::*;
 use std::collections::BTreeSet;
 
+use crate::syntax::references::{of, Facts, Import, Ref, RefKind};
+
+/// The files that declare each module, by the module header in their
+/// syntax tree.
 #[derive(Default)]
+pub(super) struct Modules<'a> {
+    files: HashMap<&'a str, Vec<&'a File>>,
+}
+
+impl<'a> Modules<'a> {
+    pub fn new(inv: &'a Inventory) -> Self {
+        let mut modules = Self::default();
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| !f.skip && f.language == "Haskell")
+        {
+            if let Some(module) = of(f).and_then(|facts| facts.module.as_deref()) {
+                modules.files.entry(module).or_default().push(f);
+            }
+        }
+        modules
+    }
+}
+
+/// A file's imports, each with the files that declare the imported module.
+/// Calls and constructors resolve through this one model.
 pub(super) struct Imports<'a> {
-    aliases: HashMap<&'a str, &'a str>,
-    named: HashSet<(&'a str, &'a str)>,
-    open: HashSet<&'a str>,
+    facts: Option<&'a Facts>,
+    imports: Vec<(&'a Import, Vec<&'a File>)>,
 }
 
 impl<'a> Imports<'a> {
-    pub fn new(source: &'a str) -> Self {
-        let mut imports = Self::default();
-        for cap in re!(r"(?m)^[ \t]*import\s+(qualified\s+)?([A-Z][\w'.]*)(?:[ \t]+as\s+([A-Z][\w'.]*))?(?:\s*\(([^)]*)\))?").captures_iter(source) {
-            let module=cap.get(2).unwrap().as_str();
-            imports.aliases.insert(module,module);
-            if let Some(alias)=cap.get(3){imports.aliases.insert(alias.as_str(),module);}
-            if cap.get(1).is_none(){
-                if let Some(names)=cap.get(4){
-                    for m in re!(r"\b[a-z_][\w']*").find_iter(names.as_str()){
-                        imports.named.insert((module,m.as_str()));
-                    }
-                } else { imports.open.insert(module); }
-            }
-        }
-        imports
+    pub fn new(file: &'a File, modules: &Modules<'a>) -> Self {
+        let facts = of(file);
+        let imports = facts
+            .into_iter()
+            .flat_map(|facts| facts.imports.iter())
+            .map(|i| {
+                let files = modules
+                    .files
+                    .get(i.spec.as_str())
+                    .cloned()
+                    .unwrap_or_default();
+                (i, files)
+            })
+            .collect();
+        Self { facts, imports }
     }
+
+    fn declares(files: &[&File], to: &Symbol) -> bool {
+        files.iter().any(|f| f.path == to.file_path.as_str())
+    }
+
+    /// Named in an unqualified import's list.
+    fn named(&self, name: &str, to: &Symbol) -> bool {
+        self.imports.iter().any(|(i, files)| {
+            !i.qualified
+                && !i.hiding
+                && i.names
+                    .as_ref()
+                    .is_some_and(|n| n.iter().any(|n| n == name))
+                && Self::declares(files, to)
+        })
+    }
+
+    /// Brought by an unqualified import without a list, or one that does
+    /// not hide it.
+    fn open(&self, name: &str, to: &Symbol) -> bool {
+        self.imports.iter().any(|(i, files)| {
+            !i.qualified
+                && match &i.names {
+                    None => true,
+                    Some(names) => i.hiding && !names.iter().any(|n| n == name),
+                }
+                && Self::declares(files, to)
+        })
+    }
+
+    /// Reached through a qualifier: the import's alias or module name.
+    fn qualified(&self, qualifier: &str, to: &Symbol) -> bool {
+        self.imports.iter().any(|(i, files)| {
+            (i.alias.as_deref() == Some(qualifier) || i.spec == qualifier)
+                && Self::declares(files, to)
+        })
+    }
+
     pub fn scan(
         &self,
         from: &Symbol,
@@ -105,17 +168,11 @@ impl<'a> Imports<'a> {
                 if (priority==3)==qualifier.is_empty(){continue}
                 let mut found=false;
                 for to in candidates.clone(){
-                    let defines=|module:&str| {
-                        if !matches!(extension(&to.file_path),"hs"|"hsc"){return false}
-                        let path=module.replace('.',"/");
-                        let file=stem(&to.file_path);
-                        file==path || file.strip_suffix(&path).is_some_and(|p|p.ends_with('/'))
-                    };
                     if match priority {
                         0=>to.file_path==from.file_path && to.kind=="function",
-                        1=>self.named.iter().any(|(m,n)|*n==name && defines(m)),
-                        2=>self.open.iter().any(|m|defines(m)),
-                        _=>self.aliases.get(qualifier).is_some_and(|m|defines(m)),
+                        1=>self.named(name,to),
+                        2=>self.open(name,to),
+                        _=>self.qualified(qualifier,to),
                     }{
                         let mut r=resolved_call(from,to,confidence,reason,scope,resolution);
                         let detail=if qualifier.is_empty(){name.to_owned()}else{format!("{qualifier}.{name}")};
@@ -154,4 +211,123 @@ fn application(before: &str, after: &str) -> bool {
             right.split_whitespace().next(),
             Some("$" | "$!" | "." | "=<<" | "<$>" | "<$!>" | "<*>")
         )
+}
+
+/// IMPORTS for each import, and data constructors used in expressions,
+/// through the same import model as calls.
+pub(super) fn resolve(inv: &Inventory, modules: &Modules<'_>, emit: &mut dyn FnMut(Relation)) {
+    let mut constructors: HashMap<&str, Vec<&Symbol>> = HashMap::new();
+    let mut by_id: HashMap<&str, &Symbol> = HashMap::new();
+    let mut module_of: HashMap<&str, &Facts> = HashMap::new();
+    let files: Vec<&File> = inv
+        .files
+        .iter()
+        .filter(|f| !f.skip && f.language == "Haskell")
+        .collect();
+    for f in &files {
+        if let Some(facts) = of(f) {
+            module_of.insert(&f.path, facts);
+        }
+        for s in &f.symbols {
+            by_id.insert(&s.id, s);
+            if s.kind == "field" {
+                constructors.entry(&s.name).or_default().push(s);
+            }
+        }
+    }
+    for f in files {
+        let imports = Imports::new(f, modules);
+        let Some(facts) = imports.facts else {
+            continue;
+        };
+        let mut seen = HashSet::new();
+        for (import, targets) in &imports.imports {
+            super::references::emit_import(f, &import.spec, import.line, targets, &mut seen, emit);
+        }
+        let mut emitted = HashSet::new();
+        for r in &facts.refs {
+            let resolved = constructor(f, facts, &imports, r, &constructors, &by_id, &module_of);
+            if let Some(resolved) = resolved {
+                super::references::emit_reference(f, inv.full, resolved, r, &mut emitted, emit);
+            }
+        }
+    }
+}
+
+fn constructor<'a>(
+    file: &'a File,
+    facts: &Facts,
+    imports: &Imports<'a>,
+    r: &Ref,
+    constructors: &HashMap<&str, Vec<&'a Symbol>>,
+    by_id: &HashMap<&str, &'a Symbol>,
+    module_of: &HashMap<&str, &Facts>,
+) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
+    let named = constructors.get(r.name.as_str())?;
+    let local = || {
+        super::references::unique(
+            named
+                .iter()
+                .copied()
+                .filter(|s| s.file_path == file.path.as_str()),
+        )
+    };
+    // Whether a names list holds a constructor: by name, or as `T(..)`.
+    let listed = |names: &[String], s: &Symbol| {
+        let ty = by_id
+            .get(s.container_id.as_str())
+            .map(|c| c.name.rsplit('.').next().unwrap_or(&c.name))
+            .unwrap_or("");
+        names.contains(&s.name) || names.contains(&format!("{ty}(..)"))
+    };
+    // The declaring module exports it, and the import list admits it.
+    let admits = |import: &Import, s: &Symbol| {
+        let exported = module_of
+            .get(s.file_path.as_str())
+            .and_then(|facts| facts.exports.as_deref())
+            .is_none_or(|names| listed(names, s));
+        exported
+            && match &import.names {
+                None => true,
+                Some(names) if import.hiding => !listed(names, s),
+                Some(names) => listed(names, s),
+            }
+    };
+    let through = |accept: &dyn Fn(&Import) -> bool| {
+        let mut found = Vec::new();
+        for (import, files) in &imports.imports {
+            if !accept(import) {
+                continue;
+            }
+            for target in files {
+                let in_file = named
+                    .iter()
+                    .copied()
+                    .filter(|s| s.file_path == target.path.as_str() && admits(import, s));
+                if let Some(s) = super::references::unique(in_file) {
+                    found.push(s);
+                }
+            }
+        }
+        super::references::unique(found.into_iter())
+    };
+    let q = r.qualifier.as_str();
+    let target = if q.is_empty() {
+        local().or_else(|| through(&|import| !import.qualified))?
+    } else if facts.module.as_deref() == Some(q) {
+        local()?
+    } else {
+        through(&|import| import.alias.as_deref() == Some(q) || import.spec == q)?
+    };
+    let from = r
+        .owner
+        .as_deref()
+        .and_then(|owner| {
+            file.symbols
+                .iter()
+                .find(|s| s.kind == "function" && s.name == owner && s.container_id.is_empty())
+        })
+        .map(|s| s.id.as_str())
+        .or_else(|| super::references::caller(file, r.offset))?;
+    Some((from, target, r.kind, "import_resolved"))
 }

@@ -920,18 +920,22 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
     }
     if lang == Language::R {
-        // A generic declared beside a function of the same name adds nothing,
-        // and keeps that function's identity unchanged.
+        // A generic declared beside a function of the same name in the same
+        // (top-level) scope adds nothing, and keeps that function's identity
+        // unchanged. A function nested in another function is a local and
+        // replaces nothing at the top level.
         let name = |r: &Row| &out.names[r.name..r.name + r.len];
+        let top = |r: &Row| r.kind == Function && r.flags & LOCAL == 0;
         let functions: std::collections::HashSet<&[u8]> = out
             .rows
             .iter()
-            .filter(|r| r.kind == Function && r.flags & R_GENERIC == 0)
+            .filter(|r| top(r) && r.flags & R_GENERIC == 0)
             .map(name)
             .collect();
         let shadowed: Vec<usize> = (0..out.rows.len())
             .filter(|&i| {
-                out.rows[i].flags & R_GENERIC != 0 && functions.contains(name(&out.rows[i]))
+                let r = &out.rows[i];
+                top(r) && r.flags & R_GENERIC != 0 && functions.contains(name(r))
             })
             .collect();
         for i in shadowed {

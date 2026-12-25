@@ -24,6 +24,8 @@ pub(crate) struct Facts {
 pub(crate) struct Scope {
     pub name: String,
     pub span: std::ops::Range<usize>,
+    /// A `namespace` declaration rather than a module.
+    pub namespace: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +86,40 @@ fn line(n: Node) -> usize {
 
 fn text(n: Node, src: &[u8]) -> String {
     String::from_utf8_lossy(n.text(src)).into_owned()
+}
+
+/// The file's references, parsed once and shared by every resolver.
+pub(crate) fn of(f: &File) -> Option<&Facts> {
+    f.references
+        .get_or_init(|| facts(&f.language, &f.content).map(Box::new))
+        .as_deref()
+}
+
+/// The namespaces and modules enclosing `offset`, outermost first, with the
+/// dotted prefixes they also enclose (`module A.B` encloses `A`), innermost
+/// first.
+pub(crate) fn enclosing(facts: &Facts, offset: usize) -> Vec<String> {
+    let mut scopes: Vec<_> = facts
+        .scopes
+        .iter()
+        .filter(|s| s.span.contains(&offset))
+        .map(|s| s.name.as_str())
+        .collect();
+    scopes.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let mut out: Vec<String> = Vec::new();
+    for scope in scopes {
+        let mut name = scope;
+        loop {
+            if !out.iter().any(|o| o == name) {
+                out.push(name.to_owned());
+            }
+            match name.rsplit_once('.') {
+                Some((parent, _)) => name = parent,
+                None => break,
+            }
+        }
+    }
+    out
 }
 
 /// Parses a supported file and reads its references. `None` when the
@@ -247,8 +283,9 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
             _ => {}
         }
     }
-    // Quoted, commented and discarded forms do not run; unquotes inside a
-    // syntax quote do.
+    // Quoted, commented and discarded forms do not run, unquotes inside a
+    // syntax quote do, and a local binding shadows a var: the exclusions
+    // the ordinary call scan also uses (`clj_local_heads`).
     let excluded = call_sites::collect(root, src, Language::Clojure);
     preorder(root, |n| {
         if n.ty() != b"list_lit" {
@@ -288,11 +325,6 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
         let Some((ns, name)) = clj_sym(head, src) else {
             return true;
         };
-        // A local binding shadows the callee as spelled, before a
-        // constructor spelling is reduced to its record name.
-        if ns.is_empty() && clj_bound(n, &name, src) {
-            return true;
-        }
         let (kind, ns, name) = if ns.is_empty() && name == "new" {
             let Some((ns, class)) = values.get(1).and_then(|c| clj_sym(*c, src)) else {
                 return true;
@@ -327,24 +359,30 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
 /// `[a b [c :as d]]` naming `a.b` and `a.c`. Nested prefix lists are walked
 /// with an explicit stack, at most `LIMIT` deep.
 fn clj_libspec(spec: Node, all: bool, src: &[u8], facts: &mut Facts) {
-    let mut stack = vec![(spec, String::new(), 0)];
+    // Siblings share their prefix list's prefix; a spec longer than any
+    // namespace name, or imports past the cap, are not read. The work stays
+    // linear in the source however wide or long a prefix list is.
+    let mut stack: Vec<(Node, std::rc::Rc<str>, u32)> = vec![(spec, "".into(), 0)];
     while let Some((spec, prefix, depth)) = stack.pop() {
-        if depth >= LIMIT {
+        if depth >= LIMIT || facts.imports.len() >= CLJ_IMPORT_LIMIT {
             continue;
         }
-        let full = |name: &str| {
-            if prefix.is_empty() {
-                name.to_owned()
+        let full = |name: &str| -> Option<String> {
+            if prefix.len() + 1 + name.len() > CLJ_SPEC_LIMIT {
+                None
+            } else if prefix.is_empty() {
+                Some(name.to_owned())
             } else {
-                format!("{prefix}.{name}")
+                Some(format!("{prefix}.{name}"))
             }
         };
         match spec.ty() {
             b"sym_lit" => {
-                if let Some((_, name)) = clj_sym(spec, src).filter(|s| s.0.is_empty()) {
+                let named = clj_sym(spec, src).filter(|s| s.0.is_empty());
+                if let Some(spec_name) = named.and_then(|(_, name)| full(&name)) {
                     facts.imports.push(Import {
                         kind: ImportKind::Module,
-                        spec: full(&name),
+                        spec: spec_name,
                         alias: None,
                         names: None,
                         hiding: false,
@@ -364,12 +402,18 @@ fn clj_libspec(spec: Node, all: bool, src: &[u8], facts: &mut Facts) {
                     .get(1)
                     .is_some_and(|n| matches!(n.ty(), b"sym_lit" | b"vec_lit" | b"list_lit"));
                 if prefix_list {
-                    let nested = full(&name);
+                    let Some(nested) = full(&name) else {
+                        continue;
+                    };
+                    let nested: std::rc::Rc<str> = nested.into();
                     for value in values.into_iter().skip(1).rev() {
                         stack.push((value, nested.clone(), depth + 1));
                     }
                     continue;
                 }
+                let Some(spec_name) = full(&name) else {
+                    continue;
+                };
                 // `:refer [f]` and `:only [f]` name what comes into scope,
                 // `:refer :all` and a bare `:use` bring every public var, and
                 // `:exclude [f]` brings all but those.
@@ -402,7 +446,7 @@ fn clj_libspec(spec: Node, all: bool, src: &[u8], facts: &mut Facts) {
                 }
                 facts.imports.push(Import {
                     kind: ImportKind::Module,
-                    spec: full(&name),
+                    spec: spec_name,
                     alias,
                     names: if refer_all && !hiding {
                         None
@@ -421,69 +465,166 @@ fn clj_libspec(spec: Node, all: bool, src: &[u8], facts: &mut Facts) {
     }
 }
 
-/// Whether an enclosing function parameter or local binding names `name`.
-fn clj_bound(mut n: Node, name: &str, src: &[u8]) -> bool {
-    // Any symbol in a binding pattern binds, including inside vector and
-    // map destructuring (`[a & more]`, `{:keys [a] :as m}`). Reading more
-    // names as bound only withholds edges.
-    let pattern = |p: Node| {
-        let mut found = false;
-        preorder(p, |n| {
-            found |= clj_sym(n, src).is_some_and(|(ns, s)| ns.is_empty() && s == name);
-            !found
-        });
-        found
-    };
-    let binds = |v: Node, every_other: bool| {
-        clj_values(v)
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| !every_other || i % 2 == 0)
-            .any(|(_, p)| pattern(p))
-    };
-    let functions = ["defn", "defn-", "fn", "defmacro", "defmethod"];
-    for _ in 0..LIMIT {
-        let Some(parent) = n.parent() else {
-            return false;
-        };
-        n = parent;
-        // One arity of a multi-arity function: `([x] body)`.
-        let arity = clj_values(n)
-            .first()
-            .filter(|v| n.ty() == b"list_lit" && v.ty() == b"vec_lit")
-            .copied();
-        if let Some(params) = arity {
-            let in_function = n
-                .parent()
-                .and_then(|p| clj_head(p, src))
-                .is_some_and(|h| functions.contains(&h.as_str()));
-            if in_function && binds(params, false) {
-                return true;
-            }
-        }
-        let Some(head) = clj_head(n, src) else {
-            continue;
-        };
-        let values = clj_values(n);
-        let bound = match head.as_str() {
-            // The parameter vector follows the name, a docstring and an
-            // attribute map; a multi-arity form has none at this level.
-            h if functions.contains(&h) => values
-                .iter()
-                .skip(1)
-                .find(|v| v.ty() == b"vec_lit")
-                .is_some_and(|v| binds(*v, false)),
-            "let" | "loop" | "binding" | "for" | "doseq" | "when-let" | "if-let" | "when-some"
-            | "if-some" | "with-open" | "dotimes" => values
-                .get(1)
-                .is_some_and(|v| v.ty() == b"vec_lit" && binds(*v, true)),
-            _ => false,
-        };
-        if bound {
+/// Scopes deeper than this are not tracked: every name in them is read as
+/// possibly local, so no call there resolves to a var.
+const CLJ_SCOPE_DEPTH: usize = 256;
+
+struct CljScope {
+    names: Vec<String>,
+    parent: Option<std::rc::Rc<CljScope>>,
+    depth: usize,
+}
+
+fn clj_in_scope(mut scope: Option<&CljScope>, name: &str) -> bool {
+    while let Some(s) = scope {
+        if s.depth >= CLJ_SCOPE_DEPTH || s.names.iter().any(|n| n == name) {
             return true;
         }
+        scope = s.parent.as_deref();
     }
     false
+}
+
+/// The symbols a binding pattern binds: a symbol, or any symbol inside
+/// vector and map destructuring (`[a & more]`, `{:keys [a] :as m}`), but not
+/// inside an expression list.
+fn clj_pattern(p: Node, src: &[u8], out: &mut Vec<String>) {
+    preorder(p, |n| {
+        if let Some((ns, name)) = clj_sym(n, src) {
+            if ns.is_empty() && name != "&" {
+                out.push(name);
+            }
+        }
+        n.ty() != b"list_lit"
+    });
+}
+
+/// The longest Clojure namespace name read from a libspec.
+pub(crate) const CLJ_SPEC_LIMIT: usize = 1024;
+/// The most Clojure libspecs read from one file.
+pub(crate) const CLJ_IMPORT_LIMIT: usize = 4096;
+
+const CLJ_FUNCTIONS: &[&str] = &["defn", "defn-", "fn", "defmacro", "defmethod"];
+const CLJ_LETS: &[&str] = &[
+    "let",
+    "loop",
+    "binding",
+    "for",
+    "doseq",
+    "when-let",
+    "if-let",
+    "when-some",
+    "if-some",
+    "with-open",
+    "dotimes",
+    "when-first",
+];
+
+/// The heads of Clojure call forms that name a local rather than a var, as
+/// byte ranges: names bound by an enclosing parameter list, `let`-style
+/// binding vector, `letfn` or record field vector, and the definition heads
+/// of `letfn` functions. A form whose binding vector this walk does not
+/// know (an unfamiliar macro) binds every symbol in it, so a shadowed call
+/// is withheld rather than resolved to the outer var. One walk, in scope
+/// order from the syntax tree.
+pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usize>> {
+    use std::rc::Rc;
+    let mut out = Vec::new();
+    let mut stack: Vec<(Node, Option<Rc<CljScope>>, u32, bool)> = vec![(root, None, 0, false)];
+    while let Some((n, scope, depth, defines)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        let mut names = Vec::new();
+        let mut definitions = Vec::new();
+        if n.ty() == b"list_lit" {
+            let values = clj_values(n);
+            let head = values
+                .first()
+                .and_then(|h| clj_sym(*h, src).map(|s| (*h, s)));
+            if let Some((h, (ns, name))) = &head {
+                if defines || ns.is_empty() && clj_in_scope(scope.as_deref(), name) {
+                    out.push(h.start()..h.end());
+                }
+            }
+            let head_name = head
+                .as_ref()
+                .filter(|(_, (ns, _))| ns.is_empty())
+                .map(|(_, s)| s.1.as_str());
+            let parent_head = n.parent().and_then(|p| clj_head(p, src));
+            // One arity of a multi-arity function, or a letfn definition.
+            if values.first().is_some_and(|v| v.ty() == b"vec_lit")
+                && parent_head
+                    .as_deref()
+                    .is_some_and(|h| CLJ_FUNCTIONS.contains(&h))
+            {
+                clj_pattern(values[0], src, &mut names);
+            }
+            if defines {
+                if let Some(params) = values.iter().skip(1).find(|v| v.ty() == b"vec_lit") {
+                    clj_pattern(*params, src, &mut names);
+                }
+            }
+            match head_name {
+                Some(h) if CLJ_FUNCTIONS.contains(&h) => {
+                    // `(fn name [x] ...)` binds its own name.
+                    if h == "fn" {
+                        if let Some((ns, own)) = values.get(1).and_then(|v| clj_sym(*v, src)) {
+                            if ns.is_empty() {
+                                names.push(own);
+                            }
+                        }
+                    }
+                    if let Some(params) = values.iter().skip(1).find(|v| v.ty() == b"vec_lit") {
+                        clj_pattern(*params, src, &mut names);
+                    }
+                }
+                Some(h) if CLJ_LETS.contains(&h) => {
+                    if let Some(bindings) = values.get(1).filter(|v| v.ty() == b"vec_lit") {
+                        for p in clj_values(*bindings).into_iter().step_by(2) {
+                            clj_pattern(p, src, &mut names);
+                        }
+                    }
+                }
+                Some("letfn") => {
+                    if let Some(bindings) = values.get(1).filter(|v| v.ty() == b"vec_lit") {
+                        for f in clj_values(*bindings) {
+                            if let Some((_, own)) =
+                                clj_values(f).first().and_then(|v| clj_sym(*v, src))
+                            {
+                                names.push(own);
+                                definitions.push(f.id);
+                            }
+                        }
+                    }
+                }
+                Some("ns" | "quote" | "comment") => {}
+                Some(_) => {
+                    // A vector after the head may bind, as in a macro or a
+                    // record's fields; read its symbols as bound.
+                    for v in values.iter().skip(1).filter(|v| v.ty() == b"vec_lit") {
+                        clj_pattern(*v, src, &mut names);
+                    }
+                }
+                None => {}
+            }
+        }
+        let inner = if names.is_empty() {
+            scope
+        } else {
+            let depth = scope.as_ref().map_or(0, |s| s.depth + 1);
+            Some(Rc::new(CljScope {
+                names,
+                parent: scope,
+                depth,
+            }))
+        };
+        for child in n.children().into_iter().rev() {
+            let defines = definitions.contains(&child.id);
+            stack.push((child, inner.clone(), depth + 1, defines));
+        }
+    }
+    out
 }
 
 // F#
@@ -522,6 +663,7 @@ fn fsharp(root: Node, src: &[u8], facts: &mut Facts) {
                         facts.scopes.push(Scope {
                             name: inner.clone(),
                             span: n.start()..n.end(),
+                            namespace: n.ty() == b"namespace",
                         });
                     }
                 }
@@ -532,6 +674,7 @@ fn fsharp(root: Node, src: &[u8], facts: &mut Facts) {
                     facts.scopes.push(Scope {
                         name: inner.clone(),
                         span: n.start()..n.end(),
+                        namespace: false,
                     });
                 }
             }
