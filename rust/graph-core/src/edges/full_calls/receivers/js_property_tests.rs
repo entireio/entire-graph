@@ -1325,3 +1325,230 @@ export function nsControl() {
     assert_calls(&edge_calls, "nsLocalShadow", &[]);
     assert_calls(&edge_calls, "nsControl", &["stop"]);
 }
+
+#[test]
+fn ast_scoped_destructuring_locals_qualified_roots_and_binding_forms() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "scopes.ts",
+            r#"
+import { GameRoom, Host } from './room';
+import * as ns from './room';
+
+class Other {}
+
+class DestructureSvc {
+    constructor(private Host: GameRoom, private other: any) {}
+    getUnknown(): any {
+        return {};
+    }
+    destructDirect() {
+        const { Host } = this;
+        Host.endGame();
+    }
+    destructOther() {
+        const { Host } = this.other;
+        Host.endGame();
+    }
+    destructCall() {
+        const { Host } = this.getUnknown();
+        Host.endGame();
+    }
+    destructOpt() {
+        const { Host } = this?.other;
+        Host.endGame();
+    }
+    destructDynamicThis() {
+        (function () {
+            const { Host } = this;
+            Host.endGame();
+        })();
+    }
+    destructBeforeBlock() {
+        Host.endGame();
+        {
+            const { Host } = this;
+            console.log(Host);
+        }
+    }
+}
+
+class ShadowedAssignBlock {
+    Host;
+    constructor(r: GameRoom) {
+        {
+            const r: any = {};
+            this.Host = r;
+        }
+    }
+    go() {
+        this.Host.endGame();
+    }
+}
+
+class ShadowedAssignArrow {
+    Host;
+    constructor(r: GameRoom) {
+        const f = (r: any) => {
+            this.Host = r;
+        };
+        f(null);
+    }
+    go() {
+        this.Host.endGame();
+    }
+}
+
+class ShadowedAssignSibling {
+    Host;
+    init(x: any) {
+        {
+            const r = new GameRoom();
+            console.log(r);
+        }
+        const r = x;
+        this.Host = r;
+    }
+    go() {
+        this.Host.endGame();
+    }
+}
+
+class QualifiedAndBlockShadow {
+    nsControl() {
+        ns.Host.endGame();
+    }
+    nsParamShadow(ns: any) {
+        ns.Host.endGame();
+    }
+    nsLocalShadow(x: any) {
+        const ns = x;
+        ns.Host.endGame();
+    }
+    otherParam(Other: any) {
+        Other.Host.endGame();
+    }
+    otherLocal(x: any) {
+        const Other = x;
+        Other.Host.endGame();
+    }
+    otherClassChain() {
+        Other.Host.endGame();
+    }
+    paramShadowedByAny(Host: GameRoom, x: any) {
+        {
+            const Host: any = x;
+            Host.endGame();
+        }
+    }
+    localShadowedByAny(x: any) {
+        const Host = new GameRoom();
+        {
+            const Host: any = x;
+            Host.endGame();
+        }
+    }
+    outerBareInnerTyped() {
+        Host.endGame();
+        {
+            const Host = new GameRoom();
+            console.log(Host);
+        }
+    }
+}
+"#,
+        ),
+        (
+            "same_file_forms.ts",
+            r#"
+class Host {
+    static endGame() {}
+}
+
+class Forms {
+    arrayDestruct(arr: any) {
+        const [Host] = arr;
+        Host.endGame();
+    }
+    commaDecl(x: any) {
+        const a = 1, Host = x;
+        Host.endGame();
+    }
+    objDefaultDestruct(x: any) {
+        const { a = {}, Host } = x;
+        Host.endGame();
+    }
+    catchBinding() {
+        try {
+        } catch (Host) {
+            Host.endGame();
+        }
+    }
+    arrowParam() {
+        const g = (Host: any) => {
+            Host.endGame();
+        };
+        g(null);
+    }
+    nestedFn() {
+        function Host() {}
+        Host.endGame();
+    }
+    control() {
+        Host.endGame();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(
+        &calls,
+        "DestructureSvc.destructDirect",
+        &["GameRoom.endGame"],
+    );
+    assert_calls(&calls, "DestructureSvc.destructOther", &[]);
+    assert_calls(
+        &calls,
+        "DestructureSvc.destructCall",
+        &["DestructureSvc.getUnknown"],
+    );
+    assert_calls(&calls, "DestructureSvc.destructOpt", &[]);
+    assert_calls(&calls, "DestructureSvc.destructDynamicThis", &[]);
+    assert_calls(
+        &calls,
+        "DestructureSvc.destructBeforeBlock",
+        &["Host.endGame"],
+    );
+
+    assert_calls(&calls, "ShadowedAssignBlock.go", &[]);
+    assert_calls(&calls, "ShadowedAssignArrow.go", &[]);
+    assert_calls(&calls, "ShadowedAssignSibling.go", &[]);
+
+    assert_calls(
+        &calls,
+        "QualifiedAndBlockShadow.nsControl",
+        &["Host.endGame"],
+    );
+    assert_calls(&calls, "QualifiedAndBlockShadow.nsParamShadow", &[]);
+    assert_calls(&calls, "QualifiedAndBlockShadow.nsLocalShadow", &[]);
+    assert_calls(&calls, "QualifiedAndBlockShadow.otherParam", &[]);
+    assert_calls(&calls, "QualifiedAndBlockShadow.otherLocal", &[]);
+    assert_calls(&calls, "QualifiedAndBlockShadow.otherClassChain", &[]);
+    assert_calls(&calls, "QualifiedAndBlockShadow.paramShadowedByAny", &[]);
+    assert_calls(&calls, "QualifiedAndBlockShadow.localShadowedByAny", &[]);
+    assert_calls(
+        &calls,
+        "QualifiedAndBlockShadow.outerBareInnerTyped",
+        &["Host.endGame"],
+    );
+
+    assert_calls(&calls, "Forms.arrayDestruct", &[]);
+    assert_calls(&calls, "Forms.commaDecl", &[]);
+    assert_calls(&calls, "Forms.objDefaultDestruct", &[]);
+    assert_calls(&calls, "Forms.catchBinding", &[]);
+    assert_calls(&calls, "Forms.arrowParam", &[]);
+    assert_calls(&calls, "Forms.nestedFn", &[]);
+    assert_calls(&calls, "Forms.control", &["Host.endGame"]);
+}

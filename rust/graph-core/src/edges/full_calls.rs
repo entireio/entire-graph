@@ -39,6 +39,10 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     js_properties: HashMap<&'a str, (&'a Symbol, HashMap<String, Option<String>>)>,
+    js_class_by_start: HashMap<(&'a str, usize), &'a str>,
+    js_bindings: std::sync::Mutex<
+        HashMap<String, std::sync::Arc<crate::syntax::js_properties::LocalBindings>>,
+    >,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
     // Kotlin class members and function-body bindings read from each file's
     // syntax tree, parsed once and only for files that are asked about.
@@ -62,6 +66,29 @@ impl<'a> Index<'a> {
             owner = self.parent.get(owner)?;
         }
         None
+    }
+
+    pub(super) fn js_class_id(&self, file_path: &str, class_start: usize) -> Option<&'a str> {
+        self.js_class_by_start
+            .get(&(file_path, class_start))
+            .copied()
+    }
+
+    pub(super) fn js_bindings(
+        &self,
+        file: &File,
+    ) -> Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>> {
+        let mut cache = self.js_bindings.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(bindings) = cache.get(&file.path) {
+            return Some(bindings.clone());
+        }
+        let bindings = std::sync::Arc::new(crate::syntax::js_properties::extract_bindings(
+            file,
+            self.returns.get(file.path.as_str()),
+            None,
+        )?);
+        cache.insert(file.path.clone(), bindings.clone());
+        Some(bindings)
     }
 
     // A file that fails to parse is not cached, so it is never read as one

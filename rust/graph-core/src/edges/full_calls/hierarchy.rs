@@ -404,22 +404,25 @@ impl<'a> Index<'a> {
                 }
             }
             if js(&file.language) && !file.skip {
+                let classes: HashMap<usize, &'a Symbol> = file
+                    .symbols
+                    .iter()
+                    .filter(|s| s.kind == "class")
+                    .map(|s| (s.source_start_byte, s))
+                    .collect();
+                for (&start, &class) in &classes {
+                    index
+                        .js_class_by_start
+                        .insert((&file.path, start), &class.id);
+                }
                 let extracted = crate::syntax::js_properties::extract(
                     file,
                     index.returns.get(file.path.as_str()),
                     inv.scope_timeout.as_ref(),
                 );
-                if !extracted.is_empty() {
-                    let classes: HashMap<usize, &'a Symbol> = file
-                        .symbols
-                        .iter()
-                        .filter(|s| s.kind == "class")
-                        .map(|s| (s.source_start_byte, s))
-                        .collect();
-                    for (start, props) in extracted {
-                        if let Some(&class) = classes.get(&start) {
-                            index.js_properties.insert(&class.id, (class, props));
-                        }
+                for (start, props) in extracted {
+                    if let Some(&class) = classes.get(&start) {
+                        index.js_properties.insert(&class.id, (class, props));
                     }
                 }
             }
