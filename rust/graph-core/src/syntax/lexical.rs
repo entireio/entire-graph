@@ -21,6 +21,9 @@ pub(crate) struct Container {
     /// Constructors, finalizers, indexers and operators have no such name.
     pub(crate) members: Vec<String>,
     pub(crate) module: bool,
+    /// A Rust inline module whose own body imports its parent with
+    /// `use super::*;`.
+    pub(crate) glob_super: bool,
 }
 
 #[derive(Default)]
@@ -28,6 +31,17 @@ pub(crate) struct Scopes {
     /// A name and the span in which it is visible.
     decls: Vec<(Range<usize>, String)>,
     containers: Vec<Container>,
+    /// Rust: the modules the file itself declares, inline or out of line.
+    top_modules: Vec<String>,
+    /// Java: each method declaration's span and its modifiers.
+    methods: Vec<(Range<usize>, JavaModifiers)>,
+}
+
+/// Whether a Java method is declared `static` and whether `private`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct JavaModifiers {
+    pub(crate) is_static: bool,
+    pub(crate) is_private: bool,
 }
 
 impl Scopes {
@@ -57,6 +71,28 @@ impl Scopes {
         found.into_iter()
     }
 
+    /// The modifiers of the innermost Java method declaration around `at`.
+    pub(crate) fn java_method(&self, at: usize) -> Option<JavaModifiers> {
+        self.methods
+            .iter()
+            .filter(|(span, _)| span.contains(&at))
+            .min_by_key(|(span, _)| span.len())
+            .map(|(_, modifiers)| *modifiers)
+    }
+
+    /// Whether a Rust file declares module `name` at its top level.
+    pub(crate) fn top_module(&self, name: &str) -> bool {
+        self.top_modules.iter().any(|m| m == name)
+    }
+
+    /// Whether every Rust inline module around `at` imports its parent with
+    /// `use super::*;`, so a parent's names stay in scope there.
+    pub(crate) fn parent_names_visible(&self, at: usize) -> bool {
+        self.enclosing(at)
+            .filter(|c| c.module)
+            .all(|c| c.glob_super)
+    }
+
     /// The type declared by name at a symbol's position in this file.
     pub(crate) fn container(&self, name: &str, at: usize) -> Option<&Container> {
         self.enclosing(at).find(|c| c.name == name && !c.module)
@@ -79,6 +115,7 @@ pub(crate) fn scopes(
     };
     let mut pending = vec![(root, root.start()..root.end())];
     let csharp = file.language == "C#";
+    let java = file.language == "Java";
     while let Some((n, block)) = pending.pop() {
         let span = n.start()..n.end();
         // The span a declaration made directly in `n` is visible in. Rust
@@ -112,6 +149,9 @@ pub(crate) fn scopes(
             } else {
                 block
             }
+        } else if java {
+            java_node(n, &mut out, source);
+            block
         } else {
             rust_node(n, &mut out, &text);
             block
@@ -206,6 +246,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                     bases,
                     members,
                     module: false,
+                    glob_super: false,
                 });
             }
         }
@@ -235,6 +276,56 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
     }
 }
 
+// A Java method declaration with its modifiers. The modifier keywords are
+// the `modifiers` node's unnamed tokens: its text outside the named
+// children (annotations and comments).
+fn java_node(n: Node, out: &mut Scopes, source: &str) {
+    if n.ty() != b"method_declaration" {
+        return;
+    }
+    let mut modifiers = JavaModifiers::default();
+    for m in n.children().into_iter().filter(|c| c.ty() == b"modifiers") {
+        let mut at = m.start();
+        let mut keywords = String::new();
+        for named in m.children() {
+            keywords.push_str(source.get(at..named.start()).unwrap_or_default());
+            keywords.push(' ');
+            at = named.end();
+        }
+        keywords.push_str(source.get(at..m.end()).unwrap_or_default());
+        for keyword in keywords.split_whitespace() {
+            match keyword {
+                "static" => modifiers.is_static = true,
+                "private" => modifiers.is_private = true,
+                _ => {}
+            }
+        }
+    }
+    out.methods.push((n.start()..n.end(), modifiers));
+}
+
+// A Rust name as written, without the `r#` of a raw identifier.
+fn rust_name(name: String) -> String {
+    match name.strip_prefix("r#") {
+        Some(bare) => bare.to_owned(),
+        None => name,
+    }
+}
+
+// Whether a Rust item is exactly `use super::*;`, with any visibility.
+fn rust_glob_super(item: Node, text: &dyn Fn(Node) -> String) -> bool {
+    if item.ty() != b"use_declaration" {
+        return false;
+    }
+    let item: String = text(item).chars().filter(|c| !c.is_whitespace()).collect();
+    let item = match item.strip_prefix("pub") {
+        Some(rest) if rest.starts_with('(') => rest.split_once(')').map_or("", |p| p.1),
+        Some(rest) => rest,
+        None => &item,
+    };
+    item == "usesuper::*;"
+}
+
 // A Rust path head (`jobs::run()`, `Wrapper::build()`) resolves in the type
 // and module namespace, where locals, parameters and `fn`/`const`/`static`
 // items do not live. Record only that namespace: generics, and the
@@ -243,6 +334,15 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
 // file's use scan supplies, so it does not shadow.
 fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
     let span = n.start()..n.end();
+    if n.ty() == b"source_file" {
+        for item in n.children() {
+            if item.ty() == b"mod_item" {
+                if let Some(name) = name_of(item) {
+                    out.top_modules.push(rust_name(text(name)));
+                }
+            }
+        }
+    }
     if let Some(params) = n.field(b"type_parameters") {
         for p in params.children() {
             // Lifetimes are not type names.
@@ -259,13 +359,17 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     .into_iter()
                     .find(|c| c.ty() == b"declaration_list")
             });
-            if let (Some(_), Some(name)) = (body, name_of(n)) {
+            if let (Some(body), Some(name)) = (body, name_of(n)) {
                 out.containers.push(Container {
                     span: span.clone(),
-                    name: text(name),
+                    name: rust_name(text(name)),
                     bases: vec![],
                     members: vec![],
                     module: true,
+                    glob_super: body
+                        .children()
+                        .into_iter()
+                        .any(|c| rust_glob_super(c, text)),
                 });
             }
             body
@@ -283,7 +387,7 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                 | b"trait_item"
         ) {
             if let Some(name) = name_of(item) {
-                out.decls.push((span.clone(), text(name)));
+                out.decls.push((span.clone(), rust_name(text(name))));
             }
         }
     }
@@ -327,6 +431,50 @@ mod tests {
             names[1],
             ("Outer".into(), vec!["Base".into(), "IThing".into()])
         );
+    }
+
+    #[test]
+    fn java_static_methods_come_from_their_modifiers() {
+        let src = "class A {\n    public static int s() { return 1; }\n    int i() { return 2; }\n    @Deprecated static synchronized int t() { Runnable r = new Runnable() { public void run() {} }; return 3; }\n    String doc = \"static\";\n}\ninterface I { static int u() { return 4; } default int v() { return 5; } int w(); private static int p() { return 6; } }\n";
+        let s = scopes_of("Java", "A.java", src);
+        for (name, want) in [
+            ("s()", true),
+            ("i()", false),
+            ("t()", true),
+            ("run()", false),
+            ("u()", true),
+            ("v()", false),
+            ("w()", false),
+        ] {
+            assert_eq!(
+                s.java_method(src.find(name).unwrap()).unwrap().is_static,
+                want,
+                "{name}"
+            );
+        }
+        let private = |name: &str| s.java_method(src.find(name).unwrap()).unwrap().is_private;
+        assert!(!private("s()") && !private("u()"));
+        assert!(private("p()"));
+    }
+
+    #[test]
+    fn rust_glob_imports_raw_names_and_file_modules_come_from_the_tree() {
+        let src = "mod child;\npub(crate) mod r#other { }\n#[cfg(test)] mod o1 {\n    pub(crate) use super::*;\n    mod r#inner {\n        fn t1() { child::f1(); }\n    }\n    mod glob {\n        use super :: * ;\n        fn t2() { child::f1(); }\n    }\n    // use super::*;\n}\n";
+        let s = scopes_of("Rust", "a.rs", src);
+        assert!(s.top_module("child") && s.top_module("other") && s.top_module("o1"));
+        assert!(!s.top_module("inner"));
+        let t1 = src.find("child::f1(); }\n    }\n    mod glob").unwrap();
+        assert!(
+            !s.parent_names_visible(t1),
+            "r#inner has no glob of its own"
+        );
+        let t2 = src.rfind("child::f1").unwrap();
+        assert!(
+            s.parent_names_visible(t2),
+            "o1 and glob both import their parent"
+        );
+        let names: Vec<_> = s.enclosing(t1).map(|c| c.name.clone()).collect();
+        assert_eq!(names, ["inner", "o1"]);
     }
 
     #[test]

@@ -27,6 +27,7 @@ authoritative in `entire graph capabilities --json`.
 | [Changelog](../CHANGELOG.md) | User-visible changes per release; a tagged release publishes its section as the release notes |
 | [Semantic provider requirements](semantic-provider-requirements.md) | Provider responsibilities, ownership boundary with Entire Brain, profiles, relations, warnings, and limits |
 | [Store contract](store-contract.md) | Read-only SQLite access, retention, and ancestor fallback for task context |
+| [Diagnostic codes](diagnostics.md) | Every warning and partial-failure code, with its effect scope and meaning |
 | [Snapshot format](snapshot-format.md) | Streaming NDJSON contract, compact artifact, and schema compatibility rules |
 | [Entire Brain and Entire Graph boundaries](brain-and-graph-boundaries.md) | Ownership decisions and explicit non-goals |
 | [Benchmarks](benchmarks.md) | Quantitative methodology, results, corrections, and caveats; `bench/README.md` documents the harness layout and flags |
