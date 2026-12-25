@@ -8,6 +8,7 @@ mod blocks;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
+pub(crate) mod dialect;
 mod extra;
 pub(crate) mod receiver_code;
 pub(crate) use extra::ocaml_top_level;
@@ -824,6 +825,9 @@ fn parse_masked(
     if let Some(names) = mask::names_for(lang).filter(|_| !masked.is_ascii()) {
         mask::identifiers(masked.to_mut(), names);
     }
+    let dialect = dialect::Dialect::of(lang, path);
+    // Whether the dialect's own grammar accepted the file.
+    let mut dialect_valid = false;
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(
@@ -841,6 +845,14 @@ fn parse_masked(
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
+        if pass == 0 && root.has_error() {
+            if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
+                dialect_valid = true;
+                if changed {
+                    continue;
+                }
+            }
+        }
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
             continue;
         }
@@ -956,6 +968,13 @@ fn parse_masked(
                 && reparse::kotlin_member_separators(&mut parser, root, &masked))
         {
             let mut detail = syntax_errors(root, src, line_offset);
+            if let Some(d) = dialect.filter(|_| dialect_valid) {
+                detail.push_str(&format!(
+                    "; the file is valid {}, but a construct could not be mapped onto the {} grammar",
+                    d.name(),
+                    d.base()
+                ));
+            }
             if out.exceeded {
                 detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"))
             } else if lang == Language::Go {
