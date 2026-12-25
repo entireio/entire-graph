@@ -18,10 +18,6 @@ func neighborNextSteps(response neighborResponse, flags neighborFlags) []nextSte
 	}
 	steps := []nextStep{newNextStep("the full blast radius of changing this symbol",
 		append([]string{"impact", "--symbol", selector}, repoArgs...)...)}
-	if flags.Relation == "CALLS" && flags.Direction != "in" && len(response.Matches[0].Outgoing) == 0 {
-		steps = append(steps, newNextStep("no callee is recorded; list the calls the graph recorded without resolving them",
-			append([]string{"unresolved", "--symbol", selector}, repoArgs...)...))
-	}
 	return steps
 }
 
@@ -39,16 +35,6 @@ func impactNextSteps(response impactResponse, flags impactFlags) []nextStep {
 	if response.Callers.Total > 0 {
 		steps = append(steps, newNextStep("trace callers two hops out with their call sites",
 			append([]string{"neighbors", "--symbol", selector, "--direction", "in", "--depth", "2", "--format", "agent"}, repoArgs...)...))
-	}
-	internal := 0
-	for _, entry := range response.Callees.Entries {
-		if !entry.Endpoint.External {
-			internal++
-		}
-	}
-	if internal == 0 {
-		steps = append(steps, newNextStep("no internal callee is recorded; list the calls the graph did not resolve",
-			append([]string{"unresolved", "--symbol", selector}, repoArgs...)...))
 	}
 	if response.Focus.FilePath != "" {
 		steps = append(steps, newNextStep("what else the focus's file defines and imports",

@@ -16,7 +16,7 @@ Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
 Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
-`def`, `explain`, `file`, `path`, `unresolved`, `entry-points`, `symbols`,
+`def`, `explain`, `file`, `path`, `entry-points`, `symbols`,
 `edges`, `snapshot`, `index`, `context`, `store`, `health`, `diff`, `commit`,
 `checkpoint`, `relation-diff` and `risk`) takes the same repeatable
 `--ignore-file` and `--include-file` inputs, so a command reads the index that
@@ -30,7 +30,7 @@ was built with the same policy.
 | --- | --- |
 | 0 | The command succeeded and found what it was asked for. |
 | 1 | Error: bad arguments, no repository, no commits, a failed build. |
-| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, `unresolved` no symbol or file, and `entry-points` no entry point. |
+| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. |
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
 | 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. |
 | 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate. The whole report is still written. |
@@ -90,7 +90,7 @@ default**; `--head` switches to the committed tree.
 | `def` | Declarations, fields, and methods for one or more names. Defaults to text. |
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
-| `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings, and the files that import the symbol when any do. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). With no internal callee, the text names the external callees; a callable with no recorded callee says that calls the graph could not attach to any target leave no record. |
+| `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings, and the files that import the symbol when any do. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
 
 `neighbors` and `impact` accept `--symbol` more than once. Each name is
 answered as its own lookup, in order: JSON as one object per line, text under
@@ -112,7 +112,6 @@ tree with `--head`, through the same cache as `neighbors`. Each takes
 | --- | --- |
 | `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
 | `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`; `--undirected` crosses relations either way. Exit 2 when no path is recorded within `--max-depth` (default 8). |
-| `unresolved` | Recorded calls from `--symbol`, `--file` or the whole repository that do not reach one certain local definition: `external`, `heuristic` (a local target through a resolution whose provenance is `AMBIGUOUS`) and `ambiguous` (one call site, several targets), each with its reason. Calls the graph could not attach to any target leave no relation and are not listed. |
 | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`) with their handlers, tools (`HANDLES_TOOL`), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,

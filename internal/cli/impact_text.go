@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"runtime"
 	"sort"
 	"strings"
 
@@ -46,12 +45,10 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		}
 	}
 	external := 0
-	var externalNames []string
 	for _, entry := range response.Callees.Entries {
 		seen[entry.Endpoint.ID] = true
 		if entry.Endpoint.External {
 			external++
-			externalNames = append(externalNames, termsafe.Line(endpointDisplayName(entry.Endpoint)))
 		} else {
 			callees = append(callees, entry)
 		}
@@ -75,19 +72,7 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	types := impactTextTypes(response.TypeConsumers.Entries)
 	fmt.Fprintf(out, "- %d production caller%s\n- %d test%s\n- %d internal callee%s\n- %d type%s\n",
 		len(callers), pluralSuffix(len(callers)), len(tests), pluralSuffix(len(tests)), len(callees), pluralSuffix(len(callees)), len(types), pluralSuffix(len(types)))
-	switch {
-	case external > 0 && len(callees) == 0:
-		// With no internal callee these are every call the graph recorded, so
-		// they are named rather than counted: each is a call it did not resolve
-		// to a definition in this repository.
-		shown := externalNames[:min(len(externalNames), impactExternalNamesShown)]
-		more := ""
-		if len(externalNames) > len(shown) {
-			more = fmt.Sprintf(", +%d more", len(externalNames)-len(shown))
-		}
-		fmt.Fprintf(out, "- %d external callee%s, not resolved to a definition here: %s%s (entire graph unresolved --symbol %s)\n",
-			external, pluralSuffix(external), strings.Join(shown, ", "), more, impactSelectorText(focus))
-	case external > 0:
+	if external > 0 {
 		// External endpoints do not establish whether a dependency is stdlib.
 		fmt.Fprintf(out, "- %d external callee%s (--format json for names)\n", external, pluralSuffix(external))
 	}
@@ -171,19 +156,6 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	section(fmt.Sprintf("Data flows (%d additional)", len(flows)), flows, len(flows), true)
 	section(fmt.Sprintf("Co-change coupling (%d)", response.CoChanges.Total), response.CoChanges.Entries, response.CoChanges.Total, false)
 	section(fmt.Sprintf("Same-container siblings (%d)", response.Siblings.Total), response.Siblings.Entries, response.Siblings.Total, false)
-}
-
-// impactExternalNamesShown caps the external callees named when there is no
-// internal callee.
-const impactExternalNamesShown = 8
-
-// impactSelectorText is the --symbol value that selects the focus again,
-// spelled for a POSIX shell; its plain name when no safe spelling exists.
-func impactSelectorText(focus neighborEndpoint) string {
-	if quoted, ok := shellQuoteArgument(runtime.GOOS, symbolSelectorArg(focus)); ok {
-		return termsafe.Line(quoted)
-	}
-	return termsafe.Line(focus.Name)
 }
 
 // Merge relation tags for each endpoint, preserving direction as well as the

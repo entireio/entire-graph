@@ -416,8 +416,6 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runFileCard
 	case "path":
 		budgeted = runPath
-	case "unresolved":
-		budgeted = runUnresolved
 	case "entry-points":
 		budgeted = runEntryPoints
 	case "relation-diff":

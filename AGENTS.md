@@ -68,17 +68,16 @@ entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--form
 
 **When:** before changing behavior of a specific function/type — "you're changing ordering: here is every place results are ordered, limited, or consumed downstream" — one command instead of chaining neighbors + edges + git log.
 
-### 🧭 file / path / unresolved / entry-points — *whole-graph lookups*
-Four direct answers that would otherwise take a chain of `neighbors` calls. All read the working tree by default (`--head` for the committed tree) and take `--format text|json`.
+### 🧭 file / path / entry-points — *whole-graph lookups*
+Three direct answers that would otherwise take a chain of `neighbors` calls. All read the working tree by default (`--head` for the committed tree) and take `--format text|json`.
 
 ```sh
 entire graph file --repo . internal/cli/root.go          # what it defines and imports, who imports it
 entire graph path --repo . --from A --to B               # shortest recorded call chain (reverse shown if only B reaches A)
-entire graph unresolved --repo . --symbol NAME           # recorded calls not resolved to one local definition, with the reason
 entire graph entry-points --repo . [--kind route,main,job,tool]
 ```
 
-`unresolved` lists external, heuristic (provenance `AMBIGUOUS`) and multi-target calls; a call the graph could not attach to any target leaves no record and is not listed. `entire graph neighbors --symbol A --symbol B` answers several symbols in one call, as does `entire graph impact --symbol A --symbol B`, and JSON answers from `def`, `neighbors`, `impact` and these lookups carry `next_steps`.
+`entire graph neighbors --symbol A --symbol B` answers several symbols in one call, as does `entire graph impact --symbol A --symbol B`, and JSON answers from `def`, `neighbors`, `impact` and these lookups carry `next_steps`.
 
 ### 📇 symbols — *definitions*
 Full stream of symbol records (stable `compound-v1` ID, kind, qualified name, source range, signature, language, container). This is a **bulk NDJSON stream of the whole repo**, filtered to the symbol record type — there is **no positional name argument** and no server-side name filter; grep the stream client-side, or prefer `query`/`neighbors` for a targeted single-symbol lookup.

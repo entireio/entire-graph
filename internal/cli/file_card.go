@@ -267,8 +267,6 @@ func fileCardNextSteps(response fileCardResponse, flags graphLookupFlags) []next
 			append([]string{"impact", "--symbol", symbolSelectorArg(symbol.neighborEndpoint)}, repoArgs...)...))
 		break
 	}
-	steps = append(steps, newNextStep("calls from this file the graph resolved only to an external or heuristic target",
-		append([]string{"unresolved", "--file", response.Path}, repoArgs...)...))
 	return steps
 }
 
@@ -302,8 +300,13 @@ func writeFileCardText(out io.Writer, response fileCardResponse) {
 	}
 	for _, item := range response.Imports {
 		target := endpointDisplayName(item.Target)
-		if !item.Target.External && item.Target.FilePath != "" && item.Target.Kind == "file" {
+		switch {
+		case item.Target.External || item.Target.FilePath == "":
+		case item.Target.Kind == "file":
 			target = item.Target.FilePath
+		default:
+			// A symbol target, such as a manifest's dependency record.
+			target = fmt.Sprintf("%s %s (%s)", item.Target.Kind, target, endpointFileLine(item.Target))
 		}
 		scope := "internal"
 		if item.Target.External {

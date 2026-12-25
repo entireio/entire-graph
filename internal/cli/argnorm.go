@@ -100,11 +100,6 @@ var commandArgSpecs = map[string]commandArgSpec{
 		repeatable: append([]string{"--relation"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
-	"unresolved": {
-		values:     append([]string{"--symbol", "--file"}, graphLookupValueFlags...),
-		repeatable: policyFlags,
-		json:       jsonViaFormat,
-	},
 	"entry-points": {
 		values:     append([]string{"--kind"}, graphLookupValueFlags...),
 		repeatable: append([]string{"--kind"}, policyFlags...),

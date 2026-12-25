@@ -59,10 +59,13 @@ type pathResponse struct {
 	// Direction is "forward" for a path from --from to --to, "reverse" when
 	// only --to reaches --from (the steps then run from --to), and
 	// "undirected" under --undirected.
-	Direction       string                `json:"direction,omitempty"`
-	Hops            int                   `json:"hops"`
-	Steps           []pathStep            `json:"steps"`
-	Note            string                `json:"note,omitempty"`
+	Direction string     `json:"direction,omitempty"`
+	Hops      int        `json:"hops"`
+	Steps     []pathStep `json:"steps"`
+	Note      string     `json:"note,omitempty"`
+	// DependencyEnd reports that an end is a manifest dependency record, which
+	// only files reach (Note says how to find them).
+	DependencyEnd   bool                  `json:"dependency_end,omitempty"`
 	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
 	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
 	NextSteps       []nextStep            `json:"next_steps,omitempty"`
@@ -172,12 +175,20 @@ func pathNextSteps(response pathResponse, flags pathFlags) []nextStep {
 	switch {
 	case len(response.FromMatches) == 0 || len(response.ToMatches) == 0:
 		return nil
+	case !response.Found && response.DependencyEnd:
+		for _, end := range append(append([]neighborEndpoint{}, response.ToMatches...), response.FromMatches...) {
+			if end.Kind == "dependency" {
+				return []nextStep{newNextStep("the files that import the package",
+					append([]string{"impact", "--symbol", symbolSelectorArg(end), "--kind", "dependency"}, repoArgs...)...)}
+			}
+		}
+		return nil
 	case !response.Found && !flags.Undirected:
 		return []nextStep{newNextStep("look for a connection in either direction",
 			append([]string{"path", "--from", flags.From, "--to", flags.To, "--undirected", "--relation", strings.Join(flags.Relations, ",")}, repoArgs...)...)}
 	case !response.Found:
-		return []nextStep{newNextStep("calls from the start the graph could not resolve may hide the connection",
-			append([]string{"unresolved", "--symbol", symbolSelectorArg(response.FromMatches[0])}, repoArgs...)...)}
+		return []nextStep{newNextStep("what the start calls, to see where the recorded chain stops",
+			append([]string{"neighbors", "--symbol", symbolSelectorArg(response.FromMatches[0]), "--direction", "out", "--format", "agent"}, repoArgs...)...)}
 	}
 	last := response.Steps
 	if len(last) == 0 {
@@ -185,6 +196,19 @@ func pathNextSteps(response pathResponse, flags pathFlags) []nextStep {
 	}
 	return []nextStep{newNextStep("blast radius of the path's end",
 		append([]string{"impact", "--symbol", symbolSelectorArg(last[len(last)-1].To)}, repoArgs...)...)}
+}
+
+// pathHasDependencyEnd reports whether an end of the path is a manifest
+// dependency record (symbol kind dependency).
+func pathHasDependencyEnd(ends ...[]sem.SymbolRecord) bool {
+	for _, symbols := range ends {
+		for _, symbol := range symbols {
+			if symbol.Kind == "dependency" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pathEdge is one traversable relation from the walk's point of view.
@@ -267,6 +291,12 @@ func buildPathResponse(snapshot sem.ProviderSnapshot, flags pathFlags, read line
 	if start == "" {
 		response.Direction = ""
 		response.Note = "no recorded path within --max-depth; static relations can be incomplete, so this is not proof that none exists"
+		if pathHasDependencyEnd(from, to) {
+			// A manifest's dependency record is reached only by a file's
+			// IMPORTS, never by a symbol, so no symbol-to-symbol path ends there.
+			response.DependencyEnd = true
+			response.Note = "a dependency record is linked only from the files that import the package (IMPORTS from a file), never from a symbol, so no path between symbols reaches it; impact on the record with --kind dependency lists those files"
+		}
 		return response
 	}
 	response.Found = true
@@ -366,6 +396,10 @@ func writePathText(out io.Writer, response pathResponse) error {
 	}
 	if !response.Found {
 		write("No recorded path from %s to %s within %d hops over %s.\n", response.From, response.To, response.MaxDepth, strings.Join(response.Relations, ","))
+		if response.DependencyEnd {
+			write("Note: %s.\n", response.Note)
+			return err
+		}
 		write("Static relations can be incomplete: this is not proof that no path exists. Try --undirected or --relation with more types.\n")
 		return err
 	}

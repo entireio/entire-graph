@@ -215,70 +215,6 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 	}
 }
 
-func TestUnresolvedListsExternalCallsWithReason(t *testing.T) {
-	repo := newLookupFixture(t)
-	response := decodeLookup[unresolvedResponse](t, mustLookup(t, repo, "unresolved", "--symbol", "logOnly", "--format", "json"))
-	if response.Total != 1 || response.ResolvedCalls != 0 || response.Calls[0].Status != "external" ||
-		response.Calls[0].Resolution != "import_external" || response.Calls[0].Reason == "" ||
-		response.Calls[0].CallText != "fmt.Println" || response.Calls[0].Line != 20 || response.Note == "" {
-		t.Fatalf("logOnly: %+v", response)
-	}
-	// Control: Helper's one call is resolved, so nothing is listed.
-	control := decodeLookup[unresolvedResponse](t, mustLookup(t, repo, "unresolved", "--symbol", "Helper", "--format", "json"))
-	if control.Total != 0 || control.ResolvedCalls != 1 {
-		t.Fatalf("Helper: %+v", control)
-	}
-	// File scope covers every caller in the file.
-	file := decodeLookup[unresolvedResponse](t, mustLookup(t, repo, "unresolved", "--file", "cmd/app/main.go", "--format", "json"))
-	if file.ByStatus["external"] != 2 || file.ResolvedCalls != 2 {
-		t.Fatalf("file scope: %+v", file)
-	}
-	text := mustLookup(t, repo, "unresolved", "--symbol", "logOnly")
-	if !strings.Contains(text, "external logOnly -> fmt.Println `fmt.Println`") || !strings.Contains(text, "Not listed: calls the graph could not attach") {
-		t.Fatalf("text:\n%s", text)
-	}
-	if _, code := runLookup(t, repo, "unresolved", "--symbol", "NoSuchSymbol"); code != ExitNoMatch {
-		t.Fatalf("unknown symbol: exit %d", code)
-	}
-}
-
-// The heuristic and ambiguous classes depend on what a language's resolver
-// records, so they are pinned on records written here.
-func TestUnresolvedClassifiesHeuristicAndAmbiguousRecords(t *testing.T) {
-	caller := sem.SymbolRecord{ID: "r:Go:a.go:function:Caller", Name: "Caller", QualifiedName: "Caller", Kind: "function", FilePath: "a.go", StartLine: 1, EndLine: 9}
-	one := sem.SymbolRecord{ID: "r:Go:b.go:method:T.Run", Name: "Run", QualifiedName: "T.Run", Kind: "method", FilePath: "b.go", StartLine: 3}
-	two := sem.SymbolRecord{ID: "r:Go:b.go:method:U.Run", Name: "Run", QualifiedName: "U.Run", Kind: "method", FilePath: "b.go", StartLine: 7}
-	named := sem.SymbolRecord{ID: "r:Go:c.go:function:Guess", Name: "Guess", QualifiedName: "Guess", Kind: "function", FilePath: "c.go", StartLine: 1}
-	exact := sem.SymbolRecord{ID: "r:Go:c.go:function:Known", Name: "Known", QualifiedName: "Known", Kind: "function", FilePath: "c.go", StartLine: 5}
-	site := func(detail string) []sem.Evidence {
-		return []sem.Evidence{{Kind: "call_site", FilePath: "a.go", StartLine: 1, EndLine: 9, Detail: detail}}
-	}
-	snapshot := sem.ProviderSnapshot{
-		Symbols: []sem.SymbolRecord{caller, one, two, named, exact},
-		Relations: []sem.RelationRecord{
-			{FromID: caller.ID, ToID: one.ID, Type: "CALLS", Confidence: 0.6, Resolution: "signature", Evidence: site("x.Run")},
-			{FromID: caller.ID, ToID: two.ID, Type: "CALLS", Confidence: 0.6, Resolution: "signature", Evidence: site("x.Run")},
-			{FromID: caller.ID, ToID: named.ID, Type: "CALLS", Confidence: 0.5, Resolution: "name_only", Evidence: site("Guess")},
-			{FromID: caller.ID, ToID: exact.ID, Type: "CALLS", Confidence: 0.92, Resolution: "exact", Evidence: site("Known")},
-		},
-	}
-	response, ok := buildUnresolvedResponse(snapshot, unresolvedFlags{graphLookupFlags: newGraphLookupFlags(10), Symbol: "Caller"}, nil)
-	if !ok || response.Total != 2 || response.ResolvedCalls != 1 {
-		t.Fatalf("response: %+v", response)
-	}
-	byStatus := map[string]unresolvedCall{}
-	for _, call := range response.Calls {
-		byStatus[call.Status] = call
-	}
-	ambiguous := byStatus["ambiguous"]
-	if ambiguous.Target.ID != one.ID || len(ambiguous.Candidates) != 1 || ambiguous.Candidates[0].ID != two.ID {
-		t.Fatalf("ambiguous: %+v", ambiguous)
-	}
-	if heuristic := byStatus["heuristic"]; heuristic.Target.ID != named.ID || heuristic.Provenance != sem.ProvenanceAmbiguous {
-		t.Fatalf("heuristic: %+v", heuristic)
-	}
-}
-
 func TestEntryPointsListsRoutesMainsAndJobs(t *testing.T) {
 	repo := newLookupFixture(t)
 	response := decodeLookup[entryPointResponse](t, mustLookup(t, repo, "entry-points", "--format", "json"))
@@ -433,36 +369,65 @@ func TestNeighborsAndImpactAnswerSeveralSymbols(t *testing.T) {
 	}
 }
 
-func TestImpactNamesUnresolvedCallees(t *testing.T) {
+func TestJSONAnswersCarryNextSteps(t *testing.T) {
 	repo := newLookupFixture(t)
-	only := mustLookup(t, repo, "impact", "--symbol", "logOnly")
-	if !strings.Contains(only, "- 1 external callee, not resolved to a definition here: fmt.Println (entire graph unresolved --symbol cmd/app/main.go:19)") {
-		t.Fatalf("external callee not named:\n%s", only)
-	}
-	// Control: with an internal callee, the external count keeps its old line.
-	main := mustLookup(t, repo, "impact", "--symbol", "main")
-	if !strings.Contains(main, "external callee (--format json for names)") {
-		t.Fatalf("main:\n%s", main)
-	}
-	// A callable with no recorded callee says calls can go unrecorded.
-	dispatch := mustLookup(t, repo, "impact", "--symbol", "Dispatch")
-	if !strings.Contains(dispatch, "IMPACT DEGENERATE: Dispatch has no callers, callees or type consumers; no callee recorded: calls the graph could not resolve to any target leave no record, read pkg/b/b.go:13-15") {
-		t.Fatalf("Dispatch:\n%s", dispatch)
-	}
-	// Control: a type with no relations gets no callee note.
-	if typ := mustLookup(t, repo, "impact", "--symbol", "U", "--file", "pkg/b/b.go"); strings.Contains(typ, "no callee recorded") {
-		t.Fatalf("type got a callee note:\n%s", typ)
-	}
-	steps := decodeLookup[impactResponse](t, mustLookup(t, repo, "impact", "--symbol", "logOnly", "--format", "json")).NextSteps
+	steps := decodeLookup[impactResponse](t, mustLookup(t, repo, "impact", "--symbol", "Start", "--format", "json")).NextSteps
 	var verbs []string
 	for _, step := range steps {
 		verbs = append(verbs, step.Args[0])
 	}
-	if !slices.Contains(verbs, "unresolved") || !slices.Contains(verbs, "file") {
+	if !slices.Equal(verbs, []string{"neighbors", "file"}) || steps[1].Command != "entire graph file pkg/a/a.go" {
 		t.Fatalf("impact next steps: %+v", steps)
 	}
 	def := decodeLookup[defResponse](t, mustLookup(t, repo, "def", "Leaf", "--format", "json"))
 	if len(def.NextSteps) != 2 || def.NextSteps[0].Command != "entire graph impact --symbol pkg/b/b.go:3" {
 		t.Fatalf("def next steps: %+v", def.NextSteps)
+	}
+	// No hint names a command this binary does not dispatch.
+	for _, step := range append(steps, def.NextSteps...) {
+		if _, ok := findCommandDoc(step.Args[0]); !ok {
+			t.Fatalf("next step names an unknown command: %+v", step)
+		}
+	}
+}
+
+// A manifest's dependency records are reached only by the IMPORTS of the files
+// that use the package: the file card shows both ends, and path says why no
+// path between symbols ends at one instead of reporting a bare miss.
+func TestLookupsReadManifestDependencyRecords(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"package.json": "{\n  \"name\": \"app\",\n  \"dependencies\": {\n    \"left-pad\": \"1.3.0\"\n  }\n}\n",
+		"src/a.js":     "import leftPad from \"left-pad\";\nimport { util } from \"./b.js\";\n\nexport function pad(s) {\n  return leftPad(util(s), 5);\n}\n",
+		"src/b.js":     "export function util(s) {\n  return s.trim();\n}\n",
+	})
+	manifest := decodeLookup[fileCardResponse](t, mustLookup(t, repo, "file", "package.json", "--format", "json"))
+	var dependency bool
+	for _, symbol := range manifest.Symbols {
+		dependency = dependency || (symbol.Kind == "dependency" && symbol.Name == "left-pad")
+	}
+	if !dependency || manifest.ImportedByTotal != 1 || manifest.ImportedBy[0].FilePath != "src/a.js" {
+		t.Fatalf("manifest card: %+v", manifest)
+	}
+	importer := decodeLookup[fileCardResponse](t, mustLookup(t, repo, "file", "src/a.js", "--format", "json"))
+	var linked bool
+	for _, item := range importer.Imports {
+		linked = linked || (item.Target.Kind == "dependency" && item.Target.FilePath == "package.json" && !item.Target.External)
+	}
+	if !linked {
+		t.Fatalf("importer card lacks the dependency record: %+v", importer.Imports)
+	}
+	if text := mustLookup(t, repo, "file", "src/a.js"); !strings.Contains(text, "- dependency left-pad (package.json:4)") {
+		t.Fatalf("text card:\n%s", text)
+	}
+
+	out, code := runLookup(t, repo, "path", "--from", "pad", "--to", "left-pad", "--relation", "CALLS,IMPORTS", "--format", "json")
+	response := decodeLookup[pathResponse](t, out)
+	if code != ExitNoMatch || response.Found || !response.DependencyEnd || len(response.NextSteps) != 1 ||
+		!slices.Equal(response.NextSteps[0].Args[:5], []string{"impact", "--symbol", "package.json:4", "--kind", "dependency"}) {
+		t.Fatalf("path to a dependency record: exit %d %+v", code, response)
+	}
+	// Control: a path between code symbols in the same files is found.
+	if found := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "pad", "--to", "util", "--format", "json")); !found.Found || found.Hops != 1 || found.DependencyEnd {
+		t.Fatalf("control path: %+v", found)
 	}
 }

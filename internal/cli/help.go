@@ -300,7 +300,7 @@ var commandDocs = []commandDoc{
 		usage:   []string{"entire graph impact --symbol NAME|<file>:<line> --repo . [--depth N|all] [--limit 15] [--format text|json]"},
 		long: "The default overview shows callers up to two hops away, callees, types, data flows, co-change and siblings. Depths above two and all trace incoming calls, constructors and type dependencies to covering tests. Tests end a path. Missing paths cannot establish that a change is safe.\n\n" +
 			"Ambiguous names return the definition list; rerun with --file/--line/--kind (or --symbol <file>:<line>) to pick one.\n\n" +
-			"With no internal callee, the text names the external callees, which are calls the graph did not resolve to a definition in the repository, and the degenerate line of a callable with no recorded callee says that calls the graph could not attach to any target leave no record. Repeat --symbol to analyze several symbols in one call, as neighbors does. JSON answers carry next_steps.",
+			"Repeat --symbol to analyze several symbols in one call, as neighbors does. JSON answers carry next_steps.",
 		flags: []flagDoc{
 			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to analyze (required; repeatable)"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
@@ -349,19 +349,6 @@ var commandDocs = []commandDoc{
 			{name: "--undirected", desc: "Walk relations in either direction"},
 		}, graphLookupFlagDocs...),
 		examples: []string{"entire graph path --repo . --from runSearch --to LoadOrBuildProviderSnapshot", "entire graph path --repo . --from main --to Leaf --format json"},
-	},
-	{
-		name:    "unresolved",
-		group:   groupInspect,
-		summary: "Calls the graph did not resolve to one local definition, with the reason",
-		usage:   []string{"entire graph unresolved --repo . [--symbol NAME|<file>:<line>] [--file path] [--limit 50] [--format text|json]"},
-		long:    "Lists recorded calls (CALLS, CONSTRUCTS, ASYNC_CALLS) from one symbol, one file, or the whole repository whose target is not one certain local definition: external (the call ends at an external endpoint), heuristic (a local target reached through a resolution whose provenance is AMBIGUOUS, such as name_only), and ambiguous (one call site with relations to several targets). Each row carries the relation's resolution, confidence and reason, the call as written, and its line. A call the graph could not attach to any target leaves no relation and cannot be listed; every answer says so. JSON answers carry next_steps.",
-		flags: append([]flagDoc{
-			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Calls made by this symbol"},
-			{name: "--file", arg: "path", desc: "Calls made by symbols in this file"},
-			{name: "--limit", arg: "n", def: "50", desc: "Max calls listed"},
-		}, graphLookupFlagDocs...),
-		examples: []string{"entire graph unresolved --repo . --symbol runSearch", "entire graph unresolved --repo . --file internal/cli/root.go --format json"},
 	},
 	{
 		name:    "entry-points",
