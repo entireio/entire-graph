@@ -1,0 +1,11 @@
+(ns app.use
+  (:require [app.shapes :as s :refer [unit]]
+            [clojure.string :as str]))
+
+(defn total [] (s/area (s/->Circle 2)))
+
+(defn from-map [] (s/map->Circle {:r 3}))
+
+(defn referred [] (s/area (unit)))
+
+(defn shadowed [area] (area 1))

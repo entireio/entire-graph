@@ -37,7 +37,12 @@ var capabilityRelationProbes = map[string]struct {
 	// bare `[p]` parameter of an idiomatic accessor carries no type at all.
 	"Clojure": {path: "src/fixture/core.clj", source: `(ns fixture.core)
 
-(defrecord Point [x y])
+(defprotocol Shape
+  (area [this]))
+
+(defrecord Point [x y]
+  Shape
+  (area [this] 0))
 
 (defn add [a b] (+ a b))
 
@@ -96,6 +101,18 @@ type Point = { X: int; Y: int }
 let add a b = a + b
 
 let sum (p: Point) = add p.X p.Y
+
+type IShape =
+    abstract member Area : unit -> int
+
+type Base() =
+    abstract member Size : unit -> int
+    default this.Size() = 0
+
+type Square() =
+    inherit Base()
+    interface IShape with
+        member this.Area() = 1
 `, exhaustive: true},
 	"Haskell": {path: "src/Flow.hs", source: `module Fixture where
 
@@ -215,6 +232,10 @@ make_point <- function(x, y) {
 point_sum <- function(p) {
   add(p$x, p$y)
 }
+
+setClass("Shape", representation("VIRTUAL"))
+
+setClass("Square", contains = "Shape")
 `, exhaustive: true},
 	// A SQL function body forwards its arguments into another function, and the
 	// call pass already resolves it.
@@ -314,7 +335,12 @@ struct Child : public Base { int size() override { return 1; } };
 	// the structural relations for it.
 	"ClojureScript": {path: "src/fixture/core.cljs", source: `(ns fixture.core)
 
-(defrecord Point [x y])
+(defprotocol Shape
+  (area [this]))
+
+(defrecord Point [x y]
+  Shape
+  (area [this] 0))
 
 (defn add [a b] (+ a b))
 

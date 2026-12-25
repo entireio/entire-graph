@@ -1,0 +1,995 @@
+//! Imports and cross-file references for Clojure, F#, Haskell, R and
+//! Protocol Buffers. Facts come from each file's syntax tree
+//! (`syntax::references`); a reference becomes an edge only when exactly
+//! one declaration is visible under the language's scoping rules.
+use super::*;
+use crate::syntax::references::{facts, Facts, Import, ImportKind, Ref, RefKind};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Family {
+    Clojure,
+    FSharp,
+    Haskell,
+    R,
+    Proto,
+}
+
+fn family(language: &str) -> Option<Family> {
+    Some(match language {
+        "Clojure" | "ClojureScript" => Family::Clojure,
+        "F#" => Family::FSharp,
+        "Haskell" => Family::Haskell,
+        "R" => Family::R,
+        "Protocol Buffers" => Family::Proto,
+        _ => return None,
+    })
+}
+
+struct Unit<'a> {
+    file: &'a File,
+    family: Family,
+    facts: Facts,
+}
+
+struct Index<'a> {
+    units: Vec<Unit<'a>>,
+    /// Declarations by short name, with their unit.
+    by_name: HashMap<&'a str, Vec<(usize, &'a Symbol)>>,
+    by_id: HashMap<&'a str, &'a Symbol>,
+    /// Protocol Buffers messages and enums by package-qualified name.
+    proto_types: HashMap<String, Vec<(usize, &'a Symbol)>>,
+    /// Declared module, namespace or package names, per family.
+    modules: HashMap<(Family, String), Vec<usize>>,
+    paths: HashMap<(Family, String), usize>,
+}
+
+fn last(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+/// Whether `name` is `suffix` or ends with `.suffix`.
+fn ends_with_component(name: &str, suffix: &str) -> bool {
+    name == suffix
+        || name
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+}
+
+pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    let units: Vec<_> = inv
+        .files
+        .iter()
+        .filter(|f| !f.skip)
+        .filter_map(|f| {
+            let family = family(&f.language)?;
+            Some(Unit {
+                file: f,
+                family,
+                facts: facts(&f.language, &f.content)?,
+            })
+        })
+        .collect();
+    if units.is_empty() {
+        return;
+    }
+    let mut modules: HashMap<_, Vec<usize>> = HashMap::new();
+    let mut paths = HashMap::new();
+    for (i, u) in units.iter().enumerate() {
+        paths.insert((u.family, u.file.path.to_string()), i);
+        let names = u
+            .facts
+            .module
+            .iter()
+            .chain(u.facts.scopes.iter().map(|s| &s.name));
+        for name in names {
+            let entry = modules.entry((u.family, name.clone())).or_default();
+            if !entry.contains(&i) {
+                entry.push(i);
+            }
+        }
+    }
+    let mut by_name: HashMap<_, Vec<_>> = HashMap::new();
+    let mut by_id = HashMap::new();
+    let mut proto_types: HashMap<_, Vec<_>> = HashMap::new();
+    for (i, u) in units.iter().enumerate() {
+        for s in &u.file.symbols {
+            by_name.entry(last(&s.name)).or_default().push((i, s));
+            by_id.insert(s.id.as_str(), s);
+            if u.family == Family::Proto && matches!(s.kind.as_str(), "message" | "enum") {
+                let full = match u.facts.module.as_deref() {
+                    Some(package) if !package.is_empty() => {
+                        format!("{package}.{}", s.qualified_name)
+                    }
+                    _ => s.qualified_name.clone(),
+                };
+                proto_types.entry(full).or_default().push((i, s));
+            }
+        }
+    }
+    let index = Index {
+        units,
+        by_name,
+        by_id,
+        proto_types,
+        modules,
+        paths,
+    };
+    for i in 0..index.units.len() {
+        let imported = index.imports(i, emit);
+        let u = &index.units[i];
+        // Files reached through imports: sourced R files, and the Protocol
+        // Buffers files whose declarations an import makes visible.
+        let reach = match u.family {
+            Family::R => index.r_sourced(i, &imported),
+            Family::Proto => index.proto_visible(i, &imported),
+            _ => BTreeSet::new(),
+        };
+        let mut emitted = HashSet::new();
+        for r in &u.facts.refs {
+            let Some((from, to, kind, resolution)) = (match u.family {
+                Family::Clojure => index.clojure(i, &imported, r),
+                Family::FSharp => index.fsharp(i, r),
+                Family::Haskell => index.haskell(i, &imported, r),
+                Family::R => index.r(i, &reach, r),
+                Family::Proto => index.proto(i, &imported, &reach, r),
+            }) else {
+                continue;
+            };
+            let kinds: &[&str] = match kind {
+                RefKind::Call => &["CALLS"],
+                RefKind::Construct => &["CONSTRUCTS"],
+                RefKind::Extends => &["EXTENDS", "INHERITS"],
+                RefKind::Implements => &["IMPLEMENTS"],
+                RefKind::Field => &["USES_TYPE"],
+                RefKind::Param => &["PARAM_TYPE"],
+                RefKind::Return => &["RETURNS_TYPE"],
+            };
+            for &relation in kinds {
+                let structural = !matches!(relation, "CALLS" | "CONSTRUCTS");
+                if structural && !inv.full {
+                    continue;
+                }
+                if !emitted.insert((from.to_owned(), to.id.as_str(), relation)) {
+                    continue;
+                }
+                emit(index.relation(i, from, to, relation, resolution, r));
+            }
+        }
+    }
+}
+
+impl<'a> Index<'a> {
+    fn relation(
+        &self,
+        unit: usize,
+        from: &str,
+        to: &Symbol,
+        kind: &str,
+        resolution: &str,
+        r: &Ref,
+    ) -> Relation {
+        let file = self.units[unit].file;
+        let local = to.file_path == file.path.as_str();
+        let language = &file.language;
+        let reason = match kind {
+            "CALLS" => format!("{language} call resolved through its scope and imports"),
+            "CONSTRUCTS" => {
+                format!("{language} construction resolved through its scope and imports")
+            }
+            "EXTENDS" | "INHERITS" | "IMPLEMENTS" => {
+                format!("{kind} {language} supertype resolved through its scope and imports")
+            }
+            _ => format!("{language} type reference resolved through its scope and imports"),
+        };
+        Relation {
+            from_id: from.to_owned(),
+            to_id: to.id.clone(),
+            kind: kind.into(),
+            confidence: if local { 0.92 } else { 0.88 },
+            reason,
+            relation_scope: if local { "file" } else { "module" }.into(),
+            // A declaration in the same file needs no import to reach it.
+            resolution: if local { "exact" } else { resolution }.into(),
+            target_kind: "symbol".into(),
+            evidence: vec![Evidence::new(
+                match r.kind {
+                    RefKind::Call => "call_site",
+                    RefKind::Construct => "construction_site",
+                    RefKind::Extends | RefKind::Implements => "type_declaration",
+                    _ => "type_reference",
+                },
+                &file.path,
+                r.line,
+                r.line,
+                &if r.qualifier.is_empty() {
+                    r.name.clone()
+                } else {
+                    format!("{}.{}", r.qualifier, r.name)
+                },
+            )],
+            ..Default::default()
+        }
+    }
+
+    /// Emits the file's IMPORTS and returns, per import, the units it names.
+    fn imports(&self, unit: usize, emit: &mut dyn FnMut(Relation)) -> Vec<Vec<usize>> {
+        let u = &self.units[unit];
+        let mut out = Vec::with_capacity(u.facts.imports.len());
+        let mut seen = HashSet::new();
+        for import in &u.facts.imports {
+            let targets: Vec<usize> = match (u.family, import.kind) {
+                (_, ImportKind::Package) => Vec::new(),
+                (Family::R, ImportKind::Path) => self.r_source(unit, &import.spec),
+                (Family::Proto, _) => self.proto_import(unit, &import.spec),
+                (Family::FSharp, _) => self.fsharp_open(unit, import),
+                (family, _) => {
+                    let found = self
+                        .modules
+                        .get(&(family, import.spec.clone()))
+                        .cloned()
+                        .unwrap_or_default();
+                    // Two files declaring one module leave the import undecided.
+                    if found.len() == 1 {
+                        found
+                    } else {
+                        Vec::new()
+                    }
+                }
+            };
+            // An import of the file's own namespace names no other file.
+            let own = targets.contains(&unit);
+            let targets: Vec<usize> = targets.into_iter().filter(|&t| t != unit).collect();
+            let evidence = Evidence::new(
+                "import_statement",
+                &u.file.path,
+                import.line,
+                import.line,
+                &import.spec,
+            );
+            if targets.is_empty() {
+                let undecided = matches!(u.family, Family::Clojure | Family::Haskell)
+                    && self
+                        .modules
+                        .get(&(u.family, import.spec.clone()))
+                        .is_some_and(|m| m.len() > 1);
+                let id = format!("external:import:{}", import.spec);
+                if !undecided && !own && seen.insert(id.clone()) {
+                    emit(Relation {
+                        from_id: u.file.id.clone(),
+                        to_id: id,
+                        kind: "IMPORTS".into(),
+                        confidence: 0.8,
+                        reason: "import declaration matched by language-specific scanner".into(),
+                        relation_scope: "external".into(),
+                        resolution: "name_only".into(),
+                        target_kind: "external".into(),
+                        evidence: vec![evidence],
+                        ..Default::default()
+                    });
+                }
+            } else {
+                for &t in &targets {
+                    let target = self.units[t].file;
+                    if seen.insert(target.id.clone()) {
+                        emit(Relation {
+                            from_id: u.file.id.clone(),
+                            to_id: target.id.clone(),
+                            kind: "IMPORTS".into(),
+                            confidence: 0.95,
+                            reason: format!("{} import resolved to local file", u.file.language),
+                            relation_scope: "module".into(),
+                            resolution: "import_resolved".into(),
+                            target_kind: "file".into(),
+                            evidence: vec![evidence.clone()],
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+            out.push(targets);
+        }
+        out
+    }
+
+    fn symbols(&self, unit: usize) -> &'a [Symbol] {
+        &self.units[unit].file.symbols
+    }
+
+    fn container(&self, s: &Symbol) -> Option<&'a Symbol> {
+        self.by_id.get(s.container_id.as_str()).copied()
+    }
+
+    /// Declarations named `name` in the given units.
+    fn named<'s>(
+        &'s self,
+        name: &str,
+        units: impl Fn(usize) -> bool + 's,
+    ) -> impl Iterator<Item = (usize, &'a Symbol)> + 's {
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |&(t, _)| units(t))
+    }
+
+    /// The innermost declaration in the file whose span holds `offset`.
+    fn owner(
+        &self,
+        unit: usize,
+        offset: usize,
+        accept: impl Fn(&Symbol) -> bool,
+    ) -> Option<&'a Symbol> {
+        self.symbols(unit)
+            .iter()
+            .filter(|s| s.source_start_byte <= offset && offset < s.source_end_byte && accept(s))
+            .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+    }
+
+    /// The calling declaration, or the file for top-level code.
+    /// As the ordinary call scan, code inside a type but outside its
+    /// members has no caller.
+    fn caller(&self, unit: usize, offset: usize) -> Option<&'a str> {
+        match self.owner(unit, offset, |_| true) {
+            None => Some(self.units[unit].file.id.as_str()),
+            Some(s) if matches!(s.kind.as_str(), "function" | "method" | "variable") => {
+                Some(s.id.as_str())
+            }
+            Some(_) => None,
+        }
+    }
+
+    fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
+        let first = candidates.next()?;
+        candidates.all(|s| s.id == first.id).then_some(first)
+    }
+
+    // Clojure: namespaces, aliases and referred vars.
+
+    fn clojure(
+        &self,
+        unit: usize,
+        imported: &[Vec<usize>],
+        r: &Ref,
+    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
+        let u = &self.units[unit];
+        let wanted = |s: &Symbol| match r.kind {
+            RefKind::Construct => s.kind == "class",
+            RefKind::Implements => matches!(s.kind.as_str(), "interface" | "protocol"),
+            // A protocol method dispatches through its protocol, not through
+            // one record's implementation.
+            _ => {
+                s.kind == "function"
+                    || s.kind == "method"
+                        && self.container(s).is_some_and(|c| c.kind == "interface")
+            }
+        };
+        let named = |units: &[usize]| {
+            Self::unique(
+                self.named(&r.name, |t| units.contains(&t))
+                    .map(|(_, s)| s)
+                    .filter(|s| wanted(s)),
+            )
+        };
+        let (target, resolution) = if r.qualifier.is_empty() {
+            if let Some(s) = named(&[unit]) {
+                (s, "exact")
+            } else {
+                let mut units = Vec::new();
+                for (import, targets) in u.facts.imports.iter().zip(imported) {
+                    let admits = match &import.names {
+                        Some(names) => names.contains(&r.name),
+                        None => !import.qualified,
+                    };
+                    if admits {
+                        units.extend(targets);
+                    }
+                }
+                (named(&units)?, "import_resolved")
+            }
+        } else {
+            let mut units: Vec<usize> = Vec::new();
+            for (import, targets) in u.facts.imports.iter().zip(imported) {
+                if import.alias.as_deref() == Some(r.qualifier.as_str())
+                    || import.spec == r.qualifier
+                {
+                    units.extend(targets);
+                }
+            }
+            if u.facts.module.as_deref() == Some(r.qualifier.as_str()) {
+                units.push(unit);
+            }
+            (named(&units)?, "import_resolved")
+        };
+        if r.kind == RefKind::Call && resolution == "exact" && target.kind == "function" {
+            // The ordinary call scan resolves function calls within a file.
+            return None;
+        }
+        let from = if r.kind == RefKind::Implements {
+            self.owner(unit, r.offset, |s| s.kind == "class")?
+                .id
+                .as_str()
+        } else {
+            self.caller(unit, r.offset)?
+        };
+        (from != target.id).then_some((from, target, r.kind, resolution))
+    }
+
+    // F#: namespaces, modules and opens.
+
+    /// The namespaces and modules enclosing `offset`, innermost last.
+    fn fsharp_scopes(&self, unit: usize, offset: usize) -> Vec<&str> {
+        let mut scopes: Vec<_> = self.units[unit]
+            .facts
+            .scopes
+            .iter()
+            .filter(|s| s.span.contains(&offset))
+            .collect();
+        scopes.sort_by_key(|s| s.name.len());
+        scopes.into_iter().map(|s| s.name.as_str()).collect()
+    }
+
+    /// The namespace or module an `open` names: as written, or relative
+    /// to an enclosing namespace or module, the innermost first.
+    fn fsharp_open_name(&self, unit: usize, import: &Import) -> Option<String> {
+        let mut names = vec![import.spec.clone()];
+        for scope in self.fsharp_scopes(unit, import.scope.start) {
+            names.insert(1, format!("{scope}.{}", import.spec));
+        }
+        names
+            .into_iter()
+            .find(|n| self.modules.contains_key(&(Family::FSharp, n.clone())))
+    }
+
+    fn fsharp_open(&self, unit: usize, import: &Import) -> Vec<usize> {
+        self.fsharp_open_name(unit, import)
+            .and_then(|n| self.modules.get(&(Family::FSharp, n)).cloned())
+            .unwrap_or_default()
+    }
+
+    fn fsharp(&self, unit: usize, r: &Ref) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
+        let u = &self.units[unit];
+        // Namespaces and modules whose declarations are visible without
+        // qualification: those enclosing the reference and those opened in
+        // its scope.
+        let mut visible = BTreeSet::new();
+        for scope in self.fsharp_scopes(unit, r.offset) {
+            // `module A.B` and `namespace A.B` also enclose `A`.
+            let mut name = scope;
+            loop {
+                visible.insert(name.to_owned());
+                match name.rsplit_once('.') {
+                    Some((parent, _)) => name = parent,
+                    None => break,
+                }
+            }
+        }
+        for import in &u.facts.imports {
+            if import.scope.contains(&r.offset) {
+                visible.extend(self.fsharp_open_name(unit, import));
+            }
+        }
+        // A declaration outside any namespace or module is visible in its file.
+        let in_scope = |t: usize, module: &str| {
+            if module.is_empty() {
+                t == unit
+            } else {
+                visible.contains(module)
+            }
+        };
+        let constructing = r.kind == RefKind::Construct;
+        let mut candidates = Vec::new();
+        {
+            for (t, s) in self.named(&r.name, |t| self.units[t].family == Family::FSharp) {
+                let kind_ok = if constructing {
+                    s.kind == "field"
+                } else {
+                    s.kind == "type"
+                };
+                if !kind_ok {
+                    continue;
+                }
+                // The module of the declaration and, for a union case, the
+                // union type that qualifies it.
+                let modules = self.fsharp_scopes(t, s.source_start_byte);
+                let module = modules.last().copied().unwrap_or("");
+                let union = if constructing {
+                    match self.container(s) {
+                        Some(c) => last(&c.name),
+                        None => continue,
+                    }
+                } else {
+                    ""
+                };
+                let q = r.qualifier.as_str();
+                let qualified_ok = if q.is_empty() {
+                    in_scope(t, module)
+                } else if ends_with_component(module, q) {
+                    // `Shapes.Circle` or `Shapes.Base`.
+                    true
+                } else if constructing && q == union {
+                    // `Shape.Circle` needs the union type in scope.
+                    in_scope(t, module)
+                } else {
+                    // `Shapes.Shape.Circle`.
+                    constructing
+                        && q.strip_suffix(union).is_some_and(|m| {
+                            m.strip_suffix('.')
+                                .is_some_and(|m| ends_with_component(module, m))
+                        })
+                };
+                if qualified_ok {
+                    candidates.push(s);
+                }
+            }
+        }
+        let target = Self::unique(candidates.into_iter())?;
+        let from = if constructing {
+            self.caller(unit, r.offset)?
+        } else {
+            self.owner(unit, r.offset, |s| s.kind == "type")?
+                .id
+                .as_str()
+        };
+        let resolution = if target.file_path == u.file.path.as_str() {
+            "exact"
+        } else {
+            "import_resolved"
+        };
+        (from != target.id).then_some((from, target, r.kind, resolution))
+    }
+
+    // Haskell: modules, aliases and import lists.
+
+    fn haskell(
+        &self,
+        unit: usize,
+        imported: &[Vec<usize>],
+        r: &Ref,
+    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
+        let u = &self.units[unit];
+        let constructors = |units: &[usize], admits: &dyn Fn(&Symbol) -> bool| {
+            Self::unique(
+                self.named(&r.name, |t| units.contains(&t))
+                    .map(|(_, s)| s)
+                    .filter(|s| s.kind == "field" && admits(s)),
+            )
+        };
+        let (target, resolution) = if r.qualifier.is_empty() {
+            if let Some(s) = constructors(&[unit], &|_| true) {
+                (s, "exact")
+            } else {
+                let mut found = Vec::new();
+                for (import, targets) in u.facts.imports.iter().zip(imported) {
+                    if import.qualified {
+                        continue;
+                    }
+                    let listed = |s: &Symbol| {
+                        let names = import.names.as_deref().unwrap_or_default();
+                        let ty = self.container(s).map(|c| last(&c.name)).unwrap_or("");
+                        names.contains(&s.name) || names.contains(&format!("{ty}(..)"))
+                    };
+                    let admits = |s: &Symbol| match &import.names {
+                        None => true,
+                        Some(_) if import.hiding => !listed(s),
+                        Some(_) => listed(s),
+                    };
+                    if let Some(s) = constructors(targets, &admits) {
+                        found.push(s);
+                    }
+                }
+                (Self::unique(found.into_iter())?, "import_resolved")
+            }
+        } else {
+            let mut units = Vec::new();
+            for (import, targets) in u.facts.imports.iter().zip(imported) {
+                if import.alias.as_deref() == Some(r.qualifier.as_str())
+                    || import.alias.is_none() && import.spec == r.qualifier
+                {
+                    units.extend(targets);
+                }
+            }
+            if u.facts.module.as_deref() == Some(r.qualifier.as_str()) {
+                units.push(unit);
+            }
+            (constructors(&units, &|_| true)?, "import_resolved")
+        };
+        let from = r
+            .owner
+            .as_deref()
+            .and_then(|owner| {
+                self.symbols(unit)
+                    .iter()
+                    .find(|s| s.kind == "function" && s.name == owner && s.container_id.is_empty())
+            })
+            .map(|s| s.id.as_str())
+            .or_else(|| self.caller(unit, r.offset))?;
+        Some((from, target, r.kind, resolution))
+    }
+
+    // R: sourced files and S4 classes, which are global within a project.
+
+    fn r_source(&self, unit: usize, spec: &str) -> Vec<usize> {
+        let spec = spec.strip_prefix("./").unwrap_or(spec);
+        if spec.starts_with('/') || spec.contains("://") {
+            return Vec::new();
+        }
+        // source() reads relative to the working directory: the script's
+        // own directory or one of its ancestors, the nearest first.
+        let mut dir = directory(&self.units[unit].file.path);
+        loop {
+            let path = modules::clean(dir, spec);
+            if let Some(&t) = self.paths.get(&(Family::R, path)) {
+                return vec![t];
+            }
+            if dir.is_empty() {
+                return Vec::new();
+            }
+            dir = directory(dir);
+        }
+    }
+
+    /// The files a file sources, directly or through the files it sources.
+    fn r_sourced(&self, unit: usize, imported: &[Vec<usize>]) -> BTreeSet<usize> {
+        let mut seen = BTreeSet::new();
+        let mut queue: Vec<usize> = imported.iter().flatten().copied().collect();
+        while let Some(t) = queue.pop() {
+            if t == unit || !seen.insert(t) {
+                continue;
+            }
+            let target = &self.units[t];
+            for import in target
+                .facts
+                .imports
+                .iter()
+                .filter(|i| i.kind == ImportKind::Path)
+            {
+                queue.extend(self.r_source(t, &import.spec));
+            }
+        }
+        seen
+    }
+
+    fn r(
+        &self,
+        unit: usize,
+        sourced: &BTreeSet<usize>,
+        r: &Ref,
+    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
+        let kind = if r.kind == RefKind::Call {
+            "function"
+        } else {
+            "class"
+        };
+        let named = |units: &dyn Fn(usize) -> bool| {
+            Self::unique(
+                self.named(&r.name, units)
+                    .map(|(_, s)| s)
+                    .filter(|s| s.kind == kind && s.container_id.is_empty()),
+            )
+        };
+        // This file, then the files it sources, then (for S4 classes, which
+        // are global within a project) one declaration anywhere.
+        let (target, resolution) = if let Some(s) = named(&|t| t == unit) {
+            (s, "exact")
+        } else if let Some(s) = named(&|t| sourced.contains(&t)) {
+            (s, "import_resolved")
+        } else if r.kind == RefKind::Call {
+            return None;
+        } else {
+            (
+                named(&|t| t != unit && self.units[t].family == Family::R)?,
+                "name_only",
+            )
+        };
+        if r.kind == RefKind::Call && resolution == "exact" {
+            // The ordinary call scan resolves calls within a file.
+            return None;
+        }
+        let from = match r.kind {
+            RefKind::Extends => self
+                .owner(unit, r.offset, |s| s.kind == "class")?
+                .id
+                .as_str(),
+            _ => self.caller(unit, r.offset)?,
+        };
+        (from != target.id).then_some((from, target, r.kind, resolution))
+    }
+
+    // Protocol Buffers: import paths, packages and nested scopes.
+
+    fn proto_import(&self, unit: usize, spec: &str) -> Vec<usize> {
+        if spec.starts_with('/') {
+            return Vec::new();
+        }
+        let dir = directory(&self.units[unit].file.path);
+        let relative = modules::clean(dir, spec);
+        if let Some(&t) = self.paths.get(&(Family::Proto, relative)) {
+            return vec![t];
+        }
+        // Otherwise the path is relative to an include root: one file whose
+        // path ends with it on a directory boundary.
+        let suffix = format!("/{spec}");
+        let found: Vec<_> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| {
+                u.family == Family::Proto && (u.file.path == spec || u.file.path.ends_with(&suffix))
+            })
+            .map(|(t, _)| t)
+            .collect();
+        if found.len() == 1 {
+            found
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// This file, its imports, and what they publicly re-export.
+    fn proto_visible(&self, unit: usize, imported: &[Vec<usize>]) -> BTreeSet<usize> {
+        let mut visible = BTreeSet::from([unit]);
+        let mut queue: Vec<usize> = imported.iter().flatten().copied().collect();
+        while let Some(t) = queue.pop() {
+            if visible.insert(t) {
+                queue.extend(self.proto_public(t));
+            }
+        }
+        visible
+    }
+
+    fn proto(
+        &self,
+        unit: usize,
+        imported: &[Vec<usize>],
+        visible: &BTreeSet<usize>,
+        r: &Ref,
+    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
+        let undecided_import = imported.iter().any(Vec::is_empty);
+        let package = |t: usize| self.units[t].facts.module.as_deref().unwrap_or("");
+        let full = |t: usize, s: &Symbol| {
+            let p = package(t);
+            if p.is_empty() {
+                s.qualified_name.clone()
+            } else {
+                format!("{p}.{}", s.qualified_name)
+            }
+        };
+        let lookup = |name: &str, units: &dyn Fn(usize) -> bool| {
+            Self::unique(
+                self.proto_types
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(t, _)| units(*t))
+                    .map(|(_, s)| *s),
+            )
+        };
+        let from = match r.kind {
+            RefKind::Field => self.owner(unit, r.offset, |s| s.kind == "message")?,
+            _ => self.owner(unit, r.offset, |s| s.kind == "rpc")?,
+        };
+        // Search the enclosing scopes from the innermost outwards. A leading
+        // dot names the type from the root.
+        let mut scopes = Vec::new();
+        if let Some(absolute) = r.name.strip_prefix('.') {
+            scopes.push(absolute.to_owned());
+        } else {
+            // A field resolves from inside its message, an rpc from its package.
+            let mut scope = if r.kind == RefKind::Field {
+                full(unit, from)
+            } else {
+                package(unit).to_owned()
+            };
+            loop {
+                scopes.push(if scope.is_empty() {
+                    r.name.clone()
+                } else {
+                    format!("{scope}.{}", r.name)
+                });
+                if scope.is_empty() {
+                    break;
+                }
+                scope = scope.rsplit_once('.').map_or("", |s| s.0).to_owned();
+            }
+        }
+        for name in &scopes {
+            if let Some(target) = lookup(name, &|t| visible.contains(&t)) {
+                return Some((from.id.as_str(), target, r.kind, "import_resolved"));
+            }
+            // An import that names no workspace file may be the one that
+            // declares the type: accept a single declaration anywhere.
+            if undecided_import {
+                if let Some(target) = lookup(name, &|_| true) {
+                    return Some((from.id.as_str(), target, r.kind, "name_only"));
+                }
+            }
+        }
+        None
+    }
+
+    fn proto_public(&self, unit: usize) -> Vec<usize> {
+        self.units[unit]
+            .facts
+            .imports
+            .iter()
+            .filter(|i| i.public)
+            .flat_map(|i| self.proto_import(unit, &i.spec))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every relation from this pass and the ordinary passes, other than
+    /// DEFINES and CONTAINS, as "from TYPE to".
+    fn edges(language: &str, full: bool, files: &[(&str, &str)]) -> Vec<String> {
+        let mut inv = Inventory {
+            full,
+            key: "local/unit".into(),
+            files: files
+                .iter()
+                .map(|(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: (*path).into(),
+                    language: language.into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut names = HashMap::new();
+        for file in &inv.files {
+            names.insert(file.id.clone(), file.path.to_string());
+            for symbol in &file.symbols {
+                names.insert(symbol.id.clone(), symbol.qualified_name.clone());
+            }
+        }
+        let mut rows = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if !matches!(r.kind.as_str(), "DEFINES" | "CONTAINS") {
+                let to = names.get(&r.to_id).cloned().unwrap_or(r.to_id.clone());
+                rows.push(format!("{} {} {to}", names[&r.from_id], r.kind));
+            }
+        });
+        rows.sort();
+        rows.dedup();
+        rows
+    }
+
+    fn has(rows: &[String], edge: &str) -> bool {
+        rows.iter().any(|r| r == edge)
+    }
+
+    #[test]
+    fn protobuf_without_a_syntax_line_keeps_field_owners() {
+        // The declaration pass parses a synthetic syntax line first; the
+        // reference offsets must still land inside the authored messages.
+        let rows = edges(
+            "Protocol Buffers",
+            true,
+            &[(
+                "legacy.proto",
+                "package legacy;\nmessage A { optional B b = 1; }\nmessage B { required int32 n = 1; }\n",
+            )],
+        );
+        assert!(has(&rows, "A USES_TYPE B"), "{rows:?}");
+        assert!(!has(&rows, "B USES_TYPE B"), "{rows:?}");
+    }
+
+    #[test]
+    fn protobuf_public_imports_are_transitive_and_plain_imports_are_not() {
+        let files = [
+            ("api/use.proto", "syntax = \"proto3\";\npackage api;\nimport \"api/facade.proto\";\nmessage Use { core.Money m = 1; core.Hidden h = 2; }\n"),
+            ("api/facade.proto", "syntax = \"proto3\";\npackage api;\nimport public \"core/money.proto\";\nimport \"core/hidden.proto\";\n"),
+            ("core/money.proto", "syntax = \"proto3\";\npackage core;\nmessage Money {}\n"),
+            ("core/hidden.proto", "syntax = \"proto3\";\npackage core;\nmessage Hidden {}\n"),
+        ];
+        let rows = edges("Protocol Buffers", true, &files);
+        assert!(has(&rows, "Use USES_TYPE Money"), "{rows:?}");
+        assert!(!has(&rows, "Use USES_TYPE Hidden"), "{rows:?}");
+        assert!(
+            has(&rows, "api/use.proto IMPORTS api/facade.proto"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn haskell_hiding_and_qualified_imports() {
+        let files = [
+            ("src/Shapes.hs", "module Shapes where\ndata Shape = Circle Double | Square Double\n"),
+            ("src/Hide.hs", "module Hide where\nimport Shapes hiding (Circle)\nimport qualified Shapes as S\nhidden = Circle 1\nshown = Square 2\nqual = S.Circle 3\n"),
+        ];
+        let rows = edges("Haskell", false, &files);
+        assert!(!has(&rows, "hidden CONSTRUCTS Shape.Circle"), "{rows:?}");
+        assert!(has(&rows, "shown CONSTRUCTS Shape.Square"), "{rows:?}");
+        assert!(has(&rows, "qual CONSTRUCTS Shape.Circle"), "{rows:?}");
+    }
+
+    #[test]
+    fn clojure_refer_all_use_and_unreferred_names() {
+        let files = [
+            ("src/lib/core.clj", "(ns lib.core)\n(defn helper [] 1)\n(defrecord Box [v])\n"),
+            ("src/a.clj", "(ns a (:require [lib.core :refer :all]))\n(defn run [] (helper) (->Box 1))\n"),
+            ("src/b.clj", "(ns b (:use lib.core))\n(defn run [] (helper))\n"),
+            ("src/c.clj", "(ns c (:require [lib.core :as l]))\n(defn unreferred [] (->Box 1))\n(defn aliased [] (l/->Box 2))\n"),
+        ];
+        let rows = edges("Clojure", false, &files);
+        assert!(has(&rows, "run CALLS helper"), "{rows:?}");
+        assert!(has(&rows, "src/b.clj IMPORTS src/lib/core.clj"), "{rows:?}");
+        assert!(has(&rows, "run CONSTRUCTS Box"), "{rows:?}");
+        assert!(has(&rows, "aliased CONSTRUCTS Box"), "{rows:?}");
+        assert!(!has(&rows, "unreferred CONSTRUCTS Box"), "{rows:?}");
+    }
+
+    #[test]
+    fn fsharp_opens_a_nested_module_and_ignores_an_unopened_one() {
+        let files = [
+            ("Lib.fs", "namespace Lib\nmodule Shapes =\n    type Shape =\n        | Dot\n        | Line of int\n"),
+            ("Use.fs", "module Use\nopen Lib.Shapes\nlet make () = Line 1\n"),
+            ("Other.fs", "module Other\nopen Lib\nlet unopened () = Line 2\nlet qualified () = Shapes.Line 3\n"),
+        ];
+        let rows = edges("F#", false, &files);
+        assert!(has(&rows, "make CONSTRUCTS Shape.Line"), "{rows:?}");
+        assert!(has(&rows, "Use.fs IMPORTS Lib.fs"), "{rows:?}");
+        // `open Lib` does not open the module Lib.Shapes.
+        assert!(!has(&rows, "unopened CONSTRUCTS Shape.Line"), "{rows:?}");
+        assert!(has(&rows, "qualified CONSTRUCTS Shape.Line"), "{rows:?}");
+    }
+
+    #[test]
+    fn r_generic_beside_a_function_keeps_the_function_identity() {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            files: vec![File {
+                id: "file:a.R".into(),
+                path: "a.R".into(),
+                language: "R".into(),
+                content: b"greet <- function(x) x\nsetGeneric(\"greet\", function(x) standardGeneric(\"greet\"))\nsetGeneric(\"area\", function(s) standardGeneric(\"area\"))\n".to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let ids: Vec<_> = inv.files[0].symbols.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "local/unit:R:a.R:function:greet",
+                "local/unit:R:a.R:function:area"
+            ]
+        );
+    }
+
+    #[test]
+    fn r_sources_resolve_from_ancestors_and_parameters_shadow() {
+        let files = [
+            ("proj/R/util.R", "helper <- function(x) x + 1\n"),
+            ("proj/scripts/run.R", "source(\"R/util.R\")\nrun <- function() helper(1)\nshadow <- function(helper) helper(2)\n"),
+            ("proj/scripts/missing.R", "source(\"R/none.R\")\nlibrary(pkg, character.only = TRUE)\n"),
+        ];
+        let rows = edges("R", false, &files);
+        assert!(
+            has(&rows, "proj/scripts/run.R IMPORTS proj/R/util.R"),
+            "{rows:?}"
+        );
+        assert!(has(&rows, "run CALLS helper"), "{rows:?}");
+        assert!(!has(&rows, "shadow CALLS helper"), "{rows:?}");
+        assert!(
+            has(
+                &rows,
+                "proj/scripts/missing.R IMPORTS external:import:R/none.R"
+            ),
+            "{rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|r| r.contains("external:import:pkg")),
+            "{rows:?}"
+        );
+    }
+}

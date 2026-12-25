@@ -15785,10 +15785,22 @@ topValue = helper 3
 	}
 	kinds := map[string]string{}
 	count := map[string]int{}
+	constructors := map[string]bool{}
 	for _, s := range snapshot.Symbols {
-		if s.Language == "Haskell" {
-			kinds[s.Name] = s.Kind
-			count[s.Name]++
+		if s.Language != "Haskell" {
+			continue
+		}
+		// A data constructor is a field of its type and may share its name.
+		if s.Kind == "field" {
+			constructors[s.QualifiedName] = true
+			continue
+		}
+		kinds[s.Name] = s.Kind
+		count[s.Name]++
+	}
+	for _, name := range []string{"Widget.Widget", "Wrapper.Wrapper"} {
+		if !constructors[name] {
+			t.Fatalf("Haskell data constructor %q not extracted: %#v", name, constructors)
 		}
 	}
 	for _, name := range []string{"helper", "multiEq", "topValue"} {

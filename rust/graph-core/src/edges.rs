@@ -84,6 +84,7 @@ mod modules;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod references;
 pub(crate) mod routes;
 mod ruby;
 pub(crate) mod scip;
@@ -217,6 +218,7 @@ pub(crate) fn resolve_masked_with_sites(
     crate::fallback::scripts::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
+    references::resolve(inv, emit);
     if inv.full {
         markdown::resolve(inv, emit);
     }
