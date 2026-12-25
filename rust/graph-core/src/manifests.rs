@@ -126,6 +126,8 @@ pub(crate) struct Manifest {
     /// Maven `<parent>`: its `<relativePath>`, `../pom.xml` when the element
     /// is absent, and empty when `<relativePath/>` turns local lookup off.
     pub parent: Option<String>,
+    /// Maven: the module's own groupId (or its parent's) and artifactId.
+    pub coordinates: Option<(String, String)>,
 }
 
 /// Parses a manifest by its file name. Any other file yields nothing; a
@@ -546,6 +548,7 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
     let mut out = Manifest::default();
     let mut path: Vec<String> = Vec::new();
     let mut current: Option<Dependency> = None;
+    let (mut group, mut parent_group, mut artifact) = (String::new(), String::new(), String::new());
     loop {
         let before = xml.buffer_position();
         match xml.read_event().ok()? {
@@ -583,6 +586,16 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
                     out.parent = Some(t.unescape().ok()?.trim().to_owned());
                     continue;
                 }
+                let own = |field: &str| path == ["project", field];
+                if own("groupId") || own("artifactId") || path == ["project", "parent", "groupId"] {
+                    let value = t.unescape().ok()?.trim().to_owned();
+                    match path.as_slice() {
+                        [_, field] if field == "artifactId" => artifact = value,
+                        [_, field] if field == "groupId" => group = value,
+                        _ => parent_group = value,
+                    }
+                    continue;
+                }
                 let (Some(d), Some(field)) = (current.as_mut(), path.last()) else {
                     continue;
                 };
@@ -613,6 +626,12 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
             Event::Eof => break,
             _ => {}
         }
+    }
+    if group.is_empty() {
+        group = parent_group;
+    }
+    if !group.is_empty() && !artifact.is_empty() {
+        out.coordinates = Some((group, artifact));
     }
     path.is_empty().then_some(out)
 }
@@ -829,6 +848,8 @@ struct Declared {
     path: String,
     /// The repository path of the parent POM, when it is local.
     parent: Option<String>,
+    /// Maven: the module's own groupId and artifactId.
+    coordinates: Option<(String, String)>,
     /// (dependency, symbol ID)
     records: Vec<(Dependency, String)>,
 }
@@ -836,8 +857,13 @@ struct Declared {
 struct Pending {
     from: String,
     spec: String,
+    /// A JVM import resolved to a file of this repository: that file's ID.
+    module: Option<String>,
     evidence: Vec<Evidence>,
 }
+
+/// Evidence kinds of JVM imports resolved to a class of this repository.
+const RESOLVED_JVM_IMPORTS: [&str; 2] = ["jvm_package_import", "jvm_manifest_package_import"];
 
 /// Connects imports to the dependency records of the manifests that declare
 /// them. Observe every relation of the snapshot, then call `finish`.
@@ -862,16 +888,25 @@ impl Links {
         if !self.enabled || r.kind != "IMPORTS" {
             return;
         }
+        let mut module = None;
         let spec = if let Some(value) = r.to_id.strip_prefix("external:import:") {
             value
         } else if r.target_kind == "file" {
-            match r
+            if let Some(e) = r
                 .evidence
                 .iter()
                 .find(|e| RESOLVED_PACKAGE_IMPORTS.contains(&e.kind.as_str()))
             {
-                Some(e) => e.detail.as_str(),
-                None => return,
+                e.detail.as_str()
+            } else if r
+                .evidence
+                .iter()
+                .any(|e| RESOLVED_JVM_IMPORTS.contains(&e.kind.as_str()))
+            {
+                module = Some(r.to_id.clone());
+                ""
+            } else {
+                return;
             }
         } else {
             return;
@@ -879,6 +914,7 @@ impl Links {
         self.pending.push(Pending {
             from: r.from_id.clone(),
             spec: spec.to_owned(),
+            module,
             evidence: r.evidence.clone(),
         });
     }
@@ -907,10 +943,19 @@ impl Links {
             let Some(ecosystem) = Ecosystem::of_source(&file.language) else {
                 continue;
             };
-            let Some(package) = package_of(ecosystem, &p.spec) else {
-                continue;
+            let links = match &p.module {
+                Some(target) => match sources.get(target.as_str()) {
+                    Some(target) if ecosystem == Ecosystem::Maven => {
+                        resolve_module(&manifests, &file.path, &target.path)
+                    }
+                    _ => continue,
+                },
+                None => match package_of(ecosystem, &p.spec) {
+                    Some(package) => resolve(&manifests, ecosystem, &file.path, package),
+                    None => continue,
+                },
             };
-            for (manifest, dependency, id) in resolve(&manifests, ecosystem, &file.path, package) {
+            for (manifest, dependency, id) in links {
                 if !seen.insert((p.from.clone(), id.to_owned())) {
                     continue;
                 }
@@ -946,6 +991,7 @@ impl Links {
 /// symbol IDs are.
 fn declared(f: &File) -> Declared {
     let manifest = parse(&f.path, &f.content).unwrap_or_default();
+    let coordinates = manifest.coordinates.clone();
     let dir = f.path.rsplit_once('/').map_or("", |p| p.0);
     let parent = manifest
         .parent
@@ -983,6 +1029,7 @@ fn declared(f: &File) -> Declared {
     Declared {
         path: f.path.clone(),
         parent,
+        coordinates,
         records,
     }
 }
@@ -1040,6 +1087,70 @@ fn resolve<'a>(
         }
         dir = dir.rsplit_once('/').map_or("", |p| p.0);
     }
+}
+
+/// The nearest Maven module of a file, and that module's parent chain.
+fn maven_chain<'a>(manifests: &'a HashMap<&str, Declared>, file: &str) -> Vec<&'a Declared> {
+    let mut dir = file.rsplit_once('/').map_or("", |p| p.0);
+    let nearest = loop {
+        let path = if dir.is_empty() {
+            "pom.xml".to_owned()
+        } else {
+            format!("{dir}/pom.xml")
+        };
+        if let Some(m) = manifests.get(path.as_str()) {
+            break m;
+        }
+        if dir.is_empty() {
+            return Vec::new();
+        }
+        dir = dir.rsplit_once('/').map_or("", |p| p.0);
+    };
+    let mut chain = vec![nearest];
+    let mut seen = HashSet::from([nearest.path.as_str()]);
+    let mut next = nearest.parent.as_deref();
+    while let Some(parent) = next.and_then(|p| manifests.get(p)) {
+        if !seen.insert(parent.path.as_str()) {
+            break;
+        }
+        chain.push(parent);
+        next = parent.parent.as_deref();
+    }
+    chain
+}
+
+/// The records an import of a class in another module of this repository
+/// resolves to: those, in the importing module or the parents it inherits
+/// from, that declare that module by its own groupId and artifactId. A
+/// class in the importing module itself, or in a module without
+/// coordinates, links to nothing.
+fn resolve_module<'a>(
+    manifests: &'a HashMap<&str, Declared>,
+    source: &str,
+    target: &str,
+) -> Vec<(&'a str, &'a Dependency, &'a str)> {
+    let Some(module) = maven_chain(manifests, target).first().copied() else {
+        return Vec::new();
+    };
+    let Some((group, artifact)) = module.coordinates.as_ref() else {
+        return Vec::new();
+    };
+    let chain = maven_chain(manifests, source);
+    if chain.first().is_some_and(|m| std::ptr::eq(*m, module)) {
+        return Vec::new();
+    }
+    for m in chain {
+        let links: Vec<_> = m
+            .records
+            .iter()
+            .filter(|(d, _)| &d.group == group && &d.name == artifact)
+            .map(|(d, id)| (m.path.as_str(), d, id.as_str()))
+            .collect();
+        if !links.is_empty() {
+            return links;
+        }
+    }
+    Vec::new()
 }
 
 /// `rel` resolved against the repository directory `dir`, or nothing when it

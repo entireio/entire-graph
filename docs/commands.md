@@ -165,7 +165,9 @@ project and a Go module use only their own manifest. Cargo matches the
 dependency key, so renamed and `workspace = true` dependencies resolve. Python
 names are compared after PEP 503 normalization. Go takes the longest required
 module path that prefixes the import. Maven needs a `groupId` that prefixes the
-imported package and narrows to one artifact. When no rule decides, there is no
+imported package and narrows to one artifact. An import of a class in another module of
+the repository links to the dependency that names that module's own `groupId`
+and `artifactId`. When no rule decides, there is no
 link: `import yaml` is not linked to `PyYAML`. A dependency record with no
 importers is not proof that nothing uses the package. A manifest its parser
 rejects is reported as an `E_PARSE_ERROR` partial failure and has no

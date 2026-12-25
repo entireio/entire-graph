@@ -657,3 +657,38 @@ fn a_workspace_import_of_the_root_package_links_to_its_declaration() {
     .into();
     assert_eq!(links, wanted);
 }
+
+#[test]
+fn an_import_of_a_sibling_maven_module_links_to_its_declaration() {
+    let files = [
+        ("pom.xml", "<project><groupId>com.acme</groupId><artifactId>parent</artifactId></project>"),
+        ("lib/pom.xml", "<project><parent><groupId>com.acme</groupId></parent><artifactId>lib</artifactId></project>"),
+        ("lib/src/main/java/com/acme/lib/Util.java", "package com.acme.lib;\npublic class Util {}\n"),
+        ("tools/pom.xml", "<project><parent><groupId>com.acme</groupId></parent><artifactId>tools</artifactId></project>"),
+        ("tools/src/main/java/com/acme/tools/Tool.java", "package com.acme.tools;\npublic class Tool {}\n"),
+        (
+            "app/pom.xml",
+            "<project><parent><groupId>com.acme</groupId></parent><artifactId>app</artifactId>\
+<dependencies><dependency><groupId>com.acme</groupId><artifactId>lib</artifactId><version>1</version></dependency></dependencies></project>",
+        ),
+        // A sibling module it declares, its own class, and a sibling it does not declare.
+        (
+            "app/src/main/java/com/acme/app/App.java",
+            "package com.acme.app;\nimport com.acme.lib.Util;\nimport com.acme.app.Other;\nimport com.acme.tools.Tool;\nclass App {}\n",
+        ),
+        ("app/src/main/java/com/acme/app/Other.java", "package com.acme.app;\npublic class Other {}\n"),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "app/src/main/java/com/acme/app/App.java -> XML:app/pom.xml:dependency:lib (app/pom.xml:1)"
+            .to_owned(),
+    ]
+    .into();
+    assert_eq!(links, wanted);
+    let coordinates = |src: &str| parse("pom.xml", src.as_bytes()).unwrap().coordinates;
+    assert_eq!(
+        coordinates("<project><parent><groupId>g</groupId><artifactId>p</artifactId></parent><artifactId>a</artifactId></project>"),
+        Some(("g".to_owned(), "a".to_owned()))
+    );
+    assert_eq!(coordinates("<project><groupId>g</groupId></project>"), None);
+}
