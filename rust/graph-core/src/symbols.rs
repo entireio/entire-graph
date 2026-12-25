@@ -140,8 +140,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         // A manifest's dependency records sit beside its generic section
         // and setting records. Neither contains the other.
         let dependency = e.kind == crate::manifests::KIND;
-        if dependency {
-        } else if hdl {
+        if hdl && !dependency {
             while open
                 .last()
                 .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
@@ -150,7 +149,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             lexical = open.last().copied();
             open.push(i);
-        } else if e.start_line > 0 && e.end_line >= e.start_line {
+        } else if !dependency && e.start_line > 0 && e.end_line >= e.start_line {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line

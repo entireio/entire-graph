@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 fn deps(path: &str, src: &str) -> Vec<String> {
     parse(path, src.as_bytes())
+        .unwrap_or_default()
         .dependencies
         .iter()
         .map(|d| format!("{}-{} {}", d.start_line, d.end_line, d.signature()))
@@ -22,6 +23,69 @@ fn package_json_declares_each_section_with_its_line() {
             "9-9 optionalDependencies: fsevents *",
         ]
     );
+}
+
+#[test]
+fn rejected_manifests_are_errors_and_other_files_are_not() {
+    for (path, src) in [
+        ("package.json", "{\"dependencies\": "),
+        ("Cargo.toml", "[dependencies\n"),
+        ("pyproject.toml", "x = = 1"),
+        ("pom.xml", "<project><dependencies>"),
+        ("go.mod", "require (\n"),
+    ] {
+        assert!(parse(path, src.as_bytes()).is_err(), "{path}");
+    }
+    assert!(parse("package.json", b"\xff\xfe").is_err());
+    // Not a manifest: nothing to reject.
+    assert!(parse("tsconfig.json", b"{")
+        .unwrap()
+        .dependencies
+        .is_empty());
+}
+
+#[test]
+fn a_rejected_manifest_is_a_partial_failure() {
+    let files = [
+        ("package.json".to_owned(), "{\"dependencies\": {".to_owned()),
+        (
+            "web/package.json".to_owned(),
+            "{\"dependencies\": {\"a\": \"1\"}}".to_owned(),
+        ),
+    ];
+    let mut inv = crate::inventory::fixture_files(&files);
+    crate::populate(&mut inv);
+    let failures: Vec<_> = inv
+        .failures
+        .iter()
+        .map(|d| format!("{} {} {}", d.code, d.file_path, d.detail))
+        .collect();
+    assert_eq!(
+        failures,
+        ["E_PARSE_ERROR package.json package.json is not valid JSON"]
+    );
+}
+
+#[test]
+fn a_version_change_keeps_the_ids_of_names_declared_twice() {
+    let ids = |version: &str| -> Vec<String> {
+        let src = format!(
+            "{{\n\"dependencies\": {{\"react\": \"{version}\"}},\n\"peerDependencies\": {{\"react\": \">=18\"}}\n}}"
+        );
+        let files = [("package.json".to_owned(), src)];
+        let mut inv = crate::inventory::fixture_files(&files);
+        crate::populate(&mut inv);
+        inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == KIND)
+            .map(|s| s.id.clone())
+            .collect()
+    };
+    let before = ids("^18.2.0");
+    assert_eq!(before.len(), 2);
+    assert_ne!(before[0], before[1]);
+    assert_eq!(before, ids("^19.0.0"));
 }
 
 #[test]
@@ -83,7 +147,7 @@ anyhow = "1.0"
             "24-24 workspace.dependencies: anyhow 1.0",
         ]
     );
-    let manifest = parse("Cargo.toml", src.as_bytes());
+    let manifest = parse("Cargo.toml", src.as_bytes()).unwrap();
     let templates: Vec<_> = manifest
         .dependencies
         .iter()
@@ -176,8 +240,18 @@ fn pom_reads_direct_dependencies_only() {
             "20-22 profiles.dependencies: p:profiled 2",
         ]
     );
-    assert!(parse("pom.xml", src.as_bytes()).parent);
-    assert!(!parse("pom.xml", b"<project><dependencies/></project>").parent);
+    let parent = |src: &str| parse("pom.xml", src.as_bytes()).unwrap().parent;
+    assert_eq!(parent(src).as_deref(), Some("../pom.xml"));
+    assert_eq!(parent("<project><dependencies/></project>"), None);
+    assert_eq!(
+        parent("<project><parent><relativePath>../base/pom.xml</relativePath></parent></project>")
+            .as_deref(),
+        Some("../base/pom.xml")
+    );
+    assert_eq!(
+        parent("<project><parent><relativePath/></parent></project>").as_deref(),
+        Some("")
+    );
     // A document type may declare entities; an unbalanced document is not XML.
     assert!(deps(
         "pom.xml",
@@ -202,6 +276,13 @@ fn go_mod_reads_require_lines_and_blocks() {
             "9-9 require: example.org/quoted v1.0.0",
             "12-12 require: github.com/stretchr/testify v1.9.0 (indirect)",
         ]
+    );
+    assert_eq!(
+        deps(
+            "go.mod",
+            "module m\nrequire ( example.com/foo v1.2.3 )\nreplace ( a => ../a )\n"
+        ),
+        ["2-2 require: example.com/foo v1.2.3"]
     );
     // An unterminated block or string is not a go.mod.
     assert!(deps("go.mod", "module m\nrequire (\n\ta v1\n").is_empty());
@@ -477,4 +558,102 @@ fn dependency_records_leave_other_manifest_records_unchanged() {
             "setting fixture:TOML:Cargo.toml:setting:json []",
         ]
     );
+}
+
+#[test]
+fn a_maven_module_inherits_from_the_parent_it_names() {
+    let commons = "<dependencies><dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId></dependency></dependencies>";
+    let aggregator = format!("<project>{commons}</project>");
+    let base = format!("<project>{commons}</project>");
+    let files = [
+        // An aggregator in the enclosing directory that is nobody's parent.
+        ("pom.xml", aggregator.as_str()),
+        ("base/pom.xml", base.as_str()),
+        // Names the sibling base POM as its parent.
+        (
+            "app/pom.xml",
+            "<project><parent><relativePath>../base/pom.xml</relativePath></parent></project>",
+        ),
+        (
+            "app/src/A.java",
+            "import org.apache.commons.lang3.StringUtils;\nclass A {}\n",
+        ),
+        // Names its parent by directory.
+        (
+            "lib/pom.xml",
+            "<project><parent><relativePath>../base</relativePath></parent></project>",
+        ),
+        (
+            "lib/src/L.java",
+            "import org.apache.commons.lang3.StringUtils;\nclass L {}\n",
+        ),
+        // Turns local lookup off: its parent comes from a repository.
+        (
+            "remote/pom.xml",
+            "<project><parent><relativePath/></parent></project>",
+        ),
+        (
+            "remote/src/R.java",
+            "import org.apache.commons.lang3.StringUtils;\nclass R {}\n",
+        ),
+        // A parent path outside the repository is not followed.
+        (
+            "outside/pom.xml",
+            "<project><parent><relativePath>../../pom.xml</relativePath></parent></project>",
+        ),
+        (
+            "outside/src/O.java",
+            "import org.apache.commons.lang3.StringUtils;\nclass O {}\n",
+        ),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "app/src/A.java -> XML:base/pom.xml:dependency:commons-lang3 (base/pom.xml:1)",
+        "lib/src/L.java -> XML:base/pom.xml:dependency:commons-lang3 (base/pom.xml:1)",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(links, wanted);
+    // Cycles end.
+    let cycle = [
+        (
+            "a/pom.xml",
+            "<project><parent><relativePath>../b/pom.xml</relativePath></parent></project>",
+        ),
+        (
+            "b/pom.xml",
+            "<project><parent><relativePath>../a/pom.xml</relativePath></parent></project>",
+        ),
+        (
+            "a/src/A.java",
+            "import org.apache.commons.lang3.StringUtils;\nclass A {}\n",
+        ),
+    ];
+    assert!(graph(&cycle, true).1.is_empty());
+}
+
+#[test]
+fn a_workspace_import_of_the_root_package_links_to_its_declaration() {
+    let files = [
+        (
+            "package.json",
+            "{\"name\": \"root-lib\", \"exports\": \"./index.js\", \"workspaces\": [\"app\"]}",
+        ),
+        ("index.js", "export function helper() {}\n"),
+        (
+            "app/package.json",
+            "{\"name\": \"app\", \"dependencies\": {\"root-lib\": \"workspace:*\"}}",
+        ),
+        (
+            "app/main.js",
+            "import { helper } from \"root-lib\";\nhelper();\n",
+        ),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "app/main.js -> JSON:app/package.json:dependency:root-lib (app/package.json:1)".to_owned(),
+    ]
+    .into();
+    assert_eq!(links, wanted);
 }

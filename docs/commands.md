@@ -159,15 +159,17 @@ entire graph impact --repo . --symbol react --kind dependency
 `--kind dependency` is often needed: the generic key record of a JSON or TOML
 manifest has the same name on the same line. An import is linked to the
 nearest manifest that declares the package. npm looks in every enclosing
-`package.json`. A Maven module also looks in its parent POM. A crate, a Python
+`package.json`. A Maven module also looks in the parent POM its `<parent>`
+names (`<relativePath>`, by default `../pom.xml`; none with `<relativePath/>`). A crate, a Python
 project and a Go module use only their own manifest. Cargo matches the
 dependency key, so renamed and `workspace = true` dependencies resolve. Python
 names are compared after PEP 503 normalization. Go takes the longest required
 module path that prefixes the import. Maven needs a `groupId` that prefixes the
 imported package and narrows to one artifact. When no rule decides, there is no
 link: `import yaml` is not linked to `PyYAML`. A dependency record with no
-importers is not proof that nothing uses the package. Registries and lockfiles
-are not read.
+importers is not proof that nothing uses the package. A manifest its parser
+rejects is reported as an `E_PARSE_ERROR` partial failure and has no
+dependency records. Registries and lockfiles are not read.
 
 ### Dependency paths and tests
 

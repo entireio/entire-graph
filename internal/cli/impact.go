@@ -148,6 +148,7 @@ type impactResponse struct {
 	DataFlows              impactSection          `json:"data_flows"`
 	CoChanges              impactSection          `json:"co_changes"`
 	Siblings               impactSection          `json:"siblings"`
+	Importers              *impactSection         `json:"importers,omitempty"`
 	Traversal              *impactPathReport      `json:"traversal,omitempty"`
 	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
 	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
@@ -158,10 +159,6 @@ type impactResponse struct {
 	// SkippedMentions names files the graph could not see that contain the
 	// asked-for name when no symbol matched; see sem.SkippedNameMentions.
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
-	// Importers lists what imports the focus through an IMPORTS relation: for
-	// a manifest's dependency record, the files that import the package it
-	// declares. Absent when nothing imports the focus.
-	Importers *impactSection `json:"importers,omitempty"`
 	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
 	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
 }
@@ -787,6 +784,8 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	response.DataFlows = impactSectionOf(flowEntries, limit)
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
 	response.Siblings = impactSectionOf(siblings, limit)
+	// What imports the focus, such as the files that import the package a
+	// manifest's dependency record declares. Absent when nothing does.
 	if len(importEntries) > 0 {
 		importers := impactSectionOf(importEntries, limit)
 		response.Importers = &importers

@@ -66,6 +66,54 @@ func TestImpactListsTheImportersOfADependencyRecord(t *testing.T) {
 	}
 }
 
+// With --depth above two the symbol walk finds no dependents of a
+// dependency record, whose importers are files. They are still listed, under
+// the text cap, and the answer is not degenerate.
+func TestImpactDeepWalkStillListsImporters(t *testing.T) {
+	t.Parallel()
+	snapshot := sem.ProviderSnapshot{
+		Files: []sem.FileRecord{
+			{ID: "repo:file:go.mod", Path: "go.mod", Language: "Go Module"},
+			{ID: "repo:file:a.go", Path: "a.go", Language: "Go"},
+			{ID: "repo:file:b.go", Path: "b.go", Language: "Go"},
+		},
+		Symbols: []sem.SymbolRecord{
+			{ID: "errors", Name: "github.com/pkg/errors", QualifiedName: "github.com/pkg/errors", Kind: "dependency", FilePath: "go.mod", StartLine: 3, Language: "Go Module"},
+		},
+		Relations: []sem.RelationRecord{
+			{FromID: "repo:file:a.go", ToID: "errors", Type: "IMPORTS", Resolution: "import_resolved", Confidence: 0.85},
+			{FromID: "repo:file:b.go", ToID: "errors", Type: "IMPORTS", Resolution: "import_resolved", Confidence: 0.85},
+		},
+	}
+	response := buildImpactResponseOnDisk(snapshot, impactFlags{Symbol: "github.com/pkg/errors", Depth: 0, Limit: defaultImpactSectionLimit})
+	if response.Traversal == nil || len(response.Traversal.Results) != 0 {
+		t.Fatalf("traversal = %#v", response.Traversal)
+	}
+	if response.Importers == nil || response.Importers.Total != 2 {
+		t.Fatalf("importers = %#v", response.Importers)
+	}
+	if reason := impactDegenerateReason(response); reason != "" {
+		t.Fatalf("degenerate: %s", reason)
+	}
+	response.textLimit = 1
+	var text bytes.Buffer
+	writeImpactText(&text, response)
+	want := "Importers (2):\n- a.go (a.go)\n- ... +1 more (use --format json for the full list)\n"
+	if !strings.Contains(text.String(), want) {
+		t.Fatalf("impact text missing %q:\n%s", want, text.String())
+	}
+	if strings.Contains(text.String(), impactDegenerateMarker) {
+		t.Fatalf("impact text is degenerate:\n%s", text.String())
+	}
+
+	// Control: without importers the same walk is degenerate.
+	snapshot.Relations = nil
+	control := buildImpactResponseOnDisk(snapshot, impactFlags{Symbol: "github.com/pkg/errors", Depth: 0, Limit: defaultImpactSectionLimit})
+	if control.Importers != nil || impactDegenerateReason(control) == "" {
+		t.Fatalf("control importers %#v, reason %q", control.Importers, impactDegenerateReason(control))
+	}
+}
+
 // End to end on manifests of five ecosystems: impact on each dependency
 // record lists the files that import the package, and a dependency whose
 // importers cannot be determined lists none.

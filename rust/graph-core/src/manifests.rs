@@ -118,22 +118,24 @@ impl Dependency {
     }
 }
 
-/// A parsed manifest: its declared dependencies and, for Maven, whether it
-/// names a parent POM whose dependencies it inherits.
+/// A parsed manifest: its declared dependencies and, for Maven, where its
+/// parent POM is, whose dependencies it inherits.
 #[derive(Debug, Default)]
 pub(crate) struct Manifest {
     pub dependencies: Vec<Dependency>,
-    pub parent: bool,
+    /// Maven `<parent>`: its `<relativePath>`, `../pom.xml` when the element
+    /// is absent, and empty when `<relativePath/>` turns local lookup off.
+    pub parent: Option<String>,
 }
 
-/// Parses a manifest by its file name. Anything else, and a manifest its
-/// parser rejects, yields nothing.
-pub(crate) fn parse(path: &str, src: &[u8]) -> Manifest {
+/// Parses a manifest by its file name. Any other file yields nothing; a
+/// manifest its parser rejects is an error naming what it is not.
+pub(crate) fn parse(path: &str, src: &[u8]) -> Result<Manifest, &'static str> {
     let Some(ecosystem) = Ecosystem::of_manifest(path) else {
-        return Manifest::default();
+        return Ok(Manifest::default());
     };
     let Ok(text) = std::str::from_utf8(src) else {
-        return Manifest::default();
+        return Err("manifest is not UTF-8 text");
     };
     // A byte-order mark is not part of any of these grammars.
     let (skip, text) = match text.strip_prefix('\u{feff}') {
@@ -148,23 +150,29 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Manifest {
         Ecosystem::Maven => maven(text, &lines),
         Ecosystem::Go => go(text, &lines),
     }
-    .unwrap_or_default();
+    .ok_or(match ecosystem {
+        Ecosystem::Npm => "package.json is not valid JSON",
+        Ecosystem::Cargo | Ecosystem::Python => "manifest is not valid TOML",
+        Ecosystem::Maven => "pom.xml is not well-formed XML without a document type",
+        Ecosystem::Go => "go.mod is not valid go.mod syntax",
+    })?;
     manifest.dependencies.retain(|d| !d.name.is_empty());
     manifest.dependencies.sort_by(|a, b| {
         (a.start_line, &a.section, &a.name).cmp(&(b.start_line, &b.section, &b.name))
     });
-    manifest
+    Ok(manifest)
 }
 
-/// The `dependency` entities of a manifest, in source order.
-pub(crate) fn entities(path: &str, src: &[u8]) -> Vec<Entity> {
-    let manifest = parse(path, src);
+/// The `dependency` entities of a manifest, in source order, or why the
+/// manifest was rejected.
+pub(crate) fn entities(path: &str, src: &[u8]) -> Result<Vec<Entity>, &'static str> {
+    let manifest = parse(path, src)?;
     if manifest.dependencies.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let text = String::from_utf8_lossy(src);
     let lines: Vec<&str> = text.split('\n').collect();
-    manifest
+    Ok(manifest
         .dependencies
         .into_iter()
         .map(|d| {
@@ -174,6 +182,10 @@ pub(crate) fn entities(path: &str, src: &[u8]) -> Vec<Entity> {
                 .unwrap_or_default();
             let mut e = Entity {
                 kind: KIND.into(),
+                // A name declared twice is told apart by where it is
+                // declared, never by its version, so a version bump keeps
+                // the ID.
+                id_signature: Some(format!("{} {}", d.section, d.group).into()),
                 signature: d.signature(),
                 start_line: d.start_line,
                 end_line: d.end_line,
@@ -186,7 +198,22 @@ pub(crate) fn entities(path: &str, src: &[u8]) -> Vec<Entity> {
             e.fingerprint = crate::syntax::fingerprint(&e, &block);
             e
         })
-        .collect()
+        .collect())
+}
+
+/// The file-scoped partial failure of a manifest its parser rejected.
+pub(crate) fn failure(path: &str, language: &str, detail: &str) -> crate::model::Diagnostic {
+    crate::model::Diagnostic {
+        code: "E_PARSE_ERROR".into(),
+        severity: "warning".into(),
+        effect_scope: "file".into(),
+        file_path: path.into(),
+        language: language.into(),
+        effect_on_semantic_completeness:
+            "manifest did not parse; its dependency records and the import links to them are missing"
+                .into(),
+        detail: detail.into(),
+    }
 }
 
 /// Byte offset to one-based line, measured in the file as stored.
@@ -529,7 +556,8 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
                 path.push(name);
                 let p: Vec<&str> = path.iter().map(String::as_str).collect();
                 match p.as_slice() {
-                    ["project", "parent"] => out.parent = true,
+                    ["project", "parent"] => out.parent = Some("../pom.xml".into()),
+                    ["project", "parent", "relativePath"] => out.parent = Some(String::new()),
                     ["project", "dependencies", "dependency"]
                     | ["project", "profiles", "profile", "dependencies", "dependency"] => {
                         current = Some(Dependency {
@@ -546,11 +574,15 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
                 }
             }
             Event::Empty(e) => {
-                if path == ["project"] && e.local_name().as_ref() == b"parent" {
-                    out.parent = true;
+                if path == ["project", "parent"] && e.local_name().as_ref() == b"relativePath" {
+                    out.parent = Some(String::new());
                 }
             }
             Event::Text(t) => {
+                if path == ["project", "parent", "relativePath"] {
+                    out.parent = Some(t.unescape().ok()?.trim().to_owned());
+                    continue;
+                }
                 let (Some(d), Some(field)) = (current.as_mut(), path.last()) else {
                     continue;
                 };
@@ -703,6 +735,16 @@ fn go(text: &str, lines: &Lines) -> Option<Manifest> {
             }
             Some(verb) if verb == "require" => &words[..],
             Some(_) => continue,
+            // `require ( path version )` on one line is a one-line block.
+            None if matches!(structure.get(1), Some(GoToken::Open))
+                && structure.len() > 2
+                && structure.last() == Some(&&GoToken::Close) =>
+            {
+                if words.first() != Some(&"require") {
+                    continue;
+                }
+                &words[1..]
+            }
             None if matches!(structure.get(1), Some(GoToken::Open)) => {
                 block = words.first().map(|w| w.to_string());
                 continue;
@@ -738,9 +780,11 @@ fn go(text: &str, lines: &Lines) -> Option<Manifest> {
 
 /// Evidence kinds of resolved IMPORTS relations whose detail is the import
 /// as written, naming a workspace package or a renamed or inherited crate.
-const RESOLVED_PACKAGE_IMPORTS: [&str; 4] = [
+const RESOLVED_PACKAGE_IMPORTS: [&str; 6] = [
     "package_workspace_import",
     "package_workspace_exports_import",
+    "package_exports_import",
+    "package_json_import",
     "cargo_package_import",
     "go_mod_import",
 ];
@@ -783,7 +827,8 @@ fn segment_prefix(path: &str, prefix: &str, separator: char) -> bool {
 
 struct Declared {
     path: String,
-    parent: bool,
+    /// The repository path of the parent POM, when it is local.
+    parent: Option<String>,
     /// (dependency, symbol ID)
     records: Vec<(Dependency, String)>,
 }
@@ -900,7 +945,22 @@ impl Links {
 /// Records that share a line and a name are paired in order, as their
 /// symbol IDs are.
 fn declared(f: &File) -> Declared {
-    let manifest = parse(&f.path, &f.content);
+    let manifest = parse(&f.path, &f.content).unwrap_or_default();
+    let dir = f.path.rsplit_once('/').map_or("", |p| p.0);
+    let parent = manifest
+        .parent
+        .as_deref()
+        .filter(|rel| !rel.is_empty())
+        .and_then(|rel| join(dir, rel))
+        .map(|path| {
+            if path.ends_with(".xml") {
+                path
+            } else if path.is_empty() {
+                "pom.xml".to_owned()
+            } else {
+                format!("{path}/pom.xml")
+            }
+        });
     let mut ids: HashMap<(usize, &str), Vec<&str>> = HashMap::new();
     for s in f.symbols.iter().filter(|s| s.kind == KIND) {
         ids.entry((s.start_line, s.name.as_str()))
@@ -922,7 +982,7 @@ fn declared(f: &File) -> Declared {
     }
     Declared {
         path: f.path.clone(),
-        parent: manifest.parent,
+        parent,
         records,
     }
 }
@@ -935,6 +995,12 @@ fn resolve<'a>(
     source: &str,
     package: &str,
 ) -> Vec<(&'a str, &'a Dependency, &'a str)> {
+    let found = |m: &'a Declared| -> Vec<_> {
+        matches(m, ecosystem, package)
+            .into_iter()
+            .map(|(d, id)| (m.path.as_str(), d, id))
+            .collect()
+    };
     let mut dir = source.rsplit_once('/').map_or("", |p| p.0);
     loop {
         let path = if dir.is_empty() {
@@ -943,24 +1009,30 @@ fn resolve<'a>(
             format!("{dir}/{}", ecosystem.manifest())
         };
         if let Some(m) = manifests.get(path.as_str()) {
-            let found = matches(m, ecosystem, package);
-            if !found.is_empty() {
-                return found
-                    .into_iter()
-                    .map(|(d, id)| (m.path.as_str(), d, id))
-                    .collect();
-            }
-            // npm resolves a package from any enclosing node_modules, so an
-            // enclosing manifest may declare it for a whole workspace. A
-            // Maven module inherits the dependencies of its parent POM. A
-            // crate, a Python project and a Go module declare their own.
-            let inherits = match ecosystem {
-                Ecosystem::Npm => true,
-                Ecosystem::Maven => m.parent,
-                _ => false,
-            };
-            if !inherits {
-                return Vec::new();
+            let links = found(m);
+            match ecosystem {
+                // npm resolves a package from any enclosing node_modules, so
+                // an enclosing manifest may declare it for a whole workspace.
+                Ecosystem::Npm if links.is_empty() => {}
+                // A Maven module inherits from the parent POM it names, which
+                // need not be in an enclosing directory.
+                Ecosystem::Maven if links.is_empty() => {
+                    let mut seen = HashSet::from([m.path.as_str()]);
+                    let mut next = m.parent.as_deref();
+                    while let Some(parent) = next.and_then(|p| manifests.get(p)) {
+                        if !seen.insert(parent.path.as_str()) {
+                            break;
+                        }
+                        let links = found(parent);
+                        if !links.is_empty() {
+                            return links;
+                        }
+                        next = parent.parent.as_deref();
+                    }
+                    return Vec::new();
+                }
+                // A crate, a Python project and a Go module declare their own.
+                _ => return links,
             }
         }
         if dir.is_empty() {
@@ -968,6 +1040,25 @@ fn resolve<'a>(
         }
         dir = dir.rsplit_once('/').map_or("", |p| p.0);
     }
+}
+
+/// `rel` resolved against the repository directory `dir`, or nothing when it
+/// is absolute or leaves the repository.
+fn join(dir: &str, rel: &str) -> Option<String> {
+    if rel.starts_with('/') || rel.contains('\\') || rel.contains(':') {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn matches<'a>(
