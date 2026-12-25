@@ -16,18 +16,23 @@ status=0
 for binary in "$@"; do
 	symbols=$(objdump -T "$binary")
 	# objdump -T prints the binding flag after the address; "w" marks weak.
-	required=$(printf '%s\n' "$symbols" |
-		grep -Ev '^[0-9a-f]+ +w ' |
-		grep -Eo '\(GLIBC_[0-9]+(\.[0-9]+)+\)' |
-		tr -d '()' | sed 's/^GLIBC_//' | sort -uV | tail -n 1)
+	# Newer binutils and LLVM wrap the version in parentheses, older binutils
+	# (such as the Rocky Linux 8 build container's) do not.
+	strong=$(printf '%s\n' "$symbols" | grep -Ev '^[0-9a-f]+ +w ' || true)
+	required=$(printf '%s\n' "$strong" |
+		grep -Eo '[( ]GLIBC_[0-9]+(\.[0-9]+)+' |
+		sed 's/^.GLIBC_//' | sort -uV | tail -n 1)
+	# A dynamically linked glibc binary always has versioned references, so
+	# finding none means this script could not read them: never pass that.
 	if [ -z "$required" ]; then
-		printf '%s: no versioned glibc references\n' "$binary"
+		printf '%s: found no glibc symbol versions to check\n' "$binary" >&2
+		status=1
 		continue
 	fi
 	highest=$(printf '%s\n%s\n' "$required" "$minimum" | sort -V | tail -n 1)
 	if [ "$highest" != "$minimum" ]; then
 		printf '%s requires GLIBC_%s, newer than the stated minimum %s:\n' "$binary" "$required" "$minimum" >&2
-		printf '%s\n' "$symbols" | grep -Ev '^[0-9a-f]+ +w ' | grep -F "(GLIBC_$required)" >&2 || true
+		printf '%s\n' "$strong" | grep -E "[( ]GLIBC_$required([) ]|\$)" >&2 || true
 		status=1
 		continue
 	fi
