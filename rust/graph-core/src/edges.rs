@@ -799,7 +799,7 @@ pub(crate) fn resolve_masked_with_sites(
                 });
             } else if let Some(opens) = &opens {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
-                    ocaml::scan(from, block, &global, opens, inv.full, emit)
+                    ocaml::scan(from, executable, &global, opens, inv.full, emit)
                 });
             } else if f.language == "Python" && from.kind == "class" {
                 if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {

@@ -156,12 +156,28 @@ pub(super) fn scan(
         }
     }
     for ((path, name), reference) in sites {
-        let eligible = global[name].iter().filter(|s| {
-            s.language == "OCaml"
-                && (!full || !reference || reference_target(s))
-                && s.id != from.id
-                && matches!(s.kind.as_str(), "function" | "method")
-        });
+        // Non-recursive right-hand sides see the previous binding. Pick
+        // the nearest declaration before applying the callable-value test:
+        // a nearer value must not expose an older function.
+        let candidates = &global[name];
+        let visible = candidates
+            .iter()
+            .filter(|s| {
+                path.is_empty()
+                    && s.file_path == from.file_path
+                    && s.kind == "function"
+                    && s.source_start_byte < from.source_start_byte
+            })
+            .max_by_key(|s| s.source_start_byte);
+        let eligible = visible
+            .map_or(candidates.as_slice(), std::slice::from_ref)
+            .iter()
+            .filter(|s| {
+                s.language == "OCaml"
+                    && (!full || !reference || reference_target(s))
+                    && s.id != from.id
+                    && matches!(s.kind.as_str(), "function" | "method")
+            });
         let mut targets = vec![];
         for to in eligible {
             let root = stem(&to.file_path).rsplit('/').next().unwrap();
@@ -176,10 +192,7 @@ pub(super) fn scan(
                     "module",
                     "exact",
                 )
-            } else if to.file_path == from.file_path
-                && to.kind == "function"
-                && to.start_line <= from.end_line
-            {
+            } else if visible.is_some() {
                 (
                     0.92,
                     "bare application resolved to same-file let binding",
@@ -198,10 +211,9 @@ pub(super) fn scan(
             };
             targets.push((*to, target));
         }
-        let local = targets.iter().any(|(_, t)| t.2 == "file");
         let implementation = targets.iter().any(|(s, _)| s.file_path.ends_with(".ml"));
         for (to, (confidence, reason, scope, resolution)) in targets {
-            if local && scope != "file" || implementation && to.file_path.ends_with(".mli") {
+            if implementation && to.file_path.ends_with(".mli") {
                 continue;
             }
             let reason = if reference {
