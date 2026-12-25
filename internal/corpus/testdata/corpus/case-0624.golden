@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=11 relations=23 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=11 relations=25 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/app/Base.java" Java
 file "src/app/Direct.java" Java
@@ -39,4 +39,6 @@ EXTENDS Java:src/app/Sub.java:class:Sub -> Java:src/app/Base.java:class:Base nam
 INHERITS Java:src/app/Sub.java:class:Sub -> Java:src/app/Base.java:class:Base name_only 0.85 module/symbol
 READS_FIELD Java:src/app/Direct.java:method:Direct.run -> Java:src/app/Direct.java:field:Direct.gw type_inferred 0.9 file/symbol
 SIMILAR_TO Java:src/app/Direct.java:method:Direct.run -> Java:src/app/Sub.java:method:Sub.run pattern 1 workspace/symbol
-records sha256 a1dc2a6070332061eda384c47077c5af2b0da2d01891b2fc3a9340189def0c33
+USES_TYPE Java:src/app/Base.java:class:Base -> Java:src/app/Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+USES_TYPE Java:src/app/Direct.java:class:Direct -> Java:src/app/Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+records sha256 9e64c319423241112b52daebc978908c9ac1419bbe2e59ae966ede6ed7ef9e5f

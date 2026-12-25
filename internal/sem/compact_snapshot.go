@@ -975,7 +975,7 @@ func scipDescriptor(name, kind, short string) string {
 	}
 	suffix := "."
 	switch strings.ToLower(kind) {
-	case "class", "interface", "struct", "enum", "message", "service", "trait", "type", "type_alias", "union":
+	case "class", "interface", "struct", "enum", "message", "service", "trait", "type", "type_alias", "union", "annotation":
 		suffix = "#"
 	case "module", "namespace", "package":
 		suffix = "/"

@@ -1,4 +1,4 @@
-stats files=17 parsed=17 symbols=37 relations=77 partial_failures=1 completeness=degraded
+stats files=17 parsed=17 symbols=37 relations=78 partial_failures=1 completeness=degraded
 languages Astro=semantic Bash=semantic Elixir=semantic GLSL=inventory-only Julia=semantic Kotlin=semantic PHP=semantic PowerShell=semantic Python=semantic Svelte=semantic TypeScript=semantic
 failure E_PARSE_ERROR "misc/s.ps1"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 22 near \"param($x) return\""
 file "lib/cart.ex" Elixir
@@ -131,6 +131,7 @@ PARAM_TYPE TypeScript:ts/use.ts:function:useRepo -> TypeScript:ts/lib/impl.ts:in
 RETURNS_TYPE Kotlin:misc/K.kt:function:build -> Kotlin:misc/K.kt:class:Widget exact 0.85 file/symbol
 RETURNS_TYPE PHP:php/Svc.php:method:Svc.get -> PHP:php/User.php:class:User import_resolved 0.85 module/symbol
 USES_TYPE Kotlin:misc/K.kt:function:build -> Kotlin:misc/K.kt:class:Widget exact 0.85 file/symbol
+USES_TYPE PHP:php/Svc.php:class:Svc -> PHP:php/User.php:class:User import_resolved 0.85 module/symbol
 USES_TYPE PHP:php/Svc.php:method:Svc.get -> PHP:php/User.php:class:User import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:ts/use.ts:function:useRepo -> TypeScript:ts/lib/impl.ts:interface:Repo import_resolved 0.85 module/symbol
-records sha256 2b1488f084a7fed421ed7dd1f08fbbd0dbf90f2795facf4b91320e2774e6b205
+records sha256 347545a64affaa4ada549235446a5dd062983c75a7bd9e75435c23e968a7e0e9

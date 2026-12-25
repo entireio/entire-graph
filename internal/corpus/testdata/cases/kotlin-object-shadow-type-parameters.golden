@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=59 relations=145 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=59 relations=147 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "TypeParameters.kt" Kotlin
 symbol Kotlin:TypeParameters.kt:class:Fallback 2-2 "object Fallback"
@@ -191,6 +191,8 @@ SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorLine.constructor -> Kotlin:TypePa
 SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorTwo.constructor -> Kotlin:TypeParameters.kt:method:CtorTwo.s pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:TypeParameters.kt:method:CtorWhere.constructor -> Kotlin:TypeParameters.kt:method:CtorWhere.s pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:TypeParameters.kt:method:Qualified.q -> Kotlin:TypeParameters.kt:method:QualifiedCtor.q pattern 1 workspace/symbol
+USES_TYPE Kotlin:TypeParameters.kt:class:GenericSub -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:TypeParameters.kt:class:Holder -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:f#sig:40aeb39c16432360 -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:f2#sig:564063dc2a89e009 -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:f2#sig:6948a7101c334ef6 -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
@@ -205,4 +207,4 @@ USES_TYPE Kotlin:TypeParameters.kt:method:CtorTwo.constructor -> Kotlin:TypePara
 USES_TYPE Kotlin:TypeParameters.kt:method:GenericBase.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:Holder.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
-records sha256 80f63735d33e08a4c43a302cff05f9be53200f64fbd5f19dee7038c134415515
+records sha256 d2ebe0807a86fd671e98a04212d86344c22c61b265f52076943745df2e6b9069

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=10 relations=29 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=10 relations=30 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "types.ts" TypeScript
 file "use.ts" TypeScript
@@ -35,10 +35,11 @@ READS_FIELD TypeScript:use.ts:function:direct -> TypeScript:types.ts:field:Ports
 READS_FIELD TypeScript:use.ts:function:factory -> TypeScript:types.ts:field:Ports.authority type_inferred 0.83 module/symbol
 READS_FIELD TypeScript:use.ts:function:optional -> TypeScript:types.ts:field:Ports.port type_inferred 0.83 module/symbol
 READS_FIELD TypeScript:use.ts:function:plain -> TypeScript:types.ts:field:Ports.authority type_inferred 0.83 module/symbol
+USES_TYPE TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:interface:Authority exact 0.85 file/symbol
 USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:interface:Authority name_only 0.75 module/symbol
 USES_TYPE TypeScript:use.ts:function:direct -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:factory -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:picked -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:plain -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
-records sha256 15cffeed1236a3a72a6ce614bca311ed6b98a27aa6eb398303850b69cb4112b9
+records sha256 6614081885f6545d36ad804b64ec397f3cc6d651f20cce5edeb1904eb2e7b628
