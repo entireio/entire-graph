@@ -1,0 +1,27 @@
+<task-notification>
+<task-id>buiirlbca</task-id>
+<tool-use-id>toolu_019AWSgZC1zE9DaF8MVER2ip</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/buiirlbca.output</output-file>
+<status>completed</status>
+<summary>Background command "export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; source /tmp/3452/env.sh 2&gt;/dev/null; go test ./internal/sem/ -run 'TestAnalyze|Generated|Change|HeaderMacros|Encod|NotAnaly' -count=1 -timeout 25m &gt; /tmp/3452/sem7.log 2&gt;&amp;1; grep -E -- "--- FAIL|_test.go:[0-9]+|^ok|^FAIL" /tmp/3452/sem7.log | head -8; go test ./internal/cli/ -run 'Docs|Doc|Help|Risk|Diff' -count=1 -timeout 25m &gt; /tmp/3452/cli7.log 2&gt;&amp;1; grep -E -- "--- FAIL|_test.go:[0-9]+|^ok|^FAIL" /tmp/3452/cli7.log | head -8; go test -timeout 40m ./internal/corpus &gt; /tmp/3452/corpus2.log 2&gt;&amp;1; grep -E -- "^--- FAIL|^ok|^FAIL" /tmp/3452/corpus2.log | head -5" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfd13z0bk</task-id>
+<tool-use-id>toolu_01UL3jWK8JgZqmPBh667PHWk</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/bfd13z0bk.output</output-file>
+<status>completed</status>
+<summary>Background command "H=$(git rev-parse --short=8 HEAD); A='^(Code review|Security review|Trail Review \(Graph\))'; sleep 120; until [ $(entire trail finding 3452 2&gt;&amp;1 | grep -E "$A" | grep -c "succeeded  $H") -ge 3 ]; do sleep 60; done; entire trail finding 3452 2&gt;&amp;1 | grep -v mise | grep -E "Open findings|$A|  01M"" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b6fkjbxfx</task-id>
+<tool-use-id>toolu_013FnMEuc8q3UKQysGespVe1</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/6a5776ba-4f8b-4de9-a839-1cbaf9b3554e/tasks/b6fkjbxfx.output</output-file>
+<status>completed</status>
+<summary>Background command "sleep 120; until ! gh pr checks 509 2&gt;/dev/null | grep -v "Entire Gates" | grep -qE "pending|queued"; do sleep 60; done; gh pr checks 509 2&gt;&amp;1 | grep -v mise | awk -F'\t' '$2!="pass" &amp;&amp; $2!="skipping"'; echo ci-done; gh pr view 509 --json headRefOid,mergeable -q '.headRefOid+" "+.mergeable'" completed (exit code 0)</summary>
+</task-notification>
