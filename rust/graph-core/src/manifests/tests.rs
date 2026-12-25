@@ -692,3 +692,59 @@ fn an_import_of_a_sibling_maven_module_links_to_its_declaration() {
     );
     assert_eq!(coordinates("<project><groupId>g</groupId></project>"), None);
 }
+
+#[test]
+fn a_local_python_path_dependency_links_its_resolved_imports() {
+    let files = [
+        // Poetry and uv path dependencies on packages of this repository.
+        (
+            "app/pyproject.toml",
+            "[project]\nname = \"app\"\ndependencies = [\"shared\"]\n\n[tool.uv.sources]\nshared = { path = \"../shared\" }\n\n[tool.poetry.dependencies]\ncore = { path = \"../core\" }\n",
+        ),
+        ("app/app/main.py", "import core\nimport shared.util\nimport helpers\n"),
+        ("app/app/__init__.py", ""),
+        ("core/pyproject.toml", "[project]\nname = \"core\"\n"),
+        ("core/src/core/__init__.py", "def run():\n    pass\n"),
+        ("shared/pyproject.toml", "[project]\nname = \"shared\"\n"),
+        ("shared/src/shared/__init__.py", ""),
+        ("shared/src/shared/util.py", "def help():\n    pass\n"),
+        // A local module that no path dependency contains, under a declared
+        // name that is not a path dependency.
+        ("lib/pyproject.toml", "[project]\nname = \"lib\"\ndependencies = [\"helpers>=1\"]\n"),
+        ("lib/use.py", "import helpers\n"),
+        ("lib/helpers.py", "def h():\n    pass\n"),
+    ];
+    let (_, links) = graph(&files, true);
+    assert!(
+        !links.iter().any(|l| l.starts_with("lib/")),
+        "a resolved import outside any path dependency links nothing: {links:#?}"
+    );
+    for wanted in [
+        "app/app/main.py -> TOML:app/pyproject.toml:dependency:core (app/pyproject.toml:9)",
+        "app/app/main.py -> TOML:app/pyproject.toml:dependency:shared (app/pyproject.toml:3)",
+    ] {
+        assert!(links.contains(wanted), "missing {wanted}: {links:#?}");
+    }
+}
+
+#[test]
+fn a_sibling_declared_by_the_project_group_links_too() {
+    let files = [
+        ("pom.xml", "<project><groupId>com.acme</groupId><artifactId>parent</artifactId></project>"),
+        ("lib/pom.xml", "<project><parent><groupId>com.acme</groupId></parent><artifactId>lib</artifactId></project>"),
+        ("lib/src/main/java/com/acme/lib/Util.java", "package com.acme.lib;\npublic class Util {}\n"),
+        (
+            "app/pom.xml",
+            "<project><parent><groupId>com.acme</groupId></parent><artifactId>app</artifactId>\
+<dependencies><dependency><groupId>${project.groupId}</groupId><artifactId>lib</artifactId></dependency></dependencies></project>",
+        ),
+        ("app/src/main/java/com/acme/app/App.java", "package com.acme.app;\nimport com.acme.lib.Util;\nclass App {}\n"),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "app/src/main/java/com/acme/app/App.java -> XML:app/pom.xml:dependency:lib (app/pom.xml:1)"
+            .to_owned(),
+    ]
+    .into();
+    assert_eq!(links, wanted);
+}

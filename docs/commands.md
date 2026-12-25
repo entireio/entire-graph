@@ -167,11 +167,13 @@ nearest manifest that declares the package. npm looks in every enclosing
 names (`<relativePath>`, by default `../pom.xml`; none with `<relativePath/>`). A crate, a Python
 project and a Go module use only their own manifest. Cargo matches the
 dependency key, so renamed and `workspace = true` dependencies resolve. Python
-names are compared after PEP 503 normalization. Go takes the longest required
+names are compared after PEP 503 normalization. An import that resolves to a module of the
+repository links only to a path dependency (Poetry `path` or a
+`[tool.uv.sources]` `path`) whose directory contains that module. Go takes the longest required
 module path that prefixes the import. Maven needs a `groupId` that prefixes the
 imported package and narrows to one artifact. An import of a class in another module of
 the repository links to the dependency that names that module's own `groupId`
-and `artifactId`. When no rule decides, there is no
+and `artifactId`, with `${project.groupId}` read as the declaring module's own. When no rule decides, there is no
 link: `import yaml` is not linked to `PyYAML`. A dependency record with no
 importers is not proof that nothing uses the package. A manifest its parser
 rejects is reported as an `E_PARSE_ERROR` partial failure and has no

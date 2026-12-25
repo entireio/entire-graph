@@ -78,6 +78,9 @@ pub(crate) struct Dependency {
     pub constraint: String,
     /// Maven scope, Go `// indirect`.
     pub note: String,
+    /// Python: the directory of a local path dependency, as written
+    /// (Poetry `path`, or a `[tool.uv.sources]` entry's `path`).
+    pub local_path: String,
     /// Cargo `[workspace.dependencies]`: a template members inherit, which
     /// code cannot import directly.
     pub template: bool,
@@ -128,6 +131,8 @@ pub(crate) struct Manifest {
     pub parent: Option<String>,
     /// Maven: the module's own groupId (or its parent's) and artifactId.
     pub coordinates: Option<(String, String)>,
+    /// Maven: the groupId of the `<parent>` element.
+    pub parent_group: String,
 }
 
 /// Parses a manifest by its file name. Any other file yields nothing; a
@@ -507,11 +512,16 @@ fn python(text: &str, lines: &Lines) -> Option<Manifest> {
                 TomlValue::Array(_) => String::new(),
                 _ => continue,
             };
+            let local_path = match value.get_ref() {
+                TomlValue::Table(spec) => toml_str(spec, "path").unwrap_or_default().to_owned(),
+                _ => String::new(),
+            };
             let (start_line, end_line) = toml_lines(lines, key, value);
             out.dependencies.push(Dependency {
                 section: section.clone(),
                 name: key.get_ref().to_string(),
                 constraint,
+                local_path,
                 start_line,
                 end_line,
                 ..Default::default()
@@ -534,6 +544,28 @@ fn python(text: &str, lines: &Lines) -> Option<Manifest> {
                         );
                     }
                 }
+            }
+        }
+    }
+    // uv names where a declared requirement comes from, by name.
+    if let Some(sources) = toml_table(doc, "tool")
+        .and_then(|t| toml_table(t, "uv"))
+        .and_then(|t| toml_table(t, "sources"))
+    {
+        for (name, source) in sources.iter() {
+            let TomlValue::Table(source) = source.get_ref() else {
+                continue;
+            };
+            let Some(path) = toml_str(source, "path") else {
+                continue;
+            };
+            let name = python_name(name.get_ref());
+            for d in out
+                .dependencies
+                .iter_mut()
+                .filter(|d| python_name(&d.name) == name)
+            {
+                d.local_path = path.to_owned();
             }
         }
     }
@@ -627,6 +659,7 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
             _ => {}
         }
     }
+    out.parent_group = parent_group.clone();
     if group.is_empty() {
         group = parent_group;
     }
@@ -865,6 +898,14 @@ struct Pending {
 /// Evidence kinds of JVM imports resolved to a class of this repository.
 const RESOLVED_JVM_IMPORTS: [&str; 2] = ["jvm_package_import", "jvm_manifest_package_import"];
 
+/// Evidence kinds of Python imports resolved to a module of this
+/// repository, whose detail is the import as written.
+const RESOLVED_PYTHON_IMPORTS: [&str; 3] = [
+    "python_module_import",
+    "python_namespace_import",
+    "python_project_import",
+];
+
 /// Connects imports to the dependency records of the manifests that declare
 /// them. Observe every relation of the snapshot, then call `finish`.
 pub(crate) struct Links {
@@ -905,6 +946,13 @@ impl Links {
             {
                 module = Some(r.to_id.clone());
                 ""
+            } else if let Some(e) = r
+                .evidence
+                .iter()
+                .find(|e| RESOLVED_PYTHON_IMPORTS.contains(&e.kind.as_str()))
+            {
+                module = Some(r.to_id.clone());
+                e.detail.as_str()
             } else {
                 return;
             }
@@ -947,6 +995,19 @@ impl Links {
                 Some(target) => match sources.get(target.as_str()) {
                     Some(target) if ecosystem == Ecosystem::Maven => {
                         resolve_module(&manifests, &file.path, &target.path)
+                    }
+                    // A local module answers to a declaration only when that
+                    // declaration is a path dependency containing it.
+                    Some(target) if ecosystem == Ecosystem::Python => {
+                        let Some(package) = package_of(ecosystem, &p.spec) else {
+                            continue;
+                        };
+                        resolve(&manifests, ecosystem, &file.path, package)
+                            .into_iter()
+                            .filter(|(manifest, d, _)| {
+                                contains(manifest, &d.local_path, &target.path)
+                            })
+                            .collect()
                     }
                     _ => continue,
                 },
@@ -992,6 +1053,22 @@ impl Links {
 fn declared(f: &File) -> Declared {
     let manifest = parse(&f.path, &f.content).unwrap_or_default();
     let coordinates = manifest.coordinates.clone();
+    // Sibling modules are commonly declared by the project's own groupId.
+    let own_group = coordinates
+        .as_ref()
+        .map(|c| c.0.clone())
+        .unwrap_or_default();
+    let mut manifest = manifest;
+    for d in &mut manifest.dependencies {
+        let expanded = match d.group.as_str() {
+            "${project.groupId}" | "${pom.groupId}" | "${groupId}" => &own_group,
+            "${project.parent.groupId}" | "${parent.groupId}" => &manifest.parent_group,
+            _ => continue,
+        };
+        if !expanded.is_empty() {
+            d.group = expanded.clone();
+        }
+    }
     let dir = f.path.rsplit_once('/').map_or("", |p| p.0);
     let parent = manifest
         .parent
@@ -1048,6 +1125,15 @@ fn resolve<'a>(
             .map(|(d, id)| (m.path.as_str(), d, id))
             .collect()
     };
+    // A Maven module inherits from the parent POM it names, which need not
+    // be in an enclosing directory.
+    if ecosystem == Ecosystem::Maven {
+        return maven_chain(manifests, source)
+            .into_iter()
+            .map(found)
+            .find(|links| !links.is_empty())
+            .unwrap_or_default();
+    }
     let mut dir = source.rsplit_once('/').map_or("", |p| p.0);
     loop {
         let path = if dir.is_empty() {
@@ -1061,23 +1147,6 @@ fn resolve<'a>(
                 // npm resolves a package from any enclosing node_modules, so
                 // an enclosing manifest may declare it for a whole workspace.
                 Ecosystem::Npm if links.is_empty() => {}
-                // A Maven module inherits from the parent POM it names, which
-                // need not be in an enclosing directory.
-                Ecosystem::Maven if links.is_empty() => {
-                    let mut seen = HashSet::from([m.path.as_str()]);
-                    let mut next = m.parent.as_deref();
-                    while let Some(parent) = next.and_then(|p| manifests.get(p)) {
-                        if !seen.insert(parent.path.as_str()) {
-                            break;
-                        }
-                        let links = found(parent);
-                        if !links.is_empty() {
-                            return links;
-                        }
-                        next = parent.parent.as_deref();
-                    }
-                    return Vec::new();
-                }
                 // A crate, a Python project and a Go module declare their own.
                 _ => return links,
             }
@@ -1151,6 +1220,16 @@ fn resolve_module<'a>(
         }
     }
     Vec::new()
+}
+
+/// Whether the local path dependency `rel`, declared in `manifest`,
+/// contains the repository file `path`.
+fn contains(manifest: &str, rel: &str, path: &str) -> bool {
+    if rel.is_empty() {
+        return false;
+    }
+    let dir = manifest.rsplit_once('/').map_or("", |p| p.0);
+    join(dir, rel).is_some_and(|root| root.is_empty() || path.starts_with(&format!("{root}/")))
 }
 
 /// `rel` resolved against the repository directory `dir`, or nothing when it
