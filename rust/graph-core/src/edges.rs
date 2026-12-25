@@ -999,9 +999,10 @@ pub(crate) fn resolve_masked_with_sites(
                 emit(r)
             });
             // Receiver calls outside every declaration, such as
-            // `Widget.tally` in a script, belong to the file. A component
-            // owns its file's top level and is scanned above.
-            if let Some(extra) = extra.as_ref().filter(|_| component.is_none()) {
+            // `Widget.tally` in a script, belong to the file. JavaScript and
+            // its dialects resolve their top-level receivers above, with the
+            // scope scan's shadowing and re-export rules.
+            if let Some(extra) = extra.as_ref().filter(|_| !js(&f.language)) {
                 calls.top_level_receivers(extra, &receiver_top, &seen, emit);
             }
             // Finish top-level calls (including Vue renders) before class edges.

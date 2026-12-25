@@ -324,3 +324,43 @@ fn zig_test_names_decode_only_quote_and_backslash_escapes() {
     assert_eq!(file.symbols.iter().filter(|s| s.kind == "test").count(), 1);
     assert!(calls(&rows, "file:a.zig", "function:helper"), "{rows:#?}");
 }
+
+#[test]
+fn class_static_block_never_rekeys_a_member_named_static() {
+    let (inv, _) = snapshot(&[(
+        "e.js",
+        "function start() {}\nclass E {\n  static() { return 1; }\n  static { start(); }\n}\n",
+    )]);
+    let file = inv.files.iter().find(|f| f.path == "e.js").unwrap();
+    let statics: Vec<_> = file
+        .symbols
+        .iter()
+        .filter(|s| s.qualified_name == "E.static")
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(statics, ["local/unit:JavaScript:e.js:method:E.static"]);
+    assert_eq!(
+        symbol(&inv, statics[0]).unwrap().start_line,
+        3,
+        "{:#?}",
+        file.symbols
+    );
+}
+
+#[test]
+fn javascript_top_level_keeps_its_scope_rules() {
+    // A callback parameter shadows the namespace import. The file's own
+    // top-level scan decides (TestVueSpecCoverage replays it end to end);
+    // the receiver pass adds nothing.
+    let (_, rows) = snapshot(&[
+        ("models.ts", "export function used() {}\nexport function unused() {}\n"),
+        (
+            "a.spec.ts",
+            "import * as models from './models'\nmodels.used()\nit('x', (models) => models.unused())\n",
+        ),
+    ]);
+    assert!(
+        !calls(&rows, "file:a.spec.ts", "function:unused"),
+        "{rows:#?}"
+    );
+}

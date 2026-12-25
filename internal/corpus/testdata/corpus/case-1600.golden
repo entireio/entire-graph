@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=15 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=14 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "ns.js" JavaScript
 file "use.js" JavaScript
@@ -14,7 +14,6 @@ CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:Foo import_
 CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:control import_resolved 0.86 module/symbol
 CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:plainArrow import_resolved 0.86 module/symbol
 CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:method:MN.helper name_only 0.66 module/symbol
-CALLS file:ns.js -> JavaScript:ns.js:method:MN.helper exact 0.8 file/symbol
 CONTAINS JavaScript:ns.js:variable:MN -> JavaScript:ns.js:method:MN.helper exact 1 file/symbol
 DEFINES file:ns.js -> JavaScript:ns.js:function:Foo exact 1 file/symbol
 DEFINES file:ns.js -> JavaScript:ns.js:function:control exact 1 file/symbol
@@ -25,4 +24,4 @@ DEFINES file:ns.js -> JavaScript:ns.js:method:MN.helper exact 1 file/symbol
 DEFINES file:ns.js -> JavaScript:ns.js:variable:MN exact 1 file/symbol
 DEFINES file:use.js -> JavaScript:use.js:function:caller exact 1 file/symbol
 IMPORTS file:use.js -> file:ns.js import_resolved 0.95 module/file
-records sha256 63d68856eab5a5c1e66b59751a30f96603c17ef95c18aada5cbad8f71e0602fd
+records sha256 733a6feb66c75fd6299432ccefadbbe15a8764df3741f1a41391f2f8780a86d9

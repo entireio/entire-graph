@@ -187,8 +187,8 @@ namespaces, as in `ops:fix`), a declarative Ruby `test "..."` and a Zig
 `test "..."` (kind `test`; dots in these names are literal), and a JavaScript
 or TypeScript class `static {}` block (a `method` named `static` in its class).
 A block whose name is not a literal gets no symbol. Calls outside every
-symbol, receiver calls such as `Widget.tally` included, come from the file
-record with `top_level_call_site` evidence.
+symbol, receiver calls such as Ruby's `Widget.tally` included, come from the
+file record with `top_level_call_site` evidence.
 
 `field` is the canonical kind for declared data members of a struct, class,
 interface, or record. Properties (e.g. C# properties, TypeScript accessors) map

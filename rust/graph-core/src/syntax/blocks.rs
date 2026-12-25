@@ -163,6 +163,9 @@ fn static_blocks(root: Node, src: &[u8], out: &mut Vec<Entity>) {
         }
         stack.extend(n.children().into_iter().map(|c| (c, depth + 1)));
     }
+    // A declared member named `static` keeps its ID: its class's blocks get
+    // no symbol rather than share the name.
+    let declared: std::collections::HashSet<String> = out.iter().map(|e| e.name.clone()).collect();
     for n in found {
         // The class declaration entity that directly encloses the block.
         let Some(class) = out
@@ -185,6 +188,9 @@ fn static_blocks(root: Node, src: &[u8], out: &mut Vec<Entity>) {
             continue;
         }
         let name = format!("{}.static", class.name);
+        if declared.contains(&name) {
+            continue;
+        }
         out.push(entity(n, src, "method", name, "static".into()));
     }
 }
