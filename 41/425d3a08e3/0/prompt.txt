@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bxzda8o1c</task-id>
+<tool-use-id>toolu_01PybBRULMEpAsoc3fZDDvxD</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bxzda8o1c.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on eb640a20" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3479 (head eb640a20). Good stop: the rewrite converged (seven findings to two, both specific). Finish it:
+1. 01MANKJZDT92 (medium): the bare-read scope table (`syntax/local_bindings.rs`) lacks C# `declaration_pattern`: add it there too, and make the C# pattern forms come from ONE list used by both `lexical.rs` and `local_bindings.rs` (declaration, `is T name`, recursive/property patterns with designations, `var` patterns, `out var`, tuple deconstruction, switch-expression arms), so the two tables cannot drift again. Test each form end to end.
+2. 01MANKJZDPB8 (medium): Rust tuple-struct payloads are located in masked source but the text is restored from unmasked source, bringing comments back: read the payload's type nodes from the tree like every other field (`syntax/field_types.rs`), delete the restoring code. Test with comments and strings inside the payload.
+3. Merge `origin/main` (cd2dc500 or later; merge commit, rerere off): `main` now has `IdentityRevision` 55 (#3544), store v9: take `main`'s, bump nothing (if any symbol ID changes, STOP and ask). Regenerate goldens through their generator; corpus by cause.
+4. The remaining gap you named (a same-typed local or parameter drops the constant-read edge: missing, never false): leave it, state it in "This change covers" as a known limit in one plain sentence.
+Fix further real agent findings with a test; exotic forms outside the done-when get a reply and stay for the reviewer. At most TWO pushes, then report whatever the state.
+Report (at most 8 lines): RESULT; head; the shared pattern list; what conflicted; findings; the three gating agent rows.
