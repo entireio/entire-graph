@@ -383,10 +383,10 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                     )
                 }),
             (Language::Ruby, b"method" | b"singleton_method") => {
-                // An enclosing module sees the entire declaration. Hide only
-                // the declared name so calls in default values remain visible.
+                // Hide the declaration through its name, leaving defaults and
+                // the body visible. A dangling self. would bind the next call.
                 if let Some(name) = n.field(b"name") {
-                    ranges.push(name.start()..name.end());
+                    ranges.push(n.start()..name.end());
                 }
                 false
             }
@@ -631,6 +631,9 @@ mod tests {
                 let code = filtered(&file, src).unwrap();
                 assert_eq!(code.len(), src.len());
                 assert_eq!(code.find("live"), src.find("live"));
+                if language == "Ruby" {
+                    assert!(!code.contains("self."), "{path}: {code}");
+                }
                 assert!(!code.contains(excluded), "{path}: {code}");
                 for (i, b) in src.bytes().enumerate() {
                     if matches!(b, b'\r' | b'\n') {
