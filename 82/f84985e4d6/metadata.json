@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "82f84985e4d6",
+  "strategy": "manual-commit",
+  "branch": "codex/3492-manifest-dependencies",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "rust/graph-core/src/manifests.rs",
+    "rust/graph-core/src/manifests/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/82/f84985e4d6/0/metadata.json",
+      "transcript": "/82/f84985e4d6/0/full.jsonl",
+      "compact_transcript": "/82/f84985e4d6/0/transcript.jsonl",
+      "content_hash": "/82/f84985e4d6/0/content_hash.txt",
+      "prompt": "/82/f84985e4d6/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 59,
+    "cache_creation_tokens": 41603,
+    "cache_read_tokens": 14619583,
+    "output_tokens": 16933,
+    "api_call_count": 30
+  },
+  "redaction": {
+    "replacements": 10,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 4,
+      "credentialed_uri": 4,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "8f552cd18ca6213239a7eae898ff67f03c82f88e"
+  ]
+}
