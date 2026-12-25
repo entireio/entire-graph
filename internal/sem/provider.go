@@ -54,6 +54,15 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 60 (trail #3480): an OCaml `let () = ...` or `let _ = ...`
+	// binds no name and is no longer a function named after the first value
+	// in its body, so a real `main` beside `let () = main ()` keeps its plain
+	// ID. Rake tasks, declarative Ruby tests, Zig tests and class static
+	// blocks become symbols, and top-level calls leave from the file. On the
+	// Rust engine a Rakefile is Ruby rather than inventory-only Rake, so its
+	// document symbol gives way to Ruby symbols, and *.rake files are read.
+	// Revision 57 is held by another trail.
+	//
 	// Revision 59: Objective-C methods are qualified by their full selector,
 	// `Cache.moveLayout:intoGroupType:` instead of `Cache.moveLayout`, so
 	// methods with keyword parameters re-key and lose their `#sig:` suffix.
@@ -266,7 +275,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "59"
+	IdentityRevision     = "60"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)

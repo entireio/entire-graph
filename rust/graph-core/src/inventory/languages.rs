@@ -160,7 +160,8 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".res" => Some("ReScript"),
         ".re" => Some("Reason"),
         ".rego" => Some("Rego"),
-        ".rb" => Some("Ruby"),
+        // Rake files are Ruby: their task blocks are read like any other.
+        ".rb" | ".rake" => Some("Ruby"),
         ".gemspec" => Some("RubyGems"),
         ".rs" => Some("Rust"),
         ".sas" => Some("SAS"),
@@ -222,7 +223,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
             "justfile" => Some("Just"),
             ".npmrc" => Some("NPM Config"),
             "requirements.txt" => Some("Pip Requirements"),
-            "rakefile" => Some("Rake"),
+            "rakefile" => Some("Ruby"),
             _ => None,
         },
     }

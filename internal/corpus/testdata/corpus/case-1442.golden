@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=35 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=36 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Sources/Demo/Engine.swift" Swift
 file "Sources/Demo/main.swift" Swift
@@ -19,6 +19,7 @@ symbol Swift:Sources/Demo/main.swift:function:topFn 3-5 "func topFn()"
 CALLS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.85 file/symbol
 CALLS Swift:Sources/Demo/Engine.swift:method:Engine.b2_selfLower -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.9 file/symbol
 CALLS Swift:Sources/Demo/main.swift:function:topFn -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.82 module/symbol
+CALLS file:Sources/Demo/main.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.8 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Caller.engine -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Engine.shared -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
@@ -51,4 +52,4 @@ PARAM_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/D
 USES_TYPE Swift:Sources/Demo/Engine.swift:class:Caller -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85 module/symbol
 USES_TYPE Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.85 module/symbol
 WRITES_FIELD Swift:Sources/Demo/Engine.swift:method:Caller.init -> Swift:Sources/Demo/Engine.swift:field:Caller.typed type_inferred 0.9 file/symbol
-records sha256 a5fcc3183c2422161f5a9b655428c3aba168eaf4dc3783d81d7c8b8c7e7aa21b
+records sha256 fbc06cdc4f04103066aacf0306466d86d6259e3bdc5ac40c81601e2b42af693d

@@ -189,7 +189,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // including literal dots preceding the compound extension.
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
-        } else if (e.kind == "task" && crate::gradle::build(path))
+        } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
             || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
             || dependency

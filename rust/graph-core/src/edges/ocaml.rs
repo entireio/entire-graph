@@ -129,6 +129,50 @@ fn reference_target(symbol: &Symbol) -> bool {
     false
 }
 
+/// The code an OCaml file runs at its top level, such as the body of
+/// `let () = main ()`, item by item from the syntax tree whatever lines it
+/// spans. A file whose tree has an error gives none.
+pub(super) fn top_level_items(file: &File, source: &str) -> Vec<std::ops::Range<usize>> {
+    if file.path.ends_with(".mli") {
+        return Vec::new();
+    }
+    crate::syntax::ocaml_top_level(source.as_bytes()).unwrap_or_default()
+}
+
+/// Applications in one top-level item are calls from the file. The item
+/// sees only the bindings declared before it, so a later `let helper` does
+/// not shadow an opened module's `helper`.
+pub(super) fn scan_item(
+    file: &File,
+    source: &str,
+    item: std::ops::Range<usize>,
+    global: &ByName,
+    opens: &[&str],
+    full: bool,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let Some(code) = source.get(item.clone()) else {
+        return;
+    };
+    let from = Symbol {
+        id: file.id.clone(),
+        kind: "function".into(),
+        file_path: file.path.as_str().into(),
+        end_line: 1 + source[..item.start].matches('\n').count(),
+        ..Default::default()
+    };
+    scan(&from, code, global, opens, full, &mut |mut r| {
+        r.confidence = r.confidence.min(0.8);
+        r.reason = "top-level call expression resolved to symbol".into();
+        for e in &mut r.evidence {
+            if e.kind == "call_site" {
+                *e = Evidence::new("top_level_call_site", &file.path, 0, 0, &e.detail);
+            }
+        }
+        emit(r)
+    });
+}
+
 pub(super) fn scan(
     from: &Symbol,
     block: &str,

@@ -35,8 +35,9 @@ cases/top-level-calls Python and Ruby module calls at file scope have file calle
 + file:toplevel.py -> Python:widget.py:function:tally
 + file:toplevel.rb -> Ruby:widget.rb:method:Widget.tally
 
-cases/ts-static-block A TypeScript static block calls the imported boot function on behalf of its class
-+ TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
+cases/ts-static-block A TypeScript static block calls the imported boot function as its own block symbol in its class
++ TypeScript:c.ts:block:C.static -> TypeScript:h.ts:function:boot
+- TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
 + TypeScript:c.ts:field:C.x -> TypeScript:h.ts:function:mk
 
 corpus/case-0038 Clojure resolves a qualified helper through its namespace alias

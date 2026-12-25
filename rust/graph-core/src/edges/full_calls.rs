@@ -211,6 +211,46 @@ impl Calls<'_> {
         );
     }
 
+    /// Receiver calls outside every declaration, credited to the file. `top`
+    /// is the file's source with every declaration blanked in place, so its
+    /// offsets are file offsets. The scan runs as a caller with an empty id,
+    /// the key syntax scopes give the top level, and its edges leave from
+    /// the file like every other top-level call. `seen` holds the kinds and
+    /// targets the file already calls, which are not repeated.
+    pub(super) fn top_level_receivers(
+        &self,
+        index: &Index<'_>,
+        top: &str,
+        at: usize,
+        seen: &HashSet<(String, String)>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        // `at` places the caller in the file, for the namespace and `use`
+        // scope a PHP section is resolved in.
+        let file = Symbol {
+            file_path: self.source.path.as_str().into(),
+            language: self.source.language.as_str().into(),
+            source_start_byte: at,
+            ..Default::default()
+        };
+        self.receivers(index, &file, top, 0, &mut |mut r| {
+            if !r.from_id.is_empty() {
+                return emit(r);
+            }
+            // Only calls: field and member accesses need a declaration.
+            if !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+                || seen.contains(&(r.kind.clone(), r.to_id.clone()))
+            {
+                return;
+            }
+            r.from_id = self.source.id.clone();
+            let detail = r.evidence.first().map(|e| e.detail.clone());
+            r.evidence.clear();
+            self.call_site(&mut r, None, detail.as_deref().unwrap_or_default());
+            emit(r)
+        });
+    }
+
     pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
         if let Some(from) = from {
             evidence(r, from, "call_site", name)
@@ -543,7 +583,8 @@ impl Calls<'_> {
         if ruby.is_some() {
             ruby::suffixes(block, &mut names);
         }
-        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
+        // Shell commands at the top level of a script are calls too.
+        if matches!(lang, "Bash" | "Zsh") {
             shell::scan(block, &mut names, tokens.as_mut());
         }
         let rust;
@@ -823,7 +864,7 @@ pub(super) fn async_calls(
         }
     }
     for (name, offsets) in names {
-        if name == from.name {
+        if name == from.name && !matches!(from.kind.as_str(), "test" | "task") {
             continue;
         }
         for mut r in targets(name, &offsets) {

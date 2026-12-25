@@ -15493,9 +15493,14 @@ test "add works" {
 	if kinds["Point.norm"] == "" && kinds["norm"] == "" {
 		t.Fatalf("Zig container fn not extracted: %#v", kinds)
 	}
+	// A named test block is a `test` symbol, the caller of the calls inside
+	// it, and never a function a call could target.
+	if kinds["add works"] != "test" {
+		t.Fatalf("Zig test declaration is not a test symbol: %#v", kinds)
+	}
 	for name, kind := range kinds {
-		if strings.Contains(name, "add works") || kind == "" {
-			t.Fatalf("Zig test declaration should be skipped: %#v", kinds)
+		if kind == "" || name != "add works" && kind == "test" {
+			t.Fatalf("unexpected Zig symbol kind: %#v", kinds)
 		}
 	}
 }
