@@ -424,6 +424,27 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
 
+## Objective-C methods and messages
+
+The default Rust engine qualifies an Objective-C method by its class and full
+selector: `Cache.refresh` for a unary method and
+`Cache.moveLayout:intoGroupType:` for one with keyword parameters. The symbol's
+`name` is the selector's first part, so a lookup by `moveLayout` lists every
+selector that starts with it, while the qualified name picks one. The signature
+keeps the leading `+` of a class method or `-` of an instance method. A class
+method and an instance method with the same selector are separate symbols.
+
+In the full profile a message send binds by its receiver and full selector. A
+send to a class name, as in `[Cache refresh]`, binds to the class method. A send
+to a parameter or variable declared as a pointer to a class, as in
+`[cache refresh]` with `Cache *cache`, binds to that class's instance method. A
+send to `self` binds on the side of the enclosing method. Superclasses declared
+in the repository are searched when the class does not declare the selector.
+Any other receiver, such as `super`, an `id`, a nested message or a call, gets
+no edge, and so does a selector that several methods answer unless exactly one
+of them is in the caller's file. The legacy Go engine
+keeps its own naming.
+
 ## Source encodings
 
 The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of

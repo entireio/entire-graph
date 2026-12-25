@@ -1,0 +1,409 @@
+//! Objective-C message sends, bound by receiver and full selector.
+//!
+//! The syntax tree supplies each send's receiver and selector. A send to a
+//! class name binds to that class's class method (`+`), a send to a variable
+//! or parameter declared as a pointer to a class binds to the instance method
+//! (`-`), and a send to `self` binds on the side of the enclosing method. Any
+//! other receiver, or a selector that more than one method could answer,
+//! gets no edge.
+use super::*;
+use crate::syntax::objc::{Facts, Receiver};
+
+/// Objective-C methods by qualified name (`Class.selector`), the class names,
+/// and each class's superclasses.
+#[derive(Default)]
+pub(super) struct Methods<'a> {
+    methods: HashMap<&'a str, Vec<&'a Symbol>>,
+    classes: HashSet<&'a str>,
+    supers: HashMap<&'a str, Vec<&'a str>>,
+}
+
+/// Whether a method symbol is a class method. Its signature keeps the `+` or
+/// `-` the method was declared with.
+fn class_method(s: &Symbol) -> bool {
+    s.signature.trim_start().starts_with('+')
+}
+
+impl<'a> Methods<'a> {
+    pub(super) fn new(inv: &'a Inventory, parent: &HashMap<&'a str, &'a str>) -> Self {
+        let mut out = Self::default();
+        let mut names = HashMap::new();
+        for f in inv.files.iter().filter(|f| f.language == "Objective-C") {
+            for s in &f.symbols {
+                match s.kind.as_str() {
+                    "class" => {
+                        out.classes.insert(s.name.as_str());
+                        names.insert(s.id.as_str(), s.name.as_str());
+                    }
+                    "method" => out
+                        .methods
+                        .entry(s.qualified_name.as_str())
+                        .or_default()
+                        .push(s),
+                    _ => {}
+                }
+            }
+        }
+        for (id, name) in &names {
+            if let Some(base) = parent.get(id).and_then(|p| names.get(p)) {
+                let supers = out.supers.entry(*name).or_default();
+                if !supers.contains(base) {
+                    supers.push(base);
+                }
+            }
+        }
+        for supers in out.supers.values_mut() {
+            supers.sort_unstable();
+        }
+        out
+    }
+
+    /// The method answering `selector` on `class`, or on the nearest
+    /// superclass that declares it, on the requested side. Several answers at
+    /// the same distance narrow to the one in the caller's file, or to none.
+    /// The flag reports an inherited method.
+    fn lookup(
+        &self,
+        class: &str,
+        selector: &str,
+        class_side: bool,
+        file: &str,
+    ) -> Option<(&'a Symbol, bool)> {
+        let mut level = vec![class];
+        let mut seen = HashSet::from([class]);
+        for depth in 0..32 {
+            let mut found: Vec<&'a Symbol> = level
+                .iter()
+                .filter_map(|c| self.methods.get(format!("{c}.{selector}").as_str()))
+                .flatten()
+                .copied()
+                .filter(|s| class_method(s) == class_side)
+                .collect();
+            if !found.is_empty() {
+                found.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+                found.dedup_by(|a, b| a.id == b.id);
+                let target = match found[..] {
+                    [one] => Some(one),
+                    _ => {
+                        let mut local = found.iter().filter(|s| s.file_path == file);
+                        match (local.next(), local.next()) {
+                            (Some(one), None) => Some(*one),
+                            _ => None,
+                        }
+                    }
+                };
+                return target.map(|s| (s, depth > 0));
+            }
+            level = level
+                .iter()
+                .filter_map(|c| self.supers.get(c))
+                .flatten()
+                .copied()
+                .filter(|c| seen.insert(*c))
+                .collect();
+            if level.is_empty() {
+                break;
+            }
+        }
+        None
+    }
+}
+
+impl Calls<'_> {
+    /// The message facts of this source file, parsed on first use. `None`
+    /// when the file cannot be parsed in time: its sends then get no edge and
+    /// the parse failure is recorded.
+    fn objc_facts(&self) -> Option<&Facts> {
+        self.objc
+            .get_or_init(|| {
+                let source = String::from_utf8_lossy(&self.source.content);
+                match crate::syntax::objc::facts(self.source, &source, self.scope_timeout) {
+                    Ok(facts) => Some(facts),
+                    Err(mut d) => {
+                        d.effect_on_semantic_completeness = "relation-phase scope parse failed; Objective-C message sends in this file get no edge".into();
+                        self.scope_failures
+                            .borrow_mut()
+                            .entry(self.source.path.clone())
+                            .or_insert(d);
+                        None
+                    }
+                }
+            })
+            .as_ref()
+    }
+
+    /// Bind each message send inside `range` of `from` by its receiver and
+    /// full selector.
+    pub(in crate::edges) fn objc_messages(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        range: std::ops::Range<usize>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        if is_type(from) || !matches!(from.kind.as_str(), "function" | "method") {
+            return;
+        }
+        let Some(facts) = self.objc_facts() else {
+            return;
+        };
+        for send in facts.sends_in(range) {
+            let at = send.first.start;
+            let (class, class_side, confidence, reason) = match &send.receiver {
+                Receiver::SelfRef => {
+                    let Some((class, class_side)) = facts.method(at) else {
+                        continue;
+                    };
+                    (
+                        class,
+                        class_side,
+                        0.9_f64,
+                        "message to self resolved to the enclosing class",
+                    )
+                }
+                Receiver::Name(name) => match facts.binding(name, at) {
+                    Some((Some(class), true)) => (
+                        class,
+                        false,
+                        0.83,
+                        "message to a typed parameter resolved to an instance method of its class",
+                    ),
+                    Some((Some(class), false)) => (
+                        class,
+                        false,
+                        0.85,
+                        "message to a typed variable resolved to an instance method of its class",
+                    ),
+                    Some((None, _)) => continue,
+                    None if idx.objc.classes.contains(name.as_str()) => (
+                        name.as_str(),
+                        true,
+                        0.82,
+                        "message to a class name resolved to its class method",
+                    ),
+                    None => continue,
+                },
+                Receiver::Other => continue,
+            };
+            let Some((to, inherited)) =
+                idx.objc
+                    .lookup(class, &send.selector, class_side, &from.file_path)
+            else {
+                continue;
+            };
+            if to.id == from.id {
+                continue;
+            }
+            let (confidence, reason) = if inherited {
+                (
+                    confidence.min(0.8),
+                    format!("{reason} (inherited from a superclass)"),
+                )
+            } else {
+                (confidence, reason.to_owned())
+            };
+            let scope = if from.file_path == to.file_path {
+                "file"
+            } else {
+                "module"
+            };
+            let mut r = resolved_call(from, to, confidence, &reason, scope, "type_inferred");
+            let receiver = match &send.receiver {
+                Receiver::SelfRef => "self",
+                Receiver::Name(name) => name.as_str(),
+                Receiver::Other => "",
+            };
+            evidence(
+                &mut r,
+                from,
+                "call_site",
+                &format!("{receiver}.{}", send.selector),
+            );
+            if let Some(output) = self.sites {
+                let first = send.selector.split(':').next().unwrap_or_default();
+                output.token(&r, first, at);
+            }
+            emit(r);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{File, Inventory};
+
+    /// The CALLS edges between the given files' symbols, by qualified name
+    /// and, for a method, its side.
+    fn calls(files: &[(&str, &str)]) -> Vec<(String, String)> {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            full: true,
+            files: files
+                .iter()
+                .map(|(path, text)| File {
+                    path: (*path).into(),
+                    language: "Objective-C".into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        let names: std::collections::HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| {
+                let side = match s.kind.as_str() {
+                    "method" if super::class_method(s) => "+",
+                    "method" => "-",
+                    _ => "",
+                };
+                (s.id.clone(), format!("{side}{}", s.qualified_name))
+            })
+            .collect();
+        let mut out = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                if let (Some(from), Some(to)) = (names.get(&r.from_id), names.get(&r.to_id)) {
+                    out.push((from.clone(), to.clone()));
+                }
+            }
+        });
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn pairs(want: &[(&str, &str)]) -> Vec<(String, String)> {
+        let mut want: Vec<_> = want
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect();
+        want.sort();
+        want
+    }
+
+    const ONE_FILE: &str = "#import <Foundation/Foundation.h>
+@interface Cache : NSObject
+@end
+@implementation Cache
+- (void)refresh { }
++ (void)refresh { }
+- (void)moveLayout:(int)a intoGroupType:(int)b {}
+- (void)moveLayout:(int)a intoOther:(int)b {}
+- (void)rec { [self rec]; }
+@end
+void classSend(void) { [Cache refresh]; }
+void instSend(Cache *c) { [c refresh]; }
+void selA(Cache *c) { [c moveLayout:1 intoGroupType:2]; }
+void selB(Cache *c) { [c moveLayout:1 intoOther:2]; }
+";
+
+    #[test]
+    fn sends_bind_by_side_and_full_selector_in_one_file() {
+        assert_eq!(
+            calls(&[("C.m", ONE_FILE)]),
+            pairs(&[
+                ("classSend", "+Cache.refresh"),
+                ("instSend", "-Cache.refresh"),
+                ("selA", "-Cache.moveLayout:intoGroupType:"),
+                ("selB", "-Cache.moveLayout:intoOther:"),
+            ])
+        );
+    }
+
+    #[test]
+    fn sends_bind_across_a_header_and_an_implementation() {
+        let header = "#import <Foundation/Foundation.h>
+@interface Cache : NSObject
++ (void)refresh;
+- (void)refresh;
+- (void)moveLayout:(int)a intoGroupType:(int)b;
+- (void)moveLayout:(int)a intoOther:(int)b;
+@end
+@interface Sub : Cache
+@end
+";
+        let implementation = "#import \"Cache.h\"
+void classHelper(void) {}
+void instHelper(void) {}
+@implementation Cache
+- (void)refresh { instHelper(); }
++ (void)refresh { classHelper(); }
+- (void)moveLayout:(int)a intoGroupType:(int)b {}
+- (void)moveLayout:(int)a intoOther:(int)b {}
+@end
+void user(Cache *c) { [Cache refresh]; [c refresh]; }
+";
+        let user = "#import \"Cache.h\"
+void selA(Cache *c) { [c moveLayout:1 intoGroupType:2]; }
+void selB(Cache *c) { [c moveLayout:1 intoOther:2]; }
+void inherited(Sub *s) { [s refresh]; [Sub refresh]; }
+";
+        assert_eq!(
+            calls(&[
+                ("Cache.h", header),
+                ("Cache.m", implementation),
+                ("Use.m", user)
+            ]),
+            pairs(&[
+                ("+Cache.refresh", "classHelper"),
+                ("-Cache.refresh", "instHelper"),
+                ("user", "+Cache.refresh"),
+                ("user", "-Cache.refresh"),
+                ("selA", "-Cache.moveLayout:intoGroupType:"),
+                ("selB", "-Cache.moveLayout:intoOther:"),
+                ("inherited", "-Cache.refresh"),
+                ("inherited", "+Cache.refresh"),
+            ])
+        );
+    }
+
+    #[test]
+    fn self_binds_on_the_side_of_the_enclosing_method() {
+        let src = "@implementation Cache
+- (void)reload { }
++ (void)reload { }
+- (void)instance { [self reload]; }
++ (void)shared { [self reload]; }
+@end
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[
+                ("-Cache.instance", "-Cache.reload"),
+                ("+Cache.shared", "+Cache.reload"),
+            ])
+        );
+    }
+
+    #[test]
+    fn undecidable_receivers_and_missing_sides_get_no_edge() {
+        let src = "@implementation Cache
+- (void)onlyInstance { }
++ (void)onlyClass { }
+- (void)go { [super onlyInstance]; }
+@end
+void wrongSide(Cache *c) { [Cache onlyInstance]; [c onlyClass]; }
+void untyped(id o) { [o onlyInstance]; }
+void shadowed(void) { NSString *Cache = nil; [Cache onlyClass]; }
+void unknownClass(void) { [Other onlyClass]; }
+void chained(void) { [[Cache alloc] onlyInstance]; }
+void prefix(Cache *c) { [c onlyInstance:1]; }
+";
+        assert_eq!(calls(&[("C.m", src)]), pairs(&[]));
+    }
+
+    #[test]
+    fn a_selector_two_files_implement_binds_only_to_the_callers_own() {
+        let a = "@implementation Cache\n+ (void)refresh { }\n@end\nvoid local(void) { [Cache refresh]; }\n";
+        let b = "@implementation Cache\n+ (void)refresh { }\n@end\n";
+        let user = "void other(void) { [Cache refresh]; }\n";
+        assert_eq!(
+            calls(&[("A.m", a), ("B.m", b), ("U.m", user)]),
+            pairs(&[("local", "+Cache.refresh")])
+        );
+    }
+}

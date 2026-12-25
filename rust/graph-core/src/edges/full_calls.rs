@@ -8,6 +8,7 @@ mod hierarchy;
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
 mod nominal;
+mod objc;
 mod python_calls;
 mod receivers;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
+    objc: objc::Methods<'a>,
 }
 
 fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {

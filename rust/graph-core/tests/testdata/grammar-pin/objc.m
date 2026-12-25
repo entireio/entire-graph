@@ -3,7 +3,7 @@
 // pin: function helper
 // pin: interface Shape
 // pin: method Circle.area
-// pin: method Circle.initWithRadius
+// pin: method Circle.initWithRadius:
 // pin: method Circle.unit
 #import <Foundation/Foundation.h>
 
