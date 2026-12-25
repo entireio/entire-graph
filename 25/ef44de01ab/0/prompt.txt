@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bvke80sxr</task-id>
+<tool-use-id>toolu_014KnFhhWLBKMuyVLoJ82asR</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/944156ee-6a34-41b5-955a-77b9d84a78bf/tasks/bvke80sxr.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bsbl13qd2</task-id>
+<tool-use-id>toolu_015zfSRExkLSrFCGhTBEzcPQ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/944156ee-6a34-41b5-955a-77b9d84a78bf/tasks/bsbl13qd2.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll for agent review completion and gather findings" completed (exit code 0)</summary>
+</task-notification>
