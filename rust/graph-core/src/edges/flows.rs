@@ -696,6 +696,18 @@ impl<'a> Pending<'a> {
         }
         pending
     }
+    // Cached frames carry the previous inventory's ordinals. Both endpoints
+    // are stable IDs, so inserting or deleting a preceding path is harmless.
+    pub fn reposition(&self, index: usize, r: &mut Relation) {
+        let mut last = index;
+        for id in [&r.from_id, &r.to_id] {
+            if let Some(&other) = self.files.get(id.as_str()) {
+                last = last.max(other);
+            }
+        }
+        r.flow_file = last + 1;
+    }
+
     pub fn add(
         &mut self,
         index: usize,

@@ -1,5 +1,6 @@
 use super::*;
 mod declared;
+mod positions;
 pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
@@ -380,11 +381,23 @@ impl<'a> Calls<'a> {
             let name: String = cap[1].split_whitespace().collect();
             let (choice, _) = self.receiver_types(self.source, from, &name);
             choice.emit_constructor(|to, confidence, reason, resolution| {
-                if !seen.insert(&to.id) {
+                let first = seen.insert(&to.id);
+                if !first && self.sites.is_none() {
                     return;
                 }
                 let mut edge = resolved_call(from, to, confidence, reason, "module", resolution);
                 edge.kind = "CONSTRUCTS".into();
+                if let Some(output) = self.sites {
+                    let terminal = name.rsplit('.').next().unwrap();
+                    output.token(
+                        &edge,
+                        terminal,
+                        offset + cap.get(1).unwrap().end() - terminal.len(),
+                    );
+                }
+                if !first {
+                    return;
+                }
                 if full {
                     let line = self.line_starts.partition_point(|&start| start <= site);
                     edge.evidence.push(Evidence::new(
@@ -502,6 +515,9 @@ impl<'a> Calls<'a> {
                 "import_resolved",
             );
             self.call_site(&mut r, None, &format!("{}.{}", &c[1], &c[2]));
+            if let Some(output) = self.sites {
+                output.token(&r, &c[2], c.get(2).unwrap().start());
+            }
             emit(r);
         }
     }
@@ -558,6 +574,15 @@ impl<'a> Calls<'a> {
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();
+        let mut positions = self
+            .sites
+            .map(|output| positions::Positions::new(output, &stripped, block, offset, from));
+        let mut first = |key, c: &regex::Captures<'_>| {
+            if let Some(positions) = &mut positions {
+                positions.push(key, c);
+            }
+            seen.insert(key)
+        };
         let capture = |open: usize| {
             self.py
                 .as_ref()?
@@ -676,13 +701,17 @@ impl<'a> Calls<'a> {
                             arg_open: Some(open),
                             resolved: true,
                         };
-                        emit(site.call(
+                        let relation = site.call(
                             from,
                             to,
                             0.84,
                             "receiver call resolved through imported module path",
                             "import_resolved",
-                        ));
+                        );
+                        if let Some(output) = self.sites {
+                            output.token(&relation, method, offset + c.get(2).unwrap().start());
+                        }
+                        emit(relation);
                     }
                     continue;
                 }
@@ -694,7 +723,7 @@ impl<'a> Calls<'a> {
             // just because the importing alias has that class's name.
             let required = commonjs(receiver);
             if required && self.commonjs_visible(receiver, offset + raw.start()) {
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     object_calls.push(Site {
                         receiver,
                         method,
@@ -715,7 +744,7 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
-                    || seen.insert((receiver, method, capture(open))))
+                    || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
                     receiver,
@@ -729,7 +758,7 @@ impl<'a> Calls<'a> {
             for c in re!(r"\$(\w+)\s*\?->\s*(\w+)\s*\(").captures_iter(&stripped) {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -745,7 +774,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -783,7 +812,7 @@ impl<'a> Calls<'a> {
                     continue;
                 }
                 if (!dart && vars.shadows.contains_key(receiver))
-                    || seen.insert((receiver, method, None))
+                    || first((receiver, method, None), &c)
                 {
                     calls.push(Site {
                         receiver,
@@ -800,7 +829,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -818,7 +847,7 @@ impl<'a> Calls<'a> {
                 if after.starts_with('=') && !after.starts_with("==") {
                     continue;
                 }
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -828,6 +857,12 @@ impl<'a> Calls<'a> {
                 }
             }
         }
+        let send = |call: &Site<'_>, edge: Relation, emit: &mut dyn FnMut(Relation)| {
+            if let Some(positions) = &positions {
+                positions.record(self, call, &edge, true);
+            }
+            emit(edge);
+        };
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
@@ -883,7 +918,12 @@ impl<'a> Calls<'a> {
                 _ => None,
             });
             if let Some((to, score, reason, resolution)) = target {
-                emit(call.call(from, to, score, reason, resolution));
+                let edge = call.call(from, to, score, reason, resolution);
+                if let Some(positions) = &positions {
+                    // Only the first argument list was resolved for an overload.
+                    positions.record(self, call, &edge, resolution != "type_inferred");
+                }
+                emit(edge);
                 call.resolved = true;
             }
         }
@@ -1047,7 +1087,7 @@ impl<'a> Calls<'a> {
                     .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
                 if let (Some(to), None) = (candidates.next(), candidates.next()) {
                     if to.id != from.id {
-                        emit(call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"));
+                        send(call, call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"), emit);
                         call.resolved = true;
                         continue;
                     }
@@ -1070,13 +1110,17 @@ impl<'a> Calls<'a> {
                 if resolved.is_none() && idx.interfaces.contains(container) {
                     let targets = idx.implementations(container, call.method, None);
                     for &to in targets.iter().filter(|to| to.id != from.id) {
-                        emit(call.call(
-                            from,
-                            to,
-                            confidence.min(0.7),
-                            INTERFACE_IMPL,
-                            "type_inferred",
-                        ));
+                        send(
+                            call,
+                            call.call(
+                                from,
+                                to,
+                                confidence.min(0.7),
+                                INTERFACE_IMPL,
+                                "type_inferred",
+                            ),
+                            emit,
+                        );
                     }
                     if !targets.is_empty() {
                         call.resolved = true;
@@ -1103,7 +1147,11 @@ impl<'a> Calls<'a> {
                 inherited_reason = format!("{reason} (inherited from a base type)");
                 reason = &inherited_reason;
             }
-            emit(call.call(from, method, confidence, reason, "type_inferred"));
+            send(
+                call,
+                call.call(from, method, confidence, reason, "type_inferred"),
+                emit,
+            );
             if matches!(
                 from.language.as_str(),
                 "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
@@ -1111,13 +1159,17 @@ impl<'a> Calls<'a> {
             {
                 for to in idx.implementations(container, call.method, Some(method)) {
                     if to.id != from.id {
-                        emit(call.call(
-                            from,
-                            to,
-                            confidence.min(0.7),
-                            INTERFACE_IMPL,
-                            "type_inferred",
-                        ));
+                        send(
+                            call,
+                            call.call(
+                                from,
+                                to,
+                                confidence.min(0.7),
+                                INTERFACE_IMPL,
+                                "type_inferred",
+                            ),
+                            emit,
+                        );
                     }
                 }
             }
@@ -1126,13 +1178,17 @@ impl<'a> Calls<'a> {
                     .implementation(container, call.method)
                     .filter(|s| s.id != method.id)
                 {
-                    emit(call.call(
-                        from,
-                        imp,
-                        confidence.min(0.72),
-                        UNIQUE_IMPL,
-                        "type_inferred",
-                    ))
+                    send(
+                        call,
+                        call.call(
+                            from,
+                            imp,
+                            confidence.min(0.72),
+                            UNIQUE_IMPL,
+                            "type_inferred",
+                        ),
+                        emit,
+                    )
                 }
             }
             call.resolved = true
@@ -1169,7 +1225,7 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                emit(call.call(from,method,0.64,"TypeScript receiver call matched unique same-file method on caller inheritance chain","name_only"));
+                send(call, call.call(from,method,0.64,"TypeScript receiver call matched unique same-file method on caller inheritance chain","name_only"), emit);
             }
         }
         // The Go scanner merges generic parenthesized calls with Perl's
@@ -1183,13 +1239,17 @@ impl<'a> Calls<'a> {
                     .filter(|s| matches!(s.kind.as_str(), "function" | "method"));
                 if let (Some(to), None) = (targets.next(), targets.next()) {
                     if to.id != from.id {
-                        emit(call.call(
-                            from,
-                            to,
-                            0.68,
-                            "Perl receiver call matched globally unique subroutine name",
-                            "name_only",
-                        ))
+                        send(
+                            call,
+                            call.call(
+                                from,
+                                to,
+                                0.68,
+                                "Perl receiver call matched globally unique subroutine name",
+                                "name_only",
+                            ),
+                            emit,
+                        )
                     }
                 }
             }
@@ -1234,13 +1294,17 @@ impl<'a> Calls<'a> {
                 .and_then(|m| m.get(call.method))
             {
                 if to.id != from.id {
-                    emit(call.call(
-                        from,
-                        to,
-                        0.84,
-                        "receiver call resolved through imported module path",
-                        "import_resolved",
-                    ));
+                    send(
+                        call,
+                        call.call(
+                            from,
+                            to,
+                            0.84,
+                            "receiver call resolved through imported module path",
+                            "import_resolved",
+                        ),
+                        emit,
+                    );
                 }
                 continue;
             }
@@ -1273,7 +1337,9 @@ impl<'a> Calls<'a> {
             }
             if from.language == "TypeScript" && binding.external_package() {
                 for module in &binding.raw {
-                    external(from, module, call.method, &call.detail(), emit);
+                    external(from, module, call.method, &call.detail(), &mut |edge| {
+                        send(call, edge, emit)
+                    });
                 }
                 continue;
             }
@@ -1322,25 +1388,31 @@ impl<'a> Calls<'a> {
                         "import_resolved",
                     );
                     r.relation_scope = "module".into();
-                    emit(r)
+                    send(call, r, emit)
                 }
             }
             if !found && count == 1 {
-                emit(call.call(
-                    from,
-                    single.unwrap(),
-                    0.84,
-                    "receiver call resolved through imported module path",
-                    "import_resolved",
-                ));
+                send(
+                    call,
+                    call.call(
+                        from,
+                        single.unwrap(),
+                        0.84,
+                        "receiver call resolved through imported module path",
+                        "import_resolved",
+                    ),
+                    emit,
+                );
             } else if !found {
                 for module in &binding.raw {
-                    external(from, module, call.method, &call.detail(), emit)
+                    external(from, module, call.method, &call.detail(), &mut |edge| {
+                        send(call, edge, emit)
+                    })
                 }
             }
         }
         if matches!(from.kind.as_str(), "function" | "method") {
-            self.accesses(idx, from, &stripped, &vars, emit)
+            self.accesses(idx, from, &stripped, offset, &vars, emit)
         }
     }
 
@@ -1387,6 +1459,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         vars: &Variables,
         emit: &mut dyn FnMut(Relation),
     ) {
@@ -1397,6 +1470,7 @@ impl<'a> Calls<'a> {
             |ty| self.nearest(idx, from, ty, None),
             |container, name| idx.fields.get(container).and_then(|m| m.get(name)).copied(),
             emit,
+            self.sites.map(|output| (output, offset)),
         );
     }
 
@@ -1559,8 +1633,10 @@ impl<'a> Index<'a> {
         nearest: impl Fn(&str) -> Option<&'a Symbol>,
         lookup: impl Fn(&str, &str) -> Option<&'b Symbol>,
         emit: &mut dyn FnMut(Relation),
+        sites: Option<(&scip::Sites<'_>, usize)>,
     ) {
         let mut seen = HashSet::new();
+        let python = (sites.is_some() && from.language == "Python").then(|| python::mask(block));
         for c in re!(r"(&?)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)")
             .captures_iter(block)
         {
@@ -1603,7 +1679,11 @@ impl<'a> Index<'a> {
             } else {
                 "READS_FIELD"
             };
-            if field.id == from.id || !seen.insert((kind, &field.id)) {
+            if field.id == from.id {
+                continue;
+            }
+            let first = seen.insert((kind, &field.id));
+            if !first && sites.is_none() {
                 continue;
             }
             let mut r = resolved_call(
@@ -1615,6 +1695,20 @@ impl<'a> Index<'a> {
                 "type_inferred",
             );
             r.kind = kind.into();
+            if let Some((output, offset)) = sites {
+                let token = c.get(3).unwrap();
+                let start = offset + token.start();
+                if (from.source_start_byte..from.source_end_byte).contains(&start)
+                    && python
+                        .as_ref()
+                        .is_none_or(|mask| mask.get(token.range()) == Some(name))
+                {
+                    output.token(&r, name, start);
+                }
+            }
+            if !first {
+                continue;
+            }
             evidence(&mut r, from, "field_access", &format!("{receiver}.{name}"));
             emit(r);
         }

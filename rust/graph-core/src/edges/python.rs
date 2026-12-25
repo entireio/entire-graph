@@ -131,10 +131,30 @@ impl Calls<'_> {
 }
 
 impl Calls<'_> {
+    // Only a real selector at this opening parenthesis can supply
+    // a measured module call. A class-body scan uses synthetic text.
+    pub(super) fn python_selector_site<'a>(
+        &'a self,
+        from: Option<&Symbol>,
+        offset: usize,
+        capture: &regex::Captures<'_>,
+        name: &str,
+    ) -> Option<(&'a str, usize)> {
+        self.sites?;
+        if from.is_some_and(|s| s.kind == "class") {
+            return None;
+        }
+        let owner = from.map_or("", |s| s.id.as_str());
+        let open = offset + capture.get(0)?.end() - 1;
+        let (_, module) = self.py.as_ref()?.imported_receiver(owner, open)?;
+        Some((module, offset + capture.get(1)?.end() - name.len()))
+    }
+
     /// Dotted module calls use a strict match, independent of the bare-name
     /// matcher. A matching module may be a file or a package initializer.
     pub fn dotted(&self, from: Option<&Symbol>, source: &str, emit: &mut dyn FnMut(Relation)) {
         let mut names = BTreeMap::<&str, BTreeSet<String>>::new();
+        let mut sites = self.sites.map(|_| HashMap::<String, scip::Tokens>::new());
         let calls = re!(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)+)\s*\(");
         for c in calls.captures_iter(source) {
             let mut pieces = c.get(1).unwrap().as_str().split('.').map(str::trim);
@@ -155,6 +175,7 @@ impl Calls<'_> {
                 continue;
             }
             let tail = pieces.collect::<Vec<_>>().join("/");
+            let measured = self.python_selector_site(from, 0, &c, name);
             if tail.is_empty() {
                 if self
                     .py
@@ -164,7 +185,11 @@ impl Calls<'_> {
                     continue;
                 }
                 if let Some(target) = self.python_forwarded(bound, name) {
-                    emit(self.python_module_call(from, target, name));
+                    let edge = self.python_module_call(from, target, name);
+                    if let (Some(output), Some((_, site))) = (self.sites, measured) {
+                        output.token(&edge, name, site);
+                    }
+                    emit(edge);
                     continue;
                 }
             }
@@ -200,10 +225,14 @@ impl Calls<'_> {
                 if !rebound && module == alias && tail.is_empty() {
                     continue;
                 }
+                let visible = measured.filter(|(spec, _)| bases.len() == 1 || *spec == module);
                 let mut module = module.replace('.', "/");
                 if !tail.is_empty() {
                     module.push('/');
                     module.push_str(&tail);
+                }
+                if let (Some(sites), Some((_, pos))) = (&mut sites, visible) {
+                    sites.entry(module.clone()).or_default().push(name, pos);
                 }
                 names.entry(name).or_default().insert(module);
             }
@@ -225,7 +254,19 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                emit(self.python_module_call(from, to, name));
+                let edge = self.python_module_call(from, to, name);
+                if let (Some(output), Some(sites)) = (self.sites, &sites) {
+                    for module in &modules {
+                        if path == module
+                            || path.strip_suffix(module).is_some_and(|p| p.ends_with('/'))
+                        {
+                            if let Some(tokens) = sites.get(module) {
+                                output.record(&edge, name, 0, tokens);
+                            }
+                        }
+                    }
+                }
+                emit(edge);
             }
         }
     }

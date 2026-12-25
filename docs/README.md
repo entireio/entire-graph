@@ -35,6 +35,7 @@ authoritative in `entire graph capabilities --json`.
 | [ADR 0003](adr/0003-working-tree-search-snapshot-cache.md) | Superseded clean-tree search-snapshot reuse decision |
 | [ADR 0004](adr/0004-working-tree-cache-security-boundary.md) | Working-tree cache security boundary |
 | [ADR 0005](adr/0005-verified-working-tree-reuse.md) | Verified reuse of committed search snapshots |
+| [RFD 0006](adr/0006-reference-positions.md) | Proposed phased rollout of measured SCIP reference positions and performance gates for agent use |
 
 Completed plans, superseded references, branch diaries, and point-in-time proof
 logs are listed in the [archive](archive/README.md). Archived documents are kept
