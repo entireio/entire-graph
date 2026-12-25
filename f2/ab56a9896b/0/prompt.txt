@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bygyudw6j</task-id>
+<tool-use-id>toolu_018byyc49oPUaGuLMx6eoXeu</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bygyudw6j.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 7d981341" completed (exit code 0)</summary>
+</task-notification>

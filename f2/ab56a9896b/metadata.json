@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "f2ab56a9896b",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact_scope_test.go",
+    "internal/cli/testdata/impact-scope/csharp/Model.cs",
+    "internal/cli/testdata/impact-scope/go/model.go",
+    "internal/cli/testdata/impact-scope/java-qualified/p/Customer.java",
+    "internal/cli/testdata/impact-scope/java-qualified/p/Order.java",
+    "internal/cli/testdata/impact-scope/java-qualified/q/Customer.java",
+    "internal/cli/testdata/impact-scope/java/Model.java",
+    "internal/cli/testdata/impact-scope/ts-constants/values.ts",
+    "internal/corpus/testdata/corpus/case-0634.golden",
+    "internal/corpus/testdata/corpus/case-1234.golden",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/syntax/field_types.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f2/ab56a9896b/0/metadata.json",
+      "transcript": "/f2/ab56a9896b/0/full.jsonl",
+      "compact_transcript": "/f2/ab56a9896b/0/transcript.jsonl",
+      "content_hash": "/f2/ab56a9896b/0/content_hash.txt",
+      "prompt": "/f2/ab56a9896b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 51163,
+    "cache_read_tokens": 10867998,
+    "output_tokens": 30895,
+    "api_call_count": 34
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "eb640a200d06243da570791f6309e92b6f8230af"
+  ]
+}
