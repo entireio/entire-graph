@@ -1,0 +1,25 @@
+<task-notification>
+<task-id>bru78zx22</task-id>
+<tool-use-id>toolu_01XYKKTXN71ctPncdY6HQW1H</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/04cef889-83ef-4279-81ed-fa602544f35e/tasks/bru78zx22.output</output-file>
+<status>completed</status>
+<summary>Background command "cd /Users/thomi/Projects/entire-graph/.entire/worktrees/trail-420-codex-3578-kotlin-object-shadow; source /tmp/t3578/env.sh; python3 scripts/graph-core.py test 2&gt;&amp;1 | grep -E "test result: ok. [1-9]|FAILED|Diff in|panicked|^error"; python3 scripts/graph-core.py build 2&gt;&amp;1 | grep -E "^error"; go build -o entire-graph ./cmd/entire-graph; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph; for g in '0[0-3]' '0[4-7]' '(08|09|10|11)' '1[2-5]'; do n=$(echo $g | tr -dc 0-9); go test ./internal/corpus -run "TestCorpus${g}\$" -count=1 -timeout 10m &gt; /tmp/t3578/corpusA-$n.log 2&gt;&amp;1; echo "$g: $(tail -1 /tmp/t3578/corpusA-$n.log)"; grep -h -- "    --- FAIL" /tmp/t3578/corpusA-$n.log; done 2&gt;&amp;1 | grep -v "^mise\|^Trust"; go test ./internal/corpus -run 'TestGapNotesStillHold|TestPlainPathMatchesGitPath' -count=1 -timeout 10m 2&gt;&amp;1 | tail -1; go test ./internal/sem -run 'Kotlin|TestProviderGoldenSnapshots|TestRust|Golden' -count=1 -timeout 10m 2&gt;&amp;1 | tail -1; for c in A_kotlin_object_shadow A_kotlin_object_shadow_local; do echo "== $c"; ./entire-graph edges --repo /tmp/t3578/$c --format ndjson 2&gt;/dev/null | python3 -I /tmp/t3578/bin/edges.py | grep -E "^(CALLS|USES_TYPE|PARAM_TYPE|IMPLEMENTS|EXTENDS)" | cut -d' ' -f1-4; done" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3578 (URGENT; head 73c788b6, green apart from two medium findings you left open as out of scope). Orchestrator's decision: they are IN. The cold reviewer found your fix is one positional shadow table with a collector per binding form, and that the two remaining forms are simply missing collectors; both leave a false exact edge to the object, which is this trail's whole point, and the owner's rule is that a trail delivers its whole intent with nothing known left wrong beside it:
+- Class properties named like an object: constructor `val`/`var` parameters (`class P(val Fallback: Other)`: a parameter, squarely in the intent; also its PARAM_TYPE type-use edge), body properties, and `this.Fallback` receivers: resolve through the property's declared or inferred type, never to the object; no type-use edge to the object from the name.
+- A function or class type parameter named like an object (`fun <Fallback : Other> g(x: Fallback) = x.icon()`): the name is the type parameter in its scope, not the object.
+Add a collector for each, tests for each (shadowed: exactly one edge to the variable's type or none when it cannot be inferred; unshadowed control keeps its edge; a subclass reading an inherited property of that name; a property shadowed again by a local), and run each case END TO END through the built binary from files on disk as well as in unit tests (a helper-only test is not evidence: another trail today passed its unit test while the shipped binary was still wrong). Update "This change covers" (plain prose, no Graph output). Corpus goldens by cause if they move. Merge `origin/main` only on conflict; no `IdentityRevision` change. Resolve both findings naming the commit; stay until green (all checks passed, 0 open findings, three gating agents false, no conflict).
+Report (at most 10 lines): RESULT; head; the two collectors and tests; which tests run end to end; findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>bumfbh4p1</task-id>
+<tool-use-id>toolu_01E4feEHJh7K3y7FVgNyWzrk</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/04cef889-83ef-4279-81ed-fa602544f35e/tasks/bumfbh4p1.output</output-file>
+<status>completed</status>
+<summary>Background command "cd /Users/thomi/Projects/entire-graph/.entire/worktrees/trail-420-codex-3578-kotlin-object-shadow; source /tmp/t3578/env.sh; python3 scripts/graph-core.py test 2&gt;&amp;1 | grep -E "test result: ok. [1-9]|FAILED|Diff in|panicked|^error"; python3 scripts/graph-core.py build 2&gt;&amp;1 | grep -E "^error"; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph; for g in '0[0-3]' '0[4-7]' '(08|09|10|11)' '1[2-5]'; do n=$(echo $g | tr -dc 0-9); go test ./internal/corpus -run "TestCorpus${g}\$" -count=1 -timeout 10m &gt; /tmp/t3578/corpusB-$n.log 2&gt;&amp;1; echo "$g: $(tail -1 /tmp/t3578/corpusB-$n.log)"; grep -h -- "    --- FAIL" /tmp/t3578/corpusB-$n.log; done 2&gt;&amp;1 | grep -v "^mise\|^Trust"; go test ./internal/corpus -count=1 -timeout 10m -run 'TestGapNotesStillHold|TestPlainPathMatchesGitPath|TestCorpusInventory|TestStoredFixturesAreDistinct' 2&gt;&amp;1 | tail -3; go test ./internal/sem -run 'Kotlin|TestProviderGoldenSnapshots|TestRust|Golden' -count=1 -timeout 10m 2&gt;&amp;1 | tail -1" completed (exit code 0)</summary>
+</task-notification>
