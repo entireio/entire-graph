@@ -657,6 +657,13 @@ impl<'a> Calls<'a> {
                     }
                 }
             }
+            // A qualified type, as in `val Fallback = b.Other`, names its own
+            // declaration, never a same-named type nearer the caller.
+            for s in vars.shadows.values_mut().flatten() {
+                if s.ty.contains('.') && !s.ty.contains(':') {
+                    s.ty = self.kotlin_qualified_type(&s.ty);
+                }
+            }
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();

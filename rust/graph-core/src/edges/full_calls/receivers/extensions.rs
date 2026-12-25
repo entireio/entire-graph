@@ -176,21 +176,30 @@ impl<'a> Calls<'a> {
             .unwrap_or_default()
     }
 
-    /// The indexed class a Kotlin extension's type-parameter receiver is
-    /// bounded by, as in `fun <T : Bound> T.f()`.
-    pub(super) fn kotlin_receiver_bound_class(
-        &self,
-        idx: &Index<'_>,
-        from: &Symbol,
-    ) -> Option<&'a Symbol> {
-        let ty = receiver(from)?;
-        let bound = self
-            .kotlin_scope_type_parameters(idx, from)?
-            .get(ty)?
-            .clone();
-        (!bound.is_empty())
-            .then(|| self.named(&bound).find(|s| is_type(s)))
-            .flatten()
+    /// The id of the one Kotlin type a qualified path names, as `b.Other`
+    /// for `object Other` in `package b` or `Outer.Inner` for a nested
+    /// class; empty, so unknown, when no declaration or several match.
+    pub(super) fn kotlin_qualified_type(&self, path: &str) -> String {
+        let path = path.split_whitespace().collect::<String>();
+        let short = path.rsplit('.').next().unwrap_or_default();
+        let package = |file: &str| {
+            let f = self.modules.file(file)?;
+            let content = std::str::from_utf8(&f.content).ok()?;
+            re!(r"(?m)^\s*package\s+([\w.]+)")
+                .captures(content)
+                .map(|c| c[1].to_owned())
+        };
+        let mut matches = self.named(short).filter(|s| {
+            s.language == "Kotlin"
+                && is_type(s)
+                && (s.qualified_name == path
+                    || package(&s.file_path)
+                        .is_some_and(|p| format!("{p}.{}", s.qualified_name) == path))
+        });
+        match (matches.next(), matches.next()) {
+            (Some(s), None) => s.id.clone(),
+            _ => String::new(),
+        }
     }
 
     /// A symbol by its id.
@@ -334,14 +343,13 @@ impl<'a> Calls<'a> {
             if let Some(ty) = receiver(from) {
                 // `fun <T : Bound> T.f()`: the receiver is the type parameter,
                 // known exactly only when its bound is an indexed class.
-                let bound_class = self.kotlin_receiver_bound_class(idx, from);
-                let parameter = self
+                let class = match self
                     .kotlin_scope_type_parameters(idx, from)
-                    .is_some_and(|scope| scope.contains_key(ty));
-                let class = if parameter {
-                    bound_class
-                } else {
-                    self.named(ty).find(|s| is_type(s))
+                    .and_then(|scope| scope.get(ty).cloned())
+                {
+                    Some(bound) if bound.is_empty() => None,
+                    Some(bound) => self.named(&bound).find(|s| is_type(s)),
+                    None => self.named(ty).find(|s| is_type(s)),
                 };
                 if let Some(t) = class {
                     owner = &t.id

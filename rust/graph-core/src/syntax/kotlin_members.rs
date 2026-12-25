@@ -119,7 +119,7 @@ fn init(n: Node, src: &[u8]) -> Init {
             let whole = text(n, src);
             match whole.rsplit('.').next().map(str::trim) {
                 Some(last) if path(whole) && capitalized(last) => Init::Reference {
-                    name: last.to_owned(),
+                    name: whole.split_whitespace().collect(),
                     qualified: true,
                 },
                 _ => Init::Unknown,
@@ -709,7 +709,8 @@ mod tests {
         assert_eq!(resolved_type(&members, get("Body"), &none), "Other");
         // A bare name is the constructor parameter of that name first.
         assert_eq!(resolved_type(&members, get("Alias"), &none), "Fallback");
-        assert_eq!(resolved_type(&members, get("Obj"), &none), "Fallback");
+        // A qualified reference keeps its path, resolved to one declaration later.
+        assert_eq!(resolved_type(&members, get("Obj"), &none), "ui.Fallback");
         for unknown in ["Lazy", "Getter", "Called"] {
             assert_eq!(
                 resolved_type(&members, get(unknown), &none),

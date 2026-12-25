@@ -485,8 +485,13 @@ fn type_parameter<'a>(
                 .all(|b| generics::binds(scopes, generics::At::Byte(b), name, assigned));
         }
     }
+    generics::binds(scopes, declared_at(f, s), name, assigned)
+}
+
+// Where `s` is declared: its name within its source range, else its row.
+fn declared_at(f: &File, s: &Symbol) -> generics::At {
     let (start, end) = (s.source_start_byte, s.source_end_byte);
-    let at = if start < end && end <= f.content.len() {
+    if start < end && end <= f.content.len() {
         let short = s.name.as_bytes();
         let offset = f.content[start..end]
             .windows(short.len().max(1))
@@ -494,8 +499,7 @@ fn type_parameter<'a>(
         generics::At::Byte(start + offset.unwrap_or(0))
     } else {
         generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
-    };
-    generics::binds(scopes, at, name, assigned)
+    }
 }
 
 // The source bytes of the bare uses of `name` in `text`, a slice of the
@@ -893,8 +897,28 @@ pub(crate) fn resolve_with_sites<'a>(
     }
 }
 
+// Whether `name` is a type parameter in scope at the Kotlin declaration `s`,
+// read from the file's generic scopes, parsed once per file on first use.
+fn kotlin_type_parameter(
+    f: &File,
+    s: &Symbol,
+    name: &str,
+    scopes: &mut Option<Vec<generics::Scope>>,
+) -> bool {
+    let scopes = scopes.get_or_insert_with(|| {
+        let scan = || generics::scopes(&f.path, &f.language, &f.content);
+        if let Some(facts) = &f.facts {
+            crate::model::file_facts(&facts.scopes, scan).to_vec()
+        } else {
+            scan().unwrap_or_default()
+        }
+    });
+    generics::binds(scopes, declared_at(f, s), name, false)
+}
+
 // Extension members have a second container, the type they extend.
 pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Relation)) {
+    let mut scopes = None;
     for s in &f.symbols {
         if !matches!(s.kind.as_str(), "function" | "method" | "property") {
             continue;
@@ -912,6 +936,14 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
             continue;
         };
         let name = c[1].split('<').next().unwrap().rsplit('.').next().unwrap();
+        // `fun <T : Bound> T.f()`, or `fun T.f()` in `class Box<T>`, extends
+        // the type parameter, never a repository type of its name.
+        if f.language == "Kotlin"
+            && !c[1].contains('.')
+            && kotlin_type_parameter(f, s, name, &mut scopes)
+        {
+            continue;
+        }
         let same = |t: &Symbol| t.name == name && t.language == s.language && is_type(t);
         let (target, res, score) = if let Some(t) = f.symbols.iter().find(|t| same(t)) {
             (t, "exact", 0.9)

@@ -4,6 +4,17 @@ use super::*;
 
 /// CALLS and type-use edges as "KIND from -> to", by qualified name.
 fn relations(sources: &[(&str, &str)]) -> Vec<String> {
+    let (all, names) = records(sources);
+    let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    all.iter()
+        .map(|r| format!("{} {} -> {}", r.kind, name(&r.from_id), name(&r.to_id)))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// CALLS and type-use relations, with each symbol id's qualified name.
+fn records(sources: &[(&str, &str)]) -> (Vec<Relation>, HashMap<String, String>) {
     let files = sources
         .iter()
         .map(|&(path, text)| File {
@@ -27,24 +38,18 @@ fn relations(sources: &[(&str, &str)]) -> Vec<String> {
         .flat_map(|f| &f.symbols)
         .map(|s| (s.id.clone(), s.qualified_name.clone()))
         .collect::<HashMap<_, _>>();
-    let mut out = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
     let mut add = |r: Relation| {
         if matches!(
             r.kind.as_str(),
             "CALLS" | "CONSTRUCTS" | "USES_TYPE" | "PARAM_TYPE" | "RETURNS_TYPE"
         ) {
-            let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
-            out.insert(format!(
-                "{} {} -> {}",
-                r.kind,
-                name(&r.from_id),
-                name(&r.to_id)
-            ));
+            out.push(r);
         }
     };
     crate::edges::resolve(&inv, &mut add);
     crate::edges::signature::resolve(&inv, &mut add);
-    out.into_iter().collect()
+    (out, names)
 }
 
 fn from<'a>(all: &'a [String], caller: &str) -> Vec<&'a str> {
@@ -772,4 +777,85 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
             "{caller}"
         );
     }
+}
+
+#[test]
+fn a_qualified_singleton_initializer_types_the_binding_by_its_own_declaration() {
+    let a = "package a\nobject Fallback {}\nobject Other { fun icon() = 1 }\nclass Thing { fun icon() = 4 }\nfun ref() { val Fallback = b.Other; Fallback.icon() }\nfun ctor() { val Fallback = b.Thing(); Fallback.icon() }\nfun near() { val Fallback = a.Other; Fallback.icon() }\nclass Prop {\n    val Fallback = b.Other\n    fun p() = Fallback.icon()\n}\nclass Outer {\n    object Inner { fun icon() = 5 }\n}\nobject Inner { fun icon() = 6 }\nfun nested() { val Fallback = Outer.Inner; Fallback.icon() }\nfun missing() { val Fallback = c.Other; Fallback.icon() }\n";
+    let b = "package b\nobject Other { fun icon() = 2 }\nclass Thing { fun icon() = 3 }\n";
+    let (all, names) = records(&[("a/A.kt", a), ("b/B.kt", b)]);
+    let icons = |caller: &str| {
+        let mut ids = all
+            .iter()
+            .filter(|r| r.kind == "CALLS" && names.get(&r.from_id).is_some_and(|n| n == caller))
+            .filter(|r| r.to_id.ends_with(".icon"))
+            .map(|r| r.to_id.as_str())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    // `b.Other` and `b.Thing()` name package b's declarations, never the
+    // same-named ones beside the caller; `a.Other` names its own.
+    for (caller, to) in [
+        ("ref", ":Kotlin:b/B.kt:method:Other.icon"),
+        ("ctor", ":Kotlin:b/B.kt:method:Thing.icon"),
+        ("near", ":Kotlin:a/A.kt:method:Other.icon"),
+        ("Prop.p", ":Kotlin:b/B.kt:method:Other.icon"),
+        ("nested", ":Kotlin:a/A.kt:method:Outer.Inner.icon"),
+    ] {
+        assert_eq!(icons(caller), [to], "{caller}");
+    }
+    // A path no declaration matches is of unknown type: no edge.
+    assert_eq!(icons("missing"), Vec::<&str>::new());
+}
+
+#[test]
+fn an_extension_on_a_type_parameter_is_contained_by_no_type_of_its_name() {
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nfun <Fallback : Other> Fallback.named() = icon()\nclass Box<Fallback : Other> {\n    fun Fallback.member() = icon()\n}\nfun Fallback.real() = icon()\n";
+    let mut inv = Inventory {
+        files: vec![File {
+            id: "file:A.kt".into(),
+            path: "A.kt".into(),
+            language: "Kotlin".into(),
+            content: source.into(),
+            ..Default::default()
+        }],
+        full: true,
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    let mut contains = Vec::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CONTAINS" && r.reason == "extension member declared on the receiver type" {
+            contains.push(format!("{} -> {}", r.from_id, r.to_id));
+        }
+    });
+    // Only the extension on the object itself is contained by it.
+    assert_eq!(
+        contains,
+        [":Kotlin:A.kt:class:Fallback -> :Kotlin:A.kt:function:real"]
+    );
+}
+
+#[test]
+fn a_receiver_less_call_in_an_extension_on_a_type_parameter_uses_its_bound() {
+    let a = "package ui\nfun <Fallback : Third> Fallback.ext() = only()\nfun Fallback.onObject() = only()\nfun <Fallback> Fallback.free() = only()\n";
+    let lib = "package ui\nobject Fallback { fun only() = 1 }\nclass Third { fun only() = 2 }\n";
+    let all = relations(&[("A.kt", a), ("Lib.kt", lib)]);
+    let calls = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS "))
+            .collect::<Vec<_>>()
+    };
+    // The receiver is the type parameter: its bound's method, never the
+    // object's. On the object itself, the object's; unbounded, neither.
+    assert_eq!(calls("ext"), ["CALLS ext -> Third.only"]);
+    assert_eq!(calls("onObject"), ["CALLS onObject -> Fallback.only"]);
+    assert!(
+        calls("free").iter().all(|r| !r.ends_with("Fallback.only")),
+        "{:?}",
+        calls("free")
+    );
 }

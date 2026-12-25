@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=59 relations=146 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=59 relations=145 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "TypeParameters.kt" Kotlin
 symbol Kotlin:TypeParameters.kt:class:Fallback 2-2 "object Fallback"
@@ -97,7 +97,6 @@ CONTAINS Kotlin:TypeParameters.kt:class:CtorWhere -> Kotlin:TypeParameters.kt:me
 CONTAINS Kotlin:TypeParameters.kt:class:CtorWhere -> Kotlin:TypeParameters.kt:method:CtorWhere.s exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Deeper -> Kotlin:TypeParameters.kt:class:Deepest exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Deepest -> Kotlin:TypeParameters.kt:method:Deepest.s exact 1 file/symbol
-CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:function:viaNamedBound exact 0.9 extension/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:method:Fallback.icon exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:GenericBase -> Kotlin:TypeParameters.kt:method:GenericBase.constructor exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:GenericSub -> Kotlin:TypeParameters.kt:method:GenericSub.sub exact 1 file/symbol
@@ -206,4 +205,4 @@ USES_TYPE Kotlin:TypeParameters.kt:method:CtorTwo.constructor -> Kotlin:TypePara
 USES_TYPE Kotlin:TypeParameters.kt:method:GenericBase.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:Holder.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
-records sha256 c28134de9918ad01fa799be896ab688a762c7206be056c94f337e91c93be0ae8
+records sha256 80f63735d33e08a4c43a302cff05f9be53200f64fbd5f19dee7038c134415515
