@@ -171,6 +171,11 @@ pub(crate) fn hidden(
     Some(out)
 }
 
+// Where a loop's body starts, from which its variable is in force.
+fn body_start(n: Node) -> usize {
+    n.field(b"body").map_or(n.end(), |b| b.start())
+}
+
 // An import, an export list or re-export, or `export default NAME`: module
 // statements that name bindings without reading them.
 fn declares_module_names(n: Node) -> bool {
@@ -526,16 +531,17 @@ impl Lang {
                         }
                     }
                 }
+                // The iterable is read before the loop variable exists.
                 b"enhanced_for_statement" => {
                     if let Some(name) = n.field(b"name") {
-                        bind(name, Level::Block, 0);
+                        bind(name, Level::Block, body_start(n));
                     }
                 }
                 b"try_with_resources_statement" => {
                     if let Some(list) = n.field(b"resources") {
                         for r in list.children() {
                             if let Some(name) = r.field(b"name") {
-                                bind(name, Level::Block, 0);
+                                bind(name, Level::Block, name.start());
                             }
                         }
                     }
@@ -566,7 +572,7 @@ impl Lang {
                 }
                 b"foreach_statement" => {
                     if let Some(left) = n.field(b"left") {
-                        bind(left, Level::Block, 0);
+                        bind(left, Level::Block, body_start(n));
                     }
                 }
                 _ => {}
@@ -693,6 +699,27 @@ function w() { return { LIMIT }; }\n";
         let l11 = uses_on(src, "LIMIT", &[11]);
         want.extend(&l11[..2]);
         want.sort();
+        assert_eq!(got, want);
+    }
+
+    // A loop variable is not in force in the iterable it ranges over, nor a
+    // resource in the resources before it.
+    #[test]
+    fn java_and_csharp_loop_variables_start_at_the_body() {
+        let java = "class Box {\n  static final int LIMIT = 3;\n  void e() {\n    for (int LIMIT : new int[]{LIMIT}) {\n      use(LIMIT);\n    }\n  }\n  void t() throws Exception {\n    try (Res a = open(LIMIT); Res LIMIT = open(2)) {\n      use(LIMIT);\n    }\n  }\n}\n";
+        let got = hidden_in("Java", "Box.java", java, "LIMIT");
+        let l4 = uses_on(java, "LIMIT", &[4]);
+        let l9 = uses_on(java, "LIMIT", &[9]);
+        let mut want = vec![l4[0], l9[1]];
+        want.extend(uses_on(java, "LIMIT", &[5, 10]));
+        want.sort();
+        assert_eq!(got, want);
+
+        let cs = "class Box {\n  const int LIMIT = 3;\n  void e() {\n    foreach (var LIMIT in new[] { LIMIT }) {\n      Use(LIMIT);\n    }\n  }\n}\n";
+        let got = hidden_in("C#", "Box.cs", cs, "LIMIT");
+        let l4 = uses_on(cs, "LIMIT", &[4]);
+        let mut want = vec![l4[0]];
+        want.extend(uses_on(cs, "LIMIT", &[5]));
         assert_eq!(got, want);
     }
 
