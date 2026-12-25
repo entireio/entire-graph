@@ -1,5 +1,5 @@
 fixture-archive v1
-file "TypeParameters.kt" 2131
+file "TypeParameters.kt" 2269
 package ui
 import lib.Bound
 import java.io.Closeable
@@ -53,6 +53,10 @@ class QualifiedCtor<Other> {
 fun <Fallback : Bound> Fallback.localWins(): Int {
     fun boundOnly() = 2
     return boundOnly()
+}
+fun <Fallback : Bound> Fallback.objectMember(): Int {
+    val o = object { fun boundOnly() = 3 }
+    return boundOnly() + o.boundOnly()
 }
 fun control() = Fallback.icon()
 

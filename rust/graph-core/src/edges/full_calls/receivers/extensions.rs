@@ -28,13 +28,32 @@ pub(super) fn field_type(s: &Symbol) -> Option<&str> {
         .next()?;
     (!ty.is_empty()).then_some(ty)
 }
-/// Names of functions a Kotlin body declares locally, which a receiver-less
-/// call of that name reaches before any receiver's member.
-pub(in crate::edges::full_calls) fn local_functions(block: &str) -> HashSet<&str> {
-    re!(r"\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)\s*\(")
-        .captures_iter(block)
-        .map(|c| c.get(1).unwrap().as_str())
-        .collect()
+/// Names of functions a Kotlin body declares directly in its own block, which
+/// a receiver-less call of that name reaches before any receiver's member.
+/// Members of a local class or object and functions inside a lambda are in
+/// a nested scope and do not count.
+pub(in crate::edges::full_calls) fn local_functions(block: &str) -> HashSet<String> {
+    let masked = resolver::masked(block);
+    let text = masked.as_bytes();
+    let mut depth = 0usize;
+    let mut out = HashSet::new();
+    let mut at = 0;
+    for c in re!(r"\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked) {
+        let start = c.get(0).unwrap().start();
+        // Brace depth at the declaration, counted from the body's start.
+        while at < start {
+            match text[at] {
+                b'{' => depth += 1,
+                b'}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            at += 1;
+        }
+        if depth == 1 {
+            out.insert(c[1].to_owned());
+        }
+    }
+    out
 }
 
 impl<'a> Calls<'a> {
@@ -355,11 +374,12 @@ impl<'a> Calls<'a> {
                 if let Some(t) = class {
                     owner = &t.id
                 }
+                // Computed once: a local function of a name is called in Kotlin.
+                let local = local_functions(block);
                 for name in resolver::scan_names(block, false, false, false).into_keys() {
                     // A bounded type-parameter receiver is known exactly: its
                     // bound decides before a same-named free target does.
-                    // A local function of that name is called in Kotlin.
-                    let bounded = bound_class.is_some() && !local_functions(block).contains(name);
+                    let bounded = bound_class.is_some() && !local.contains(name);
                     if name == from.name
                         || (!bounded && !self.targets(Some(from), name, false).is_empty())
                     {
