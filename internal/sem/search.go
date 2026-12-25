@@ -2997,9 +2997,13 @@ func preselectSearchFiles(
 		if scan := <-accented; grepErr == nil {
 			grepErr = scan.err
 			if pending := searchAccentPending(scan.paths, matches); grepErr == nil && len(pending) > 0 {
-				var accentMatches []string
-				accentMatches, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, source.commit, searchAccentTolerantPatterns(q), pending)
-				matches = append(matches, accentMatches...)
+				if patterns, complete := searchAccentTolerantPatterns(q); complete {
+					var accentMatches []string
+					accentMatches, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, source.commit, patterns, pending)
+					matches = append(matches, accentMatches...)
+				} else {
+					matches = append(matches, pending...)
+				}
 			}
 		}
 		if grepErr == nil {
@@ -3210,10 +3214,10 @@ func preselectSearchFiles(
 						pending = append(pending, filePath)
 					}
 				}
-				if grepErr == nil && len(pending) > 0 {
-					accented, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, "", searchAccentTolerantPatterns(q), pending)
+				if patterns, complete := searchAccentTolerantPatterns(q); grepErr == nil && len(pending) > 0 && complete {
+					accented, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, "", patterns, pending)
 				} else {
-					accented = nil
+					accented = pending
 				}
 				// Git confirmed a term in each; the matcher reads which.
 				for _, filePath := range accented {

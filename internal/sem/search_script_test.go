@@ -132,7 +132,7 @@ func TestSearchQueryNamedPaths(t *testing.T) {
 
 func TestSearchAccentTolerantPatternsSpellEveryAccent(t *testing.T) {
 	t.Parallel()
-	patterns := searchAccentTolerantPatterns(buildSearchQuery("impot"))
+	patterns, _ := searchAccentTolerantPatterns(buildSearchQuery("impot"))
 	if len(patterns) == 0 || !strings.Contains(patterns[0], "ô") || !strings.Contains(patterns[0], "Ô") {
 		t.Fatalf("patterns = %q", patterns)
 	}
@@ -147,7 +147,7 @@ func TestSearchAccentTolerantPatternsSpellEveryAccent(t *testing.T) {
 		}
 	}
 	// A letter without accented forms still matches in either case.
-	if patterns := searchAccentTolerantPatterns(buildSearchQuery("qualite")); len(patterns) == 0 || !strings.HasPrefix(patterns[0], "(q|Q)") {
+	if patterns, _ := searchAccentTolerantPatterns(buildSearchQuery("qualite")); len(patterns) == 0 || !strings.HasPrefix(patterns[0], "(q|Q)") {
 		t.Errorf("patterns = %q", patterns)
 	}
 }

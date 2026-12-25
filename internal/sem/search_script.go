@@ -240,14 +240,16 @@ func searchQueryFoldsAccents(q searchQuery) bool {
 }
 
 // searchAccentFoldTerms returns the terms an accented spelling can stand
-// for: ASCII terms of two or more characters holding a letter, that the
-// caller wrote rather than ones inferred (abbreviations, inflections and
-// fragments weigh less than 1). `pi` names `pí`; a one-letter term (`x`)
-// would match nearly every accented file, so it gets no accent scan.
+// for: every ASCII term of two or more characters holding a letter that the
+// matcher compares with folded text, inflections included (`cafes` also
+// looks for `cafe`, which names `café`). An inferred abbreviation is matched
+// by identifier tokens, which are not folded, so it is left out. `pi` names
+// `pí`; a one-letter term (`x`) would match nearly every accented file, so it
+// gets no accent scan.
 func searchAccentFoldTerms(q searchQuery) []string {
 	var terms []string
 	for _, term := range q.terms {
-		if q.inferredAbbreviations[term] || q.weights[term] < 1 || len(term) < 2 || !asciiString(term) {
+		if q.inferredAbbreviations[term] || len(term) < 2 || !asciiString(term) {
 			continue
 		}
 		for index := 0; index < len(term); index++ {
@@ -270,9 +272,10 @@ var (
 // searchAccentFoldTerms term, that match the term in any case with any
 // accents on its letters: each letter may be written as an accented
 // precomposed letter that folds to it, and may be followed by combining marks.
-// Terms are taken in query order until the expressions would exceed
-// maxSearchGitAliasPatternBytes.
-func searchAccentTolerantPatterns(q searchQuery) []string {
+// complete is false when the expressions for every term would exceed
+// maxSearchGitAliasPatternBytes; the caller then admits every accented file
+// rather than confirm a term in it.
+func searchAccentTolerantPatterns(q searchQuery) (patterns []string, complete bool) {
 	searchLatinLetterVariantsOnce.Do(func() {
 		var marks []string
 		for _, literal := range searchLatinAccentLiterals() {
@@ -288,7 +291,6 @@ func searchAccentTolerantPatterns(q searchQuery) []string {
 		}
 		searchLatinMarkGroup = "(" + strings.Join(marks, "|") + ")*"
 	})
-	var patterns []string
 	bytes := 0
 	for _, term := range searchAccentFoldTerms(q) {
 		var pattern strings.Builder
@@ -306,11 +308,11 @@ func searchAccentTolerantPatterns(q searchQuery) []string {
 		}
 		bytes += pattern.Len() + 4 // include the -e argument and terminators
 		if bytes > maxSearchGitAliasPatternBytes {
-			break
+			return nil, false
 		}
 		patterns = append(patterns, pattern.String())
 	}
-	return patterns
+	return patterns, true
 }
 
 // searchAccentPending lists the accented files the term scan did not select.

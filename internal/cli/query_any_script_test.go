@@ -467,20 +467,23 @@ func TestQueryAccentFreeTermFindsDiffAttributedFile(t *testing.T) {
 	}
 }
 
-// A short accent-free term finds its accented name through Git's
-// preselection (--head) as through the full scan.
+// A short accent-free term, and an inflection of one, find the accented name
+// through Git's preselection (--head) as through the full scan.
 func TestQueryShortAccentFreeTermFindsAccentedName(t *testing.T) {
 	repo := newRiskScopeRepo(t, map[string]string{
-		"geometry.py":  "def pí():\n    return 3.14\n",
+		"geometry.py":  "def pí():\n    return 3.14\n\n\ndef café(order):\n    return order.coffee()\n",
 		"app/other.py": "def unrelated(value):\n    return value\n",
 	})
 	for _, head := range []bool{false, true} {
-		got, err := queryFirstResult(t, repo, head, "pi")
-		if err != nil {
-			t.Fatalf("query pi (head=%v): %v", head, err)
-		}
-		if got.SymbolName != "pí" || got.FilePath != "geometry.py" {
-			t.Errorf("query pi (head=%v): first result %s in %s, want pí in geometry.py", head, got.SymbolName, got.FilePath)
+		// A short term, and an inflection the query adds (cafes -> cafe).
+		for _, tc := range []struct{ query, symbol string }{{"pi", "pí"}, {"cafes", "café"}} {
+			got, err := queryFirstResult(t, repo, head, tc.query)
+			if err != nil {
+				t.Fatalf("query %s (head=%v): %v", tc.query, head, err)
+			}
+			if got.SymbolName != tc.symbol || got.FilePath != "geometry.py" {
+				t.Errorf("query %s (head=%v): first result %s in %s, want %s in geometry.py", tc.query, head, got.SymbolName, got.FilePath, tc.symbol)
+			}
 		}
 	}
 }
