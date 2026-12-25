@@ -170,14 +170,6 @@ fn r_declaration<'a>(n: Node, src: &'a [u8], chains: &mut RChains) -> Option<(Ki
     let mut path = Vec::new();
     let mut terminal = loop {
         if value.ty() != b"binary_operator" {
-            // `(function(x) x) -> f`: a right assignment needs the
-            // parentheses, since a function body extends over `->`.
-            while value.ty() == b"parenthesized_expression" {
-                match value.field(b"body") {
-                    Some(inner) if value.children().len() == 1 => value = inner,
-                    _ => break,
-                }
-            }
             break match value.ty() {
                 b"function_definition" => Some((Kind::Function, 0)),
                 b"call"
@@ -215,26 +207,6 @@ fn r_declaration<'a>(n: Node, src: &'a [u8], chains: &mut RChains) -> Option<(Ki
         chains.insert(key, terminal);
     }
     terminal.map(|(kind, _)| (kind, name))
-}
-
-// An S4 class or generic: `setClass("Name", ...)` or `setGeneric("name", ...)`,
-// optionally `methods::`-qualified, named by its first string argument.
-fn r_s4_declaration<'a>(n: Node, src: &'a [u8]) -> Option<(Kind, &'a [u8])> {
-    let kind = match references::r_callee(n, src)? {
-        b"setClass" => Kind::Class,
-        b"setGeneric" => Kind::Function,
-        _ => return None,
-    };
-    let (_, value) = references::r_arguments(n, src)
-        .into_iter()
-        .find(|(name, _)| {
-            name.is_none()
-                || name.as_deref() == Some(if kind == Kind::Class { "Class" } else { "name" })
-        })?;
-    if value.ty() != b"string" {
-        return None;
-    }
-    Some((kind, trim(value.child(b"string_content")?.text(src))))
 }
 
 // Go refines a class-like node by the first non-modifier word of its
@@ -777,8 +749,6 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             sql.as_ref().map(|(kind, name)| (*kind, name.as_slice()))
         } else if lang == Language::R && n.ty() == b"binary_operator" {
             r_declaration(n, src, &mut r_chains)
-        } else if lang == Language::R && n.ty() == b"call" {
-            r_s4_declaration(n, src)
         } else {
             declaration(n, src, lang, ctx.local || ctx.nested_let)
         };
@@ -850,11 +820,6 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             } else {
                 0
             };
-            let flags = if lang == Language::R && n.ty() == b"call" && kind == Function {
-                flags | R_GENERIC
-            } else {
-                flags
-            };
             let id = out.emit(n, kind, owner, name, flags);
             // Constructor parameters are members of the enclosing class.
             if lang == Language::Kotlin && n.ty() == b"primary_constructor" {
@@ -896,35 +861,10 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         }
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
     }
-    if lang == Language::R {
-        // A generic declared beside a function of the same name in the same
-        // (top-level) scope adds nothing, and keeps that function's identity
-        // unchanged. A function nested in another function is a local and
-        // replaces nothing at the top level.
-        let name = |r: &Row| &out.names[r.name..r.name + r.len];
-        let top = |r: &Row| r.kind == Function && r.flags & LOCAL == 0;
-        let functions: std::collections::HashSet<&[u8]> = out
-            .rows
-            .iter()
-            .filter(|r| top(r) && r.flags & R_GENERIC == 0)
-            .map(name)
-            .collect();
-        let shadowed: Vec<usize> = (0..out.rows.len())
-            .filter(|&i| {
-                let r = &out.rows[i];
-                top(r) && r.flags & R_GENERIC != 0 && functions.contains(name(r))
-            })
-            .collect();
-        for i in shadowed {
-            out.rows[i].flags |= SCOPE_ONLY;
-        }
-    }
     drop_scope_only(&mut out);
     out
 }
 const SCOPE_ONLY: u32 = 1 << 31;
-// An R function declared by `setGeneric`.
-const R_GENERIC: u32 = 1 << 29;
 
 // Drop rows that only scope their children, keeping each element span on
 // the row it belongs to as the indices shift.

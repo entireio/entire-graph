@@ -1,13 +1,10 @@
-stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
 languages R=semantic
 file "main.R" R
 file "util.R" R
-external external:import:stats import "stats"
 symbol R:main.R:function:run 3-5 "run <- function() { helper(1) }"
 symbol R:util.R:function:helper 1-3 "helper <- function(x) { x + 1 }"
 CALLS R:main.R:function:run -> R:util.R:function:helper name_only 0.68 workspace/symbol
 DEFINES file:main.R -> R:main.R:function:run exact 1 file/symbol
 DEFINES file:util.R -> R:util.R:function:helper exact 1 file/symbol
-IMPORTS file:main.R -> external:import:stats name_only 0.8 external/external
-IMPORTS file:main.R -> file:util.R import_resolved 0.95 module/file
-records sha256 20873491db1821279872452ecdebf8ebb8cea6eb8dfcfdf2ddac869828a94ba8
+records sha256 e3240f6221a6794df9d0a7c0b510d1b938de309ce37ced0a8ab3624c1421d416

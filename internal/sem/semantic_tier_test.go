@@ -69,8 +69,8 @@ func semanticTierEdgesNamed(t *testing.T, dir string, profile Profile, withFiles
 }
 
 // Each fixture gives the cross-file edge its language could not resolve
-// before: imports, R right-assigned functions and S4 classes, and Protocol
-// Buffers field types. Each also holds a case that must stay unresolved.
+// before: Protocol Buffers imports and field types. Each also holds a case
+// that must stay unresolved.
 func TestSemanticTierCrossFileEdges(t *testing.T) {
 	if !RustEngineEnabled() {
 		t.Skip("the semantic tier for these languages is provided by the Rust engine")
@@ -84,24 +84,6 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 		// Never emitted.
 		absent []string
 	}{
-		{
-			dir: "r",
-			calls: []string{
-				"R/main.R IMPORTS R/classes.R",
-				"R/main.R IMPORTS external:import:methods",
-				"run CONSTRUCTS Circle",
-				"run CALLS twice",
-				"run CALLS area",
-			},
-			full: []string{
-				"Circle EXTENDS Shape",
-				"Circle INHERITS Shape",
-			},
-			absent: []string{
-				// A function body extends over `->`: nothing is assigned.
-				"run CALLS not_a_function",
-			},
-		},
 		{
 			dir: "protobuf",
 			calls: []string{

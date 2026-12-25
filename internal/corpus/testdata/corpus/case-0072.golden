@@ -1,11 +1,9 @@
-stats files=4 parsed=4 symbols=11 relations=28 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=11 relations=25 partial_failures=0 completeness=ok
 languages R=semantic
 file "Upper.R" R
 file "helper.r" R
 file "main.r" R
 file "runme" R
-external external:import:dplyr import "dplyr"
-external external:import:stats import "stats"
 symbol R:Upper.R:function:upper_fn 1-3 "upper_fn <- function(x) { helper_fn(x) }"
 symbol R:helper.r:function:helper_fn 1-3 "helper_fn <- function(x) { x + 1 }"
 symbol R:main.r:function:arrow_fn 5-7 "arrow_fn <- function(x) { helper_fn(x) }"
@@ -39,10 +37,7 @@ DEFINES file:main.r -> R:main.r:function:outer_fn exact 1 file/symbol
 DEFINES file:main.r -> R:main.r:function:piped exact 1 file/symbol
 DEFINES file:main.r -> R:main.r:function:super_fn exact 1 file/symbol
 DEFINES file:runme -> R:runme:function:script_fn exact 1 file/symbol
-IMPORTS file:main.r -> external:import:dplyr name_only 0.8 external/external
-IMPORTS file:main.r -> external:import:stats name_only 0.8 external/external
-IMPORTS file:main.r -> file:helper.r import_resolved 0.95 module/file
 SIMILAR_TO R:Upper.R:function:upper_fn -> R:main.r:function:arrow_fn pattern 0.88 workspace/symbol
 SIMILAR_TO R:Upper.R:function:upper_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
 SIMILAR_TO R:main.r:function:arrow_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
-records sha256 5a41376dbcd57a608898d67b4465357dccf9e9660dfa02440349ed32411cf65f
+records sha256 3ec78b7a8dbc26c6bded892d733df3e63ad10ac011bb4dc24231a60599ff417d

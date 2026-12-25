@@ -353,34 +353,20 @@ adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
 `EMITS` for emitted events. Resolution uses source declarations and repository
 paths. External remappings, bytecode and ABI analysis are outside its scope.
 
-## R and Protocol Buffers
+## Protocol Buffers imports and types
 
-With the default Rust engine, R and Protocol Buffers read imports and
-cross-file references from each file's syntax tree:
-
-- R `library`, `require`, `requireNamespace` and `loadNamespace` import a
-  package as an `external:import:` target; a top-level `source` or
-  `sys.source` with a literal path imports the one file it names, relative to
-  the script's directory or an ancestor. A function assigned rightwards,
-  `(function(x) x) -> f`, is a symbol; without the parentheses the function
-  body extends over `->` and nothing is assigned. `setClass` declares an S4
-  class and `setGeneric` a function. `new("Class")` constructs the class,
-  `contains =` gives `EXTENDS` and `INHERITS`, and calls reach functions in
-  sourced files unless the caller declares or assigns the same name.
-- Protocol Buffers `import` reports its `external:import:` target as before
-  and, when the path names exactly one workspace file, relative to the
-  importing file or as an include path, `IMPORTS` to that file too. Field
-  types give `USES_TYPE`, and rpc request and response types `PARAM_TYPE` and
-  `RETURNS_TYPE`, resolved through package and nested-message scopes in the
-  file, its imports and their public imports. A type that only an import
-  outside the workspace could declare stays unresolved.
-
+With the default Rust engine, Protocol Buffers reads imports and type
+references from each file's syntax tree. An `import` reports its
+`external:import:` target and, when the path names exactly one workspace
+file, relative to the importing file or as an include path, `IMPORTS` to that
+file too. In the full profile, field types give `USES_TYPE`, and rpc request
+and response types `PARAM_TYPE` and `RETURNS_TYPE`, resolved through package
+and nested-message scopes in the file, its imports and their public imports.
 A reference becomes an edge only when exactly one declaration in exactly one
-file is reachable through the file's own import forms; otherwise none is
-emitted. `EXTENDS`, `INHERITS` and the type relations are full-profile
-relations.
+file is reachable that way; a type that only an import outside the workspace
+could declare stays unresolved.
 
-Clojure, F# and Haskell keep the ordinary call scan and gain no import or
+Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
 cross-file reference resolution here; that is left to follow-up work.
 
 ## Script languages

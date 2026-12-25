@@ -201,9 +201,9 @@ sub total {
 
 1;
 `, exhaustive: true},
-	// R has no typed signatures, so USES_TYPE is unreachable here however a
-	// function is written. `setClass` declares S4 classes, and `contains =`
-	// gives the EXTENDS and INHERITS that R declares beside DATA_FLOWS.
+	// R declares no type symbols -- `setClass` produces none -- so USES_TYPE is
+	// unreachable here however the signature is written, and only DATA_FLOWS is
+	// declared for it.
 	"R": {path: "R/flow.R", source: `add <- function(a, b) {
   a + b
 }
@@ -215,10 +215,6 @@ make_point <- function(x, y) {
 point_sum <- function(p) {
   add(p$x, p$y)
 }
-
-setClass("Shape", representation("VIRTUAL"))
-
-setClass("Square", contains = "Shape")
 `, exhaustive: true},
 	// A SQL function body forwards its arguments into another function, and the
 	// call pass already resolves it.

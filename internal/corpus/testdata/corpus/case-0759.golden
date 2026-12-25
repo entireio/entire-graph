@@ -1,9 +1,8 @@
-stats files=3 parsed=3 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=4 relations=6 partial_failures=0 completeness=ok
 languages R=semantic
 file "main.R" R
 file "script" R
 file "util.R" R
-external external:import:dplyr import "dplyr"
 symbol R:main.R:function:run 3-8 "run <- function() { p <- Person$new() p$greet() dplyr::filter(1) helper(2) }"
 symbol R:script:function:run2 2-2 "run2 <- function() helper(3)"
 symbol R:util.R:function:helper 1-1 "helper <- function(x) x + 1"
@@ -14,6 +13,4 @@ DEFINES file:main.R -> R:main.R:function:run exact 1 file/symbol
 DEFINES file:script -> R:script:function:run2 exact 1 file/symbol
 DEFINES file:util.R -> R:util.R:class:Person exact 1 file/symbol
 DEFINES file:util.R -> R:util.R:function:helper exact 1 file/symbol
-IMPORTS file:main.R -> external:import:dplyr name_only 0.8 external/external
-IMPORTS file:main.R -> file:util.R import_resolved 0.95 module/file
-records sha256 21307a0a3d4b2d1fcc1e12cef4a62c35f548b941aaa0413cca7a6a1259916133
+records sha256 0465a55e445a58bf5376e9b8a41ee1ffc2bbe95ded6b13c8bcb2d680d6e3d790

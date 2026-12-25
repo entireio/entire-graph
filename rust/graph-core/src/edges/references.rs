@@ -1,129 +1,87 @@
-//! Imports and cross-file references read from each file's syntax tree
-//! (`syntax::references`) for R and Protocol Buffers. A reference becomes an
-//! edge only when exactly one declaration in exactly one file is reachable
-//! through the file's own import forms.
+//! Protocol Buffers imports and type references read from each file's
+//! syntax tree (`syntax::references`). A reference becomes an edge only when
+//! exactly one declaration in exactly one file is reachable through the
+//! file's own imports.
 use super::*;
-use crate::syntax::references::{facts, Facts, ImportKind, Ref, RefKind};
+use crate::syntax::references::{facts, Facts, Ref, RefKind};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Family {
-    R,
-    Proto,
-}
-
-fn family(language: &str) -> Option<Family> {
-    Some(match language {
-        "R" => Family::R,
-        "Protocol Buffers" => Family::Proto,
-        _ => return None,
-    })
-}
+/// A package or scope longer than this is not resolved against: each
+/// declaration and each enclosing scope copies it. Imports still resolve.
+const SCOPE_LIMIT: usize = 1024;
 
 struct Unit<'a> {
     file: &'a File,
-    family: Family,
     facts: Facts,
+}
+
+impl Unit<'_> {
+    fn long(&self) -> bool {
+        self.facts
+            .module
+            .as_ref()
+            .is_some_and(|m| m.len() > SCOPE_LIMIT)
+    }
 }
 
 struct Index<'a> {
     units: Vec<Unit<'a>>,
-    /// Declarations by short name, with their unit.
-    by_name: HashMap<&'a str, Vec<(usize, &'a Symbol)>>,
-    /// Protocol Buffers messages and enums by package-qualified name.
-    proto_types: HashMap<String, Vec<(usize, &'a Symbol)>>,
-    /// Protocol Buffers files by each path suffix that starts a component.
-    proto_suffixes: HashMap<&'a str, Vec<usize>>,
-    paths: HashMap<(Family, String), usize>,
-}
-
-fn last(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
+    /// Messages and enums by package-qualified name.
+    types: HashMap<String, Vec<(usize, &'a Symbol)>>,
+    /// Files by each path suffix that starts a component.
+    suffixes: HashMap<&'a str, Vec<usize>>,
+    paths: HashMap<String, usize>,
 }
 
 /// The relations a resolved reference gives.
 fn kinds(kind: RefKind) -> &'static [&'static str] {
     match kind {
-        RefKind::Call => &["CALLS"],
-        RefKind::Construct => &["CONSTRUCTS"],
-        RefKind::Extends => &["EXTENDS", "INHERITS"],
         RefKind::Field => &["USES_TYPE"],
         RefKind::Param => &["PARAM_TYPE"],
         RefKind::Return => &["RETURNS_TYPE"],
     }
 }
 
-/// Emits the relations of one resolved reference once each. Structural
-/// relations belong to the full profile.
+/// Emits the relations of one resolved reference once each.
 fn emit_reference<'a>(
     file: &File,
-    full: bool,
-    (from, to, kind, resolution): (&'a str, &'a Symbol, RefKind, &str),
+    (from, to, kind): (&'a str, &'a Symbol, RefKind),
     r: &Ref,
     emitted: &mut HashSet<(&'a str, &'a str, &'static str)>,
     emit: &mut dyn FnMut(Relation),
 ) {
     for &relation in kinds(kind) {
-        if !full && !matches!(relation, "CALLS" | "CONSTRUCTS") {
-            continue;
-        }
         if emitted.insert((from, to.id.as_str(), relation)) {
-            emit(reference_relation(file, from, to, relation, resolution, r));
+            emit(reference_relation(file, from, to, relation, r));
         }
     }
 }
 
-fn reference_relation(
-    file: &File,
-    from: &str,
-    to: &Symbol,
-    kind: &str,
-    resolution: &str,
-    r: &Ref,
-) -> Relation {
-    let local = to.file_path == file.path.as_str();
-    let language = &file.language;
-    let reason = match kind {
-        "CALLS" => format!("{language} call resolved through its scope and imports"),
-        "CONSTRUCTS" => format!("{language} construction resolved through its scope and imports"),
-        "EXTENDS" | "INHERITS" | "IMPLEMENTS" => {
-            format!("{kind} {language} supertype resolved through its scope and imports")
-        }
-        _ => format!("{language} type reference resolved through its scope and imports"),
-    };
-    // A declaration in the same file needs no import to reach it. A
-    // match by name alone ranks below one an import decided.
-    let (resolution, confidence, scope) = if local {
+fn reference_relation(file: &File, from: &str, to: &Symbol, kind: &str, r: &Ref) -> Relation {
+    // A declaration in the same file needs no import to reach it.
+    let (resolution, confidence, scope) = if to.file_path == file.path.as_str() {
         ("exact", 0.92, "file")
-    } else if resolution == "name_only" {
-        ("name_only", 0.68, "workspace")
     } else {
-        (resolution, 0.88, "module")
+        ("import_resolved", 0.88, "module")
     };
     Relation {
         from_id: from.to_owned(),
         to_id: to.id.clone(),
         kind: kind.into(),
         confidence,
-        reason,
+        reason: format!(
+            "{} type reference resolved through its scope and imports",
+            file.language
+        ),
         relation_scope: scope.into(),
         resolution: resolution.into(),
         target_kind: "symbol".into(),
         evidence: vec![Evidence::new(
-            match r.kind {
-                RefKind::Call => "call_site",
-                RefKind::Construct => "construction_site",
-                RefKind::Extends => "type_declaration",
-                _ => "type_reference",
-            },
+            "type_reference",
             &file.path,
             r.line,
             r.line,
-            &if r.qualifier.is_empty() {
-                r.name.clone()
-            } else {
-                format!("{}.{}", r.qualifier, r.name)
-            },
+            &r.name,
         )],
         ..Default::default()
     }
@@ -191,34 +149,21 @@ fn owner<'a>(
         .min_by_key(|s| s.source_end_byte - s.source_start_byte)
 }
 
-/// The calling declaration, or the file for top-level code. As in the
-/// ordinary call scan, code inside a type but outside its members has no
-/// caller.
-fn caller(file: &File, offset: usize) -> Option<&str> {
-    match owner(file, offset, |_| true) {
-        None => Some(file.id.as_str()),
-        Some(s) if matches!(s.kind.as_str(), "function" | "method" | "variable") => {
-            Some(s.id.as_str())
-        }
-        Some(_) => None,
-    }
-}
-
 fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
     let first = candidates.next()?;
     candidates.all(|s| s.id == first.id).then_some(first)
 }
 
 pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    // Type references are full-profile relations; the fast profile reads
+    // imports only.
     let units: Vec<_> = inv
         .files
         .iter()
         .filter(|f| !f.skip)
         .filter_map(|f| {
-            let family = family(&f.language)?;
             Some(Unit {
                 file: f,
-                family,
                 facts: facts(&f.language, &f.content)?,
             })
         })
@@ -227,57 +172,51 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         return;
     }
     let mut paths = HashMap::new();
+    let mut types: HashMap<_, Vec<_>> = HashMap::new();
+    let mut suffixes: HashMap<_, Vec<_>> = HashMap::new();
     for (i, u) in units.iter().enumerate() {
-        paths.insert((u.family, u.file.path.to_string()), i);
-    }
-    let mut by_name: HashMap<_, Vec<_>> = HashMap::new();
-    let mut proto_types: HashMap<_, Vec<_>> = HashMap::new();
-    let mut proto_suffixes: HashMap<_, Vec<_>> = HashMap::new();
-    for (i, u) in units.iter().enumerate() {
-        if u.family == Family::Proto {
-            let path = u.file.path.as_str();
-            let starts = std::iter::once(0).chain(path.match_indices('/').map(|(at, _)| at + 1));
-            for start in starts {
-                proto_suffixes.entry(&path[start..]).or_default().push(i);
-            }
+        let path = u.file.path.as_str();
+        paths.insert(path.to_owned(), i);
+        let starts = std::iter::once(0).chain(path.match_indices('/').map(|(at, _)| at + 1));
+        for start in starts {
+            suffixes.entry(&path[start..]).or_default().push(i);
         }
-        for s in &u.file.symbols {
-            by_name.entry(last(&s.name)).or_default().push((i, s));
-            if u.family == Family::Proto && matches!(s.kind.as_str(), "message" | "enum") {
-                let full = match u.facts.module.as_deref() {
-                    Some(package) if !package.is_empty() => {
-                        format!("{package}.{}", s.qualified_name)
-                    }
-                    _ => s.qualified_name.clone(),
-                };
-                proto_types.entry(full).or_default().push((i, s));
-            }
+        if u.long() {
+            continue;
+        }
+        for s in u
+            .file
+            .symbols
+            .iter()
+            .filter(|s| matches!(s.kind.as_str(), "message" | "enum"))
+        {
+            let full = match u.facts.module.as_deref() {
+                Some(package) if !package.is_empty() => format!("{package}.{}", s.qualified_name),
+                _ => s.qualified_name.clone(),
+            };
+            types.entry(full).or_default().push((i, s));
         }
     }
     let index = Index {
         units,
-        by_name,
-        proto_types,
-        proto_suffixes,
+        types,
+        suffixes,
         paths,
     };
     for i in 0..index.units.len() {
         let imported = index.imports(i, emit);
+        if !inv.full {
+            continue;
+        }
         let u = &index.units[i];
-        // Files reached through imports: sourced R files, and the Protocol
-        // Buffers files whose declarations an import makes visible.
-        let reach = match u.family {
-            Family::R => index.r_sourced(i, &imported),
-            Family::Proto => index.proto_visible(i, &imported),
-        };
+        if u.long() {
+            continue;
+        }
+        let visible = index.visible(i, &imported);
         let mut emitted = HashSet::new();
         for r in &u.facts.refs {
-            let resolved = match u.family {
-                Family::R => index.r(i, &reach, r),
-                Family::Proto => index.proto(i, &reach, r),
-            };
-            if let Some(resolved) = resolved {
-                emit_reference(u.file, inv.full, resolved, r, &mut emitted, emit);
+            if let Some(resolved) = index.resolve(i, &visible, r) {
+                emit_reference(u.file, resolved, r, &mut emitted, emit);
             }
         }
     }
@@ -290,166 +229,54 @@ impl<'a> Index<'a> {
         let mut out = Vec::with_capacity(u.facts.imports.len());
         let mut seen = HashSet::new();
         for import in &u.facts.imports {
-            let targets: Vec<usize> = match (u.family, import.kind) {
-                (_, ImportKind::Package) => Vec::new(),
-                (Family::R, ImportKind::Path) => self.r_source(unit, &import.spec),
-                (Family::Proto, _) => self.proto_import(unit, &import.spec),
-            };
+            let targets = self.import(unit, &import.spec);
             let files: Vec<&File> = targets.iter().map(|&t| self.units[t].file).collect();
-            // A Protocol Buffers import always reports its external target,
-            // as the ordinary import scan did, beside the local file.
-            if u.family == Family::Proto {
-                emit_import(u.file, &import.spec, import.line, &[], &mut seen, emit);
-            }
+            // An import always reports its external target, as the ordinary
+            // import scan did, beside the local file it names.
+            emit_import(u.file, &import.spec, import.line, &[], &mut seen, emit);
             emit_import(u.file, &import.spec, import.line, &files, &mut seen, emit);
             out.push(targets.into_iter().filter(|&t| t != unit).collect());
         }
         out
     }
 
-    /// Declarations named `name` in the given units.
-    fn named<'s>(
-        &'s self,
-        name: &str,
-        units: impl Fn(usize) -> bool + 's,
-    ) -> impl Iterator<Item = (usize, &'a Symbol)> + 's {
-        self.by_name
-            .get(name)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(move |&(t, _)| units(t))
-    }
+    // Import paths, packages and nested scopes.
 
-    // R: sourced files and S4 classes, which are global within a project.
-
-    fn r_source(&self, unit: usize, spec: &str) -> Vec<usize> {
-        let spec = spec.strip_prefix("./").unwrap_or(spec);
-        if spec.starts_with('/') || spec.contains("://") {
-            return Vec::new();
-        }
-        // source() reads relative to the working directory: the script's
-        // own directory or one of its ancestors, the nearest first.
-        let mut dir = directory(&self.units[unit].file.path);
-        loop {
-            let path = modules::clean(dir, spec);
-            if let Some(&t) = self.paths.get(&(Family::R, path)) {
-                return vec![t];
-            }
-            if dir.is_empty() {
-                return Vec::new();
-            }
-            dir = directory(dir);
-        }
-    }
-
-    /// The files a file sources, directly or through the files it sources.
-    fn r_sourced(&self, unit: usize, imported: &[Vec<usize>]) -> BTreeSet<usize> {
-        let mut seen = BTreeSet::new();
-        let mut queue: Vec<usize> = imported.iter().flatten().copied().collect();
-        while let Some(t) = queue.pop() {
-            if t == unit || !seen.insert(t) {
-                continue;
-            }
-            let target = &self.units[t];
-            for import in target
-                .facts
-                .imports
-                .iter()
-                .filter(|i| i.kind == ImportKind::Path)
-            {
-                queue.extend(self.r_source(t, &import.spec));
-            }
-        }
-        seen
-    }
-
-    fn r(
-        &self,
-        unit: usize,
-        sourced: &BTreeSet<usize>,
-        r: &Ref,
-    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
-        let kind = if r.kind == RefKind::Call {
-            "function"
-        } else {
-            "class"
-        };
-        // R names are literal: `my.Circle` and `read.thing` are whole names,
-        // not qualified ones, so match the declaration's full name.
-        let named = |units: &dyn Fn(usize) -> bool| {
-            unique(
-                self.named(last(&r.name), units)
-                    .map(|(_, s)| s)
-                    .filter(|s| {
-                        s.kind == kind && s.qualified_name == r.name && s.container_id.is_empty()
-                    }),
-            )
-        };
-        // This file, then the files it sources, then (for S4 classes, which
-        // are global within a project) one declaration anywhere.
-        let (target, resolution) = if let Some(s) = named(&|t| t == unit) {
-            (s, "exact")
-        } else if let Some(s) = named(&|t| sourced.contains(&t)) {
-            (s, "import_resolved")
-        } else if r.kind == RefKind::Call {
-            return None;
-        } else {
-            (
-                named(&|t| t != unit && self.units[t].family == Family::R)?,
-                "name_only",
-            )
-        };
-        if r.kind == RefKind::Call && resolution == "exact" {
-            // The ordinary call scan resolves calls within a file.
-            return None;
-        }
-        let from = match r.kind {
-            RefKind::Extends => owner(self.units[unit].file, r.offset, |s| s.kind == "class")?
-                .id
-                .as_str(),
-            _ => caller(self.units[unit].file, r.offset)?,
-        };
-        (from != target.id).then_some((from, target, r.kind, resolution))
-    }
-
-    // Protocol Buffers: import paths, packages and nested scopes.
-
-    fn proto_import(&self, unit: usize, spec: &str) -> Vec<usize> {
+    fn import(&self, unit: usize, spec: &str) -> Vec<usize> {
         if spec.starts_with('/') {
             return Vec::new();
         }
         let dir = directory(&self.units[unit].file.path);
         let relative = modules::clean(dir, spec);
-        if let Some(&t) = self.paths.get(&(Family::Proto, relative)) {
+        if let Some(&t) = self.paths.get(&relative) {
             return vec![t];
         }
         // Otherwise the path is relative to an include root: one file whose
         // path ends with it on a directory boundary.
-        match self.proto_suffixes.get(spec).map(Vec::as_slice) {
+        match self.suffixes.get(spec).map(Vec::as_slice) {
             Some(&[t]) => vec![t],
             _ => Vec::new(),
         }
     }
 
     /// This file, its imports, and what they publicly re-export.
-    fn proto_visible(&self, unit: usize, imported: &[Vec<usize>]) -> BTreeSet<usize> {
+    fn visible(&self, unit: usize, imported: &[Vec<usize>]) -> BTreeSet<usize> {
         let mut visible = BTreeSet::from([unit]);
         let mut queue: Vec<usize> = imported.iter().flatten().copied().collect();
         while let Some(t) = queue.pop() {
             if visible.insert(t) {
-                queue.extend(self.proto_public(t));
+                queue.extend(self.public(t));
             }
         }
         visible
     }
 
-    fn proto(
+    fn resolve(
         &self,
         unit: usize,
         visible: &BTreeSet<usize>,
         r: &Ref,
-    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
+    ) -> Option<(&'a str, &'a Symbol, RefKind)> {
         let package = |t: usize| self.units[t].facts.module.as_deref().unwrap_or("");
         let full = |t: usize, s: &Symbol| {
             let p = package(t);
@@ -461,7 +288,7 @@ impl<'a> Index<'a> {
         };
         let lookup = |name: &str, units: &dyn Fn(usize) -> bool| {
             unique(
-                self.proto_types
+                self.types
                     .get(name)
                     .into_iter()
                     .flatten()
@@ -485,6 +312,9 @@ impl<'a> Index<'a> {
             } else {
                 package(unit).to_owned()
             };
+            if scope.len() > SCOPE_LIMIT {
+                return None;
+            }
             loop {
                 scopes.push(if scope.is_empty() {
                     r.name.clone()
@@ -499,7 +329,7 @@ impl<'a> Index<'a> {
         }
         for name in &scopes {
             if let Some(target) = lookup(name, &|t| visible.contains(&t)) {
-                return Some((from.id.as_str(), target, r.kind, "import_resolved"));
+                return Some((from.id.as_str(), target, r.kind));
             }
         }
         // A type an unresolved import may declare stays undecided: a match
@@ -507,13 +337,13 @@ impl<'a> Index<'a> {
         None
     }
 
-    fn proto_public(&self, unit: usize) -> Vec<usize> {
+    fn public(&self, unit: usize) -> Vec<usize> {
         self.units[unit]
             .facts
             .imports
             .iter()
             .filter(|i| i.public)
-            .flat_map(|i| self.proto_import(unit, &i.spec))
+            .flat_map(|i| self.import(unit, &i.spec))
             .collect()
     }
 }
@@ -671,26 +501,6 @@ mod tests {
     }
 
     #[test]
-    fn r_local_function_shadows_a_sourced_one() {
-        let files = [
-            ("R/util.R", "helper <- function(x) x\n"),
-            ("R/run.R", "source(\"R/util.R\")\nlocal_only <- function() {\n  helper <- function(y) y * 2\n  helper(1)\n}\nuses <- function() helper(2)\n"),
-        ];
-        let rows = detailed("R", &files, "CALLS");
-        assert!(
-            rows.iter()
-                .any(|r| r.starts_with("uses@R/run.R -> helper@R/util.R ")),
-            "{rows:?}"
-        );
-        assert!(
-            !rows
-                .iter()
-                .any(|r| r.starts_with("local_only@R/run.R -> helper@R/util.R ")),
-            "{rows:?}"
-        );
-    }
-
-    #[test]
     fn protobuf_include_path_that_two_files_end_with_is_undecided() {
         let files = [
             (
@@ -711,143 +521,28 @@ mod tests {
     }
 
     #[test]
-    fn r_parameter_named_new_is_not_an_s4_construction() {
-        let files = [
-            ("R/classes.R", "setClass(\"Circle\", representation(r = \"numeric\"))\n"),
-            ("R/run.R", "source(\"R/classes.R\")\nrun <- function(new) new(\"Circle\")\nmake <- function() new(\"Circle\")\n"),
-        ];
-        let rows = detailed("R", &files, "CONSTRUCTS");
-        assert_eq!(
-            rows,
-            ["make@R/run.R -> Circle@R/classes.R import_resolved 0.88 module"]
+    fn protobuf_package_longer_than_the_limit_is_not_resolved() {
+        // Every reference copies the package once per enclosing scope, so a
+        // very long one is not searched; its imports still report the file.
+        let package = vec!["a"; 600].join(".");
+        let src = format!(
+            "syntax = \"proto3\";\npackage {package};\nimport \"b.proto\";\nmessage M {{ B b = 1; M m = 2; }}\n"
         );
-    }
-
-    #[test]
-    fn r_class_outside_sourced_files_is_a_name_only_guess() {
         let files = [
-            (
-                "R/classes.R",
-                "setClass(\"Circle\", representation(r = \"numeric\"))\n",
-            ),
-            ("R/run.R", "make <- function() new(\"Circle\")\n"),
+            ("a.proto", src.as_str()),
+            ("b.proto", "syntax = \"proto3\";\nmessage B {}\n"),
         ];
-        assert_eq!(
-            detailed("R", &files, "CONSTRUCTS"),
-            ["make@R/run.R -> Circle@R/classes.R name_only 0.68 workspace"]
-        );
-    }
-
-    #[test]
-    fn r_nested_function_locals_do_not_hide_the_outer_new() {
-        let files = [
-            ("R/classes.R", "setClass(\"Circle\", representation(r = \"numeric\"))\n"),
-            ("R/run.R", "source(\"R/classes.R\")\nmake <- function() {\n  nested <- function() { new <- function(...) NULL }\n  new(\"Circle\")\n}\nsuper_assigned <- function() {\n  inner <- function() { new <<- function(...) NULL }\n  new(\"Circle\")\n}\n"),
-        ];
-        let rows = detailed("R", &files, "CONSTRUCTS");
-        assert_eq!(
-            rows,
-            ["make@R/run.R -> Circle@R/classes.R import_resolved 0.88 module"]
-        );
-    }
-
-    #[test]
-    fn r_dotted_names_resolve_whole() {
-        let files = [
-            ("R/classes.R", "setClass(\"my.Base\", representation(\"VIRTUAL\"))\nsetClass(\"my.Circle\", contains = \"my.Base\")\nread.thing <- function(p) p\n"),
-            ("R/run.R", "source(\"R/classes.R\")\nmake <- function() new(\"my.Circle\")\nuse <- function() read.thing(1)\nother <- function() new(\"Circle\")\n"),
-        ];
-        let constructs = detailed("R", &files, "CONSTRUCTS");
-        assert_eq!(
-            constructs,
-            ["make@R/run.R -> my.Circle@R/classes.R import_resolved 0.88 module"]
-        );
-        let calls = detailed("R", &files, "CALLS");
+        let rows = edges("Protocol Buffers", true, &files);
+        assert!(!rows.iter().any(|r| r.contains("USES_TYPE")), "{rows:?}");
         assert!(
-            calls
-                .iter()
-                .any(|c| c.starts_with("use@R/run.R -> read.thing@R/classes.R ")),
-            "{calls:?}"
-        );
-        let extends = detailed("R", &files, "EXTENDS");
-        assert_eq!(
-            extends,
-            ["my.Circle@R/classes.R -> my.Base@R/classes.R exact 0.92 file"]
-        );
-    }
-
-    #[test]
-    fn r_nested_function_does_not_hide_a_top_level_generic() {
-        let mut inv = Inventory {
-            key: "local/unit".into(),
-            files: vec![File {
-                id: "file:a.R".into(),
-                path: "a.R".into(),
-                language: "R".into(),
-                content: b"setGeneric(\"area\", function(s) standardGeneric(\"area\"))\nf <- function() {\n  area <- function(x) x\n  area(1)\n}\n".to_vec(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        crate::populate_with_options(&mut inv, 1, false);
-        assert!(
-            inv.files[0]
-                .symbols
-                .iter()
-                .any(|s| s.name == "area" && !s.local && s.signature.starts_with("setGeneric")),
-            "{:?}",
-            inv.files[0].symbols
-        );
-    }
-
-    #[test]
-    fn r_generic_beside_a_function_keeps_the_function_identity() {
-        let mut inv = Inventory {
-            key: "local/unit".into(),
-            files: vec![File {
-                id: "file:a.R".into(),
-                path: "a.R".into(),
-                language: "R".into(),
-                content: b"greet <- function(x) x\nsetGeneric(\"greet\", function(x) standardGeneric(\"greet\"))\nsetGeneric(\"area\", function(s) standardGeneric(\"area\"))\n".to_vec(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        crate::populate_with_options(&mut inv, 1, false);
-        let ids: Vec<_> = inv.files[0].symbols.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            [
-                "local/unit:R:a.R:function:greet",
-                "local/unit:R:a.R:function:area"
-            ]
-        );
-    }
-
-    #[test]
-    fn r_sources_resolve_from_ancestors_and_parameters_shadow() {
-        let files = [
-            ("proj/R/util.R", "helper <- function(x) x + 1\n"),
-            ("proj/scripts/run.R", "source(\"R/util.R\")\nrun <- function() helper(1)\nshadow <- function(helper) helper(2)\n"),
-            ("proj/scripts/missing.R", "source(\"R/none.R\")\nlibrary(pkg, character.only = TRUE)\n"),
-        ];
-        let rows = edges("R", false, &files);
-        assert!(
-            has(&rows, "proj/scripts/run.R IMPORTS proj/R/util.R"),
+            has(&rows, "a.proto IMPORTS external:import:b.proto"),
             "{rows:?}"
         );
-        assert!(has(&rows, "run CALLS helper"), "{rows:?}");
-        assert!(!has(&rows, "shadow CALLS helper"), "{rows:?}");
-        assert!(
-            has(
-                &rows,
-                "proj/scripts/missing.R IMPORTS external:import:R/none.R"
-            ),
-            "{rows:?}"
-        );
-        assert!(
-            !rows.iter().any(|r| r.contains("external:import:pkg")),
-            "{rows:?}"
-        );
+        // A package within the limit resolves.
+        let short = src.replace(&package, "a.b");
+        let files = [("a.proto", short.as_str()), files[1]];
+        let rows = edges("Protocol Buffers", true, &files);
+        assert!(has(&rows, "M USES_TYPE B"), "{rows:?}");
+        assert!(has(&rows, "a.proto IMPORTS b.proto"), "{rows:?}");
     }
 }

@@ -1,1 +1,0 @@
-setClass("Shape", representation("VIRTUAL"))
