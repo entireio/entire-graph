@@ -144,7 +144,8 @@ pub(super) fn rust_mod_decls(source: &str) -> Vec<ModDecl> {
     let m = masked.as_bytes();
     let raw = source.as_bytes();
     let n = m.len().min(raw.len());
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    // Identifiers may be non-ASCII (`mod café_mod;`).
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
     let skip_space = |mut i: usize| {
         while i < n && m[i].is_ascii_whitespace() {
             i += 1;

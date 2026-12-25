@@ -90,7 +90,7 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
 
 impl Calls<'_> {
     pub(super) fn rust_paths(&self, from: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
-        for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
+        for c in re!(r"\b([\p{Ll}_]\w*)\s*::\s*([\p{L}_]\w*)\s*\(").captures_iter(block) {
             // `util::f()` names a `use` binding, or else a child module this
             // file declares with `mod util;` (with or without `#[path]`).
             // The whole path before the call names the module: a leading
@@ -108,7 +108,7 @@ impl Calls<'_> {
                     - head
                         .bytes()
                         .rev()
-                        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b >= 0x80)
                         .count();
                 if ident == head.len() {
                     break;
