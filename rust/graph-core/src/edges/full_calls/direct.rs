@@ -1,4 +1,12 @@
 use super::*;
+use crate::syntax::lexical::{JavaAccess, JavaModifiers};
+
+// A Java supertype: whether it is an interface, and the packages of the
+// classes that inherit through to it, innermost first.
+pub(super) struct JavaSuper {
+    interface: bool,
+    path: Vec<String>,
+}
 
 // Whether the caller spells a call to `name` bare (`name(`) and/or rooted
 // (`\name(`). A namespace-qualified spelling (`A\name(`) counts as neither.
@@ -202,7 +210,8 @@ impl Calls<'_> {
         )
     }
     // The workspace supertypes of a Java class declared in one of `files`,
-    // by qualified name, each marked when it is an interface. A supertype
+    // by qualified name, each marked when it is an interface and with the
+    // packages of the classes that inherit through to it. A supertype
     // resolves as Java resolves it from the file that names it; a branch
     // ends at the first supertype the workspace does not declare. Only
     // `extends` is followed unless `interfaces` asks for `implements` too.
@@ -211,7 +220,7 @@ impl Calls<'_> {
         class: &str,
         files: &HashSet<&str>,
         interfaces: bool,
-    ) -> HashMap<String, bool> {
+    ) -> HashMap<String, JavaSuper> {
         let class_decl = |s: &&Symbol| {
             s.language == "Java"
                 && matches!(s.kind.as_str(), "class" | "interface" | "enum" | "record")
@@ -225,17 +234,17 @@ impl Calls<'_> {
             }
         };
         let mut supers = HashMap::new();
-        let mut queue: Vec<&Symbol> = self
+        let mut queue: Vec<(&Symbol, Vec<String>)> = self
             .global
             .get(class)
             .into_iter()
             .flatten()
             .find(|s| class_decl(s) && files.contains(s.file_path.as_str()))
-            .map(|s| *s)
+            .map(|s| (*s, vec![]))
             .into_iter()
             .collect();
         let mut visited = 0;
-        while let Some(s) = queue.pop() {
+        while let Some((s, path)) = queue.pop() {
             visited += 1;
             if visited > 64 {
                 break;
@@ -300,73 +309,110 @@ impl Calls<'_> {
                 // and the declaration's own qualified name.
                 if let Some(next) = found {
                     let key = qualified(package(&next.file_path), &next.qualified_name);
-                    if supers.insert(key, next.kind == "interface").is_none() {
-                        queue.push(next);
+                    let mut through = path.clone();
+                    through.push(package(&s.file_path));
+                    if !supers.contains_key(&key) {
+                        supers.insert(
+                            key,
+                            JavaSuper {
+                                interface: next.kind == "interface",
+                                path: through.clone(),
+                            },
+                        );
+                        queue.push((next, through));
                     }
                 }
             }
         }
         supers
     }
-    // Whether a Java member of one of the supertypes is inherited: a private
-    // member is not, nor is an interface's static method. Its abstract and
-    // default methods are, even into an abstract class.
-    // A package-private member is inherited only by a class of its package,
-    // `origins` being the packages of the classes that inherit.
-    fn java_member_of(
+    // The supertype a Java member belongs to, when it can be inherited at
+    // all: never a private member, nor an interface's static method (its
+    // abstract and default methods are, even into an abstract class). Access
+    // along the way is java_access's question.
+    fn java_member_of<'s>(
         &self,
         member: &Symbol,
-        supers: &HashMap<String, bool>,
-        origins: &[&str],
-    ) -> bool {
-        let head = member.signature.split('(').next().unwrap_or_default();
-        if re!(r"\bprivate\b").is_match(head) {
-            return false;
-        }
-        let Some((owner, _)) = member.qualified_name.rsplit_once('.') else {
-            return false;
-        };
+        supers: &'s HashMap<String, JavaSuper>,
+    ) -> Option<&'s JavaSuper> {
+        // The owner first: only a real super-member is parsed for modifiers.
+        let (owner, _) = member.qualified_name.rsplit_once('.')?;
         let package = self.type_imports.namespace(&member.file_path, 0);
-        let declared_access = re!(r"\b(?:public|protected)\b").is_match(head);
         let owner = if package.is_empty() {
             owner.to_owned()
         } else {
             format!("{package}.{owner}")
         };
-        supers.get(&owner).is_some_and(|&interface| {
-            if interface {
-                !re!(r"\bstatic\b").is_match(head)
-            } else {
-                declared_access || origins.contains(&package)
-            }
+        let sup = supers.get(&owner)?;
+        let modifiers = self.java_modifiers(member)?;
+        let inherited =
+            modifiers.access != JavaAccess::Private && (!sup.interface || !modifiers.is_static);
+        inherited.then_some(sup)
+    }
+    // A Java member's modifiers: from the syntax tree for Java (None when
+    // the file cannot be parsed), from the signature for another JVM
+    // language, which has no Java modifiers to read.
+    fn java_modifiers(&self, member: &Symbol) -> Option<JavaModifiers> {
+        if member.language == "Java" {
+            return self
+                .lexical(&member.file_path)
+                .and_then(|scopes| scopes.java_method(member.source_start_byte));
+        }
+        let head = member.signature.split('(').next().unwrap_or_default();
+        let access = if re!(r"\bprivate\b").is_match(head) {
+            JavaAccess::Private
+        } else if re!(r"\bprotected\b").is_match(head) {
+            JavaAccess::Protected
+        } else {
+            JavaAccess::Public
+        };
+        Some(JavaModifiers {
+            is_static: true,
+            access,
         })
     }
-    // Whether a Java static import can name `member`: declared `static`
-    // and accessible from the importing file (public, or package access
-    // within the same package; never private), read from its modifiers in
-    // the syntax tree. False when the file cannot be parsed. Another JVM
-    // language has no Java modifiers to read and keeps the owner check.
-    fn java_static_importable(&self, member: &Symbol) -> bool {
-        use crate::syntax::lexical::JavaAccess;
-        if member.language != "Java" {
-            return true;
-        }
-        let Some(modifiers) = self
-            .lexical(&member.file_path)
-            .and_then(|scopes| scopes.java_method(member.source_start_byte))
-        else {
+    // The one Java access rule for a member reached through `path`, the
+    // packages of the classes that inherit it, innermost first (empty when
+    // the member is declared by the class itself): a package-private member
+    // is inherited only while every class on the way is in its package; a
+    // protected or public one always is; a private one never. `importer`,
+    // when set, is the package of a file that statically imports the
+    // member, which then needs it accessible: public, or within its package.
+    fn java_access(
+        &self,
+        member: &Symbol,
+        modifiers: JavaModifiers,
+        path: &[String],
+        importer: Option<&str>,
+    ) -> bool {
+        let package = self.type_imports.namespace(&member.file_path, 0);
+        let inherited = match modifiers.access {
+            JavaAccess::Private => path.is_empty(),
+            JavaAccess::Package => path.iter().all(|p| p == package),
+            JavaAccess::Protected | JavaAccess::Public => true,
+        };
+        let accessible = match (importer, modifiers.access) {
+            (None, _) | (Some(_), JavaAccess::Public) => true,
+            (Some(_), JavaAccess::Private) => false,
+            (Some(importer), _) => importer == package,
+        };
+        inherited && accessible
+    }
+    // Whether a Java static import can name `member`, reached through
+    // `path` (see java_access): declared `static` and accessible from the
+    // importing file. The direct selection and the inherited fallback both
+    // ask here. A file that cannot be parsed yields no edge.
+    fn java_static_importable(&self, member: &Symbol, path: &[String]) -> bool {
+        let Some(modifiers) = self.java_modifiers(member) else {
             return false;
         };
-        let same_package = || {
-            self.type_imports.namespace(&member.file_path, 0)
-                == self.type_imports.namespace(&self.source.path, 0)
-        };
         modifiers.is_static
-            && match modifiers.access {
-                JavaAccess::Public => true,
-                JavaAccess::Protected | JavaAccess::Package => same_package(),
-                JavaAccess::Private => false,
-            }
+            && self.java_access(
+                member,
+                modifiers,
+                path,
+                Some(self.type_imports.namespace(&self.source.path, 0)),
+            )
     }
     pub(super) fn bound_targets(
         &self,
@@ -546,10 +592,15 @@ impl Calls<'_> {
                 if let Some(owner) = owner {
                     let files = HashSet::from([self.source.path.as_str()]);
                     let supers = self.java_supers(owner, &files, true);
-                    let origin = self.type_imports.namespace(&self.source.path, 0);
                     let inherited: Vec<_> = candidates
                         .clone()
-                        .filter(|s| self.java_member_of(s, &supers, &[origin]))
+                        .filter(|s| {
+                            self.java_member_of(s, &supers).is_some_and(|sup| {
+                                self.java_modifiers(s).is_some_and(|modifiers| {
+                                    self.java_access(s, modifiers, &sup.path, None)
+                                })
+                            })
+                        })
                         .collect();
                     match inherited[..] {
                         [] => {}
@@ -578,7 +629,7 @@ impl Calls<'_> {
                             .raw
                             .iter()
                             .any(|class| class.rsplit('.').next() == Some(owner))
-                    }) && self.java_static_importable(s)
+                    }) && self.java_static_importable(s, &[])
             };
             let mut selected: Vec<_> = candidates
                 .clone()
@@ -661,16 +712,9 @@ impl Calls<'_> {
                     let class = class.rsplit('.').next().unwrap_or(class);
                     supers.extend(self.java_supers(class, &bound.resolved, false));
                 }
-                // Every imported class's package, independent of set order.
-                let mut origins: Vec<&str> = bound
-                    .resolved
-                    .iter()
-                    .map(|path| self.type_imports.namespace(path, 0))
-                    .collect();
-                origins.sort_unstable();
-                origins.dedup();
                 let mut inherited = candidates.clone().filter(|s| {
-                    self.java_member_of(s, &supers, &origins) && self.java_static_importable(s)
+                    self.java_member_of(s, &supers)
+                        .is_some_and(|sup| self.java_static_importable(s, &sup.path))
                 });
                 if let (Some(to), None) = (inherited.next(), inherited.next()) {
                     return vec![build(

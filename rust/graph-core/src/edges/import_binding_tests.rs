@@ -1704,3 +1704,62 @@ fn java_static_imports_reach_only_accessible_methods() {
         ["CALLS src/p/Same.java:Same.go -> src/p/One.java:One.near"]
     );
 }
+
+#[test]
+fn java_package_access_is_checked_at_every_inheritance_step() {
+    let rows = graph(&[
+        // p.Child extends q.Middle extends p.Parent: Middle, in another
+        // package, never inherits package-private Parent.run.
+        (
+            "src/p/Parent.java",
+            "package p;\n\npublic class Parent {\n    static int run() {\n        return 1;\n    }\n    protected static int prot() {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "src/q/Middle.java",
+            "package q;\n\npublic class Middle extends p.Parent {\n}\n",
+        ),
+        (
+            "src/p/Child.java",
+            "package p;\n\npublic class Child extends q.Middle {\n}\n",
+        ),
+        (
+            "src/tools/Tools.java",
+            "package tools;\n\npublic class Tools {\n    public static int run() {\n        return 3;\n    }\n}\n",
+        ),
+        (
+            "src/p/Chain.java",
+            "package p;\n\nimport static p.Child.run;\nimport static p.Child.prot;\n\npublic class Chain {\n    public int go() {\n        return run();\n    }\n    public int other() {\n        return prot();\n    }\n}\n",
+        ),
+        // An interface's static or default method is not inherited for a
+        // static import through an implementing or extending type.
+        (
+            "src/p/Shape.java",
+            "package p;\n\npublic interface Shape {\n    static int area() {\n        return 4;\n    }\n    default int side() {\n        return 5;\n    }\n}\n",
+        ),
+        ("src/p/Square.java", "package p;\n\npublic interface Square extends Shape {\n}\n"),
+        (
+            "src/p/Geo.java",
+            "package p;\n\nimport static p.Square.area;\nimport static p.Square.side;\n\npublic class Geo {\n    public int a() {\n        return area();\n    }\n    public int s() {\n        return side();\n    }\n}\n",
+        ),
+    ]);
+    assert!(
+        !calls(&rows, "src/p/Chain.java:Chain.go")
+            .iter()
+            .any(|r| r.contains("Parent")),
+        "{rows:#?}"
+    );
+    // A protected static is inherited across packages, and Chain shares
+    // Parent's package, so it may import it.
+    assert_eq!(
+        calls(&rows, "src/p/Chain.java:Chain.other"),
+        ["CALLS src/p/Chain.java:Chain.other -> src/p/Parent.java:Parent.prot"]
+    );
+    for from in ["src/p/Geo.java:Geo.a", "src/p/Geo.java:Geo.s"] {
+        assert!(
+            calls(&rows, from)
+                .iter()
+                .all(|r| r.ends_with("-> external")),
+            "{from}: {rows:#?}"
+        );
+    }
+}
