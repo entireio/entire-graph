@@ -1,19 +1,20 @@
-stats files=2 parsed=2 symbols=5 relations=8 partial_failures=1 completeness=unsafe
+stats files=2 parsed=2 symbols=5 relations=10 partial_failures=0 completeness=ok
 languages Lua=semantic
-failure E_PARSE_ERROR "typed.luau"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 17 near \": number\"; error ERROR at line 1 column 28 near \": number\"; error ERROR at line 3 column 21 near \": number, b: number\"; error ERROR at line 3 column 22 near \"number\"; error ERROR at line 3 column 30 near \"b\""
 file "plain.lua" Lua
 file "typed.luau" Lua
 symbol Lua:plain.lua:function:add 1-3 "local function add(a, b)"
 symbol Lua:plain.lua:function:run 3-7 "local function run()"
-symbol Lua:typed.luau:function:add 1-5 "local function add(a: number, b: number): number"
-symbol Lua:typed.luau:function:first<T> 5-9 "local function first<T>(xs: { T }): T"
+symbol Lua:typed.luau:function:add 3-5 "local function add(a: number, b: number): number"
+symbol Lua:typed.luau:function:first 5-9 "local function first<T>(xs: { T }): T"
 symbol Lua:typed.luau:function:run 9-15 "local function run(): number"
 CALLS Lua:plain.lua:function:run -> Lua:plain.lua:function:add exact 0.92 file/symbol
 CALLS Lua:typed.luau:function:run -> Lua:typed.luau:function:add exact 0.92 file/symbol
+CALLS Lua:typed.luau:function:run -> Lua:typed.luau:function:first exact 0.92 file/symbol
 DATA_FLOWS Lua:plain.lua:function:add -> Lua:plain.lua:function:run exact 0.75 file/symbol
+DATA_FLOWS Lua:typed.luau:function:first -> Lua:typed.luau:function:run exact 0.75 file/symbol
 DEFINES file:plain.lua -> Lua:plain.lua:function:add exact 1 file/symbol
 DEFINES file:plain.lua -> Lua:plain.lua:function:run exact 1 file/symbol
 DEFINES file:typed.luau -> Lua:typed.luau:function:add exact 1 file/symbol
-DEFINES file:typed.luau -> Lua:typed.luau:function:first<T> exact 1 file/symbol
+DEFINES file:typed.luau -> Lua:typed.luau:function:first exact 1 file/symbol
 DEFINES file:typed.luau -> Lua:typed.luau:function:run exact 1 file/symbol
-records sha256 fdde3b9a6626d8ddc7364345df5b931271b14275a9a0fd7b1365f267df603445
+records sha256 7bd5ce21ca3d73ed7c5af2debd65a4996611661a91c9dfbbb72e9f7f52e108a0

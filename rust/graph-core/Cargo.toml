@@ -20,6 +20,10 @@ unicode-normalization = "0.1"
 tree-sitter-powershell = "=0.25.9"
 # Version 1.2.12+ needs Tree-sitter ABI 15. The host pins ABI 14.
 tree-sitter-solidity = "=1.2.11"
+# Dialect grammars: their trees only locate syntax that the TypeScript and
+# Lua grammars reject, so the file can be projected onto those grammars.
+tree-sitter-arkts = "=0.3.0"
+tree-sitter-luau = "=1.2.0"
 
 [build-dependencies]
 cc = "1"
