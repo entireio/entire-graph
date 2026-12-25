@@ -242,6 +242,53 @@ fn applied(ts: &[Token], mut i: usize) -> bool {
     at(ts, i) != "apply" || at(ts, i + 1 + usize::from(at(ts, i + 1) == "(")) == "true"
 }
 
+// A project lookup can also be used for logging or reading metadata.
+// Require a direct dependency argument in command or call syntax.
+fn dependency_argument(ts: &[Token], i: usize) -> bool {
+    if i == 0 || at(ts, i + 3) != ")" || matches!(at(ts, i + 4), "." | "?" | "[") {
+        return false;
+    }
+    let caller = match at(ts, i - 1) {
+        "(" if i >= 2 => i - 2,
+        "," if i >= 4
+            && at(ts, i - 4) == "add"
+            && at(ts, i - 3) == "("
+            && literal(at(ts, i - 2)).is_some() =>
+        {
+            i - 4
+        }
+        _ => i - 1,
+    };
+    if caller > 0 && at(ts, caller - 1) == "." {
+        return false;
+    }
+    let name = at(ts, caller);
+    matches!(
+        name,
+        "implementation"
+            | "api"
+            | "runtimeOnly"
+            | "compileOnly"
+            | "compileOnlyApi"
+            | "annotationProcessor"
+            | "kapt"
+            | "ksp"
+            | "compile"
+            | "runtime"
+            | "testCompile"
+            | "testRuntime"
+    ) || (name == "add" && caller + 4 == i)
+        || [
+            "Implementation",
+            "Api",
+            "RuntimeOnly",
+            "CompileOnly",
+            "AnnotationProcessor",
+        ]
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+}
+
 fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
     let mut out = Script::default();
     let mut depth = 0usize;
@@ -334,16 +381,8 @@ fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
             "project"
                 if unqualified
                     && next == "("
-                    && ((depth == 1 && block == "dependencies")
-                        || (depth == 0
-                            && matches!(
-                                at(ts, i.saturating_sub(1)),
-                                "implementation"
-                                    | "api"
-                                    | "runtimeOnly"
-                                    | "compileOnly"
-                                    | "testImplementation"
-                            ))) =>
+                    && (depth == 0 || (depth == 1 && block == "dependencies"))
+                    && dependency_argument(ts, i) =>
             {
                 if let Some(name) = arguments(ts, i + 1).next() {
                     out.projects.push((t.line, name));
@@ -684,6 +723,23 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
         assert_eq!(parsed.tasks.len(), 1);
         assert_eq!(parsed.tasks[0].name, "assets");
         assert_eq!(ts[parsed.tasks[0].start].start, src.rfind("tasks").unwrap());
+    }
+
+    #[test]
+    fn project_lookups_alone_do_not_declare_dependencies() {
+        let src = r#"dependencies {
+    println(project(":rates").name)
+    val p = project(":rates")
+    println(project(":rates"))
+    implementation(project(":rates").name)
+    testImplementation(project(":lib"))
+    add("custom", project(":other"))
+}"#;
+        let ts = tokens("build.gradle.kts", src);
+        assert_eq!(
+            script("build.gradle.kts", &ts).projects,
+            [(6, ":lib"), (7, ":other")]
+        );
     }
 
     #[test]
