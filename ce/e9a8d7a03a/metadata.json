@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "cee9a8d7a03a",
+  "strategy": "manual-commit",
+  "branch": "codex/3583-objc-selectors",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/ce/e9a8d7a03a/0/metadata.json",
+      "transcript": "/ce/e9a8d7a03a/0/full.jsonl",
+      "compact_transcript": "/ce/e9a8d7a03a/0/transcript.jsonl",
+      "content_hash": "/ce/e9a8d7a03a/0/content_hash.txt",
+      "prompt": "/ce/e9a8d7a03a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 380,
+    "cache_creation_tokens": 341273,
+    "cache_read_tokens": 39718275,
+    "output_tokens": 102633,
+    "api_call_count": 190
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a00eba711aa60c95b0d114ade3346169c36010a5"
+  ]
+}
