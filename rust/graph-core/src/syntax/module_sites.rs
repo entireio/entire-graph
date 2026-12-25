@@ -77,7 +77,8 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
     if let Some(names) = mask::names_for(lang).filter(|_| !text.is_ascii()) {
         mask::identifiers(text.to_mut(), names);
     }
-    let Some(tree) = parser.parse(&text) else {
+    let Some(tree) = super::dialect::parse(&mut parser, (lang, &f.path), &f.content, &mut text)
+    else {
         f.failures.push(diagnostic(
             &f.path,
             "E_PARSE_TIMEOUT",
