@@ -288,10 +288,7 @@ fn markup_rejects_stray_entities_and_duplicate_attributes() {
     ]);
     let mut failed: Vec<_> = inv.failures.iter().map(|f| f.file_path.as_str()).collect();
     failed.sort();
-    assert_eq!(
-        failed,
-        ["duplicate.xaml", "leading.xaml", "trailing.xaml"]
-    );
+    assert_eq!(failed, ["duplicate.xaml", "leading.xaml", "trailing.xaml"]);
 }
 
 #[test]

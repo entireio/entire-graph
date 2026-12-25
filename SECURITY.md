@@ -23,6 +23,7 @@ outside what that document states is in scope.
 Every pull request runs the security workflow: `cargo deny` checks the Rust
 engine's dependencies for RustSec advisories, licences and sources, a Clippy
 lint denies `unwrap` in the engine's non-test code, and every GitHub Action is
-pinned to a commit SHA. CodeQL analyzes the Go host and the Rust engine, and
-OpenSSF Scorecard reviews the repository's practices. Dependabot updates Go
-modules, Cargo crates and Actions.
+pinned to a commit SHA. CodeQL, through the repository's default code
+scanning setup, analyzes the Go host and the Rust engine, and OpenSSF
+Scorecard reviews the repository's practices. Dependabot updates Go modules,
+Cargo crates and Actions.
