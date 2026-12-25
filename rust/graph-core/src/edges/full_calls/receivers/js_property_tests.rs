@@ -1903,3 +1903,138 @@ export function aliased(): Cache { return Store.create(); }
         .expect("aliased binds Cache.create");
     assert_eq!(aliased.2, "import_resolved");
 }
+
+#[test]
+fn local_class_static_call_keeps_class_identity() {
+    let calls = calls_full(&[(
+        "local.ts",
+        r#"
+function run() {
+    class Repo {
+        static save() {}
+    }
+    Repo.save();
+}
+"#,
+    )]);
+    let targets = calls.get("run").cloned().unwrap_or_default();
+    assert!(
+        targets
+            .iter()
+            .any(|to| to.ends_with("Repo.save") || to == "save"),
+        "local class static call missing: {calls:?}"
+    );
+}
+
+#[test]
+fn object_method_this_assignment_does_not_poison_class_property() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class OtherRepo {
+    reset() {}
+}
+class Svc {
+    repo = new Repo();
+    make() {
+        return {
+            repo: new OtherRepo(),
+            reset() {
+                this.repo = new OtherRepo();
+            },
+        };
+    }
+    save() {
+        this.repo.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.save", &["Repo.save"]);
+}
+
+#[test]
+fn annotated_local_keeps_type_after_assignment_from_parameter() {
+    let calls = calls_full(&[(
+        "run.ts",
+        r#"
+class Repo {
+    save() {}
+}
+function run(source: Repo) {
+    let repo: Repo;
+    repo = source;
+    repo.save();
+}
+"#,
+    )]);
+    assert_calls(&calls, "run", &["Repo.save"]);
+}
+
+#[test]
+fn long_union_property_type_still_binds_member_call() {
+    let union = std::iter::repeat("Repo")
+        .take(64)
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let source = format!(
+        r#"
+class Repo {{
+    save() {{}}
+}}
+class Svc {{
+    repo: {union};
+    save() {{
+        this.repo.save();
+    }}
+}}
+"#
+    );
+    let calls = calls_full(&[("union.ts", &source)]);
+    assert_calls(&calls, "Svc.save", &["Repo.save"]);
+}
+
+#[test]
+fn js_binding_parse_timeout_is_cached_after_one_attempt() {
+    crate::syntax::js_properties::JS_BINDING_PARSE_COUNT.with(|count| count.set(0));
+    let mut source = String::from("class Repo { save() {} }\n");
+    for i in 0..200 {
+        source.push_str(&format!(
+            "function f{i}() {{ const repo = new Repo(); repo.save(); }}\n"
+        ));
+    }
+    source.push_str(&"const pad = 1;\n".repeat(4000));
+    let files = vec![File {
+        id: "file:timeout.ts".into(),
+        path: "timeout.ts".into(),
+        language: "TypeScript".into(),
+        content: source.into(),
+        ..Default::default()
+    }];
+    let mut inv = Inventory {
+        files,
+        full: true,
+        scope_timeout: Some((1, "1µs".into())),
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    let failures =
+        crate::edges::resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+    let binding_timeouts: Vec<_> = failures
+        .iter()
+        .filter(|d| {
+            d.code == "E_PARSE_TIMEOUT"
+                && d.file_path == "timeout.ts"
+                && d.effect_on_semantic_completeness.contains("binding parse")
+        })
+        .collect();
+    assert_eq!(binding_timeouts.len(), 1, "{failures:?}");
+    let parses = crate::syntax::js_properties::JS_BINDING_PARSE_COUNT.with(|count| count.get());
+    assert_eq!(
+        parses, 1,
+        "timed-out binding parse should run once, got {parses}"
+    );
+}

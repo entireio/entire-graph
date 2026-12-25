@@ -42,7 +42,7 @@ pub(super) struct Index<'a> {
     js_static_properties: HashMap<&'a str, (&'a Symbol, HashMap<String, Option<String>>)>,
     js_class_by_start: HashMap<(&'a str, usize), &'a str>,
     js_bindings: std::sync::Mutex<
-        HashMap<String, std::sync::Arc<crate::syntax::js_properties::LocalBindings>>,
+        HashMap<String, Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>>>,
     >,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
     // Kotlin class members and function-body bindings read from each file's
@@ -99,8 +99,8 @@ impl<'a> Index<'a> {
         failures: &std::cell::RefCell<BTreeMap<String, Diagnostic>>,
     ) -> Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>> {
         let mut cache = self.js_bindings.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(bindings) = cache.get(&file.path) {
-            return Some(bindings.clone());
+        if let Some(cached) = cache.get(&file.path) {
+            return cached.clone();
         }
         // Only the file currently being resolved needs its bindings.
         cache.clear();
@@ -117,9 +117,9 @@ impl<'a> Index<'a> {
                 .entry(file.path.clone())
                 .or_insert(diagnostic);
         }
-        let bindings = std::sync::Arc::new(parsed?);
+        let bindings = parsed.map(std::sync::Arc::new);
         cache.insert(file.path.clone(), bindings.clone());
-        Some(bindings)
+        bindings
     }
 
     // A file that fails to parse is not cached, so it is never read as one

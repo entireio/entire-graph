@@ -174,59 +174,18 @@ impl Binding<'_> {
 }
 
 impl OwnedJsBinding {
-    pub(super) fn external_package(&self) -> bool {
-        self.resolved.is_empty()
-            && self.raw.iter().all(|s| {
-                !s.starts_with('.')
-                    && (!s.contains('/') || (s.starts_with('@') && !s.starts_with("@/")))
-            })
-    }
-
-    pub(super) fn matches_call(&self, path: &str, target: &str) -> bool {
-        !self
-            .js_forwarders
-            .iter()
-            .any(|forwarder| forwarder == target)
-            && self.matches(path, target)
-    }
-
-    fn matches(&self, path: &str, target: &str) -> bool {
-        if self.resolved.contains(target) {
-            return true;
+    /// Borrowed view so cross-file JS lookup reuses `Binding`'s matcher.
+    pub(super) fn as_binding(&self) -> Binding<'_> {
+        Binding {
+            raw: self.raw.clone(),
+            module: self.module,
+            js_authored_member: self.js_authored_member.clone(),
+            js_forwarders: self.js_forwarders.iter().map(String::as_str).collect(),
+            js_namespace: self.js_namespace,
+            resolved: self.resolved.iter().map(String::as_str).collect(),
+            missing_alias: self.missing_alias,
+            ..Default::default()
         }
-        if self.missing_alias || (!self.resolved.is_empty() && js_importer(path)) {
-            return false;
-        }
-        let base = stem(target);
-        self.raw.iter().any(|s| {
-            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx" | "ets") {
-                return s == target;
-            }
-            if s.contains('.') && !s.contains('/') {
-                let dotted = s.replace('.', "/");
-                let dir = directory(&dotted);
-                if base == dotted
-                    || base.ends_with(&format!("/{dotted}"))
-                    || (!dir.is_empty()
-                        && (directory(target) == dir
-                            || directory(target).ends_with(&format!("/{dir}"))))
-                {
-                    return true;
-                }
-            }
-            if s.starts_with('.') {
-                let key = modules::clean(directory(path), s);
-                return base == key || base.strip_suffix("/index") == Some(key.as_str());
-            }
-            let spec = s.strip_prefix("@/").unwrap_or(s);
-            let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
-            if js_importer(path) && s.contains('/') {
-                return base
-                    .strip_suffix(suffix)
-                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'));
-            }
-            base.ends_with(suffix)
-        })
     }
 }
 

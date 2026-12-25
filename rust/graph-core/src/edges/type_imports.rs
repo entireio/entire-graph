@@ -1158,23 +1158,8 @@ impl<'a> Index<'a> {
         binding: Option<&imports::OwnedJsBinding>,
         candidates: impl Iterator<Item = &'s Symbol> + Clone,
     ) -> Choice<'s> {
-        use Choice::*;
-        if file.language != "TypeScript" {
-            return Unconstrained;
-        }
-        let root = spelling.split('.').next().unwrap();
-        if let Some(binding) = binding {
-            if binding.module && spelling == root {
-                return Blocked;
-            }
-            return best(
-                &file.path,
-                candidates.filter(|s| {
-                    !binding.external_package() && binding.matches_call(&file.path, &s.file_path)
-                }),
-            );
-        }
-        self.choose(file, None, spelling, None, candidates)
+        let borrowed = binding.map(imports::OwnedJsBinding::as_binding);
+        self.choose(file, None, spelling, borrowed.as_ref(), candidates)
     }
 }
 

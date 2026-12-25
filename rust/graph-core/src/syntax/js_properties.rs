@@ -3,6 +3,12 @@
 use super::{ts_tree_root_node, File, Node};
 use std::collections::HashMap;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static JS_BINDING_PARSE_COUNT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 enum ExprType {
     Typed(String),
     Nullish,
@@ -29,9 +35,10 @@ pub(crate) struct LocalBinding {
     pub source: BindingSource,
 }
 
-/// Typed JS/TS locals, parameters, and `this` aliases from the syntax tree.
-/// `js_scopes` still answers namespace, CommonJS, and require visibility;
-/// this table adds the declared or inferred receiver type those scans omit.
+/// Typed JS/TS locals, parameters, local classes, and `this` aliases from the
+/// syntax tree. `js_scopes` still answers namespace, CommonJS, and require
+/// visibility; this table adds the declared or inferred receiver type those
+/// scans omit.
 #[derive(Default)]
 pub(crate) struct LocalBindings {
     entries: HashMap<String, Vec<LocalBinding>>,
@@ -73,6 +80,21 @@ impl LocalBindings {
             list.iter()
                 .any(|b| b.range.start < scope.end && b.range.end > scope.start)
         })
+    }
+
+    /// Declared or inferred types visible at file byte `at`.
+    fn typed_values_at(&self, at: usize) -> HashMap<String, String> {
+        let mut locals = HashMap::new();
+        for name in self.entries.keys() {
+            if let Some(LocalBinding {
+                kind: BindingKind::Value(Some(ty)),
+                ..
+            }) = self.at(name, at)
+            {
+                locals.insert(name.clone(), ty.clone());
+            }
+        }
+        locals
     }
 
     fn push(&mut self, name: &str, binding: LocalBinding) {
@@ -249,50 +271,60 @@ fn is_valid_type_name(ty: &str) -> bool {
 }
 
 fn extract_type_node(src: &[u8], node: Node) -> Option<String> {
-    match node.ty() {
-        b"type_annotation" => node
-            .children()
-            .into_iter()
-            .next()
-            .and_then(|inner| extract_type_node(src, inner)),
-        b"readonly_type" | b"parenthesized_type" => node
-            .children()
-            .into_iter()
-            .next()
-            .and_then(|inner| extract_type_node(src, inner)),
-        b"type_identifier" | b"identifier" => {
-            let name = text(src, node);
-            is_valid_type_name(name).then(|| name.to_owned())
+    let mut names = Vec::new();
+    let mut stack = vec![(node, 0u32)];
+    while let Some((mut current, depth)) = stack.pop() {
+        if depth >= super::LIMIT {
+            continue;
         }
-        b"nested_type_identifier" => {
-            let raw: String = text(src, node)
-                .split('.')
-                .map(str::trim)
-                .collect::<Vec<_>>()
-                .join(".");
-            is_valid_type_name(&raw).then_some(raw)
+        loop {
+            match current.ty() {
+                b"type_annotation" | b"readonly_type" | b"parenthesized_type" => {
+                    let Some(inner) = current.children().into_iter().next() else {
+                        break;
+                    };
+                    current = inner;
+                }
+                _ => break,
+            }
         }
-        b"generic_type" => node
-            .field(b"name")
-            .or_else(|| node.children().into_iter().next())
-            .and_then(|name| extract_type_node(src, name)),
-        b"union_type" => {
-            let mut names = Vec::new();
-            for child in node.children() {
-                if let Some(name) = extract_type_node(src, child) {
-                    if !names.iter().any(|seen| seen == &name) {
-                        names.push(name);
-                    }
+        match current.ty() {
+            b"type_identifier" | b"identifier" => {
+                let name = text(src, current);
+                if is_valid_type_name(name) && !names.iter().any(|seen| seen == name) {
+                    names.push(name.to_owned());
                 }
             }
-            match names.len() {
-                0 => None,
-                1 => names.pop(),
-                _ => Some(names.join("|")),
+            b"nested_type_identifier" => {
+                let raw: String = text(src, current)
+                    .split('.')
+                    .map(str::trim)
+                    .collect::<Vec<_>>()
+                    .join(".");
+                if is_valid_type_name(&raw) && !names.iter().any(|seen| seen == &raw) {
+                    names.push(raw);
+                }
             }
+            b"generic_type" => {
+                if let Some(name) = current
+                    .field(b"name")
+                    .or_else(|| current.children().into_iter().next())
+                {
+                    stack.push((name, depth + 1));
+                }
+            }
+            b"union_type" => {
+                for child in current.children().into_iter().rev() {
+                    stack.push((child, depth + 1));
+                }
+            }
+            _ => {}
         }
-        b"predefined_type" => None,
-        _ => None,
+    }
+    match names.len() {
+        0 => None,
+        1 => names.pop(),
+        _ => Some(names.join("|")),
     }
 }
 
@@ -414,14 +446,7 @@ fn expr_type(
                         .collect();
                     (rest.len() == 1).then(|| rest[0].clone())
                 } else {
-                    names
-                        .iter()
-                        .filter(|ty| is_valid_type_name(ty))
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .next()
-                        .filter(|_| names.len() == 1)
+                    (names.len() == 1 && is_valid_type_name(&names[0])).then(|| names[0].clone())
                 };
                 if let Some(ret) = picked {
                     return ExprType::Typed(ret);
@@ -655,11 +680,13 @@ fn scan_this_assignments(
         if !frame.started {
             frame.started = true;
             match frame.node.ty() {
-                // Nested non-arrow functions and nested classes rebind `this`.
+                // Nested non-arrow functions, object methods, and nested
+                // classes rebind `this`.
                 b"function_declaration"
                 | b"function_expression"
                 | b"generator_function"
                 | b"generator_function_declaration"
+                | b"method_definition"
                 | b"class"
                 | b"class_declaration"
                 | b"abstract_class_declaration" => {
@@ -1193,18 +1220,20 @@ fn walk_bindings_node(
     if depth >= super::LIMIT {
         return;
     }
-    let empty = HashMap::new();
     let mut next_ctx = ctx.clone();
 
     match node.ty() {
         b"class" | b"class_declaration" | b"abstract_class_declaration" => {
             if ctx.in_inner {
                 if let Some(name) = node.field(b"name") {
+                    let class_name = text(src, name);
                     out.push(
-                        text(src, name),
+                        class_name,
                         LocalBinding {
                             range: ctx.block.clone(),
-                            kind: BindingKind::Value(None),
+                            kind: BindingKind::Value(
+                                is_valid_type_name(class_name).then(|| class_name.to_owned()),
+                            ),
                             source: BindingSource::Local,
                         },
                     );
@@ -1314,8 +1343,9 @@ fn walk_bindings_node(
                     }
                     if pat.ty() == b"identifier" {
                         let name = text(src, pat);
+                        let locals = out.typed_values_at(child.start());
                         let ty =
-                            inferred_value_type(src, annotated_type(child), val, &empty, returns);
+                            inferred_value_type(src, annotated_type(child), val, &locals, returns);
                         out.push(
                             name,
                             LocalBinding {
@@ -1418,10 +1448,18 @@ fn walk_bindings_node(
                 if let (Some(left), Some(right)) = (node.field(b"left"), node.field(b"right")) {
                     if left.ty() == b"identifier" {
                         let name = text(src, left);
-                        if let Some((end, source)) =
-                            out.at(name, node.start()).map(|b| (b.range.end, b.source))
+                        if let Some((end, source, previous)) = out
+                            .at(name, node.start())
+                            .map(|b| (b.range.end, b.source, b.kind.clone()))
                         {
-                            let ty = inferred_value_type(src, None, Some(right), &empty, returns);
+                            let locals = out.typed_values_at(node.start());
+                            let mut ty =
+                                inferred_value_type(src, None, Some(right), &locals, returns);
+                            if ty.is_none() {
+                                if let BindingKind::Value(Some(prev)) = previous {
+                                    ty = Some(prev);
+                                }
+                            }
                             out.push(
                                 name,
                                 LocalBinding {
@@ -1451,6 +1489,8 @@ pub(crate) fn extract_bindings(
     budget: Option<&(u64, String)>,
     failures: &mut Vec<crate::model::Diagnostic>,
 ) -> Option<LocalBindings> {
+    #[cfg(test)]
+    JS_BINDING_PARSE_COUNT.with(|count| count.set(count.get() + 1));
     let Some(tree) = super::js_scopes::Scan::parse_tree(file, budget.map(|(m, _)| *m)) else {
         report_parse_timeout(
             file,
