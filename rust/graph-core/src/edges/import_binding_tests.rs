@@ -1864,3 +1864,24 @@ fn java_static_import_shadowing_follows_the_callers_class_chain() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn a_java_method_shadows_its_own_static_import() {
+    let rows = graph(&[
+        (
+            "src/util/M.java",
+            "package util;\n\npublic class M {\n    public static int fib(int n) {\n        return n;\n    }\n}\n",
+        ),
+        (
+            "src/app/R.java",
+            "package app;\n\nimport static util.M.fib;\n\npublic class R {\n    int fib(int n) {\n        if (n < 2) {\n            return n;\n        }\n        return fib(n - 1) + fib(n - 2);\n    }\n}\n",
+        ),
+    ]);
+    let from = "src/app/R.java:R.fib";
+    assert!(
+        !calls(&rows, from).iter().any(|r| r.contains("util/M.java")),
+        "{:?}",
+        calls(&rows, from)
+    );
+    assert_name_only(&rows, from);
+}

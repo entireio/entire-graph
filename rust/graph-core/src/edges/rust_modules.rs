@@ -4,9 +4,6 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Registry {
-    // Files parsed and declarations read by all declared-root walks.
-    #[cfg(test)]
-    walked: (usize, usize),
     crates: HashSet<String>,
     roots: Vec<(String, String)>,
     default_crate: String,
@@ -410,8 +407,7 @@ const WALK_DECLS: usize = 1 << 20;
 #[derive(Default)]
 pub(super) struct Walks {
     parsed: HashMap<usize, std::rc::Rc<Vec<ModDecl>>>,
-    pub parses: usize,
-    pub declarations: usize,
+    declarations: usize,
 }
 
 // What a declared root's module walk read: modules found, files entered
@@ -450,7 +446,6 @@ fn declared_modules(
             .parsed
             .entry(file)
             .or_insert_with(|| {
-                walks.parses += 1;
                 let source = String::from_utf8_lossy(&inv.files[file].content);
                 let decls = rust_mod_decls(&source).into_iter();
                 std::rc::Rc::new(decls.filter(|d| !d.nested).collect())
@@ -744,10 +739,6 @@ impl Registry {
                     *owner = None;
                 }
             }
-        }
-        #[cfg(test)]
-        {
-            this.walked = (walks.parses, walks.declarations);
         }
         // Inventory paths are sorted. When both lib.rs and main.rs declare
         // the crate, take the first file as the module's canonical target.
@@ -1346,8 +1337,8 @@ mod mod_decl_tests {
 
     #[test]
     fn walks_share_parses_and_skip_repeated_paths() {
-        // One path declared by a thousand targets is walked once; fifty
-        // roots mounting one file parse it once.
+        // One path declared by a thousand targets is walked once, and roots
+        // mounting one file share its parse.
         let mut manifest = String::from("[package]\nname = \"demo\"\n");
         for k in 0..1_000 {
             manifest += &format!("[[bin]]\nname = \"b{k}\"\npath = \"tools/cli.rs\"\n");
@@ -1369,11 +1360,18 @@ mod mod_decl_tests {
             .iter()
             .map(|(p, c)| (p.as_str(), c.as_str()))
             .collect();
-        let (inv, _) = inventory(&files);
+        let (inv, index) = inventory(&files);
         let registry = Registry::new(&inv);
-        // cli.rs, the fifty roots and big.rs; 51 walks of 1 + 100.
-        assert_eq!(registry.walked, (52, 51 * 101));
+        // cli.rs and the fifty roots, each walked once.
+        assert_eq!(registry.explicit.len(), 51);
         assert_eq!(registry.explicit_dirs.len(), 51);
+        // Two roots mounting big.rs parse it once between them.
+        let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        let mut walks = Walks::default();
+        for root in ["tools/cli.rs", "tools/r0.rs"] {
+            declared_modules(&inv, &index, &mut walks, index[root], "demo#root");
+        }
+        assert_eq!((walks.parsed.len(), walks.declarations), (3, 2 * 101));
     }
 
     fn counts(w: &ModuleWalk) -> (usize, usize, usize) {

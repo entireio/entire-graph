@@ -326,10 +326,12 @@ impl Calls<'_> {
     // endpoint when no imported class is in the workspace; otherwise
     // nothing, so the call takes the name-only path. A same-named method of
     // the caller's class, a class enclosing it, or a workspace supertype of
-    // either shadows the import and only removes its edge.
+    // either shadows the import and only removes its edge; so does the
+    // caller itself when it bears the called name.
     fn java_static_import<'s>(
         &self,
         from: Option<&Symbol>,
+        name: &str,
         bound: &imports::Binding<'_>,
         candidates: impl Iterator<Item = &'s Symbol> + Clone,
     ) -> JavaImport<'s> {
@@ -344,6 +346,9 @@ impl Calls<'_> {
             })
         };
         if let Some(caller) = from {
+            if caller.kind == "method" && caller.name == name {
+                return JavaImport::NameOnly;
+            }
             // The caller's class and each class enclosing it, by container.
             let mut classes: Vec<&Symbol> = vec![];
             let mut container = &caller.container_id;
@@ -466,7 +471,7 @@ impl Calls<'_> {
                 .copied()
                 .filter(eligible)
                 .filter(|s| compatible(lang, &s.language));
-            return match self.java_static_import(from, bound, candidates) {
+            return match self.java_static_import(from, name, bound, candidates) {
                 JavaImport::Target(to) => vec![build(
                     to,
                     0.86,
