@@ -5,7 +5,10 @@ Day to day, Entire Graph is driven by a coding agent following the guide that
 for manual inspection, debugging a result the agent acted on, or scripting.
 `entire graph help` lists every public command for your installed version, and
 `entire graph <command> --help` is authoritative for flags; this page groups
-the commands by task and records the defaults that matter most.
+the commands by task and records the defaults that matter most. Every command
+`help` lists has one row in a table below; `TestCommandReferenceMatchesHelp`
+in `internal/cli` fails when the two differ. Warning and failure codes are
+listed in [diagnostic codes](diagnostics.md).
 
 Pass `--repo .` (or a path) when running outside an Entire session.
 
@@ -338,6 +341,11 @@ Stream and record formats are specified in
 | `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
 
 ## Report
+
+| Command | What it does |
+| --- | --- |
+| `statusline` | Renders the Claude Code status line from the session JSON on stdin. Claude Code runs it; you do not. |
+| `stats` | Reports Graph and exploration usage in local coding-agent transcripts, for humans. |
 
 `statusline` renders index status, session token estimates, and context window
 usage when available. Claude Code runs it when you [opt in](agents.md).
