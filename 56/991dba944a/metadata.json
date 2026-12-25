@@ -1,9 +1,8 @@
 {
-  "cli_version": "0.14.1",
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
   "checkpoint_id": "56991dba944a",
   "strategy": "manual-commit",
-  "branch": "codex/3632-ts-property-class-name",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "rust/graph-core/src/edges/full_calls/receivers.rs"
   ],
@@ -13,14 +12,20 @@
       "transcript": "/56/991dba944a/0/full.jsonl",
       "content_hash": "/56/991dba944a/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/56/991dba944a/1/metadata.json",
+      "transcript": "/56/991dba944a/1/full.jsonl",
+      "content_hash": "/56/991dba944a/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 38469,
+    "input_tokens": 77877,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 3016773,
-    "output_tokens": 7993,
-    "api_call_count": 11
+    "cache_read_tokens": 3174974,
+    "output_tokens": 12362,
+    "api_call_count": 19
   },
   "redaction": {
     "replacements": 1,
