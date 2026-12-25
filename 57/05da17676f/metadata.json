@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "5705da17676f",
+  "strategy": "manual-commit",
+  "branch": "codex/3632-ts-property-class-name",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs",
+    "rust/graph-core/src/syntax/js_properties.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/57/05da17676f/0/metadata.json",
+      "transcript": "/57/05da17676f/0/full.jsonl",
+      "compact_transcript": "/57/05da17676f/0/transcript.jsonl",
+      "content_hash": "/57/05da17676f/0/content_hash.txt",
+      "prompt": "/57/05da17676f/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "693b1f5a0561599af424f2f9ba8526814e35ee8c"
+  ]
+}
