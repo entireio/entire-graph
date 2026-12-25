@@ -212,26 +212,34 @@ func TestDoctorRepoFromALinkedWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("doctor --repo in a set-up linked worktree: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, filepath.Join(main, ".claude")) || !strings.Contains(out, "main checkout") {
-		t.Fatalf("doctor did not name the main checkout's settings\n%s", out)
+	// Claude Code reads the main checkout's file from a linked worktree, except on Windows
+	// (agentsetup.ClaudeLocalSettingsRoot); doctor must look where it reads.
+	settingsRoot := agentsetup.ClaudeLocalSettingsRoot(worktree)
+	if runtime.GOOS != "windows" && settingsRoot != main {
+		t.Fatalf("ClaudeLocalSettingsRoot(%s) = %s, want the main checkout %s", worktree, settingsRoot, main)
+	}
+	readSettings := filepath.Join(settingsRoot, filepath.FromSlash(agentsetup.ClaudeLocalSettings))
+	if !strings.Contains(out, readSettings) {
+		t.Fatalf("doctor did not name %s\n%s", readSettings, out)
 	}
 
-	// The hook only in the worktree's own file: Claude Code never reads it.
-	mainSettings := filepath.Join(main, filepath.FromSlash(agentsetup.ClaudeLocalSettings))
-	saved, err := os.ReadFile(mainSettings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(mainSettings); err != nil {
-		t.Fatal(err)
-	}
-	writeLocalSettings(t, worktree, string(saved))
-	if out, err := runDoctorForTest(t, opts, "--repo", worktree); err == nil || !strings.Contains(err.Error(), mainSettings) {
-		t.Fatalf("doctor --repo with the hook only in the worktree's file: err %v\n%s", err, out)
+	if settingsRoot == main {
+		// The hook only in the worktree's own file: Claude Code never reads it.
+		saved, err := os.ReadFile(readSettings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(readSettings); err != nil {
+			t.Fatal(err)
+		}
+		writeLocalSettings(t, worktree, string(saved))
+		if out, err := runDoctorForTest(t, opts, "--repo", worktree); err == nil || !strings.Contains(err.Error(), readSettings) {
+			t.Fatalf("doctor --repo with the hook only in the worktree's file: err %v\n%s", err, out)
+		}
+		writeFileForTest(t, readSettings, string(saved))
 	}
 
-	// The main checkout set up, the worktree not: its guide is missing.
-	writeFileForTest(t, mainSettings, string(saved))
+	// Another worktree of the same repository, never set up: its guide is missing.
 	other := filepath.Join(base, "other")
 	gitForTest(t, main, "worktree", "add", "-q", other)
 	if out, err := runDoctorForTest(t, opts, "--repo", other); err == nil || !strings.Contains(err.Error(), "agent instructions are missing") {
