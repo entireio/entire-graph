@@ -1,9 +1,8 @@
 {
-  "cli_version": "0.14.1",
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
   "checkpoint_id": "cec6c622cf5e",
   "strategy": "manual-commit",
-  "branch": "codex/3632-ts-property-class-name",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "CHANGELOG.md",
     "docs/language-support.md",
@@ -19,14 +18,20 @@
       "transcript": "/ce/c6c622cf5e/0/full.jsonl",
       "content_hash": "/ce/c6c622cf5e/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/ce/c6c622cf5e/1/metadata.json",
+      "transcript": "/ce/c6c622cf5e/1/full.jsonl",
+      "content_hash": "/ce/c6c622cf5e/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 376381,
+    "input_tokens": 396298,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 6353726,
-    "output_tokens": 26736,
-    "api_call_count": 21
+    "cache_read_tokens": 6501637,
+    "output_tokens": 30280,
+    "api_call_count": 28
   },
   "redaction": {
     "replacements": 1,
