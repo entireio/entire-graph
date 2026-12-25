@@ -14,6 +14,9 @@ use crate::syntax::objc::{Facts, Receiver};
 #[derive(Default)]
 pub(super) struct Methods<'a> {
     methods: HashMap<&'a str, Vec<&'a Symbol>>,
+    // Swift methods Objective-C can see, by `Class.name`. Swift spells a
+    // selector differently, so these answer by the selector's first part.
+    swift: HashMap<&'a str, Vec<&'a Symbol>>,
     classes: HashSet<&'a str>,
     supers: HashMap<&'a str, Vec<&'a str>>,
 }
@@ -21,6 +24,14 @@ pub(super) struct Methods<'a> {
 /// Whether a method symbol is a class method. Its signature keeps the `+` or
 /// `-` the method was declared with.
 fn class_method(s: &Symbol) -> bool {
+    if s.language == "Swift" {
+        // `static func` and `class func` declare a Swift type method.
+        return s
+            .signature
+            .split_whitespace()
+            .take_while(|word| *word != "func")
+            .any(|word| matches!(word, "static" | "class"));
+    }
     s.signature.trim_start().starts_with('+')
 }
 
@@ -28,6 +39,26 @@ impl<'a> Methods<'a> {
     pub(super) fn new(inv: &'a Inventory, parent: &HashMap<&'a str, &'a str>) -> Self {
         let mut out = Self::default();
         let mut names = HashMap::new();
+        for f in inv.files.iter().filter(|f| f.language == "Swift") {
+            for s in f
+                .symbols
+                .iter()
+                .filter(|s| crate::edges::swift_exposure::visible(s))
+            {
+                match s.kind.as_str() {
+                    "class" => {
+                        out.classes.insert(s.name.as_str());
+                        names.insert(s.id.as_str(), s.name.as_str());
+                    }
+                    "method" => out
+                        .swift
+                        .entry(s.qualified_name.as_str())
+                        .or_default()
+                        .push(s),
+                    _ => {}
+                }
+            }
+        }
         for f in inv.files.iter().filter(|f| f.language == "Objective-C") {
             for s in &f.symbols {
                 match s.kind.as_str() {
@@ -69,16 +100,23 @@ impl<'a> Methods<'a> {
         class_side: bool,
         file: &str,
     ) -> Option<(&'a Symbol, bool)> {
+        let first = selector.split(':').next().unwrap_or_default();
         let mut level = vec![class];
         let mut seen = HashSet::from([class]);
         for depth in 0..32 {
-            let mut found: Vec<&'a Symbol> = level
-                .iter()
-                .filter_map(|c| self.methods.get(format!("{c}.{selector}").as_str()))
-                .flatten()
-                .copied()
-                .filter(|s| class_method(s) == class_side)
-                .collect();
+            let on = |methods: &HashMap<&'a str, Vec<&'a Symbol>>, name: &str| {
+                level
+                    .iter()
+                    .filter_map(|c| methods.get(format!("{c}.{name}").as_str()))
+                    .flatten()
+                    .copied()
+                    .filter(|s| class_method(s) == class_side)
+                    .collect::<Vec<&'a Symbol>>()
+            };
+            let mut found = on(&self.methods, selector);
+            if found.is_empty() && !first.is_empty() {
+                found = on(&self.swift, first);
+            }
             if !found.is_empty() {
                 found.sort_unstable_by(|a, b| a.id.cmp(&b.id));
                 found.dedup_by(|a, b| a.id == b.id);
@@ -242,7 +280,12 @@ mod tests {
                 .iter()
                 .map(|(path, text)| File {
                     path: (*path).into(),
-                    language: "Objective-C".into(),
+                    language: if path.ends_with(".swift") {
+                        "Swift"
+                    } else {
+                        "Objective-C"
+                    }
+                    .into(),
                     content: text.as_bytes().to_vec(),
                     ..Default::default()
                 })
@@ -452,6 +495,51 @@ void loop(Worker *item) { for (Wrong *item in [item items]) { [item hit]; } }
                 ("later", "-Wrong.hit"),
                 ("loop", "-Worker.items"),
                 ("loop", "-Wrong.hit"),
+            ])
+        );
+    }
+
+    #[test]
+    fn an_unlabeled_part_after_an_identifier_argument_keeps_the_selector() {
+        let src = "@implementation Cache
+- (void)a:(int)x :(int)y { }
+@end
+void user(Cache *c, int x, int y) { [c a:x :y]; }
+";
+        assert_eq!(calls(&[("C.m", src)]), pairs(&[("user", "-Cache.a::")]));
+    }
+
+    #[test]
+    fn a_loop_variable_of_any_type_hides_an_outer_binding() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+void untyped(Worker *item, id items) { for (id item in items) { [item hit]; } }
+void reused(Worker *item, id items) { for (item in items) { [item hit]; } }
+";
+        // An `id` element hides the typed parameter, so its send gets no
+        // edge; an element without a type is the parameter itself.
+        assert_eq!(calls(&[("C.m", src)]), pairs(&[("reused", "-Worker.hit")]));
+    }
+
+    #[test]
+    fn sends_to_an_exposed_swift_class_bind_by_side_and_first_part() {
+        let swift = "import Foundation
+@objc class Bridge: NSObject {
+    @objc static func refresh() {}
+    @objc func reload() {}
+    @objc func move(_ a: Int, to b: Int) {}
+}
+";
+        let user = "void classSend(void) { [Bridge refresh]; [Bridge reload]; }
+void instSend(Bridge *b) { [b reload]; [b move:1 to:2]; [b refresh]; }
+";
+        assert_eq!(
+            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
+            pairs(&[
+                ("classSend", "+Bridge.refresh"),
+                ("instSend", "-Bridge.reload"),
+                ("instSend", "-Bridge.move"),
             ])
         );
     }

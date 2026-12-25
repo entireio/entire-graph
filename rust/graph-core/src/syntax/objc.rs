@@ -229,22 +229,29 @@ fn send(n: Node, source: &str) -> Option<Send> {
     let mut selector = String::new();
     let mut first = None;
     let mut keyword = false;
-    for (i, child) in rest.iter().enumerate() {
-        if child.ty() != b":" || unsafe { ts_node_is_named(*child) } {
-            continue;
-        }
-        keyword = true;
-        if let Some(part) = i
-            .checked_sub(1)
-            .map(|j| rest[j])
-            .filter(|p| p.ty() == b"identifier")
-        {
+    // After the receiver come `label: argument` pairs, where the label may
+    // be missing (`[c a:x :y]`). The node after a colon is its argument, so
+    // an identifier there is never a label even when a colon follows it.
+    let mut label = None;
+    let mut argument = false;
+    for child in rest.iter().copied() {
+        let colon = child.ty() == b":" && !unsafe { ts_node_is_named(child) };
+        if colon {
+            keyword = true;
+            let part = label.take().unwrap_or(child);
             first.get_or_insert(part.start()..part.end());
-            selector.push_str(&text(part, source));
+            if part.ty() == b"identifier" {
+                selector.push_str(&text(part, source));
+            }
+            selector.push(':');
+            argument = true;
+        } else if !unsafe { ts_node_is_named(child) } {
+            continue;
+        } else if argument {
+            argument = false;
         } else {
-            first.get_or_insert(child.start()..child.end());
+            label = (child.ty() == b"identifier").then_some(child);
         }
-        selector.push(':');
     }
     if !keyword {
         // A unary send is the receiver and exactly one identifier.
@@ -384,13 +391,23 @@ pub(crate) fn facts(
                 }
             }
             b"for_statement" => {
-                // `for (Cache *c in items)` declares its element directly,
-                // visible in the body after the header, not in `items`.
-                let elements: Vec<Node> = children
+                // `for (Cache *c in items)` and `for (id c in items)` declare
+                // their element: a type and a declarator before `in`. It is
+                // visible in the body after the header, not in `items`. An
+                // element without a type reuses an existing variable.
+                let all = n.all_children();
+                let elements: Vec<Node> = all
                     .iter()
-                    .copied()
-                    .filter(|c| matches!(c.ty(), b"type_identifier" | b"pointer_declarator"))
-                    .collect();
+                    .position(|c| c.ty() == b"in" && !unsafe { ts_node_is_named(*c) })
+                    .map(|end| {
+                        all[..end]
+                            .iter()
+                            .copied()
+                            .filter(|c| unsafe { ts_node_is_named(*c) } && c.ty() != b"comment")
+                            .collect()
+                    })
+                    .filter(|e: &Vec<Node>| e.len() >= 2)
+                    .unwrap_or_default();
                 let body = n
                     .all_children()
                     .into_iter()
