@@ -1,0 +1,49 @@
+What's with .entire/worktrees/?
+
+---
+
+Do it
+
+---
+
+Why did you ru a Go test suite?
+
+---
+
+Analyze all trails merged in the last 24h and review their session logs. How much time was wasted on running tests locally?
+
+---
+
+What's the reason for the timeouts?
+
+---
+
+Are those Go tests for the frozen Go engine?
+
+---
+
+Ok, how do we do this? And can we get the whole suite much faster too?
+
+---
+
+Did you actually review the code?
+
+---
+
+So you reviewed all test cases and they actually make sense and don't just burn tokens?
+
+---
+
+91MB companion sounds ridiculous. Make a holistic plan to improve test time and quality.
+
+---
+
+I do not want more workers.
+
+---
+
+Ok, make it so.
+
+---
+
+commit and push
