@@ -788,6 +788,16 @@ func TestCapabilityRelationDeclarationsMatchIsolatedExtraction(t *testing.T) {
 
 			repo := t.TempDir()
 			writeFile(t, repo, probe.path, probe.source)
+			if RustEngineEnabled() {
+				switch language {
+				case "Groovy":
+					writeFile(t, repo, "build.gradle", "plugins { id 'java' }\ntasks.register('report') { dependsOn 'compileJava' }\n")
+				case "Kotlin":
+					writeFile(t, repo, "build.gradle.kts", `plugins { id("java") }
+tasks.register("report") { dependsOn("compileJava") }
+`)
+				}
+			}
 
 			snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 			if err != nil {
@@ -795,6 +805,9 @@ func TestCapabilityRelationDeclarationsMatchIsolatedExtraction(t *testing.T) {
 			}
 
 			languageByID := make(map[string]string, len(snapshot.Symbols))
+			for _, file := range snapshot.Files {
+				languageByID[file.ID] = file.Language
+			}
 			symbols := 0
 			for _, symbol := range snapshot.Symbols {
 				languageByID[symbol.ID] = symbol.Language
