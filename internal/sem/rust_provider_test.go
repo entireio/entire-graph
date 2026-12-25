@@ -3,7 +3,6 @@ package sem
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -283,8 +281,6 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 	return want
 }
 
-var rustGoldenMu sync.Mutex
-
 // Pin all records, including evidence, warnings and the summary. Each
 // worker-order test and profile has its own expectation under streamsDir;
 // three representative streams also keep their record order verbatim.
@@ -341,40 +337,19 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 		}
 		want := normalizeSnapshotText(string(data))
 		if stream != want {
+			regenerate := fmt.Sprintf("go test ./internal/sem -run '%s' -update-streams", streamRunPattern(t.Name()))
+			if diff := streamRecordDiff(want, stream); !strings.HasPrefix(diff, "0 expected records missing, 0 unexpected") {
+				t.Fatalf("fixture %s differs from %s; review, then record it with:\n\t%s\n\n%s", t.Name(), filepath.ToSlash(path), regenerate, diff)
+			}
 			i := 0
 			for i < min(len(stream), len(want)) && stream[i] == want[i] {
 				i++
 			}
 			line := 1 + strings.Count(stream[:i], "\n")
-			start := max(0, i-80)
-			t.Fatalf("%s line %d differs at byte offset %d\nwant %q\n got %q", path, line, i,
-				want[start:min(len(want), i+160)], stream[start:min(len(stream), i+160)])
+			t.Fatalf("fixture %s has the records of %s in another order from line %d; review, then record it with:\n\t%s", t.Name(), filepath.ToSlash(path), line, regenerate)
 		}
 		return
 	}
 
 	checkStreamExpectation(t, h.Profile, stream)
-
-	const path = "testdata/rust-streams.golden"
-	prefix := t.Name() + "\t" + h.Profile + "\t"
-	got := fmt.Sprintf("%s%d\t%x", prefix, strings.Count(stream, "\n"), sha256.Sum256([]byte(stream)))
-	rustGoldenMu.Lock()
-	defer rustGoldenMu.Unlock()
-	data, err := os.ReadFile(path)
-	if err != nil && !(*updateGolden && os.IsNotExist(err)) {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(normalizeSnapshotText(string(data))), "\n")
-	if *updateGolden {
-		lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" || strings.HasPrefix(line, prefix) })
-		lines = append(lines, got)
-		slices.Sort(lines)
-		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	if !slices.Contains(lines, got) {
-		t.Fatalf("Rust snapshot differs from %s, got %s\n%s", path, got, stream)
-	}
 }

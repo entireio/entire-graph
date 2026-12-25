@@ -128,22 +128,33 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test -timeout 30m ./...
 
 The provider fixtures in `internal/sem/testdata/fixtures` and the change
 parser fixture in `internal/sem/testdata/rust-change-parser.golden` record
-Rust output. The provider, mixed-language and Vue helpdesk examples keep
-their full-profile streams in `testdata/rust-*.ndjson.golden` for review.
-Other worker-order cases pin the record count and SHA-256 of the normalized
-Rust stream in `rust-streams.golden`.
-These checks include diagnostics and relation evidence. For a readable
-fixture, a mismatch reports the first differing line and a short excerpt
-from both streams. Digest mismatches print the actual stream. Review the
-output before accepting a change. To update a single
-stream fixture on Unix, run its test with `-update`, as in the second
-command below.
+Rust output. Every worker-order case records its stream in its own file,
+`internal/sem/testdata/streams/<test name>/<profile>.ndjson`, where the test
+name is the full subtest path: the header, then every record sorted, one per
+line. The provider, mixed-language and Vue helpdesk examples keep their
+full-profile streams in record order in `testdata/rust-*.ndjson.golden`.
+Neither form keeps the header fields that describe the provider build or the
+temporary checkout rather than the fixture: the identity revision, schema
+and provider versions, capabilities, schema features, grammar pins, the
+relation set, the repository root and key, and the commit and tree. A
+revision bump therefore changes no expectation, and a change to one
+language's output changes only the files of fixtures with that language.
+
+These checks include diagnostics and relation evidence. A mismatch names the
+fixture and its file, prints the command that records it, and lists the
+records only the expectation has (`-`) and only the stream has (`+`).
+`TestStreamExpectationsHaveTests` fails when a file under
+`testdata/streams` belongs to no test in the package. Review the output
+before accepting a change. `-update-streams` rewrites only the stream
+expectations of the tests that run, so the first command below records every
+fixture a change touches and leaves the rest unchanged; add `-run` with the
+printed pattern to record one. `-update` also rewrites them, together with
+the other golden files, as in the second command.
 
 ```sh
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem -update-streams
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
   -run '^(TestProviderGoldenSnapshots|TestRustChangeParserGolden)$' -update
-ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
-  -run '^TestRustMixedLanguageWorkerOrder$' -update
 git diff -- internal/sem/testdata
 ```
 
