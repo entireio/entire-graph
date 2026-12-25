@@ -1,0 +1,33 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "bf0cefec37ed",
+  "strategy": "manual-commit",
+  "branch": "fr-b",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/9002-two.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/bf/0cefec37ed/0/metadata.json",
+      "transcript": "/bf/0cefec37ed/0/full.jsonl",
+      "compact_transcript": "/bf/0cefec37ed/0/transcript.jsonl",
+      "content_hash": "/bf/0cefec37ed/0/content_hash.txt",
+      "prompt": "/bf/0cefec37ed/0/prompt.txt"
+    }
+  ],
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
