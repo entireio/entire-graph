@@ -1,0 +1,163 @@
+package corpus_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
+)
+
+// The expectations describe the intended graph. They survive a golden
+// update and the deletion of the last gap in a fixture.
+type callCase struct {
+	behavior string
+	want     map[string]bool
+}
+
+func readCallCases(t *testing.T, fixtures []string) map[string]callCase {
+	t.Helper()
+	data, err := os.ReadFile("testdata/calls.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]callCase{}
+	for _, block := range strings.Split(strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n")), "\n\n") {
+		header, lines, ok := strings.Cut(block, "\n")
+		name, behavior, _ := strings.Cut(header, " ")
+		_, found := slices.BinarySearch(fixtures, name)
+		if !ok || !found || behavior == "" || cases[name].want != nil {
+			t.Fatalf("testdata/calls.txt: invalid or duplicate fixture %q", header)
+		}
+		want := map[string]bool{}
+		for _, line := range strings.Split(lines, "\n") {
+			sign, edge, _ := strings.Cut(line, " ")
+			parts := strings.Fields(edge)
+			_, duplicate := want[edge]
+			if (sign != "+" && sign != "-") || (len(parts) != 3 && len(parts) != 4) || parts[1] != "->" || strings.Join(parts, " ") != edge || duplicate {
+				t.Fatalf("testdata/calls.txt: %s has malformed or duplicate expectation %q", name, line)
+			}
+			want[edge] = sign == "+"
+		}
+		cases[name] = callCase{behavior, want}
+	}
+	return cases
+}
+
+// Match whole IDs, including overload suffixes. The optional resolution
+// distinguishes an exact call from a merely inferred candidate.
+func (c callCase) check(t *testing.T, name string, snapshot sem.ProviderSnapshot) {
+	t.Helper()
+	if c.want == nil {
+		return
+	}
+	base := filepath.Join("testdata", filepath.FromSlash(name))
+	note, err := os.ReadFile(base + ".gap")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	known := map[string]bool{}
+	missing := map[string]bool{}
+	for _, line := range strings.Split(strings.ReplaceAll(string(note), "\r\n", "\n"), "\n") {
+		if edge, ok := strings.CutPrefix(line, "check: lacks CALLS "); ok {
+			known[edge] = true
+		} else if edge, ok := strings.CutPrefix(line, "check: shows CALLS "); ok {
+			known[edge] = false
+		} else if id, ok := strings.CutPrefix(line, "check: lacks symbol "); ok {
+			missing[strings.TrimSpace(id)] = true
+		}
+	}
+	got := map[string]bool{}
+	prefix := snapshot.Header.RepoKey + ":"
+	nodes := map[string]bool{}
+	for _, f := range snapshot.Files {
+		nodes["file:"+f.Path] = true
+	}
+	for _, sym := range snapshot.Symbols {
+		nodes[strings.TrimPrefix(sym.ID, prefix)] = true
+	}
+	for _, ext := range snapshot.Externals {
+		nodes[strings.TrimPrefix(ext.ID, prefix)] = true
+	}
+	if err := c.checkEndpoints(nodes, missing); err != nil {
+		t.Fatalf("%s: %s: %v", name, c.behavior, err)
+	}
+	for _, r := range snapshot.Relations {
+		if r.Type != "CALLS" {
+			continue
+		}
+		edge := strings.TrimPrefix(r.FromID, prefix) + " -> " + strings.TrimPrefix(r.ToID, prefix)
+		got[edge] = true
+		got[edge+" "+string(r.Resolution)] = true
+	}
+	if err := c.compare(got, known); err != nil {
+		t.Fatalf("%s: %s: %v", name, c.behavior, err)
+	}
+}
+
+// A negative assertion would pass vacuously if the parser lost its caller
+// or target. A forbidden external endpoint may disappear with the false call.
+func (c callCase) checkEndpoints(nodes, missing map[string]bool) error {
+	for edge, want := range c.want {
+		parts := strings.Fields(edge)
+		for _, id := range []string{parts[0], parts[2]} {
+			if !want && strings.HasPrefix(id, "external:") {
+				continue
+			}
+			if nodes[id] == missing[id] {
+				return fmt.Errorf("CALLS %s: endpoint %s present=%t, documented missing=%t", edge, id, nodes[id], missing[id])
+			}
+		}
+	}
+	return nil
+}
+
+func (c callCase) compare(got, known map[string]bool) error {
+	for edge, want := range c.want {
+		expected, open := known[edge]
+		if open && (expected != want || got[edge] == want) {
+			return fmt.Errorf("review the stale .gap check for CALLS %s before recording a new golden", edge)
+		}
+		if !open && got[edge] != want {
+			return fmt.Errorf("CALLS %s: present=%t, want %t", edge, got[edge], want)
+		}
+	}
+	return nil
+}
+
+func TestCallExpectationsRequireEvidence(t *testing.T) {
+	c := callCase{want: map[string]bool{"a -> b": true, "a -> c": false}}
+	nodes := map[string]bool{"a": true, "b": true, "c": true}
+	if err := c.checkEndpoints(nodes, nil); err != nil {
+		t.Fatal(err)
+	}
+	if c.checkEndpoints(nodes, map[string]bool{"b": true}) == nil {
+		t.Fatal("accepted a stale missing-symbol exception")
+	}
+	delete(nodes, "c")
+	if c.checkEndpoints(nodes, nil) == nil {
+		t.Fatal("a missing target made a forbidden call pass vacuously")
+	}
+	if err := c.checkEndpoints(nodes, map[string]bool{"c": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		label      string
+		got, known map[string]bool
+		ok         bool
+	}{
+		{"clean", map[string]bool{"a -> b": true}, nil, true},
+		{"lost target", map[string]bool{"a -> b2": true}, nil, false},
+		{"spurious target", map[string]bool{"a -> b": true, "a -> c": true}, nil, false},
+		{"documented defect", nil, map[string]bool{"a -> b": true}, true},
+		{"unrelated gap", nil, map[string]bool{"a -> c": false}, false},
+		{"retire fixed gap", map[string]bool{"a -> b": true}, map[string]bool{"a -> b": true}, false},
+	} {
+		if err := c.compare(tc.got, tc.known); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.label, err)
+		}
+	}
+}

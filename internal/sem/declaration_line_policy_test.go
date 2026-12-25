@@ -5,11 +5,9 @@ import (
 	"testing"
 )
 
-// The round-2 finder sweep (TestRev2FinderLanguages) only logs, so it cannot go red. This is the
-// same table as an assertion, with two corrections and two stated policies:
+// The Julia declaration follows the closing triple quotes at index 4.
+// The text fallback also has two language-specific expectations here.
 //
-//   - julia-docstring: the declaration is `function parse(x)`, index 5; the sweep's 4 is the
-//     closing `"""`.
 //   - haskell-sig (policy: SIGNATURE FIRST): `parse :: String -> Int` names parse before its
 //     binding `parse s = ...`. The text fallback takes the first line naming the symbol when no
 //     line is definition-shaped, so the type signature is the declaration line.
@@ -17,7 +15,7 @@ import (
 //     name Ledger; the text fallback cannot tell which symbol it is asked about and takes the
 //     first definition-shaped line, the module. With a parser name line the symbol's own token is
 //     used instead (TestParserNameLineIsTheNameToken covers both the module and the type).
-func TestFinderLanguagesAsserted(t *testing.T) {
+func TestRev2FinderLanguages(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name, symbol string
@@ -61,13 +59,16 @@ func TestFinderLanguagesAsserted(t *testing.T) {
 	}
 	for _, c := range cases {
 		lines := strings.Split(c.src, "\n")
-		got, ok := DeclarationLineIndex(lines, 0, len(lines)-1, c.symbol)
-		if !ok || got != c.want {
-			picked := "<none>"
-			if ok {
-				picked = lines[got]
-			}
-			t.Errorf("%s: picked %d (%q) ok=%v; want %d (%q)", c.name, got, picked, ok, c.want, lines[c.want])
+		if got, ok := DeclarationLineIndex(lines, 0, len(lines)-1, c.symbol); !ok || got != c.want {
+			t.Errorf("%s: declaration index = %d (found %t), want %d", c.name, got, ok, c.want)
+		}
+
+		// Bound the scan with decoys on both sides. The returned index
+		// stays relative to the file even with a nonzero start.
+		other := "func " + c.symbol + "() {}"
+		bounded := append(append([]string{other}, lines...), other)
+		if got, ok := DeclarationLineIndex(bounded, 1, len(lines), c.symbol); !ok || got != c.want+1 {
+			t.Errorf("%s: bounded declaration index = %d (found %t), want %d", c.name, got, ok, c.want+1)
 		}
 	}
 }

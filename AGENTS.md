@@ -247,7 +247,7 @@ See [the contract](docs/agent-coordination.md) and the
 2. **Treat results as evidence, not truth.** Read focused source around the result and widen the check when behavior, aliases, generated code, or dynamic dispatch could matter.
 3. **Use graph follow-ups when they answer a real question.** `impact`, `callers`, and `neighbors` are appropriate for blast radius and related-site checks; avoid exploratory whole-graph dumps.
 4. **Make the smallest complete change.** Check sibling sites and contracts when the task implies them.
-5. **Verify before stopping.** Run the `VERIFY:` command when query prints one; it may be a whole-suite fallback when no narrow command exists. Never report that tests pass without having run them. If execution is unavailable, perform a bounded source-level verification and disclose the limitation.
+5. **Verify before stopping.** After edits, inspect the suggested `VERIFY:` command and run relevant named regressions or the nearest focused check. A lookup alone does not trigger tests. A `narrow` tier can select an entire package. Check the scope, expected cases and runtime before starting. Reserve package and suite runs for required gates, explicit requests or changes that need that breadth. Confirm the cases ran, keep complete logs and report failures, skips and unverified coverage. Do not repeat an unchanged successful check solely to recover output.
 6. **Optimize context after correctness.** Prefer precise queries and line ranges, but never trade resolution for fewer turns.
 7. **Account for semantic coverage.** Inventory-only files have file records but no semantic relations; verify incomplete results against current source.
 
@@ -269,6 +269,8 @@ report  →  entire graph stats --repo .                  (human-facing: graph v
 If your task is modifying this repository (not just using it), the build/test surface is in `mise.toml`:
 
 ```sh
+mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package and exact names
+mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
 mise run check   # fmt + vet + the Go tests CI runs + Rust tests + build
@@ -280,6 +282,24 @@ guard) and the cache-encoder step without the jsonv2 experiment
 (`test:nojsonv2`). The whole suite under the race detector is the opt-in
 `mise run test:race`; it takes over 30 minutes on an 8-core machine. Run it
 when you change Go code that shares state across goroutines.
+
+For local iteration, pass one package and one or more literal Go test names to
+`test:focus`. It compiles once, checks the roots, shows available historical CI
+timings and reports the complete local log path. Use `--plan` before the package
+to preview without executing cases. Slash-separated subtests are checked at
+runtime. The corpus also accepts fixture paths without the `.fixture` suffix.
+Empty matches, missing cases and explicitly selected skips fail. After a
+timeout, keep the log and rerun just the unfinished or failed cases. A partial
+run cannot satisfy the full gate. Check docs-only work against the affected
+documents.
+
+Select by behavior. Go tests cover CLI output, caching, Git and the maintained
+Rust engine as well as explicit Go rollback. For a language change, include
+the affected fixtures and a control from another language. Review golden
+changes and rerun without `-update`. For a new expensive test, document the
+regression it catches and why a smaller fixture or lower-level assertion would
+miss it. Keep subprocess checks for crashes and real Git checks for repository
+behavior. See the [engine guide](docs/rust-engine.md#build-and-verify).
 
 For direct Go test commands on Unix, first run `mise run build:rust` and
 `export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"`. On Windows,

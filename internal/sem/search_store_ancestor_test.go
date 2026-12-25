@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 const ancestorTestVersion = "ancestor-test"
@@ -24,7 +26,7 @@ var ancestorTestOptions = ProviderSnapshotOptions{NoNetwork: true, Profile: Prof
 func ancestorTestRepo(t *testing.T) string {
 	t.Helper()
 	t.Setenv(searchStoreEnv, "1")
-	repo := t.TempDir()
+	repo := testenv.FixtureDir(t)
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Ancestor Test")
 	git(t, repo, "config", "user.email", "ancestor@example.invalid")

@@ -2,7 +2,6 @@
 """Build, test and stage the native graph companion for the Go host."""
 import argparse
 import filecmp
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -186,13 +185,11 @@ def main():
     if args.action == "stage":
         virtual = ROOT / "internal/sem"
         digest = dest / "standalone-graph.sha256"
-        with (dest / CORE).open("rb") as binary:
-            h = hashlib.sha256()
-            for chunk in iter(lambda: binary.read(1024 * 1024), b""):
-                h.update(chunk)
-        digest.write_bytes(h.digest())
+        packed = dest / "standalone-graph.bin.zst"
+        with packed.open("wb") as target:
+            run("go", "run", "./scripts/pack-companion.go", dest / CORE, digest, stdout=target)
         overlay = {"Replace": {
-            str(virtual / "standalone-graph.bin"): str(dest / CORE),
+            str(virtual / packed.name): str(packed),
             str(virtual / "standalone-graph.sha256"): str(digest),
         }}
         (dest / "overlay.json").write_text(json.dumps(overlay), encoding="utf-8")
