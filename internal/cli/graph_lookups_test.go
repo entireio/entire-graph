@@ -376,7 +376,7 @@ func TestJSONAnswersCarryNextSteps(t *testing.T) {
 	for _, step := range steps {
 		verbs = append(verbs, step.Args[0])
 	}
-	if !slices.Equal(verbs, []string{"neighbors", "file"}) || steps[1].Command != "entire graph file pkg/a/a.go" ||
+	if !slices.Equal(verbs, []string{"neighbors", "file"}) || steps[1].Command != "entire graph file --path pkg/a/a.go" ||
 		steps[0].Command != "entire graph neighbors --symbol Start --file pkg/a/a.go --line 5 --kind function --direction in --depth 2 --format agent" {
 		t.Fatalf("impact next steps: %+v", steps)
 	}
@@ -587,5 +587,18 @@ func TestPathZeroHopNamesTheSelectedDefinition(t *testing.T) {
 	}
 	if text := mustLookup(t, repo, "path", "--from", "Run", "--to", "U.Run"); !strings.Contains(text, "- U.Run (pkg/b/b.go:11) is both ends") {
 		t.Fatalf("text:\n%s", text)
+	}
+}
+
+// A hint about a file whose name starts with a dash still names that file.
+func TestFileHintsNameDashPaths(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"-dash.go": "package a\n\nfunc Dash() {}\n"})
+	def := decodeLookup[defResponse](t, mustLookup(t, repo, "def", "Dash", "--format", "json"))
+	if len(def.NextSteps) != 2 || !slices.Equal(def.NextSteps[1].Args, []string{"file", "--path", "-dash.go"}) {
+		t.Fatalf("def file hint: %+v", def.NextSteps)
+	}
+	card := decodeLookup[fileCardResponse](t, mustLookup(t, repo, append(def.NextSteps[1].Args, "--format", "json")...))
+	if !card.Found || card.Path != "-dash.go" {
+		t.Fatalf("following the hint: %+v", card)
 	}
 }

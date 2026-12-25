@@ -31,7 +31,7 @@ func impactNextSteps(response impactResponse, flags impactFlags) []nextStep {
 	}
 	if response.Focus.FilePath != "" {
 		steps = append(steps, newNextStep("what else the focus's file defines and imports",
-			append([]string{"file", response.Focus.FilePath}, view.args()...)...))
+			append([]string{"file", "--path", response.Focus.FilePath}, view.args()...)...))
 	}
 	return steps
 }
@@ -45,7 +45,7 @@ func defNextSteps(response defResponse, flags defFlags) []nextStep {
 	declaration := neighborEndpoint{Name: first.Name, QualifiedName: first.QualifiedName, Kind: first.Kind, FilePath: first.FilePath, StartLine: first.StartLine}
 	return []nextStep{
 		suggest("the blast radius of changing the first declaration", "impact", declaration, view),
-		newNextStep("what else its file defines and imports", append([]string{"file", first.FilePath}, view.args()...)...),
+		newNextStep("what else its file defines and imports", append([]string{"file", "--path", first.FilePath}, view.args()...)...),
 	}
 }
 
