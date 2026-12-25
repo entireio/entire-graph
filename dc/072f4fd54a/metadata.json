@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "dc072f4fd54a",
+  "strategy": "manual-commit",
+  "branch": "codex/3614-ruby-nested-class-call",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/commands.md",
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/syntax/call_sites.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/dc/072f4fd54a/0/metadata.json",
+      "transcript": "/dc/072f4fd54a/0/full.jsonl",
+      "compact_transcript": "/dc/072f4fd54a/0/transcript.jsonl",
+      "content_hash": "/dc/072f4fd54a/0/content_hash.txt",
+      "prompt": "/dc/072f4fd54a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 64581,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1653972,
+    "output_tokens": 6300,
+    "api_call_count": 38
+  },
+  "redaction": {
+    "replacements": 68,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 53,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "dc072f4fd54a",
+  "session_id": "01a2adb4-4377-7a02-9cb2-31f5c2fba07a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T15:01:23.383956Z",
+  "branch": "codex/3614-ruby-nested-class-call",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "CHANGELOG.md",
+    "docs/commands.md",
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/full_calls.rs",
+    "rust/graph-core/src/syntax/call_sites.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "21efd8c38bd1",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 64581,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1653972,
+    "output_tokens": 6300,
+    "api_call_count": 38
+  },
+  "session_token_usage": {
+    "input_tokens": 64581,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1653972,
+    "output_tokens": 6300,
+    "api_call_count": 38
+  },
+  "redaction": {
+    "replacements": 68,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 53,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
