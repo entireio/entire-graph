@@ -24,7 +24,7 @@ struct Token<'a> {
 fn tokens<'a>(path: &str, src: &'a str) -> Vec<Token<'a>> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r#"(?s)//[^\n]*|/\*.*?(?:\*/|$)|""".*?(?:"""|$)|'''.*?(?:'''|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|`[\w-]+`|[\w$]+|\S"#
+        r#"(?s)//[^\n]*|/\*|""".*?(?:"""|$)|'''.*?(?:'''|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|`[\w-]+`|[\w$]+|\S"#
     ).unwrap()
     });
     // As in syntax/groovy.rs, distinguish slashy literals from division
@@ -42,7 +42,25 @@ fn tokens<'a>(path: &str, src: &'a str) -> Vec<Token<'a>> {
     while let Some(m) = TOKEN.find_at(src, cursor) {
         cursor = m.end();
         let mut text = m.as_str();
-        if text.starts_with("//") || text.starts_with("/*") {
+        if text == "/*" {
+            // Kotlin block comments nest. Groovy closes at the first */.
+            let mut depth = 1;
+            while depth > 0 && cursor < src.len() {
+                match src.as_bytes().get(cursor..cursor + 2) {
+                    Some(b"/*") if !groovy => {
+                        depth += 1;
+                        cursor += 2;
+                    }
+                    Some(b"*/") => {
+                        depth -= 1;
+                        cursor += 2;
+                    }
+                    _ => cursor += 1,
+                }
+            }
+            continue;
+        }
+        if text.starts_with("//") {
             continue;
         }
         let rest = &src[m.start()..];
@@ -577,6 +595,29 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
         assert_eq!(parsed.tasks.len(), 1);
         assert_eq!(parsed.tasks[0].name, "assets");
         assert_eq!(ts[parsed.tasks[0].start].start, src.rfind("tasks").unwrap());
+    }
+
+    #[test]
+    fn kotlin_nested_comments_hide_declarations_and_dependencies() {
+        let mut inv = crate::inventory::fixture_files(&[(
+            "build.gradle.kts".into(),
+            r#"/* disabled /* note */
+tasks.register("fake") { dependsOn("missing") } */
+tasks.register("real") { /* outer /* inner */ dependsOn("fake") */ dependsOn("compileJava") }
+"#
+            .into(),
+        )]);
+        crate::populate(&mut inv);
+        let tasks: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "task")
+            .map(|s| (s.name.as_str(), s.start_line))
+            .collect();
+        assert_eq!(tasks, [("real", 3)]);
+        let mut targets = vec![];
+        resolve(&inv, &mut |r| targets.push(r.to_id));
+        assert_eq!(targets, ["external:config:gradle:task:.:compileJava"]);
     }
 
     #[test]
