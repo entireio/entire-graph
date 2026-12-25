@@ -143,7 +143,8 @@ fn closes(line: &[u8], (ch, n): (u8, usize)) -> bool {
 /// fence must open at the margin, which keeps fences inside list items and
 /// quotes, whose extent depends on indentation, out of the question. Front
 /// matter is read only where a reader that does not know it reads the same
-/// blocks after it: it opens on the first byte with `---` or `+++`, closes
+/// blocks after it: it opens on the first byte with an exact `---` or `+++`
+/// line (no trailing space), closes
 /// at the first line repeating that marker with no `...` line before it,
 /// and holds no backtick, tilde or `<`, so neither reading sees a fence, an
 /// HTML block or a comment in it.
@@ -182,7 +183,11 @@ fn comments(path: &str, src: &[u8]) -> Option<Vec<Range<usize>>> {
             let text = line(j).trim_ascii_end();
             text == first || text == b"..."
         })?;
-        if line(close).trim_ascii_end() != first
+        // Readers differ on markers with trailing spaces, so both markers
+        // must be exact.
+        let exact = |j: usize| line(j).strip_suffix(b"\r").unwrap_or(line(j)) == first;
+        if !exact(0)
+            || !exact(close)
             || (1..close).any(|j| line(j).iter().any(|b| matches!(b, b'`' | b'~' | b'<')))
         {
             return None;

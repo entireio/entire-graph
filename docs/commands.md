@@ -279,8 +279,8 @@ Compared by bytes (the file falls back):
   (a byte order mark, a no-break, zero-width or other Unicode space, NEL or a
   Unicode line separator); and comments after front matter that a reader
   without front matter reads differently: front matter counts only when it
-  opens on the first byte with `---` or `+++`, closes at the first line
-  repeating that marker with no `...` line before it, and holds no backtick,
+  opens on the first byte with an exact `---` or `+++` line, closes at the
+  first line repeating that marker exactly with no `...` line before it, and holds no backtick,
   tilde or `<`.
 - Markdown that is not UTF-8 or holds a control byte other than tab, line feed
   and carriage return (form feed, NUL, DEL, ...), compared by its bytes.
