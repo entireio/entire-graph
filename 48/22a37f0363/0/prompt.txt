@@ -1,0 +1,189 @@
+Trail #3503. `IdentityRevision` assigned by the orchestrator: **58** (57 is held by trail #3583, which may merge before or after you; numbers need not be contiguous, only increasing). First merge current `origin/main` (merge commit) and READ the value on `main`: if it is below 58, set 58 in every place the repository keeps it (the Go provider constant, the Rust stream constant, the identity test, goldens); if `main` is already 58 or higher, STOP and report the value. Tell me in the report what `main`'s value was (another worker reported 56 on `baa4d661f`, you reported 55 on `dc5efb23a`). Regenerate corpus goldens by cause and say which moved and why.
+Then push, mark ready for review, and stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict. THERE IS NO PUSH LIMIT. Fix real agent findings with tests end to end. Expect scrutiny on the in-place rewrite from dialect to base language: it must be driven by the dialect grammar's syntax tree (never regexes), keep every line and column, and FAIL SAFE: source the dialect grammar also rejects stays exactly as on `main`; a plain `.ts`/`.lua` file that parses today is never re-parsed or changed (prove by counting dialect parses on a fixture of valid files). New grammar dependencies: state licence and version in the report; if the repository has a dependency or licence check (cargo-deny or similar), make it pass without adding exemptions.
+Report (at most 8 lines): RESULT; head; `main`'s revision when you merged and the one you set; goldens moved; each done-when item; findings; the three gating agent rows; one proposed changelog line.
+
+---
+
+<task-notification>
+<task-id>b5z3dmuvu</task-id>
+<tool-use-id>toolu_011NvWgMEKfYL1BnpWeBVLDN</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/86ff64b0-8e56-45c5-9aab-92549cdf10eb/tasks/b5z3dmuvu.output</output-file>
+<status>completed</status>
+<summary>Background command "Rebuild companion and run corpus tests" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b66vvxze1</task-id>
+<tool-use-id>toolu_01GVrDLZzNt2hBrvZU1Mu4Jh</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/86ff64b0-8e56-45c5-9aab-92549cdf10eb/tasks/b66vvxze1.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait until CI finishes or a check fails" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>Analyze (actions): pass
+Analyze (python): pass
+CodeQL: skipping
+action pins: pass
+bench-memory-guards: pass
+bm25-adapter: pass
+build (macos-latest): pass
+kit-reproducibility: pass
+locomo-summary-gate: pass
+notices: pass
+statusline (macos-latest): pass
+statusline (ubuntu-latest): pass
+test (ubuntu-latest) / compile and plan: pass</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>Analyze (go): pass
+build (ubuntu-latest): pass
+build (windows-latest): pass
+harness-mutation-check: pass
+test (macos-latest) / compile and plan: pass
+test (windows-latest) / vet: pass</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>Rust companion (linux): pass</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>Analyze (rust): pass
+Rust companion (macos): pass
+native shadow (macos): skipping
+rust-tests: pass
+test (windows-latest) / compile and plan: pass</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b9832n3ku</task-id>
+<tool-use-id>toolu_01PkMMMJ18sr9bB4QDk2Eoza</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/86ff64b0-8e56-45c5-9aab-92549cdf10eb/tasks/b9832n3ku.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI completion or failure" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>Rust companion (windows): pass
+analyze: pass
+build (darwin/arm64): pass
+build (linux/arm64): pass
+comment: pass
+locate-benchmark-guards: pass
+native shadow (windows): skipping
+prompt-context-hook (macos-latest): pass
+prompt-context-hook (ubuntu-latest): pass
+test (macos-latest) / non-heavy packages and vet: pass
+test (ubuntu-latest) / non-heavy packages and vet: pass
+test (ubuntu-latest) / shard 0: fail
+test (ubuntu-latest) / shard 11: fail
+test (ubuntu-latest) / shard 2: fail
+test (ubuntu-latest) / shard 3: fail
+test (ubuntu-latest) / shard 7: fail
+test (ubuntu-latest) / shard 8: fail
+test (ubuntu-latest) / shard 9: pass</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>boundary-gits: pass
+equivalence guard (-race): pass
+lint: pass
+test (macos-latest) / shard 2: fail
+test (ubuntu-latest) / shard 10: fail
+test (ubuntu-latest) / shard 1: fail
+test (ubuntu-latest) / shard 4: fail
+test (ubuntu-latest) / shard 5: fail
+test (ubuntu-latest) / shard 6: fail</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>build (linux/amd64): pass
+test (macos-latest) / shard 0: fail
+test (macos-latest) / shard 4: fail
+test (macos-latest) / shard 5: fail
+test (macos-latest) / shard 6: fail
+test (macos-latest) / shard 7: fail
+test (macos-latest) / shard 9: fail
+test (ubuntu-latest): fail</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>test (macos-latest) / shard 10: fail
+test (macos-latest) / shard 11: fail
+test (macos-latest) / shard 3: fail
+test (macos-latest) / shard 8: pass
+test (windows-latest) / shard 5: fail</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>build (windows/amd64): pass
+test (macos-latest) / shard 1: fail
+test (macos-latest): fail
+test (windows-latest) / non-heavy packages: pass
+test (windows-latest) / shard 12: fail
+test (windows-latest) / shard 13: fail
+test (windows-latest) / shard 14: fail
+test (windows-latest) / shard 15: pass
+test (windows-latest) / shard 2: pass
+test (windows-latest) / shard 3: fail
+test (windows-latest) / shard 4: fail</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfjdsbkh4</task-id>
+<summary>Monitor event: "CI checks on PR #561"</summary>
+<event>[Monitor expired after 10m with 9 events delivered. Re-arm it if you still need the watch.]</event>
+</task-notification>

@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "4822a37f0363",
+  "session_id": "86ff64b0-8e56-45c5-9aab-92549cdf10eb",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T16:22:28.263708Z",
+  "branch": "codex/3503-arkts-luau-dialects",
+  "checkpoints_count": 7,
+  "files_touched": [
+    "internal/corpus/testdata/corpus/case-0377.gap",
+    "internal/sem/testdata/rust-streams.golden"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "4468df11e24e",
+  "previous_checkpoint_id": "a32672ec9189",
+  "checkpoint_transcript_start": 989,
+  "transcript_lines_at_start": 989,
+  "compact_transcript_start": 129,
+  "token_usage": {
+    "input_tokens": 162,
+    "cache_creation_tokens": 115226,
+    "cache_read_tokens": 27401828,
+    "output_tokens": 42218,
+    "api_call_count": 81
+  },
+  "session_token_usage": {
+    "input_tokens": 403,
+    "cache_creation_tokens": 380187,
+    "cache_read_tokens": 47455228,
+    "output_tokens": 146212,
+    "api_call_count": 202
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  }
+}
