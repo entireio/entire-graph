@@ -739,9 +739,12 @@ impl Lang {
                 // bind too.
                 b"as_pattern" => {
                     if let Some(alias) = n.field(b"alias").or_else(|| {
-                        n.children()
-                            .into_iter()
+                        let parts = n.children();
+                        parts
+                            .iter()
+                            .copied()
                             .find(|c| c.ty() == b"as_pattern_target")
+                            .or_else(|| parts.into_iter().rev().find(|c| c.ty() == b"identifier"))
                     }) {
                         for c in std::iter::once(alias).chain(alias.children()) {
                             if c.ty() == b"identifier" {
@@ -753,6 +756,24 @@ impl Lang {
                 b"except_clause" => {
                     if let Some(name) = n.field(b"alias") {
                         bind(name, Level::Function, 0);
+                    }
+                }
+                // A match capture: a pattern that is one bare name, a
+                // keyword pattern's value, a splat, or a case's `as` name.
+                // A dotted name is a value pattern.
+                b"case_pattern" | b"keyword_pattern" | b"splat_pattern" => {
+                    for c in n.children() {
+                        let name = match c.ty() {
+                            b"dotted_name" if n.ty() != b"splat_pattern" => {
+                                let parts = c.children();
+                                (parts.len() == 1).then(|| parts[0])
+                            }
+                            b"identifier" if n.ty() == b"splat_pattern" => Some(c),
+                            _ => None,
+                        };
+                        if let Some(name) = name.filter(|p| p.ty() == b"identifier") {
+                            bind(name, Level::Function, 0);
+                        }
                     }
                 }
                 b"named_expression" => {
@@ -1047,6 +1068,16 @@ function w() { return { LIMIT }; }\n";
         let got = hidden_in("Python", "a.py", src, "tracked");
         // Line 25 reads the module function.
         let want = uses_on(src, "tracked", &[5, 6, 13, 14, 19, 20]);
+        assert_eq!(got, want);
+    }
+
+    // Match captures bind in their function; a dotted value pattern does not.
+    #[test]
+    fn python_match_captures_bind_in_their_function() {
+        let src = "def tracked(f):\n    return f\n\ndef m(x):\n    match x:\n        case {\"d\": tracked}:\n            @tracked\n            def a():\n                pass\n\ndef plain(x):\n    match x:\n        case mod.tracked:\n            pass\n    @tracked\n    def b():\n        pass\n";
+        let got = hidden_in("Python", "a.py", src, "tracked");
+        // Line 15 reads the module function: line 13 is a value pattern.
+        let want = uses_on(src, "tracked", &[6, 7]);
         assert_eq!(got, want);
     }
 

@@ -554,6 +554,31 @@ impl<'p, 'a> Pass<'p, 'a> {
             // Any other path is left alone: a fully qualified name may
             // denote a type outside the repository with the same leaf.
             let root = root.trim();
+            // A Rust path names a type of the module its prefix names:
+            // `crate::`, `self::`, `super::` or a declared child module.
+            if self.f.language == "Rust" && spelling.contains("::") {
+                let module = spelling.rsplit_once("::").map_or("", |p| p.0).trim();
+                // `super::X` and `crate::X` name the module itself, which the
+                // path lookup reaches by dropping the item.
+                let anchored = ["crate", "self", "super"]
+                    .iter()
+                    .any(|r| module == *r || module.starts_with(&format!("{r}::")));
+                let found = self.modules.rust_module(&self.f.path, module).or_else(|| {
+                    anchored
+                        .then(|| self.modules.resolve(&self.f.path, spelling).map(|r| r.0))
+                        .flatten()
+                });
+                if let Some(i) = found {
+                    let file = self.modules.path(i);
+                    return unique(all.get(leaf)?.iter().copied().filter(|to| {
+                        ok(to)
+                            && signature::compatible(from, to)
+                            && to.id != from.id
+                            && to.file_path == file
+                    }))
+                    .map(|to| (to, "import_resolved"));
+                }
+            }
             // A qualified Java or C# name resolves by its package,
             // namespace or enclosing type, or not at all.
             if matches!(self.f.language.as_str(), "Java" | "C#") {
@@ -750,15 +775,16 @@ impl<'p, 'a> Pass<'p, 'a> {
             "JavaScript" | "TypeScript" | "Vue" => {
                 let mut names = Vec::new();
                 for t in self.declared_types(s) {
+                    // A path through no import, such as a local namespace,
+                    // is not resolved: no edge rather than a leaf namesake.
                     for path in type_paths(t) {
                         let root = path.split(['.', ':', '\\']).next().unwrap().trim();
                         let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
-                        let name = if root != leaf && self.bindings().contains_key(root) {
-                            path
-                        } else {
-                            leaf
-                        };
-                        names.push(name);
+                        if root == leaf {
+                            names.push(leaf);
+                        } else if self.bindings().contains_key(root) {
+                            names.push(path);
+                        }
                     }
                 }
                 names
@@ -773,7 +799,6 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
                 names
             }
-            // Other languages read the type from the signature.
             // A Rust path resolves through a `use` of its root or not at all;
             // other languages read the type from the signature.
             "Rust" => match s.signature.trim().split_once(char::is_whitespace) {

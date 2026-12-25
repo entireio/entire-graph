@@ -159,8 +159,34 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		},
 		{
 			fixture: "rust-path", args: []string{"--symbol", "Customer", "--file", "src/lib.rs"},
-			holders: []string{"Local"},
+			holders: []string{"Local", "Upward"},
 			others:  []string{"Order"},
+		},
+		{
+			fixture: "rust-path", args: []string{"--symbol", "Customer", "--file", "src/other.rs"},
+			holders: []string{"Order"},
+			others:  []string{"Local", "Upward"},
+		},
+		{
+			fixture: "rust-path", args: []string{"--symbol", "Buyer", "--file", "src/model.rs"},
+			holders: []string{"Account"},
+		},
+		{
+			fixture: "ts-namespace", args: []string{"--symbol", "Customer", "--file", "model.ts", "--line", "1"},
+			others: []string{"Order"},
+		},
+		{
+			fixture: "ts-namespace", args: []string{"--symbol", "Customer", "--file", "model.ts", "--line", "4"},
+			others: []string{"Order"},
+		},
+		{
+			fixture: "ts-namespace", args: []string{"--symbol", "Account", "--kind", "class"},
+			holders: []string{"Plain"},
+		},
+		{
+			fixture: "py-match", args: []string{"--symbol", "tracked", "--kind", "function"},
+			callers: []string{"Plain.m"},
+			strays:  []string{"Local.m"},
 		},
 		{
 			fixture: "py-nested", args: []string{"--symbol", "Status"},
