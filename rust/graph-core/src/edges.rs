@@ -212,6 +212,7 @@ pub(crate) fn resolve_masked_with_sites(
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
 ) -> Vec<Diagnostic> {
+    crate::gradle::resolve(inv, emit);
     crate::legacy::resolve(inv, emit);
     crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);

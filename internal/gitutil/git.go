@@ -3118,8 +3118,9 @@ const (
 	gitCommandWaitDelay             = time.Second
 )
 
-// newGitCmdWithCallerLocale builds the two git-grep subprocesses whose
-// case-folding must retain the caller's locale. Like every other production Git
+// newGitCmdWithCallerLocale builds the git-grep subprocesses whose
+// case-folding must retain the caller's locale, and the attribute check
+// (AttributeBinaryPaths) that must read attributes as those greps do. Like every other production Git
 // subprocess in this package, it disables replace refs: exact tree/object IDs
 // are the immutable snapshot boundary, regardless of later refs/replace edits.
 // It also disables lazy fetching. Production entrypoints admit a partial

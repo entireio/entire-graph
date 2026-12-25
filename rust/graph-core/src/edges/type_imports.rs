@@ -706,6 +706,31 @@ impl<'a> Index<'a> {
             .flat_map(|s| s.csharp_static.iter().map(|(target, _)| target.as_str()))
     }
 
+    /// Where a top-level Kotlin declaration `name` in `package` is visible
+    /// from the file at `path`: 0 imported by name, 1 the file's own
+    /// package, 2 a star import; `None` when it is not visible there.
+    pub(super) fn kotlin_visibility(&self, path: &str, package: &str, name: &str) -> Option<u8> {
+        let scope = self.scopes.get(path)?.first()?;
+        let full = if package.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{package}.{name}")
+        };
+        if scope
+            .imports
+            .get(name)
+            .is_some_and(|paths| paths.contains(&full))
+        {
+            Some(0)
+        } else if scope.namespace == package {
+            Some(1)
+        } else if scope.opened.contains(package) {
+            Some(2)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn type_path(&self, id: &str) -> Option<&str> {
         self.names.get(id).map(String::as_str)
     }
