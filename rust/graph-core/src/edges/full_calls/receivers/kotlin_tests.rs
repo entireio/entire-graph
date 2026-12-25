@@ -635,8 +635,8 @@ fn a_factory_in_another_file_resolves_its_return_type_there() {
     crate::populate_with_options(&mut inv, 1, false);
     let mut icons = Vec::new();
     crate::edges::resolve(&inv, &mut |r| {
-        if r.kind == "CALLS" && r.to_id.ends_with("Other.icon")
-            || r.to_id.ends_with("Fallback.icon")
+        if r.kind == "CALLS"
+            && (r.to_id.ends_with("Other.icon") || r.to_id.ends_with("Fallback.icon"))
         {
             icons.push((r.from_id.clone(), r.to_id.clone()));
         }

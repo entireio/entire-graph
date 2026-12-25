@@ -160,35 +160,35 @@ impl<'a> Calls<'a> {
                 self.named(owner.rsplit('.').next().unwrap())
                     .find(|s| s.id == function.container_id)
             });
-        // The class header comes from its source: a symbol's signature can
-        // stop short of the type-parameter list.
-        let header = class.map(|c| {
-            self.modules
-                .file(&c.file_path)
-                .and_then(|f| f.content.get(c.source_start_byte..c.source_end_byte))
-                .map(|text| {
-                    let text = String::from_utf8_lossy(text);
-                    text.split('{').next().unwrap_or_default().to_owned()
-                })
-                .unwrap_or_else(|| c.signature.clone())
-        });
-        if header
-            .as_deref()
-            .is_some_and(|h| h.contains('<') && !h.contains('>') && h.contains(base))
-        {
-            return String::new();
-        }
-        let base = match header
-            .map(|h| super::kotlin::type_parameters(&h, true, |n| n == base))
-            .and_then(|parameters| parameters.get(base).cloned())
-        {
-            Some(bound) if bound.is_empty() => return String::new(),
-            Some(bound) => bound,
-            None => base.to_owned(),
+        // Its class's type parameters come from the class's syntax tree.
+        // Without a tree, a generic class leaves the name unknown.
+        let base = match class.map(|c| (c, self.kotlin_class_type_parameters(idx, c))) {
+            Some((_, Some(parameters))) => match parameters.get(base) {
+                Some(bound) if bound.is_empty() => return String::new(),
+                Some(bound) => bound.clone(),
+                None => base.to_owned(),
+            },
+            Some((c, None)) if c.signature.contains('<') => return String::new(),
+            _ => base.to_owned(),
         };
         self.nearest(idx, function, &base, None)
             .map(|ty| ty.id.clone())
             .unwrap_or_default()
+    }
+
+    /// A Kotlin class's type parameters with their bounds (empty when it
+    /// declares none), read from the class's syntax tree; `None` without one.
+    pub(super) fn kotlin_class_type_parameters(
+        &self,
+        idx: &Index<'_>,
+        class: &Symbol,
+    ) -> Option<HashMap<String, String>> {
+        let members = idx.kotlin_members(self.modules.file(&class.file_path)?)?;
+        Some(crate::syntax::kotlin_members::type_parameters(
+            &members,
+            &class.name,
+            (class.start_line, class.end_line),
+        ))
     }
 
     /// The type a receiver's recorded type names: a resolved declaration id

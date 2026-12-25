@@ -607,8 +607,14 @@ impl<'a> Calls<'a> {
             // A function's parameters scope its own bindings; a class's also
             // scope the properties that class declares, not inherited ones.
             let function = kotlin::type_parameters(&from.signature, false, names_type);
+            // A class's type parameters come from its syntax tree; its
+            // signature text stands in only when the file cannot be parsed.
             let class = container
-                .map(|c| kotlin::type_parameters(&c.signature, true, names_type))
+                .map(|c| {
+                    self.kotlin_class_type_parameters(idx, c)
+                        .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
+                        .unwrap_or_else(|| kotlin::type_parameters(&c.signature, true, names_type))
+                })
                 .unwrap_or_default();
             if !function.is_empty() || !class.is_empty() {
                 let own = |name: &str| {

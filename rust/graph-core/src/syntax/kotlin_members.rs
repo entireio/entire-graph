@@ -49,6 +49,8 @@ pub(crate) struct Member {
     pub(crate) local: bool,
     /// Start byte of the binding's `val`/`var`, which keys a local.
     pub(crate) binding: usize,
+    /// A type parameter of the class (`ty` is its bound) rather than a value.
+    pub(crate) type_parameter: bool,
 }
 
 fn text(n: Node, src: &[u8]) -> &str {
@@ -188,7 +190,92 @@ fn local(p: Node, src: &[u8]) -> Option<Member> {
         },
         local: true,
         binding: binding.start(),
+        type_parameter: false,
     })
+}
+
+// The type parameters of class `n` declared by its `type_parameters` or
+// `type_constraints` node `part`.
+fn type_parameters_of(n: Node, part: Node, owner: &str, src: &[u8], out: &mut Vec<Member>) {
+    if part.ty() == b"type_parameters" {
+        for t in part
+            .all_children()
+            .into_iter()
+            .filter(|c| c.ty() == b"type_parameter")
+        {
+            let kids = t.all_children();
+            let Some(name) = kids.iter().find(|c| c.ty() == b"type_identifier") else {
+                continue;
+            };
+            out.push(Member {
+                class: n.start(),
+                owner: owner.to_owned(),
+                name: text(*name, src).to_owned(),
+                lines: (line(src, t.start()), line(src, t.end())),
+                private: false,
+                property: false,
+                ty: kids.iter().find_map(|c| type_name(*c, src)),
+                init: Init::None,
+                local: false,
+                binding: t.start(),
+                type_parameter: true,
+            });
+        }
+        return;
+    }
+    // `where T : Bound` bounds a parameter declared above.
+    for t in part
+        .all_children()
+        .into_iter()
+        .filter(|c| c.ty() == b"type_constraint")
+    {
+        let kids = t.all_children();
+        let (Some(name), Some(bound)) = (
+            kids.iter().find(|c| c.ty() == b"type_identifier"),
+            kids.iter().find_map(|c| type_name(*c, src)),
+        ) else {
+            continue;
+        };
+        let name = text(*name, src);
+        if let Some(m) = out
+            .iter_mut()
+            .find(|m| m.type_parameter && m.class == n.start() && m.name == name)
+        {
+            m.ty.get_or_insert(bound);
+        }
+    }
+}
+
+// The masking that lets the rest of a file parse collapses a one-line
+// `class Box<T : Bound>(` header to `class Box(`, keeping byte positions.
+// For such classes, read the type parameters from the unmasked source's
+// tree, parsed only when one is found.
+fn unmasked_type_parameters(original: &[u8], classes: &[(usize, String)], out: &mut Vec<Member>) {
+    if classes.is_empty() {
+        return;
+    }
+    let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
+    let Some(tree) = parser.parse(original) else {
+        return;
+    };
+    let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, 0usize)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth > 64 {
+            continue;
+        }
+        if n.ty() == b"class_declaration" {
+            if let Some((_, owner)) = classes.iter().find(|(start, _)| *start == n.start()) {
+                for part in n.all_children() {
+                    if matches!(part.ty(), b"type_parameters" | b"type_constraints") {
+                        type_parameters_of(n, part, owner, original, out);
+                    }
+                }
+            }
+        }
+        for c in n.all_children() {
+            stack.push((c, depth + 1));
+        }
+    }
 }
 
 /// Every class member of a Kotlin file, in source order, or `None` when the
@@ -204,8 +291,10 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
         tree = parser.parse(&masked)?;
     }
     let root = unsafe { ts_tree_root_node(tree.0) };
+    let original = src;
     let src = &masked[..];
     let mut out = Vec::new();
+    let mut collapsed = Vec::new();
     let mut stack = vec![(root, 0usize)];
     while let Some((n, depth)) = stack.pop() {
         if depth > 64 {
@@ -217,8 +306,27 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 .into_iter()
                 .find(|c| c.ty() == b"type_identifier")
                 .map_or_else(String::new, |c| text(c, src).to_owned());
+            let name_end = n
+                .all_children()
+                .into_iter()
+                .find(|c| c.ty() == b"type_identifier")
+                .map(|c| c.end());
+            let has_list = n
+                .all_children()
+                .into_iter()
+                .any(|c| c.ty() == b"type_parameters");
+            if let Some(end) = name_end.filter(|_| !has_list) {
+                let rest = &original[end.min(original.len())..];
+                let after = rest.iter().position(|b| !b.is_ascii_whitespace());
+                if after.is_some_and(|i| rest[i] == b'<') {
+                    collapsed.push((n.start(), owner.clone()));
+                }
+            }
             for part in n.all_children() {
                 match part.ty() {
+                    b"type_parameters" | b"type_constraints" => {
+                        type_parameters_of(n, part, &owner, src, &mut out)
+                    }
                     b"primary_constructor" => {
                         for p in part
                             .all_children()
@@ -241,6 +349,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 init: Init::None,
                                 local: false,
                                 binding: p.start(),
+                                type_parameter: false,
                             });
                         }
                     }
@@ -285,6 +394,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 },
                                 local: false,
                                 binding: p.start(),
+                                type_parameter: false,
                             });
                         }
                     }
@@ -308,6 +418,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
             stack.push((c, depth + 1));
         }
     }
+    unmasked_type_parameters(original, &collapsed, &mut out);
     out.sort_by_key(|m| (m.lines.0, m.class));
     Some(out)
 }
@@ -333,6 +444,22 @@ pub(crate) fn find<'m>(
         (Some(m), None) => Some(m),
         _ => None,
     }
+}
+
+/// The type parameters a class named `owner` spanning `lines` declares, by
+/// name, each with its bound (empty when it declares none).
+pub(crate) fn type_parameters(
+    members: &[Member],
+    owner: &str,
+    lines: (usize, usize),
+) -> std::collections::HashMap<String, String> {
+    members
+        .iter()
+        .filter(|m| {
+            m.type_parameter && m.owner == owner && lines.0 <= m.lines.0 && m.lines.1 <= lines.1
+        })
+        .map(|m| (m.name.clone(), m.ty.clone().unwrap_or_default()))
+        .collect()
 }
 
 /// The type of a member under the fail-safe rule: a declared type, else
@@ -366,9 +493,12 @@ fn resolve(
             return ty.clone();
         }
         let same = |name: &str, current: &Member| {
-            members
-                .iter()
-                .find(|m| m.class == current.class && m.name == name && !std::ptr::eq(*m, current))
+            members.iter().find(|m| {
+                m.class == current.class
+                    && m.name == name
+                    && !m.type_parameter
+                    && !std::ptr::eq(*m, current)
+            })
         };
         match &current.init {
             Init::Constructor(name) => return name.clone(),
@@ -467,5 +597,26 @@ mod tests {
                 name: "make".into()
             }
         );
+    }
+
+    #[test]
+    fn class_type_parameters_and_their_bounds_come_from_the_tree() {
+        let src = b"class Box<in A : Other, B, C>(val x: Int) where C : Third {\n    val A = 1\n}\nclass Shelf<Fallback> { fun take(): Fallback = error(\"\") }\n";
+        let members = members("A.kt", src).unwrap();
+        let boxed = type_parameters(&members, "Box", (1, 3));
+        assert_eq!(boxed.get("A").map(String::as_str), Some("Other"));
+        assert_eq!(boxed.get("B").map(String::as_str), Some(""));
+        assert_eq!(
+            boxed.get("C").map(String::as_str),
+            Some("Third"),
+            "where clause"
+        );
+        let shelf = type_parameters(&members, "Shelf", (4, 4));
+        assert_eq!(shelf.get("Fallback").map(String::as_str), Some(""));
+        assert!(!shelf.contains_key("A"), "another class's");
+        // A property named like a type parameter is still the property.
+        let none = |_: Option<&str>, _: &str| String::new();
+        let a = find(&members, "Box", "A", (2, 2)).unwrap();
+        assert_eq!(resolved_type(&members, a, &none), "");
     }
 }
