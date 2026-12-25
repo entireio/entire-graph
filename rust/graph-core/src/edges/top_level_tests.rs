@@ -1003,3 +1003,47 @@ fn groovy_lexer_keeps_gstring_code_and_drops_strings_and_regexes() {
         assert!(!got.iter().any(|t| t.ends_with(none)), "{none}: {got:?}");
     }
 }
+
+#[test]
+fn groovy_interpolations_are_lexed_and_slashy_strings_follow_tokens() {
+    let methods = widget_methods("    static void mNN() {}\n");
+    let lib = format!("class Widget {{\n{methods}}}\n");
+    let (_, rows) = snapshot(&[
+        ("Lib.groovy", lib.as_str()),
+        (
+            "s.groovy",
+            // m01: in a slashy string's interpolation; m02: in a
+            // dollar-slashy one; m03: a string inside an interpolation; m04:
+            // a slashy string after `return`; m05: a call after a nested
+            // string's `}`; m06: division, then a call (the control).
+            "println(/${Widget.m01()}/)\nprintln($/${Widget.m02()}/$)\nprintln(\"${x ?: 'Widget.m03()'}\")\nreturn /Widget.m04()/\nprintln(\"${'}'} ${Widget.m05()}\")\nn = 4 / 2; Widget.m06()\n",
+        ),
+    ]);
+    let got = file_targets(&rows, "s.groovy");
+    for want in ["m01", "m02", "m05", "m06"] {
+        assert!(got.iter().any(|t| t.ends_with(want)), "{want}: {got:?}");
+    }
+    for none in ["m03", "m04"] {
+        assert!(!got.iter().any(|t| t.ends_with(none)), "{none}: {got:?}");
+    }
+}
+
+#[test]
+fn swift_spaced_comparison_and_multiline_interpolation_give_no_edge() {
+    let (_, rows) = snapshot(&[
+        (
+            "Lib.swift",
+            "struct Widget { static func m01() -> Int { 1 } }\nstruct Box<T> { static func make() -> Int { 0 } }\nlet Int = 1\n",
+        ),
+        (
+            "main.swift",
+            // A spaced comparison is not a generic call. The Swift mask
+            // blanks a multi-line string whole, interpolation included, so
+            // that call gives no edge rather than a guess.
+            "let a = Box < Int > .make()\nlet s = \"\"\"\n\\(Widget.m01())\n\"\"\"\n",
+        ),
+    ]);
+    let got = file_targets(&rows, "main.swift");
+    assert!(!got.iter().any(|t| t == "Box.make"), "{got:?}");
+    assert!(!got.iter().any(|t| t == "Widget.m01"), "{got:?}");
+}

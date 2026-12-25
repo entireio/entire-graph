@@ -63,95 +63,149 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
 
 // Groovy has no grammar here, so its own lexer decides: comments, strings,
 // slashy and dollar-slashy strings and `~/regex/` are blanked, while the code
-// of a GString's `${...}` stays. A safe-navigation or spread mark (`?.`,
-// `*.`) reads as the plain operator.
+// of an interpolation (`${...}` in a double-quoted, triple-double-quoted,
+// slashy or dollar-slashy string) stays and is lexed the same way. A
+// safe-navigation or spread mark (`?.`, `*.`) reads as the plain operator.
 fn groovy(src: &[u8]) -> Vec<u8> {
     let mut out = src.to_vec();
-    let mut i = 0;
-    // The last byte of code before `i`, which tells a slashy string from a
-    // division.
-    let mut last = b'\n';
+    groovy_code(src, 0, &mut out, false, 0);
+    out
+}
+
+// Words after which `/` begins a slashy string, not a division.
+fn groovy_keyword(word: &[u8]) -> bool {
+    matches!(
+        word,
+        b"return"
+            | b"in"
+            | b"case"
+            | b"assert"
+            | b"throw"
+            | b"else"
+            | b"yield"
+            | b"def"
+            | b"new"
+            | b"and"
+            | b"or"
+            | b"not"
+            | b"instanceof"
+    )
+}
+
+// Lexes code from `i`; inside an interpolation it stops after the brace
+// that closes it and returns the position after it.
+// Interpolations nested deeper than this are blanked rather than lexed.
+const GROOVY_NESTING: usize = 32;
+
+fn groovy_code(
+    src: &[u8],
+    mut i: usize,
+    out: &mut [u8],
+    interpolation: bool,
+    level: usize,
+) -> usize {
+    // Whether the previous token is an operand, after which `/` divides.
+    let mut operand = false;
+    let mut depth = 0usize;
     while i < src.len() {
         let rest = &src[i..];
         let start = i;
+        let c = src[i];
         if rest.starts_with(b"//") || (rest.starts_with(b"#!") && i == 0) {
             while i < src.len() && src[i] != b'\n' {
                 i += 1;
             }
-            blank(&mut out, start, i);
+            blank(out, start, i);
             continue;
         }
         if rest.starts_with(b"/*") {
             i = find(src, i + 2, b"*/").map_or(src.len(), |e| e + 2);
-            blank(&mut out, start, i);
+            blank(out, start, i);
             continue;
         }
-        let (open, close, gstring): (&[u8], &[u8], bool) = if rest.starts_with(b"$/") {
-            (b"$/", b"/$", false)
+        let literal: Option<(&[u8], &[u8], bool)> = if rest.starts_with(b"$/") {
+            Some((b"$/", b"/$", true))
         } else if rest.starts_with(b"'''") {
-            (b"'''", b"'''", false)
+            Some((b"'''", b"'''", false))
         } else if rest.starts_with(b"\"\"\"") {
-            (b"\"\"\"", b"\"\"\"", true)
-        } else if rest[0] == b'\'' {
-            (b"'", b"'", false)
-        } else if rest[0] == b'"' {
-            (b"\"", b"\"", true)
-        } else if rest[0] == b'/'
-            && !rest.starts_with(b"/=")
-            && matches!(
-                last,
-                b'=' | b'(' | b',' | b'[' | b'~' | b':' | b'!' | b'&' | b'|' | b'\n' | b'{' | b';'
-            )
-        {
-            (b"/", b"/", false)
+            Some((b"\"\"\"", b"\"\"\"", true))
+        } else if c == b'\'' {
+            Some((b"'", b"'", false))
+        } else if c == b'"' {
+            Some((b"\"", b"\"", true))
+        } else if c == b'/' && !operand && !rest.starts_with(b"/=") {
+            Some((b"/", b"/", true))
         } else {
-            if !src[i].is_ascii_whitespace() {
-                last = src[i];
-            } else if src[i] == b'\n' {
-                last = b'\n';
-            }
-            // `?.` and `*.` read as `.`.
-            if matches!(src[i], b'?' | b'*') && src.get(i + 1) == Some(&b'.') {
-                out[i] = b' ';
-            }
-            i += 1;
-            continue;
+            None
         };
-        i += open.len();
-        blank(&mut out, start, i);
-        while i < src.len() && !src[i..].starts_with(close) {
-            if src[i] == b'\\' && i + 1 < src.len() {
-                blank(&mut out, i, i + 2);
-                i += 2;
-                continue;
-            }
-            if gstring && src[i..].starts_with(b"${") {
-                // The interpolation's code runs to its matching brace.
-                let mut depth = 0usize;
-                let code = i + 2;
-                blank(&mut out, i, code);
-                i = code;
-                while i < src.len() {
-                    match src[i] {
-                        b'{' => depth += 1,
-                        b'}' if depth == 0 => break,
-                        b'}' => depth -= 1,
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                blank(&mut out, i, (i + 1).min(src.len()));
-                i += 1;
-                continue;
-            }
-            blank(&mut out, i, i + 1);
-            i += 1;
+        if let Some((open, close, gstring)) = literal {
+            i = groovy_string(src, i + open.len(), close, gstring, out, start, level);
+            operand = true;
+            continue;
         }
-        blank(&mut out, i, (i + close.len()).min(src.len()));
-        i = (i + close.len()).min(src.len());
-        last = b'"';
+        if interpolation {
+            match c {
+                b'{' => depth += 1,
+                b'}' if depth == 0 => {
+                    blank(out, i, i + 1);
+                    return i + 1;
+                }
+                b'}' => depth -= 1,
+                _ => {}
+            }
+        }
+        if c.is_ascii_alphanumeric() || c == b'_' || c == b'$' {
+            let word = i;
+            while i < src.len()
+                && (src[i].is_ascii_alphanumeric() || src[i] == b'_' || src[i] == b'$')
+            {
+                i += 1;
+            }
+            operand = !groovy_keyword(&src[word..i]);
+            continue;
+        }
+        if matches!(c, b'?' | b'*') && src.get(i + 1) == Some(&b'.') {
+            out[i] = b' ';
+        }
+        if !c.is_ascii_whitespace() {
+            operand = matches!(c, b')' | b']');
+        }
+        i += 1;
     }
-    out
+    i
+}
+
+// Blanks a string from `start` (its opening delimiter) to its closing
+// delimiter, keeping the code of its interpolations; returns the position
+// after it.
+fn groovy_string(
+    src: &[u8],
+    mut i: usize,
+    close: &[u8],
+    gstring: bool,
+    out: &mut [u8],
+    start: usize,
+    level: usize,
+) -> usize {
+    let gstring = gstring && level < GROOVY_NESTING;
+    blank(out, start, i);
+    while i < src.len() && !src[i..].starts_with(close) {
+        if src[i] == b'\\' && close != b"/$" {
+            blank(out, i, (i + 2).min(src.len()));
+            i += 2;
+            continue;
+        }
+        if gstring && src[i..].starts_with(b"${") {
+            blank(out, i, i + 2);
+            i = groovy_code(src, i + 2, out, true, level + 1);
+            continue;
+        }
+        blank(out, i, i + 1);
+        i += 1;
+    }
+    let end = (i + close.len()).min(src.len());
+    blank(out, i.min(src.len()), end);
+    end
 }
 
 fn find(src: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
@@ -390,10 +444,19 @@ mod tests {
         let depth = 6000;
         let src = format!("x = {}1{}\nw.go()\n", "(".repeat(depth), ")".repeat(depth));
         let ruby = format!("x = {}1{}\nW.go\n", "[".repeat(depth), "]".repeat(depth));
+        let groovy = format!(
+            "println {}1{}\nW.go()\n",
+            "\"${".repeat(depth),
+            "}\"".repeat(depth)
+        );
         std::thread::Builder::new()
             .stack_size(1 << 20)
             .spawn(move || {
-                for (lang, path, text) in [("Python", "a.py", &src), ("Ruby", "a.rb", &ruby)] {
+                for (lang, path, text) in [
+                    ("Python", "a.py", &src),
+                    ("Ruby", "a.rb", &ruby),
+                    ("Groovy", "a.groovy", &groovy),
+                ] {
                     let out = super::read(path, lang, text.as_bytes());
                     assert!(out.is_some_and(|o| o.len() == text.len()), "{lang}");
                 }

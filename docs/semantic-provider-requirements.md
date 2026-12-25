@@ -198,7 +198,9 @@ with `top_level_call_site` evidence. Receiver calls such as Ruby's
 `Widget.tally` are taken from the syntax tree in Ruby, Python, Swift, Kotlin,
 Scala, Julia and PHP (Groovy, which has no grammar here, by its lexer): a
 call in a string interpolation counts, text in a string, regular expression or
-comment does not, and a statement with a syntax error gives none.
+comment does not, and a statement with a syntax error gives none. Swift
+multi-line strings are blanked whole before parsing, so a call interpolated in
+one gives no edge.
 
 `field` is the canonical kind for declared data members of a struct, class,
 interface, or record. Properties (e.g. C# properties, TypeScript accessors) map
