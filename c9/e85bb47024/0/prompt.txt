@@ -1,0 +1,16 @@
+Trail #3578 (URGENT; head 806d21af). Good stop; the rule is right. Two things, then report:
+1. Merge `origin/main` (6b1fbf03 or later; merge commit, rerere off). `main` gained pull request 152 (SCIP reference positions, "preserve scoped async resolution"), which edits `edges/full_calls/receivers.rs`: keep BOTH behaviours; read what it changed before resolving, and rerun its tests. `IdentityRevision` is 55 on `main`: take it, bump nothing. Corpus goldens by cause.
+2. 01MANNTPN3P8 (medium): a factory-derived shadow is labelled `Source::Local`, so type-parameter substitution in the caller's scope empties its concrete type (`fun make(): Fallback = Fallback`; `fun <Fallback> f() { val Fallback = make(); Fallback.icon() }` loses the valid `Fallback.icon` edge). The factory's declared return type must be resolved in the FACTORY'S declaration scope, once, and carried as a resolved declaration (not a name to be looked up again in the caller's scope). Check the same for property and constructor-default bindings and for a factory declared inside a generic class. Tests end to end (corpus case) and unit, with the control.
+3. 01MANGPNSWBE (cache placement): unchanged, the reviewer is ruling on it now in parallel on 806d21af; it writes no code.
+At most TWO pushes, then report whatever the state.
+Report (at most 8 lines): RESULT; head; what conflicted and how both behaviours are kept; the fix; tests; findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>bwsdil174</task-id>
+<tool-use-id>toolu_018k5T3j4TDfzNE27cNueFEC</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/04cef889-83ef-4279-81ed-fa602544f35e/tasks/bwsdil174.output</output-file>
+<status>completed</status>
+<summary>Background command "cd /Users/thomi/Projects/entire-graph/.entire/worktrees/trail-420-codex-3578-kotlin-object-shadow; grep -n 'IdentityRevision     = ' internal/sem/provider.go; source /tmp/t3578/env.sh; python3 scripts/graph-core.py test 2&gt;&amp;1 | grep -E "test result: ok. [1-9]|FAILED|Diff in|panicked|^error"; python3 scripts/graph-core.py build 2&gt;&amp;1 | grep -E "^error"; go build -o entire-graph ./cmd/entire-graph; export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph; go test ./internal/cli ./internal/sem -run 'Scip|SCIP|Sites|Site' -count=1 -timeout 10m 2&gt;&amp;1 | tail -3; go test ./internal/corpus -run 'TestCorpus[0-9]+/cases/kotlin-object-shadow' -update -count=1 -timeout 10m 2&gt;&amp;1 | tail -1; git diff internal/corpus/testdata/cases/ | grep -E "^[-+](CALLS|stats)" | sed -E 's/Kotlin:[A-Za-z]+\.kt:[a-z]+://g' | cut -d' ' -f1-6; for g in '0[0-3]' '0[4-7]' '(08|09|10|11)' '1[2-5]'; do n=$(echo $g | tr -dc 0-9); go test ./internal/corpus -run "TestCorpus${g}\$" -count=1 -timeout 10m &gt; /tmp/t3578/corpusK-$n.log 2&gt;&amp;1; echo "$g: $(tail -1 /tmp/t3578/corpusK-$n.log)"; grep -h -- "    --- FAIL" /tmp/t3578/corpusK-$n.log; done 2&gt;&amp;1 | grep -v "^mise\|^Trust"; go test ./internal/corpus -count=1 -timeout 10m -run 'TestGapNotesStillHold|TestPlainPathMatchesGitPath|TestCorpusInventory|TestStoredFixturesAreDistinct' 2&gt;&amp;1 | tail -1; go test ./internal/sem -run 'Kotlin|TestProviderGoldenSnapshots|TestRust|Golden' -count=1 -timeout 10m 2&gt;&amp;1 | tail -1" completed (exit code 0)</summary>
+</task-notification>
