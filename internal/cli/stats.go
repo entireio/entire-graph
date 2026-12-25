@@ -105,6 +105,7 @@ var graphVerbs = map[string]bool{
 	"snapshot": true, "snapshot-query": true, "symbols": true, "edges": true, "index": true,
 	"stats": true, "statusline": true, "def": true, "explain": true, "health": true, "risk": true,
 	"agent-guide": true, "setup": true, "hook": true, "version": true, "help": true,
+	"file": true, "path": true, "entry-points": true, "relation-diff": true,
 }
 
 // semGraphVerbs are the `entire sem` subcommands that answer the same structural question the

@@ -68,6 +68,17 @@ entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--form
 
 **When:** before changing behavior of a specific function/type — "you're changing ordering: here is every place results are ordered, limited, or consumed downstream" — one command instead of chaining neighbors + edges + git log.
 
+### 🧭 file / path / entry-points — *whole-graph lookups*
+Three direct answers that would otherwise take a chain of `neighbors` calls. All read the working tree by default (`--head` for the committed tree) and take `--format text|json`.
+
+```sh
+entire graph file --repo . internal/cli/root.go          # what it defines and imports, who imports it
+entire graph path --repo . --from A --to B               # shortest recorded call chain (reverse shown if only B reaches A)
+entire graph entry-points --repo . [--kind route,main,job,tool]
+```
+
+`entire graph neighbors --symbol A --symbol B` answers several symbols in one call, as does `entire graph impact --symbol A --symbol B`, and JSON answers from `def`, `neighbors`, `impact` and these lookups carry `next_steps`.
+
 ### 📇 symbols — *definitions*
 Full stream of symbol records (stable `compound-v1` ID, kind, qualified name, source range, signature, language, container). This is a **bulk NDJSON stream of the whole repo**, filtered to the symbol record type — there is **no positional name argument** and no server-side name filter; grep the stream client-side, or prefer `query`/`neighbors` for a targeted single-symbol lookup.
 
@@ -82,7 +93,10 @@ Full stream of relation records across all 30 types (`CALLS`, `IMPORTS`, `EXTEND
 
 ```sh
 entire graph edges --repo . --format ndjson [--worktree] [--to ID|NAME] [--from ID|NAME] [--relation TYPE[,TYPE...]]
+entire graph edges --repo . --relation CALLS --confidence-below 0.8 [--resolution name_only] [--provenance AMBIGUOUS]
 ```
+
+`--min-confidence`, `--confidence-below`, `--resolution` and `--provenance` filter by how certain each relation is; every filter given must hold.
 
 **When:** you want every relation (bulk export / ingestion) or a filtered relation stream. For a targeted one-symbol question, use `neighbors`.
 
@@ -130,9 +144,10 @@ provenance is marked in the note rather than in the version.
 **When:** ingesting the full graph into agent memory or a store such as Entire Brain, or exporting a navigation-oriented index to a SCIP consumer.
 
 ### 🧬 diff / analyze / commit / checkpoint — *what changed + risk*
-Entity-level change list (added / removed / renamed / signature-changed / body-changed / decoration-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out.
+Entity-level change list (added / removed / renamed / signature-changed / body-changed / decoration-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out. `entire graph relation-diff --base A --head B` is the relation-level counterpart: relations added, removed or changed between two revisions, by default HEAD and the working tree.
 
 ```sh
+entire graph relation-diff --repo .                 # what uncommitted edits did to the relations
 entire graph commit HEAD --json                     # a commit vs its first parent
 entire graph diff --base main --head HEAD --json    # between two refs (analyze is an alias)
 entire graph checkpoint <id> --json                 # the commit behind an Entire-Checkpoint trailer
