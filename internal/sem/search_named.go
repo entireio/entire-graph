@@ -186,9 +186,9 @@ func liftNamedSearchCandidates(candidates []searchCandidate, q searchQuery) {
 }
 
 // liftNamedRanking raises, without reordering them among themselves, the
-// ranked entries the query names: first every entry in a file the query
-// names, then an entry whose name the query typed in exact case over the
-// entries whose names differ from it in case alone. A name counts as typed
+// ranked entries the query names: an entry whose name the query typed in
+// exact case over the entries whose names differ from it in case alone, and
+// then, above everything else, every entry in a file the query names. A name counts as typed
 // only as the whole query or a word in identifier shape: a prose word
 // ("capabilities json languages") says nothing about case. A lifted entry
 // scores just above the best entry it must pass. A member (a field, property
@@ -199,27 +199,6 @@ func liftNamedSearchCandidates(candidates []searchCandidate, q searchQuery) {
 func liftNamedRanking(count int, entry func(int) (name, kind, filePath string, score *float64), reading searchNamedReading) {
 	if count == 0 {
 		return
-	}
-	if len(reading.namedFiles) > 0 || len(reading.namedModules) > 0 {
-		named := make([]bool, count)
-		best, bestNamed := 0.0, -1.0
-		for index := range count {
-			_, _, filePath, score := entry(index)
-			named[index] = searchReadingNamesPath(reading, strings.ToLower(filePath))
-			if named[index] {
-				bestNamed = max(bestNamed, *score)
-			} else {
-				best = max(best, *score)
-			}
-		}
-		if bestNamed >= 0 && bestNamed <= best {
-			raise := best - bestNamed + 1
-			for index := range count {
-				if _, _, _, score := entry(index); named[index] {
-					*score += raise
-				}
-			}
-		}
 	}
 	for _, typed := range reading.typedTokens {
 		if len(reading.typedTokens) != 1 && !identifierShapedToken(typed) {
@@ -244,6 +223,28 @@ func liftNamedRanking(count int, entry func(int) (name, kind, filePath string, s
 		for index := range count {
 			if name, kind, _, score := entry(index); !searchMemberKinds[kind] && (name == typed || norm.NFC.String(name) == typed) {
 				*score += raise
+			}
+		}
+	}
+	// Last, so no case lift can cross it.
+	if len(reading.namedFiles) > 0 || len(reading.namedModules) > 0 {
+		named := make([]bool, count)
+		best, bestNamed := 0.0, -1.0
+		for index := range count {
+			_, _, filePath, score := entry(index)
+			named[index] = searchReadingNamesPath(reading, strings.ToLower(filePath))
+			if named[index] {
+				bestNamed = max(bestNamed, *score)
+			} else {
+				best = max(best, *score)
+			}
+		}
+		if bestNamed >= 0 && bestNamed <= best {
+			raise := best - bestNamed + 1
+			for index := range count {
+				if _, _, _, score := entry(index); named[index] {
+					*score += raise
+				}
 			}
 		}
 	}

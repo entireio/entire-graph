@@ -246,11 +246,6 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 				score += weight
 			}
 		}
-		if searchReadingNamesPath(reading.searchNamedReading, lowerPath) {
-			// A file the task names is a match by itself; liftNamedRanking
-			// ranks it first below.
-			score++
-		}
 		if score == 0 {
 			return nil
 		}

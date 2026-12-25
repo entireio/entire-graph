@@ -401,3 +401,49 @@ func TestQueryExactNameOutranksNeighbour(t *testing.T) {
 		}
 	}
 }
+
+// A file the task names ranks above an exact-case match elsewhere, and a
+// symbol matching the task stays first when two files are named.
+func TestNamedFileOutranksCaseLiftInQueryAndContext(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		"app/billing.py": "def charge(customer, amount):\n    return customer.pay(amount)\n\n\ndef RenderPage(invoice):\n    html = invoice.render()\n    return html\n",
+		"app/views.py":   "def renderPage(request):\n    body = request.render()\n    return body\n",
+		"lex/parser.go":  "package lex\n\nfunc ParseFile(path string) []string { return nil }\n\nfunc ParseExpr(text string) int { return len(text) }\n\nfunc parseStatement(text string) int { return 0 }\n",
+		"lex/lexer.go":   "package lex\n\n// Tokenize splits text into tokens.\nfunc Tokenize(text string) []string {\n\tvar tokens []string\n\tfor _, field := range text {\n\t\ttokens = append(tokens, string(field))\n\t}\n\treturn tokens\n}\n",
+	})
+	dataDir := t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: dataDir}, Stdout: &stdout, Stderr: &stderr}, args); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, stderr.String())
+		}
+		return stdout.String()
+	}
+	run("index", "--repo", repo, "--head", "--format", "json")
+	for _, tc := range []struct{ task, symbol, file string }{
+		{"what does billing.py do with renderPage", "RenderPage", "app/billing.py"},
+		{"in parser.go, fix Tokenize in lexer.go", "Tokenize", "lex/lexer.go"},
+	} {
+		var response struct {
+			Symbols []struct {
+				Name     string `json:"name"`
+				FilePath string `json:"file_path"`
+			} `json:"symbols"`
+		}
+		out := run("context", "--repo", repo, "--task", tc.task)
+		if err := json.Unmarshal([]byte(out), &response); err != nil {
+			t.Fatalf("context %q JSON: %v\n%s", tc.task, err, out)
+		}
+		if len(response.Symbols) == 0 || response.Symbols[0].Name != tc.symbol || response.Symbols[0].FilePath != tc.file {
+			t.Errorf("context %q: symbols %+v, want %s in %s first", tc.task, response.Symbols, tc.symbol, tc.file)
+		}
+		got, err := queryFirstResult(t, repo, true, tc.task)
+		if err != nil {
+			t.Fatalf("query %q: %v", tc.task, err)
+		}
+		if got.SymbolName != tc.symbol || got.FilePath != tc.file {
+			t.Errorf("query %q: first result %s in %s, want %s in %s", tc.task, got.SymbolName, got.FilePath, tc.symbol, tc.file)
+		}
+	}
+}
