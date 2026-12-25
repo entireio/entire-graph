@@ -77,7 +77,7 @@ The file view exposes content_hash as git-blob:<blob> from the indexed file reco
 or an empty string when no blob is available. It never hashes the live working
 tree, which may differ from the committed source.
 
-The search-store cache format is v9. Graph rebuilds older stores. Version 9
+The search-store cache format is v10. Graph rebuilds older stores. Version 10
 leaves gaps between private rowids so insertions preserve snapshot order
 without renumbering every later row. The public relation IDs remain dense. In
 `brain_relations_v1`, filters on `from_id` and `to_id` still use the endpoint
@@ -85,8 +85,11 @@ indexes. The `id` column now computes the logical rank from the rowid and a
 lookup in a table of offsets. A query by `id` alone scans the relations,
 and `ORDER BY id` can require a temporary sort. For targeted lookups,
 filter by endpoint before inspecting IDs.
-Version 8 added JS lexical block bounds. Version 7 removed a redundant
-flow table. Version 6 added the internal `declaration_line` column so type cards can start at the
+
+Version 9 added Unicode NFD normalization before case folding for
+`name_fold` and `qname_fold`, so focused lookups match canonically
+equivalent spellings. Version 8 added JS lexical block bounds.
+Version 7 removed a redundant flow table. Version 6 added the internal `declaration_line` column so type cards can start at the
 declaration even when a symbol's source span includes Python decorators or
 C++ template heads. Version 4 added the views. Version 5 added the indexed
 symbol columns `name_fold`, `qname_fold` and `container_id` and the
