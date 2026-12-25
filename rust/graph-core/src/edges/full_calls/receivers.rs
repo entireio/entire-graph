@@ -661,7 +661,7 @@ impl<'a> Calls<'a> {
             // declaration, never a same-named type nearer the caller.
             for s in vars.shadows.values_mut().flatten() {
                 if s.ty.contains('.') && !s.ty.contains(':') {
-                    s.ty = self.kotlin_qualified_type(&s.ty);
+                    s.ty = self.kotlin_qualified_type(from, &s.ty);
                 }
             }
         }

@@ -20,7 +20,12 @@ fn records(sources: &[(&str, &str)]) -> (Vec<Relation>, HashMap<String, String>)
         .map(|&(path, text)| File {
             id: format!("file:{path}"),
             path: path.into(),
-            language: "Kotlin".into(),
+            language: if path.ends_with(".java") {
+                "Java"
+            } else {
+                "Kotlin"
+            }
+            .into(),
             content: text.into(),
             ..Default::default()
         })
@@ -781,9 +786,18 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
 
 #[test]
 fn a_qualified_singleton_initializer_types_the_binding_by_its_own_declaration() {
-    let a = "package a\nobject Fallback {}\nobject Other { fun icon() = 1 }\nclass Thing { fun icon() = 4 }\nfun ref() { val Fallback = b.Other; Fallback.icon() }\nfun ctor() { val Fallback = b.Thing(); Fallback.icon() }\nfun near() { val Fallback = a.Other; Fallback.icon() }\nclass Prop {\n    val Fallback = b.Other\n    fun p() = Fallback.icon()\n}\nclass Outer {\n    object Inner { fun icon() = 5 }\n}\nobject Inner { fun icon() = 6 }\nfun nested() { val Fallback = Outer.Inner; Fallback.icon() }\nfun missing() { val Fallback = c.Other; Fallback.icon() }\n";
+    let a = "package a\nimport f.make\nobject Fallback {}\nobject Other { fun icon() = 1 }\nclass Thing { fun icon() = 4 }\nfun ref() { val Fallback = b.Other; Fallback.icon() }\nfun ctor() { val Fallback = b.Thing(); Fallback.icon() }\nfun near() { val Fallback = a.Other; Fallback.icon() }\nclass Prop {\n    val Fallback = b.Other\n    fun p() = Fallback.icon()\n}\nclass Outer {\n    object Inner { fun icon() = 5 }\n}\nobject Inner { fun icon() = 6 }\nfun nested() { val Fallback = Outer.Inner; Fallback.icon() }\nfun missing() { val Fallback = d.Other; Fallback.icon() }\nfun java(Fallback: lib.Other) = Fallback.icon()\nfun fac() { val Fallback = make(); Fallback.icon() }\nclass Outer2 {\n    object Inner {\n        object Deep { fun icon() = 8 }\n    }\n    fun e() { val Fallback = Inner.Deep; Fallback.icon() }\n}\n";
+    let factory = "package f\nfun make(): c.Other = c.Other\n";
+    let c = "package c\nobject Other { fun icon() = 7 }\n";
+    let java = "package lib;\npublic class Other { public int icon() { return 9; } }\n";
     let b = "package b\nobject Other { fun icon() = 2 }\nclass Thing { fun icon() = 3 }\n";
-    let (all, names) = records(&[("a/A.kt", a), ("b/B.kt", b)]);
+    let (all, names) = records(&[
+        ("a/A.kt", a),
+        ("b/B.kt", b),
+        ("c/C.kt", c),
+        ("f/F.kt", factory),
+        ("lib/Other.java", java),
+    ]);
     let icons = |caller: &str| {
         let mut ids = all
             .iter()
@@ -803,6 +817,9 @@ fn a_qualified_singleton_initializer_types_the_binding_by_its_own_declaration() 
         ("near", ":Kotlin:a/A.kt:method:Other.icon"),
         ("Prop.p", ":Kotlin:b/B.kt:method:Other.icon"),
         ("nested", ":Kotlin:a/A.kt:method:Outer.Inner.icon"),
+        ("java", ":Java:lib/Other.java:method:Other.icon"),
+        ("fac", ":Kotlin:c/C.kt:method:Other.icon"),
+        ("Outer2.e", ":Kotlin:a/A.kt:method:Outer2.Inner.Deep.icon"),
     ] {
         assert_eq!(icons(caller), [to], "{caller}");
     }

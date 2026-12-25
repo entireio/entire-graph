@@ -936,14 +936,6 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
             continue;
         };
         let name = c[1].split('<').next().unwrap().rsplit('.').next().unwrap();
-        // `fun <T : Bound> T.f()`, or `fun T.f()` in `class Box<T>`, extends
-        // the type parameter, never a repository type of its name.
-        if f.language == "Kotlin"
-            && !c[1].contains('.')
-            && kotlin_type_parameter(f, s, name, &mut scopes)
-        {
-            continue;
-        }
         let same = |t: &Symbol| t.name == name && t.language == s.language && is_type(t);
         let (target, res, score) = if let Some(t) = f.symbols.iter().find(|t| same(t)) {
             (t, "exact", 0.9)
@@ -955,6 +947,14 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         } else {
             continue;
         };
+        // `fun <T : Bound> T.f()`, or `fun T.f()` in `class Box<T>`, extends
+        // the type parameter, never a repository type of its name.
+        if f.language == "Kotlin"
+            && !c[1].contains('.')
+            && kotlin_type_parameter(f, s, name, &mut scopes)
+        {
+            continue;
+        }
         if target.id == s.id || target.id == s.container_id {
             continue;
         }

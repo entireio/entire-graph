@@ -132,7 +132,10 @@ impl<'a> Calls<'a> {
             .next()
             .unwrap_or("")
             .trim();
-        let base = base.rsplit('.').next().unwrap_or("");
+        // A qualified return type names its declaration from the factory.
+        if base.contains('.') {
+            return self.kotlin_qualified_type(function, base);
+        }
         if !base.starts_with(char::is_uppercase)
             || !base.chars().all(|c| c.is_alphanumeric() || c == '_')
         {
@@ -176,28 +179,43 @@ impl<'a> Calls<'a> {
             .unwrap_or_default()
     }
 
-    /// The id of the one Kotlin type a qualified path names, as `b.Other`
-    /// for `object Other` in `package b` or `Outer.Inner` for a nested
-    /// class; empty, so unknown, when no declaration or several match.
-    pub(super) fn kotlin_qualified_type(&self, path: &str) -> String {
-        let path = path.split_whitespace().collect::<String>();
-        let short = path.rsplit('.').next().unwrap_or_default();
-        let package = |file: &str| {
-            let f = self.modules.file(file)?;
-            let content = std::str::from_utf8(&f.content).ok()?;
-            re!(r"(?m)^\s*package\s+([\w.]+)")
-                .captures(content)
-                .map(|c| c[1].to_owned())
+    /// The id of the one type a qualified Kotlin spelling names where
+    /// `from` is declared, as `b.Other` or `Outer.Inner`, resolved by
+    /// Kotlin's visibility order (`TypeImports::kotlin_type`); empty, so
+    /// unknown, when nothing or several match.
+    pub(super) fn kotlin_qualified_type(&self, from: &Symbol, spelling: &str) -> String {
+        let spelling = spelling.split_whitespace().collect::<String>();
+        let short = spelling.rsplit('.').next().unwrap_or_default();
+        let file = if from.file_path == self.source.path {
+            Some(self.source)
+        } else {
+            self.modules.file(&from.file_path)
         };
-        let mut matches = self.named(short).filter(|s| {
-            s.language == "Kotlin"
-                && is_type(s)
-                && (s.qualified_name == path
-                    || package(&s.file_path)
-                        .is_some_and(|p| format!("{p}.{}", s.qualified_name) == path))
-        });
-        match (matches.next(), matches.next()) {
-            (Some(s), None) => s.id.clone(),
+        let candidates = self.named(short).filter(|s| is_type(s));
+        // A member sees its class's nested types first; the class then
+        // resolves the rest, from the declarations enclosing it outward.
+        let class = if is_type(from) {
+            None
+        } else {
+            self.symbol_by_id(&from.container_id).filter(|c| is_type(c))
+        };
+        if let Some(own) = class
+            .and_then(|c| self.type_imports.type_path(&c.id))
+            .map(|path| format!("{path}.{spelling}"))
+        {
+            let mut nested = candidates
+                .clone()
+                .filter(|s| self.type_imports.type_path(&s.id) == Some(own.as_str()));
+            if let (Some(ty), None) = (nested.next(), nested.next()) {
+                return ty.id.clone();
+            }
+        }
+        let scope = class.unwrap_or(from);
+        match file.and_then(|f| {
+            self.type_imports
+                .kotlin_type(f, scope, &spelling, candidates)
+        }) {
+            Some(Some(ty)) => ty.id.clone(),
             _ => String::new(),
         }
     }
@@ -285,6 +303,12 @@ impl<'a> Calls<'a> {
                 self.kotlin_call_type(idx, owner, r, n)
             });
             let ty = scope.get(&ty).cloned().unwrap_or(ty);
+            // A qualified type names its declaration from the declaring class.
+            let ty = if ty.contains('.') && !ty.contains(':') {
+                self.kotlin_qualified_type(class, &ty)
+            } else {
+                ty
+            };
             vars.properties
                 .entry(m.name.clone())
                 .or_insert((ty, Source::Property));
