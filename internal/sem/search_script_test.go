@@ -166,3 +166,26 @@ func TestStoreContextTokensKeepWordsBeforeSegments(t *testing.T) {
 		t.Fatalf("tokens = %q", got)
 	}
 }
+
+func TestSearchAccentedFilesKeepsTextAndAttributeBinaryOnly(t *testing.T) {
+	repo := t.TempDir()
+	initRepo(t, repo)
+	writeFile(t, repo, ".gitattributes", "diff.py -diff\n")
+	writeFile(t, repo, "tax.py", "def impôt():\n    return 1\n")
+	writeFile(t, repo, "diff.py", "def taxé():\n    return 2\n")
+	writeFile(t, repo, "image.bin", "\x00\x01impôt\x00")
+	writeFile(t, repo, "plain.py", "def plain():\n    return 3\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "accents")
+	paths := []string{".gitattributes", "diff.py", "image.bin", "plain.py", "tax.py"}
+	for _, treeish := range []string{"HEAD", ""} {
+		got, err := searchAccentedFiles(t.Context(), repo, treeish, paths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, []string{"diff.py", "tax.py"}) {
+			t.Errorf("treeish %q: accented files = %q, want diff.py and tax.py", treeish, got)
+		}
+	}
+}

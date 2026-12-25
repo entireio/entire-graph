@@ -2910,12 +2910,11 @@ func preselectSearchFiles(
 		}
 		// Files that spell a term only with accents, which neither term scan
 		// can see (search_script.go); scanned beside them. Like the term
-		// scan it includes files Git classifies as binary, so a -diff text
-		// file is not lost.
+		// scan it keeps a text file Git calls binary by attribute (-diff).
 		accented := make(chan markedScan, 1)
 		if searchQueryFoldsAccents(q) {
 			go func() {
-				paths, err := gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, source.commit, searchLatinAccentPrefixes(), source.paths)
+				paths, err := searchAccentedFiles(ctx, source.absRepo, source.commit, source.paths)
 				accented <- markedScan{paths, err}
 			}()
 		} else {
@@ -3203,7 +3202,7 @@ func preselectSearchFiles(
 			// on its text, which the matcher folds (search_script.go).
 			if searchQueryFoldsAccents(q) {
 				var accented []string
-				accented, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, searchLatinAccentPrefixes(), source.paths)
+				accented, grepErr = searchAccentedFiles(ctx, source.absRepo, "", source.paths)
 				var pending []string
 				for _, filePath := range accented {
 					// A file the term scan sampled already has its evidence.
