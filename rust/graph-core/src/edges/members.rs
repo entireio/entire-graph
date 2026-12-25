@@ -994,7 +994,9 @@ impl<'p, 'a> Pass<'p, 'a> {
         for (from, to) in found {
             // A span can end beside masked text, which is not always on a
             // character boundary of the source.
-            let Some(text) = self.text.get(from..to).map(str::to_owned) else {
+            // The masked source: a comment or a string in a member's span
+            // names no type.
+            let Some(text) = self.masked.get(from..to).map(str::to_owned) else {
                 continue;
             };
             // Drop labels: `size: Dim`, `name: String`.

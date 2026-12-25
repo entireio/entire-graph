@@ -207,6 +207,22 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			nobody:  []string{"C.Write"},
 		},
 		{
+			fixture: "payload-comments", args: []string{"--symbol", "Customer"},
+			others: []string{"Holder"},
+		},
+		{
+			fixture: "payload-comments", args: []string{"--symbol", "Account"},
+			holders: []string{"Holder"},
+		},
+		{
+			fixture: "payload-comments", args: []string{"--symbol", "Buyer"},
+			others: []string{"Event"},
+		},
+		{
+			fixture: "payload-comments", args: []string{"--symbol", "Invoice"},
+			holders: []string{"Event"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
