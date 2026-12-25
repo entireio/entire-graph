@@ -125,6 +125,16 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			others:  []string{"Order"},
 		},
 		{
+			fixture: "php-nowdoc", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"R.code"},
+			nobody:  []string{"R.nowdoc", "R.heredoc", "R.multiline"},
+		},
+		{
+			fixture: "php-nowdoc", args: []string{"--symbol", "Owner"},
+			holders: []string{"R.code"},
+			others:  []string{"R.nowdoc", "R.heredoc", "R.multiline"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},

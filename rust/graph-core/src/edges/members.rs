@@ -2084,20 +2084,9 @@ fn mask_regexps(masked: String) -> String {
 fn mask(language: &str, path: &str, text: &str) -> String {
     match language {
         "Python" => python::mask(text),
-        "PHP" => {
-            let mut masked = resolver::masked(text).into_bytes();
-            let mut i = 0;
-            while i < masked.len() {
-                if masked[i] == b'#' && masked.get(i + 1) != Some(&b'[') {
-                    while i < masked.len() && masked[i] != b'\n' {
-                        masked[i] = b' ';
-                        i += 1;
-                    }
-                }
-                i += 1;
-            }
-            String::from_utf8(masked).unwrap_or_default()
-        }
+        // PHP-aware: heredoc and nowdoc bodies, multiline strings, comments
+        // and text outside `<?php` are blank; attributes stay code.
+        "PHP" => imports::php_code(text),
         "JavaScript" | "TypeScript" | "Vue" => {
             let mut masked = resolver::masked(text).into_bytes();
             template_expressions(text.as_bytes(), &mut masked);
