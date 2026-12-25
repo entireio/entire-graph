@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bln0z88r1</task-id>
+<tool-use-id>toolu_01TGUNWNepB7wtgZJ4B7rWaE</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ffa3e986-ee1e-43a3-9912-bc183f9ace90/tasks/bln0z88r1.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI checks to finish" completed (exit code 0)</summary>
+</task-notification>
