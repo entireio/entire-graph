@@ -264,3 +264,90 @@ func TestSearchVerifyCommandDegradesInsteadOfVanishing(t *testing.T) {
 		t.Fatal("the command line did not survive degradation")
 	}
 }
+
+// The tier describes derivation, not workload. A named-looking helper must
+// never be presented as a successful zero-test filter or an unanchored regex.
+func TestVerifyDistinguishesExactFiltersAndBroadChecks(t *testing.T) {
+	files := map[string]string{
+		"go.mod":             "module example.com/m\n",
+		"pkg/a.go":           "package a\n",
+		"pkg/a_test.go":      "package a\n",
+		"lib/Cargo.toml":     "[package]\nname = \"lib\"\n",
+		"lib/src/lib.rs":     "",
+		"lib/tests/smoke.rs": "",
+	}
+	for _, tc := range []struct {
+		path, test, name, scope, command string
+	}{
+		{"pkg/a.go", "pkg/a_test.go", "TestHTTP", "test", "go test ./pkg -run '^TestHTTP$'"},
+		{"pkg/a.go", "pkg/a_test.go", "Test.*", "package", "go test ./pkg"},
+		{"pkg/a.go", "pkg/a_test.go", "TestMain", "package", "go test ./pkg"},
+		{"pkg/a.go", "pkg/a_test.go", "TestingHelper", "package", "go test ./pkg"},
+		{"lib/src/lib.rs", "", "", "package", "cd lib && cargo test"},
+		{"lib/src/lib.rs", "lib/tests/smoke.rs", "", "target", "cd lib && cargo test --test smoke"},
+		{"lib/src/lib.rs", "lib/tests/smoke.rs", "lookup", "filter", "cd lib && cargo test --test smoke lookup"},
+	} {
+		results := []SearchResult{{Section: searchSectionPrimary, FilePath: tc.path}}
+		if tc.test != "" {
+			results = append(results, SearchResult{Section: searchSectionCoveringTest, FilePath: tc.test, SymbolName: tc.name})
+		}
+		got := buildSearchVerifyCommand(results, searchVerifyTestEvidence(files))
+		if got == nil || got.Scope != tc.scope || got.Command != tc.command || got.Tier != searchVerifyTierNarrow {
+			t.Errorf("subject %+v: got %+v", tc, got)
+			continue
+		}
+		text := string(RenderSearchVerifyCommand(got))
+		broad := tc.scope == "package" || tc.scope == "target"
+		if !strings.HasPrefix(text, "VERIFY: "+tc.command+"\n") || !strings.Contains(text, "scope="+tc.scope) ||
+			strings.Contains(text, "run it ONCE") == broad || strings.Contains(text, "Broad check") != broad {
+			t.Errorf("subject %+v: %s", tc, text)
+		}
+	}
+}
+
+func TestVerifyGoFiltersOnlyUseTestDeclarations(t *testing.T) {
+	src := "package fixture\nconst text = `\nfunc TestString(t *testing.T) {}\n`\n" + `
+/*
+func TestComment(t *testing.T) {}
+*/
+func (r receiver) TestMethod(t *testing.T) {}
+func TestGeneric[A any](t *testing.T) {}
+func TestBadArg(t *testing.B) {}
+func TestTooMany(t, u *testing.T) {}
+func TestResult(t *testing.T) error { return nil }
+func TestMain(m *testing.M) {}
+func TestReal(
+    t *testpkg.T,
+) {}
+func TestDotImport(*T) {}
+`
+	if got := strings.Join(searchVerifyGoTestNames(src), ","); got != "TestReal,TestDotImport" {
+		t.Fatalf("recovered Go tests = %q", got)
+	}
+	for _, edit := range []string{"func TestPartial(", "func TestMissingBody(t *testing.T)", "var unfinished ="} {
+		if got := strings.Join(searchVerifyGoTestNames(src+edit), ","); got != "TestReal,TestDotImport" {
+			t.Errorf("after appending %q, recovered Go tests = %q", edit, got)
+		}
+	}
+	results, evidence := verifyTierFixture(map[string]string{
+		"go.mod":        "module example.com/m\n",
+		"pkg/a.go":      "package a\n",
+		"pkg/a_test.go": "package a\nfunc TestTarget(t *testing.T) {}\nfunc TestPartial(",
+	}, "pkg/a.go", "go")
+	if cmd := buildSearchVerifyCommand(results, evidence); cmd == nil || cmd.Scope != "test" || cmd.Command != "go test ./pkg -run '^TestTarget$'" {
+		t.Errorf("unfinished test widened selection: %+v", cmd)
+	}
+}
+
+func TestVerifySuiteAvoidsUnconditionalRunAdvice(t *testing.T) {
+	results, evidence := verifyTierFixture(map[string]string{
+		"Gemfile": "source 'https://rubygems.org'\n", ".rspec": "", "lib/a.rb": "",
+	}, "lib/a.rb")
+	cmd := buildSearchVerifyCommand(results, evidence)
+	out := string(RenderSearchVerifyCommand(cmd))
+	if cmd == nil || cmd.Scope != "suite" || cmd.Tier != searchVerifyTierSuite || !cmd.RunnerMissing ||
+		!strings.Contains(out, "scope=suite") || strings.Count(out, "runner is not installed") != 1 ||
+		strings.Contains(strings.ToLower(out), "run it once") {
+		t.Fatalf("suite advice: %+v\n%s", cmd, out)
+	}
+}

@@ -200,10 +200,10 @@ every inventory, plan, runner record, and verification boundary.
 `XTestGoFiles`; settings pin each top-level `TestMain` declaration by filename
 and the SHA-256 of its exact AST source range after LF normalization. That
 makes lifecycle-hook drift fail closed while remaining stable across LF and
-CRLF checkouts. On Windows the pinned declarations live in `*_windows_test.go`
-files; Go selects none of those on darwin and no other test file of the heavy
-packages declares `TestMain`, so the macOS pins are empty lists and a
-`TestMain` that appears later fails the prepare job until it is pinned.
+CRLF checkouts. Windows pins its existing `*_windows_test.go` entry points.
+Linux and macOS pin the CLI and semantic package entry points. macOS also
+pins the corpus and Git fixture setup that shortens default temporary paths.
+Any new or changed declaration fails the prepare job until reviewed and pinned.
 
 ## Command-line budgets
 
@@ -305,12 +305,37 @@ the same assertions; the planner can then spread them. One slow runner in the
 evidence run inflates the weights of the roots it ran, so prefer a run whose
 shards finished close together.
 
+## Focused local checks
+
+```sh
+mise run test:focus -- --plan ./internal/cli TestQueryAnyScriptFirstResult
+mise run test:focus -- ./internal/sem TestSearchRepositoryGitPreselectionKeepsFallbackTiers/morphology
+mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
+```
+
+`run_focused.py` compiles just the requested package and checks literal
+root names against the executable's listing. It accepts exact subtest paths
+and maps corpus fixtures to their current group. A preview checks only the
+roots. Available CI weights are elapsed times for whole top-level tests on
+the named platform. Their sum can overstate local time, especially when
+selecting a subset of a group.
+
+The runner uses the same working directory, executable protocol and
+`test2json` events as CI. It keeps the complete log at the printed local
+path. A missing, skipped or unfinished selection fails, as does an
+unexpected sibling. Skipped descendants of selected parents are counted.
+Use the full gate for release and CI coverage.
+
 ## Running a target locally
 
-On a machine of the target platform, at a clean committed checkout:
+Use a clean committed checkout on the target platform. This macOS example
+uses a private Go cache because each CI step clears the test cache.
 
 ```sh
 H=tools/ci-bench/windows-production; O=$(mktemp -d); SHA=$(git rev-parse HEAD)
+mise run build:rust
+export GOCACHE="$O/go-cache" ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 python3 -B $H/prepare.py --target darwin/arm64 --repository "$PWD" --output "$O/bundle" \
   --settings $H/settings.darwin-arm64.json --weights $H/historical-weights.darwin-arm64.json \
   --expected-repository-sha "$SHA"
@@ -321,5 +346,6 @@ done
 python3 -B $H/run_other.py --target darwin/arm64 --repository "$PWD" --bundle "$O/bundle" \
   --output "$O/other" --expected-repository-sha "$SHA"
 python3 -B $H/verify_results.py --target darwin/arm64 --bundle "$O/bundle" \
-  --shard-results "$O/shards" --other-results "$O/other" --output "$O/verification.json"
+  --shard-results "$O/shards" --other-results "$O/other" --output "$O/verification.json" \
+  --expected-repository-sha "$SHA"
 ```

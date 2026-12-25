@@ -457,8 +457,10 @@ script uses `git describe --tags --always --dirty`.
 Each archive carries `entire-graph`, `standalone-graph`, `README.md`,
 `LICENSE`, `NOTICES`, `NOTICES-RUST` and `entire-plugin.yml`. The binaries
 have an `.exe` suffix on Windows. For single-file plugin installations,
-the release CLI carries a copy of the same worker and materializes it
-on demand as described in the [engine guide](rust-engine.md). Run `scripts/gen-notices.sh --check` to
+the release CLI carries a Zstandard-compressed copy of the matching
+companion. It verifies the uncompressed size and SHA-256 digest before
+installing it locally. A matching sibling works without extraction.
+See the [engine guide](rust-engine.md). Run `scripts/gen-notices.sh --check` to
 verify attribution for the grammars and Go dependencies. The release build
 generates `NOTICES-RUST` from the locked Cargo dependency licenses.
 

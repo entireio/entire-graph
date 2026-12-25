@@ -11,18 +11,25 @@ import (
 	"github.com/entireio/entire-graph/internal/sem"
 )
 
-// runAnswerCLI runs one command and returns its stdout whatever the exit
-// status: a miss exits non-zero and still prints its answer.
 func runAnswerCLI(t *testing.T, repo string, args ...string) string {
 	t.Helper()
+	return runAnswerCLIWithExit(t, repo, 0, args...)
+}
+
+// Misses have a typed exit status and must still produce an answer.
+func runAnswerCLIWithExit(t *testing.T, repo string, want int, args ...string) string {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	_ = Run(t.Context(), Options{
+	err := Run(t.Context(), Options{
 		Version: "test",
 		Env:     EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()},
 		Stdin:   strings.NewReader(""),
 		Stdout:  &stdout,
 		Stderr:  &stderr,
 	}, args)
+	if code := ExitCode(err); code != want || len(bytes.TrimSpace(stdout.Bytes())) == 0 {
+		t.Fatalf("%v: exit %d, want %d with an answer (stdout %d bytes): %v\n%s", args, code, want, stdout.Len(), err, stderr.String())
+	}
 	return stdout.String()
 }
 
@@ -59,7 +66,7 @@ func TestLookupMissNamesFailedSkippedAndIgnoredFiles(t *testing.T) {
 			{"impact", "--head", "--symbol", tc.name},
 		} {
 			t.Run(tc.name+"/"+args[0], func(t *testing.T) {
-				out := runAnswerCLI(t, repo, args...)
+				out := runAnswerCLIWithExit(t, repo, ExitNoMatch, args...)
 				if !strings.Contains(out, "  "+tc.path+" ("+tc.reason) {
 					t.Fatalf("miss does not name %s (%s):\n%s", tc.path, tc.reason, out)
 				}
@@ -69,15 +76,15 @@ func TestLookupMissNamesFailedSkippedAndIgnoredFiles(t *testing.T) {
 			var payload struct {
 				SkippedMentions []sem.SkippedPath `json:"skipped_mentions"`
 			}
-			decodeAnswer(t, runAnswerCLI(t, repo, "impact", "--head", "--format", "json", "--symbol", tc.name), &payload)
+			decodeAnswer(t, runAnswerCLIWithExit(t, repo, ExitNoMatch, "impact", "--head", "--format", "json", "--symbol", tc.name), &payload)
 			if len(payload.SkippedMentions) != 1 || payload.SkippedMentions[0].Path != tc.path || payload.SkippedMentions[0].Reason != tc.reason {
 				t.Fatalf("impact JSON skipped_mentions = %+v, want %s (%s)", payload.SkippedMentions, tc.path, tc.reason)
 			}
 		})
 	}
 	// A name in no file draws no list.
-	if out := runAnswerCLI(t, repo, "def", "--head", "Nowhere"); strings.Contains(out, "appears in") {
-		t.Fatalf("a name in no file drew mentions:\n%s", out)
+	if out := runAnswerCLIWithExit(t, repo, ExitNoMatch, "def", "--head", "Nowhere"); !strings.Contains(out, "No symbols matched") || !strings.Contains(out, "Nowhere") || strings.Contains(out, "appears in") {
+		t.Fatalf("expected a miss with no mentions:\n%s", out)
 	}
 }
 
@@ -90,7 +97,7 @@ func TestQueryMissNamesTheIgnoredFile(t *testing.T) {
 		"ignored/hid.go": "package ignored\n\nfunc HiddenWidget() int { return 1 }\n",
 	})
 	for _, format := range []string{"agent", "text"} {
-		out := runAnswerCLI(t, repo, "query", "--head", "--format", format, "--query", "HiddenWidget")
+		out := runAnswerCLIWithExit(t, repo, ExitNoMatch, "query", "--head", "--format", format, "--query", "HiddenWidget")
 		if !strings.Contains(out, "  ignored/hid.go ("+sem.MentionRepoIgnored+": excluded by .graphignore rule ignored)") {
 			t.Fatalf("%s query miss does not name the ignored file:\n%s", format, out)
 		}
@@ -104,7 +111,7 @@ func TestLookupMissCountsMentionsPastTheList(t *testing.T) {
 		files[fmt.Sprintf("vendor/m%d/v.go", i)] = "package v\n\nfunc Spread() int { return 1 }\n"
 	}
 	repo := newRiskScopeRepo(t, files)
-	out := runAnswerCLI(t, repo, "def", "--head", "Spread")
+	out := runAnswerCLIWithExit(t, repo, ExitNoMatch, "def", "--head", "Spread")
 	if !strings.Contains(out, `"Spread" appears in 7 file(s)`) || !strings.Contains(out, "... and 2 more not listed") {
 		t.Fatalf("mention count missing:\n%s", out)
 	}
@@ -112,7 +119,7 @@ func TestLookupMissCountsMentionsPastTheList(t *testing.T) {
 		SkippedMentions      []sem.SkippedPath `json:"skipped_mentions"`
 		SkippedMentionsTotal int               `json:"skipped_mentions_total"`
 	}
-	decodeAnswer(t, runAnswerCLI(t, repo, "def", "--head", "--format", "json", "Spread"), &payload)
+	decodeAnswer(t, runAnswerCLIWithExit(t, repo, ExitNoMatch, "def", "--head", "--format", "json", "Spread"), &payload)
 	if len(payload.SkippedMentions) != 5 || payload.SkippedMentionsTotal != 7 {
 		t.Fatalf("JSON mentions = %d of %d, want 5 of 7", len(payload.SkippedMentions), payload.SkippedMentionsTotal)
 	}

@@ -135,6 +135,10 @@ type SearchOptions struct {
 	// mutation between a complete cache lookup and source preselection. It is
 	// deliberately unexported and nil in production.
 	afterPreindexLoad func()
+	// A read-only graph for repeated searches over one immutable test fixture.
+	// Only a full, uncached worktree selection can use it. Preselection, source
+	// reads, scoring and fitting still start from scratch on every call.
+	worktreeSnapshotForTest *ProviderSnapshot
 	// idfObserver is a deterministic test seam: it receives the idf statistics a search scored
 	// with, so a test can check the call-site wiring rather than only the helper. Per search, so
 	// concurrent tests cannot capture each other's calls. Unexported and nil in production.
@@ -144,6 +148,9 @@ type SearchOptions struct {
 	// selective query that is not an explicit --max-indexed-files bound.
 	// Unexported and zero in production.
 	defaultIndexedFilesForTest int
+	// Exercise Git's real index and grep on a small test corpus. Zero keeps
+	// the normal crossover point, including in the threshold integration test.
+	minGitGrepFilesForTest int
 	// BodyHeadRanks caps how deep the COMPLETE-BODY upgrade reaches, independently of the
 	// locator head. 0 means the built-in depth (searchEnclosureHeadRanks). It may only narrow
 	// the head, never widen it, so the growth allowance stays sized for the bodies it funds.
@@ -1543,7 +1550,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		if options.overlay != nil {
 			snapshot, overlaid = options.overlay.buildOverlay(ctx, repo, providerVersion, options.CacheDir, snapshotOptions)
 		}
-		if !overlaid {
+		if options.worktreeSnapshotForTest != nil && options.Worktree && options.CacheDir == "" && len(onlyFiles) == 0 {
+			snapshot = *options.worktreeSnapshotForTest
+		} else if !overlaid {
 			snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
 		}
 		if spool := snapshotOptions.indexSpool; spool != nil {
@@ -3058,7 +3067,7 @@ func preselectSearchFiles(
 	gitIndexPasses := 1
 	// Same reason as gitGrepUsable above: Git's working-tree grep would read tracked paths
 	// under a mount point the listing skipped.
-	if len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options.Worktree, len(source.paths)) {
+	if len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options, len(source.paths)) {
 		allowed := make(map[string]bool, len(source.paths))
 		for _, filePath := range source.paths {
 			allowed[filePath] = true
@@ -4029,8 +4038,12 @@ func scoreSearchPaths(
 	return files
 }
 
-func shouldUseGitGrepPreselection(worktree bool, fileCount int) bool {
-	return worktree && fileCount >= minGitGrepPreselectionFiles
+func shouldUseGitGrepPreselection(options SearchOptions, fileCount int) bool {
+	minFiles := minGitGrepPreselectionFiles
+	if options.minGitGrepFilesForTest > 0 {
+		minFiles = options.minGitGrepFilesForTest
+	}
+	return options.Worktree && fileCount >= minFiles
 }
 
 func searchPreselectionPatterns(q searchQuery) []string {

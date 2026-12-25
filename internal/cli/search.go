@@ -1945,13 +1945,14 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 	// Prefix variants and source-protection passes often offer the same width.
 	// Reuse that deterministic fit instead of repeating declaration scans. Bound
 	// retained payload bytes independently of an explicitly unbounded caller cap.
+	fitter := agentSearchFitter{results: results}
 	fitted := make(map[int][]byte)
 	retained := 0
 	fitResults := func(width int) []byte {
 		if block, ok := fitted[width]; ok {
 			return block
 		}
-		block := fitAgentSearchResults(results, width)
+		block := fitter.fit(width)
 		if len(block) <= (1<<20)-retained {
 			fitted[width] = block
 			retained += len(block)
@@ -2537,18 +2538,29 @@ func agentSearchLocationToken(location []byte) bool {
 // before they are ever measured, so the header cannot expand — which is exactly
 // why re-rendering smaller reaches an answer where dropping results cannot.
 func fitAgentSearchResults(results []sem.SearchResult, budget int) []byte {
+	fitter := agentSearchFitter{results: results}
+	return fitter.fit(budget)
+}
+
+// Each candidate header leaves a different width for the same ordered rows.
+// Measure each row once per payload, even across different prefix variants.
+// No state survives the render or is shared with another response.
+type agentSearchFitter struct {
+	results                     []sem.SearchResult
+	floors, needs, declarations []int
+}
+
+func (f *agentSearchFitter) fit(budget int) []byte {
+	results := f.results
 	if budget <= 0 {
 		return termsafe.Bytes(renderAgentSearchResults(results, nil))
 	}
-	// Each result's floor and natural size do not depend on the width being tried; computing
-	// them once keeps the retry loop below from re-rendering every unbounded block per attempt.
-	floors, needs := agentSearchResultFloorsAndNeeds(results)
 	for count := len(results); count > 0; count-- {
 		// The separators between blocks are the caller's bytes too, so
 		// `available` is what the RESULTS themselves may spend.
 		separators := count - 1
 		for available := budget - separators; available > 0; {
-			rendered := renderAgentSearchResults(results[:count], agentSearchResultBudgetsFrom(results[:count], floors[:count], needs[:count], available))
+			rendered := renderAgentSearchResults(results[:count], f.budgets(count, available))
 			if len(rendered) == 0 {
 				break // nothing renderable this narrow; drop a result instead
 			}
@@ -2779,8 +2791,8 @@ func agentSearchPayloadCarriesBlock(payload, block []byte) bool {
 // floors do not fit, the old split is kept: the fitter then sheds whole results, which is the
 // only move left.
 func agentSearchResultBudgets(results []sem.SearchResult, budget int) []int {
-	floors, needs := agentSearchResultFloorsAndNeeds(results)
-	return agentSearchResultBudgetsFrom(results, floors, needs, budget)
+	fitter := agentSearchFitter{results: results}
+	return fitter.budgets(len(results), budget)
 }
 
 // agentSearchResultFloorsAndNeeds returns each result's location floor (agentSearchLocationCost)
@@ -2795,9 +2807,12 @@ func agentSearchResultFloorsAndNeeds(results []sem.SearchResult) ([]int, []int) 
 	return floors, needs
 }
 
-// agentSearchResultBudgetsFrom is agentSearchResultBudgets over precomputed floors and needs.
-func agentSearchResultBudgetsFrom(results []sem.SearchResult, floors, needs []int, budget int) []int {
-	count := len(floors)
+// budgets allocates a fresh budget slice. The cached floors are read-only.
+func (f *agentSearchFitter) budgets(count, budget int) []int {
+	if f.floors == nil {
+		f.floors, f.needs = agentSearchResultFloorsAndNeeds(f.results)
+	}
+	floors, needs := f.floors[:count], f.needs[:count]
 	if count == 0 {
 		return nil
 	}
@@ -2813,28 +2828,21 @@ func agentSearchResultBudgetsFrom(results []sem.SearchResult, floors, needs []in
 	}
 	// When every named declaration can fit, reserve it before distributing surplus.
 	// Adding a declaration to one row must not erase another affordable declaration.
-	declarationFloors := append([]int(nil), floors...)
-	declarationTotal := floorTotal
-	for index, row := range results {
-		shown := searchResultOnOneLine(row)
-		if searchResultNeedsNoFollowUpRead(shown) && !renderedBodyIsTransformed(shown.Snippet) {
-			continue
-		}
-		view := agentSearchBlockViewOf(shown)
-		own, ok, _ := agentSearchDecls(view)
-		if !ok || own.index < 0 || own.index >= len(view.lines) {
-			continue
-		}
-		line := view.first + own.index
-		header := agentSearchLocationHeaders(row.Rank, view.result.FilePath, line, line, view.focusLine, view.name, view.tag, view.scored, "")[0]
-		cost := len(header) + len(view.lines[own.index]) + 1
-		if cost > declarationFloors[index] {
-			declarationTotal += cost - declarationFloors[index]
-			declarationFloors[index] = cost
-		}
+	// Only inspect declarations for rows whose locations actually fit.
+	// A later, wider attempt may include more rows than this one.
+	if f.declarations == nil {
+		f.declarations = make([]int, 0, len(f.results))
+	}
+	for len(f.declarations) < count {
+		i := len(f.declarations)
+		f.declarations = append(f.declarations, agentSearchDeclarationFloor(f.results[i], f.floors[i]))
+	}
+	declarationTotal := 0
+	for _, cost := range f.declarations[:count] {
+		declarationTotal += cost
 	}
 	if declarationTotal <= budget {
-		floors, floorTotal = declarationFloors, declarationTotal
+		floors, floorTotal = f.declarations[:count], declarationTotal
 	}
 	// Water-filling: each round shares what is left among the results still short of their
 	// natural (unbounded) size, by 1/(index+1)² weights; a result that reaches its natural
@@ -2892,6 +2900,21 @@ func agentSearchResultBudgetsFrom(results []sem.SearchResult, floors, needs []in
 		}
 	}
 	return budgets
+}
+
+func agentSearchDeclarationFloor(row sem.SearchResult, floor int) int {
+	shown := searchResultOnOneLine(row)
+	if searchResultNeedsNoFollowUpRead(shown) && !renderedBodyIsTransformed(shown.Snippet) {
+		return floor
+	}
+	view := agentSearchBlockViewOf(shown)
+	own, ok, _ := agentSearchDecls(view)
+	if !ok || own.index < 0 || own.index >= len(view.lines) {
+		return floor
+	}
+	line := view.first + own.index
+	header := agentSearchLocationHeaders(row.Rank, view.result.FilePath, line, line, view.focusLine, view.name, view.tag, view.scored, "")[0]
+	return max(floor, len(header)+len(view.lines[own.index])+1)
 }
 
 // agentSearchWeightedShare returns floor(pool*weight/total) exactly, for 0 < weight <= total.
@@ -3087,6 +3110,10 @@ func agentSearchPrimaryBlock(result sem.SearchResult, budget int, primaryBodyCha
 // (fitAgentSearchHeadSource): only the minimal header, which never carries completeMarker, so the
 // certified whole-body pass is not tried there.
 func agentSearchPrimaryBlockFromTier(result sem.SearchResult, budget int, primaryBodyChanged bool, firstTier int) []byte {
+	// Even the shortest locator needs a path, a one-digit line and a marker.
+	if budget > 0 && budget < len(result.FilePath)+len(":1 *\n") {
+		return nil
+	}
 	view := agentSearchBlockViewOf(result)
 	if len(view.lines) == 0 {
 		return fitAgentSearchLocation(result.Rank, result.FilePath, view.focusLine, view.name, view.tag, view.scored, budget)
@@ -3296,38 +3323,24 @@ func fitAgentSearchRankedLocation(rank int, path string, focus int, name, tag, s
 // agentSearchPrimaryBlock first tries marked headers with the whole unchanged body.
 // Its separate unmarked source pass may use every rung, including the minimal one.
 func agentSearchLocationHeaders(rank int, path string, start, end, focus int, name, tag, scored, complete string) []string {
-	location := fmt.Sprintf("%d. %s:%d", rank, path, start)
+	locator := path + ":" + strconv.Itoa(start)
+	location := strconv.Itoa(rank) + ". " + locator
 	if end != start {
-		location += fmt.Sprintf("-%d", end)
+		location += "-" + strconv.Itoa(end)
 	}
-	rich := location
-	if name != "" {
-		rich += " " + name
+	for _, field := range []string{name, tag, complete} {
+		if field != "" {
+			location += " " + field
+		}
 	}
-	if tag != "" {
-		rich += " " + tag
-	}
-	if complete != "" {
-		rich += " " + complete
-	}
-	rich += scored + fmt.Sprintf(" [focus:%d]\n", focus)
-	compact := location
-	if name != "" {
-		compact += " " + name
-	}
-	if tag != "" {
-		compact += " " + tag
-	}
-	if complete != "" {
-		compact += " " + complete
-	}
-	compact += scored + " *\n"
+	rich := location + scored + " [focus:" + strconv.Itoa(focus) + "]\n"
+	compact := location + scored + " *\n"
 	// The minimal rung names the FIRST printed line, so every line under it is numbered by counting
 	// down from it. Naming the focus line misnumbered every line of a window that does not start at
 	// the focus, and named a line that is not printed at all for a demoted tail row whose window was
 	// kept at its declaration (focus below the snippet). A bare locator with no lines
 	// (fitAgentSearchLocation) passes start == focus and is unchanged.
-	minimal := fmt.Sprintf("%s:%d *\n", path, start)
+	minimal := locator + " *\n"
 	return []string{rich, compact, minimal}
 }
 

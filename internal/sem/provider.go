@@ -887,6 +887,10 @@ type ProviderSnapshotOptions struct {
 	// but unreadable, so the snapshot rebuilt in its place can say why the
 	// call was slow (CacheEntryRebuiltCode). Internal wiring, not a cache key.
 	cacheDamage *cacheDamageNote
+	// revision, set only by BuildProviderSnapshotAtRevision, names the commit
+	// a committed build reads instead of HEAD. It is unexported so no cached
+	// load, whose keys assume HEAD, can be asked for another commit.
+	revision string
 	// historyCochanges pins the local history view for a record-cache transaction.
 	// A shallow clone can have the same commit/tree but different available history.
 	historyCochanges *capturedFileCochanges
@@ -2617,9 +2621,21 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	ctx, metadataSafe := newGitMetadataValidation(ctx, absRepo)
 	if metadataSafe {
 		key = repoKey(ctx, absRepo)
-		commit, tree, headErr = resolveCommittedHEAD(ctx, absRepo)
+		if options.revision != "" {
+			commit, tree, headErr = resolveCommittedRevision(ctx, absRepo, options.revision)
+		} else {
+			commit, tree, headErr = resolveCommittedHEAD(ctx, absRepo)
+		}
 	} else {
 		headErr = gitMetadataRefusalError(absRepo)
+	}
+	if options.revision != "" && (headErr != nil || options.Worktree) {
+		// A revision build reads that revision or nothing: falling back to the
+		// working tree would describe other source under the revision's name.
+		if headErr == nil {
+			headErr = errors.New("a revision build cannot read the working tree")
+		}
+		return sourceContext{}, fmt.Errorf("resolve revision %q: %w", options.revision, headErr)
 	}
 
 	// The provider is local-only. NoNetwork is accepted to make that contract
@@ -2715,6 +2731,36 @@ func resolveMaxParseBytes(requested int) int {
 		return requested
 	}
 	return defaultMaxParseBytes
+}
+
+// resolveCommittedRevision binds a repository view to the commit a revision
+// names, as resolveCommittedHEAD does for HEAD.
+func resolveCommittedRevision(ctx context.Context, repo, revision string) (string, string, error) {
+	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
+		return "", "", gitMetadataRefusalError(repo)
+	}
+	commit, err := gitutil.RevParse(ctx, repo, revision+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	tree, err := gitutil.RevParse(ctx, repo, commit+"^{tree}")
+	if err != nil {
+		return "", "", err
+	}
+	return commit, tree, nil
+}
+
+// BuildProviderSnapshotAtRevision builds the committed snapshot of the commit
+// revision names, uncached: the snapshot caches are keyed on HEAD's view, so a
+// build of any other commit must never reach them. History-derived relations
+// (FILE_CHANGES_WITH) read the history behind that commit.
+func BuildProviderSnapshotAtRevision(ctx context.Context, repo, providerVersion, revision string, options ProviderSnapshotOptions) (ProviderSnapshot, error) {
+	if strings.TrimSpace(revision) == "" {
+		return ProviderSnapshot{}, errors.New("a revision build needs a revision")
+	}
+	options.Worktree = false
+	options.revision = revision
+	return BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
 }
 
 // resolveCommittedHEAD binds a repository view to one immutable commit. The
