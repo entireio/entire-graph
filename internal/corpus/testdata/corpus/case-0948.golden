@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:OrderPlaced 2-2 "class OrderPlaced"
@@ -10,4 +10,6 @@ DEFINES file:a.php -> PHP:a.php:class:EventServiceProvider exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:class:OrderPlaced exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:class:SendReceipt exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:SendReceipt.handle exact 1 file/symbol
-records sha256 314d4b54e0dfcc56538b24ccc23593cbf003b9d6e424b237affb3395a1e8ef80
+USES_TYPE PHP:a.php:class:EventServiceProvider -> PHP:a.php:class:OrderPlaced import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:EventServiceProvider -> PHP:a.php:class:SendReceipt import_resolved 0.85 module/symbol
+records sha256 0b14b7fcc10c10c6e884355cb357a04bc7ef2dcb01e4eb9ff0f8315287006117

@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=11 relations=30 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=11 relations=31 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "api/ds.go" Go
 file "api/server.go" Go
@@ -44,6 +44,7 @@ SIMILAR_TO Go:decoy/d.go:method:Provider.GetWithDataSource -> Go:plugincontext/p
 USES_TYPE Go:api/ds.go:method:HTTPServer.health -> Go:api/server.go:type:HTTPServer name_only 0.75 module/symbol
 USES_TYPE Go:api/server.go:function:ViaParam -> Go:plugincontext/pc.go:type:Provider import_resolved 0.85 module/symbol
 USES_TYPE Go:api/server.go:method:HTTPServer.check -> Go:api/server.go:type:HTTPServer exact 0.85 file/symbol
+USES_TYPE Go:api/server.go:type:HTTPServer -> Go:plugincontext/pc.go:type:Provider import_resolved 0.85 module/symbol
 USES_TYPE Go:decoy/d.go:method:Provider.GetWithDataSource -> Go:decoy/d.go:type:Provider exact 0.85 file/symbol
 USES_TYPE Go:plugincontext/pc.go:method:Provider.GetWithDataSource -> Go:plugincontext/pc.go:type:Provider exact 0.85 file/symbol
-records sha256 b53b5ff5ec9951c099dd1be73a89cd5fec4735f3cb5bb5abb3db728ae608d0f4
+records sha256 6c7aad9433a041c5f89814c9297b3c7e518299c6321b668a905d3e966922d173

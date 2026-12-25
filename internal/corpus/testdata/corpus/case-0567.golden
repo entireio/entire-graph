@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=25 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Audio.cs" C#
 file "O.cs" C#
@@ -39,4 +39,5 @@ DEFINES file:U.cs -> C#:U.cs:method:U.B exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:method:U.C exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:method:U.Ctl exact 1 file/symbol
 SIMILAR_TO C#:Audio.cs:method:Audio.Click -> C#:Audio.cs:method:Audio.Reset pattern 1 workspace/symbol
-records sha256 584b89cffbf9032df8f2227b53bc23358900ff6f030546412e92e6c5d2efc204
+USES_TYPE C#:U.cs:class:U -> C#:Audio.cs:class:Audio import_resolved 0.85 module/symbol
+records sha256 23127ea318bc754c5638cfc96d851d3a5136ecd368cbdfb705547584333d185c

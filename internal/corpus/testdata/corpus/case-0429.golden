@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=9 relations=24 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=25 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Alias.swift" Swift
 file "Other.swift" Swift
@@ -33,6 +33,7 @@ RETURNS_TYPE Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:type:Body
 RETURNS_TYPE Swift:Other.swift:function:decode -> Swift:Alias.swift:type:Body name_only 0.75 module/symbol
 USES_TYPE Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:type:Body exact 0.85 file/symbol
 USES_TYPE Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:type:JSON exact 0.85 file/symbol
+USES_TYPE Swift:Alias.swift:struct:Client -> Swift:Alias.swift:type:Handler exact 0.85 file/symbol
 USES_TYPE Swift:Other.swift:function:decode -> Swift:Alias.swift:type:Body name_only 0.75 module/symbol
 USES_TYPE Swift:Other.swift:function:decode -> Swift:Alias.swift:type:JSON name_only 0.75 module/symbol
-records sha256 dcfc5acd3342c9b6267e319f8b713596d1f54aa2a8ed0d555c8adf0902f80adb
+records sha256 7b7c39357003c2169baa72c22447230543d9bbdff3ec3106b9ad63c35bac520a

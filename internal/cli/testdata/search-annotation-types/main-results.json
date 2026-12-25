@@ -1,0 +1,1862 @@
+{
+ "cold|fast|Generated annotation value": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.1329,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 2,
+   "score": 4.29,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok;\n\nimport java.lang.annotation.ElementType;\nimport java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 24,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 6,
+   "kind": "class",
+   "language": "Java",
+   "qualified_name": "HandleNonNull",
+   "rank": 3,
+   "score": 3.1334,
+   "signals": [
+    "body",
+    "signature"
+   ],
+   "signature": "@Generated public class HandleNonNull",
+   "snippet": "@Generated\npublic class HandleNonNull {\n    public static final int MAX_CHECKS = 3;\n\n    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 6,
+   "start_line": 6,
+   "symbol_end_line": 24,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:class:HandleNonNull",
+   "symbol_name": "HandleNonNull",
+   "symbol_name_line": 7,
+   "symbol_start_line": 6
+  },
+  {
+   "end_line": 5,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 4,
+   "language": "Java",
+   "rank": 4,
+   "score": 2.6196,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok.javac.handlers;\n\nimport lombok.NonNull;\nimport lombok.Generated;\n",
+   "snippet_end_line": 5,
+   "snippet_start_line": 1,
+   "start_line": 1
+  }
+ ],
+ "cold|fast|NonNull": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 58.0364,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 2,
+   "score": 54.6909,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 3,
+   "score": 54.4549,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 33.5668,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "cold|fast|NonNull on a primitive array field isn't working": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 57.0905,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 2,
+   "score": 53.651,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 45.4668,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 29.5154,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "cold|fast|handle non null check array": [
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 1,
+   "score": 65.3418,
+   "signals": [
+    "path",
+    "body",
+    "exact-symbol",
+    "symbol-name",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 18,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 2,
+   "score": 59.3076,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "symbol-usage",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 34.9305,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 8.6401,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "cold|fast|shape area interface implementation": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.9183,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 2,
+   "score": 9.7177,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  },
+  {
+   "end_line": 5,
+   "file_path": "Animals.java",
+   "focus_line": 3,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Named",
+   "rank": 3,
+   "score": 8.7441,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Named",
+   "snippet": "interface Named {\n    String name();\n}",
+   "snippet_end_line": 5,
+   "snippet_start_line": 3,
+   "start_line": 3,
+   "symbol_end_line": 5,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Named",
+   "symbol_name": "Named",
+   "symbol_name_line": 3,
+   "symbol_start_line": 3
+  },
+  {
+   "end_line": 9,
+   "file_path": "Animals.java",
+   "focus_line": 7,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Loud",
+   "rank": 4,
+   "score": 8.7031,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Loud extends Named",
+   "snippet": "interface Loud extends Named {\n    String shout();\n}",
+   "snippet_end_line": 9,
+   "snippet_start_line": 7,
+   "start_line": 7,
+   "symbol_end_line": 9,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Loud",
+   "symbol_name": "Loud",
+   "symbol_name_line": 7,
+   "symbol_start_line": 7
+  }
+ ],
+ "cold|full|Generated annotation value": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.1329,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 2,
+   "score": 4.29,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok;\n\nimport java.lang.annotation.ElementType;\nimport java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 24,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 6,
+   "kind": "class",
+   "language": "Java",
+   "qualified_name": "HandleNonNull",
+   "rank": 3,
+   "score": 3.1334,
+   "signals": [
+    "body",
+    "signature"
+   ],
+   "signature": "@Generated public class HandleNonNull",
+   "snippet": "@Generated\npublic class HandleNonNull {\n    public static final int MAX_CHECKS = 3;\n\n    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 6,
+   "start_line": 6,
+   "symbol_end_line": 24,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:class:HandleNonNull",
+   "symbol_name": "HandleNonNull",
+   "symbol_name_line": 7,
+   "symbol_start_line": 6
+  },
+  {
+   "end_line": 5,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 4,
+   "language": "Java",
+   "rank": 4,
+   "score": 2.6196,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok.javac.handlers;\n\nimport lombok.NonNull;\nimport lombok.Generated;\n",
+   "snippet_end_line": 5,
+   "snippet_start_line": 1,
+   "start_line": 1
+  }
+ ],
+ "cold|full|NonNull": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 58.0364,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 2,
+   "score": 54.6909,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 3,
+   "score": 54.4549,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 33.5668,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "cold|full|NonNull on a primitive array field isn't working": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 57.0905,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 2,
+   "score": 53.651,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 45.4668,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 29.5154,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "cold|full|handle non null check array": [
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 1,
+   "score": 65.3418,
+   "signals": [
+    "path",
+    "body",
+    "exact-symbol",
+    "symbol-name",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 18,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 2,
+   "score": 59.3076,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "symbol-usage",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 34.9305,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 8.6401,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "cold|full|shape area interface implementation": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.9183,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 2,
+   "score": 9.7177,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  },
+  {
+   "end_line": 5,
+   "file_path": "Animals.java",
+   "focus_line": 3,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Named",
+   "rank": 3,
+   "score": 8.7441,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Named",
+   "snippet": "interface Named {\n    String name();\n}",
+   "snippet_end_line": 5,
+   "snippet_start_line": 3,
+   "start_line": 3,
+   "symbol_end_line": 5,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Named",
+   "symbol_name": "Named",
+   "symbol_name_line": 3,
+   "symbol_start_line": 3
+  },
+  {
+   "end_line": 9,
+   "file_path": "Animals.java",
+   "focus_line": 7,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Loud",
+   "rank": 4,
+   "score": 8.7031,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Loud extends Named",
+   "snippet": "interface Loud extends Named {\n    String shout();\n}",
+   "snippet_end_line": 9,
+   "snippet_start_line": 7,
+   "start_line": 7,
+   "symbol_end_line": 9,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Loud",
+   "symbol_name": "Loud",
+   "symbol_name_line": 7,
+   "symbol_start_line": 7
+  },
+  {
+   "end_line": 15,
+   "file_path": "Animals.java",
+   "focus_line": 11,
+   "kind": "class",
+   "language": "Java",
+   "qualified_name": "Animal",
+   "rank": 5,
+   "score": 4.4284,
+   "signals": [
+    "graph:implements",
+    "graph:incoming"
+   ],
+   "signature": "abstract class Animal implements Named",
+   "snippet": "abstract class Animal implements Named {\n    public String name() {\n        return \"animal\";\n    }\n}",
+   "snippet_end_line": 15,
+   "snippet_start_line": 11,
+   "start_line": 11,
+   "symbol_end_line": 15,
+   "symbol_id": "local/repo:Java:Animals.java:class:Animal",
+   "symbol_name": "Animal",
+   "symbol_name_line": 11,
+   "symbol_start_line": 11
+  }
+ ],
+ "warm|fast|Generated annotation value": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.1329,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 2,
+   "score": 4.29,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok;\n\nimport java.lang.annotation.ElementType;\nimport java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 24,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 6,
+   "kind": "class",
+   "language": "Java",
+   "qualified_name": "HandleNonNull",
+   "rank": 3,
+   "score": 3.1334,
+   "signals": [
+    "body",
+    "signature"
+   ],
+   "signature": "@Generated public class HandleNonNull",
+   "snippet": "@Generated\npublic class HandleNonNull {\n    public static final int MAX_CHECKS = 3;\n\n    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 6,
+   "start_line": 6,
+   "symbol_end_line": 24,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:class:HandleNonNull",
+   "symbol_name": "HandleNonNull",
+   "symbol_name_line": 7,
+   "symbol_start_line": 6
+  },
+  {
+   "end_line": 5,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 4,
+   "language": "Java",
+   "rank": 4,
+   "score": 2.6196,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok.javac.handlers;\n\nimport lombok.NonNull;\nimport lombok.Generated;\n",
+   "snippet_end_line": 5,
+   "snippet_start_line": 1,
+   "start_line": 1
+  }
+ ],
+ "warm|fast|NonNull": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 58.0364,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 2,
+   "score": 54.6909,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 3,
+   "score": 54.4549,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 33.5668,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "warm|fast|NonNull on a primitive array field isn't working": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 57.0905,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 2,
+   "score": 53.651,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 45.4668,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 29.5154,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "warm|fast|handle non null check array": [
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 1,
+   "score": 65.3418,
+   "signals": [
+    "path",
+    "body",
+    "exact-symbol",
+    "symbol-name",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 18,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 2,
+   "score": 59.3076,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "symbol-usage",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 34.9305,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 8.6401,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "warm|fast|shape area interface implementation": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.6566,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 2,
+   "score": 9.5815,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  },
+  {
+   "end_line": 5,
+   "file_path": "Animals.java",
+   "focus_line": 3,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Named",
+   "rank": 3,
+   "score": 8.435,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Named",
+   "snippet": "interface Named {\n    String name();\n}",
+   "snippet_end_line": 5,
+   "snippet_start_line": 3,
+   "start_line": 3,
+   "symbol_end_line": 5,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Named",
+   "symbol_name": "Named",
+   "symbol_name_line": 3,
+   "symbol_start_line": 3
+  },
+  {
+   "end_line": 9,
+   "file_path": "Animals.java",
+   "focus_line": 7,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Loud",
+   "rank": 4,
+   "score": 8.4196,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Loud extends Named",
+   "snippet": "interface Loud extends Named {\n    String shout();\n}",
+   "snippet_end_line": 9,
+   "snippet_start_line": 7,
+   "start_line": 7,
+   "symbol_end_line": 9,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Loud",
+   "symbol_name": "Loud",
+   "symbol_name_line": 7,
+   "symbol_start_line": 7
+  }
+ ],
+ "warm|full|Generated annotation value": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.1329,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 2,
+   "score": 4.29,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok;\n\nimport java.lang.annotation.ElementType;\nimport java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 24,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 6,
+   "kind": "class",
+   "language": "Java",
+   "qualified_name": "HandleNonNull",
+   "rank": 3,
+   "score": 3.1334,
+   "signals": [
+    "body",
+    "signature"
+   ],
+   "signature": "@Generated public class HandleNonNull",
+   "snippet": "@Generated\npublic class HandleNonNull {\n    public static final int MAX_CHECKS = 3;\n\n    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 6,
+   "start_line": 6,
+   "symbol_end_line": 24,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:class:HandleNonNull",
+   "symbol_name": "HandleNonNull",
+   "symbol_name_line": 7,
+   "symbol_start_line": 6
+  },
+  {
+   "end_line": 5,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 4,
+   "language": "Java",
+   "rank": 4,
+   "score": 2.6196,
+   "signals": [
+    "body"
+   ],
+   "snippet": "package lombok.javac.handlers;\n\nimport lombok.NonNull;\nimport lombok.Generated;\n",
+   "snippet_end_line": 5,
+   "snippet_start_line": 1,
+   "start_line": 1
+  }
+ ],
+ "warm|full|NonNull": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 58.0364,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 2,
+   "score": 54.6909,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 3,
+   "score": 54.4549,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 33.5668,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "warm|full|NonNull on a primitive array field isn't working": [
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 15,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 1,
+   "score": 57.0905,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token",
+    "all-query-terms",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 2,
+   "score": 53.651,
+   "signals": [
+    "graph:calls",
+    "graph:outgoing",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 45.4668,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "exact-code-token"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 29.5154,
+   "signals": [
+    "path",
+    "body",
+    "exact-code-token"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "warm|full|handle non null check array": [
+  {
+   "end_line": 23,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 22,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.checkArray",
+   "rank": 1,
+   "score": 65.3418,
+   "signals": [
+    "path",
+    "body",
+    "exact-symbol",
+    "symbol-name",
+    "graph:callers",
+    "complete-symbol"
+   ],
+   "signature": "private void checkArray(Object node)",
+   "snippet": "    private void checkArray(Object node) {\n    }",
+   "snippet_end_line": 23,
+   "snippet_start_line": 22,
+   "start_line": 22,
+   "symbol_end_line": 23,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.checkArray",
+   "symbol_name": "checkArray",
+   "symbol_name_line": 22,
+   "symbol_start_line": 22
+  },
+  {
+   "end_line": 20,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 18,
+   "kind": "method",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.handle",
+   "rank": 2,
+   "score": 59.3076,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name",
+    "symbol-usage",
+    "complete-symbol"
+   ],
+   "signature": "public void handle(Object node)",
+   "snippet": "    public void handle(Object node) {\n        if (node == null) {\n            throw new IllegalStateException(\"NonNull on a primitive array field is not supported\");\n        }\n        for (int i = 0; i < MAX_CHECKS; i++) {\n            checkArray(node);\n        }\n    }",
+   "snippet_end_line": 20,
+   "snippet_start_line": 13,
+   "start_line": 13,
+   "symbol_end_line": 20,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:method:HandleNonNull.handle",
+   "symbol_name": "handle",
+   "symbol_name_line": 13,
+   "symbol_start_line": 13
+  },
+  {
+   "end_line": 11,
+   "file_path": "src/lombok/javac/handlers/HandleNonNull.java",
+   "focus_line": 10,
+   "kind": "field",
+   "language": "Java",
+   "qualified_name": "HandleNonNull.field",
+   "rank": 3,
+   "score": 34.9305,
+   "signals": [
+    "path",
+    "body",
+    "symbol-name"
+   ],
+   "signature": "field String",
+   "snippet": "    @NonNull\n    private String field;",
+   "snippet_end_line": 11,
+   "snippet_start_line": 10,
+   "start_line": 10,
+   "symbol_end_line": 11,
+   "symbol_id": "local/repo:Java:src/lombok/javac/handlers/HandleNonNull.java:field:HandleNonNull.field",
+   "symbol_name": "field",
+   "symbol_name_line": 11,
+   "symbol_start_line": 10
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 4,
+   "score": 8.6401,
+   "signals": [
+    "path",
+    "body"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  }
+ ],
+ "warm|full|shape area interface implementation": [
+  {
+   "end_line": 6,
+   "file_path": "src/lombok/Generated.java",
+   "focus_line": 3,
+   "language": "Java",
+   "rank": 1,
+   "score": 9.6566,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "package lombok;\n\npublic @interface Generated {\n    String value() default \"\";\n}\n",
+   "snippet_end_line": 6,
+   "snippet_start_line": 1,
+   "start_line": 1
+  },
+  {
+   "end_line": 9,
+   "file_path": "src/lombok/NonNull.java",
+   "focus_line": 7,
+   "language": "Java",
+   "rank": 2,
+   "score": 9.5815,
+   "signals": [
+    "body",
+    "all-query-terms"
+   ],
+   "snippet": "import java.lang.annotation.Target;\n\n@Target({ElementType.FIELD, ElementType.PARAMETER})\npublic @interface NonNull {\n}\n",
+   "snippet_end_line": 9,
+   "snippet_start_line": 4,
+   "start_line": 1
+  },
+  {
+   "end_line": 5,
+   "file_path": "Animals.java",
+   "focus_line": 3,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Named",
+   "rank": 3,
+   "score": 8.435,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Named",
+   "snippet": "interface Named {\n    String name();\n}",
+   "snippet_end_line": 5,
+   "snippet_start_line": 3,
+   "start_line": 3,
+   "symbol_end_line": 5,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Named",
+   "symbol_name": "Named",
+   "symbol_name_line": 3,
+   "symbol_start_line": 3
+  },
+  {
+   "end_line": 9,
+   "file_path": "Animals.java",
+   "focus_line": 7,
+   "kind": "interface",
+   "language": "Java",
+   "qualified_name": "Loud",
+   "rank": 4,
+   "score": 8.4196,
+   "signals": [
+    "body",
+    "signature",
+    "all-query-terms"
+   ],
+   "signature": "interface Loud extends Named",
+   "snippet": "interface Loud extends Named {\n    String shout();\n}",
+   "snippet_end_line": 9,
+   "snippet_start_line": 7,
+   "start_line": 7,
+   "symbol_end_line": 9,
+   "symbol_id": "local/repo:Java:Animals.java:interface:Loud",
+   "symbol_name": "Loud",
+   "symbol_name_line": 7,
+   "symbol_start_line": 7
+  },
+  {
+   "end_line": 15,
+   "file_path": "Animals.java",
+   "focus_line": 11,
+   "kind": "class",
+   "language": "Java",
+   "qualified_name": "Animal",
+   "rank": 5,
+   "score": 4.3418,
+   "signals": [
+    "graph:implements",
+    "graph:incoming"
+   ],
+   "signature": "abstract class Animal implements Named",
+   "snippet": "abstract class Animal implements Named {\n    public String name() {\n        return \"animal\";\n    }\n}",
+   "snippet_end_line": 15,
+   "snippet_start_line": 11,
+   "start_line": 11,
+   "symbol_end_line": 15,
+   "symbol_id": "local/repo:Java:Animals.java:class:Animal",
+   "symbol_name": "Animal",
+   "symbol_name_line": 11,
+   "symbol_start_line": 11
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=40 relations=64 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=41 relations=80 partial_failures=0 completeness=ok
 languages C#=semantic C++=semantic Go=semantic Java=semantic Kotlin=semantic PHP=semantic Python=semantic Rust=semantic Swift=semantic TypeScript=semantic
 file "F.cs" C#
 file "F.java" Java
@@ -22,6 +22,7 @@ symbol C#:F.cs:class:GHolder 5-11 "[GMark] public class GHolder"
 symbol C#:F.cs:field:GHolder.dep 7-7 "dep GDep" qualified "GHolder.dep" in C#:F.cs:class:GHolder
 symbol C#:F.cs:field:GHolder.Prop 8-8 "Prop GDep" qualified "GHolder.Prop" in C#:F.cs:class:GHolder
 symbol C#:F.cs:method:GHolder.Go 9-10 "[GMark] public void Go()" qualified "GHolder.Go" in C#:F.cs:class:GHolder
+symbol Java:F.java:annotation:FMark 3-4 "@Retention(RetentionPolicy.RUNTIME) @interface FMark"
 symbol Java:F.java:class:FDep 5-5 "class FDep"
 symbol Java:F.java:class:FHolder 6-11 "class FHolder"
 symbol Java:F.java:field:FHolder.dep 7-7 "dep FDep" qualified "FHolder.dep" in Java:F.java:class:FHolder
@@ -57,6 +58,8 @@ symbol TypeScript:f.ts:field:HHolder.dep 4-4 "dep : HDep" qualified "HHolder.dep
 symbol TypeScript:f.ts:field:HHolder.deps 5-5 "deps : HDep[]" qualified "HHolder.deps" in TypeScript:f.ts:class:HHolder
 symbol TypeScript:f.ts:method:HHolder.go 7-7 "go(): void" qualified "HHolder.go" in TypeScript:f.ts:class:HHolder
 CALLS Python:f.py:class:KHolder -> external:symbol:dataclasses.dataclass import_external 0.78 external/external
+CALLS Python:f.py:method:KHolder.go -> Python:f.py:function:kmark exact 0.85 file/symbol
+CALLS TypeScript:f.ts:method:HHolder.go -> TypeScript:f.ts:function:hmark exact 0.85 file/symbol
 CONTAINS C#:F.cs:class:GHolder -> C#:F.cs:field:GHolder.Prop exact 1 file/symbol
 CONTAINS C#:F.cs:class:GHolder -> C#:F.cs:field:GHolder.dep exact 1 file/symbol
 CONTAINS C#:F.cs:class:GHolder -> C#:F.cs:method:GHolder.Go exact 1 file/symbol
@@ -80,6 +83,7 @@ DEFINES file:F.cs -> C#:F.cs:class:GMarkAttribute exact 1 file/symbol
 DEFINES file:F.cs -> C#:F.cs:field:GHolder.Prop exact 1 file/symbol
 DEFINES file:F.cs -> C#:F.cs:field:GHolder.dep exact 1 file/symbol
 DEFINES file:F.cs -> C#:F.cs:method:GHolder.Go exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:annotation:FMark exact 1 file/symbol
 DEFINES file:F.java -> Java:F.java:class:FDep exact 1 file/symbol
 DEFINES file:F.java -> Java:F.java:class:FHolder exact 1 file/symbol
 DEFINES file:F.java -> Java:F.java:field:FHolder.dep exact 1 file/symbol
@@ -120,4 +124,17 @@ IMPORTS file:F.java -> external:import:java.lang.annotation.* name_only 0.8 exte
 IMPORTS file:f.py -> external:import:dataclasses name_only 0.8 external/external
 IMPORTS file:f.py -> external:import:dataclasses.dataclass name_only 0.8 external/external
 INHERITS C#:F.cs:class:GMarkAttribute -> external:type:Attribute name_only 0.7 external/external
-records sha256 f44ec2ed2f57638e511ca2f6704f37bd777b6c274f0dc25a4604a41aaf4ddc0c
+USES_TYPE C#:F.cs:class:GHolder -> C#:F.cs:class:GDep import_resolved 0.85 module/symbol
+USES_TYPE C#:F.cs:class:GHolder -> C#:F.cs:class:GMarkAttribute import_resolved 0.85 module/symbol
+USES_TYPE C#:F.cs:method:GHolder.Go -> C#:F.cs:class:GMarkAttribute import_resolved 0.85 module/symbol
+USES_TYPE C++:f.cpp:class:QHolder -> C++:f.cpp:class:QDep exact 0.85 file/symbol
+USES_TYPE Go:f.go:type:MHolder -> Go:f.go:type:MDep exact 0.85 file/symbol
+USES_TYPE Java:F.java:class:FHolder -> Java:F.java:class:FDep import_resolved 0.85 module/symbol
+USES_TYPE Java:F.java:method:FHolder.go -> Java:F.java:annotation:FMark import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:f.kt:class:NHolder -> Kotlin:f.kt:class:NDep exact 0.85 file/symbol
+USES_TYPE PHP:f.php:class:PHolder -> PHP:f.php:class:PDep import_resolved 0.85 module/symbol
+USES_TYPE Python:f.py:class:KHolder -> Python:f.py:class:KDep exact 0.85 file/symbol
+USES_TYPE Rust:f.rs:struct:LHolder -> Rust:f.rs:struct:LDep exact 0.85 file/symbol
+USES_TYPE Swift:f.swift:class:OHolder -> Swift:f.swift:class:ODep exact 0.85 file/symbol
+USES_TYPE TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:class:HDep exact 0.85 file/symbol
+records sha256 9f92ba4e77a227e6d8a3422585d6a7ef28eecc3771447cd7bb4e5f7bad7c13bf

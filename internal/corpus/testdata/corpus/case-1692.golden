@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=20 relations=50 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=20 relations=51 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "s.go" Go
@@ -72,4 +72,5 @@ USES_TYPE Go:s.go:function:viaNamed -> Go:s.go:type:Named exact 0.85 file/symbol
 USES_TYPE Go:s.go:method:A.Hello -> Go:s.go:type:A exact 0.85 file/symbol
 USES_TYPE Go:s.go:method:B.Hello -> Go:s.go:type:B exact 0.85 file/symbol
 USES_TYPE Go:s.go:method:Impl.Greet -> Go:s.go:type:Impl exact 0.85 file/symbol
-records sha256 0ce4eb0f98e012f61c6fceb3324a4948c30135b7dc414b17f925b800f72fd3a5
+USES_TYPE Go:s.go:type:Named -> Go:s.go:type:A exact 0.85 file/symbol
+records sha256 a86e81f983311eda67359cbe915f43c040a3c1ef56dbf743ad36e4edddee5151

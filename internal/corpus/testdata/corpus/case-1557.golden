@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=6 relations=10 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:Route 2-3 "#[Attribute] class Route"
@@ -15,6 +15,8 @@ DEFINES file:a.php -> PHP:a.php:class:Route exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:function:free exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:Ctl.plain exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:Route.__construct exact 1 file/symbol
+USES_TYPE PHP:a.php:class:Ctl -> PHP:a.php:class:Marker import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:Ctl -> PHP:a.php:class:Route import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:function:free -> PHP:a.php:class:Marker import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:Ctl.plain -> PHP:a.php:class:Marker import_resolved 0.85 module/symbol
-records sha256 7aad60d7b2ed2c66d97142e58c936c552f93ee6c0ef2b8c65e5d882197e36f08
+records sha256 80b59de69d4c5efa9515d28a9af116c1385a33a836b3fbd5507bdfbc862a2cbc

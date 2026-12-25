@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=24 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Service.java" Java
 file "User.java" Java
@@ -29,7 +29,9 @@ DEFINES file:User.java -> Java:User.java:method:User.a exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:method:User.b exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1 file/symbol
 PARAM_TYPE Java:User.java:method:User.ctl -> Java:Service.java:class:Service import_resolved 0.85 module/symbol
+READS_FIELD Java:User.java:method:User.a -> Java:Service.java:field:Service.INSTANCE import_resolved 0.85 module/symbol
+READS_FIELD Java:User.java:method:User.b -> Java:Service.java:field:Service.INSTANCE import_resolved 0.85 module/symbol
 RETURNS_TYPE Java:Service.java:method:Service.other -> Java:Service.java:class:Service import_resolved 0.85 module/symbol
 USES_TYPE Java:Service.java:method:Service.other -> Java:Service.java:class:Service import_resolved 0.85 module/symbol
 USES_TYPE Java:User.java:method:User.ctl -> Java:Service.java:class:Service import_resolved 0.85 module/symbol
-records sha256 3c2e304a1c2e96ed61adf6db2cfc29e603e30f59535a1538767948f1d7cc3d8a
+records sha256 77963b04d2e5ffa54161c8888ae1a0050327d384ae2eb58f4ea2775d2971f771

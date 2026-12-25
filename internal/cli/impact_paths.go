@@ -410,4 +410,15 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 	}
 	section("Covering tests", r.CoveringTests)
 	section("Dependents", r.Results)
+	// Importers are files, which the symbol walk does not traverse.
+	if importers := response.Importers; importers != nil {
+		fmt.Fprintf(out, "\nImporters (%d):\n", importers.Total)
+		for i, entry := range importers.Entries {
+			if response.textLimit > 0 && i >= response.textLimit {
+				fmt.Fprintf(out, "- ... +%d more (use --format json for the full list)\n", importers.Total-i)
+				break
+			}
+			fmt.Fprintf(out, "- %s\n", formatImpactEntryLocation(entry))
+		}
+	}
 }

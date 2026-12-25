@@ -96,8 +96,8 @@ var commandDocs = []commandDoc{
 		name:    "setup",
 		group:   groupSetup,
 		summary: "Install the coding-agent guide into AGENTS.md/CLAUDE.md",
-		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline]"},
-		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.",
+		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline] [--dry-run]"},
+		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.\n\n--dry-run runs the same checks and decisions and lists, as absolute paths, every file and directory a real run with the same flags would create or change, the exclude file included, then writes nothing. A repository setup refuses is refused the same way. It never asks: a status line setup would ask about is named as undecided, and --statusline or --no-statusline decides it.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository to install into (default: current repo)"},
 			{name: "--strict", desc: "Save strict guidance for all enabled products (exclusive with --normal)"},
@@ -105,8 +105,9 @@ var commandDocs = []commandDoc{
 			{name: "--no-claude-hook", desc: "Do not register the Claude Code SubagentStart hook in .claude/settings.local.json"},
 			{name: "--statusline", desc: "Install the status line without asking, even when .claude/settings.json or ~/.claude/settings.json defines another (exclusive with --no-statusline)"},
 			{name: "--no-statusline", desc: "Do not install the Claude Code status line in .claude/settings.local.json"},
+			{name: "--dry-run", desc: "List every path setup would create or change, and write nothing"},
 		},
-		examples: []string{"entire graph setup --repo ."},
+		examples: []string{"entire graph setup --repo .", "entire graph setup --repo . --dry-run"},
 	},
 	{
 		name:     "hook",
@@ -568,21 +569,24 @@ var commandDocs = []commandDoc{
 		name:    "risk",
 		group:   groupAnalyze,
 		summary: "Classify a changeset's graph-derived risk and recommend tests",
-		usage:   []string{"entire graph risk [--base <rev> --head <rev> [--merge-base] | <base>..<head> | <base>...<head> | --checkpoint <id>] [--format text|json] [--max-entities n] [--repo path]"},
-		long:    "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them." + diffComparisonNote,
+		usage:   []string{"entire graph risk [--base <rev> --head <rev> [--merge-base] | <base>..<head> | <base>...<head> | --checkpoint <id>] [--format text|json|markdown] [--fail-on low|medium|high] [--max-dependents n] [--max-entities n] [--repo path]"},
+		long: "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them.\n\n" +
+			"Gate: --fail-on and --max-dependents make the command exit 5 after writing the whole report when the change is above a threshold. --fail-on compares the overall level (low < medium < high); a NOT ASSESSED change never meets it. --max-dependents compares each analyzed entity's graph dependents: its production direct callers plus the distinct production symbols that use it as a type (types the entity itself uses do not count), not the diff's short-name dependent count. An entity the graph did not resolve has no count to compare; JSON marks it graph_resolved false. Both cases, and entities left out by --max-entities, are named as gate notes. Exit 0 means no threshold was exceeded; 1 is an error. --format markdown writes a summary for a pull-request comment or job summary, with repository text escaped and the body kept under 60,000 bytes." + diffComparisonNote,
 		flags: []flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
 			{name: "--merge-base", desc: "Compare head with the merge base of base and head, as <base>...<head> does"},
 			{name: "--checkpoint", arg: "id", desc: "Analyze the semantic diff associated with an Entire checkpoint"},
-			{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
+			{name: "--format", arg: "text|json|markdown", def: "text", desc: "Output format"},
+			{name: "--fail-on", arg: "low|medium|high", desc: "Exit 5 when the overall risk is at or above this level"},
+			{name: "--max-dependents", arg: "n", desc: "Exit 5 when an analyzed entity has more than n graph dependents (direct callers plus symbols using it as a type)"},
 			{name: "--max-entities", arg: "n", def: "5", desc: "Maximum changed entities to impact-analyze"},
 			{name: "--profile", arg: "full|fast|syntax-only", def: "full", desc: "Graph snapshot profile"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
 			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
-		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk main...HEAD", "entire graph risk --checkpoint abc123 --format json"},
+		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk main...HEAD", "entire graph risk --checkpoint abc123 --format json", "entire graph risk main...HEAD --fail-on high --max-dependents 20 --format markdown"},
 	},
 	{
 		name:    "stats",
@@ -620,16 +624,21 @@ var commandDocs = []commandDoc{
 		name:    "doctor",
 		group:   groupMeta,
 		summary: "Diagnose the environment and confirm no-egress",
-		usage:   []string{`entire graph doctor [--json] [--cache-dir DIR] [--assert "<command line>"]`},
+		usage:   []string{`entire graph doctor [--json] [--repo DIR] [--cache-dir DIR] [--assert "<command line>"]`},
 		long: "Reports the resolved repo, the Entire environment variables, plugin-data-dir writability, the cache location and size (bytes, files, staging files left by killed runs, bytes per family), and confirms no_egress=true (no remote fetches, hosted APIs, telemetry, or grammar downloads). The cache is resolved as the repository commands resolve it (--cache-dir, then ENTIRE_PLUGIN_DATA_DIR, then the per-user cache directory; a relative path at the checkout top level) and only read.\n\n" +
+			"It also checks the Rust engine every graph command starts: ENTIRE_GRAPH_RUST_BINARY or the companion beside this binary must exist, be executable and complete an empty provider exchange of the protocol version this wrapper speaks, and in a release build match the companion it bundles. It lists every distinct `entire` on PATH and warns when there is more than one, since only the first runs, for shells and the Claude Code hook alike.\n\n" +
+			"--repo also checks that repository's installation: the guide, AGENTS.md and CLAUDE.md are current (setup --dry-run would change nothing), the Claude Code SubagentStart hook is registered where Claude Code reads it (in a linked worktree, the main checkout's .claude/settings.local.json), and setup's hook command answers with this build's directive when run through PATH. A hook rewritten to name another program is not run, since that file can come from the repository: a missing program is a problem, any other is reported as unverified. Without --repo the installation is not checked.\n\n" +
+			"Every problem is reported, in the text or the JSON (problems, warnings), and then doctor exits non-zero.\n\n" +
 			"--assert is the preflight: it parses a command line against this binary and exits non-zero if this binary would reject it, WITHOUT running anything — no repo read, no index build, no writes. Run it once before a batch or a benchmark cell so a flag set built for a different build fails at startup instead of failing the first call of every session and leaving an agent to explore by hand. Repeatable. It runs each command's real parser, so a command that requires a flag will say so; assert the command line you actually intend to run.",
 		flags: []flagDoc{
 			{name: "--json", desc: "Emit the report as JSON"},
+			{name: "--repo", arg: "dir", desc: "Also check this repository's guide and Claude Code hook"},
 			{name: "--cache-dir", arg: "dir", desc: "Cache root to report on"},
 			{name: "--assert", arg: "cmdline", desc: "Verify this binary accepts a command line, without running it (repeatable)"},
 		},
 		examples: []string{
 			"entire graph doctor --json",
+			"entire graph doctor --repo .",
 			`entire graph doctor --assert "query --profile full --top-k 10 --format text"`,
 		},
 	},

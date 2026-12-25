@@ -13,6 +13,13 @@ benchmark harness's clone phase and `entire plugin install graph` are the
 networked operations, and both are explicit: one is a development tool, the
 other is installation.
 
+The [risk-gate GitHub Action](risk-gate-action.md) (`action.yml`) also uses the
+network, outside the analyzer: on a CI runner it downloads a release archive
+from this repository's GitHub releases, verifies it against `checksums.txt`,
+and creates or updates one pull-request comment through the GitHub API, with
+the token the workflow passes. It sends that token only over https (or http to
+a loopback host, for its tests). The analysis it runs stays local.
+
 ## What it reads
 
 - Repository content: the working tree (default for interactive queries) or

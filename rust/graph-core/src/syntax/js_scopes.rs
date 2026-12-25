@@ -65,7 +65,16 @@ fn scope_truncated(file: &File) -> Option<bool> {
     };
     let mut parser = Parser::new(grammar);
     for pass in 0..=4 {
-        let tree = parser.parse(&src)?;
+        let tree = if pass == 0 && file.language == "TypeScript" {
+            super::dialect::parse(
+                &mut parser,
+                (super::Language::TypeScript, &file.path),
+                &file.content,
+                &mut src,
+            )?
+        } else {
+            parser.parse(&src)?
+        };
         let root = unsafe { ts_tree_root_node(tree.0) };
         if pass < 4 && root.has_error() && super::mask::jsx(root, src.to_mut()) {
             continue;
@@ -1934,7 +1943,7 @@ impl Scan {
 
     // The scope walk and lazily resolved spec exports must see the same
     // position-preserving grammar input and relation-phase time limit.
-    fn parse_tree(file: &File, timeout_us: Option<u64>) -> Option<super::Tree> {
+    pub(super) fn parse_tree(file: &File, timeout_us: Option<u64>) -> Option<super::Tree> {
         let src = &file.content;
         let flow = file.language == "JavaScript" && super::flow::detected(src);
         let mut parser = Parser::new(unsafe {
@@ -1962,7 +1971,16 @@ impl Scan {
                 || (file.language == "TypeScript" && !Self::is_jsx(file)))
             .then(|| super::mask::typescript(src, false))
         };
-        parser.parse(masked.as_deref().unwrap_or(src))
+        let mut text = masked.map_or(std::borrow::Cow::Borrowed(&src[..]), Into::into);
+        if file.language != "TypeScript" {
+            return parser.parse(&text);
+        }
+        super::dialect::parse(
+            &mut parser,
+            (super::Language::TypeScript, &file.path),
+            src,
+            &mut text,
+        )
     }
 
     fn scope_tree(

@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=22 relations=36 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=22 relations=41 partial_failures=0 completeness=ok
 languages Go=semantic Java=semantic Rust=semantic TypeScript=semantic
 file "A.java" Java
 file "a.go" Go
@@ -62,4 +62,9 @@ DEFINES file:a.ts -> TypeScript:a.ts:field:Point.x exact 1 file/symbol
 DEFINES file:a.ts -> TypeScript:a.ts:field:Rect.origin exact 1 file/symbol
 DEFINES file:a.ts -> TypeScript:a.ts:field:Rect.w exact 1 file/symbol
 DEFINES file:a.ts -> TypeScript:a.ts:interface:Box exact 1 file/symbol
-records sha256 7e2844a624af46a701cca257c2c1d097e65519ae99f9beafdb12f7946e638639
+USES_TYPE Go:a.go:type:Rect -> Go:a.go:type:Point exact 0.85 file/symbol
+USES_TYPE Java:A.java:class:Rect -> Java:A.java:class:Point exact 0.85 file/symbol
+USES_TYPE Rust:a.rs:struct:Rect -> Rust:a.rs:struct:Point exact 0.85 file/symbol
+USES_TYPE TypeScript:a.ts:class:Rect -> TypeScript:a.ts:class:Point exact 0.85 file/symbol
+USES_TYPE TypeScript:a.ts:interface:Box -> TypeScript:a.ts:class:Point exact 0.85 file/symbol
+records sha256 1e02da43e333ddbdea2a3ba297b6680ff0c417a83a2b991b997b97aaf400b478
