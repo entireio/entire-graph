@@ -5,7 +5,10 @@ Day to day, Entire Graph is driven by a coding agent following the guide that
 for manual inspection, debugging a result the agent acted on, or scripting.
 `entire graph help` lists every public command for your installed version, and
 `entire graph <command> --help` is authoritative for flags; this page groups
-the commands by task and records the defaults that matter most.
+the commands by task and records the defaults that matter most. Every command
+`help` lists has one row in a table below; `TestCommandReferenceMatchesHelp`
+in `internal/cli` fails when the two differ. Warning and failure codes are
+listed in [diagnostic codes](diagnostics.md).
 
 Pass `--repo .` (or a path) when running outside an Entire session.
 
@@ -339,12 +342,12 @@ Stream and record formats are specified in
 
 ## Report
 
-`statusline` renders index status, session token estimates, and context window
-usage when available. Claude Code runs it when you [opt in](agents.md).
+| Command | What it does |
+| --- | --- |
+| `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
+| `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
 
-`stats` reports Graph and exploration usage in local coding-agent transcripts
-for humans. It can cache summaries locally unless you pass `--no-cache`.
-The headline shows observed follow-up rates and a signed modeled balance with
+The `stats` headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove
 an avoided call or measured savings. `--verbose` also retains the legacy
 unvalidated 1:1 context model. See [trust and security](trust-and-security.md)
