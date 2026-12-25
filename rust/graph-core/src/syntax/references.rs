@@ -503,18 +503,67 @@ fn clj_in_scope(mut scope: Option<&CljScope>, name: &str) -> bool {
     false
 }
 
-/// The symbols a binding pattern binds: a symbol, or any symbol inside
-/// vector and map destructuring (`[a & more]`, `{:keys [a] :as m}`), but not
-/// inside an expression list.
+/// The symbols a binding pattern binds, read by position: a symbol; the
+/// elements of a vector (`[a & more :as all]`); and in a map, the names
+/// under `:keys`, `:strs` and `:syms`, the `:as` name, and the binding
+/// forms in key position (`{a :a}`). Lookup keys and `:or` defaults are
+/// expressions and bind nothing.
 fn clj_pattern(p: Node, src: &[u8], out: &mut Vec<String>) {
-    preorder(p, |n| {
-        if let Some((ns, name)) = clj_sym(n, src) {
-            if ns.is_empty() && name != "&" {
-                out.push(name);
-            }
+    let mut stack = vec![(p, 0u32)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
         }
-        n.ty() != b"list_lit"
-    });
+        match n.ty() {
+            b"sym_lit" => {
+                if let Some((ns, name)) = clj_sym(n, src) {
+                    if ns.is_empty() && name != "&" {
+                        out.push(name);
+                    }
+                }
+            }
+            b"vec_lit" => {
+                let values = clj_values(n);
+                let mut i = 0;
+                while i < values.len() {
+                    if clj_keyword(values[i], src).as_deref() == Some("as") {
+                        if let Some(name) = values.get(i + 1) {
+                            stack.push((*name, depth + 1));
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    stack.push((values[i], depth + 1));
+                    i += 1;
+                }
+            }
+            b"map_lit" => {
+                let values = clj_values(n);
+                for pair in values.chunks(2) {
+                    let [key, value] = pair else {
+                        continue;
+                    };
+                    match clj_keyword(*key, src) {
+                        Some(k) if k == "as" => stack.push((*value, depth + 1)),
+                        // `:keys [a b]`, also namespaced as `:ns/keys`.
+                        Some(k) if matches!(k.as_str(), "keys" | "strs" | "syms") => {
+                            for name in clj_values(*value) {
+                                if let Some((_, local)) = clj_sym(name, src) {
+                                    out.push(local);
+                                } else if let Some(local) = clj_keyword(name, src) {
+                                    out.push(local);
+                                }
+                            }
+                        }
+                        Some(_) => {}
+                        // `{a :a}` and nested `{[x y] :point}` bind the key.
+                        None => stack.push((*key, depth + 1)),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The longest Clojure namespace name read from a libspec.

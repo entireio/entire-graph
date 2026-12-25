@@ -1239,6 +1239,32 @@ mod tests {
     }
 
     #[test]
+    fn clojure_map_destructuring_binds_by_position() {
+        let files = [(
+            "src/a.clj",
+            "(ns a)\n(defn helper [] 1)\n\
+(defn defaults [m] (let [{:keys [x] :or {x helper}} m] (helper)))\n\
+(defn lookup [m] (let [{y helper} m] (helper)))\n\
+(defn keyed [m] (let [{:keys [helper]} m] (helper)))\n\
+(defn named [m] (let [{helper :h} m] (helper)))\n\
+(defn whole [m] (let [{:as helper} m] (helper)))\n\
+(defn rest-of [v] (let [[a & helper] v] (helper)))\n",
+        )];
+        let rows = both("Clojure", &files);
+        // An `:or` default and a lookup key are expressions, not bindings.
+        assert!(has(&rows, "defaults CALLS helper"), "{rows:?}");
+        assert!(has(&rows, "lookup CALLS helper"), "{rows:?}");
+        for edge in [
+            "keyed CALLS helper",
+            "named CALLS helper",
+            "whole CALLS helper",
+            "rest-of CALLS helper",
+        ] {
+            assert!(!has(&rows, edge), "{edge}: {rows:?}");
+        }
+    }
+
+    #[test]
     fn clojure_long_and_wide_prefix_lists_stay_linear() {
         // A prefix longer than any namespace name, followed by many short
         // siblings, reads nothing; many short siblings stop at the cap.
