@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=17 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
 languages Rust=semantic
 file "src/lib.rs" Rust
 symbol Rust:src/lib.rs:struct:R 1-1 "pub struct R"
@@ -27,4 +27,5 @@ PARAM_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:R exact 0
 RETURNS_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:T exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:R exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:T exact 0.85 file/symbol
-records sha256 ab596a5692967e56ba0526fdb6a5ee3c5efda5fb197fc91ff12d5e0d4a86930e
+USES_TYPE Rust:src/lib.rs:struct:Wrap -> Rust:src/lib.rs:struct:Node exact 0.85 file/symbol
+records sha256 8d22a92bdf52513b85c0b5ed9212e517dd57ce56982c2eb578e711a755f448c6

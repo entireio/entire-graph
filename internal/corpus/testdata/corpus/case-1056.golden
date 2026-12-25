@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=3 relations=6 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=4 relations=8 partial_failures=0 completeness=ok
 languages JSON=inventory-only JavaScript=semantic TypeScript=semantic
 file "package.json" JSON
 file "packages/app/package.json" JSON
@@ -6,13 +6,16 @@ file "packages/app/src/a.ts" TypeScript
 file "packages/lib/dist/index.js" JavaScript
 file "packages/lib/package.json" JSON
 file "packages/lib/src/index.ts" TypeScript
+symbol JSON:packages/app/package.json:dependency:@acme/lib 1-1 "dependencies: @acme/lib workspace:*"
 symbol TypeScript:packages/app/src/a.ts:function:run 2-2 "function run()"
 symbol JavaScript:packages/lib/dist/index.js:function:libFn 1-1 "function libFn()"
 symbol TypeScript:packages/lib/src/index.ts:function:libFn 1-1 "function libFn(): number"
 CALLS TypeScript:packages/app/src/a.ts:function:run -> TypeScript:packages/lib/src/index.ts:function:libFn import_resolved 0.86 module/symbol
 DATA_FLOWS TypeScript:packages/lib/src/index.ts:function:libFn -> TypeScript:packages/app/src/a.ts:function:run import_resolved 0.75 module/symbol
+DEFINES file:packages/app/package.json -> JSON:packages/app/package.json:dependency:@acme/lib exact 1 file/symbol
 DEFINES file:packages/app/src/a.ts -> TypeScript:packages/app/src/a.ts:function:run exact 1 file/symbol
 DEFINES file:packages/lib/dist/index.js -> JavaScript:packages/lib/dist/index.js:function:libFn exact 1 file/symbol
 DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:libFn exact 1 file/symbol
+IMPORTS file:packages/app/src/a.ts -> JSON:packages/app/package.json:dependency:@acme/lib import_resolved 0.85 module/symbol
 IMPORTS file:packages/app/src/a.ts -> file:packages/lib/src/index.ts import_resolved 0.89 module/file
-records sha256 6196e43a8d39b3da45e9d893c52a9780661bc470723affc22cf554b425b35a8b
+records sha256 d45403b5461ffaf1e78c703f11a3802fcc3bfce3b14e3d362333dba42710e258

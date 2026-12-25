@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=10 relations=27 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=10 relations=28 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Boss.java" Java
 file "Boss2.java" Java
@@ -39,6 +39,7 @@ OVERRIDES Java:RealWorker.java:method:RealWorker.run -> Java:Worker.java:method:
 PARAM_TYPE Java:Boss.java:method:Boss.ctl -> Java:RealWorker.java:class:RealWorker import_resolved 0.85 module/symbol
 PARAM_TYPE Java:Boss2.java:method:Boss2.viaParam -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
 READS_FIELD Java:Boss.java:method:Boss.go -> Java:Boss.java:field:Boss.worker type_inferred 0.9 file/symbol
+USES_TYPE Java:Boss.java:class:Boss -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
 USES_TYPE Java:Boss.java:method:Boss.ctl -> Java:RealWorker.java:class:RealWorker import_resolved 0.85 module/symbol
 USES_TYPE Java:Boss2.java:method:Boss2.viaParam -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
-records sha256 7fc06d03af2f3444a76cfccdb445256368326704610a00282a0ae65f7ecca811
+records sha256 90c0436e519b6f47673a240dde7077f0cc0ab43c9686f039647b5f2128774725

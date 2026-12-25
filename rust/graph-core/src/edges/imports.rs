@@ -7,6 +7,9 @@ pub(super) fn rust_use_pattern() -> &'static regex::Regex {
 }
 
 pub type Bindings<'a> = HashMap<String, Binding<'a>>;
+// The binding of a Java file's `import static X.*;` classes. No identifier
+// spells this key, so it is read only for a call no other binding names.
+pub(super) const JAVA_STATIC_ON_DEMAND: &str = "import static *";
 #[derive(Default)]
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
@@ -40,6 +43,9 @@ pub struct Binding<'a> {
     pub(super) python_has_object: std::sync::OnceLock<bool>,
     pub(super) resolved: HashSet<&'a str>,
     pub(super) missing_alias: bool,
+    // Java `import static X.*;`: `raw` lists every X, and only a member of
+    // one of those classes is a target.
+    pub(super) java_on_demand: bool,
 }
 
 impl Binding<'_> {
@@ -81,9 +87,12 @@ impl Binding<'_> {
         }
         // A resolved module must not match unrelated declarations that
         // happen to share its basename or package directory.
+        // A resolved Java import names its class, never a package: a
+        // same-named member of another class in that package is a decoy.
         if self.missing_alias
             || (!self.resolved.is_empty()
-                && (js_importer(path) || matches!(extension(path), "py" | "pyi" | "php" | "rs")))
+                && (js_importer(path)
+                    || matches!(extension(path), "py" | "pyi" | "php" | "rs" | "java")))
         {
             return false;
         }
@@ -829,7 +838,48 @@ pub(super) fn declarations<'a>(
         }
         // emit_specs reads C# using directives together with their scoped targets.
         "cs" => {}
-        "java" | "swift" => specs.extend(modules.type_imports.specs(&f.path).cloned()),
+        "java" | "swift" => {
+            specs.extend(modules.type_imports.specs(&f.path).cloned());
+            if ext == "java" {
+                // A static import names the class that declares the member.
+                // The binding resolves through that class, so an external
+                // import never falls back to a same-named workspace method.
+                // A class this repository's package may declare in another
+                // file is not external: leave its call to the workspace match.
+                // `import static X.*;` binds every other name through X the
+                // same way, unless a class may be declared in another file.
+                let mut wildcard = Binding {
+                    java_on_demand: true,
+                    ..Default::default()
+                };
+                let mut known = true;
+                for import in java_header::java_class_header(content).static_imports {
+                    let class = import.class.as_str();
+                    let package = class.rsplit_once('.').map_or("", |p| p.0);
+                    let resolved = modules.resolve(&f.path, class);
+                    match import.member {
+                        Some(member) => {
+                            if resolved.is_some() || !modules.jvm_package(package) {
+                                bind(&member, class);
+                            }
+                        }
+                        None => {
+                            match resolved {
+                                Some((i, ..)) => {
+                                    modules.follow(i, class, 0, &mut wildcard.resolved)
+                                }
+                                None if !modules.jvm_package(package) => {}
+                                None => known = false,
+                            }
+                            wildcard.raw.push(class.to_owned());
+                        }
+                    }
+                }
+                if known && !wildcard.raw.is_empty() {
+                    bindings.insert(JAVA_STATIC_ON_DEMAND.to_owned(), wildcard);
+                }
+            }
+        }
         ext => {
             if ext == "php" {
                 specs.extend(modules.type_imports.specs(&f.path).cloned());
@@ -943,7 +993,7 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
 // Blank every byte that is not PHP code: text outside <?php ... ?>, string
 // literals (which may span lines), comments, and heredoc or nowdoc bodies.
 // Quotes and newlines stay, so offsets and line starts are preserved.
-fn php_code(content: &str) -> String {
+pub(super) fn php_code(content: &str) -> String {
     let b = content.as_bytes();
     let mut out = b.to_vec();
     let mut blank = |from: usize, to: usize| {

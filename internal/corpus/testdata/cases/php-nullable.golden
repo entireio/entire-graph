@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=9 relations=23 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=24 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Svc.php" PHP
 file "Use.php" PHP
@@ -32,6 +32,7 @@ DEFINES file:Use.php -> PHP:Use.php:method:Outer.nullsafeProp exact 1 file/symbo
 DEFINES file:Use.php -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
 PARAM_TYPE PHP:Use.php:method:Outer.nullable -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:class:Outer -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
 USES_TYPE PHP:Use.php:method:Outer.nullable -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
 USES_TYPE PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
-records sha256 e4b8296ff2eb3476110f4a5b361dde70ee00a406e83dffe00c18ef187a68d2c9
+records sha256 c80e4c49a3b07ab2bc79298f4f8840536c639124c488f532aa63dbe70572d357

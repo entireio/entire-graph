@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=20 relations=39 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=20 relations=40 partial_failures=0 completeness=ok
 languages Java=semantic
 file "com/acme/Box.java" Java
 file "com/acme/File.java" Java
@@ -65,5 +65,6 @@ DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.raw exact 1 
 IMPLEMENTS Java:com/acme/Greeter.java:class:Impl -> external:type:Function name_only 0.8 external/external
 IMPORTS file:com/acme/Greeter.java -> external:import:java.util.function.Function name_only 0.8 external/external
 PARAM_TYPE Java:com/acme/Greeter.java:method:Impl.apply -> Java:com/acme/Greeter.java:class:Greeter import_resolved 0.85 module/symbol
+USES_TYPE Java:com/acme/Greeter.java:class:Impl -> Java:com/acme/Greeter.java:class:Greeter import_resolved 0.85 module/symbol
 USES_TYPE Java:com/acme/Greeter.java:method:Impl.apply -> Java:com/acme/Greeter.java:class:Greeter import_resolved 0.85 module/symbol
-records sha256 8269eeb7d97ada12ded8531bff26de3392ee32fa84361df3ab0aa57e41d0a35e
+records sha256 c605badad549aa83787090c36e07e70b860d83bd5f679c1da538fb96f879bc37

@@ -63,5 +63,6 @@ jobs:
           persist-credentials: false
       - name: Check every uses is pinned to a commit SHA
         run: |
-          python3 -B scripts/check-action-pins_test.py
-          python3 -B scripts/check-action-pins.py
+          # The runner's system Python carries PyYAML (python3-yaml).
+          /usr/bin/python3 -B scripts/check-action-pins-test.py
+          /usr/bin/python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml

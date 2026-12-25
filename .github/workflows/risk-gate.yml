@@ -1,0 +1,194 @@
+name: risk-gate
+
+# Tests the published risk-gate action (action.yml) end to end. The action
+# runs against a fixture pull request built on disk, with this commit's
+# binaries in place of a release download, and comments through a local mock
+# of the GitHub API: push 1 is above the threshold and must fail and create
+# the comment; push 2 is below it and must pass and update the same comment.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: risk-gate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  action-scripts:
+    name: Action scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: bash -n action/install.sh && bash -n action/run.sh && bash -n action/testdata/make-fixture.sh
+      - run: python3 -I -m unittest discover -s action -p '*_test.py' -v
+
+  fixture-pull-request:
+    name: Fixture pull request (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/graph-core
+      - name: Build this commit's binaries
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          go build -o "$RUNNER_TEMP/bin/entire-graph" ./cmd/entire-graph
+          cp dist/core/standalone-graph "$RUNNER_TEMP/bin/"
+      - name: Build the fixture pull request
+        id: fixture
+        shell: bash
+        run: bash action/testdata/make-fixture.sh "$RUNNER_TEMP/fixture" >> "$GITHUB_OUTPUT"
+      - name: Start the mock GitHub API
+        id: mock
+        shell: bash
+        run: |
+          python3 -I action/testdata/mock_github.py --state "$RUNNER_TEMP/mock-state.json" --url-file "$RUNNER_TEMP/mock-url" --token fixture-token &
+          # A cold Python start on a macOS runner can take several seconds.
+          for _ in $(seq 600); do [[ -s "$RUNNER_TEMP/mock-url" ]] && break; sleep 0.1; done
+          if [[ ! -s "$RUNNER_TEMP/mock-url" ]]; then
+            echo "::error::the mock GitHub API did not start within 60 seconds"
+            exit 1
+          fi
+          url=$(cat "$RUNNER_TEMP/mock-url")
+          curl -fsS -o /dev/null -H "Authorization: Bearer fixture-token" "$url/repos/o/r/issues/7/comments"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: "Push 1: above the threshold"
+        id: push1
+        continue-on-error: true
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/bin/entire-graph
+          repo: ${{ runner.temp }}/fixture
+          base: ${{ steps.fixture.outputs.base }}
+          fail-on: high
+          max-dependents: "5"
+          pr-number: "7"
+          github-token: fixture-token
+          api-url: ${{ steps.mock.outputs.url }}
+      - name: "Push 1 failed the gate and created the comment"
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.push1.outcome }}
+          EXIT_CODE: ${{ steps.push1.outputs.exit-code }}
+          RESULT: ${{ steps.push1.outputs.result }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$EXIT_CODE" = 5
+          test "$RESULT" = failed
+          python3 -I action/testdata/assert_comments.py "$RUNNER_TEMP/mock-state.json" --issue 7 --count 1 --posts 1 --patches 0 \
+            --contains "Gate failed" --contains "overall risk HIGH is at or above" --contains "Target" --contains "has 6 graph dependents"
+
+      - name: "Push 2: below the threshold"
+        shell: bash
+        env:
+          PUSH2: ${{ steps.fixture.outputs.push2 }}
+        run: git -C "$RUNNER_TEMP/fixture" checkout -q "$PUSH2"
+      - name: "Push 2: run the gate"
+        id: push2
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/bin/entire-graph
+          repo: ${{ runner.temp }}/fixture
+          base: ${{ steps.fixture.outputs.base }}
+          fail-on: high
+          max-dependents: "5"
+          pr-number: "7"
+          github-token: fixture-token
+          api-url: ${{ steps.mock.outputs.url }}
+      - name: "Push 2 passed and updated the same comment in place"
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.push2.outputs.exit-code }}
+          RESULT: ${{ steps.push2.outputs.result }}
+          FIRST_ID: ${{ steps.push1.outputs.comment-id }}
+          SECOND_ID: ${{ steps.push2.outputs.comment-id }}
+          PUSH2: ${{ steps.fixture.outputs.push2 }}
+        run: |
+          test "$EXIT_CODE" = 0
+          test "$RESULT" = passed
+          test -n "$FIRST_ID"
+          test "$FIRST_ID" = "$SECOND_ID"
+          python3 -I action/testdata/assert_comments.py "$RUNNER_TEMP/mock-state.json" --issue 7 --count 1 --posts 1 --patches 1 \
+            --contains "Gate passed" --contains "Lonely" --contains "$PUSH2" --lacks "Gate failed"
+
+      - name: "Control: an unresolvable base is an error, not a pass"
+        id: broken
+        continue-on-error: true
+        uses: ./
+        with:
+          binary: ${{ runner.temp }}/bin/entire-graph
+          repo: ${{ runner.temp }}/fixture
+          base: "0000000000000000000000000000000000000001"
+          pr-number: "7"
+          github-token: fixture-token
+          api-url: ${{ steps.mock.outputs.url }}
+      - name: "The error failed the job step and left the comment alone"
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.broken.outcome }}
+          RESULT: ${{ steps.broken.outputs.result }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$RESULT" = error
+          python3 -I action/testdata/assert_comments.py "$RUNNER_TEMP/mock-state.json" --issue 7 --count 1 --posts 1 --patches 1 --contains "Gate passed"
+
+  release-install:
+    name: Install from a release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The download, checksum and unpack path of the action, against the
+      # newest published release (a nightly when one is newer than the last
+      # stable release). It checks the companion ships beside the binary.
+      - name: Install the newest release
+        id: install
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo entireio/entire-graph --limit 1 --json tagName --jq '.[0].tagName')
+          INPUT_VERSION=$tag bash action/install.sh
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Check the installed binaries
+        shell: bash
+        env:
+          BINARY: ${{ steps.install.outputs.binary }}
+          TAG: ${{ steps.install.outputs.tag }}
+        run: |
+          test "$("$BINARY" version)" = "$TAG"
+          test -x "$(dirname "$BINARY")/standalone-graph"

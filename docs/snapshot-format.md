@@ -71,6 +71,29 @@ provider version, source commit, and tree are unchanged. Older cache entries are
 rebuilt rather than replayed without the new feature. Parser identity revision,
 stable symbol IDs, and the persisted diff/checkpoint `Result` shape are unchanged.
 
+### Confidence by resolution
+
+Each relation's `confidence` is a fixed value chosen by the rule that produced
+it, not a calibrated probability. One resolution covers many rules, so it spans
+a range: `import_resolved`, for example, takes over a dozen values. Rank by
+confidence within one relation type; do not read a threshold across types. The
+range below is the lowest and highest value the fixture corpus records for each
+resolution the Rust engine emits.
+
+| Resolution | Lowest | Highest | Meaning |
+| --- | --- | --- | --- |
+| `exact` | 0.7 | 1 | The target was identified uniquely without an import, usually in the same file. Structural facts such as `DEFINES` and `CONTAINS` are `exact` at 1. |
+| `import_resolved` | 0.7 | 1 | The target was found in another file through an import, module path or cross-file binding. |
+| `import_external` | 0.78 | 0.78 | The call goes through an import whose target lies outside the repository; the endpoint is external. |
+| `package` | 0.75 | 0.8 | The one matching target in the same package. |
+| `type_inferred` | 0.7 | 0.9 | The target was chosen from an inferred receiver or value type. |
+| `name_only` | 0.55 | 0.85 | Only the name matched; the target may be wrong, or external. |
+| `pattern` | 0.65 | 1 | A pattern pass found the association (configuration keys, routes, similarity), whatever its target resolution. |
+
+`TestConfidenceTableMatchesCorpus` in `internal/cli` fails when a resolution in
+the corpus goldens has no row, a row names a resolution the corpus never
+records, or a bound is not the corpus's lowest or highest value.
+
 ## Diagnostic effect scope (schema 1.6)
 
 Schema 1.6 adds the optional `effect_scope` field to every warning and partial

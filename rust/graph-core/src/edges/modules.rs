@@ -496,6 +496,11 @@ impl<'a> Modules<'a> {
             .copied()
     }
 
+    // Whether a JVM file in this repository declares the package.
+    pub fn jvm_package(&self, name: &str) -> bool {
+        self.packages_by_name.jvm_package(name)
+    }
+
     // PHP searches the include path, then the including file's directory.
     // Without a configured include path, try that directory, then the root.
     // A ./ or ../ path is relative to the including file only.
@@ -524,10 +529,6 @@ impl<'a> Modules<'a> {
         self.csharp
             .resolve_type(spec)
             .or_else(|| self.csharp.resolve(spec))
-    }
-
-    pub(super) fn rust_is_child(&self, path: &str, head: &str) -> bool {
-        self.rust.is_child(path, head)
     }
 
     // The local file of the Rust module that a whole path names, if any.

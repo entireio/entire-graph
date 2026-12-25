@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=11 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=11 relations=25 partial_failures=0 completeness=ok
 languages C++=semantic
 file "actions.h" C++
 file "client.h" C++
@@ -36,7 +36,8 @@ IMPORTS file:client.h -> external:import:memory name_only 0.8 external/external
 IMPORTS file:client.h -> file:actions.h import_resolved 0.95 module/file
 IMPORTS file:main.cpp -> file:client.h import_resolved 0.95 module/file
 PARAM_TYPE C++:main.cpp:function:run -> C++:client.h:class:Client name_only 0.75 module/symbol
+USES_TYPE C++:client.h:class:Client -> C++:actions.h:class:Actions name_only 0.75 module/symbol
 USES_TYPE C++:main.cpp:function:Execute#sig:057c4e9ef1f38ac7 -> C++:actions.h:class:Actions name_only 0.75 module/symbol
 USES_TYPE C++:main.cpp:function:Execute#sig:b7fd4c86c161d2f1 -> C++:actions.h:class:Other name_only 0.75 module/symbol
 USES_TYPE C++:main.cpp:function:run -> C++:client.h:class:Client name_only 0.75 module/symbol
-records sha256 626f94de2937923c2a1bacb31ad5ee47d418e1108063ecaa5576899dbef2f91b
+records sha256 68b57cb2fa651a04f8fdcffbf44b07089913a37b382eed6ef969cf828e3310d7

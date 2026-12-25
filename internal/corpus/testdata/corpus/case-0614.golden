@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=9 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=10 partial_failures=0 completeness=ok
 languages Dart=semantic
 file "m.dart" Dart
 symbol Dart:m.dart:class:Base 1-1 "class Base"
@@ -17,4 +17,5 @@ DEFINES file:m.dart -> Dart:m.dart:trait:Selectable exact 1 file/symbol
 DEFINES file:m.dart -> Dart:m.dart:trait:Single exact 1 file/symbol
 EXTENDS Dart:m.dart:class:Kid -> Dart:m.dart:class:Base exact 0.9 file/symbol
 INHERITS Dart:m.dart:class:Kid -> Dart:m.dart:class:Base exact 0.9 file/symbol
-records sha256 bbe6a1ae66d21573824e5294f9c7cc304b55c8fee54dc6a4d3295ba7fd7d5771
+USES_TYPE Dart:m.dart:trait:Gen -> Dart:m.dart:class:Base exact 0.85 file/symbol
+records sha256 9cd1773133f67b103df616049ff49baa0ea8f2dbdc26247c4e4ee811864b1a7c

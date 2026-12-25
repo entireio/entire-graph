@@ -14,6 +14,7 @@ authoritative in `entire graph capabilities --json`.
 | [Agent activation](agents.md) | `setup` file effects, rerun and marker behavior, client notes, verification, and recovery |
 | [Command reference](commands.md) | Task-grouped manual and automation surface, with the defaults that matter |
 | [Search results and ranking](search.md) | What `query` returns and how to read it |
+| [Risk gate](risk-gate-action.md) | Fail a pull request on change impact with `risk --fail-on`/`--max-dependents`, and the GitHub Action that comments the summary |
 | [Operations](operations.md) | Installation channels, cache locations and keys, prewarming, reports, and release archives |
 | [Trust and security](trust-and-security.md) | What the tool reads, writes, executes, and sends over the network |
 | [Language support](language-support.md) | Current semantic and inventory-only language matrix |
@@ -27,6 +28,7 @@ authoritative in `entire graph capabilities --json`.
 | [Changelog](../CHANGELOG.md) | User-visible changes per release; a tagged release publishes its section as the release notes |
 | [Semantic provider requirements](semantic-provider-requirements.md) | Provider responsibilities, ownership boundary with Entire Brain, profiles, relations, warnings, and limits |
 | [Store contract](store-contract.md) | Read-only SQLite access, retention, and ancestor fallback for task context |
+| [Diagnostic codes](diagnostics.md) | Every warning and partial-failure code, with its effect scope and meaning |
 | [Snapshot format](snapshot-format.md) | Streaming NDJSON contract, compact artifact, and schema compatibility rules |
 | [Entire Brain and Entire Graph boundaries](brain-and-graph-boundaries.md) | Ownership decisions and explicit non-goals |
 | [Benchmarks](benchmarks.md) | Quantitative methodology, results, corrections, and caveats; `bench/README.md` documents the harness layout and flags |
