@@ -121,10 +121,22 @@ impl<'a> Calls<'a> {
                         let package = self.type_imports.namespace(&s.file_path, 0);
                         self.type_imports.kotlin_visibility(file, package, name)
                     };
+                    // A function the syntax tree declares in a block is
+                    // local to it, never top-level (see `kotlin::shadows`).
+                    let local = |s: &Symbol| {
+                        self.kotlin_facts(idx, s).is_some_and(|(facts, at)| {
+                            facts.bindings.iter().any(|b| {
+                                b.kind == crate::syntax::kotlin_members::Kind::LocalFunction
+                                    && b.name == s.name
+                                    && b.at <= at
+                                    && at < b.scope.0
+                            })
+                        })
+                    };
                     let top: Vec<_> = self
                         .named(name)
                         .filter(callable)
-                        .filter(|s| !s.qualified_name.contains('.'))
+                        .filter(|s| !s.qualified_name.contains('.') && !local(s))
                         .filter_map(|s| visible(s).map(|v| (v, s)))
                         .collect();
                     let best = top.iter().map(|(v, _)| *v).min();
@@ -157,38 +169,48 @@ impl<'a> Calls<'a> {
         {
             return String::new();
         }
-        // A generic function's own type parameter is no type.
-        let generic = re!(r"\bfun\s*<([^>]*)>")
-            .captures(&function.signature)
-            .is_some_and(|c| {
-                c[1].split(',')
-                    .any(|p| p.trim().split([':', ' ']).next() == Some(base))
-            });
-        if generic {
-            return String::new();
-        }
-        // The return type is read where the factory is declared, once: a
-        // type parameter of its class is that parameter (its bound, or
-        // unknown), and any other name resolves through the factory's own
-        // file and imports. The result is the declaration's id, so the
-        // caller never looks the name up again in its own scope.
-        let class = function
-            .qualified_name
-            .rsplit_once('.')
-            .and_then(|(owner, _)| {
-                self.named(owner.rsplit('.').next().unwrap())
-                    .find(|s| s.id == function.container_id)
-            });
-        // Its class's type parameters come from the class's syntax tree.
-        // Without a tree, a generic class leaves the name unknown.
-        let base = match class.map(|c| (c, self.kotlin_class_type_parameters(idx, c))) {
-            Some((_, Some(parameters))) => match parameters.get(base) {
-                Some(bound) if bound.is_empty() => return String::new(),
-                Some(bound) => bound.clone(),
-                None => base.to_owned(),
-            },
-            Some((c, None)) if c.signature.contains('<') => return String::new(),
-            _ => base.to_owned(),
+        // The return type is read where the factory is declared, once,
+        // through the type parameters its syntax node sees: one of its own
+        // is no type, one of an enclosing class gives its bound (or unknown),
+        // and any other name resolves through the factory's own file and
+        // imports. Without a tree a generic declaration leaves it unknown.
+        // The result is the declaration's id, so the caller never looks the
+        // name up again in its own scope.
+        let base = match self.kotlin_facts(idx, function) {
+            Some((facts, at)) => {
+                let owner = format!("fun {}", function.name);
+                let own = crate::syntax::kotlin_members::declaration(
+                    &facts.members,
+                    |m| m.function_decl && m.owner == owner,
+                    function.source_start_byte,
+                    at,
+                )
+                .is_some_and(|decl| {
+                    facts
+                        .members
+                        .iter()
+                        .any(|m| m.type_parameter && m.class == decl.binding && m.name == base)
+                });
+                if own {
+                    return String::new();
+                }
+                match crate::syntax::kotlin_members::type_parameters_at(&facts.members, at)
+                    .get(base)
+                {
+                    Some(bound) if bound.is_empty() => return String::new(),
+                    Some(bound) => bound.clone(),
+                    None => base.to_owned(),
+                }
+            }
+            None => {
+                let class = self.symbol_by_id(&function.container_id);
+                if function.signature.contains('<')
+                    || class.is_some_and(|c| c.signature.contains('<'))
+                {
+                    return String::new();
+                }
+                base.to_owned()
+            }
         };
         self.nearest(idx, function, &base, None)
             .map(|ty| ty.id.clone())
@@ -244,40 +266,48 @@ impl<'a> Calls<'a> {
         self.named(short).find(|s| s.id == id)
     }
 
+    /// The syntax-tree facts of the file declaring `s`, and the byte where
+    /// its declaration sits (see `kotlin_members::anchor`).
+    pub(super) fn kotlin_facts(
+        &self,
+        idx: &Index<'_>,
+        s: &Symbol,
+    ) -> Option<(std::sync::Arc<crate::syntax::kotlin_members::Facts>, usize)> {
+        let file = if s.file_path == self.source.path {
+            self.source
+        } else {
+            self.modules.file(&s.file_path)?
+        };
+        let facts = idx.kotlin_facts(file)?;
+        let at = crate::syntax::kotlin_members::anchor(
+            &file.content,
+            s.source_start_byte,
+            s.source_end_byte,
+            &s.name,
+        );
+        Some((facts, at))
+    }
+
     /// The type parameters visible where `from` is declared, innermost first
-    /// (see `kotlin_members::scope_type_parameters`), read from the syntax
-    /// tree; `None` without one. Every Kotlin type name a binding is
-    /// resolved by goes through these before any declaration of that name.
+    /// (see `kotlin_members::type_parameters_at`), read from the syntax tree;
+    /// `None` without one. Every Kotlin type name a binding is resolved by
+    /// goes through these before any declaration of that name.
     pub(super) fn kotlin_scope_type_parameters(
         &self,
         idx: &Index<'_>,
         from: &Symbol,
     ) -> Option<HashMap<String, String>> {
-        let members = idx.kotlin_members(self.modules.file(&from.file_path)?)?;
-        let class = self.symbol_by_id(&from.container_id);
-        Some(crate::syntax::kotlin_members::scope_type_parameters(
-            &members,
-            matches!(from.kind.as_str(), "function" | "method").then(|| {
-                (
-                    from.name.as_str(),
-                    (from.start_line, from.end_line),
-                    from.source_start_byte,
-                )
-            }),
-            class.map(|c| {
-                (
-                    c.name.as_str(),
-                    (c.start_line, c.end_line),
-                    c.source_start_byte,
-                )
-            }),
+        let (facts, at) = self.kotlin_facts(idx, from)?;
+        Some(crate::syntax::kotlin_members::type_parameters_at(
+            &facts.members,
+            at,
         ))
     }
 
     /// Record the type-named properties the class `owner` declares, read
     /// from its syntax tree, in `vars.properties`: each typed under the
-    /// fail-safe rule in the class's own scope, where a type parameter gives
-    /// its bound or unknown. An ancestor's private members are not inherited.
+    /// fail-safe rule where it is declared, where a type parameter gives its
+    /// bound or unknown. An ancestor's private members are not inherited.
     /// False when the class has no tree.
     fn kotlin_tree_properties(
         &self,
@@ -289,36 +319,28 @@ impl<'a> Calls<'a> {
         let Some(class) = self.symbol_by_id(owner) else {
             return false;
         };
-        let Some(all) = self
-            .modules
-            .file(&class.file_path)
-            .and_then(|f| idx.kotlin_members(f))
-        else {
+        let Some((facts, at)) = self.kotlin_facts(idx, class) else {
             return false;
         };
-        let lines = (class.start_line, class.end_line);
+        let all = &facts.members;
         let Some(decl) = crate::syntax::kotlin_members::declaration(
-            &all,
+            all,
             |m| m.class_decl && m.name == class.name,
-            lines,
             class.source_start_byte,
+            at,
         ) else {
             return false;
         };
-        let scope = crate::syntax::kotlin_members::scope_type_parameters(
-            &all,
-            None,
-            Some((&class.name, lines, class.source_start_byte)),
-        );
         for m in all.iter().filter(|m| {
             m.property
                 && m.class == decl.binding
                 && m.name.starts_with(char::is_uppercase)
                 && !(ancestor && m.private)
         }) {
-            let ty = crate::syntax::kotlin_members::resolved_type(&all, m, &|r, n| {
+            let ty = crate::syntax::kotlin_members::resolved_type(all, m, &|r, n| {
                 self.kotlin_call_type(idx, &class.file_path, owner, r, n)
             });
+            let scope = crate::syntax::kotlin_members::type_parameters_at(all, m.range.0);
             let ty = scope.get(&ty).cloned().unwrap_or(ty);
             // A qualified type names its declaration from the declaring class.
             let ty = if ty.contains('.') && !ty.contains(':') {
@@ -333,19 +355,24 @@ impl<'a> Calls<'a> {
         true
     }
 
-    /// A Kotlin class's type parameters with their bounds (empty when it
-    /// declares none), read from the class's syntax tree; `None` without one.
+    /// The type parameters visible in a Kotlin class's body (its own, then
+    /// those of the declarations around it that it sees), read from the
+    /// syntax tree; `None` without one.
     pub(super) fn kotlin_class_type_parameters(
         &self,
         idx: &Index<'_>,
         class: &Symbol,
     ) -> Option<HashMap<String, String>> {
-        let members = idx.kotlin_members(self.modules.file(&class.file_path)?)?;
-        Some(crate::syntax::kotlin_members::type_parameters(
-            &members,
-            &class.name,
-            (class.start_line, class.end_line),
+        let (facts, at) = self.kotlin_facts(idx, class)?;
+        let decl = crate::syntax::kotlin_members::declaration(
+            &facts.members,
+            |m| m.class_decl && m.name == class.name,
             class.source_start_byte,
+            at,
+        )?;
+        Some(crate::syntax::kotlin_members::type_parameters_at(
+            &facts.members,
+            decl.range.0,
         ))
     }
 
@@ -488,23 +515,24 @@ impl<'a> Calls<'a> {
                 // inherited, and its type follows the fail-safe rule
                 // (declared, constructed or referenced, else unknown).
                 let named = kotlin && field.name.starts_with(char::is_uppercase);
-                let members = named
+                let facts = named
                     .then(|| {
                         self.modules
                             .file(&field.file_path)
-                            .and_then(|f| idx.kotlin_members(f))
+                            .and_then(|f| idx.kotlin_facts(f))
                     })
                     .flatten();
+                let members = facts.as_ref().map(|f| &f.members);
                 let declarer = field
                     .qualified_name
                     .rsplit_once('.')
                     .map_or("", |(owner, _)| owner.rsplit('.').next().unwrap());
-                let member = members.as_deref().and_then(|all| {
+                let member = members.map(Vec::as_slice).and_then(|all| {
                     crate::syntax::kotlin_members::find(
                         all,
                         declarer,
                         &field.name,
-                        (field.start_line, field.end_line),
+                        (field.source_start_byte, field.source_end_byte),
                     )
                     .map(|m| (all, m))
                 });

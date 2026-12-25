@@ -37,8 +37,8 @@ pub(crate) struct Member {
     /// The name that class or object declares.
     pub(crate) owner: String,
     pub(crate) name: String,
-    /// One-based lines the declaration spans, modifiers included.
-    pub(crate) lines: (usize, usize),
+    /// The bytes of the declaration's syntax node, modifiers included.
+    pub(crate) range: (usize, usize),
     pub(crate) private: bool,
     /// Whether the member is a property (a body property or a constructor
     /// `val`/`var`) rather than a plain constructor parameter.
@@ -46,10 +46,7 @@ pub(crate) struct Member {
     /// The declared type's name, without type arguments or nullability.
     pub(crate) ty: Option<String>,
     pub(crate) init: Init,
-    /// A function-local `val`/`var` or a `when (val ...)` subject rather
-    /// than a class member.
-    pub(crate) local: bool,
-    /// Start byte of the binding's `val`/`var`, which keys a local.
+    /// Start byte of the declaration's syntax node.
     pub(crate) binding: usize,
     /// A type parameter of the class (`ty` is its bound) rather than a value.
     pub(crate) type_parameter: bool,
@@ -62,6 +59,50 @@ pub(crate) struct Member {
     /// A function declaration: `owner` is `fun NAME` and `binding` its start
     /// byte, which its own type parameters' `class` names.
     pub(crate) function_decl: bool,
+}
+
+/// What declares a name inside a function body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
+    Parameter,
+    Local,
+    /// One name of a `val (a, b) = ...` destructuring declaration.
+    Destructured,
+    /// A lambda's parameter, or its implicit `it`.
+    Lambda,
+    /// A `for` loop variable.
+    Loop,
+    Catch,
+    /// A `when (val x = ...)` subject.
+    Subject,
+    /// A function declared in a block: `ty` is its declared return type,
+    /// `None` when it declares none or returns its own type parameter.
+    LocalFunction,
+}
+
+/// A name a function body binds, with where the syntax tree makes it
+/// visible: a parameter in its whole function, a lambda parameter in its
+/// lambda, a loop variable in the loop body, a caught exception in its catch
+/// block, a `when` subject in the branches, and a local or local function
+/// from the end of its declaration to the end of the enclosing block.
+#[derive(Clone, Debug)]
+pub(crate) struct Binding {
+    pub(crate) name: String,
+    pub(crate) kind: Kind,
+    /// Start byte of the declaring node.
+    pub(crate) at: usize,
+    /// The bytes in which the name refers to this binding.
+    pub(crate) scope: (usize, usize),
+    /// The declared type's name (qualified, without type arguments).
+    pub(crate) ty: Option<String>,
+    pub(crate) init: Init,
+}
+
+/// The class members and the function-body bindings of one Kotlin file.
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    pub(crate) members: Vec<Member>,
+    pub(crate) bindings: Vec<Binding>,
 }
 
 fn text(n: Node, src: &[u8]) -> &str {
@@ -172,49 +213,228 @@ fn init(n: Node, src: &[u8]) -> Init {
     }
 }
 
-fn line(src: &[u8], byte: usize) -> usize {
-    1 + src[..byte.min(src.len())]
+// The initializer of a `val`/`var` whose children are `kids`.
+fn initializer(kids: &[Node], src: &[u8]) -> Init {
+    if kids
         .iter()
-        .filter(|&&b| b == b'\n')
-        .count()
-}
-
-fn local(p: Node, src: &[u8]) -> Option<Member> {
-    let kids = p.all_children();
-    let binding = kids
-        .iter()
-        .find(|c| matches!(c.ty(), b"binding_pattern_kind" | b"val" | b"var"))?;
-    let decl = kids.iter().find(|c| c.ty() == b"variable_declaration")?;
-    let decl_kids = decl.all_children();
-    let name = decl_kids.iter().find(|c| c.ty() == b"simple_identifier")?;
-    let delegated = kids
-        .iter()
-        .any(|c| matches!(c.ty(), b"property_delegate" | b"getter"));
-    let value = kids
+        .any(|c| matches!(c.ty(), b"property_delegate" | b"getter"))
+    {
+        return Init::Unknown;
+    }
+    match kids
         .iter()
         .position(|c| c.ty() == b"=")
         .and_then(|i| kids.get(i + 1).copied())
-        .filter(|v| v.ty() != b")");
-    Some(Member {
-        class: usize::MAX,
-        owner: String::new(),
-        name: text(*name, src).to_owned(),
-        lines: (line(src, p.start()), line(src, p.end())),
-        private: false,
-        property: false,
-        ty: decl_kids.iter().find_map(|c| type_name(*c, src)),
-        init: match (delegated, value) {
-            (true, _) => Init::Unknown,
-            (false, Some(v)) => init(v, src),
-            (false, None) => Init::None,
-        },
-        local: true,
-        binding: binding.start(),
-        type_parameter: false,
-        class_decl: false,
-        inner: false,
-        function_decl: false,
-    })
+        .filter(|v| v.ty() != b")")
+    {
+        Some(v) => init(v, src),
+        None => Init::None,
+    }
+}
+
+// The declared name and type of a `variable_declaration` or `parameter`.
+fn named(n: Node, src: &[u8]) -> Option<(String, Option<String>)> {
+    let kids = n.all_children();
+    let name = kids.iter().find(|c| c.ty() == b"simple_identifier")?;
+    Some((
+        text(*name, src).to_owned(),
+        kids.iter().find_map(|c| type_name(*c, src)),
+    ))
+}
+
+// The names a `variable_declaration` or `multi_variable_declaration` binds.
+fn variables(n: Node, src: &[u8]) -> Vec<(String, Option<String>, bool)> {
+    match n.ty() {
+        b"variable_declaration" => named(n, src)
+            .map(|(name, ty)| (name, ty, false))
+            .into_iter()
+            .collect(),
+        b"multi_variable_declaration" => n
+            .all_children()
+            .into_iter()
+            .filter(|c| c.ty() == b"variable_declaration")
+            .filter_map(|c| named(c, src))
+            .map(|(name, ty)| (name, ty, true))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+// The names node `n` binds, each with the bytes the tree makes it visible in.
+fn bindings_of(n: Node, src: &[u8], out: &mut Vec<Binding>) {
+    let kids = n.all_children();
+    let mut add = |name: String, kind, at, scope, ty, init| {
+        out.push(Binding {
+            name,
+            kind,
+            at,
+            scope,
+            ty,
+            init,
+        })
+    };
+    match n.ty() {
+        b"function_declaration" | b"anonymous_function" | b"secondary_constructor" => {
+            for list in kids
+                .iter()
+                .filter(|c| c.ty() == b"function_value_parameters")
+            {
+                for p in list
+                    .all_children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"parameter")
+                {
+                    if let Some((name, ty)) = named(p, src) {
+                        add(
+                            name,
+                            Kind::Parameter,
+                            p.start(),
+                            (n.start(), n.end()),
+                            ty,
+                            Init::None,
+                        );
+                    }
+                }
+            }
+        }
+        b"statements" => {
+            let end = n.end();
+            for d in kids {
+                let parts = d.all_children();
+                match d.ty() {
+                    b"property_declaration" => {
+                        let init = initializer(&parts, src);
+                        for v in &parts {
+                            for (name, ty, destructured) in variables(*v, src) {
+                                let (kind, init) = if destructured {
+                                    (Kind::Destructured, Init::Unknown)
+                                } else {
+                                    (Kind::Local, init.clone())
+                                };
+                                add(name, kind, d.start(), (d.end(), end), ty, init);
+                            }
+                        }
+                    }
+                    b"function_declaration" => {
+                        let Some(name) = parts.iter().find(|c| c.ty() == b"simple_identifier")
+                        else {
+                            continue;
+                        };
+                        // The return type follows the parameter list; a
+                        // function's own type parameter is no type.
+                        let after = parts
+                            .iter()
+                            .position(|c| c.ty() == b"function_value_parameters")
+                            .map_or(parts.len(), |i| i + 1);
+                        let ty = parts[after..]
+                            .iter()
+                            .take_while(|c| c.ty() != b"function_body")
+                            .find_map(|c| type_name(*c, src));
+                        let own: Vec<String> = parts
+                            .iter()
+                            .filter(|c| c.ty() == b"type_parameters")
+                            .flat_map(|t| t.all_children())
+                            .filter(|t| t.ty() == b"type_parameter")
+                            .filter_map(|t| {
+                                let kids = t.all_children();
+                                let name = kids.iter().find(|c| c.ty() == b"type_identifier")?;
+                                Some(text(*name, src).to_owned())
+                            })
+                            .collect();
+                        let ty = ty.filter(|t| !own.contains(t));
+                        add(
+                            text(*name, src).to_owned(),
+                            Kind::LocalFunction,
+                            d.start(),
+                            (d.end(), end),
+                            ty,
+                            Init::None,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        b"when_expression" => {
+            for subject in kids.iter().filter(|c| c.ty() == b"when_subject") {
+                let parts = subject.all_children();
+                if !parts.iter().any(|c| c.ty() == b"val") {
+                    continue;
+                }
+                let init = initializer(&parts, src);
+                for v in &parts {
+                    for (name, ty, _) in variables(*v, src) {
+                        add(
+                            name,
+                            Kind::Subject,
+                            subject.start(),
+                            (subject.end(), n.end()),
+                            ty,
+                            init.clone(),
+                        );
+                    }
+                }
+            }
+        }
+        b"for_statement" => {
+            let Some(body) = kids.iter().find(|c| c.ty() == b"control_structure_body") else {
+                return;
+            };
+            for v in &kids {
+                for (name, ty, _) in variables(*v, src) {
+                    add(
+                        name,
+                        Kind::Loop,
+                        v.start(),
+                        (body.start(), body.end()),
+                        ty,
+                        Init::None,
+                    );
+                }
+            }
+        }
+        b"catch_block" => {
+            if let Some(name) = kids.iter().find(|c| c.ty() == b"simple_identifier") {
+                let ty = kids.iter().find_map(|c| type_name(*c, src));
+                add(
+                    text(*name, src).to_owned(),
+                    Kind::Catch,
+                    name.start(),
+                    (n.start(), n.end()),
+                    ty,
+                    Init::None,
+                );
+            }
+        }
+        b"lambda_literal" => {
+            match kids.iter().find(|c| c.ty() == b"lambda_parameters") {
+                Some(list) => {
+                    for v in list.all_children() {
+                        for (name, ty, _) in variables(v, src) {
+                            add(
+                                name,
+                                Kind::Lambda,
+                                v.start(),
+                                (n.start(), n.end()),
+                                ty,
+                                Init::None,
+                            );
+                        }
+                    }
+                }
+                // A lambda without parameters binds `it`.
+                None => add(
+                    "it".to_owned(),
+                    Kind::Lambda,
+                    n.start(),
+                    (n.start(), n.end()),
+                    None,
+                    Init::None,
+                ),
+            }
+        }
+        _ => {}
+    }
 }
 
 // The type parameters of class `n` declared by its `type_parameters` or
@@ -234,12 +454,11 @@ fn type_parameters_of(n: Node, part: Node, owner: &str, src: &[u8], out: &mut Ve
                 class: n.start(),
                 owner: owner.to_owned(),
                 name: text(*name, src).to_owned(),
-                lines: (line(src, t.start()), line(src, t.end())),
+                range: (t.start(), t.end()),
                 private: false,
                 property: false,
                 ty: kids.iter().find_map(|c| type_name(*c, src)),
                 init: Init::None,
-                local: false,
                 binding: t.start(),
                 type_parameter: true,
                 class_decl: false,
@@ -280,10 +499,15 @@ fn unmasked_type_parameters(original: &[u8], classes: &[(usize, String)], out: &
     if classes.is_empty() {
         return;
     }
+    let mut original = original.to_vec();
     let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
-    let Some(tree) = parser.parse(original) else {
+    let Some(tree) = parser.parse(&original) else {
         return;
     };
+    let Some(tree) = recover(&mut parser, tree, &mut original, |_, _| false) else {
+        return;
+    };
+    let original = &original[..];
     let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, 0usize)];
     while let Some((n, depth)) = stack.pop() {
         if depth > 64 {
@@ -304,22 +528,91 @@ fn unmasked_type_parameters(original: &[u8], classes: &[(usize, String)], out: &
     }
 }
 
-/// Every class member of a Kotlin file, in source order, or `None` when the
-/// file cannot be parsed: no members is then not known.
-pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
-    let mut masked = mask::kotlin(src, path.ends_with(".kts"));
-    let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
-    let mut tree = parser.parse(&masked)?;
+// The grammar reads a nested class body followed on its line by the
+// enclosing body's `}` or by another member as an error, and loses every
+// declaration around it, as in `class A { class B { fun f() = 1 } }`.
+// Kotlin reads the same with a line break there. In an error node, a line
+// break in the spaces after each `}` keeps every byte where it was, so the
+// declarations parse at their own offsets; so does a `;` right after a
+// `}`, which separates as the line break does. Only this reader's parse is
+// changed, never the file's symbols.
+fn separate_closing_braces(root: Node, src: &mut [u8]) -> bool {
+    let mut changed = false;
+    let mut stack = vec![(root, 0usize)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth > 256 {
+            continue;
+        }
+        if n.ty() != b"ERROR" {
+            stack.extend(n.all_children().into_iter().map(|c| (c, depth + 1)));
+            continue;
+        }
+        let mut closes = Vec::new();
+        let mut tokens = vec![(n, depth)];
+        while let Some((t, d)) = tokens.pop() {
+            let kids = t.all_children();
+            if kids.is_empty() && t.ty() == b"}" {
+                closes.push(t.end());
+            } else if d <= 256 {
+                tokens.extend(kids.into_iter().map(|c| (c, d + 1)));
+            }
+        }
+        for at in closes {
+            // A `;` right after the brace separates as a line break does.
+            if src.get(at) == Some(&b';') {
+                src[at] = b'\n';
+                changed = true;
+                continue;
+            }
+            let blank = src[at..]
+                .iter()
+                .take_while(|&&b| b == b' ' || b == b'\t')
+                .count();
+            let next = src.get(at + blank).copied();
+            if blank > 0 && next.is_some_and(|b| b == b'}' || b == b'_' || b.is_ascii_alphabetic())
+            {
+                src[at] = b'\n';
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+// Re-parse `src` while a recovery pass changes it: `extra` (such as the mask's
+// own) and the closing-brace separation above.
+fn recover(
+    parser: &mut Parser,
+    mut tree: Tree,
+    src: &mut [u8],
+    extra: impl Fn(Node, &mut [u8]) -> bool,
+) -> Option<Tree> {
     for _ in 0..4 {
-        if !mask::kotlin_lost(unsafe { ts_tree_root_node(tree.0) }, &mut masked) {
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        let lost = extra(root, src);
+        if !separate_closing_braces(root, src) && !lost {
             break;
         }
-        tree = parser.parse(&masked)?;
+        tree = parser.parse(src)?;
     }
+    Some(tree)
+}
+
+/// Every class member and function-body binding of a Kotlin file, in source
+/// order, or `None` when the file cannot be parsed: no members is then not
+/// known.
+pub(crate) fn read(path: &str, src: &[u8]) -> Option<Facts> {
+    let mut masked = mask::kotlin(src, path.ends_with(".kts"));
+    let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
+    let tree = parser.parse(&masked)?;
+    let tree = recover(&mut parser, tree, &mut masked, |root, m| {
+        mask::kotlin_lost(root, m)
+    })?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     let original = src;
     let src = &masked[..];
     let mut out = Vec::new();
+    let mut bindings = Vec::new();
     let mut collapsed = Vec::new();
     let mut stack = vec![(root, 0usize, None::<(usize, String)>)];
     while let Some((n, depth, enclosing)) = stack.pop() {
@@ -339,12 +632,11 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 class: usize::MAX,
                 owner: owner.clone(),
                 name,
-                lines: (line(src, n.start()), line(src, n.end())),
+                range: (n.start(), n.end()),
                 private: private(n, src),
                 property: false,
                 ty: None,
                 init: Init::None,
-                local: false,
                 binding: n.start(),
                 type_parameter: false,
                 class_decl: false,
@@ -373,12 +665,11 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 class: enclosing.as_ref().map_or(usize::MAX, |e| e.0),
                 owner: enclosing.as_ref().map_or_else(String::new, |e| e.1.clone()),
                 name: owner.clone(),
-                lines: (line(src, n.start()), line(src, n.end())),
+                range: (n.start(), n.end()),
                 private: false,
                 property: false,
                 ty: None,
                 init: Init::None,
-                local: false,
                 binding: n.start(),
                 type_parameter: false,
                 class_decl: true,
@@ -422,12 +713,11 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 class: n.start(),
                                 owner: owner.clone(),
                                 name: text(*name, src).to_owned(),
-                                lines: (line(src, p.start()), line(src, p.end())),
+                                range: (p.start(), p.end()),
                                 private: private(p, src),
                                 property: kids.iter().any(|c| c.ty() == b"binding_pattern_kind"),
                                 ty: kids.iter().find_map(|c| type_name(*c, src)),
                                 init: Init::None,
-                                local: false,
                                 binding: p.start(),
                                 type_parameter: false,
                                 class_decl: false,
@@ -466,7 +756,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                 class: n.start(),
                                 owner: owner.clone(),
                                 name: text(*name, src).to_owned(),
-                                lines: (line(src, p.start()), line(src, p.end())),
+                                range: (p.start(), p.end()),
                                 private: private(p, src),
                                 property: true,
                                 ty: decl_kids.iter().find_map(|c| type_name(*c, src)),
@@ -475,7 +765,6 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                                     (false, Some(v)) => init(v, src),
                                     (false, None) => Init::None,
                                 },
-                                local: false,
                                 binding: p.start(),
                                 type_parameter: false,
                                 class_decl: false,
@@ -488,43 +777,36 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 }
             }
         }
-        // A function-local declaration, or a `when (val x = ...)` subject.
-        if n.ty() == b"statements" || n.ty() == b"when_expression" {
-            for p in n
-                .all_children()
-                .into_iter()
-                .filter(|c| matches!(c.ty(), b"property_declaration" | b"when_subject"))
-            {
-                if let Some(m) = local(p, src) {
-                    out.push(m);
-                }
-            }
-        }
+        bindings_of(n, src, &mut bindings);
         for c in n.all_children() {
             stack.push((c, depth + 1, inside.clone()));
         }
     }
     unmasked_type_parameters(original, &collapsed, &mut out);
-    out.sort_by_key(|m| (m.lines.0, m.class));
-    Some(out)
+    out.sort_by_key(|m| (m.range.0, m.class));
+    bindings.sort_by_key(|b| (b.scope.0, b.at));
+    Some(Facts {
+        members: out,
+        bindings,
+    })
 }
 
 /// The property among `members` that a field symbol of that name, declared
-/// by a class named `owner` and spanning `lines`, is: same owner, and their
-/// spans overlap (a constructor property's symbol can start at its class
-/// header). Two candidates leave it unknown.
+/// by a class named `owner` and covering the bytes `range`, is: same owner,
+/// and their syntax nodes overlap (a constructor property's symbol can start
+/// at its class header). Two candidates leave it unknown.
 pub(crate) fn find<'m>(
     members: &'m [Member],
     owner: &str,
     name: &str,
-    lines: (usize, usize),
+    range: (usize, usize),
 ) -> Option<&'m Member> {
     let mut found = members.iter().filter(|m| {
         m.property
             && m.owner == owner
             && m.name == name
-            && m.lines.0 <= lines.1
-            && lines.0 <= m.lines.1
+            && m.range.0 < range.1.max(range.0 + 1)
+            && range.0 < m.range.1
     });
     match (found.next(), found.next()) {
         (Some(m), None) => Some(m),
@@ -532,84 +814,78 @@ pub(crate) fn find<'m>(
     }
 }
 
-/// The type parameters a class named `owner` spanning `lines` declares, by
-/// name, each with its bound (empty when it declares none).
-pub(crate) fn type_parameters(
-    members: &[Member],
-    owner: &str,
-    lines: (usize, usize),
-    start: usize,
-) -> std::collections::HashMap<String, String> {
-    scope_type_parameters(members, None, Some((owner, lines, start)))
+/// Where the declaration of a symbol named `name` spanning `start..end` sits
+/// in `src`: the first whole-word occurrence of its name, else its start.
+/// A symbol's range can open on modifiers or annotations before the node.
+pub(crate) fn anchor(src: &[u8], start: usize, end: usize, name: &str) -> usize {
+    let end = end.min(src.len());
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let name = name.as_bytes();
+    (start < end && !name.is_empty())
+        .then(|| {
+            (start..end.saturating_sub(name.len() - 1)).find(|&i| {
+                src[i..].starts_with(name)
+                    && (i == 0 || !word(src[i - 1]))
+                    && src.get(i + name.len()).is_none_or(|&b| !word(b))
+            })
+        })
+        .flatten()
+        .unwrap_or(start)
 }
 
-/// The declaration among `members` (filtered by `kind`) that a symbol
-/// starting at byte `start` and spanning `lines` is: the one starting at that
-/// byte, else the one spanning exactly those lines, else the innermost one
-/// containing them. A nested declaration of the same name never stands in
-/// for its enclosing one, nor the other way round.
+/// The declaration among `members` (filtered by `kind`) that a symbol whose
+/// syntax node starts at byte `start` is: the one starting there, else the
+/// innermost one whose node contains `at` (see `anchor`). A nested
+/// declaration of the same name never stands in for its enclosing one, nor
+/// the other way round.
 pub(crate) fn declaration<'m>(
     members: &'m [Member],
     kind: impl Fn(&Member) -> bool,
-    lines: (usize, usize),
     start: usize,
+    at: usize,
 ) -> Option<&'m Member> {
     let candidates = || members.iter().filter(|m| kind(m));
-    candidates()
-        .find(|m| m.binding == start)
-        .or_else(|| candidates().find(|m| m.lines == lines))
-        .or_else(|| {
-            candidates()
-                .filter(|m| m.lines.0 <= lines.0 && lines.1 <= m.lines.1)
-                .max_by_key(|m| m.binding)
-        })
+    candidates().find(|m| m.binding == start).or_else(|| {
+        candidates()
+            .filter(|m| m.range.0 <= at && at < m.range.1)
+            .max_by_key(|m| m.range.0)
+    })
 }
 
-/// The type parameters visible in a scope, by name with their bound (empty
-/// when unbounded), innermost first: a function's own (`function` is its
-/// name and lines), then those of its class (`class` is its name and lines),
-/// then each enclosing class's for as long as the class is `inner`. A
-/// nested class or object does not see an enclosing class's parameters.
-pub(crate) fn scope_type_parameters(
+/// The type parameters visible at byte `at`, by name with their bound
+/// (empty when unbounded), the innermost declaration first: read from the
+/// declarations whose syntax nodes contain `at`, from the innermost out. A
+/// function's or local class's enclosing declarations stay visible; a class
+/// nested in a class sees its enclosing class's parameters only when it is
+/// `inner`, and an object never does.
+pub(crate) fn type_parameters_at(
     members: &[Member],
-    function: Option<(&str, (usize, usize), usize)>,
-    class: Option<(&str, (usize, usize), usize)>,
+    at: usize,
 ) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
-    let mut add = |declaring: &dyn Fn(&Member) -> bool| {
-        for m in members.iter().filter(|m| m.type_parameter && declaring(m)) {
+    let mut enclosing: Vec<&Member> = members
+        .iter()
+        .filter(|m| (m.class_decl || m.function_decl) && m.range.0 <= at && at < m.range.1)
+        .collect();
+    enclosing.sort_by_key(|m| std::cmp::Reverse((m.range.0, m.range.1 - m.range.0)));
+    let mut blocked = false;
+    for (i, decl) in enclosing.iter().enumerate() {
+        if blocked && decl.class_decl {
+            break;
+        }
+        blocked = false;
+        for m in members
+            .iter()
+            .filter(|m| m.type_parameter && m.class == decl.binding)
+        {
             out.entry(m.name.clone())
                 .or_insert_with(|| m.ty.clone().unwrap_or_default());
         }
-    };
-    if let Some((name, lines, start)) = function {
-        let owner = format!("fun {name}");
-        if let Some(declaring) = declaration(
-            members,
-            |m| m.function_decl && m.owner == owner,
-            lines,
-            start,
-        ) {
-            let at = declaring.binding;
-            add(&|m: &Member| m.owner == owner && m.class == at);
+        // A class nested directly in a class cuts off the outer class's
+        // parameters unless it is `inner`; in a function it keeps them.
+        if decl.class_decl && !decl.inner {
+            blocked = enclosing.get(i + 1).is_some_and(|next| next.class_decl);
         }
-    }
-    let Some((name, lines, start)) = class else {
-        return out;
-    };
-    let mut current = declaration(members, |m| m.class_decl && m.name == name, lines, start);
-    for _ in 0..32 {
-        let Some(decl) = current else {
-            break;
-        };
-        let start = decl.binding;
-        add(&|m: &Member| m.class == start);
-        if !decl.inner {
-            break;
-        }
-        current = members
-            .iter()
-            .find(|m| m.class_decl && m.binding == decl.class);
     }
     out
 }
@@ -691,21 +967,60 @@ fn resolve(
     }
 }
 
+/// Test sources: `multi` with each top-level declaration joined onto one
+/// line, separated by `;` where Kotlin needs a separator, so every body sits
+/// on the line of its declaration.
+#[cfg(test)]
+pub(crate) fn one_line(multi: &str) -> String {
+    let mut out = String::new();
+    let mut one = String::new();
+    for line in multi.lines().filter(|l| !l.trim().is_empty()) {
+        // An unindented line other than a closing brace starts a declaration.
+        if !line.starts_with([' ', '\t', '}']) && !one.is_empty() {
+            out.push_str(one.trim());
+            out.push('\n');
+            one.clear();
+        }
+        let line = line.trim();
+        let joined = one.trim_end();
+        let separate = !(joined.is_empty()
+            || joined.ends_with(['{', '(', ','])
+            || joined.ends_with("->")
+            || line.starts_with(['}', ')']));
+        one = format!("{joined}{} {line}", if separate { ";" } else { "" });
+    }
+    out.push_str(one.trim());
+    out.push('\n');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // The bytes of the first occurrence of `needle` in `src`.
+    fn span(src: &[u8], needle: &str) -> (usize, usize) {
+        let start = src
+            .windows(needle.len())
+            .position(|w| w == needle.as_bytes())
+            .unwrap_or_else(|| panic!("{needle}"));
+        (start, start + needle.len())
+    }
+
     #[test]
     fn members_modifiers_types_and_initializers() {
         let src = b"open class Base(\n    private\n    val Hidden: Other,\n    protected val Fallback: Other,\n    Plain: Fallback\n) {\n    @Volatile private\n    var Body: Other = Other()\n    val Alias = Plain\n    val Obj = ui.Fallback\n    val Lazy by lazy { Other() }\n    val Getter get() = Other()\n    val Called = make()\n}\n";
-        let members = members("A.kt", src).unwrap();
+        let members = read("A.kt", src).unwrap().members;
         let none = |_: Option<&str>, _: &str| String::new();
         let get = |name: &str| members.iter().find(|m| m.name == name).unwrap();
         assert!(get("Hidden").private && get("Hidden").property);
         assert!(!get("Fallback").private);
         assert!(!get("Plain").property);
         assert!(get("Body").private, "modifiers on the line before the name");
-        assert_eq!(get("Body").lines, (7, 8));
+        assert_eq!(
+            get("Body").range,
+            (span(src, "@Volatile").0, span(src, "Other()").1)
+        );
         assert_eq!(resolved_type(&members, get("Body"), &none), "Other");
         // A bare name is the constructor parameter of that name first.
         assert_eq!(resolved_type(&members, get("Alias"), &none), "Fallback");
@@ -718,34 +1033,47 @@ mod tests {
                 "{unknown}"
             );
         }
-        let found = |owner: &str, name: &str, lines| find(&members, owner, name, lines);
+        let found =
+            |owner: &str, name: &str, needle| find(&members, owner, name, span(src, needle));
         assert_eq!(
-            found("Base", "Body", (7, 8)).map(|m| &m.name[..]),
+            found("Base", "Body", "var Body").map(|m| &m.name[..]),
             Some("Body")
         );
         assert_eq!(
-            found("Base", "Hidden", (1, 3)).map(|m| &m.name[..]),
+            found("Base", "Hidden", "open class Base(\n    private").map(|m| &m.name[..]),
             Some("Hidden")
         );
-        assert!(found("Other", "Body", (7, 8)).is_none(), "another owner");
-        assert!(found("Base", "Plain", (5, 5)).is_none(), "not a property");
+        assert!(
+            found("Other", "Body", "var Body").is_none(),
+            "another owner"
+        );
+        assert!(
+            found("Base", "Plain", "Plain: Fallback").is_none(),
+            "not a property"
+        );
     }
 
     #[test]
     fn one_line_classes_and_enum_bodies_keep_their_owner() {
         let src = b"class A(val Fallback: Other); class B(val Fallback: Third) {\n    fun f() = 1\n}\nenum class E { ONE; val Fallback: Other = Other() }\n";
-        let members = members("A.kt", src).unwrap();
+        let members = read("A.kt", src).unwrap().members;
         let none = |_: Option<&str>, _: &str| String::new();
-        let b = find(&members, "B", "Fallback", (1, 3)).unwrap();
+        let b = find(&members, "B", "Fallback", span(src, "val Fallback: Third")).unwrap();
         assert_eq!(resolved_type(&members, b, &none), "Third");
-        let e = find(&members, "E", "Fallback", (4, 4)).unwrap();
+        let e = find(
+            &members,
+            "E",
+            "Fallback",
+            span(src, "val Fallback: Other ="),
+        )
+        .unwrap();
         assert_eq!(resolved_type(&members, e, &none), "Other");
     }
 
     #[test]
     fn members_that_call_through_each_other_end_unknown() {
         let src = b"class C { val A = B.f(); val B = A.g(); val D = D.h(); fun m() = A.g() }\nclass E { val X = a.b.make(); val Y = Outer.Inner.make() }\n";
-        let members = members("A.kt", src).unwrap();
+        let members = read("A.kt", src).unwrap().members;
         let typed = |_: Option<&str>, n: &str| format!("T{n}");
         let get = |name: &str| members.iter().find(|m| m.name == name).unwrap();
         // The cycle is cut by the budget instead of overflowing the stack.
@@ -764,8 +1092,8 @@ mod tests {
     #[test]
     fn class_type_parameters_and_their_bounds_come_from_the_tree() {
         let src = b"class Box<in A : Other, B, C>(val x: Int) where C : Third {\n    val A = 1\n}\nclass Shelf<Fallback> { fun take(): Fallback = error(\"\") }\n";
-        let members = members("A.kt", src).unwrap();
-        let boxed = type_parameters(&members, "Box", (1, 3), usize::MAX);
+        let members = read("A.kt", src).unwrap().members;
+        let boxed = type_parameters_at(&members, span(src, "Box").0);
         assert_eq!(boxed.get("A").map(String::as_str), Some("Other"));
         assert_eq!(boxed.get("B").map(String::as_str), Some(""));
         assert_eq!(
@@ -773,42 +1101,110 @@ mod tests {
             Some("Third"),
             "where clause"
         );
-        let shelf = type_parameters(&members, "Shelf", (4, 4), usize::MAX);
+        let shelf = type_parameters_at(&members, span(src, "Shelf").0);
         assert_eq!(shelf.get("Fallback").map(String::as_str), Some(""));
         assert!(!shelf.contains_key("A"), "another class's");
         // A property named like a type parameter is still the property.
         let none = |_: Option<&str>, _: &str| String::new();
-        let a = find(&members, "Box", "A", (2, 2)).unwrap();
+        let a = find(&members, "Box", "A", span(src, "val A = 1")).unwrap();
         assert_eq!(resolved_type(&members, a, &none), "");
     }
 
+    fn layouts(multi: &str) -> [String; 2] {
+        [multi.to_owned(), one_line(multi)]
+    }
+
     #[test]
-    fn scope_walks_function_class_and_inner_enclosing_classes() {
-        let src = b"class Outer<A : Other, B> {\n    inner class In {\n        fun <B : Third> f() = 1\n    }\n    class Nested {\n        fun g() = 1\n    }\n}\n";
-        let members = members("A.kt", src).unwrap();
-        let inner = scope_type_parameters(
-            &members,
-            Some(("f", (3, 3), usize::MAX)),
-            Some(("In", (2, 4), usize::MAX)),
-        );
+    fn scope_comes_from_the_enclosing_declarations_in_either_layout() {
+        let multi = "class Outer<A : Other, B> {\n    inner class In {\n        fun <B : Third> f() = 1\n    }\n    class Nested {\n        fun g() = 1\n    }\n    object Obj {\n        fun o() = 1\n    }\n}\nfun <T : Other> top() {\n    class Local {\n        fun l() = 1\n    }\n}\n";
+        for src in layouts(multi) {
+            let src = src.as_bytes();
+            let members = read("A.kt", src).unwrap().members;
+            let at = |needle: &str| type_parameters_at(&members, span(src, needle).0);
+            let inner = at("f()");
+            assert_eq!(
+                inner.get("A").map(String::as_str),
+                Some("Other"),
+                "outer's, seen by inner"
+            );
+            assert_eq!(
+                inner.get("B").map(String::as_str),
+                Some("Third"),
+                "the function's first"
+            );
+            assert!(
+                at("g()").is_empty(),
+                "a nested class does not see the outer's"
+            );
+            assert!(at("o()").is_empty(), "nor does an object");
+            assert_eq!(
+                at("l()").get("T").map(String::as_str),
+                Some("Other"),
+                "a local class sees its function's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nested_body_closed_on_the_line_of_its_enclosing_body_parses() {
+        let src = b"class A<F : Other> { inner class B { fun s(F: F) = F.icon() } }\n";
+        let members = read("A.kt", src).unwrap().members;
+        for name in ["A", "B"] {
+            assert!(
+                members.iter().any(|m| m.class_decl && m.name == name),
+                "{name}"
+            );
+        }
         assert_eq!(
-            inner.get("A").map(String::as_str),
-            Some("Other"),
-            "outer's, seen by inner"
+            type_parameters_at(&members, span(src, "s(").0)
+                .get("F")
+                .map(String::as_str),
+            Some("Other")
         );
-        assert_eq!(
-            inner.get("B").map(String::as_str),
-            Some("Third"),
-            "the function's first"
-        );
-        let nested = scope_type_parameters(
-            &members,
-            Some(("g", (6, 6), usize::MAX)),
-            Some(("Nested", (5, 7), usize::MAX)),
-        );
-        assert!(
-            nested.is_empty(),
-            "a nested class does not see the outer's: {nested:?}"
-        );
+    }
+
+    #[test]
+    fn bindings_are_visible_where_the_tree_scopes_them() {
+        let multi = "fun f(A: Other) {\n    val B = Third()\n    val (C, D: Third) = pair\n    for (E in xs) {\n        E.icon()\n    }\n    try {\n    } catch (G: Ex) {\n        G.icon()\n    }\n    when (val H = make()) {\n        else -> H.icon()\n    }\n    xs.forEach { K: Other ->\n        K.icon()\n    }\n    xs.map {\n        it.icon()\n    }\n    fun top(): Third {\n        return Third()\n    }\n    fun <G> gen(): G = error()\n    fun bare() = Third()\n}\n";
+        for src in layouts(multi) {
+            let bytes = src.as_bytes();
+            let facts = read("A.kt", bytes).unwrap();
+            let get = |name: &str| {
+                facts
+                    .bindings
+                    .iter()
+                    .find(|b| b.name == name)
+                    .unwrap_or_else(|| panic!("{name} in {src}"))
+            };
+            let covers = |name: &str, needle: &str| {
+                let at = span(bytes, needle).0;
+                let b = get(name);
+                b.scope.0 <= at && at < b.scope.1
+            };
+            assert_eq!(get("A").kind, Kind::Parameter);
+            assert_eq!(get("A").ty.as_deref(), Some("Other"));
+            assert_eq!(get("B").init, Init::Constructor("Third".into()));
+            assert!(
+                !covers("B", "Third()"),
+                "its initializer reads the outer name"
+            );
+            assert!(covers("B", "pair"));
+            assert_eq!(get("D").kind, Kind::Destructured);
+            assert_eq!(get("D").ty.as_deref(), Some("Third"));
+            assert!(covers("E", "E.icon") && !covers("E", "try"));
+            assert!(covers("G", "G.icon") && !covers("G", "when"));
+            assert!(covers("H", "H.icon") && !covers("H", "make"));
+            assert!(covers("K", "K.icon") && !covers("K", "it.icon"));
+            assert!(covers("it", "it.icon"));
+            assert_eq!(get("top").kind, Kind::LocalFunction);
+            assert_eq!(get("top").ty.as_deref(), Some("Third"));
+            assert!(
+                !covers("top", "return Third"),
+                "visible after its declaration"
+            );
+            assert!(covers("top", "fun <G>"));
+            assert_eq!(get("gen").ty, None, "its own type parameter is no type");
+            assert_eq!(get("bare").ty, None, "no declared return type");
+        }
     }
 }

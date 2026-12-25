@@ -431,7 +431,13 @@ enum Generics<'a> {
     Unknown,
     Absent,
     Candidates(Option<HashSet<&'a [u8]>>),
-    Parsed(Option<HashSet<&'a [u8]>>, Vec<generics::Scope>),
+    // The scopes, and for Kotlin the class and function declarations of
+    // this trail's syntax-tree reader, read on first need.
+    Parsed(
+        Option<HashSet<&'a [u8]>>,
+        Vec<generics::Scope>,
+        Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+    ),
 }
 
 // A name the symbol's own declaration, or one enclosing it, binds as a type
@@ -466,13 +472,30 @@ fn type_parameter<'a>(
             } else {
                 scan().unwrap_or_default()
             };
-            *state = Generics::Parsed(names.take(), scopes);
+            *state = Generics::Parsed(names.take(), scopes, None);
         }
-        Generics::Parsed(names, _) if candidate(names) => {}
+        Generics::Parsed(names, _, _) if candidate(names) => {}
         _ => return false,
     }
-    let Generics::Parsed(_, scopes) = state else {
+    let Generics::Parsed(_, scopes, kotlin) = state else {
         return false;
+    };
+    // A Kotlin name is also a type parameter where a declaration whose
+    // syntax node contains the use binds it, as the tree reader reads it
+    // whatever the layout.
+    let kotlin = (f.language == "Kotlin")
+        .then(|| {
+            kotlin
+                .get_or_insert_with(|| {
+                    crate::syntax::kotlin_members::read(&f.path, &f.content).map(|f| f.members)
+                })
+                .as_deref()
+        })
+        .flatten();
+    let binds = |at: generics::At| {
+        generics::binds(scopes, at, name, assigned)
+            || matches!((kotlin, at), (Some(members), generics::At::Byte(b))
+                if crate::syntax::kotlin_members::type_parameters_at(members, b).contains_key(name))
     };
     // Each bare use of the name in `text` is a parameter only inside a scope
     // that binds it: in `func (b Box[Box])` the receiver's base type, and in
@@ -480,12 +503,10 @@ fn type_parameter<'a>(
     // type. Qualified uses are left to the caller.
     if let Some(uses) = source_uses(f, s, text, name) {
         if !uses.is_empty() {
-            return uses
-                .into_iter()
-                .all(|b| generics::binds(scopes, generics::At::Byte(b), name, assigned));
+            return uses.into_iter().all(|b| binds(generics::At::Byte(b)));
         }
     }
-    generics::binds(scopes, declared_at(f, s), name, assigned)
+    binds(declared_at(f, s))
 }
 
 // Where `s` is declared: its name within its source range, else its row.

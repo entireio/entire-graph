@@ -577,25 +577,25 @@ impl<'a> Calls<'a> {
         // their callback.
         if from.language == "Kotlin" {
             let names_type = |name: &str| self.named(name).any(is_type);
-            // The syntax tree's initializer for the local whose `val` sits at
-            // a file byte; the file is parsed only when a local is asked about.
-            let tree = |at: usize| {
-                idx.kotlin_members(self.source)?
-                    .iter()
-                    .find(|m| m.local && m.binding == at)
-                    .map(|m| m.init.clone())
-            };
             let call = |receiver: Option<&str>, name: &str| {
                 self.kotlin_call_type(idx, &from.file_path, &from.container_id, receiver, name)
             };
+            // The bindings the syntax tree scopes over this body; without a
+            // tree only the signature's parameters and the class's
+            // properties shadow.
+            let facts = idx.kotlin_facts(self.source);
+            let bindings = facts
+                .as_deref()
+                .map(|f| kotlin::visible(f, offset, stripped.len()))
+                .unwrap_or_default();
             vars.shadows = kotlin::shadows(
                 from,
                 &stripped,
+                offset,
+                &bindings,
                 &vars.methods,
                 &vars.properties,
                 names_type,
-                offset,
-                &tree,
                 &call,
             );
             // A type parameter named like a type is that parameter in its
@@ -605,28 +605,26 @@ impl<'a> Calls<'a> {
                     .find(|s| s.id == from.container_id)
             });
             // One scope for every type name a binding here is resolved by:
-            // the function's own type parameters, then its class's, then each
-            // enclosing class's while the class is `inner`, read from the
-            // syntax tree (signature text only for an unparsed file). A
-            // property resolved its type where it is declared, so only the
-            // class-level part applies to the class's own properties.
-            let class = container
-                .map(|c| {
-                    self.kotlin_class_type_parameters(idx, c)
-                        .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
-                        .unwrap_or_else(|| kotlin::type_parameters(&c.signature, true, names_type))
-                })
+            // the type parameters the syntax tree makes visible where the
+            // function is declared (its own, its class's, and each enclosing
+            // declaration's it sees). A property resolved its type where it
+            // is declared, so only the class-level part applies to the
+            // class's own properties.
+            let class: HashMap<String, String> = container
+                .and_then(|c| self.kotlin_class_type_parameters(idx, c))
+                .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
                 .unwrap_or_default();
             let function: HashMap<String, String> = self
                 .kotlin_scope_type_parameters(idx, from)
                 .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
-                .unwrap_or_else(|| {
-                    let mut all = kotlin::type_parameters(&from.signature, false, names_type);
-                    for (n, b) in &class {
-                        all.entry(n.clone()).or_insert_with(|| b.clone());
-                    }
-                    all
-                });
+                .unwrap_or_default();
+            // Without a tree nothing says which declaration binds a name: a
+            // binding that shadows is of unknown type, never a guess.
+            if facts.is_none() {
+                for s in vars.shadows.values_mut().flatten() {
+                    s.ty.clear();
+                }
+            }
             if !function.is_empty() || !class.is_empty() {
                 let own = |name: &str| {
                     idx.field_declaration(&from.container_id, name)

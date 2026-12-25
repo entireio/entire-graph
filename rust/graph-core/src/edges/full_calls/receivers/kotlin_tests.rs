@@ -15,6 +15,22 @@ fn relations(sources: &[(&str, &str)]) -> Vec<String> {
 
 /// CALLS and type-use relations, with each symbol id's qualified name.
 fn records(sources: &[(&str, &str)]) -> (Vec<Relation>, HashMap<String, String>) {
+    records_of(sources, true)
+}
+
+/// `relations`, for a source the file parse reports syntax errors in, as it
+/// does for some bodies closed on the line of their declaration.
+fn relations_despite_errors(sources: &[(&str, &str)]) -> Vec<String> {
+    let (all, names) = records_of(sources, false);
+    let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    all.iter()
+        .map(|r| format!("{} {} -> {}", r.kind, name(&r.from_id), name(&r.to_id)))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn records_of(sources: &[(&str, &str)], strict: bool) -> (Vec<Relation>, HashMap<String, String>) {
     let files = sources
         .iter()
         .map(|&(path, text)| File {
@@ -36,7 +52,7 @@ fn records(sources: &[(&str, &str)]) -> (Vec<Relation>, HashMap<String, String>)
         ..Default::default()
     };
     crate::populate_with_options(&mut inv, 1, false);
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(!strict || inv.failures.is_empty(), "{:?}", inv.failures);
     let names = inv
         .files
         .iter()
@@ -257,17 +273,19 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
         ..Default::default()
     };
     let block = "fun f() { Fallback.icon(); for (x in \u{e9}";
+    let facts = crate::syntax::kotlin_members::read("A.kt", block.as_bytes()).unwrap_or_default();
+    let visible = super::kotlin::visible(&facts, 0, block.len());
     let shadows = super::kotlin::shadows(
         &from,
         block,
+        0,
+        &visible,
         &Default::default(),
         &Default::default(),
         |_| true,
-        0,
-        &|_| None,
         &|_, _| String::new(),
     );
-    assert!(shadows.is_empty());
+    assert!(shadows.get("Fallback").is_none());
 }
 
 #[test]
@@ -906,4 +924,163 @@ fn a_factory_is_the_one_kotlin_sees_not_a_namesake_in_another_package() {
     assert_eq!(icons("named"), ["CALLS named -> Thing.icon"]);
     assert_eq!(icons("starred"), ["CALLS starred -> Third.icon"]);
     assert_eq!(icons("unseen"), Vec::<&str>::new());
+}
+
+#[test]
+fn every_binding_kind_resolves_alike_in_either_layout() {
+    let multi = "package ui
+object Fallback { fun icon() = 1 }
+class Other { fun icon() = 2 }
+class Third { fun icon() = 3 }
+fun top(): Other = Other()
+fun param(Fallback: Other) = Fallback.icon()
+fun local(): Int {
+    val Fallback = Other()
+    return Fallback.icon()
+}
+fun destructured(pair: Any): Int {
+    val (Fallback: Third, b) = pair
+    return Fallback.icon()
+}
+fun untyped(pair: Any): Int {
+    val (Fallback, b) = pair
+    return Fallback.icon()
+}
+fun lambda(xs: List<Other>) {
+    xs.forEach { Fallback: Other ->
+        Fallback.icon()
+    }
+}
+fun caught() {
+    try {
+    } catch (Fallback: Third) {
+        Fallback.icon()
+    }
+}
+fun loop(xs: List<Other>) {
+    for (Fallback: Other in xs) {
+        Fallback.icon()
+    }
+}
+fun subject() {
+    when (val Fallback = Third()) {
+        else -> Fallback.icon()
+    }
+}
+class P(val Fallback: Other) {
+    fun p() = Fallback.icon()
+}
+class Q {
+    val Fallback: Third = Third()
+    fun q() = Fallback.icon()
+}
+class Inner<Fallback : Other> {
+    inner class In {
+        fun s(Fallback: Fallback) = Fallback.icon()
+    }
+}
+class Outer<Fallback : Other> {
+    class Nested {
+        fun n(Fallback: Fallback) = Fallback.icon()
+    }
+}
+fun <Fallback : Third> generic(Fallback: Fallback) = Fallback.icon()
+fun localFactory(): Int {
+    fun top(): Third {
+        return Third()
+    }
+    val Fallback = top()
+    return Fallback.icon()
+}
+fun nestedFactory(flag: Boolean): Int {
+    if (flag) {
+        fun top(): Third {
+            return Third()
+        }
+        val Fallback = top()
+        return Fallback.icon()
+    }
+    return 0
+}
+fun untypedFactory(): Int {
+    fun top() = Third()
+    val Fallback = top()
+    return Fallback.icon()
+}
+fun laterFactory(): Int {
+    val Fallback = top()
+    fun top(): Third {
+        return Third()
+    }
+    return Fallback.icon()
+}
+fun topFactory(): Int {
+    val Fallback = top()
+    return Fallback.icon()
+}
+fun control() = Fallback.icon()
+";
+    let one = crate::syntax::kotlin_members::one_line(multi);
+    // The edges a binding decides: calls of `icon` and uses of the object
+    // as a type. The file parse can lose other symbols on a line it cannot
+    // read, which is not this resolution's to change.
+    let decided = |all: Vec<String>| {
+        all.into_iter()
+            .filter(|r| r.contains(".icon") || r.ends_with("-> Fallback"))
+            .collect::<Vec<_>>()
+    };
+    let multi_edges = decided(relations(&[("A.kt", multi)]));
+    let one_edges = decided(relations_despite_errors(&[("A.kt", &one)]));
+    assert_eq!(one_edges, multi_edges, "{one}");
+    for edges in [&multi_edges, &one_edges] {
+        let icons = |caller: &str| {
+            from(edges, caller)
+                .into_iter()
+                .filter(|r| r.starts_with("CALLS "))
+                .collect::<Vec<_>>()
+        };
+        for (caller, ty) in [
+            ("param", "Other"),
+            ("local", "Other"),
+            ("destructured", "Third"),
+            ("lambda", "Other"),
+            ("caught", "Third"),
+            ("loop", "Other"),
+            ("subject", "Third"),
+            ("P.p", "Other"),
+            ("Q.q", "Third"),
+            ("In.s", "Other"),
+            ("generic", "Third"),
+            // A local function of an enclosing block declared before the
+            // call decides, at any depth; declared after it, the top-level
+            // one does.
+            ("localFactory", "Third"),
+            ("nestedFactory", "Third"),
+            ("laterFactory", "Other"),
+            ("topFactory", "Other"),
+            // A nested class does not see the outer class's parameter: the
+            // object, as is the unshadowed control.
+            ("Nested.n", "Fallback"),
+            ("control", "Fallback"),
+        ] {
+            assert_eq!(
+                icons(caller),
+                [format!("CALLS {caller} -> {ty}.icon")],
+                "{caller}"
+            );
+        }
+        // Shadowed with no known type: no edge, never the object.
+        for caller in ["untyped", "untypedFactory"] {
+            assert_eq!(icons(caller), Vec::<&str>::new(), "{caller}");
+        }
+        // A type parameter is no use of the object.
+        for caller in ["In.s", "generic"] {
+            assert_eq!(
+                from(edges, caller).len(),
+                1,
+                "{caller}: {:?}",
+                from(edges, caller)
+            );
+        }
+    }
 }

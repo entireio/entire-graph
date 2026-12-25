@@ -39,33 +39,29 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
-    // Kotlin class members read from each file's syntax tree, parsed once
-    // and only for files whose type-named properties are asked about.
-    kotlin_members: std::sync::Mutex<
-        HashMap<String, std::sync::Arc<Vec<crate::syntax::kotlin_members::Member>>>,
-    >,
+    // Kotlin class members and function-body bindings read from each file's
+    // syntax tree, parsed once and only for files that are asked about.
+    kotlin_facts:
+        std::sync::Mutex<HashMap<String, std::sync::Arc<crate::syntax::kotlin_members::Facts>>>,
 }
 
 impl Index<'_> {
     // A file that fails to parse is not cached, so it is never read as one
     // without members.
-    fn kotlin_members(
+    fn kotlin_facts(
         &self,
         file: &File,
-    ) -> Option<std::sync::Arc<Vec<crate::syntax::kotlin_members::Member>>> {
-        let mut cache = self
-            .kotlin_members
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(members) = cache.get(&file.path) {
-            return Some(members.clone());
+    ) -> Option<std::sync::Arc<crate::syntax::kotlin_members::Facts>> {
+        let mut cache = self.kotlin_facts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(facts) = cache.get(&file.path) {
+            return Some(facts.clone());
         }
-        let members = std::sync::Arc::new(crate::syntax::kotlin_members::members(
+        let facts = std::sync::Arc::new(crate::syntax::kotlin_members::read(
             &file.path,
             &file.content,
         )?);
-        cache.insert(file.path.clone(), members.clone());
-        Some(members)
+        cache.insert(file.path.clone(), facts.clone());
+        Some(facts)
     }
 }
 
@@ -171,7 +167,7 @@ impl Calls<'_> {
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
-                self.direct(from, block, offset, emit);
+                self.direct(Some(index), from, block, offset, emit);
             }
         };
         let Some(from) = from else {
@@ -408,6 +404,7 @@ impl Calls<'_> {
 
     fn direct(
         &self,
+        index: Option<&Index<'_>>,
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
@@ -458,15 +455,20 @@ impl Calls<'_> {
             if lang == "Kotlin" && !names.is_empty() {
                 let params =
                     signature::kotlin_parameters(signature::parameter_list(&from.signature));
-                let locals: HashSet<&str> = re!(r"\b(?:val|var)\s+([A-Za-z_]\w*)")
-                    .captures_iter(block)
-                    .map(|c| c.get(1).unwrap().as_str())
-                    .collect();
+                let facts = index.and_then(|idx| idx.kotlin_facts(self.source));
+                let visible = facts
+                    .as_deref()
+                    .map(|f| receivers::kotlin::visible(f, offset, block.len()))
+                    .unwrap_or_default();
                 let bound: Vec<&str> = names
                     .keys()
                     .copied()
                     .filter(|name| {
-                        (params.iter().any(|p| p.1 == *name) || locals.contains(name))
+                        (params.iter().any(|p| p.1 == *name)
+                            || visible.iter().any(|b| {
+                                b.name == *name
+                                    && b.kind != crate::syntax::kotlin_members::Kind::LocalFunction
+                            }))
                             && self
                                 .global
                                 .get(*name)
@@ -479,11 +481,11 @@ impl Calls<'_> {
                     let shadows = receivers::kotlin::shadows(
                         from,
                         &masked,
+                        offset,
+                        &visible,
                         &Default::default(),
                         &Default::default(),
                         |name| bound.contains(&name),
-                        0,
-                        &|_| None,
                         &|_, _| String::new(),
                     );
                     for name in bound {
