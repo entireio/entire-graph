@@ -751,57 +751,20 @@ impl<'p, 'a> Pass<'p, 'a> {
     // A field's declared type relates the type that holds the field.
     fn field(&mut self, holder: &'a Symbol, s: &'a Symbol, emit: &mut dyn FnMut(Relation)) {
         let at = name_offset(self.f, s);
+        // A qualified type keeps its qualifier and resolves directly (an
+        // import binding, a Java or C# namespace, a Rust module, a JS module)
+        // or not at all, never by its leaf to a same-named type elsewhere.
         let names = match s.language.as_str() {
-            // The declared type read from the parse tree. A Go qualifier
-            // always names an imported package, so `other.Customer` resolves
-            // through that import, never to a local Customer.
-            "Go" => {
+            // The declared type read from the parse tree.
+            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" => {
                 let mut names = Vec::new();
                 for t in self.declared_types(s) {
                     names.extend(type_paths(t));
                 }
                 names
             }
-            // A JavaScript or TypeScript path through an import,
-            // `ns.Customer`, names that module's member; any other path its
-            // leaf.
-            "JavaScript" | "TypeScript" | "Vue" => {
-                let mut names = Vec::new();
-                for t in self.declared_types(s) {
-                    // A path through no import, such as a local namespace,
-                    // is not resolved: no edge rather than a leaf namesake.
-                    for path in type_paths(t) {
-                        let root = path.split(['.', ':', '\\']).next().unwrap().trim();
-                        let leaf = path.rsplit(['.', ':', '\\']).next().unwrap().trim();
-                        if root == leaf {
-                            names.push(leaf);
-                        } else if self.bindings().contains_key(root) {
-                            names.push(path);
-                        }
-                    }
-                }
-                names
-            }
-            // A qualified Java or C# type keeps its qualifier: it resolves
-            // through an import of its root or not at all, never by its leaf
-            // to a same-named type elsewhere.
-            "Java" | "C#" => {
-                let mut names = Vec::new();
-                for t in self.declared_types(s) {
-                    names.extend(type_paths(t));
-                }
-                names
-            }
-            // A Rust path resolves through the module its prefix names
-            // (crate::, self::, super:: or a declared child module) or a `use`
-            // of its root, or not at all.
-            "Rust" => match s.signature.trim().split_once(char::is_whitespace) {
-                Some((_, ty)) => type_paths(ty),
-                None => return,
-            },
+            // Other languages read the type from the signature.
             _ => match s.signature.trim().split_once(char::is_whitespace) {
-                // A qualified type keeps its qualifier, resolved directly or
-                // not at all.
                 Some((_, ty)) => type_paths(ty),
                 None => return,
             },
@@ -861,10 +824,14 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 }
             }
-            // Python class-body annotations and Scala fields and class
-            // parameters come from the parse tree. A qualified type resolves
-            // through an import of its root or not at all.
-            "Python" | "Scala" => {
+            // Members read from the parse tree: Python class-body
+            // annotations, Scala fields and class parameters, Dart fields, and
+            // the payloads of Rust tuple structs and enum variants. A
+            // qualified type resolves directly or not at all.
+            "Python" | "Scala" | "Dart" | "Rust" => {
+                if s.language == "Rust" && !matches!(s.kind.as_str(), "struct" | "enum") {
+                    return;
+                }
                 let scope = Symbol {
                     id: String::new(),
                     ..s.clone()
@@ -874,39 +841,6 @@ impl<'p, 'a> Pass<'p, 'a> {
                     for path in type_paths(t) {
                         if seen.insert(path) {
                             self.hold(s, &scope, path, at, emit);
-                        }
-                    }
-                }
-                return;
-            }
-            "Dart" => {
-                let scope = Symbol {
-                    id: String::new(),
-                    ..s.clone()
-                };
-                let mut seen = HashSet::new();
-                for (at, t) in self.declared_type_spans(s) {
-                    for name in type_paths(t) {
-                        if seen.insert(name) {
-                            self.hold(s, &scope, name, at, emit);
-                        }
-                    }
-                }
-                return;
-            }
-            "Rust" => {
-                if matches!(s.kind.as_str(), "struct" | "enum") {
-                    let scope = Symbol {
-                        id: String::new(),
-                        ..s.clone()
-                    };
-                    let mut seen = HashSet::new();
-                    for (at, t) in self.declared_type_spans(s) {
-                        // A path resolves through the module its prefix names or a `use` of its root, or not at all.
-                        for name in type_paths(t) {
-                            if seen.insert(name) {
-                                self.hold(s, &scope, name, at, emit);
-                            }
                         }
                     }
                 }

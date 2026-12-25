@@ -502,7 +502,6 @@ fn declared_at(f: &File, s: &Symbol) -> generics::At {
     }
 }
 
-// The type parameter scopes of `f`, parsed only when `name` can be one.
 // The parsed type-parameter scopes of `f`, and its Kotlin member cache, when
 // `name` may be a type parameter there.
 #[allow(clippy::type_complexity)]
