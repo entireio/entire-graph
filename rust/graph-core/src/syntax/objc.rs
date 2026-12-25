@@ -214,47 +214,61 @@ pub(crate) fn swift_selector(decl: &[u8], implicit: bool) -> Option<(String, boo
         String::from_utf8_lossy(trim(name.text(&src))).into_owned()
     };
     // A base name whose last camel-case word is a preposition, as in
-    // `moveTo(x:)`, follows another rule.
+    // `moveTo(x:)`, follows another rule when the first label is not `_`.
     let tail = base
         .rfind(|c: char| c.is_ascii_uppercase())
         .map_or("", |i| &base[i..]);
-    if preposition(tail) {
-        return None;
-    }
-    let mut selector = base;
-    let mut params = 0;
+    let mut parts: Vec<String> = Vec::new();
+    // Whether the last parameter is a closure, and one that may be optional.
+    let mut closure = (false, false);
     for param in tokens.iter().filter(|t| t.ty() == b"parameter") {
-        let names: Vec<_> = param
-            .children()
-            .into_iter()
+        let children = param.children();
+        let names: Vec<_> = children
+            .iter()
             .filter(|c| c.ty() == b"simple_identifier")
             .collect();
         let label = String::from_utf8_lossy(trim(names.first()?.text(&src))).into_owned();
+        closure = (
+            children.iter().any(|c| c.ty() == b"function_type"),
+            children.iter().any(|c| c.ty() == b"optional_type"),
+        );
         if label == "_" {
-            selector.push(':');
-        } else if params == 0 {
-            if preposition(&label) {
+            parts.push(if parts.is_empty() {
+                format!("{base}:")
+            } else {
+                ":".to_owned()
+            });
+        } else if parts.is_empty() {
+            if preposition(&label) || preposition(tail) {
                 return None;
             }
             let mut chars = label.chars();
             let head = chars.next()?;
-            selector.push_str("With");
-            selector.extend(head.to_uppercase());
-            selector.push_str(chars.as_str());
-            selector.push(':');
+            parts.push(format!(
+                "{base}With{}{}:",
+                head.to_uppercase(),
+                chars.as_str()
+            ));
         } else {
-            selector.push_str(&label);
-            selector.push(':');
+            parts.push(format!("{label}:"));
         }
-        params += 1;
     }
     if throws {
-        selector.push_str(if params == 0 {
-            "AndReturnError:"
-        } else {
-            "error:"
-        });
+        // The error part goes before a trailing closure. Where that closure
+        // is the only parameter, or may be an optional, the rule is not
+        // derived here.
+        match (parts.len(), closure) {
+            (0, _) => parts.push(format!("{base}AndReturnError:")),
+            (_, (false, false)) => parts.push("error:".to_owned()),
+            (n, (true, false)) if n > 1 => parts.insert(n - 1, "error:".to_owned()),
+            _ => return None,
+        }
     }
+    let selector = if parts.is_empty() {
+        base
+    } else {
+        parts.concat()
+    };
     Some((selector, class_side))
 }
 

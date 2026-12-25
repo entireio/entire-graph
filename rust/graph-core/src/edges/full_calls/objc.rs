@@ -597,6 +597,7 @@ void after(Worker *item, int n) { switch (n) { case 0: { Wrong *item = nil; } } 
     @objc func t() throws {}
     @objc(fetch:error:) func fetch(_ a: Int) throws {}
     @objc func wait() async {}
+    @objc func signIn() {}
 }
 class Hidden: NSObject {
     func reload() {}
@@ -617,6 +618,7 @@ class Hidden: NSObject {
     [s reload];
     [s fetch:1 error:e];
     [s tAndReturnError:e];
+    [s signIn];
 }
 void wrong(Bridge *s, Hidden *h, NSError **e) {
     [s run:1 with:2];
@@ -645,6 +647,7 @@ void wrong(Bridge *s, Hidden *h, NSError **e) {
                 ("sends", "Bridge.reload"),
                 ("sends", "Bridge.fetch"),
                 ("sends", "Bridge.t"),
+                ("sends", "Bridge.signIn"),
             ])
         );
     }
@@ -714,6 +717,24 @@ void wrong(Bridge *b, Plain *p) { [b load:1]; [b secret]; [p reload]; }
         assert_eq!(selector("@objc func move(to x: Int) {}"), None);
         assert_eq!(selector("@objc func update(with x: Int) {}"), None);
         assert_eq!(selector("@objc func moveTo(x: Int) {}"), None);
+        // Without a first label the base name is kept as written.
+        assert_eq!(
+            selector("@objc func signIn() {}"),
+            Some(("signIn".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func scrollTo(_ x: Int) {}"),
+            Some(("scrollTo:".into(), false))
+        );
+        // A throwing method's error part goes before a trailing closure.
+        assert_eq!(
+            selector("@objc func run(_ value: Int, completion: @escaping () -> Void) throws {}"),
+            Some(("run:error:completion:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func go(_ c: @escaping () -> Void) throws {}"),
+            None
+        );
         assert_eq!(
             selector("@objc func reloadData(x: Int) {}"),
             Some(("reloadDataWithX:".into(), false))
