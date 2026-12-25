@@ -1,0 +1,12 @@
+<task-notification>
+<task-id>bql4n7fqq</task-id>
+<tool-use-id>toolu_018UQa3bigeFHzN5Hrw2FhHY</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/b2672179-2540-4726-8291-32b80ed7c595/tasks/bql4n7fqq.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3496 (head d14fc9a8). The reviewer confirmed the workflow fully pinned (all six SHAs checked) and found two LOW gaps in the new pin check, both required: 01MANS4HY53N: a `uses:` written inside a flow mapping (`- {uses: actions/checkout@v7}`) passes today; 01MANS4KMZP8: `docker://` references are exempted unchecked (`docker://alpine:latest` passes): accept `docker://` only with an `@sha256:` digest. Do not patch two regex cases: parse the workflow as YAML (the repo already uses Python in CI scripts; use a real YAML parser if one is available to the job without a network install, otherwise say what you used and why it is complete) and check every `uses` value wherever it appears (steps in block or flow style, job-level `uses` for reusable workflows, quoted values, anchors/aliases), plus `container.image` and `services.*.image` (digest required). Extend the test script with each form. Resolve both findings naming the commit. Stay until green (all checks passed, 0 open findings, three gating agents false, no conflict).
+Report (at most 5 lines): RESULT; head; how the check reads the workflow now; findings; the three gating agent rows.
