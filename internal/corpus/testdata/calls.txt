@@ -1,0 +1,452 @@
+cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
++ Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go
++ Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report
++ Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:method:Foo.go
++ Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go
++ Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go
+
+cases/kotlin-lambda Kotlin lambda parameters and receiver scopes take precedence over Host members
+- Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle
+- Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle
+
+cases/py-class-method A Python workspace alias selects Workspace.open and excludes Door.open
+- Python:aliased.py:function:aliased -> Python:ws.py:method:Door.open
++ Python:aliased.py:function:aliased -> Python:ws.py:method:Workspace.open
++ Python:control.py:function:control -> Python:ws.py:method:Workspace.open
+
+cases/py-free-function Python class method and cls calls select the method despite a homonymous free function
+- Python:use.py:function:a -> Python:svc.py:function:variables_manquantes
++ Python:svc.py:method:SearchIndexService.inner -> Python:svc.py:method:SearchIndexService.variables_manquantes
++ Python:use.py:function:a -> Python:svc.py:method:SearchIndexService.variables_manquantes
++ Python:use.py:function:b -> Python:svc.py:method:SearchIndexService.stat
+
+cases/py-inherited-method Python finds an inherited method on a newly constructed child
++ Python:shapes.py:function:use_child -> Python:shapes.py:method:Base.run
+
+cases/ruby-superclass Ruby resolves calls to inherited methods alongside mixed-in methods
++ Ruby:a.rb:method:Kid.run -> Ruby:a.rb:method:Base.go
+
+cases/swift Swift resolves Self and stored-property receivers to the declared type
++ Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget
++ Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target
++ Swift:Sources/Demo/Engine.swift:method:Caller.d_staticProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target
+
+cases/top-level-calls Python and Ruby module calls at file scope have file callers
++ file:toplevel.py -> Python:widget.py:function:tally
++ file:toplevel.rb -> Ruby:widget.rb:method:Widget.tally
+
+cases/ts-static-block A TypeScript static block calls the imported boot function on behalf of its class
++ TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
++ TypeScript:c.ts:field:C.x -> TypeScript:h.ts:function:mk
+
+corpus/case-0038 Clojure resolves a qualified helper through its namespace alias
++ Clojure:src/app/core.clj:function:run -> Clojure:src/app/b.clj:function:helper
+
+corpus/case-0101 Zsh resolves helpers from a sourced sibling script
++ Zsh:main.zsh:function:run -> Zsh:lib.zsh:function:helper
+
+corpus/case-0140 Python associates each call to inner with the declaration in that test
++ Python:m.py:function:test_gamma_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a
++ Python:m.py:function:test_delta_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2
++ Python:m.py:function:test_alpha_scope -> Python:m.py:function:run_with_guard
++ Python:m.py:function:test_beta_scope -> Python:m.py:function:run_with_guard
+
+corpus/case-0146 Clojure function parameters and let bindings shadow namespace functions
+- Clojure:src/app/core.clj:function:shadow -> Clojure:src/app/util.clj:function:helper
+- Clojure:src/app/core.clj:function:let-shadow -> Clojure:src/app/core.clj:function:local-fn
++ Clojure:src/app/core.clj:function:run2 -> Clojure:src/app/util.clj:function:other-helper
+
+corpus/case-0187 A JavaScript alias of this retains the enclosing receiver
++ JavaScript:a.js:method:K.e_vm -> JavaScript:a.js:method:K.h
++ JavaScript:a.js:method:K.a_self -> JavaScript:a.js:method:K.h
++ JavaScript:a.js:method:K.b_that -> JavaScript:a.js:method:K.h
++ JavaScript:a.js:method:K.c_this -> JavaScript:a.js:method:K.h
+
+corpus/case-0209 C# resolves a static call on a constructed generic type
++ C#:a.cs:method:User.A -> C#:a.cs:method:Bag.Make
+
+corpus/case-0220 PHP group imports expose aliased and unaliased functions
++ PHP:a.php:function:main -> PHP:helpers.php:function:title
+
+corpus/case-0272 Java resolves enum calls through a package-qualified constant
++ Java:Main.java:method:Main.valid -> Java:pkg/Status.java:method:Status.log
++ Java:Main.java:method:Main.imported -> Java:pkg/Status.java:method:Status.log
++ Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:method:Status.log
+
+corpus/case-0274 Java resolves qualified enum constants alongside imported names, locals and parameters
++ Java:Main.java:method:Main.valid -> Java:pkg/Status.java:method:Status.log
++ Java:Main.java:method:Main.imported -> Java:pkg/Status.java:method:Status.log
++ Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:method:Status.log
++ Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:method:Status.log
+
+corpus/case-0277 A Kotlin callback parameter shadows the member for bare calls only
+- Kotlin:Widget.kt:method:Widget.viaParam -> Kotlin:Widget.kt:method:Widget.render
++ Kotlin:Widget.kt:method:Widget.viaMember -> Kotlin:Widget.kt:method:Widget.render
++ Kotlin:Widget.kt:method:Widget.viaThis -> Kotlin:Widget.kt:method:Widget.render
+
+corpus/case-0281 Rust resolves new on a local type and at the start of a method chain
++ Rust:src/lib.rs:function:make_baz -> Rust:src/lib.rs:method:Baz.new
++ Rust:src/lib.rs:function:chain -> Rust:src/lib.rs:method:Foo.new
+
+corpus/case-0344 TypeScript distinguishes a field named Host from a separate Host receiver
+- TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame
++ TypeScript:conn.ts:method:Conn.disconnect -> TypeScript:room.ts:method:GameRoom.endGame
++ TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:Host.endGame
+
+corpus/case-0372 Perl resolves a package-local subroutine alongside inherited methods
++ Perl:main.pl:function:main -> Perl:main.pl:function:local_sub
+
+corpus/case-0373 Perl distinguishes local_sub from local_sub2 on a subclass
++ Perl:lib/Kid.pm:function:Kid.run -> Perl:lib/Kid.pm:function:Kid.local_sub exact
+
+corpus/case-0401 Python parameters shadow imported classes in method calls
+- Python:app.py:function:f -> Python:models.py:method:User.save
++ Python:app.py:function:real_cls -> Python:models.py:method:User.save
++ Python:app.py:function:real -> Python:config.py:function:get
+
+corpus/case-0425 An Objective-C header prototype declares a function without calling it
+- file:Animal.h -> Objective-C:Animal.m:function:helper
+
+corpus/case-0435 C keeps calls after a complete conditional compilation block
++ C:f.c:function:f -> C:f.c:function:after
++ C:f.c:function:f -> C:f.c:function:a
++ C:f.c:function:f -> C:f.c:function:b
++ C:f.c:function:f -> C:f.c:function:c
+
+corpus/case-0456 TypeScript resolves imported functions declared in a relative declaration file
++ TypeScript:src/rel.ts:function:go -> TypeScript:src/types/api.d.ts:function:fetchUser
+
+corpus/case-0467 Rust dependency paths disambiguate same-named functions in different crates
+- Rust:ctl/src/lib.rs:function:a -> Rust:cache/src/lib.rs:function:connect
++ Rust:ctl/src/lib.rs:function:a -> Rust:storage/src/lib.rs:function:connect
+
+corpus/case-0475 A C function prototype in an Objective-C header produces no file call
+- file:ToolEvent.h -> Objective-C:ToolEvent.m:function:helper_c
+
+corpus/case-0497 C++ lambda shadowing leaves ordinary calls in the same function resolvable
+- C++:a.cpp:function:caller -> C++:a.cpp:function:process
++ C++:a.cpp:function:caller -> C++:a.cpp:function:real exact
++ C++:a.cpp:function:control -> C++:a.cpp:function:process
+
+corpus/case-0498 C++ handles shadowing in one translation unit and ordinary calls in another
+- C++:lam.cpp:function:lamcaller -> C++:lam.cpp:function:process
++ C++:a.cpp:function:caller -> C++:a.cpp:function:real exact
++ C++:control.cpp:function:callerc -> C++:control.cpp:function:real2
+
+corpus/case-0538 C# delegate fields shadow unrelated methods with matching names
+- C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause
+- C#:A.cs:method:U.Go -> C#:B.cs:method:Far.Delegate
+
+corpus/case-0539 C# binds bare delegate invocations to the enclosing field
+- C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause
+- C#:A.cs:method:V.Go -> C#:A.cs:method:Own.Pause
+
+corpus/case-0551 C# object creation cannot call unrelated methods named for the type
+- C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.List
+- C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.WaitForSeconds
+
+corpus/case-0555 C# selects the one-argument overload for a single argument
+- C#:A.cs:method:P.OneArg -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d
++ C#:A.cs:method:P.OneArg -> C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2
+
+corpus/case-0563 C# explicit implementations of different interfaces are independent
+- C#:A.cs:method:C.Get#sig:64be123f119cb2bf -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0
+
+corpus/case-0572 C++ resolves a qualified pointer receiver within its namespace
+- C++:liba/use.cc:function:use_conn -> C++:liba/aaa_other.cc:method:Conn.close#sig:ef2c267c11d1d3ab
++ C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab
+
+corpus/case-0574 C++ qualified calls exclude the sibling namespace and prototype-only edges
+- C++:main.cpp:function:run -> C++:util.cpp:function:greet#sig:dfc0d014449def75#2
+- file:util.h -> C++:util.cpp:function:greet#sig:dfc0d014449def75#2
+
+corpus/case-0622 Elixir grouped aliases expose each named module
++ Elixir:lib/brace.ex:method:Brace.call -> Elixir:lib/foo/bar.ex:method:Foo.Bar.run
++ Elixir:lib/brace.ex:method:Brace.call -> Elixir:lib/foo/baz.ex:method:Foo.Baz.go
+
+corpus/case-0627 Elixir import scopes and migration DSL calls exclude unrelated local helpers
+- Elixir:lib/other.ex:method:Other.go -> Elixir:lib/helpers.ex:method:Helpers.fmt
+- Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change -> Elixir:lib/core_components.ex:method:CoreComponents.table
+
+corpus/case-0628 Elixir imports stay inside the declaring module and preserve nested ownership
+- Elixir:lib/pair.ex:method:Sibling.go -> Elixir:lib/helpers.ex:method:Helpers.fmt
+- Elixir:lib/pair.ex:module:Importer -> Elixir:lib/pair.ex:method:Nested.inner
+
+corpus/case-0630 Go standard-library context and fmt calls exclude local namesakes
+- Go:main.go:function:main -> Go:context.go:function:Background
+- Go:main.go:function:main -> Go:fmt/fmt.go:function:Println
+
+corpus/case-0631 Go resolves a standard-library import ahead of an unrelated local package
+- Go:main.go:function:main -> Go:other/context.go:function:Background
+
+corpus/case-0636 Elixir retains exclamation marks and question marks in local function calls
++ Elixir:lib/foo.ex:method:Foo.caller -> Elixir:lib/foo.ex:method:Foo.get!
++ Elixir:lib/foo.ex:method:Foo.caller -> Elixir:lib/foo.ex:method:Foo.valid?
+
+corpus/case-0649 TypeScript resolves calls to an exported generator declaration
++ TypeScript:src/gen.ts:function:useGen -> TypeScript:src/gen.ts:function:gen
+
+corpus/case-0682 Ruby finds an inherited response helper on a subclass
++ Ruby:get_schema.rb:method:GetSchema.call -> Ruby:base_tool.rb:method:BaseTool.text_response
+
+corpus/case-0737 Kotlin nested builders retain the outer class that supplies set
++ Kotlin:Nested.kt:function:callerK -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8
++ Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6
+
+corpus/case-0739 Java selects an overload using the argument count
+- Java:Over.java:method:Over.c1 -> Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4
++ Java:Over.java:method:Over.c1 -> Java:Over.java:method:Over.run#sig:cbc16e1a7dbd6b29
+
+corpus/case-0740 Cross-language overload calls respect arity for equivalent signatures
+- C#:Over.cs:method:OverC.C1 -> C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6
+- Java:Over.java:method:OverJ.c1 -> Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4
++ Kotlin:Over.kt:method:OverK.c1 -> Kotlin:Over.kt:method:OverK.run#sig:cd4591fc8a821ecb
+
+corpus/case-0767 Go attributes a provider call inside an anonymous function to its owner
++ Go:cmd/m.go:variable:resourceDBProvider -> Go:dbimpl/d.go:function:ProvideResourceDB
+
+corpus/case-0789 C and C++ iteration macros do not introduce a synthetic caller named for the iterator
+- C:a.c:function:it -> C:a.c:function:work
+
+corpus/case-0792 TypeScript super selects the inherited method even when the child overrides it
+- TypeScript:child.ts:method:Child.other -> TypeScript:child.ts:method:Child.ping
++ TypeScript:child.ts:method:Child.other -> TypeScript:base.ts:method:Base.ping
+
+corpus/case-0810 Go finds Read on an embedded interface
++ Go:d.go:function:Use -> Go:d.go:method:Reader.Read
++ Go:d.go:function:Use -> Go:d.go:method:ReadCloser.Close
+
+corpus/case-0827 TypeScript resolves destructured exports through module imports
++ TypeScript:page.ts:function:page -> TypeScript:auth.ts:variable:auth
+
+corpus/case-0840 Java resolves an unqualified inherited method in the child
++ Java:Child.java:method:Child.pay -> Java:Base.java:method:Base.audit
+
+corpus/case-0843 TypeScript resolves private and dollar-prefixed methods on this
++ TypeScript:info.ts:method:ExportsInfo.run -> TypeScript:info.ts:method:ExportsInfo.#close
++ TypeScript:info.ts:method:ExportsInfo.run -> TypeScript:info.ts:method:ExportsInfo.$set
+
+corpus/case-0844 TypeScript preserves the receiver and caller for each prefixed method
++ TypeScript:c.ts:method:K.a -> TypeScript:c.ts:method:K.#close
++ TypeScript:c.ts:method:K.b -> TypeScript:c.ts:method:K.$set
++ TypeScript:c.ts:method:K.c -> TypeScript:c.ts:method:K.plain
+
+corpus/case-0859 A Java constructor parameter shadows a field with the same name
+- Java:Order.java:method:Order.Order -> Java:Name.java:method:Name.trim
+
+corpus/case-0861 Java distinguishes one, two and three arguments at the same receiver
+- Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54
+- Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54
++ Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa
+
+corpus/case-0876 Kotlin imported and aliased names avoid repeated path components
+- Kotlin:Ledger.kt:method:Ledger.total -> external:symbol:bank.core.zero.zero
+- Kotlin:x/Alias.kt:method:Alias.total -> external:symbol:bank.core.Money.M
+
+corpus/case-0902 Kotlin calls on an imported object exclude an unrelated typed receiver
+- Kotlin:use.kt:method:Entry.positive -> Kotlin:Rule.kt:method:Typed.ready
+- Kotlin:use.kt:method:Entry.negative -> Kotlin:Rule.kt:method:Typed.ready
+- Kotlin:use.kt:method:Entry.explicit -> Kotlin:Rule.kt:method:Typed.ready
+
+corpus/case-0935 Objective-C selectors distinguish one and two arguments
+- Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run:
++ Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run:with:
++ Objective-C:Demo.m:method:Controller.go -> Objective-C:Demo.m:method:Worker.show
+
+corpus/case-0987 PHP treats a member invocation on an unknown receiver as distinct from a free function
+- PHP:a.php:method:CachedRepo.h -> PHP:a.php:function:helper
+
+corpus/case-0988 PHP avoids binding a dynamic method to a same-named free function in another scope
+- PHP:a.php:method:SessionStore.h -> PHP:a.php:function:helper
+
+corpus/case-1013 A Python function-local external import shadows a repository function
+- Python:mod.py:function:caller -> Python:mod.py:function:main
+
+corpus/case-1014 Python resolves relative imports separately in a function and a nested function
+- Python:pkg/mod.py:function:caller -> Python:pkg/mod.py:function:target
+- Python:pkg/mod.py:function:inner -> Python:pkg/mod.py:function:target
++ Python:pkg/mod.py:function:caller -> Python:pkg/helper.py:function:target
++ Python:pkg/mod.py:function:other_caller -> Python:pkg/mod.py:function:target
+
+corpus/case-1042 Ruby keeps framework constants qualified when a local Base exists
+- Ruby:app/models/other.rb:method:Other.work -> Ruby:app/services/thing.rb:method:Base.transaction
+- Ruby:app/models/other.rb:method:Other.more -> Ruby:app/services/thing.rb:method:Base.default_queue_name
+
+corpus/case-1043 Ruby distinguishes methods on classes sharing a leaf name across modules
+- Ruby:use.rb:method:Other.c -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca
++ Ruby:use.rb:method:Other.b -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca#2
++ Ruby:use.rb:method:Other.a -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca
+
+corpus/case-1044 Ruby external framework calls exclude local classes with a matching suffix
+- Ruby:other.rb:method:Other.work -> Ruby:thing.rb:method:Base.transaction
+
+corpus/case-1061 Scala methods inside a given retain their enclosing instance
+- Scala:A.scala:function:show -> Scala:A.scala:function:helper
+
+corpus/case-1070 Rust external dependency paths exclude unrelated local Value implementations
+- Rust:example/src/lib.rs:function:handler -> Rust:server/src/lib.rs:method:Value.from_str
+
+corpus/case-1071 Rust standard-library functions exclude same-named local methods
+- Rust:src/main.rs:function:ext -> Rust:src/fs.rs:function:read
+
+corpus/case-1083 Rust scopes imported helper types to their declaring module
+- Rust:src/a.rs:function:a3 -> Rust:src/util.rs:method:Helper.helper
++ Rust:src/a.rs:function:a1 -> Rust:src/util.rs:method:Boxed.make
++ Rust:src/a.rs:function:a2 -> Rust:src/util.rs:method:Boxed.make
+
+corpus/case-1155 TypeScript dispatch through an interface excludes unrelated concrete receivers
+- TypeScript:i.ts:function:paint -> TypeScript:i.ts:method:Circle.draw
++ TypeScript:i.ts:function:ctl -> TypeScript:i.ts:method:Circle.draw
+
+corpus/case-1161 TypeScript resolves same-named properties from each enclosing class
++ TypeScript:t.ts:method:A.go -> TypeScript:t.ts:method:RepoA.save
++ TypeScript:t.ts:method:B.go -> TypeScript:t.ts:method:RepoB.save
+
+corpus/case-1163 TypeScript keeps the type of each injected repository on its own class
++ TypeScript:t.ts:method:A.go -> TypeScript:t.ts:method:RepoA.save
++ TypeScript:t.ts:method:B.go -> TypeScript:t.ts:method:RepoB.find
+
+corpus/case-1172 TypeScript tagged templates call their tag with or without type arguments
++ TypeScript:q.ts:function:count -> TypeScript:sql.ts:function:sql
++ TypeScript:ctl.ts:function:plain -> TypeScript:sql.ts:function:sql
+
+corpus/case-1173 Imported TypeScript tags resolve in ordinary and generic templates
++ TypeScript:q.ts:function:tagged -> TypeScript:sql.ts:function:sql
++ TypeScript:q.ts:function:generic -> TypeScript:sql.ts:function:sql
++ TypeScript:q.ts:function:ctl -> TypeScript:sql.ts:function:sql
+
+corpus/case-1174 JavaScript treats a template tag as a call
++ JavaScript:q.js:function:tagged -> JavaScript:q.js:function:tag
++ JavaScript:q.js:function:ctl -> JavaScript:q.js:function:tag
+
+corpus/case-1176 TypeScript outer functions own direct calls and exclude calls inside nested functions
++ TypeScript:f.ts:function:outer -> TypeScript:f.ts:function:save
+- TypeScript:f.ts:function:outer -> TypeScript:f.ts:function:helper
+
+corpus/case-1177 TypeScript calls to locally declared functions and arrows keep their lexical owner
++ TypeScript:n.ts:function:outer -> TypeScript:n.ts:function:inner
++ TypeScript:n.ts:function:outer -> TypeScript:n.ts:function:arrow
+
+corpus/case-1185 A TypeScript local object shadows an imported class receiver
+- TypeScript:use2.ts:function:hidden -> TypeScript:repo2.ts:method:Repo2.save
++ JavaScript:use.js:function:go -> JavaScript:repo.js:method:Repo.save
++ TypeScript:use2.ts:function:go2 -> TypeScript:repo2.ts:method:Repo2.save
+
+corpus/case-1205 Zig excludes a free function from a method call on an unrelated struct
+- Zig:a.zig:method:Other.run -> Zig:a.zig:function:compute
+
+corpus/case-1207 Zig standard-library calls exclude local functions with the same name
+- Zig:a.zig:function:run -> Zig:a.zig:function:print
+
+corpus/case-1208 Zig cleanup on a standard-library value excludes a local deinit
+- Zig:a.zig:function:main -> Zig:a.zig:function:deinit
+
+corpus/case-1217 TypeScript follows re-exports across embedded block comments
++ TypeScript:main.ts:function:run -> TypeScript:lib/z.ts:function:x
++ TypeScript:main.ts:function:run -> TypeScript:lib2/z.ts:function:q
+
+corpus/case-1219 TypeScript follows a star re-export across a line comment
++ TypeScript:main.ts:function:run -> TypeScript:lib/z.ts:function:x
+
+corpus/case-1220 TypeScript resolves relative functions from declaration files
++ TypeScript:main.ts:function:run -> TypeScript:api.d.ts:function:fetchIt
+
+corpus/case-1222 TypeScript named imports retain declaration-file targets
++ TypeScript:main.ts:function:run -> TypeScript:api.d.ts:function:fetchIt
+
+corpus/case-1259 JavaScript keeps calls inside nested functions and component callbacks separate
++ JavaScript:plain.js:function:outer -> JavaScript:plain.js:function:innerFn
+- JavaScript:plain.js:function:outer -> JavaScript:plain.js:function:doOther
+- TypeScript:panel.tsx:function:Panel -> TypeScript:panel.tsx:function:doThing
++ JavaScript:plain.js:function:innerFn -> JavaScript:plain.js:function:doOther
++ TypeScript:panel.tsx:function:handleClick -> TypeScript:panel.tsx:function:doThing
+
+corpus/case-1267 TypeScript follows a binding imported and then re-exported by an intermediate module
++ TypeScript:use.ts:function:go -> TypeScript:base.ts:function:value
++ TypeScript:use3.ts:function:go3 -> TypeScript:base.ts:function:value
+
+corpus/case-1271 Python resolves siblings and shadowing helpers in their lexical function
++ Python:n.py:function:sibling -> Python:n.py:function:inner
++ Python:n.py:function:outer -> Python:n.py:function:sibling
++ Python:n.py:function:shadow -> Python:n.py:function:helper#sig:4fd83bc1b168c988#2
++ Python:n.py:function:inner -> Python:n.py:function:helper#sig:4fd83bc1b168c988
+
+corpus/case-1282 C++ binds a qualified static call to the matching header declaration
++ C++:User.cpp:function:UseIt -> C++:Helper.h:method:AHelper.FindNearest#sig:281ed2318cf4fdd8
+
+corpus/case-1286 JavaScript distinguishes a block-local helper from a function-scoped helper
++ JavaScript:a.js:function:control -> JavaScript:a.js:function:helper#sig:9619d75c38306f79#2
++ JavaScript:a.js:function:blockCase -> JavaScript:a.js:function:helper#sig:92b006754af76ca6
++ JavaScript:a.js:function:loopCase -> JavaScript:a.js:function:helper#sig:92b006754af76ca6
+
+corpus/case-1346 JSX in a JavaScript file links the component use to its import
++ JavaScript:src/InJs.js:function:InJs -> TypeScript:src/PricingButton.tsx:function:PricingButton
+
+corpus/case-1347 JSX in a JavaScript file resolves the component through its local module
++ JavaScript:src/App.js:function:App -> TypeScript:src/ui.tsx:function:Button
+
+corpus/case-1369 Nested local function calls retain their respective callers in each language
++ TypeScript:a.ts:function:Outer -> TypeScript:a.ts:function:inner
++ Python:b.py:function:outer -> Python:b.py:function:inner
++ JavaScript:c.js:function:Outer2 -> JavaScript:c.js:function:inner2
+
+corpus/case-1402 Java calls on the outer instance exclude anonymous implementation methods
+- Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:86797157922d6768
+- Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:86797157922d6768
+
+corpus/case-1411 Python cls resolves the current class method without a competing free function
++ Python:apps/svc.py:method:SearchIndexService.run -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes
+
+corpus/case-1502 Kotlin top-level function imports bind to the declaration in the other file
+- Kotlin:kt/Kid.kt:method:Kid.run -> external:symbol:app.helper.helper
++ Kotlin:kt/Kid.kt:method:Kid.run -> Kotlin:kt/Gear.kt:function:helper
+
+corpus/case-1515 Rust resolves Cache.new as a local associated function
++ Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Cache.new
+
+corpus/case-1525 Java selects two-argument overloads on fields, parameters and implicit receivers
+- Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
+- Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
++ Java:Svc.java:method:Svc.render#sig:48ea42459de3127e -> Java:Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b
++ Java:Svc.java:method:Svc.put -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
+
+corpus/case-1547 Rust resolves a qualified import through its nested module
++ Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:function:make
+
+corpus/case-1563 Java this retains the outer method across an anonymous class
+- Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6
+- Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6
+
+corpus/case-1572 OCaml mutual recursion exposes the call from even to odd
++ OCaml:a.ml:function:even -> OCaml:a.ml:function:odd
+
+corpus/case-1589 Ruby plain subclasses can call a superclass method
++ Ruby:a.rb:method:Plain.go -> Ruby:a.rb:method:Base.render
+
+corpus/case-1590 Ruby superclass dispatch survives inclusion of a separate module
++ Ruby:a.rb:method:Mixed.go -> Ruby:a.rb:method:Base.render
+
+corpus/case-1592 Ruby resolves a superclass method in the same scenario as the Python control
++ Ruby:a.rb:method:Plain.go -> Ruby:a.rb:method:Base.render
++ Python:b.py:method:Plain.go -> Python:b.py:method:Base.render
+
+corpus/case-1630 Python aliases retain their target when another module exports a namesake
+- Python:consumer2.py:function:run2 -> Python:other/workspace2.py:method:Door.open
++ Python:consumer2.py:function:run2 -> Python:other/workspace2.py:method:Workspace.open
+
+corpus/case-1649 PHP nested anonymous methods use the inner dependency field
++ PHP:Use.php:function:Outer.anon.go -> PHP:Svc.php:method:B.run
+- PHP:Use.php:method:Outer.anon -> PHP:Svc.php:method:A.run
++ PHP:Use.php:method:Other.plain -> PHP:Svc.php:method:B.run
+
+corpus/case-1651 PHP attributes shadowed service calls to the anonymous method
++ PHP:Use.php:function:Outer.anon.go -> PHP:Svc.php:method:B.run
+- PHP:Use.php:method:Outer.anon -> PHP:Svc.php:method:A.run
++ PHP:Use.php:method:Outer.plainProp -> PHP:Svc.php:method:A.run
+
+corpus/case-1688 A TypeScript parameter shadows an unrelated class of the same name
+- TypeScript:shadow.ts:function:shadowed -> TypeScript:cache.ts:method:Cache.create
++ TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create
+
+corpus/case-1732 C++ function prototypes do not create file-level invocations
+- file:ui/text.hpp -> C++:ui/text.cpp:function:text_size

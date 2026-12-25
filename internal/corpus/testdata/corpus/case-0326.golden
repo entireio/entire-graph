@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=8 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "route.ts" TypeScript
 file "schema.ts" TypeScript
@@ -16,4 +16,7 @@ DEFINES file:schema.ts -> TypeScript:schema.ts:method:parse exact 1 file/symbol
 DEFINES file:schema.ts -> TypeScript:schema.ts:variable:LIMIT exact 1 file/symbol
 DEFINES file:schema.ts -> TypeScript:schema.ts:variable:SeatInput exact 1 file/symbol
 IMPORTS file:route.ts -> file:schema.ts import_resolved 0.95 module/file
-records sha256 4ce6adbfc29c916f5fcb5fc3a2753691a6118ecc17866ea12f98a6ce35d233df
+READS_FIELD TypeScript:route.ts:function:buildManifest -> TypeScript:schema.ts:variable:LIMIT import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:route.ts:function:buildManifest -> TypeScript:schema.ts:variable:SeatInput import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:route.ts:function:readRoute -> TypeScript:schema.ts:variable:SeatInput import_resolved 0.85 module/symbol
+records sha256 688f2b5f27e737793dc821edb6c1e90cc5f50f9e9ab48850c31858e1c027c279

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=19 relations=45 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=19 relations=47 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Seq.cs" C#
 file "U.cs" C#
@@ -65,6 +65,8 @@ PARAM_TYPE C#:U.cs:method:U.U -> C#:Seq.cs:class:Run import_resolved 0.85 module
 READS_FIELD C#:U.cs:method:U.Chain -> C#:Seq.cs:field:Run.Sequence type_inferred 0.83 module/symbol
 READS_FIELD C#:U.cs:method:U.U -> C#:Seq.cs:field:Run.Sequence type_inferred 0.83 module/symbol
 SIMILAR_TO C#:Seq.cs:method:Other.Apply -> C#:Seq.cs:method:Other.WriteIds pattern 1 workspace/symbol
+USES_TYPE C#:Seq.cs:class:Run -> C#:Seq.cs:class:Sequence exact 0.85 file/symbol
+USES_TYPE C#:U.cs:class:U -> C#:Seq.cs:class:Config import_resolved 0.85 module/symbol
 USES_TYPE C#:U.cs:method:U.Chain -> C#:Seq.cs:class:Run import_resolved 0.85 module/symbol
 USES_TYPE C#:U.cs:method:U.U -> C#:Seq.cs:class:Run import_resolved 0.85 module/symbol
-records sha256 763a0cd2c8542f52e1bf035ac3f2a0575f1793ed0f37c7f7235825970561c944
+records sha256 da6fd66fa3c188f395a9bd6f0fa8641a507f4d97dc099a0e582299685720367d

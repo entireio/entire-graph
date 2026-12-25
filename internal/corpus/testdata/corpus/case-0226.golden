@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=19 relations=52 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=19 relations=54 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Repo.cs" C#
 file "Svc.cs" C#
@@ -71,6 +71,8 @@ INHERITS C#:Svc.cs:class:Svc -> C#:Repo.cs:class:BaseSvc name_only 0.7 module/sy
 PARAM_TYPE C#:Svc.cs:method:Svc.Svc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
 PARAM_TYPE C#:Svc.cs:method:Svc.ViaParam -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
 READS_FIELD C#:Svc.cs:method:Svc.ViaThis -> C#:Svc.cs:field:Svc._repo type_inferred 0.9 file/symbol
+USES_TYPE C#:Repo.cs:class:BaseSvc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE C#:Svc.cs:class:Svc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE C#:Svc.cs:method:Svc.Svc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE C#:Svc.cs:method:Svc.ViaParam -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
-records sha256 0292a9cc0acd7969ff7a846ee3511aef81886ab8681b302c4a7f3e7cae364739
+records sha256 bad14d0e18fad615fa40960660fbd5f64311c5e6eb0d5391eb91353693ee3242

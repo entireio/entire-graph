@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=25 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=26 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Report.cs" C#
 symbol C#:Report.cs:interface:IReport 1-1 "public interface IReport"
@@ -35,5 +35,6 @@ IMPLEMENTS C#:Report.cs:class:PdfReport -> C#:Report.cs:interface:IReport exact 
 OVERRIDES C#:Report.cs:method:CsvReport.Build -> C#:Report.cs:method:IReport.Build exact 0.85 module/symbol
 OVERRIDES C#:Report.cs:method:PdfReport.Build -> C#:Report.cs:method:IReport.Build exact 0.85 module/symbol
 PARAM_TYPE C#:Report.cs:method:Exporter.Exporter -> C#:Report.cs:interface:IReport exact 0.85 file/symbol
+USES_TYPE C#:Report.cs:class:Exporter -> C#:Report.cs:interface:IReport exact 0.85 file/symbol
 USES_TYPE C#:Report.cs:method:Exporter.Exporter -> C#:Report.cs:interface:IReport exact 0.85 file/symbol
-records sha256 1c37104c08ce074f8d7fe7ee725e2024bace58c807bd5d0fa5c20b33e8bba093
+records sha256 853b094c4982499610ff280dd84bf926ac313a88608680f8df069208d56afb41

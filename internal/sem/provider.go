@@ -54,6 +54,19 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 59: Objective-C methods are qualified by their full selector,
+	// `Cache.moveLayout:intoGroupType:` instead of `Cache.moveLayout`, so
+	// methods with keyword parameters re-key and lose their `#sig:` suffix.
+	//
+	// Revision 58: ArkTS (.ets) and Luau files the TypeScript or Lua grammar
+	// rejects are read through their dialect grammars, so their declarations
+	// are recovered whole: an ArkTS struct is a class with its members, and a
+	// Luau local function is `helper` rather than `helper<T>`. A Lua local
+	// function takes its name from its identifier node.
+	//
+	// Revision 56: Gradle task registrations use the declared task name and
+	// task kind instead of a synthetic register function.
+	//
 	// Revision 55: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
 	// decorator arguments, recovered declarations) show a redaction marker in
 	// place of credential values: literals under a credential-named binding,
@@ -253,7 +266,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "55"
+	IdentityRevision     = "59"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -327,11 +340,13 @@ var ooRelationSupport = map[string][]string{
 	// local class (`function draw(p = new Point())`) puts one there. The
 	// relation is reachable without an annotation syntax existing at all, which
 	// is why declaring it was missed.
-	"JavaScript": {"EXTENDS", "INHERITS", "USES_TYPE", "HANDLES_GRAPHQL", "HANDLES_TRPC", "ASYNC_CALLS", "DATA_FLOWS"},
+	// READS_FIELD: a read of an `export const`, in its module or through an import.
+	"JavaScript": {"EXTENDS", "INHERITS", "USES_TYPE", "READS_FIELD", "HANDLES_GRAPHQL", "HANDLES_TRPC", "ASYNC_CALLS", "DATA_FLOWS"},
 	"Kotlin":     {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "DATA_FLOWS"},
 	"C#":         {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
-	"PHP":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS"},
-	"Python":     {"EXTENDS", "INHERITS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "HANDLES_GRAPHQL", "ASYNC_CALLS", "DATA_FLOWS"},
+	// READS_FIELD: a class constant read through its class, `Point::ORIGIN`.
+	"PHP":    {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "DATA_FLOWS"},
+	"Python": {"EXTENDS", "INHERITS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "HANDLES_GRAPHQL", "ASYNC_CALLS", "DATA_FLOWS"},
 	// OVERRIDES: a trait impl's method resolves against the trait's declaration
 	// (`impl Shape for Circle { fn area(..) }`), which the supertype pass
 	// already emits — see the rust-oo fixture.
@@ -872,6 +887,10 @@ type ProviderSnapshotOptions struct {
 	// but unreadable, so the snapshot rebuilt in its place can say why the
 	// call was slow (CacheEntryRebuiltCode). Internal wiring, not a cache key.
 	cacheDamage *cacheDamageNote
+	// revision, set only by BuildProviderSnapshotAtRevision, names the commit
+	// a committed build reads instead of HEAD. It is unexported so no cached
+	// load, whose keys assume HEAD, can be asked for another commit.
+	revision string
 	// historyCochanges pins the local history view for a record-cache transaction.
 	// A shallow clone can have the same commit/tree but different available history.
 	historyCochanges *capturedFileCochanges
@@ -941,8 +960,13 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
-	scipEOF         bool   // retain decoded source bounds only for SCIP exports
-	callResolution  string // "full" | "shallow" | "none"
+	// testScopeMarkers keeps TESTS relations that mark their source as test
+	// code by scope, with only that marker as evidence, in a profile that
+	// emits neither TESTS nor evidence. TESTS stays a skipped family: the
+	// profile emits these markers, not the family.
+	testScopeMarkers bool
+	scipEOF          bool   // retain decoded source bounds only for SCIP exports
+	callResolution   string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
 	shareRelationFacts bool
@@ -950,6 +974,28 @@ type profileSpec struct {
 }
 
 func (s profileSpec) emits(relationType string) bool { return s.relations[relationType] }
+
+// keeps reports whether the profile emits a relation and drops the evidence it
+// omits. A test-scope marker (a Rust function in a #[cfg(test)] module) is the
+// only sign that its source is test code in a production file, so a profile
+// with testScopeMarkers keeps it and its first evidence item.
+func (s profileSpec) keeps(r *RelationRecord) bool {
+	marker := s.testScopeMarkers && isTestScopeMarker(*r)
+	if !s.emits(r.Type) && !marker {
+		return false
+	}
+	if s.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
+		return false
+	}
+	if !s.includeEvidence {
+		if marker {
+			r.Evidence = r.Evidence[:1:1]
+		} else {
+			r.Evidence = nil
+		}
+	}
+	return true
+}
 
 // relationSet returns the sorted relation types this profile emits.
 func (s profileSpec) relationSet() []string {
@@ -1037,7 +1083,7 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileSyntaxOnly:
 		return profileSpec{name: ProfileSyntaxOnly, relations: relationTypeSet("DEFINES", "CONTAINS"), includeEvidence: false, callResolution: "none"}
 	case ProfileFast:
-		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, callResolution: "shallow"}
+		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
 	default:
 		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
@@ -1258,7 +1304,7 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
 		}
 	}
-	// Rust recognizes additional nominal bases and embedded Go types.
+	// Rust recognizes additional nominal bases, embedded Go types and Gradle relations.
 	// Advertise them only for the active engine. The shared support table
 	// also drives the Go resolver and must stay independent of this choice.
 	if RustEngineEnabled() {
@@ -1268,7 +1314,8 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
 			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
 			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
-			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "CONFIGURES", "RESOURCE_DEPENDS_ON"},
+			"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
 			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 		} {
@@ -2165,14 +2212,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// Profile filter: emit only relation families the profile includes; in
 		// shallow call resolution, keep only high-precision call-like relations; drop
 		// evidence when the profile omits it.
-		if !spec.emits(r.Type) {
+		if !spec.keeps(&r) {
 			return
-		}
-		if spec.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
-			return
-		}
-		if !spec.includeEvidence {
-			r.Evidence = nil
 		}
 		if r.WarningCodes == nil {
 			r.WarningCodes = []string{}
@@ -2580,9 +2621,21 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	ctx, metadataSafe := newGitMetadataValidation(ctx, absRepo)
 	if metadataSafe {
 		key = repoKey(ctx, absRepo)
-		commit, tree, headErr = resolveCommittedHEAD(ctx, absRepo)
+		if options.revision != "" {
+			commit, tree, headErr = resolveCommittedRevision(ctx, absRepo, options.revision)
+		} else {
+			commit, tree, headErr = resolveCommittedHEAD(ctx, absRepo)
+		}
 	} else {
 		headErr = gitMetadataRefusalError(absRepo)
+	}
+	if options.revision != "" && (headErr != nil || options.Worktree) {
+		// A revision build reads that revision or nothing: falling back to the
+		// working tree would describe other source under the revision's name.
+		if headErr == nil {
+			headErr = errors.New("a revision build cannot read the working tree")
+		}
+		return sourceContext{}, fmt.Errorf("resolve revision %q: %w", options.revision, headErr)
 	}
 
 	// The provider is local-only. NoNetwork is accepted to make that contract
@@ -2678,6 +2731,36 @@ func resolveMaxParseBytes(requested int) int {
 		return requested
 	}
 	return defaultMaxParseBytes
+}
+
+// resolveCommittedRevision binds a repository view to the commit a revision
+// names, as resolveCommittedHEAD does for HEAD.
+func resolveCommittedRevision(ctx context.Context, repo, revision string) (string, string, error) {
+	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
+		return "", "", gitMetadataRefusalError(repo)
+	}
+	commit, err := gitutil.RevParse(ctx, repo, revision+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	tree, err := gitutil.RevParse(ctx, repo, commit+"^{tree}")
+	if err != nil {
+		return "", "", err
+	}
+	return commit, tree, nil
+}
+
+// BuildProviderSnapshotAtRevision builds the committed snapshot of the commit
+// revision names, uncached: the snapshot caches are keyed on HEAD's view, so a
+// build of any other commit must never reach them. History-derived relations
+// (FILE_CHANGES_WITH) read the history behind that commit.
+func BuildProviderSnapshotAtRevision(ctx context.Context, repo, providerVersion, revision string, options ProviderSnapshotOptions) (ProviderSnapshot, error) {
+	if strings.TrimSpace(revision) == "" {
+		return ProviderSnapshot{}, errors.New("a revision build needs a revision")
+	}
+	options.Worktree = false
+	options.revision = revision
+	return BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
 }
 
 // resolveCommittedHEAD binds a repository view to one immutable commit. The

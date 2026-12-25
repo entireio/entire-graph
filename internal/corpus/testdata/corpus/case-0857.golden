@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=9 relations=20 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=9 relations=21 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Boss.java" Java
 file "LazyWorker.java" Java
@@ -33,4 +33,5 @@ IMPLEMENTS Java:RealWorker.java:class:RealWorker -> Java:Worker.java:interface:W
 OVERRIDES Java:LazyWorker.java:method:LazyWorker.run -> Java:Worker.java:method:Worker.run exact 0.85 module/symbol
 OVERRIDES Java:RealWorker.java:method:RealWorker.run -> Java:Worker.java:method:Worker.run exact 0.85 module/symbol
 READS_FIELD Java:Boss.java:method:Boss.go -> Java:Boss.java:field:Boss.worker type_inferred 0.9 file/symbol
-records sha256 db57d725a0e9912bb1c0965594f78295e52ba76b49009064c5b91216a59e854b
+USES_TYPE Java:Boss.java:class:Boss -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
+records sha256 028f09dfc5add773bc9c640617b751f81f26063cac7a136e43d59e19793414f9

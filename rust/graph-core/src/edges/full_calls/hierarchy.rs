@@ -608,6 +608,7 @@ impl<'a> Index<'a> {
                 });
             }
         }
+        index.objc = super::objc::Methods::new(inv, &index.parent);
         index
     }
 

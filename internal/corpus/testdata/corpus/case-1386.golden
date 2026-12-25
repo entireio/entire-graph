@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=12 relations=28 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=12 relations=29 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Attr/Deprecated.php" PHP
 file "Attr/Route.php" PHP
@@ -43,7 +43,8 @@ HANDLES_ROUTE PHP:Widget.php:method:Widget.show -> external:route:/widgets/{id} 
 IMPORTS file:Widget.php -> file:Attr/Deprecated.php import_resolved 0.87 module/file
 IMPORTS file:Widget.php -> file:Attr/Route.php import_resolved 0.87 module/file
 RETURNS_TYPE PHP:anon.php:function:make -> PHP:anon.php:interface:Runnable import_resolved 0.85 module/symbol
+USES_TYPE PHP:Widget.php:class:Widget -> PHP:Attr/Deprecated.php:class:Deprecated import_resolved 0.85 module/symbol
 USES_TYPE PHP:Widget.php:method:Widget.index -> PHP:Attr/Route.php:class:Route import_resolved 0.85 module/symbol
 USES_TYPE PHP:Widget.php:method:Widget.show -> PHP:Attr/Route.php:class:Route import_resolved 0.85 module/symbol
 USES_TYPE PHP:anon.php:function:make -> PHP:anon.php:interface:Runnable import_resolved 0.85 module/symbol
-records sha256 72de719a80745ea2ac0fbc5fea3599d5c1640e3dc39fa140cb53ab548a929e7c
+records sha256 c3d765f77ef8060e21458977c5a6a66a3b10f71364552eb15851f3cb4b216ea3

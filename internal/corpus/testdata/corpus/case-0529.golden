@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=12 relations=21 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=12 relations=22 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 symbol C#:A.cs:class:Window 1-1 "public class Window"
@@ -34,4 +34,5 @@ DEFINES file:A.cs -> C#:A.cs:method:Editor.T exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:Other.Save exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:Panel.Refresh exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:Window.Refresh exact 1 file/symbol
-records sha256 c546e7af2e08cebfcaf38481c522ec313118b2b59ed063e8f67dca5d106267b5
+USES_TYPE C#:A.cs:class:Editor -> C#:A.cs:class:Window exact 0.85 file/symbol
+records sha256 f1c3da3a0b9455822e0b852a19c7f809cbced655451364db302c3df1439118c1

@@ -1,6 +1,6 @@
 # Fixture corpus
 
-About 1,800 small fixtures (1,753 distinct), each a few files that exercise
+About 1,800 small fixtures, each a few files that exercise
 one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
 every one of them in `go test`, and so in `mise run check` (inside the plain
@@ -72,6 +72,20 @@ stored one, as `<alias> <stored fixture>`. They are stored and replayed once;
 the whole corpus.
 
 ## Known gaps
+
+`calls.txt` describes the intended behavior of each listed fixture. Each
+block begins with a fixture name and its description. A `+` requires the
+specified caller and callee, a `-` forbids that pair, and an optional final
+word requires a particular resolution. The replay checks the live relations
+and their endpoints before recording or comparing a golden. Even a forbidden
+call needs its local caller and target. A missing symbol needs its own
+matching gap check. Both checks use the same snapshot as the golden.
+
+Only an exact, matching `.gap` check can account for a known failure. When
+fixing one, remove the specific obsolete check, delete the note if no gaps
+remain and keep the expectation in `calls.txt`. Review the golden change
+and run the fixture again without `-update`. Keep working controls beside
+the defect so removing every candidate cannot look like correct dispatch.
 
 Where a fixture's recorded output is plainly wrong, `NAME.gap` beside the
 golden says what is wrong and what correct output would show. The golden still

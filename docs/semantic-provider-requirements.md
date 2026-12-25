@@ -99,8 +99,14 @@ profile never silently drops a relation family.
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
   `HANDLES_ROUTE`, `HANDLES_TOOL`, and
   `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
-  (type/field/similarity/HTTP/channel/test/uses-type/override) are skipped and
-  their content scans avoided. **Speed/throughput claims belong to `fast`.**
+  (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
+  their content scans avoided. `TESTS` is limited to the Rust test-scope
+  markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
+  with only the first evidence item, of kind `test_scope` or `test_support`
+  (see [Rust tests](language-support.md#rust-tests)), so consumers can tell it
+  from production code. The header still lists `TESTS` among the skipped
+  families, since the family itself is not computed.
+  **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
   resolution and no per-file content re-read.
@@ -329,7 +335,14 @@ Relation vocabulary:
   a Go method receiver variable, or a constructor-assigned local). Accesses with
   an unresolved/dynamic receiver, or to a name that is not a known field, are
   skipped — no guessed edges. Bare implicit-`this` access (no `receiver.`) is
-  not resolved in this pass.
+  not resolved in this pass. In full-profile snapshots `READS_FIELD` also
+  records a read of a constant: a top-level `const` in Go, JavaScript or
+  TypeScript (by bare name in its own package or module, through an import or
+  re-exporting barrel, or as `pkg.Name` and `ns.Name`), a Java `static final`
+  or C# `const` or `static readonly` field (as `Owner.NAME` or bare inside the
+  owner), and a PHP class constant (`Owner::NAME`, `self::NAME`). A local or
+  parameter of the same name hides the constant, and an ambiguous name is
+  skipped.
 - `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
   or a package variable initializer references a function value. The source
   of an initializer reference is its file. The resolver requires a unique
@@ -338,7 +351,22 @@ Relation vocabulary:
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
-  excluded). In full-profile Rust snapshots, a SQL table, view or routine
+  excluded). In full-profile snapshots a type also uses the type of each of
+  its fields, from the holding type to the field type: field and property
+  symbols, PHP typed and promoted properties, Python class-body annotations,
+  Dart and Scala fields, Scala class parameters, and Rust tuple-struct,
+  Rust enum-variant and Swift enum-case payloads. Type arguments in a type's
+  header (`class Tests : IClassFixture<App>`) count too. An annotation or
+  attribute (Java, Kotlin, C#, PHP, Dart, Scala, Groovy) relates the
+  declaration it marks to the annotation type, including a Java
+  `@interface`, which the Rust engine emits as a symbol of kind
+  `annotation` (search never ranks that kind, see `search_excluded.go`); a TypeScript decorator, and a Python
+  decorator written without a call, do the same, as `CALLS` when the
+  decorator is a function. A Python decorator factory call, `@register("x")`,
+  stays a call from the module. Class
+  literals (`X.class`, `X::class`), PHP `instanceof`, `catch` types and
+  `X::CONST` or `X::$static` access, and C# `typeof(X)` and type arguments in
+  code (`Get<X>()`, `new List<X>()`) relate the enclosing declaration. In full-profile Rust snapshots, a SQL table, view or routine
   also uses this edge for a referenced table. The file owns standalone
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
@@ -398,10 +426,22 @@ Relation vocabulary:
   variables, and `module.NAME.OUT` depends on the child's output. Names declared
   twice in one module, and remote module sources, get no edge; `override.tf`
   and `*_override.tf` files declare nothing of their own.
+  In `build.gradle` and `build.gradle.kts`, literal project dependencies link
+  the build files of modules included by the nearest Gradle settings file,
+  using the default directory layout. A leading colon selects the build root.
+  Other paths start at the declaring module. Competing settings scripts
+  suppress project links. Projects with overridden directories are excluded.
+  Literal `tasks.register` declarations
+  define `task` symbols. Their `dependsOn` edges target local task symbols or
+  module-scoped external config nodes for names such as `compileJava`.
+  Qualified task paths containing a colon are skipped. The root module uses
+  `.` as its external task namespace. The provider neither runs Gradle nor
+  resolves library coordinates.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project
-  configuration, and Make targets.
+  configuration, and Make targets. Gradle build files point to
+  `external:config:gradle:plugin:<id>` for applied literal plugin IDs.
 - `DATA_FLOWS` — high-confidence local return-flow edge from a callee to a
   caller when a callable returns the result of another resolved callable, plus
   direct, branch, conditional/fallback, and expression-assigned local

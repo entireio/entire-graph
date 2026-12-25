@@ -11,11 +11,15 @@ not search PATH or the repository for a worker. The CLI supplies source
 through private local pipes. No runtime downloads are needed.
 
 The Entire index installer extracts only the CLI from the archive.
-Release builds and `scripts/install-local.sh` embed the matching companion
-and its build digest. The status line and cache lookups use that digest
+Release builds and `scripts/install-local.sh` embed a Zstandard-compressed copy
+of the companion and the SHA-256 digest of the uncompressed executable.
+The status line and cache lookups use that digest
 without extracting the worker. Before execution, the CLI verifies the
 worker against it. If a sibling is absent or stale, the CLI writes a
 private `standalone-graph-<digest>` executable beside the installed CLI.
+It decompresses only on installation or repair, limits the decoder window
+and output length, and verifies the byte count and digest before publication.
+Each subsequent launch verifies the installed executable without unpacking it.
 It repairs corrupt private copies and leaves unrelated siblings intact.
 First installation of the private copy requires a writable directory with
 hard link support. For a read-only installation, unpack the full archive.
@@ -91,6 +95,11 @@ uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
 Cargo also compiles the PowerShell parser and scanner from
 `tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
 [upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+It also compiles the ArkTS and Luau grammars from `tree-sitter-arkts` 0.3.0
+and `tree-sitter-luau` 1.2.0 (ABI 14), which only locate dialect syntax
+before it is rewritten for the TypeScript and Lua grammars. The release
+includes the Luau grammar's
+[upstream license](../rust/graph-core/licenses/tree-sitter-luau-1.2.0.LICENSE).
 `TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
 the Go fallback's exclusion of these files.
 
@@ -108,6 +117,22 @@ suite, the race-detector equivalence guard
 detector, which outlasts the 30-minute package limit on an 8-core machine.
 After changing Go code that shares state across goroutines, also run
 `mise run test:race`.
+
+For a local edit, run a named regression, for example
+`mise run test:focus -- ./internal/sem TestCacheEngineTracksCompanionContents`.
+Go is the host for both engines. Many Go tests run the default Rust
+companion through real searches or corpus fixtures. Tests that exercise the
+frozen parser directly include `TestGoDeclarationsLostAgreesWithCleanParses`
+and the subprocess crash check `TestRAssignmentChainIsBoundedNotFatal`.
+Both stay in the full suite.
+
+On macOS and Linux the full mise Go tasks give the CLI and semantic test
+binaries a private, read-only copy of the companion. Each binary hashes its
+copy once during setup and removes it on exit. Explicit replacement paths
+still use content hashing. The setting `ENTIRE_GRAPH_TEST_PIN` is consumed
+only by test setup. On macOS the Git-heavy test packages also shorten the
+default system temporary path to reduce repeated filesystem checks. A custom
+`TMPDIR` is preserved.
 
 Without mise, build the companion and CLI in the repository root. Test
 binaries live in temporary directories, so pass an absolute path to the

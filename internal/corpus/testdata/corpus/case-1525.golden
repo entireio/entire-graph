@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=11 relations=28 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=11 relations=29 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Store.java" Java
 file "Svc.java" Java
@@ -38,7 +38,8 @@ DEFINES file:Svc.java -> Java:Svc.java:method:Svc.render#sig:48ea42459de3127e ex
 DEFINES file:Svc.java -> Java:Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b exact 1 file/symbol
 PARAM_TYPE Java:Svc.java:method:Svc.Svc -> Java:Store.java:class:Store name_only 0.75 module/symbol
 PARAM_TYPE Java:Svc.java:method:Svc.param -> Java:Store.java:class:Store name_only 0.75 module/symbol
+USES_TYPE Java:Svc.java:class:Svc -> Java:Store.java:class:Store name_only 0.75 module/symbol
 USES_TYPE Java:Svc.java:method:Svc.Svc -> Java:Store.java:class:Store name_only 0.75 module/symbol
 USES_TYPE Java:Svc.java:method:Svc.param -> Java:Store.java:class:Store name_only 0.75 module/symbol
 WRITES_FIELD Java:Svc.java:method:Svc.Svc -> Java:Svc.java:field:Svc.store type_inferred 0.9 file/symbol
-records sha256 517a21702ada6c23d5468fbdc4b60ede518118a914b04fe13895c85e16ed3115
+records sha256 548784b358916af756a3173eb4c724d74eaee2c91622dd543d018053ca7f96c9

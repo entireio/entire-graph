@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=4 relations=11 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=6 relations=15 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic
 file "package.json" JSON
 file "packages/api/package.json" JSON
@@ -8,6 +8,8 @@ file "packages/contracts/src/index.ts" TypeScript
 file "packages/contracts/src/sub.ts" TypeScript
 file "packages/ctl/package.json" JSON
 file "packages/ctl/src/index.ts" TypeScript
+symbol JSON:packages/api/package.json:dependency:@acme/contracts 1-1 "dependencies: @acme/contracts workspace:*"
+symbol JSON:packages/api/package.json:dependency:@acme/ctl 1-1 "dependencies: @acme/ctl workspace:*"
 symbol TypeScript:packages/api/src/main.ts:function:main 4-4 "function main()"
 symbol TypeScript:packages/contracts/src/index.ts:function:contract 1-1 "function contract()"
 symbol TypeScript:packages/contracts/src/sub.ts:function:sub 1-1 "function sub()"
@@ -16,11 +18,15 @@ CALLS TypeScript:packages/api/src/main.ts:function:main -> TypeScript:packages/c
 CALLS TypeScript:packages/api/src/main.ts:function:main -> TypeScript:packages/contracts/src/sub.ts:function:sub import_resolved 0.86 module/symbol
 CALLS TypeScript:packages/api/src/main.ts:function:main -> TypeScript:packages/ctl/src/index.ts:function:ctlfn import_resolved 0.86 module/symbol
 DATA_FLOWS TypeScript:packages/contracts/src/index.ts:function:contract -> TypeScript:packages/api/src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:packages/api/package.json -> JSON:packages/api/package.json:dependency:@acme/contracts exact 1 file/symbol
+DEFINES file:packages/api/package.json -> JSON:packages/api/package.json:dependency:@acme/ctl exact 1 file/symbol
 DEFINES file:packages/api/src/main.ts -> TypeScript:packages/api/src/main.ts:function:main exact 1 file/symbol
 DEFINES file:packages/contracts/src/index.ts -> TypeScript:packages/contracts/src/index.ts:function:contract exact 1 file/symbol
 DEFINES file:packages/contracts/src/sub.ts -> TypeScript:packages/contracts/src/sub.ts:function:sub exact 1 file/symbol
 DEFINES file:packages/ctl/src/index.ts -> TypeScript:packages/ctl/src/index.ts:function:ctlfn exact 1 file/symbol
+IMPORTS file:packages/api/src/main.ts -> JSON:packages/api/package.json:dependency:@acme/contracts import_resolved 0.85 module/symbol
+IMPORTS file:packages/api/src/main.ts -> JSON:packages/api/package.json:dependency:@acme/ctl import_resolved 0.85 module/symbol
 IMPORTS file:packages/api/src/main.ts -> file:packages/contracts/src/index.ts import_resolved 0.89 module/file
 IMPORTS file:packages/api/src/main.ts -> file:packages/contracts/src/sub.ts import_resolved 0.89 module/file
 IMPORTS file:packages/api/src/main.ts -> file:packages/ctl/src/index.ts import_resolved 0.89 module/file
-records sha256 0712de0710b5f1a74d2ac0e89bbe7c5781cc890d02060109b9fd866a051000a6
+records sha256 6497ba62a41ded00ded26d05398105254a2f3f8fd4c4a7578cc364e655df03e2

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=19 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
 languages Java=semantic
 file "IReport.java" Java
 file "Report.java" Java
@@ -30,4 +30,5 @@ DEFINES file:User.java -> Java:User.java:field:User.r exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:method:User.go exact 1 file/symbol
 IMPLEMENTS Java:Report.java:class:Report -> Java:IReport.java:interface:IReport name_only 0.85 module/symbol
 OVERRIDES Java:Report.java:method:Report.build -> Java:IReport.java:method:IReport.build exact 0.85 module/symbol
-records sha256 15f24a9fa33bdff05c73d81dceca8b97c1cc2347623aaa18cd00f50ad240daa7
+USES_TYPE Java:User.java:class:User -> Java:IReport.java:interface:IReport name_only 0.75 module/symbol
+records sha256 28d6956d75588fce9fa6f8b46cc3751a226df2eac13ebbcfcdeef4e233d2cb43

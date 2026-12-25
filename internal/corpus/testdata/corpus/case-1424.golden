@@ -1,4 +1,4 @@
-stats files=15 parsed=15 symbols=15 relations=36 partial_failures=0 completeness=ok
+stats files=15 parsed=15 symbols=17 relations=41 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic Vue=semantic YAML=semantic
 file "apps/admin/src/lib/helper.ts" TypeScript
 file "apps/web/package.json" JSON
@@ -16,6 +16,8 @@ file "packages/utils/src/index.ts" TypeScript
 file "packages/utils/src/money.ts" TypeScript
 file "pnpm-workspace.yaml" YAML
 symbol TypeScript:apps/admin/src/lib/helper.ts:function:tsHelper 1-1 "function tsHelper()"
+symbol JSON:apps/web/package.json:dependency:@acme/ui 1-1 "dependencies: @acme/ui workspace:*"
+symbol JSON:apps/web/package.json:dependency:@acme/utils 1-1 "dependencies: @acme/utils workspace:*"
 symbol Vue:apps/web/src/components/SiteHeader.vue:document:SiteHeader 1-5 "html document SiteHeader"
 symbol Vue:apps/web/src/components/SiteHeader.vue:component:SiteHeader 1-5 "Vue component SiteHeader"
 symbol TypeScript:apps/web/src/lib/helper.ts:function:tsHelper 1-1 "function tsHelper()"
@@ -41,6 +43,8 @@ CALLS Vue:apps/web/src/pages/ProductPage.vue:component:ProductPage -> Vue:apps/w
 CALLS Vue:packages/ui/src/PriceTag.vue:component:PriceTag -> TypeScript:packages/utils/src/index.ts:function:formatPrice import_resolved 0.8 module/symbol
 DATA_FLOWS TypeScript:packages/utils/src/index.ts:function:formatPrice -> TypeScript:apps/web/src/main.ts:function:boot import_resolved 0.75 module/symbol
 DEFINES file:apps/admin/src/lib/helper.ts -> TypeScript:apps/admin/src/lib/helper.ts:function:tsHelper exact 1 file/symbol
+DEFINES file:apps/web/package.json -> JSON:apps/web/package.json:dependency:@acme/ui exact 1 file/symbol
+DEFINES file:apps/web/package.json -> JSON:apps/web/package.json:dependency:@acme/utils exact 1 file/symbol
 DEFINES file:apps/web/src/components/SiteHeader.vue -> Vue:apps/web/src/components/SiteHeader.vue:component:SiteHeader exact 1 file/symbol
 DEFINES file:apps/web/src/components/SiteHeader.vue -> Vue:apps/web/src/components/SiteHeader.vue:document:SiteHeader exact 1 file/symbol
 DEFINES file:apps/web/src/lib/helper.ts -> TypeScript:apps/web/src/lib/helper.ts:function:tsHelper exact 1 file/symbol
@@ -55,8 +59,11 @@ DEFINES file:packages/utils/src/index.ts -> TypeScript:packages/utils/src/index.
 DEFINES file:packages/utils/src/money.ts -> TypeScript:packages/utils/src/money.ts:function:roundCents exact 1 file/symbol
 DEFINES file:packages/utils/src/money.ts -> TypeScript:packages/utils/src/money.ts:function:toCents exact 1 file/symbol
 DEFINES file:pnpm-workspace.yaml -> YAML:pnpm-workspace.yaml:section:packages exact 1 file/symbol
+IMPORTS file:apps/web/src/main.ts -> JSON:apps/web/package.json:dependency:@acme/utils import_resolved 0.85 module/symbol
 IMPORTS file:apps/web/src/main.ts -> file:apps/web/src/lib/helper.ts import_resolved 0.9 module/file
 IMPORTS file:apps/web/src/main.ts -> file:packages/utils/src/index.ts import_resolved 0.89 module/file
+IMPORTS file:apps/web/src/pages/ProductPage.vue -> JSON:apps/web/package.json:dependency:@acme/ui import_resolved 0.85 module/symbol
+IMPORTS file:apps/web/src/pages/ProductPage.vue -> JSON:apps/web/package.json:dependency:@acme/utils import_resolved 0.85 module/symbol
 IMPORTS file:apps/web/src/pages/ProductPage.vue -> file:apps/web/src/components/SiteHeader.vue import_resolved 0.9 module/file
 IMPORTS file:apps/web/src/pages/ProductPage.vue -> file:apps/web/src/lib/helper.ts import_resolved 0.9 module/file
 IMPORTS file:apps/web/src/pages/ProductPage.vue -> file:packages/ui/src/index.ts import_resolved 0.89 module/file
@@ -66,4 +73,4 @@ IMPORTS file:apps/web/src/router.ts -> file:apps/web/src/pages/ProductPage.vue i
 IMPORTS file:packages/ui/src/PriceTag.vue -> file:packages/utils/src/index.ts import_resolved 0.89 module/file
 IMPORTS file:packages/ui/src/index.ts -> file:packages/ui/src/PriceTag.vue import_resolved 0.95 module/file
 IMPORTS file:packages/utils/src/index.ts -> file:packages/utils/src/money.ts import_resolved 0.95 module/file
-records sha256 881aac0033c7a4eb72bfda253c51093471297ee0661505a1b2779bf55cd800b5
+records sha256 f2c790f81200ad33139b664b0e20d15df076284071a3997a3a034fa9549f8210

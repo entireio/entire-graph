@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=12 relations=28 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=12 relations=31 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/Color.php" PHP
 file "src/Decorator.php" PHP
@@ -42,6 +42,9 @@ IMPORTS file:src/Decorator.php -> file:src/Color.php import_resolved 0.87 module
 IMPORTS file:src/Painter.php -> file:src/Color.php import_resolved 0.87 module/file
 PARAM_TYPE PHP:src/Painter.php:method:Painter.paint -> PHP:src/Color.php:enum:Color import_resolved 0.85 module/symbol
 RETURNS_TYPE PHP:src/Painter.php:method:Painter.make -> PHP:src/Widget.php:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Decorator.php:method:Decorator.decorate -> PHP:src/Color.php:enum:Color import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Painter.php:class:Painter -> PHP:src/Color.php:enum:Color import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Painter.php:method:Painter.isColor -> PHP:src/Color.php:enum:Color import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Painter.php:method:Painter.make -> PHP:src/Widget.php:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Painter.php:method:Painter.paint -> PHP:src/Color.php:enum:Color import_resolved 0.85 module/symbol
-records sha256 0f6fd53344ecc8d2ccfe69bd9177b47c0cf23891d23d0511a0f6fa3da824ce56
+records sha256 324ea6772a4c78828a0adef33a92e715cf5fb8ae4123ef2428eb6e46e2fe287b

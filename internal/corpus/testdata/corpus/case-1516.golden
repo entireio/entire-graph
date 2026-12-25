@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=15 relations=28 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=16 relations=30 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "crates/app/Cargo.toml" TOML
@@ -14,6 +14,7 @@ external external:config:toml/version config "toml/version"
 external external:config:toml/workspace config "toml/workspace"
 symbol TOML:Cargo.toml:section:workspace 1-1 "section workspace"
 symbol TOML:Cargo.toml:setting:members 2-2 "setting members"
+symbol TOML:crates/app/Cargo.toml:dependency:foo-bar 5-5 "dependencies: foo-bar path ../foo-bar"
 symbol TOML:crates/app/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:crates/app/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:crates/app/Cargo.toml:setting:version 3-3 "setting version"
@@ -41,6 +42,7 @@ CONFIGURES TOML:crates/foo-bar/Cargo.toml:setting:version -> external:config:tom
 CONTAINS Rust:crates/foo-bar/src/lib.rs:struct:Gear -> Rust:crates/foo-bar/src/lib.rs:method:Gear.turn exact 1 file/symbol
 DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:workspace exact 1 file/symbol
 DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:members exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:dependency:foo-bar exact 1 file/symbol
 DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:dependencies exact 1 file/symbol
 DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:foo-bar exact 1 file/symbol
@@ -54,5 +56,6 @@ DEFINES file:crates/foo-bar/Cargo.toml -> TOML:crates/foo-bar/Cargo.toml:setting
 DEFINES file:crates/foo-bar/src/lib.rs -> Rust:crates/foo-bar/src/lib.rs:function:thing exact 1 file/symbol
 DEFINES file:crates/foo-bar/src/lib.rs -> Rust:crates/foo-bar/src/lib.rs:method:Gear.turn exact 1 file/symbol
 DEFINES file:crates/foo-bar/src/lib.rs -> Rust:crates/foo-bar/src/lib.rs:struct:Gear exact 1 file/symbol
+IMPORTS file:crates/app/src/main.rs -> TOML:crates/app/Cargo.toml:dependency:foo-bar import_resolved 0.85 module/symbol
 IMPORTS file:crates/app/src/main.rs -> file:crates/foo-bar/src/lib.rs import_resolved 0.88 module/file
-records sha256 2a2973a707fcac8a3a7586b7679923feace7c9569fc8c8cf85fed2c37f53b45b
+records sha256 1381fd6db1ae030277d2cab800d35003064ca0d5daabae0113c035247218584d

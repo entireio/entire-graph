@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=9 relations=23 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=9 relations=24 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Main.java" Java
 file "other/Level.java" Java
@@ -34,5 +34,6 @@ DEFINES file:pkg/Status.java -> Java:pkg/Status.java:field:Status.OK exact 1 fil
 DEFINES file:pkg/Status.java -> Java:pkg/Status.java:method:Status.log exact 1 file/symbol
 IMPORTS file:Main.java -> file:pkg/Status.java import_resolved 0.9 module/file
 PARAM_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:class:Status import_resolved 0.85 module/symbol
+READS_FIELD Java:Main.java:method:Main.viaStaticField -> Java:pkg/Status.java:field:Status.OK import_resolved 0.85 module/symbol
 USES_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:class:Status import_resolved 0.85 module/symbol
-records sha256 b1fbc27b1821c0870cf5013d25de533d5093e2535adbac85f113cbfd832347a0
+records sha256 ebdbde55133b919f61e525736171ef00028b66f1e0cecb71c7c14d0dbdcdead5

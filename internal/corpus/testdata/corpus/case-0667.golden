@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=4 relations=5 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "c.ts" TypeScript
 file "u.ts" TypeScript
@@ -11,4 +11,6 @@ DEFINES file:c.ts -> TypeScript:c.ts:variable:A_PREFIX exact 1 file/symbol
 DEFINES file:c.ts -> TypeScript:c.ts:variable:counter exact 1 file/symbol
 DEFINES file:u.ts -> TypeScript:u.ts:function:show exact 1 file/symbol
 IMPORTS file:u.ts -> file:c.ts import_resolved 0.95 module/file
-records sha256 383c75554e8534d51789fd670551182e24651b44e863324e10821d8c8ade925b
+READS_FIELD TypeScript:u.ts:function:show -> TypeScript:c.ts:variable:A_MAX import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:u.ts:function:show -> TypeScript:c.ts:variable:A_PREFIX import_resolved 0.85 module/symbol
+records sha256 c70bdfdd76cce08ed923d779c77e9f59c375249b1ee02e5d0b7a3e2be7a9e1fb

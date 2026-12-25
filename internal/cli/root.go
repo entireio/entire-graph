@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -404,9 +405,21 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	case "explain":
 		budgeted = runExplain
 	case "neighbors":
-		budgeted = runNeighbors
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runPerSymbol(ctx, opts, flags, "neighbors", "json", runNeighbors)
+		}
 	case "impact":
-		budgeted = runImpact
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runPerSymbol(ctx, opts, flags, "impact", "text", runImpact)
+		}
+	case "file":
+		budgeted = runFileCard
+	case "path":
+		budgeted = runPath
+	case "entry-points":
+		budgeted = runEntryPoints
+	case "relation-diff":
+		budgeted = runRelationDiff
 	case "risk":
 		budgeted = runRisk
 	case "stats":
@@ -456,11 +469,17 @@ func printHelp(out io.Writer) {
 func runDoctor(ctx context.Context, opts Options, args []string) error {
 	asJSON := false
 	var asserts []string
-	var cacheFlag string
+	var cacheFlag, repoFlag string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
 		case "--json":
 			asJSON = true
+		case "--repo":
+			if index+1 >= len(args) || args[index+1] == "" {
+				return errors.New("doctor --repo needs a directory")
+			}
+			index++
+			repoFlag = args[index]
 		case "--cache-dir":
 			if index+1 >= len(args) {
 				return errors.New("doctor --cache-dir needs a directory")
@@ -476,7 +495,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			index++
 			asserts = append(asserts, args[index])
 		default:
-			return errors.New("doctor accepts only --json, --cache-dir DIR and --assert \"<command line>\"")
+			return errors.New("doctor accepts only --json, --repo DIR, --cache-dir DIR and --assert \"<command line>\"")
 		}
 	}
 	// The assertions run FIRST and stop the report: a caller that asked whether this binary can
@@ -545,7 +564,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 
 	// Where the cache lives and how big it is: a cache is derivative state, and
 	// one entry can be many times the size of the source it was built from.
-	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, "", cacheFlag))
+	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag))
 	report["cache"] = cache
 	if !asJSON {
 		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
@@ -558,7 +577,13 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 		}
 	}
 
-	repo, err := resolveRepo(ctx, opts.Env, "")
+	// The engine every graph command starts, and the entire binaries a shell or a hook could
+	// run. A failure in either is a problem: doctor reports everything, then exits non-zero.
+	checks := &doctorChecks{report: report, text: !asJSON, out: opts.Stdout}
+	checks.engine(ctx)
+	checks.entireOnPath(os.Getenv("PATH"))
+
+	repo, err := resolveRepo(ctx, opts.Env, repoFlag)
 	if err == nil {
 		// Snapshot construction converts the resolved repository to an absolute,
 		// cleaned path before deriving either RepoRoot or RepoKey. Doctor is the
@@ -569,12 +594,14 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		report["repo_root"] = ""
 		report["repo_error"] = err.Error()
-		if asJSON {
-			return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(report)
+		if !asJSON {
+			fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
+			fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
 		}
-		fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
-		fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
-		return nil
+		if repoFlag != "" {
+			checks.problem("--repo " + repoFlag + ": " + err.Error())
+		}
+		return checks.finish()
 	}
 	report["repo_root"] = repo
 	// The repo_key and schema_version this binary WILL use are part of the
@@ -584,11 +611,16 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 	// it from the finished snapshot costs the whole (up to 30 minute) run.
 	report["repo_key"] = sem.RepoKey(ctx, repo)
 	report["schema_version"] = sem.SchemaVersion
-	if asJSON {
-		return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(report)
+	if !asJSON {
+		fmt.Fprintf(opts.Stdout, "repo_root=%s\n", repo)
 	}
-	fmt.Fprintf(opts.Stdout, "repo_root=%s\n", repo)
-	return nil
+	// --repo asks whether that repository is set up for agents. Without it the installation is
+	// not checked: doctor also runs before every Brain snapshot, in repositories that may never
+	// have run setup.
+	if repoFlag != "" {
+		checks.installation(ctx, opts, repo)
+	}
+	return checks.finish()
 }
 
 func runCapabilities(opts Options, args []string) error {
@@ -609,7 +641,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if mode != "snapshot" && mode != "symbols" && mode != "edges" {
 		return fmt.Errorf("unknown provider record mode %q", mode)
 	}
-	filterActive := flags.To != "" || flags.From != "" || len(flags.Relation) > 0
+	filterActive := flags.relationFilterActive()
 	compact := flags.Format == "compact-ndjson"
 	scip := flags.Format == "scip"
 	if flags.Format != "ndjson" && !compact && !scip {
@@ -622,7 +654,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return fmt.Errorf("--format %s is only valid for snapshot", flags.Format)
 	}
 	if (compact || scip) && filterActive {
-		return fmt.Errorf("--format %s requires a complete snapshot; remove --to/--from/--relation", flags.Format)
+		return fmt.Errorf("--format %s requires a complete snapshot; remove the relation filters (--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance)", flags.Format)
 	}
 	if scip && flags.Progress {
 		return errors.New("--format scip cannot be combined with --progress; stderr is reserved for the JSON omission note")
@@ -757,7 +789,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	}
 
 	if filterActive && mode == "symbols" {
-		return fmt.Errorf("--to/--from/--relation filter relations; use `edges` (not `symbols`)")
+		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
 	}
 	streamSnapshot := opts.streamSnapshot
 	if streamSnapshot == nil {
@@ -1129,6 +1161,15 @@ type providerFlags struct {
 	To       string
 	From     string
 	Relation []string
+	// MinConfidence keeps relations whose confidence is at least the value,
+	// ConfidenceBelow those strictly below it; nil leaves either unbounded.
+	// Resolution and Provenance keep relations whose resolution (exact,
+	// import_resolved, name_only, ...) or derived provenance (EXTRACTED,
+	// INFERRED, AMBIGUOUS; sem.EdgeProvenance) is one of the values given.
+	MinConfidence   *float64
+	ConfidenceBelow *float64
+	Resolution      []string
+	Provenance      []string
 	// CacheDir/DisableCache control the committed-record cache. Empty CacheDir
 	// falls back to ENTIRE_PLUGIN_DATA_DIR; --no-cache disables it entirely.
 	CacheDir     string
@@ -1150,7 +1191,8 @@ func idMatches(id, sel string) bool {
 	return id == sel || strings.HasSuffix(id, ":"+sel)
 }
 
-// relationMatches applies the --to/--from/--relation predicate to one edge.
+// relationMatches applies the relation filters (--to, --from, --relation and the
+// confidence, resolution and provenance filters) to one edge.
 func relationMatches(r sem.RelationRecord, f providerFlags) bool {
 	if f.To != "" && !idMatches(r.ToID, f.To) {
 		return false
@@ -1158,20 +1200,38 @@ func relationMatches(r sem.RelationRecord, f providerFlags) bool {
 	if f.From != "" && !idMatches(r.FromID, f.From) {
 		return false
 	}
-	if len(f.Relation) > 0 {
-		t := strings.ToUpper(r.Type)
-		hit := false
-		for _, want := range f.Relation {
-			if t == want {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			return false
-		}
+	if len(f.Relation) > 0 && !slices.Contains(f.Relation, strings.ToUpper(r.Type)) {
+		return false
+	}
+	if f.MinConfidence != nil && r.Confidence < *f.MinConfidence {
+		return false
+	}
+	if f.ConfidenceBelow != nil && r.Confidence >= *f.ConfidenceBelow {
+		return false
+	}
+	if len(f.Resolution) > 0 && !slices.Contains(f.Resolution, strings.ToLower(r.Resolution)) {
+		return false
+	}
+	if len(f.Provenance) > 0 && !slices.Contains(f.Provenance, sem.EdgeProvenance(r.Type, r.Resolution)) {
+		return false
 	}
 	return true
+}
+
+// relationFilterActive reports whether any relation filter is set, which
+// limits the edges stream to the matching relations.
+func (f providerFlags) relationFilterActive() bool {
+	return f.To != "" || f.From != "" || len(f.Relation) > 0 || f.MinConfidence != nil ||
+		f.ConfidenceBelow != nil || len(f.Resolution) > 0 || len(f.Provenance) > 0
+}
+
+// parseConfidenceFlag reads a confidence bound between 0 and 1.
+func parseConfidenceFlag(name, raw string) (*float64, error) {
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(value) || value < 0 || value > 1 {
+		return nil, fmt.Errorf("%s requires a number from 0 to 1, got %q", name, raw)
+	}
+	return &value, nil
 }
 
 // parseProfile validates the --profile value. Empty defaults to full.
@@ -1263,6 +1323,41 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 			for _, part := range strings.Split(args[i], ",") {
 				if part = strings.ToUpper(strings.TrimSpace(part)); part != "" {
 					flags.Relation = append(flags.Relation, part)
+				}
+			}
+		case "--min-confidence", "--confidence-below":
+			name := args[i]
+			i++
+			if i >= len(args) {
+				return flags, nil, fmt.Errorf("%s requires a value", name)
+			}
+			bound, err := parseConfidenceFlag(name, args[i])
+			if err != nil {
+				return flags, nil, err
+			}
+			if name == "--min-confidence" {
+				flags.MinConfidence = bound
+			} else {
+				flags.ConfidenceBelow = bound
+			}
+		case "--resolution", "--provenance":
+			name := args[i]
+			i++
+			if i >= len(args) {
+				return flags, nil, fmt.Errorf("%s requires a value", name)
+			}
+			for _, part := range strings.Split(args[i], ",") {
+				part = strings.TrimSpace(part)
+				switch {
+				case part == "":
+				case name == "--resolution":
+					flags.Resolution = append(flags.Resolution, strings.ToLower(part))
+				default:
+					part = strings.ToUpper(part)
+					if part != sem.ProvenanceExtracted && part != sem.ProvenanceInferred && part != sem.ProvenanceAmbiguous {
+						return flags, nil, fmt.Errorf("--provenance must be EXTRACTED, INFERRED or AMBIGUOUS, got %q", part)
+					}
+					flags.Provenance = append(flags.Provenance, part)
 				}
 			}
 		default:

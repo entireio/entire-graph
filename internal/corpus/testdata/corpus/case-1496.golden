@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=19 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=24 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "a.py" Python
 file "b.ts" TypeScript
@@ -16,6 +16,11 @@ symbol TypeScript:b.ts:class:TSvc 5-8 "class TSvc"
 symbol TypeScript:b.ts:method:TSvc.other 6-6 "other()" qualified "TSvc.other" in TypeScript:b.ts:class:TSvc
 symbol TypeScript:b.ts:method:TSvc.doIt 7-7 "doIt()" qualified "TSvc.doIt" in TypeScript:b.ts:class:TSvc
 CALLS Python:a.py:class:Svc -> Python:a.py:function:retry exact 0.92 file/symbol
+CALLS Python:a.py:function:free -> Python:a.py:function:log_call exact 0.85 file/symbol
+CALLS Python:a.py:method:Svc.plain -> Python:a.py:function:log_call exact 0.85 file/symbol
+CALLS TypeScript:b.ts:class:TSvc -> TypeScript:b.ts:function:Entity exact 0.85 file/symbol
+CALLS TypeScript:b.ts:method:TSvc.doIt -> TypeScript:b.ts:function:Auth exact 0.85 file/symbol
+CALLS TypeScript:b.ts:method:TSvc.other -> TypeScript:b.ts:function:Log exact 0.85 file/symbol
 CONTAINS Python:a.py:class:Svc -> Python:a.py:method:Svc.flaky exact 1 file/symbol
 CONTAINS Python:a.py:class:Svc -> Python:a.py:method:Svc.plain exact 1 file/symbol
 CONTAINS Python:a.py:function:retry -> Python:a.py:function:deco exact 1 file/symbol
@@ -34,4 +39,4 @@ DEFINES file:b.ts -> TypeScript:b.ts:function:Entity exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:function:Log exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:method:TSvc.doIt exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:method:TSvc.other exact 1 file/symbol
-records sha256 141ae163a431c0a701ee5627ff6fcb787312189b95142748ba9d54098276c3ba
+records sha256 55bd40e1ec45358265f996ea82717f57f57d6919b18ebbaa8db7c5c3c3f19425

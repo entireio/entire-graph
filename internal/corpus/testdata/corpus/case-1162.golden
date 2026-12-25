@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=22 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=24 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "a.ts" TypeScript
 file "b.ts" TypeScript
@@ -35,4 +35,6 @@ IMPORTS file:a.ts -> file:repos.ts import_resolved 0.95 module/file
 IMPORTS file:b.ts -> file:repos.ts import_resolved 0.95 module/file
 READS_FIELD TypeScript:a.ts:method:A.go -> TypeScript:a.ts:field:A.repo type_inferred 0.9 file/symbol
 READS_FIELD TypeScript:b.ts:method:B.go -> TypeScript:b.ts:field:B.repo type_inferred 0.9 file/symbol
-records sha256 fdaabba1b6f2404c619369741801ad9ec0175dadf9e533c82bdd5cc51dacbe8f
+USES_TYPE TypeScript:a.ts:class:A -> TypeScript:repos.ts:class:RepoA import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:b.ts:class:B -> TypeScript:repos.ts:class:RepoB import_resolved 0.85 module/symbol
+records sha256 458bf354d2d0024d5adbc1cba36833d8bf9d7d1e31344545d006aeb734dad0a1

@@ -103,6 +103,21 @@ By default, Luau (`.luau`) uses the Lua grammar, ArkTS
 (`.metal`) use C++. The full profile reports syntax the host grammar rejects
 as a partial failure and keeps recovered symbols.
 
+Luau, also when written in a `.lua` file, and ArkTS have their own grammars,
+used only to find their syntax. When the host grammar rejects such a file and
+the dialect grammar accepts it, that syntax is rewritten in place first, and
+every location stays that of the original file. Luau types, generic lists and
+type aliases are erased; compound assignment, `continue`, `if` expressions and
+interpolated strings become Lua of the same length. An ArkTS `struct` is read
+as a class, ArkUI component blocks and attribute chains as statements, and
+`@interface` as an interface. Attribute calls such as `.width(...)` are erased,
+so they never become calls to a same-named function. `import lazy` binds as
+`import` does. Relation scans read the same rewritten text, so a call inside
+the braces of a Luau interpolated string is a call of its enclosing function,
+while the literal text around the braces never is. A file the dialect grammar also rejects keeps
+its partial failure. So does a valid file with a construct that cannot be
+rewritten, and its detail says the file is valid ArkTS or Luau.
+
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
@@ -151,6 +166,12 @@ variable annotation before a generic initializer, and a Python annotation
 before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
+
+## Ruby constructor calls
+
+The Rust engine excludes method definition names from call scans, including
+methods in nested classes and modules. In the full profile, a resolved
+`Invoice.new` call targets the class’s `initialize` method.
 
 ## Overrides and interface calls
 
@@ -221,8 +242,8 @@ SOQL and metadata XML are outside the Apex analysis.
 
 ## Rust tests
 
-Rust tests often live in the file they test. In the full profile, the Rust
-engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and the
+Rust tests often live in the file they test. In the full and fast profiles,
+the Rust engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and the
 module or block an inner `#![cfg(test)]` sits in (the whole file when it sits at
 the root). Every function declared in those items is test
 code, whatever it calls, and gets one `TESTS` edge to its own file. The edge's
@@ -233,9 +254,14 @@ a setup helper. Each resolved call from a test to code outside those items
 also gets a `TESTS` edge with `test_scope` evidence; name-only calls do not,
 and helpers get none. `neighbors`, `impact` and `risk` use the evidence to
 treat the function as test code: a test reached only through a helper is a
-test caller, and the helper is listed as a test helper, not a test to run. Files named `tests.rs`, `test.rs`, `*_tests.rs`
-or `*_test.rs` are tests by path. The fast and syntax-only profiles emit no
-`TESTS` edges, so they rely on file paths alone.
+test caller, and the helper is listed as a test helper, not a test to run.
+The fast profile keeps these test-scope `TESTS` edges, each with only its
+first evidence item, and emits no other `TESTS` edge or evidence, so its
+callers, tests and `--exclude-tests` match the full profile's for the calls it
+resolves. Its header still lists `TESTS` among the skipped families, because
+the family itself is not computed. The syntax-only profile resolves no calls
+and emits no `TESTS` edges. In every profile, files named `tests.rs`,
+`test.rs`, `*_tests.rs` or `*_test.rs` are tests by path.
 
 ## Markdown sections
 
@@ -424,6 +450,38 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
 
+## Objective-C methods and messages
+
+The default Rust engine qualifies an Objective-C method by its class and full
+selector: `Cache.refresh` for a unary method and
+`Cache.moveLayout:intoGroupType:` for one with keyword parameters. The symbol's
+`name` is the selector's first part, so a lookup by `moveLayout` lists every
+selector that starts with it, while the qualified name picks one. The signature
+keeps the leading `+` of a class method or `-` of an instance method. A class
+method and an instance method with the same selector are separate symbols.
+
+In the full profile a message send binds by its receiver and full selector. A
+send to a class name, as in `[Cache refresh]`, binds to the class method. A send
+to a parameter or variable declared as a pointer to a class, as in
+`[cache refresh]` with `Cache *cache`, binds to that class's instance method. A
+send to `self` binds on the side of the enclosing method. Superclasses declared
+in the repository are searched when the class does not declare the selector.
+Parameters, locals, `@catch` parameters and fast-enumeration variables hide an
+outer name only where C scopes them. A method of a Swift class that
+Objective-C can see answers only its full selector, read from the Swift syntax tree: an explicit `@objc(name:parts:)`, or
+Swift's rule for an `@objc` method (`load(x:)` is `loadWithX:`, `run(_:other:)`
+is `run:other:`, `init(x:)` is `initWithX:`), on the side its `static` or `class`
+modifier gives. A member of an `@objcMembers` class counts as `@objc` unless it
+is private or `@nonobjc`, and a `throws` method gains an `error:` part, before
+a trailing closure or at the end (`AndReturnError:` without parameters). A
+Swift method without exposure, an `async` one without an explicit selector,
+and one with a first label that is, or follows a base name ending in, a
+preposition (where Swift's rule changes) get no edge.
+Any other receiver, such as `super`, an `id`, a nested message or a call, gets
+no edge, and so does a selector that several methods answer unless exactly one
+of them is in the caller's file. The legacy Go engine
+keeps its own naming.
+
 ## Source encodings
 
 The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of
@@ -453,8 +511,13 @@ not decode for parsing.
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
-a Go Module symbol. It does not extract dependencies from the manifest.
-The Go engine uses these files only to resolve imports.
+a Go Module symbol, and each `require` as a `dependency` symbol. The Go
+engine uses these files only to resolve imports.
+
+`package.json`, `Cargo.toml`, `pyproject.toml` and `pom.xml` stay
+inventory-only, but the Rust engine records each declared dependency in them
+as a `dependency` symbol. It links imports to those records, as described in
+[Package dependencies](commands.md#package-dependencies).
 
 The Rust engine also reads `Jenkinsfile` (and `*.jenkinsfile`) as Groovy,
 Google Apps Script `.gs` as JavaScript, `.phtml` as PHP, extensionless files

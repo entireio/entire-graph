@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=4 relations=11 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=5 relations=13 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic
 file "package.json" JSON
 file "packages/app/package.json" JSON
@@ -7,6 +7,7 @@ file "packages/lib/package.json" JSON
 file "packages/lib/src/browser.ts" TypeScript
 file "packages/lib/src/index.ts" TypeScript
 file "packages/lib/src/server/queries/users.ts" TypeScript
+symbol JSON:packages/app/package.json:dependency:@acme/lib 1-1 "dependencies: @acme/lib workspace:*"
 symbol TypeScript:packages/app/src/main.ts:function:main 4-4 "function main()"
 symbol TypeScript:packages/lib/src/browser.ts:function:browserFn 1-1 "function browserFn()"
 symbol TypeScript:packages/lib/src/index.ts:function:root 1-1 "function root()"
@@ -15,11 +16,13 @@ CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/l
 CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/src/index.ts:function:root import_resolved 0.86 module/symbol
 CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/src/server/queries/users.ts:function:listUsers import_resolved 0.86 module/symbol
 DATA_FLOWS TypeScript:packages/lib/src/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:packages/app/package.json -> JSON:packages/app/package.json:dependency:@acme/lib exact 1 file/symbol
 DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1 file/symbol
 DEFINES file:packages/lib/src/browser.ts -> TypeScript:packages/lib/src/browser.ts:function:browserFn exact 1 file/symbol
 DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:root exact 1 file/symbol
 DEFINES file:packages/lib/src/server/queries/users.ts -> TypeScript:packages/lib/src/server/queries/users.ts:function:listUsers exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> JSON:packages/app/package.json:dependency:@acme/lib import_resolved 0.85 module/symbol
 IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/browser.ts import_resolved 0.91 module/file
 IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/index.ts import_resolved 0.91 module/file
 IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/server/queries/users.ts import_resolved 0.91 module/file
-records sha256 000a80703392163469a66d628a60e7427ab6f057cfc6f677939795f0181578de
+records sha256 2676dccb8d378e75c778691d1dbfcf1649e9e273953b051444725c1ef388e89d

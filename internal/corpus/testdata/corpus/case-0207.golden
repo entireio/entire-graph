@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=39 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=40 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Ctl.php" PHP
 file "Service.php" PHP
@@ -51,7 +51,8 @@ IMPORTS file:Ctl.php -> file:Service.php import_resolved 0.87 module/file
 PARAM_TYPE PHP:Ctl.php:method:Ctl.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:Ctl.php:method:Ctl.c -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:Ctl.php:method:Ctl.e -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Ctl.php:class:Ctl -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
 USES_TYPE PHP:Ctl.php:method:Ctl.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
 USES_TYPE PHP:Ctl.php:method:Ctl.c -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
 USES_TYPE PHP:Ctl.php:method:Ctl.e -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
-records sha256 1dce075eb032ed110a54048dae6eae052ddf714563b43c5551db28f637402de2
+records sha256 cbf325e03920807db38bfed69e8d9097aa2ea562018d9aecafb16e4aaca28ce1

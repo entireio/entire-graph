@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=14 relations=26 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=14 relations=28 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -42,4 +42,6 @@ DEFINES file:A.cs -> C#:A.cs:method:U.B exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:U.C exact 1 file/symbol
 IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
 SIMILAR_TO C#:A.cs:method:Other.Animate -> C#:A.cs:method:Other.Refresh pattern 1 workspace/symbol
-records sha256 716f06e6455706e900f9a0c10344c65cdb9c9ebdc39745c34527247d7f5c10c1
+USES_TYPE C#:A.cs:class:Agent -> C#:A.cs:class:Look import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
+records sha256 72becbbc15f51af3709f3e251e4c5a04956b658738a5dc9026425e3dd49c94fe

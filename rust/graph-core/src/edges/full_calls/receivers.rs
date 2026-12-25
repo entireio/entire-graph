@@ -5,6 +5,7 @@ pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
 mod idioms;
+pub(super) mod kotlin;
 mod swift;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
@@ -230,7 +231,7 @@ fn is_static(method: &Symbol) -> bool {
 struct Site<'a> {
     receiver: &'a str,
     method: &'a str,
-    // Byte offset of the opening parenthesis or Objective-C message bracket.
+    // Byte offset of the opening parenthesis.
     arg_open: Option<usize>,
     resolved: bool,
 }
@@ -531,7 +532,7 @@ impl<'a> Calls<'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         if is_type(from)
-            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin" | "Objective-C")
+            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin")
                 && !block.contains('.')
                 && !block.contains("->")
                 && !(matches!(from.language.as_str(), "Rust" | "PHP") && block.contains("::")))
@@ -572,6 +573,112 @@ impl<'a> Calls<'a> {
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
+        // After typed_members, which types trailing lambda parameters from
+        // their callback.
+        if from.language == "Kotlin" {
+            let names_type = |name: &str| self.named(name).any(is_type);
+            let call = |receiver: Option<&str>, name: &str| {
+                self.kotlin_call_type(idx, &from.file_path, &from.container_id, receiver, name)
+            };
+            // The bindings the syntax tree scopes over this body; without a
+            // tree only the signature's parameters and the class's
+            // properties shadow.
+            let facts = idx.kotlin_facts(self.source);
+            let bindings = facts
+                .as_deref()
+                .map(|f| kotlin::visible(f, offset, stripped.len()))
+                .unwrap_or_default();
+            let declared = |ty: &str, at: usize| self.kotlin_declared_type(idx, from, ty, at);
+            // A type spelled at a file byte, read through the type parameters
+            // visible there: a bound, unknown for an unbounded one, or the
+            // name itself.
+            let scoped = |ty: &str, at: usize| -> String {
+                match facts.as_deref().and_then(|f| {
+                    crate::syntax::kotlin_members::type_parameters_at(&f.members, at).remove(ty)
+                }) {
+                    Some(bound) => bound,
+                    None => ty.to_owned(),
+                }
+            };
+            // The class around the function, found by the tree.
+            let class = self.kotlin_facts(idx, from).and_then(|(f, at)| {
+                crate::syntax::kotlin_members::enclosing_class(&f.members, at).map(|c| c.range.0)
+            });
+            vars.shadows = kotlin::shadows(
+                from,
+                &stripped,
+                offset,
+                &bindings,
+                class,
+                &vars.methods,
+                &vars.properties,
+                names_type,
+                &call,
+                &declared,
+                &scoped,
+            );
+            // A type parameter named like a type is that parameter in its
+            // declaration's scope: read it as its bound, or as unknown.
+            let container = from.qualified_name.rsplit_once('.').and_then(|(owner, _)| {
+                self.named(owner.rsplit('.').next().unwrap())
+                    .find(|s| s.id == from.container_id)
+            });
+            // One scope for every type name a binding here is resolved by:
+            // the type parameters the syntax tree makes visible where the
+            // function is declared (its own, its class's, and each enclosing
+            // declaration's it sees). A property resolved its type where it
+            // is declared, so only the class-level part applies to the
+            // class's own properties.
+            let class: HashMap<String, String> = container
+                .and_then(|c| self.kotlin_class_type_parameters(idx, c))
+                .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
+                .unwrap_or_default();
+            let function: HashMap<String, String> = self
+                .kotlin_scope_type_parameters(idx, from)
+                .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
+                .unwrap_or_default();
+            // Without a tree nothing says which declaration binds a name: a
+            // binding that shadows is of unknown type, never a guess.
+            if facts.is_none() {
+                for s in vars.shadows.values_mut().flatten() {
+                    s.ty.clear();
+                }
+            }
+            if !function.is_empty() || !class.is_empty() {
+                let own = |name: &str| {
+                    idx.field_declaration(&from.container_id, name)
+                        .is_some_and(|f| f.container_id == from.container_id)
+                };
+                // The shadows were read where each binding is declared (see
+                // `kotlin::shadows`); the flat map still needs this scope.
+                let bindings = vars
+                    .methods
+                    .iter_mut()
+                    .map(|(name, (ty, source))| (name.as_str(), ty, *source));
+                for (name, ty, source) in bindings {
+                    // A property's or a factory's type was written where
+                    // it is declared, outside this function.
+                    let property = matches!(source, Source::Property);
+                    if matches!(source, Source::Factory) {
+                        continue;
+                    }
+                    let bound = (!property)
+                        .then(|| function.get(ty.as_str()))
+                        .flatten()
+                        .or_else(|| (!property || own(name)).then(|| class.get(ty.as_str()))?);
+                    if let Some(bound) = bound {
+                        ty.clone_from(bound);
+                    }
+                }
+            }
+            // A qualified type, as in `val Fallback = b.Other`, names its own
+            // declaration, never a same-named type nearer the caller.
+            for s in vars.shadows.values_mut().flatten() {
+                if s.ty.contains('.') && !s.ty.contains(':') {
+                    s.ty = self.kotlin_qualified_type(from, &s.ty);
+                }
+            }
+        }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();
         let mut positions = self
@@ -592,6 +699,27 @@ impl<'a> Calls<'a> {
         };
         let mut calls = Vec::new();
         let mut object_calls = Vec::new();
+        // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
+        // a qualified name or member, never the local binding it spells.
+        let mut dotted = HashSet::new();
+        // Of those, sites after `this.`, which name a property of the class.
+        let mut this_dotted = HashSet::new();
+        let this_prefix = |start: usize| {
+            stripped[..start]
+                .trim_end()
+                .strip_suffix('.')
+                .and_then(|p| p.trim_end().strip_suffix("this"))
+                .is_some_and(|p| !p.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        };
+        let property = |name: &str| {
+            vars.shadows
+                .get(name)?
+                .iter()
+                .find(|s| matches!(s.source, Source::Property))
+                .map(|s| (s.ty.as_str(), s.source))
+        };
+        let kotlin_dotted =
+            |start: usize| from.language == "Kotlin" && stripped[..start].trim_end().ends_with('.');
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
@@ -741,6 +869,12 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            if vars.shadows.contains_key(receiver) && kotlin_dotted(raw.start()) {
+                dotted.insert(open);
+                if this_prefix(raw.start()) {
+                    this_dotted.insert(open);
+                }
+            }
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
@@ -785,39 +919,27 @@ impl<'a> Calls<'a> {
             }
         }
         let mut setters = HashSet::new();
-        if matches!(from.language.as_str(), "Dart" | "Objective-C") {
-            let dart = from.language == "Dart";
-            let pattern = if dart {
-                re!(r"\b([A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_$]*)\s*=")
-            } else {
-                re!(r"\[\s*([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)")
-            };
+        // Objective-C message sends are bound from the syntax tree by
+        // objc_messages, which reads the full selector and receiver.
+        if from.language == "Dart" {
+            let pattern = re!(r"\b([A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_$]*)\s*=");
             for c in pattern.captures_iter(&stripped) {
                 let whole = c.get(0).unwrap();
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if dart {
-                    if stripped[whole.end()..].starts_with(['=', '>'])
-                        || stripped[..whole.start()]
-                            .trim_end_matches([' ', '\t'])
-                            .ends_with('.')
-                    {
-                        continue;
-                    }
-                    setters.insert((receiver, method));
-                } else if matches!(
-                    method,
-                    "alloc" | "class" | "copy" | "init" | "new" | "superclass"
-                ) {
+                if stripped[whole.end()..].starts_with(['=', '>'])
+                    || stripped[..whole.start()]
+                        .trim_end_matches([' ', '\t'])
+                        .ends_with('.')
+                {
                     continue;
                 }
-                if (!dart && vars.shadows.contains_key(receiver))
-                    || first((receiver, method, None), &c)
-                {
+                setters.insert((receiver, method));
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
-                        arg_open: (!dart).then_some(whole.start()),
+                        arg_open: None,
                         resolved: false,
                     });
                 }
@@ -829,7 +951,27 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if first((receiver, method, None), &c) {
+                let whole = c.get(0).unwrap();
+                if vars.shadows.contains_key(receiver) {
+                    // The general scan already holds each plain `.m(` site
+                    // of a shadowing name, at its own position.
+                    let plain = !stripped[whole.start()..whole.end()].contains(['?', '!'])
+                        && whole.as_str().ends_with('(');
+                    if !plain {
+                        if kotlin_dotted(c.get(1).unwrap().start()) {
+                            dotted.insert(whole.end() - 1);
+                            if this_prefix(c.get(1).unwrap().start()) {
+                                this_dotted.insert(whole.end() - 1);
+                            }
+                        }
+                        calls.push(Site {
+                            receiver,
+                            method,
+                            arg_open: Some(whole.end() - 1),
+                            resolved: false,
+                        })
+                    }
+                } else if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -867,10 +1009,13 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
-                || matches!(from.language.as_str(), "Java" | "C++")
+                || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
                         .arg_open
+                        .filter(|pos| !dotted.contains(pos))
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                || call.arg_open.is_some_and(|pos| this_dotted.contains(&pos))
+                    && property(call.receiver).is_some()
             {
                 continue;
             }
@@ -988,11 +1133,15 @@ impl<'a> Calls<'a> {
                     0.9,
                     "method call on this/self resolved to the enclosing type",
                 )
-            } else if let Some((ty, source)) = call
-                .arg_open
-                .and_then(|pos| vars.shadow_at(name, pos))
-                .or_else(|| variable(name, call.arg_open))
-            {
+            } else if let Some((ty, source)) = match call.arg_open {
+                Some(pos) if this_dotted.contains(&pos) => property(name),
+                // Only a property can be the member a dotted receiver names.
+                Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
+                    .filter(|(_, source)| matches!(source, Source::Property)),
+                open => open
+                    .and_then(|pos| vars.shadow_at(name, pos))
+                    .or_else(|| variable(name, call.arg_open)),
+            } {
                 let origin = if matches!(source, Source::Property)
                     && matches!(from.language.as_str(), "C#" | "Kotlin")
                 {
@@ -1001,7 +1150,7 @@ impl<'a> Calls<'a> {
                 } else {
                     from
                 };
-                let Some(owner) = self.nearest(idx, origin, ty, Some(call.method)) else {
+                let Some(owner) = self.receiver_owner(idx, origin, ty, Some(call.method)) else {
                     continue;
                 };
                 protocol = owner.kind == "protocol";
@@ -1262,7 +1411,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, emit);
+        self.chains(idx, from, &stripped, &vars, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -1391,12 +1540,13 @@ impl<'a> Calls<'a> {
                     send(call, r, emit)
                 }
             }
-            if !found && count == 1 {
+            let unique = single.filter(|to| count == 1 && importable(&from.language, &to.language));
+            if let (false, Some(to)) = (found, unique) {
                 send(
                     call,
                     call.call(
                         from,
-                        single.unwrap(),
+                        to,
                         0.84,
                         "receiver call resolved through imported module path",
                         "import_resolved",
@@ -1474,7 +1624,14 @@ impl<'a> Calls<'a> {
         );
     }
 
-    fn chains(&self, idx: &Index<'_>, from: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn chains(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        vars: &Variables,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         if !block.contains(')') {
             return;
         }
@@ -1533,6 +1690,17 @@ impl<'a> Calls<'a> {
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.starts_with(char::is_uppercase))
+                {
+                    continue;
+                }
+                // A Kotlin value named like a type, such as a parameter of
+                // function type, is invoked here rather than constructed. A
+                // qualified constructor such as ui.Fallback() names the type.
+                let start = c.get(1).unwrap().start();
+                if ctor
+                    && from.language == "Kotlin"
+                    && !block[..start].trim_end().ends_with('.')
+                    && vars.shadow_at(receiver, start).is_some()
                 {
                     continue;
                 }
@@ -1734,3 +1902,5 @@ mod tests {
 mod declared_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod kotlin_tests;

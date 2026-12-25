@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=6 relations=17 partial_failures=1 completeness=unsafe
+stats files=1 parsed=1 symbols=6 relations=18 partial_failures=1 completeness=unsafe
 languages Swift=semantic
 failure E_PARSE_ERROR "a.swift"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"struct Rings {}\\nactor Box {\\n    var rings: Rings? = nil\\n}\\nfunc mint() async thro...\"; error ERROR at line 16 column 1 near \"}\\nfunc viaWhile\"; error ERROR at line 17 column 6 near \"viaWhile\"; error ERROR at line 17 column 25 near \"async\"; error ERROR at line 21 column 1 near \"}\\nfunc tail\""
 file "a.swift" Swift
@@ -23,6 +23,7 @@ DEFINES file:a.swift -> Swift:a.swift:function:mint exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:function:viaTry exact 1 file/symbol
 DEFINES file:a.swift -> Swift:a.swift:struct:Rings exact 1 file/symbol
 PARAM_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:class:Box -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
-records sha256 84c974cb492f8b435eb4894db3316ddf38c46a9fafeeeb134c497556cb941fe2
+records sha256 a98017937080adbed3fc3a4b4a56257aaeb611dc7547e822af8588d060a52b52

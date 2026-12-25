@@ -1,4 +1,4 @@
-stats files=11 parsed=11 symbols=27 relations=56 partial_failures=0 completeness=ok
+stats files=11 parsed=11 symbols=31 relations=63 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only TypeScript=semantic
 file "a.ts" TypeScript
 file "src-tauri/Cargo.toml" TOML
@@ -21,10 +21,13 @@ external external:config:toml/version config "toml/version"
 external external:config:toml/workspace config "toml/workspace"
 external external:config:toml/wsdb config "toml/wsdb"
 symbol TypeScript:a.ts:variable:a 1-1 "a = 1"
+symbol TOML:src-tauri/Cargo.toml:dependency:wsdb 4-4 "workspace.dependencies: wsdb (package internal-storage) path storage"
 symbol TOML:src-tauri/Cargo.toml:section:workspace 1-1 "section workspace"
 symbol TOML:src-tauri/Cargo.toml:setting:members 2-2 "setting members"
 symbol TOML:src-tauri/Cargo.toml:section:workspace.dependencies 3-3 "section workspace.dependencies" qualified "workspace.dependencies" in TOML:src-tauri/Cargo.toml:section:workspace
 symbol TOML:src-tauri/Cargo.toml:setting:wsdb 4-4 "setting wsdb"
+symbol TOML:src-tauri/app/Cargo.toml:dependency:db 5-5 "dependencies: db (package internal-storage) path ../storage"
+symbol TOML:src-tauri/app/Cargo.toml:dependency:wsdb 6-6 "dependencies: wsdb workspace"
 symbol TOML:src-tauri/app/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:src-tauri/app/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:src-tauri/app/Cargo.toml:setting:version 3-3 "setting version"
@@ -37,6 +40,7 @@ symbol TOML:src-tauri/cache/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:src-tauri/cache/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:src-tauri/cache/Cargo.toml:setting:version 3-3 "setting version"
 symbol Rust:src-tauri/cache/src/lib.rs:function:connect 1-1 "pub fn connect() -> u32"
+symbol TOML:src-tauri/ctl/Cargo.toml:dependency:internal-storage 5-5 "dependencies: internal-storage path ../storage"
 symbol TOML:src-tauri/ctl/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:src-tauri/ctl/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:src-tauri/ctl/Cargo.toml:setting:version 3-3 "setting version"
@@ -73,10 +77,13 @@ CONFIGURES TOML:src-tauri/storage/Cargo.toml:setting:name -> external:config:tom
 CONFIGURES TOML:src-tauri/storage/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
 CONTAINS TOML:src-tauri/Cargo.toml:section:workspace -> TOML:src-tauri/Cargo.toml:section:workspace.dependencies exact 1 file/symbol
 DEFINES file:a.ts -> TypeScript:a.ts:variable:a exact 1 file/symbol
+DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:dependency:wsdb exact 1 file/symbol
 DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:section:workspace exact 1 file/symbol
 DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:section:workspace.dependencies exact 1 file/symbol
 DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:setting:members exact 1 file/symbol
 DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:setting:wsdb exact 1 file/symbol
+DEFINES file:src-tauri/app/Cargo.toml -> TOML:src-tauri/app/Cargo.toml:dependency:db exact 1 file/symbol
+DEFINES file:src-tauri/app/Cargo.toml -> TOML:src-tauri/app/Cargo.toml:dependency:wsdb exact 1 file/symbol
 DEFINES file:src-tauri/app/Cargo.toml -> TOML:src-tauri/app/Cargo.toml:section:dependencies exact 1 file/symbol
 DEFINES file:src-tauri/app/Cargo.toml -> TOML:src-tauri/app/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:src-tauri/app/Cargo.toml -> TOML:src-tauri/app/Cargo.toml:setting:db exact 1 file/symbol
@@ -89,6 +96,7 @@ DEFINES file:src-tauri/cache/Cargo.toml -> TOML:src-tauri/cache/Cargo.toml:secti
 DEFINES file:src-tauri/cache/Cargo.toml -> TOML:src-tauri/cache/Cargo.toml:setting:name exact 1 file/symbol
 DEFINES file:src-tauri/cache/Cargo.toml -> TOML:src-tauri/cache/Cargo.toml:setting:version exact 1 file/symbol
 DEFINES file:src-tauri/cache/src/lib.rs -> Rust:src-tauri/cache/src/lib.rs:function:connect exact 1 file/symbol
+DEFINES file:src-tauri/ctl/Cargo.toml -> TOML:src-tauri/ctl/Cargo.toml:dependency:internal-storage exact 1 file/symbol
 DEFINES file:src-tauri/ctl/Cargo.toml -> TOML:src-tauri/ctl/Cargo.toml:section:dependencies exact 1 file/symbol
 DEFINES file:src-tauri/ctl/Cargo.toml -> TOML:src-tauri/ctl/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:src-tauri/ctl/Cargo.toml -> TOML:src-tauri/ctl/Cargo.toml:setting:internal-storage exact 1 file/symbol
@@ -99,8 +107,11 @@ DEFINES file:src-tauri/storage/Cargo.toml -> TOML:src-tauri/storage/Cargo.toml:s
 DEFINES file:src-tauri/storage/Cargo.toml -> TOML:src-tauri/storage/Cargo.toml:setting:name exact 1 file/symbol
 DEFINES file:src-tauri/storage/Cargo.toml -> TOML:src-tauri/storage/Cargo.toml:setting:version exact 1 file/symbol
 DEFINES file:src-tauri/storage/src/lib.rs -> Rust:src-tauri/storage/src/lib.rs:function:connect exact 1 file/symbol
+IMPORTS file:src-tauri/app/src/main.rs -> TOML:src-tauri/app/Cargo.toml:dependency:db import_resolved 0.85 module/symbol
 IMPORTS file:src-tauri/app/src/main.rs -> file:src-tauri/storage/src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:src-tauri/app/src/ws.rs -> TOML:src-tauri/app/Cargo.toml:dependency:wsdb import_resolved 0.85 module/symbol
 IMPORTS file:src-tauri/app/src/ws.rs -> file:src-tauri/storage/src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:src-tauri/ctl/src/lib.rs -> TOML:src-tauri/ctl/Cargo.toml:dependency:internal-storage import_resolved 0.85 module/symbol
 IMPORTS file:src-tauri/ctl/src/lib.rs -> file:src-tauri/storage/src/lib.rs import_resolved 0.88 module/file
 SIMILAR_TO Rust:src-tauri/cache/src/lib.rs:function:connect -> Rust:src-tauri/storage/src/lib.rs:function:connect pattern 1 workspace/symbol
-records sha256 ef6a4412b697b5b75b6aa9db18c187b18835d4f64d8e493119acd3246f92c96c
+records sha256 33655e19e53cc294df9275a7f158b6326993b4666816d33f9ef967aff7477c5b

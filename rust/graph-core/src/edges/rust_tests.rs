@@ -736,4 +736,121 @@ fn lifetimes<'a>(x: &'a str) -> char { let _ = x; '{' }
         let src = b"#[test]\nfn a() {}\n#[cfg(test)]\nfn b() {}\n#[test] /* x */ #[ignore]\npub fn c() {}\n#[rstest]\nfn d() {}\n#[testing]\nfn e() {}\n";
         assert_eq!(test_item_lines(&mask(src)), vec![2, 6, 8]);
     }
+
+    /// The fixture from trail #3454 plus a helper in the test module and a
+    /// plain module without #[cfg(test)], parsed and resolved from a
+    /// committed repository as the standalone command does.
+    fn snapshot_tests(profile: crate::Profile) -> Vec<(String, String, Vec<String>)> {
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp = Temp(std::env::temp_dir().join(format!(
+            "graph-rust-tests-{}-{profile:?}-{id}",
+            std::process::id()
+        )));
+        let root = temp.0.clone();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for (path, text) in [
+            ("Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"),
+            (
+                "src/lib.rs",
+                "pub fn target(x: i32) -> i32 {\n    x + 1\n}\n\npub fn prod_caller() -> i32 {\n    target(1)\n}\n\nmod plain {\n    pub fn plain_caller() -> i32 {\n        super::target(5)\n    }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    fn setup_helper() -> i32 {\n        target(4)\n    }\n\n    #[test]\n    fn inline_test() {\n        assert_eq!(target(1), 2);\n        assert_eq!(setup_helper(), 5);\n    }\n}\n",
+            ),
+        ] {
+            std::fs::write(root.join(path), text).unwrap();
+        }
+        for args in [
+            &["init", "-q"][..],
+            &["add", "-A"],
+            &[
+                "-c",
+                "user.name=Graph Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .current_dir(&root)
+                .args(args)
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        }
+        let mut out = Vec::new();
+        crate::snapshot(&root, profile, &mut out).unwrap();
+        let mut tests = Vec::new();
+        let mut call_evidence = false;
+        for line in String::from_utf8(out).unwrap().lines() {
+            let r: serde_json::Value = serde_json::from_str(line).unwrap();
+            if r["record_type"] != "relation" {
+                continue;
+            }
+            let evidence: Vec<String> = r["evidence"]
+                .as_array()
+                .map(|e| {
+                    e.iter()
+                        .map(|e| e["kind"].as_str().unwrap().into())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if r["type"] == "CALLS" {
+                call_evidence |= !evidence.is_empty();
+            }
+            if r["type"] == "TESTS" {
+                let name = |id: &serde_json::Value| {
+                    id.as_str().unwrap().rsplit(':').next().unwrap().to_owned()
+                };
+                tests.push((name(&r["from_id"]), name(&r["to_id"]), evidence));
+            }
+        }
+        // The control: call evidence is the profile's, kept by full only.
+        assert_eq!(call_evidence, profile == crate::Profile::Full);
+        tests.sort();
+        tests
+    }
+
+    #[test]
+    fn fast_profile_marks_the_same_test_scopes_as_full() {
+        let fast = snapshot_tests(crate::Profile::Fast);
+        let marker = |kind: &str| vec![kind.to_owned()];
+        assert_eq!(
+            fast,
+            vec![
+                (
+                    "inline_test".into(),
+                    "src/lib.rs".into(),
+                    marker(TEST_SCOPE)
+                ),
+                ("inline_test".into(), "target".into(), marker(TEST_SCOPE)),
+                (
+                    "setup_helper".into(),
+                    "src/lib.rs".into(),
+                    marker(TEST_SUPPORT)
+                ),
+            ]
+        );
+        // Full keeps every evidence item; the pairs and first kinds match.
+        let full = snapshot_tests(crate::Profile::Full);
+        let firsts: Vec<_> = full
+            .iter()
+            .map(|(from, to, evidence)| (from.clone(), to.clone(), vec![evidence[0].clone()]))
+            .collect();
+        assert_eq!(firsts, fast);
+        assert!(full.iter().any(|(_, _, evidence)| evidence.len() > 1));
+    }
 }

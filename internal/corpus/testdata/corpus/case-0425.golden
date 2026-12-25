@@ -11,7 +11,7 @@ symbol Objective-C:Animal.m:method:Animal.make 5-7 "+ (Animal *)make" qualified 
 symbol Objective-C:Animal.m:function:helper 9-10 "void helper(void)"
 symbol Objective-C:main.m:function:main 2-7 "int main(void)"
 CALLS Objective-C:main.m:function:main -> Objective-C:Animal.m:function:helper name_only 0.68 workspace/symbol
-CALLS Objective-C:main.m:function:main -> Objective-C:Animal.m:method:Animal.make name_only 0.66 module/symbol
+CALLS Objective-C:main.m:function:main -> Objective-C:Animal.m:method:Animal.make type_inferred 0.82 module/symbol
 CALLS Objective-C:main.m:function:main -> Objective-C:Animal.m:method:Animal.speak type_inferred 0.85 module/symbol
 CALLS file:Animal.h -> Objective-C:Animal.m:function:helper name_only 0.68 workspace/symbol
 CONTAINS Objective-C:Animal.m:class:Animal -> Objective-C:Animal.m:method:Animal.make exact 1 file/symbol
@@ -26,4 +26,4 @@ EXTENDS Objective-C:Animal.h:class:Animal -> external:type:NSObject name_only 0.
 INHERITS Objective-C:Animal.h:class:Animal -> external:type:NSObject name_only 0.8 external/external
 PARAM_TYPE Objective-C:Animal.m:method:Animal.make -> Objective-C:Animal.m:class:Animal exact 0.85 file/symbol
 USES_TYPE Objective-C:Animal.m:method:Animal.make -> Objective-C:Animal.m:class:Animal exact 0.85 file/symbol
-records sha256 3cbf7648f3ebf183ca44c446c3828e35c9dec83755baddb2334dfd12f5b2f572
+records sha256 b9d852ee1f6292450fb701ca22c7b6ff5916cd490fb968092d2a331e67ae14bc

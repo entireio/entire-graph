@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -80,33 +81,59 @@ var storeContextStopwords = map[string]struct{}{
 	"should": {}, "must": {}, "does": {}, "use": {}, "add": {}, "make": {}, "then": {},
 }
 
-// storeContextTokens reduces task text to lowercase match tokens: alphanumeric
-// and underscore runs, three or more characters, stopwords dropped,
+// storeContextTokens reduces task text to lowercase match tokens: runs of
+// letters, marks, digits and underscores in any script, stopwords dropped,
 // deduplicated, capped so a pasted paragraph cannot turn the scan quadratic.
-// Two-character tokens are dropped because they match half the corpus ("go",
-// "db", "id") and drown the discriminative terms.
+// An ASCII token needs three or more characters: two-character tokens match
+// half the corpus ("go", "db", "id") and drown the discriminative terms. A
+// token outside ASCII needs two letters, and a run of Chinese, Japanese or
+// Korean letters also yields its two-letter segments, as query reads them
+// (search_script.go).
 func storeContextTokens(task string) []string {
-	lower := strings.ToLower(task)
-	fields := strings.FieldsFunc(lower, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_')
-	})
+	return storeContextReadingTokens(readSearchQuery(task))
+}
+
+// storeContextReadingTokens is storeContextTokens over a reading that query
+// shares (readSearchQuery): its words split at punctuation, and its
+// one-letter words when nothing longer remains.
+func storeContextReadingTokens(reading searchQueryReading) []string {
+	var fields []string
+	for _, word := range reading.typedTokens {
+		fields = append(fields, strings.FieldsFunc(strings.ToLower(word), func(r rune) bool {
+			return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_')
+		})...)
+	}
 	seen := make(map[string]struct{}, len(fields))
 	var tokens []string
+	keep := func(token string) {
+		if asciiString(token) && len(token) < 3 || utf8.RuneCountInString(token) < 2 {
+			return
+		}
+		if _, ok := storeContextStopwords[token]; ok {
+			return
+		}
+		if _, ok := seen[token]; ok {
+			return
+		}
+		seen[token] = struct{}{}
+		tokens = append(tokens, token)
+	}
+	// Words first, segments in the slots left, so a long sentence in an
+	// unspaced script cannot crowd out an identifier typed after it.
 	for _, field := range fields {
-		if len(field) < 3 {
-			continue
+		if keep(field); len(tokens) == 16 {
+			return tokens
 		}
-		if _, ok := storeContextStopwords[field]; ok {
-			continue
+	}
+	for _, field := range fields {
+		for _, segment := range searchUnspacedSegments(field) {
+			if keep(segment); len(tokens) == 16 {
+				return tokens
+			}
 		}
-		if _, ok := seen[field]; ok {
-			continue
-		}
-		seen[field] = struct{}{}
-		tokens = append(tokens, field)
-		if len(tokens) == 16 {
-			break
-		}
+	}
+	if len(tokens) == 0 {
+		return searchOneLetterTerms(reading.typedTokens)
 	}
 	return tokens
 }
@@ -137,7 +164,8 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 	if relationsLimit <= 0 {
 		relationsLimit = defaultStoreContextRelationsLimit
 	}
-	tokens := storeContextTokens(task)
+	reading := readSearchQuery(task)
+	tokens := storeContextReadingTokens(reading)
 	if len(tokens) == 0 {
 		return SearchStoreContext{}, 0, fmt.Errorf("task %q yields no searchable tokens", task)
 	}
@@ -194,23 +222,29 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		if excluded {
 			excludedIDs = append(excludedIDs, id)
 		}
+		// Task ranking is search: it never ranks the kinds search never ranks.
+		if searchExcludedKind(kind) {
+			return nil
+		}
+		// An accent-free token (`impot`) names an accented name (`impôt`).
 		lowerName := strings.ToLower(name)
 		lowerQualified := strings.ToLower(qualified)
 		lowerPath := strings.ToLower(filePath)
-		// Token weight scales with token length: in "render the widget name",
+		foldedName, foldedQualified := FoldLatinAccents(lowerName), FoldLatinAccents(lowerQualified)
+		// Token weight scales with token length in characters: in "render the widget name",
 		// "render" and "widget" are the content words and "name" matches half
 		// the corpus — a flat per-slot score let one generic exact-name hit
 		// outrank a symbol matching every content word (caught by the fixture
 		// pin: a `Name` field beat `RenderWidget`).
 		score := 0.0
 		for _, token := range tokens {
-			weight := float64(len(token))
+			weight := float64(utf8.RuneCountInString(token))
 			switch {
-			case lowerName == token:
+			case lowerName == token || foldedName == token:
 				score += 4 * weight
-			case strings.Contains(lowerName, token):
+			case strings.Contains(lowerName, token) || strings.Contains(foldedName, token):
 				score += 3 * weight
-			case strings.Contains(lowerQualified, token):
+			case strings.Contains(lowerQualified, token) || strings.Contains(foldedQualified, token):
 				score += 2 * weight
 			case strings.Contains(lowerPath, token):
 				score += weight
@@ -218,6 +252,11 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		}
 		if score == 0 {
 			return nil
+		}
+		if kind == "section" && NonProgramTextPath(filePath) {
+			// A document heading named like a code symbol documents it: the
+			// code symbol ranks first, the heading is still listed.
+			score /= 2
 		}
 		if excluded {
 			excludedRecords++
@@ -258,6 +297,11 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 			excludedIDs = []string{}
 		}
 	}
+	// The ranking rules query applies after scoring, through the same code.
+	liftNamedRanking(len(matched), func(index int) (string, string, string, *float64) {
+		symbol := &matched[index].symbol
+		return symbol.Name, symbol.Kind, symbol.FilePath, &symbol.Score
+	}, reading.searchNamedReading)
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].symbol.Score != matched[j].symbol.Score {
 			return matched[i].symbol.Score > matched[j].symbol.Score

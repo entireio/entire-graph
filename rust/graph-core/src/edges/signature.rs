@@ -67,6 +67,92 @@ pub(super) fn likely_type(n: &str) -> bool {
             | "void"
     )
 }
+// The declared parameter list, names included: the first parenthesis of a
+// signature that does not hold an annotation's arguments, up to its match.
+pub(super) fn parameter_list(signature: &str) -> &str {
+    let bytes = signature.as_bytes();
+    let balanced = |open: usize| {
+        let mut depth = 0;
+        for (i, &c) in bytes.iter().enumerate().skip(open) {
+            match c {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'@' => {
+                i += 1;
+                while bytes
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'))
+                {
+                    i += 1;
+                }
+                if bytes.get(i) == Some(&b'(') {
+                    let Some(close) = balanced(i) else {
+                        return "";
+                    };
+                    i = close + 1;
+                }
+            }
+            b'(' => return balanced(i).map_or("", |close| &signature[i + 1..close]),
+            _ => i += 1,
+        }
+    }
+    ""
+}
+
+// Split at commas outside nested delimiters, with each part's offset. The
+// arrow of a function type closes nothing.
+pub(super) fn top_level_items(list: &str) -> Vec<(usize, &str)> {
+    let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
+    let mut prev = ' ';
+    for (i, c) in list.char_indices() {
+        match c {
+            '(' | '<' | '[' | '{' => depth += 1,
+            '>' if prev == '-' => {}
+            ')' | '>' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push((start, &list[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    out.push((start, &list[start..]));
+    out
+}
+
+// Each Kotlin parameter of a declared parameter list: the offset of its
+// name in the list, the name, and the leading name of its declared type.
+pub(super) fn kotlin_parameters(list: &str) -> Vec<(usize, &str, &str)> {
+    let declaration = re!(
+        r"^\s*(?:@[\w.:]+(?:\([^)]*\))?\s*)*(?:(?:vararg|noinline|crossinline|override|open|final|private|protected|internal|public|val|var)\s+)*([A-Za-z_]\w*)\s*:\s*([A-Za-z_][\w.]*)?"
+    );
+    top_level_items(list)
+        .into_iter()
+        .filter_map(|(at, item)| {
+            let c = declaration.captures(item)?;
+            let name = c.get(1).unwrap();
+            Some((
+                at + name.start(),
+                name.as_str(),
+                c.get(2).map_or("", |m| m.as_str()),
+            ))
+        })
+        .collect()
+}
 pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     if let Some(pair) = &s.signature_types {
         return (&pair.0, &pair.1);
@@ -97,6 +183,31 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     };
     (&rest[..end], result)
 }
+// A Kotlin parameter name is a value, even where it spells an object or
+// class. Blank it so only the declared types remain type references.
+fn kotlin_names_masked(list: &str) -> String {
+    let mut text = list.to_owned();
+    for (at, name, _) in kotlin_parameters(list) {
+        text.replace_range(at..at + name.len(), &" ".repeat(name.len()));
+    }
+    text
+}
+
+fn kotlin_parameter_names_masked(s: &Symbol) -> std::borrow::Cow<'_, str> {
+    let params = if s.language == "Kotlin" {
+        parameter_list(&s.signature)
+    } else {
+        ""
+    };
+    if params.is_empty() {
+        return s.signature.as_str().into();
+    }
+    let base = params.as_ptr() as usize - s.signature.as_ptr() as usize;
+    let mut text = s.signature.clone();
+    text.replace_range(base..base + params.len(), &kotlin_names_masked(params));
+    text.into()
+}
+
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
     references(parts(from).1, true, false, from.language == "PHP")
         .into_iter()
@@ -113,7 +224,7 @@ pub(crate) fn subject(name: &str) -> Option<&str> {
         .or_else(|| name.strip_suffix("Spec"))
         .filter(|s| !s.is_empty())
 }
-fn compatible(from: &Symbol, to: &Symbol) -> bool {
+pub(super) fn compatible(from: &Symbol, to: &Symbol) -> bool {
     let (a, b) = (from.language.as_str(), to.language.as_str());
     if a == b {
         return true;
@@ -225,7 +336,8 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
         .collect()
 }
 
-fn select<'a>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn select<'a>(
     s: &Symbol,
     file: &File,
     modules: &modules::Modules<'a>,
@@ -235,6 +347,7 @@ fn select<'a>(
     annotation: Option<&crate::syntax::python_scopes::Annotation>,
     qualified: Option<&[&str]>,
     test: bool,
+    accept: fn(&Symbol) -> bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
     let type_imports = &modules.type_imports;
@@ -265,7 +378,7 @@ fn select<'a>(
         if test {
             subject(&to.name).is_none() && to.id != s.id
         } else {
-            is_type(to) && compatible(s, to) && to.id != s.id
+            accept(to) && compatible(s, to) && to.id != s.id
         }
     });
     if !test {
@@ -316,16 +429,23 @@ fn select<'a>(
 }
 // Type parameter scopes of one file, computed on first use. A missing
 // candidate set means any name may be bound.
-enum Generics<'a> {
+pub(super) enum Generics<'a> {
     Unknown,
     Absent,
     Candidates(Option<HashSet<&'a [u8]>>),
-    Parsed(Option<HashSet<&'a [u8]>>, Vec<generics::Scope>),
+    // The scopes, and for Kotlin the class and function declarations
+    // `kotlin_members::read` finds in the file's syntax tree, read on first
+    // need.
+    Parsed(
+        Option<HashSet<&'a [u8]>>,
+        Vec<generics::Scope>,
+        Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+    ),
 }
 
 // A name the symbol's own declaration, or one enclosing it, binds as a type
 // parameter refers to that parameter, never to a repository type.
-fn type_parameter<'a>(
+pub(super) fn type_parameter<'a>(
     f: &'a File,
     s: &Symbol,
     text: &str,
@@ -336,6 +456,63 @@ fn type_parameter<'a>(
     if s.language != f.language {
         return false;
     }
+    let Some((scopes, kotlin)) = parsed_scopes(f, name, state) else {
+        return false;
+    };
+    // A Kotlin name is also a type parameter where a declaration whose
+    // syntax node contains the use binds it, as the tree reader reads it
+    // whatever the layout.
+    let kotlin = (f.language == "Kotlin")
+        .then(|| {
+            kotlin
+                .get_or_insert_with(|| {
+                    crate::syntax::kotlin_members::read(&f.path, &f.content).map(|f| f.members)
+                })
+                .as_deref()
+        })
+        .flatten();
+    let binds = |at: generics::At| {
+        generics::binds(scopes, at, name, assigned)
+            || matches!((kotlin, at), (Some(members), generics::At::Byte(b))
+                if crate::syntax::kotlin_members::type_parameters_at(members, b).contains_key(name))
+    };
+    // Each bare use of the name in `text` is a parameter only inside a scope
+    // that binds it: in `func (b Box[Box])` the receiver's base type, and in
+    // `const f: (x: T) => T = <T>(x: T) => x` the annotation, name the real
+    // type. Qualified uses are left to the caller.
+    if let Some(uses) = source_uses(f, s, text, name) {
+        if !uses.is_empty() {
+            return uses.into_iter().all(|b| binds(generics::At::Byte(b)));
+        }
+    }
+    binds(declared_at(f, s))
+}
+
+// Where `s` is declared: its name within its source range, else its row.
+fn declared_at(f: &File, s: &Symbol) -> generics::At {
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    if start < end && end <= f.content.len() {
+        let short = s.name.as_bytes();
+        let offset = f.content[start..end]
+            .windows(short.len().max(1))
+            .position(|w| w == short);
+        generics::At::Byte(start + offset.unwrap_or(0))
+    } else {
+        generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
+    }
+}
+
+// The parsed type-parameter scopes of `f`, and its Kotlin member cache, when
+// `name` may be a type parameter there.
+#[allow(clippy::type_complexity)]
+fn parsed_scopes<'s, 'a>(
+    f: &'a File,
+    name: &str,
+    state: &'s mut Generics<'a>,
+) -> Option<(
+    &'s [generics::Scope],
+    &'s mut Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+)> {
     if matches!(state, Generics::Unknown) {
         *state = match generics::supported(&f.language)
             .then(|| generics::candidates(&f.language, &f.content))
@@ -355,36 +532,26 @@ fn type_parameter<'a>(
             } else {
                 scan().unwrap_or_default()
             };
-            *state = Generics::Parsed(names.take(), scopes);
+            *state = Generics::Parsed(names.take(), scopes, None);
         }
-        Generics::Parsed(names, _) if candidate(names) => {}
-        _ => return false,
+        Generics::Parsed(names, _, _) if candidate(names) => {}
+        _ => return None,
     }
-    let Generics::Parsed(_, scopes) = state else {
-        return false;
-    };
-    // Each bare use of the name in `text` is a parameter only inside a scope
-    // that binds it: in `func (b Box[Box])` the receiver's base type, and in
-    // `const f: (x: T) => T = <T>(x: T) => x` the annotation, name the real
-    // type. Qualified uses are left to the caller.
-    if let Some(uses) = source_uses(f, s, text, name) {
-        if !uses.is_empty() {
-            return uses
-                .into_iter()
-                .all(|b| generics::binds(scopes, generics::At::Byte(b), name, assigned));
-        }
+    match state {
+        Generics::Parsed(_, scopes, kotlin) => Some((scopes, kotlin)),
+        _ => None,
     }
-    let (start, end) = (s.source_start_byte, s.source_end_byte);
-    let at = if start < end && end <= f.content.len() {
-        let short = s.name.as_bytes();
-        let offset = f.content[start..end]
-            .windows(short.len().max(1))
-            .position(|w| w == short);
-        generics::At::Byte(start + offset.unwrap_or(0))
-    } else {
-        generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
-    };
-    generics::binds(scopes, at, name, assigned)
+}
+
+// Whether `name` at byte `at` of `f` is a type parameter in scope there.
+pub(super) fn parameter_at<'a>(
+    f: &'a File,
+    at: usize,
+    name: &str,
+    state: &mut Generics<'a>,
+) -> bool {
+    parsed_scopes(f, name, state)
+        .is_some_and(|(scopes, _)| generics::binds(scopes, generics::At::Byte(at), name, true))
 }
 
 // The source bytes of the bare uses of `name` in `text`, a slice of the
@@ -485,15 +652,16 @@ fn ordered_files<T: Send>(
 }
 
 #[cfg(test)]
-pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
     resolve_with_sites(inv, emit, None)
 }
 
+// Returns the files whose scope parse ran out of time.
 pub(crate) fn resolve_with_sites<'a>(
     inv: &'a Inventory,
     emit: &mut dyn FnMut(Relation),
     site_sink: Option<&scip::Sink<'_>>,
-) {
+) -> Vec<Diagnostic> {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -663,6 +831,7 @@ pub(crate) fn resolve_with_sites<'a>(
                             annotation,
                             qualified,
                             test,
+                            is_type,
                         )
                     };
                     let Some((to, res)) = target else {
@@ -731,14 +900,23 @@ pub(crate) fn resolve_with_sites<'a>(
                 }
                 match pass {
                     0 => {
-                        for n in references(&s.signature, false, dotted, php) {
+                        let text = kotlin_parameter_names_masked(s);
+                        for n in references(&text, false, dotted, php) {
                             if n != s.name {
-                                visit(&s.signature, n, "USES_TYPE", "type referenced in signature")
+                                visit(&text, n, "USES_TYPE", "type referenced in signature")
                             }
                         }
                     }
                     1 => {
                         let (params, ret) = parts(s);
+                        // Without parsed types the list still holds the names.
+                        let masked;
+                        let params = if s.language == "Kotlin" && s.signature_types.is_none() {
+                            masked = kotlin_names_masked(params);
+                            masked.as_str()
+                        } else {
+                            params
+                        };
                         for (text, kind, reason) in [
                             (
                                 params,
@@ -779,10 +957,31 @@ pub(crate) fn resolve_with_sites<'a>(
             });
         }
     }
+    super::members::resolve(inv, &modules, &all, emit)
+}
+
+// Whether `name` is a type parameter in scope at the Kotlin declaration `s`,
+// read from the file's generic scopes, parsed once per file on first use.
+fn kotlin_type_parameter(
+    f: &File,
+    s: &Symbol,
+    name: &str,
+    scopes: &mut Option<Vec<generics::Scope>>,
+) -> bool {
+    let scopes = scopes.get_or_insert_with(|| {
+        let scan = || generics::scopes(&f.path, &f.language, &f.content);
+        if let Some(facts) = &f.facts {
+            crate::model::file_facts(&facts.scopes, scan).to_vec()
+        } else {
+            scan().unwrap_or_default()
+        }
+    });
+    generics::binds(scopes, declared_at(f, s), name, false)
 }
 
 // Extension members have a second container, the type they extend.
 pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Relation)) {
+    let mut scopes = None;
     for s in &f.symbols {
         if !matches!(s.kind.as_str(), "function" | "method" | "property") {
             continue;
@@ -811,6 +1010,14 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         } else {
             continue;
         };
+        // `fun <T : Bound> T.f()`, or `fun T.f()` in `class Box<T>`, extends
+        // the type parameter, never a repository type of its name.
+        if f.language == "Kotlin"
+            && !c[1].contains('.')
+            && kotlin_type_parameter(f, s, name, &mut scopes)
+        {
+            continue;
+        }
         if target.id == s.id || target.id == s.container_id {
             continue;
         }

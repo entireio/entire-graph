@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=16 relations=42 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=16 relations=47 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/Foo.php" PHP
 file "src/Status.php" PHP
@@ -57,11 +57,16 @@ IMPORTS file:src/Use3.php -> file:src/Status.php import_resolved 0.87 module/fil
 IMPORTS file:src/Use4.php -> file:src/Foo.php import_resolved 0.87 module/file
 IMPORTS file:src/Use4.php -> file:src/Status.php import_resolved 0.87 module/file
 PARAM_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+READS_FIELD PHP:src/Use4.php:method:Stat.g -> PHP:src/Foo.php:variable:Foo.X import_resolved 0.85 module/symbol
 RETURNS_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
 RETURNS_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
 SIMILAR_TO PHP:src/Use4.php:method:Stat.f -> PHP:src/Use4.php:method:Stat.g pattern 1 workspace/symbol
 SIMILAR_TO PHP:src/Use4.php:method:Stat.f -> PHP:src/Use4.php:method:Stat.h pattern 1 workspace/symbol
 SIMILAR_TO PHP:src/Use4.php:method:Stat.g -> PHP:src/Use4.php:method:Stat.h pattern 1 workspace/symbol
 USES_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use1.php:class:Annot -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
-records sha256 85b86b9a97730254517fe60284abab33d3d86b2bec645ba5377f22bc220e062d
+USES_TYPE PHP:src/Use3.php:method:Inst.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use4.php:method:Stat.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use4.php:method:Stat.g -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+records sha256 a6aa8988fb657af088db04cc17bd1390f27231939d9fbc0f3b358849263a21d7

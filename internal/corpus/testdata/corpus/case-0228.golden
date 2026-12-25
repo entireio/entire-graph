@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=25 relations=81 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=25 relations=82 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:Repo 2-2 "class Repo"
@@ -100,6 +100,7 @@ RETURNS_TYPE PHP:a.php:method:Factory.make -> PHP:a.php:class:Factory import_res
 RETURNS_TYPE PHP:a.php:method:Factory.repo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 SIMILAR_TO PHP:a.php:method:Mailer.find -> PHP:a.php:method:Mailer.send pattern 1 workspace/symbol
 SIMILAR_TO PHP:a.php:method:Repo.__construct -> PHP:a.php:method:Repo.find pattern 1 workspace/symbol
+USES_TYPE PHP:a.php:class:User -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:function:makeRepo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:Factory.make -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:Factory.repo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
@@ -107,4 +108,4 @@ USES_TYPE PHP:a.php:method:User.viaChain -> PHP:a.php:class:Factory import_resol
 USES_TYPE PHP:a.php:method:User.viaDocReturn -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:User.viaInferred -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:User.viaReturn -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
-records sha256 4a7e2404266ab58172930ebc1b664b930b65607a35b9cee9c3c833f33b51f4ac
+records sha256 5319c6276c74d1dfb1cafcc83497b38785d1b77def47abd9dffe6a0be20f8559

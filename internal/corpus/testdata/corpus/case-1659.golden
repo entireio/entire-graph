@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=15 relations=28 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=15 relations=30 partial_failures=0 completeness=ok
 languages Kotlin=semantic Swift=semantic TypeScript=semantic
 file "A.kt" Kotlin
 file "B.swift" Swift
@@ -44,6 +44,8 @@ DEFINES file:C.ts -> TypeScript:C.ts:function:mk exact 1 file/symbol
 DEFINES file:C.ts -> TypeScript:C.ts:type:Deep exact 1 file/symbol
 RETURNS_TYPE TypeScript:C.ts:function:helper2 -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
 RETURNS_TYPE TypeScript:C.ts:function:mk -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Marked -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Marked -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
 USES_TYPE TypeScript:C.ts:function:helper2 -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
 USES_TYPE TypeScript:C.ts:function:mk -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
-records sha256 e29e68cdefef9bb06d499ea32dcabe59f689309285fc4cab5b2be1f9a9e784bb
+records sha256 c0c4aae44dab5f395ef1bfbd9f1620dc2cdbce57e59660bf156e2861ae50ccac

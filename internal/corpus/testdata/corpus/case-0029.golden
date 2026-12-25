@@ -1,8 +1,9 @@
-stats files=3 parsed=3 symbols=9 relations=23 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=9 relations=24 partial_failures=0 completeness=ok
 languages Groovy=semantic
 file "Calc.groovy" Groovy
 file "CalcSpec.groovy" Groovy
 file "build.gradle" Groovy
+external external:config:gradle:plugin:groovy config "gradle:plugin:groovy"
 external external:import:spock.lang.Specification import "spock.lang.Specification"
 external external:type:Specification type "Specification"
 symbol Groovy:Calc.groovy:class:Calc 2-5 "class Calc"
@@ -18,6 +19,7 @@ CALLS Groovy:Calc.groovy:method:Calc.twice -> Groovy:Calc.groovy:method:Calc.add
 CALLS Groovy:CalcSpec.groovy:method:CalcSpec.adds two numbers -> Groovy:Calc.groovy:method:Calc.add type_inferred 0.85 module/symbol
 CALLS Groovy:CalcSpec.groovy:method:CalcSpec.doesn't overflow -> Groovy:CalcSpec.groovy:method:CalcSpec.helper exact 0.92 file/symbol
 CALLS Groovy:build.gradle:variable:hello -> Groovy:build.gradle:function:versionOf exact 0.92 file/symbol
+CONFIGURES file:build.gradle -> external:config:gradle:plugin:groovy pattern 0.9 external/config
 CONSTRUCTS Groovy:CalcSpec.groovy:method:CalcSpec.adds two numbers -> Groovy:Calc.groovy:class:Calc name_only 0.68 workspace/symbol
 CONTAINS Groovy:Calc.groovy:class:Calc -> Groovy:Calc.groovy:method:Calc.add exact 1 file/symbol
 CONTAINS Groovy:Calc.groovy:class:Calc -> Groovy:Calc.groovy:method:Calc.twice exact 1 file/symbol
@@ -37,4 +39,4 @@ DEFINES file:build.gradle -> Groovy:build.gradle:variable:hello exact 1 file/sym
 EXTENDS Groovy:CalcSpec.groovy:class:CalcSpec -> external:type:Specification name_only 0.8 external/external
 IMPORTS file:CalcSpec.groovy -> external:import:spock.lang.Specification name_only 0.8 external/external
 INHERITS Groovy:CalcSpec.groovy:class:CalcSpec -> external:type:Specification name_only 0.8 external/external
-records sha256 c2963717dd73da071e0e2eb84b40a8bff1a0c6f4d42179e0aaf0e2b855a1899c
+records sha256 b2392e55e159289d35048d8c27bc3e2d51946dfc3360905e9f4615ec0a3f7fea

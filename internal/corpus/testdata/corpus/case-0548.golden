@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=12 relations=30 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=12 relations=31 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -43,6 +43,7 @@ IMPORTS file:A.cs -> external:import:System.Linq name_only 0.8 external/external
 PARAM_TYPE C#:A.cs:method:U.Go -> C#:A.cs:class:S import_resolved 0.85 module/symbol
 READS_FIELD C#:A.cs:method:U.Go -> C#:A.cs:field:S.Items type_inferred 0.83 file/symbol
 RETURNS_TYPE C#:A.cs:method:U.Pick -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:class:Agent -> C#:A.cs:class:Look import_resolved 0.85 module/symbol
 USES_TYPE C#:A.cs:method:U.Go -> C#:A.cs:class:S import_resolved 0.85 module/symbol
 USES_TYPE C#:A.cs:method:U.Pick -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
-records sha256 e25a2f49bde6888a87ef86e41ee965eca3be5c61e53260d0f8af532c73cbf08e
+records sha256 f3d85970a3ba00d8ad5ab63ffda39c3d51effed7341fed3158120b63b53b20c2

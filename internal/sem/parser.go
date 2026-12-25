@@ -7209,15 +7209,18 @@ func entityFromNode(ctx context.Context, node *sitter.Node, src []byte, language
 		}
 		kind = "class"
 		name = nodeName(node, src)
-	// Java `annotation_type_declaration` (`@interface Foo`) is deliberately NOT
-	// extracted. It is a type, so emitting it looks correct, but it is a
-	// declaration with no executable body, and its name is the noun the issue
-	// prose repeats ("@NonNull on a primitive array field isn't working"). On a
-	// 43-instance Java locate measurement, emitting it took rank 1 from the fix
-	// site on 6 instances (lombok's @NonNull/@SuperBuilder/@UtilityClass/
-	// @Generated/@Helper marker files, each a one-symbol file whose base name is
-	// also the query term) and improved none. The handler that implements the
-	// annotation is the fix site; the marker never is.
+	// Java `annotation_type_declaration` (`@interface Foo`) is NOT extracted by
+	// this frozen Go engine. It is a declaration with no executable body whose
+	// name is the noun the issue prose repeats ("@NonNull on a primitive array
+	// field isn't working"); on a 43-instance Java locate measurement, ranking
+	// it took rank 1 from the fix site on 6 instances (lombok's marker files)
+	// and improved none. The maintained Rust engine does emit it, as kind
+	// "annotation", so `@NonNull` relates to it for def, neighbors and impact.
+	// Search guarantees the measured ranking cannot move: searchRankedView
+	// (search_excluded.go) removes the kind and every relation touching it
+	// before candidates, preselection, expansion or counts see the graph, and
+	// TestQueryRanksAsIfAnnotationTypesWereAbsent pins query output against
+	// the build that emitted no annotation type.
 	case "constructor_declaration", "compact_constructor_declaration":
 		// Java constructors had no case at all, so a constructor was not a
 		// symbol: it could not be located by search, it had no container, and

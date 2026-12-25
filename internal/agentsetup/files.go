@@ -61,7 +61,7 @@ var errContainedFileTooLarge = errors.New("file is larger than the read limit")
 // until after filesystem preflight; it must be read-only and return the same
 // bytes as Preview. No sibling initializer is invoked.
 func Install(root string, render func() (string, error), out io.Writer) error {
-	_, err := install(root, render, out)
+	_, err := install(root, render, out, nil)
 	return err
 }
 
@@ -73,7 +73,10 @@ type installResult struct {
 
 // install is Install with its result. A target whose rendered bytes equal what is already on disk
 // is never rewritten, so a second run keeps every inode, mtime and alias exactly as it was.
-func install(root string, render func() (string, error), out io.Writer) (installResult, error) {
+//
+// With a plan, install is setup --dry-run: every check and decision runs as written, and each
+// write site records its target in plan instead of writing it (PlanInstall).
+func install(root string, render func() (string, error), out io.Writer, plan *Plan) (installResult, error) {
 	var result installResult
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return result, fmt.Errorf("agent instructions: %s is not a directory", root)
@@ -222,6 +225,14 @@ func install(root string, render func() (string, error), out io.Writer) (install
 		guideCurrent = readErr == nil && bytes.Equal(existing, []byte(guide))
 		result.guideEdited = !guideCurrent && (readErr != nil || !isGeneratedGuide(existing))
 	}
+	// Every write decision is settled here, before the first write, and both the run below and a
+	// dry run act on these same values.
+	agentsWrite := agentsRaw == nil || !bytes.Equal(agentsRaw, agentsContent)
+	claudeWrite := claudeRaw == nil || !bytes.Equal(claudeRaw, claudeContent)
+	if plan != nil {
+		return result, planInstallWrites(plan, repoRoot, guideDirName, guideName, !guideCurrent, legacy,
+			agentsName, agentsWrite, claudeName, claudeWrite && !sharedInstructions)
+	}
 	var createdGuideDirs []createdManagedTarget
 	rollback := func(cause error, createdGuide os.FileInfo) error {
 		cleanupErr := rollbackManagedTargets(repoRoot, guideResolvedName, createdGuide, createdGuideDirs)
@@ -264,11 +275,11 @@ func install(root string, render func() (string, error), out io.Writer) (install
 	// From here on, a write may publish a redirect or instruction pointer.
 	// Keep its guide on failure: rollback only removes newly created targets,
 	// so it cannot undo migration and would leave published pointers dangling.
-	if err := writeLegacy(repoRoot, legacy); err != nil {
+	if err := writeLegacy(repoRoot, legacy, nil); err != nil {
 		return result, fmt.Errorf("agent instructions: migrate legacy guides: %w", err)
 	}
 
-	if agentsRaw == nil || !bytes.Equal(agentsRaw, agentsContent) {
+	if agentsWrite {
 		if err := writeContainedFile(repoRoot, agentsName, agentsContent, 0o644, guideName, agentsName, claudeName); err != nil {
 			return result, fmt.Errorf("agent instructions: AGENTS.md: %w", err)
 		}
@@ -294,7 +305,7 @@ func install(root string, render func() (string, error), out io.Writer) (install
 	if err == nil && os.SameFile(agentsInfo, claudeInfo) {
 		return result, nil
 	}
-	if claudeRaw != nil && bytes.Equal(claudeRaw, claudeContent) {
+	if !claudeWrite {
 		return result, nil
 	}
 	if err := writeContainedFile(repoRoot, claudeName, claudeContent, 0o644, guideName, agentsName, claudeName); err != nil {

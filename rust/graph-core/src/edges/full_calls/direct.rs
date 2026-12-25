@@ -656,6 +656,9 @@ impl Calls<'_> {
                 .filter(eligible)
                 .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
             if let (Some(to), None) = (raw.next(), raw.next()) {
+                if !importable(lang, &to.language) {
+                    return vec![];
+                }
                 return vec![build(
                     to,
                     0.84,

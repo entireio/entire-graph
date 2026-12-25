@@ -316,6 +316,7 @@ static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
 pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
         Language::Clojure | Language::Go => true,
+        Language::Ruby => src.windows(3).any(|s| s == b"def"),
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
         Language::Php => src.windows(3).any(|s| s == b"..."),
@@ -381,6 +382,30 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                         b"comment" | b"quote" | b"clojure.core/comment" | b"clojure.core/quote"
                     )
                 }),
+            (Language::Ruby, b"method" | b"singleton_method") => {
+                // Keep calls inside computed receivers and default values.
+                // A bare receiver left before the parameter list would turn
+                // def Invoice.render() into an apparent Invoice() call.
+                if let Some(name) = n.field(b"name") {
+                    let mut start = n.start();
+                    if n.ty() == b"singleton_method" {
+                        // The receiver parentheses are direct children of the
+                        // declaration. Parameter parentheses belong to its list.
+                        for token in n.all_children() {
+                            if token.start() >= name.start() {
+                                break;
+                            }
+                            match token.ty() {
+                                b"(" => ranges.push(start..token.start()),
+                                b")" => start = token.end(),
+                                _ => {}
+                            }
+                        }
+                    }
+                    ranges.push(start..name.end());
+                }
+                false
+            }
             (Language::TypeScript, b"comment" | b"string_fragment") => IMPORT.is_match(n.text(src)),
             (Language::Php, b"arguments") => {
                 children.iter().any(|c| c.ty() == b"variadic_placeholder")
@@ -523,7 +548,7 @@ fn go_scope_end(n: Node) -> Option<usize> {
 pub(crate) fn restore(f: &mut File, full: bool) {
     let parsed = match f.language.as_str() {
         "C" if full => c_family::parse(f),
-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" => {
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" => {
             parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
         }
         _ => return,
@@ -541,10 +566,16 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
     }
     let mut code = source.as_bytes().to_vec();
     for range in f.call_exclusions.native() {
-        for b in &mut code[range.clone()] {
+        let excluded = &mut code[range.clone()];
+        for b in excluded.iter_mut() {
             if !matches!(*b, b'\n' | b'\r') {
                 *b = b' ';
             }
+        }
+        // A whitespace-only Ruby declaration would let the preceding
+        // expression bind to the parameter list across a newline.
+        if f.language == "Ruby" && excluded.first() == Some(&b' ') {
+            excluded[0] = b';';
         }
     }
     String::from_utf8(code).ok()
@@ -557,6 +588,12 @@ mod tests {
     #[test]
     fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {
         for (path, language, src, excluded) in [
+            (
+                "unit.rb",
+                "Ruby",
+                "class Invoice\n  def self.ghost(amount = live())\n  end\nend",
+                "ghost",
+            ),
             (
                 "test.ts",
                 "TypeScript",
@@ -616,6 +653,9 @@ mod tests {
                 let code = filtered(&file, src).unwrap();
                 assert_eq!(code.len(), src.len());
                 assert_eq!(code.find("live"), src.find("live"));
+                if language == "Ruby" {
+                    assert!(!code.contains("self"), "{path}: {code}");
+                }
                 assert!(!code.contains(excluded), "{path}: {code}");
                 for (i, b) in src.bytes().enumerate() {
                     if matches!(b, b'\r' | b'\n') {

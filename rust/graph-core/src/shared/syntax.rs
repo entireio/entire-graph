@@ -234,6 +234,10 @@ enum Kind {
     Index,
     #[cfg(feature = "standalone")]
     Trigger,
+    // A Java `@interface`. Search never ranks it; see the host's
+    // searchExcludedKind.
+    #[cfg(feature = "standalone")]
+    Annotation,
 }
 const BODYLESS: u32 = 1;
 const LOCAL: u32 = 2;

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=20 relations=52 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=20 relations=54 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "dep.ts" TypeScript
 file "runner.ts" TypeScript
@@ -69,9 +69,11 @@ PARAM_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:c
 READS_FIELD TypeScript:runner.ts:method:Runner.a -> TypeScript:runner.ts:field:Runner.broadcaster type_inferred 0.9 file/symbol
 RETURNS_TYPE TypeScript:runner.ts:method:Runner.localInstance -> TypeScript:dep.ts:interface:LoggerService import_resolved 0.85 module/symbol
 SIMILAR_TO TypeScript:runner.ts:method:Other.x -> TypeScript:runner.ts:method:Other.x.broadcast pattern 1 workspace/symbol
+USES_TYPE TypeScript:runner.ts:class:Base -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:runner.ts:class:Other -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:runner.ts:method:Base.constructor -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Broadcaster import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:runner.ts:method:Runner.localInstance -> TypeScript:dep.ts:interface:LoggerService import_resolved 0.85 module/symbol
 WRITES_FIELD TypeScript:runner.ts:method:Runner.constructor -> TypeScript:runner.ts:field:Runner.broadcaster type_inferred 0.9 file/symbol
-records sha256 a45a86fbad7add137f8d8b515f349624f0a580e0b3998220e0f65dfe603150ac
+records sha256 76175338acf791b535074a1e8266d291d329fa97426c8bd6761d567bce95b613

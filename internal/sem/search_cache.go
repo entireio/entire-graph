@@ -1414,14 +1414,8 @@ func deriveSelectiveSearchSnapshot(
 		symbolsByID, filesByID = recordIndexes(selective.Files, recordsByFile, shouldStop)
 	}
 	emitRelation := func(relation RelationRecord) {
-		if !spec.emits(relation.Type) {
+		if !spec.keeps(&relation) {
 			return
-		}
-		if spec.callResolution == "shallow" && !shallowRelationRetained(relation.Type, relation.Resolution) {
-			return
-		}
-		if !spec.includeEvidence {
-			relation.Evidence = nil
 		}
 		if relation.WarningCodes == nil {
 			relation.WarningCodes = []string{}

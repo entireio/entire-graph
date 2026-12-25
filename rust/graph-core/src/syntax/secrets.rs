@@ -6,7 +6,7 @@ use super::*;
 use std::collections::HashMap;
 
 /// Shown in place of a value that looks like a credential.
-pub(super) const REDACTED: &str = "<redacted>";
+pub(crate) const REDACTED: &str = "<redacted>";
 
 /// Whether a setting or parameter name ends in a credential noun, singular or
 /// plural. Matching the end keeps names such as `max_tokens` or
@@ -56,7 +56,7 @@ pub(super) fn secret_name(name: &str) -> bool {
 /// Whether the text holds a credential by shape: a URL whose user
 /// information carries a password, a scheme-less DSN (`user:pass@host`) at
 /// the start of a quoted string, or a token in a known provider format.
-pub(super) fn secret_text(text: &[u8]) -> bool {
+pub(crate) fn secret_text(text: &[u8]) -> bool {
     url_password(text) || dsn(text) || provider_token(text)
 }
 
@@ -1576,10 +1576,25 @@ mod tests {
                 "const g = (b = 2) => b; ".repeat(20_000)
             ),
         ] {
-            let parsed = crate::syntax::parse("deep.py", "Python", chain.as_bytes());
-            let _ = parsed.entities.len();
-            let parsed = crate::syntax::parse("deep.js", "JavaScript", chain.as_bytes());
-            let _ = parsed.entities.len();
+            // Keep the other language's malformed-input crash probe too.
+            // For the intended grammar, returning an empty parse early would
+            // otherwise look just as good as handling the entire chain.
+            let python = chain.starts_with("def ");
+            for (path, lang) in [("deep.py", "Python"), ("deep.js", "JavaScript")] {
+                let parsed = crate::syntax::parse(path, lang, chain.as_bytes());
+                if (lang == "Python") == python {
+                    let want = if chain.starts_with("export ") {
+                        "g"
+                    } else {
+                        "f"
+                    };
+                    assert!(
+                        parsed.entities.iter().any(|e| e.name == want),
+                        "lost {want} in {lang} input beginning {:?}",
+                        &chain[..32]
+                    );
+                }
+            }
         }
     }
 

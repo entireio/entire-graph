@@ -1,0 +1,51 @@
+fixture-archive v1
+file "TypeParameters.kt" 1978
+package ui
+object Fallback { fun icon() = 2 }
+class Other { fun icon() = 3 }
+class Third { fun icon() = 4 }
+fun make(): Other = Other()
+class CtorB<Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }
+class CtorTwo<A, Fallback : Other>(val Fallback: Fallback) { fun s() = Fallback.icon() }
+class CtorLine<
+    Fallback : Other
+>(val Fallback: Fallback) { fun s() = Fallback.icon() }
+class CtorWhere<Fallback>(val Fallback: Fallback) where Fallback : Third { fun s() = Fallback.icon() }
+class CtorG<Fallback>(val Fallback: Fallback = make()) { fun s() = Fallback.icon() }
+class Outer<Fallback : Other> {
+    inner class In { fun s(Fallback: Fallback) = Fallback.icon() }
+    class Nested { fun s(Fallback: Fallback) = Fallback.icon() }
+    inner class Deeper {
+        inner class Deepest {
+            fun s(Fallback: Fallback) = Fallback.icon()
+        }
+    }
+    fun local(): Int { val Fallback: Fallback = error("x"); return Fallback.icon() }
+    fun param(Fallback: Fallback) = Fallback.icon()
+}
+class Body<Fallback : Other> { val Fallback: Fallback = error("x"); fun s() = Fallback.icon() }
+fun <Fallback : Other> fn(x: Fallback) = x.icon()
+class Box2<Fallback : Other> { fun take(): Fallback = error("x") }
+fun fromBox(b: Box2<Other>) { val Fallback = b.take(); Fallback.icon() }
+open class GenericBase<Fallback : Other>(val Fallback: Fallback)
+class GenericSub : GenericBase<Other>(Other()) { fun sub() = Fallback.icon() }
+fun f(x: Fallback) {
+    fun <Fallback> f() {}
+    x.icon()
+}
+fun f2(x: Fallback) {
+    fun <Fallback : Other> f2(y: Fallback) = y.icon()
+}
+class Qualified<Other> {
+    val Fallback: ui.Other = ui.Other()
+    fun q() = Fallback.icon()
+}
+class QualifiedCtor<Other> {
+    val Fallback = ui.Other()
+    fun q() = Fallback.icon()
+}
+open class Holder(val Fallback: Other)
+fun <Receiver : Holder> Receiver.viaBound() = Fallback.icon()
+fun <Fallback : Holder> Fallback.viaNamedBound() = Fallback.icon()
+fun control() = Fallback.icon()
+

@@ -5,31 +5,31 @@ external external:type:NSObject type "NSObject"
 symbol Objective-C:One.m:class:Animal#sig:e64797ddf23a8efb 2-5 "@interface Animal : NSObject - (void)speak; - (void)eat:(NSString *)food; @end"
 symbol Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b 6-12 "@implementation Animal - (void)speak { } - (void)eat:(NSString *)food { [self speak]; } @end"
 symbol Objective-C:One.m:method:Animal.speak 7-8 "- (void)speak" qualified "Animal.speak" in Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b
-symbol Objective-C:One.m:method:Animal.eat 9-11 "- (void)eat:(NSString *)food" qualified "Animal.eat" in Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b
+symbol Objective-C:One.m:method:Animal.eat: 9-11 "- (void)eat:(NSString *)food" qualified "Animal.eat:" in Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b
 symbol Objective-C:One.m:class:Zoo#sig:7249799db4f8b56e 13-16 "@interface Zoo : NSObject - (void)run; - (void)feed:(Animal *)pet; @end"
 symbol Objective-C:One.m:class:Zoo#sig:8cae0910de10d280 17-27 "@implementation Zoo - (void)run { Animal *a = [[Animal alloc] init]; [a speak]; [a eat:@\"hay\"]; [self feed:a]; } - (void)feed:(Animal *)pet { [pet speak]; } @end"
 symbol Objective-C:One.m:method:Zoo.run 18-23 "- (void)run" qualified "Zoo.run" in Objective-C:One.m:class:Zoo#sig:8cae0910de10d280
-symbol Objective-C:One.m:method:Zoo.feed 24-26 "- (void)feed:(Animal *)pet" qualified "Zoo.feed" in Objective-C:One.m:class:Zoo#sig:8cae0910de10d280
-CALLS Objective-C:One.m:method:Animal.eat -> Objective-C:One.m:method:Animal.speak type_inferred 0.9 file/symbol
-CALLS Objective-C:One.m:method:Zoo.feed -> Objective-C:One.m:method:Animal.speak type_inferred 0.83 file/symbol
-CALLS Objective-C:One.m:method:Zoo.run -> Objective-C:One.m:method:Animal.eat type_inferred 0.85 file/symbol
+symbol Objective-C:One.m:method:Zoo.feed: 24-26 "- (void)feed:(Animal *)pet" qualified "Zoo.feed:" in Objective-C:One.m:class:Zoo#sig:8cae0910de10d280
+CALLS Objective-C:One.m:method:Animal.eat: -> Objective-C:One.m:method:Animal.speak type_inferred 0.9 file/symbol
+CALLS Objective-C:One.m:method:Zoo.feed: -> Objective-C:One.m:method:Animal.speak type_inferred 0.83 file/symbol
+CALLS Objective-C:One.m:method:Zoo.run -> Objective-C:One.m:method:Animal.eat: type_inferred 0.85 file/symbol
 CALLS Objective-C:One.m:method:Zoo.run -> Objective-C:One.m:method:Animal.speak type_inferred 0.85 file/symbol
-CALLS Objective-C:One.m:method:Zoo.run -> Objective-C:One.m:method:Zoo.feed type_inferred 0.9 file/symbol
-CONTAINS Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b -> Objective-C:One.m:method:Animal.eat exact 1 file/symbol
+CALLS Objective-C:One.m:method:Zoo.run -> Objective-C:One.m:method:Zoo.feed: type_inferred 0.9 file/symbol
+CONTAINS Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b -> Objective-C:One.m:method:Animal.eat: exact 1 file/symbol
 CONTAINS Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b -> Objective-C:One.m:method:Animal.speak exact 1 file/symbol
-CONTAINS Objective-C:One.m:class:Zoo#sig:8cae0910de10d280 -> Objective-C:One.m:method:Zoo.feed exact 1 file/symbol
+CONTAINS Objective-C:One.m:class:Zoo#sig:8cae0910de10d280 -> Objective-C:One.m:method:Zoo.feed: exact 1 file/symbol
 CONTAINS Objective-C:One.m:class:Zoo#sig:8cae0910de10d280 -> Objective-C:One.m:method:Zoo.run exact 1 file/symbol
 DEFINES file:One.m -> Objective-C:One.m:class:Animal#sig:158cdd44c7fb825b exact 1 file/symbol
 DEFINES file:One.m -> Objective-C:One.m:class:Animal#sig:e64797ddf23a8efb exact 1 file/symbol
 DEFINES file:One.m -> Objective-C:One.m:class:Zoo#sig:7249799db4f8b56e exact 1 file/symbol
 DEFINES file:One.m -> Objective-C:One.m:class:Zoo#sig:8cae0910de10d280 exact 1 file/symbol
-DEFINES file:One.m -> Objective-C:One.m:method:Animal.eat exact 1 file/symbol
+DEFINES file:One.m -> Objective-C:One.m:method:Animal.eat: exact 1 file/symbol
 DEFINES file:One.m -> Objective-C:One.m:method:Animal.speak exact 1 file/symbol
-DEFINES file:One.m -> Objective-C:One.m:method:Zoo.feed exact 1 file/symbol
+DEFINES file:One.m -> Objective-C:One.m:method:Zoo.feed: exact 1 file/symbol
 DEFINES file:One.m -> Objective-C:One.m:method:Zoo.run exact 1 file/symbol
 EXTENDS Objective-C:One.m:class:Animal#sig:e64797ddf23a8efb -> external:type:NSObject name_only 0.8 external/external
 EXTENDS Objective-C:One.m:class:Zoo#sig:7249799db4f8b56e -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:One.m:class:Animal#sig:e64797ddf23a8efb -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:One.m:class:Zoo#sig:7249799db4f8b56e -> external:type:NSObject name_only 0.8 external/external
-USES_TYPE Objective-C:One.m:method:Zoo.feed -> Objective-C:One.m:class:Animal#sig:e64797ddf23a8efb exact 0.85 file/symbol
-records sha256 e65fd3ce63e226d02ae433cc41cda9f17bffd2a7c3eab66d8d5146fc257c036c
+USES_TYPE Objective-C:One.m:method:Zoo.feed: -> Objective-C:One.m:class:Animal#sig:e64797ddf23a8efb exact 0.85 file/symbol
+records sha256 a6d81e745aadd1feb451285ed17e2c3a8d1616bc3512f9945fe62160b2d1d732

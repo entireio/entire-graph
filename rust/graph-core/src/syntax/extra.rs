@@ -8,8 +8,17 @@ extern "C" {
     fn ts_node_parent(n: Node) -> Node;
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static PARENT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Node {
     pub(super) fn parent(self) -> Option<Node> {
+        // ts_node_parent searches down from the root; the scope table's
+        // counting test asserts it never calls this.
+        #[cfg(test)]
+        PARENT_CALLS.with(|c| c.set(c.get() + 1));
         let n = unsafe { ts_node_parent(self) };
         (!n.id.is_null()).then_some(n)
     }
@@ -280,6 +289,8 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"class" if lang == Language::Haskell => Class,
         b"record_declaration" if matches!(lang, Language::Java | Language::CSharp) => Class,
+        // `@interface Audited` declares the annotation type `@Audited` uses.
+        b"annotation_type_declaration" if lang == Language::Java => Annotation,
         b"delegate_declaration" if lang == Language::CSharp => Type,
         b"mixin_declaration" if lang == Language::Dart => Trait,
         b"object_declaration" if lang == Language::Kotlin => Class,
@@ -415,7 +426,7 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"function_definition" => Function,
         b"function_statement" if lang == Language::Lua => {
-            let line = trim(n.text(src));
+            let line = trim(&src[lua_head_start(n)..n.end()]);
             let head = trim(line.strip_prefix(b"local").unwrap_or(line));
             let name = trim(head.strip_prefix(b"function")?)
                 .split(|&b| b == b'(')
@@ -745,14 +756,23 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             let lua_name;
             let name = if lang == Language::Lua && n.ty() == b"function_statement" {
                 // Both "A.B" and "A:B" publish the qualified name "A.B".
-                lua_name = n
-                    .child(b"function_name")
-                    .into_iter()
-                    .flat_map(Node::children)
-                    .filter(|child| child.ty() == b"identifier")
-                    .map(|child| trim(child.text(src)))
-                    .collect::<Vec<_>>()
-                    .join(&b'.');
+                // A projected Luau head keeps `<T>` in the file's text
+                // before "(", which no Lua name contains. Only then, and only
+                // in an intact node, the name is the identifier node instead.
+                lua_name = match n.child(b"function_name") {
+                    Some(qualified) => qualified
+                        .children()
+                        .into_iter()
+                        .filter(|child| child.ty() == b"identifier")
+                        .map(|child| trim(child.text(src)))
+                        .collect::<Vec<_>>()
+                        .join(&b'.'),
+                    None => n
+                        .child(b"identifier")
+                        .filter(|_| name.contains(&b'<') && !n.has_error())
+                        .map(|id| trim(id.text(src)).to_vec())
+                        .unwrap_or_default(),
+                };
                 if lua_name.is_empty() {
                     name
                 } else {
@@ -912,8 +932,25 @@ pub(super) fn adjust(
             // The Lua grammar includes preceding whitespace in the node.
             // Keep the published span, but do not consume a sibling on the
             // previous line when assigning calls to their enclosing function.
-            let body = n.text(src);
-            let prefix = &body[..body.len() - body.trim_ascii_start().len()];
+            let head = lua_head_start(n);
+            let prefix = &src[n.start()..head];
+            // Only a projected Luau file folds erased syntax into the span.
+            // Such a declaration starts at its own keyword.
+            if !prefix.iter().all(u8::is_ascii_whitespace) {
+                let block = String::from_utf8_lossy(&src[head..n.end()]);
+                e.start_line += prefix.iter().filter(|&&b| b == b'\n').count();
+                e.source_start_byte = head;
+                e.signature = normalize(&String::from_utf8_lossy(
+                    &src[head..n.header_end(src).max(head)],
+                ))
+                .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
+                .trim()
+                .to_owned();
+                e.body_hash = hash(&normalize(&block));
+                e.fingerprint = fingerprint(&e, &block);
+                e.declaration_line = e.start_line;
+                return e;
+            }
             e.declaration_line = e.start_line + prefix.iter().filter(|&&b| b == b'\n').count();
             return e;
         }
@@ -1095,4 +1132,24 @@ mod element_span_tests {
         assert_eq!(out.elements.get(&0), Some(&(1, 2, 3)));
         assert_eq!(out.elements.get(&1), Some(&(4, 5, 6)));
     }
+}
+
+// The pinned Lua grammar folds the whitespace before a function into its
+// first token. In a projected Luau file that span can hold erased syntax
+// (a type alias, an annotation), so the head starts where the keyword token
+// ends, less the keyword itself. In any other file the span is whitespace.
+fn lua_head_start(n: Node) -> usize {
+    let Some(first) = n.all_children().into_iter().next() else {
+        return n.start();
+    };
+    let keyword = match first.ty() {
+        b"local" => 5,
+        b"function_start" => 8,
+        _ => return n.start(),
+    };
+    first
+        .end()
+        .checked_sub(keyword)
+        .filter(|&start| start >= n.start())
+        .unwrap_or(n.start())
 }

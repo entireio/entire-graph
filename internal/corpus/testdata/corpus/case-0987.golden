@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=17 relations=44 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=17 relations=45 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:Repo 2-2 "class Repo"
@@ -59,7 +59,8 @@ PARAM_TYPE PHP:a.php:method:CachedRepo.p1 -> PHP:a.php:class:Foo import_resolved
 PARAM_TYPE PHP:a.php:method:CachedRepo.p2 -> PHP:a.php:class:Other import_resolved 0.85 module/symbol
 SIMILAR_TO PHP:a.php:method:Other.go -> PHP:a.php:method:Other.stop pattern 1 workspace/symbol
 SIMILAR_TO PHP:a.php:method:Repo.load -> PHP:a.php:method:Repo.save pattern 1 workspace/symbol
+USES_TYPE PHP:a.php:class:CachedRepo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:CachedRepo.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:CachedRepo.p1 -> PHP:a.php:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:CachedRepo.p2 -> PHP:a.php:class:Other import_resolved 0.85 module/symbol
-records sha256 8e25215da9dd448569b5582ec40083e1a06a269ddcd59c63ddc013550d1776ec
+records sha256 ee3711e41e683d4701e77c07e665d0f516ab31562335238ea6fbe42071729765

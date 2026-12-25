@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "t.ts" TypeScript
 symbol TypeScript:t.ts:interface:Store 1-1 "interface Store"
@@ -21,4 +21,5 @@ DEFINES file:t.ts -> TypeScript:t.ts:interface:Ports exact 1 file/symbol
 DEFINES file:t.ts -> TypeScript:t.ts:interface:Store exact 1 file/symbol
 PARAM_TYPE TypeScript:t.ts:function:go -> TypeScript:t.ts:interface:Ports exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:function:go -> TypeScript:t.ts:interface:Ports exact 0.85 file/symbol
-records sha256 e0dc71a37cd4f934f0b02ed82a8aae7cb40926931397d72e6fc46ae2fdfbb96f
+USES_TYPE TypeScript:t.ts:interface:Ports -> TypeScript:t.ts:interface:Store exact 0.85 file/symbol
+records sha256 edea768e0452f218916181f26e001285a72e27008ce6433cd479e13b925b4e1b

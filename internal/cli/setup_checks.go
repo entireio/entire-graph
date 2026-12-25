@@ -23,7 +23,15 @@ import (
 // settingsRoot is ClaudeLocalSettingsRoot's answer. It returns the exclude file and whether it was
 // written; a directory that is not a checkout returns "", false, nil.
 func ignoreClaudeLocalSettings(ctx context.Context, settingsRoot string) (string, bool, error) {
-	if _, err := os.Lstat(filepath.Join(settingsRoot, filepath.FromSlash(agentsetup.ClaudeLocalSettings))); err != nil {
+	return ignoreClaudeLocalSettingsPlanned(ctx, settingsRoot, nil, false)
+}
+
+// ignoreClaudeLocalSettingsPlanned is ignoreClaudeLocalSettings; with a plan (setup --dry-run) it
+// records the exclude file, and any directory the append would create, instead of writing.
+// settingsPlanned says the plan already creates settings.local.json, which the real run would have
+// written by the time it gets here.
+func ignoreClaudeLocalSettingsPlanned(ctx context.Context, settingsRoot string, plan *setupPlan, settingsPlanned bool) (string, bool, error) {
+	if _, err := os.Lstat(filepath.Join(settingsRoot, filepath.FromSlash(agentsetup.ClaudeLocalSettings))); err != nil && !settingsPlanned {
 		return "", false, nil
 	}
 	if _, inCheckout := checkoutTopLevel(settingsRoot); !inCheckout {
@@ -44,7 +52,17 @@ func ignoreClaudeLocalSettings(ctx context.Context, settingsRoot string) (string
 	if strings.ContainsAny(rel, "\n\r") {
 		return "", false, errors.New("the repository path holds a line break, which an exclude pattern cannot")
 	}
-	exclude, added, err := appendInfoExclude(ctx, settingsRoot, "# Claude Code per-user settings (entire graph setup)", "/"+escapeExcludePattern(rel))
+	comment, pattern := "# Claude Code per-user settings (entire graph setup)", "/"+escapeExcludePattern(rel)
+	if plan != nil {
+		exclude, entry, err := infoExcludeEntry(ctx, settingsRoot, comment, pattern)
+		if err != nil || entry == nil {
+			return exclude, false, err
+		}
+		plan.addMkdirAll(filepath.Dir(exclude))
+		plan.addFile(exclude)
+		return exclude, true, nil
+	}
+	exclude, added, err := appendInfoExclude(ctx, settingsRoot, comment, pattern)
 	if err != nil {
 		return exclude, added, err
 	}

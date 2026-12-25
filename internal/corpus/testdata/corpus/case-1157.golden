@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=30 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=31 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "repo.ts" TypeScript
 file "svc.ts" TypeScript
@@ -45,4 +45,5 @@ READS_FIELD TypeScript:svc.ts:method:Svc.a -> TypeScript:svc.ts:field:Svc.repo t
 READS_FIELD TypeScript:svc.ts:method:Svc.b -> TypeScript:svc.ts:field:Svc.opt type_inferred 0.9 file/symbol
 READS_FIELD TypeScript:svc.ts:method:Svc.c -> TypeScript:svc.ts:field:Svc.maybe type_inferred 0.9 file/symbol
 READS_FIELD TypeScript:svc.ts:method:Svc.f -> TypeScript:svc.ts:field:Svc.repo type_inferred 0.9 file/symbol
-records sha256 fe4b9f3876807f41da5cfed0c54db544bc40f3cf96cd9a8ae9dcf96026e2908b
+USES_TYPE TypeScript:svc.ts:class:Svc -> TypeScript:repo.ts:class:Repo import_resolved 0.85 module/symbol
+records sha256 cc54a37eab1f46d022c7e0259008dd45cbbf6a9a75d1e42d3fed39ff1a182a46

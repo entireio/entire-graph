@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=12 relations=27 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=12 relations=29 partial_failures=0 completeness=ok
 languages Java=semantic Kotlin=semantic
 file "java/JBar.java" Java
 file "java/JFooService.java" Java
@@ -40,7 +40,9 @@ DEFINES file:kt/FooService.kt -> Kotlin:kt/FooService.kt:class:FooService exact 
 DEFINES file:kt/FooService.kt -> Kotlin:kt/FooService.kt:method:FooService.handle exact 1 file/symbol
 PARAM_TYPE Java:java/JBar.java:method:JBar.JBar -> Java:java/JFooService.java:class:JFooService name_only 0.75 module/symbol
 PARAM_TYPE Kotlin:kt/Bar.kt:method:Bar.constructor -> Kotlin:kt/FooService.kt:class:FooService name_only 0.75 module/symbol
+USES_TYPE Java:java/JBar.java:class:JBar -> Java:java/JFooService.java:class:JFooService name_only 0.75 module/symbol
 USES_TYPE Java:java/JBar.java:method:JBar.JBar -> Java:java/JFooService.java:class:JFooService name_only 0.75 module/symbol
+USES_TYPE Kotlin:kt/Bar.kt:class:Bar -> Kotlin:kt/FooService.kt:class:FooService name_only 0.75 module/symbol
 USES_TYPE Kotlin:kt/Bar.kt:method:Bar.constructor -> Kotlin:kt/FooService.kt:class:FooService name_only 0.75 module/symbol
 WRITES_FIELD Java:java/JBar.java:method:JBar.JBar -> Java:java/JBar.java:field:JBar.fooService type_inferred 0.9 file/symbol
-records sha256 6e069ada9cb477b0ec44eccaa41acda78c88177b203bf38b533aefeae6df2182
+records sha256 ea87caf4dd6c2ac87b271fb817807a7b2deb394a61bb1d5e615aa62c8a4dbb8c

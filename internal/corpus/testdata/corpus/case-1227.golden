@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=18 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=19 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "a.go" Go
 file "b.go" Go
@@ -29,4 +29,5 @@ PARAM_TYPE Go:b.go:function:Use -> Go:a.go:type:Base name_only 0.75 module/symbo
 READS_FIELD Go:a.go:method:Base.Hello -> Go:a.go:field:Base.N type_inferred 0.9 file/symbol
 USES_TYPE Go:a.go:method:Base.Hello -> Go:a.go:type:Base exact 0.85 file/symbol
 USES_TYPE Go:b.go:function:Use -> Go:a.go:type:Base name_only 0.75 module/symbol
-records sha256 39f68fdb223b0d18e7b5a8027b78ce6021368f038c0d99d45f014ddcbc32a7ba
+USES_TYPE Go:b.go:type:Derived -> Go:a.go:type:Grp name_only 0.75 module/symbol
+records sha256 50de82dc8fccf156f5111868e29481efac1ae1a27dfe38ad9444f9a76488876e

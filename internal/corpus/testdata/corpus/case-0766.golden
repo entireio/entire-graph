@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=10 relations=20 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=10 relations=22 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "svc/greeter.go" Go
@@ -34,4 +34,6 @@ READS_FIELD Go:svc/run.go:method:App.Run -> Go:svc/types.go:field:App.greeter ty
 USES_TYPE Go:svc/greeter.go:method:Greeter.Greet -> Go:svc/greeter.go:type:Greeter exact 0.85 file/symbol
 USES_TYPE Go:svc/run.go:method:App.Run -> Go:svc/types.go:type:App name_only 0.75 module/symbol
 USES_TYPE Go:svc/types.go:method:Decoy.Greet -> Go:svc/types.go:type:Decoy exact 0.85 file/symbol
-records sha256 34738ddd009eb3274c83ad091a0a19c5daaac677c5ed6bfbff7fe62ecfa7f293
+USES_TYPE Go:svc/types.go:type:App -> Go:svc/greeter.go:type:Greeter name_only 0.75 module/symbol
+USES_TYPE Go:svc/types.go:type:Other -> Go:svc/types.go:type:Decoy exact 0.85 file/symbol
+records sha256 39c1cd8ad77ea6afef82b2c45845484461377dd9ef8391b7657f5dcccd92a2c6

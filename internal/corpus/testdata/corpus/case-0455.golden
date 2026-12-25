@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Counter.php" PHP
 symbol PHP:Counter.php:class:Counter 2-7 "class Counter"
@@ -12,4 +12,7 @@ DEFINES file:Counter.php -> PHP:Counter.php:class:Counter exact 1 file/symbol
 DEFINES file:Counter.php -> PHP:Counter.php:method:Counter.check exact 1 file/symbol
 DEFINES file:Counter.php -> PHP:Counter.php:method:Counter.max exact 1 file/symbol
 DEFINES file:Counter.php -> PHP:Counter.php:variable:Counter.LIMIT exact 1 file/symbol
-records sha256 a11d71214535e2f5053cc66e3317e359a64748fc9759027b9410856639674a9e
+READS_FIELD PHP:Counter.php:method:Counter.max -> PHP:Counter.php:variable:Counter.LIMIT import_resolved 0.85 module/symbol
+USES_TYPE PHP:Counter.php:method:Counter.check -> PHP:Counter.php:class:Counter import_resolved 0.85 module/symbol
+USES_TYPE PHP:Counter.php:method:Counter.max -> PHP:Counter.php:class:Counter import_resolved 0.85 module/symbol
+records sha256 2de0168df96574e95d22745875e2f31c0017d3c428a8d118b1446c51c9163428

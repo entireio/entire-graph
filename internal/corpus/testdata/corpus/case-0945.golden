@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:DefaultPalette 2-2 "class DefaultPalette"
@@ -21,4 +21,7 @@ DEFINES file:a.php -> PHP:a.php:method:ColorResolver.dark exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:ColorResolver.primary exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:DefaultPalette.make exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:variable:DefaultPalette.DARK exact 1 file/symbol
-records sha256 e489112dfce8e417a12560d18aee0412d422bc51b72e988c015c79984a86348f
+READS_FIELD PHP:a.php:method:ColorResolver.dark -> PHP:a.php:variable:DefaultPalette.DARK import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:ColorResolver.dark -> PHP:a.php:class:DefaultPalette import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:ColorResolver.primary -> PHP:a.php:class:DefaultPalette import_resolved 0.85 module/symbol
+records sha256 04f328d5666e7213603d1667858b85711f653479ada36827f3e5cc9448006a7f

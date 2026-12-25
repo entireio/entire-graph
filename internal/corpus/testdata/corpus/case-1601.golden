@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=3 relations=9 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "ns.ts" TypeScript
 file "use.ts" TypeScript
@@ -11,4 +11,7 @@ DEFINES file:ns.ts -> TypeScript:ns.ts:method:MN.helper exact 1 file/symbol
 DEFINES file:ns.ts -> TypeScript:ns.ts:variable:MN exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:caller exact 1 file/symbol
 IMPORTS file:use.ts -> file:ns.ts import_resolved 0.95 module/file
-records sha256 844a592ab04cd8838f7cf2fa7bdf5c517d759a6225cbb670d6032fff102b9d5e
+READS_FIELD TypeScript:ns.ts:method:MN.helper -> TypeScript:ns.ts:variable:MN exact 0.85 file/symbol
+READS_FIELD TypeScript:use.ts:function:caller -> TypeScript:ns.ts:variable:MN import_resolved 0.85 module/symbol
+READS_FIELD file:ns.ts -> TypeScript:ns.ts:variable:MN exact 0.85 file/symbol
+records sha256 20e888d49e1f3b839d73d7b5907ede9aa31c6cc6d2c4dca2d785624672db031b

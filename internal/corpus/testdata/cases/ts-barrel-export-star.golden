@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=13 relations=41 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=13 relations=42 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic
 file "package.json" JSON
 file "src/consumer.ts" TypeScript
@@ -60,8 +60,9 @@ IMPORTS file:src/lib/index.ts -> file:src/lib/target.ts import_resolved 0.95 mod
 IMPORTS file:test/consumer.test.ts -> file:src/consumer.ts import_resolved 0.95 module/file
 INHERITS TypeScript:src/consumer3.ts:class:Sub -> TypeScript:src/lib/target.ts:class:Ledger name_only 0.85 module/symbol
 PARAM_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:interface:Shape import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:src/consumer3.ts:function:lim -> TypeScript:src/lib/target.ts:variable:LIMIT import_resolved 0.85 module/symbol
 RETURNS_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:class:Ledger import_resolved 0.85 module/symbol
 TESTS file:test/consumer.test.ts -> TypeScript:src/consumer.ts:function:checkout import_resolved 0.9 module/symbol
 USES_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:class:Ledger import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:interface:Shape import_resolved 0.85 module/symbol
-records sha256 e1183f3fc20c1dc59c35b7b161bb8053673829df99da05f3f153ec590f38e34a
+records sha256 71b9ad1a1fd2298076c94e26d69ac0a9a2159b3b0bb82c351225319d49046d78

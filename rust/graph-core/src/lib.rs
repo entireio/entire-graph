@@ -4,14 +4,18 @@ mod boundaries;
 mod c;
 #[cfg(test)]
 mod declaration_tests;
+#[cfg(test)]
+mod dialect_tests;
 mod dotnet;
 mod edges;
 mod encoding;
 mod fallback;
+mod gradle;
 mod hcl;
 mod incremental;
 mod inventory;
 mod legacy;
+mod manifests;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -55,6 +59,11 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
+        "Groovy" | "Kotlin" if gradle::build(p) => {
+            let mut parsed = syntax::parse_keeping(p, l, s, keep);
+            gradle::tasks(p, s, &mut parsed.entities);
+            parsed
+        }
         l if syntax::supports(l) => syntax::parse_keeping(p, l, s, keep),
         _ => fallback::parse(p, l, s),
     }
@@ -323,7 +332,16 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             return;
         }
         if !full {
-            r.evidence.clear();
+            // A test-scope TESTS relation keeps its scope marker, the only
+            // sign that its source is test code in a production file.
+            let marker = r.kind == "TESTS"
+                && r.evidence.first().is_some_and(|e| {
+                    matches!(
+                        e.kind.as_str(),
+                        edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
+                    )
+                });
+            r.evidence.truncate(usize::from(marker));
         }
         r.record_type = "relation";
         r.provenance = match (r.kind.as_str(), r.resolution.as_str()) {
@@ -433,14 +451,16 @@ fn resolve_with_sites(
 ) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
-    let mut rust_tests = full.then(|| edges::rust_tests::Scopes::new(inv));
+    // Every profile that resolves calls marks Rust test scopes: without them a
+    // test in an inline #[cfg(test)] module reads as a production caller.
+    let mut rust_tests = edges::rust_tests::Scopes::new(inv);
+    let mut dependencies = manifests::Links::new(inv);
     let mut observe = |r: Relation| {
         if full {
             bridges.observe(&r)
         }
-        if let Some(tests) = rust_tests.as_mut() {
-            tests.observe(&r)
-        }
+        rust_tests.observe(&r);
+        dependencies.observe(&r);
         emit(r)
     };
     symbols::structural(inv, &mut observe);
@@ -491,13 +511,17 @@ fn resolve_with_sites(
     if full {
         bridges.finish(inv, &mut emit);
     }
+    // After every pass that emits imports, before the passes that follow.
+    dependencies.finish(inv, &mut emit);
     // Ahead of the naming-convention TESTS pass: when both relate one pair,
     // the scope-evidenced relation is the one kept, so the test stays marked.
-    if let Some(tests) = rust_tests {
-        tests.finish(&mut emit);
-    }
+    rust_tests.finish(&mut emit);
     if full {
-        edges::signature::resolve_with_sites(inv, &mut emit, sites);
+        let failures = edges::signature::resolve_with_sites(inv, &mut emit, sites);
+        if !failures.is_empty() {
+            inv.failures.extend(failures);
+            inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        }
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=20 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=21 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -29,6 +29,7 @@ DEFINES file:A.cs -> C#:A.cs:method:Widget.Run exact 1 file/symbol
 IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
 PARAM_TYPE C#:A.cs:method:Ctl.Take -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
 RETURNS_TYPE C#:A.cs:method:Ctl.Make -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:class:Owner -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:A.cs:method:Ctl.Make -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:A.cs:method:Ctl.Take -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
-records sha256 8d5f1a3446542e6dbcd5afbe1d660c2f53f32f4e040738014515f83f62270173
+records sha256 69b2ae08f8a9138e67449351e770fee2a5f8182e5e5302882337b1137c646728

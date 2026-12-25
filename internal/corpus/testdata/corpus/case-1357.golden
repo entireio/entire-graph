@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=49 relations=122 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=49 relations=125 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/audit.rs" Rust
@@ -182,8 +182,11 @@ USES_TYPE Rust:src/calls.rs:function:c09_map -> Rust:src/state.rs:struct:AppStat
 USES_TYPE Rust:src/calls.rs:function:c14_generic -> Rust:src/observer.rs:trait:RunObserver import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/calls.rs:function:c17_option_param -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/calls.rs:function:c18_arc -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:struct:Pending -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/draft.rs:function:load_draft -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
 USES_TYPE Rust:src/draft.rs:function:prepare_draft -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
 USES_TYPE Rust:src/draft.rs:method:Draft.new -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
+USES_TYPE Rust:src/state.rs:struct:AppState -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/state.rs:struct:Session -> Rust:src/state.rs:struct:AppState exact 0.85 file/symbol
 USES_TYPE Rust:src/telemetry.rs:method:Telemetry.new -> Rust:src/telemetry.rs:struct:Telemetry exact 0.85 file/symbol
-records sha256 fea2e926d4b823b311388fcbd0cbdea0c50b4a69e6fe63090c4d1a253a096034
+records sha256 97a0a19750443aac95dd41a201494873b612ed0c1974e1276e4a406d2bd5623f

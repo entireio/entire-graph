@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=6 relations=14 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 symbol C#:A.cs:interface:IEpsilon 1-1 "public interface IEpsilon"
@@ -21,4 +21,5 @@ DEFINES file:A.cs -> C#:A.cs:method:User.Go exact 1 file/symbol
 PARAM_TYPE C#:A.cs:method:User.Go -> C#:A.cs:class:Reg exact 0.85 file/symbol
 SIMILAR_TO C#:A.cs:method:Reg.Do -> C#:A.cs:method:Reg.Plain pattern 1 workspace/symbol
 USES_TYPE C#:A.cs:method:User.Go -> C#:A.cs:class:Reg exact 0.85 file/symbol
-records sha256 9aa639ce33d50cfacc05c954a1a765524b9e88896b329e72e5d4b183b39f6a3f
+USES_TYPE C#:A.cs:method:User.Go -> C#:A.cs:interface:IEpsilon exact 0.85 file/symbol
+records sha256 6c7e324b84377abd3bca4dcaf8c2d2340c8de687e9b9517a79f18bc869ba5c7e

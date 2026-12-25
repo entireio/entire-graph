@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=35 relations=73 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=37 relations=76 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "crates/app/Cargo.toml" TOML
@@ -24,6 +24,8 @@ external external:type:Debug type "Debug"
 external external:type:Display type "Display"
 symbol TOML:Cargo.toml:section:workspace 1-1 "section workspace"
 symbol TOML:Cargo.toml:setting:members 2-2 "setting members"
+symbol TOML:crates/app/Cargo.toml:dependency:foo-bar 5-5 "dependencies: foo-bar path ../foo-bar"
+symbol TOML:crates/app/Cargo.toml:dependency:fb2 6-6 "dependencies: fb2 (package foo-bar) path ../foo-bar"
 symbol TOML:crates/app/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:crates/app/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:crates/app/Cargo.toml:setting:version 3-3 "setting version"
@@ -86,6 +88,8 @@ CONTAINS Rust:crates/app/src/lib.rs:struct:Frame -> Rust:crates/app/src/lib.rs:m
 CONTAINS Rust:crates/app/src/lib.rs:struct:Frame -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234#2 exact 1 file/symbol
 DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:workspace exact 1 file/symbol
 DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:members exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:dependency:fb2 exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:dependency:foo-bar exact 1 file/symbol
 DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:dependencies exact 1 file/symbol
 DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:fb2 exact 1 file/symbol
@@ -123,6 +127,7 @@ IMPLEMENTS Rust:crates/app/src/lib.rs:struct:Frame -> external:type:Debug name_o
 IMPLEMENTS Rust:crates/app/src/lib.rs:struct:Frame -> external:type:Display name_only 0.8 external/external
 IMPORTS file:crates/app/src/lib.rs -> external:import:std::fmt name_only 0.8 external/external
 IMPORTS file:crates/app/src/lib.rs -> external:import:super::* name_only 0.8 external/external
+IMPORTS file:crates/app/src/lib.rs -> TOML:crates/app/Cargo.toml:dependency:foo-bar import_resolved 0.85 module/symbol
 IMPORTS file:crates/app/src/lib.rs -> file:crates/foo-bar/src/lib.rs import_resolved 0.88 module/file
 IMPORTS file:crates/app/tests/int.rs -> file:crates/app/src/worker.rs import_resolved 0.88 module/file
 PARAM_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
@@ -130,4 +135,4 @@ SIMILAR_TO Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 -> R
 TESTS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
 TESTS Rust:crates/app/src/lib.rs:function:t -> file:crates/app/src/lib.rs exact 1 module/file
 USES_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
-records sha256 1c41e990d136190f893f725c4d5348520c99af93b610509be3acf187449ef580
+records sha256 6ddb9120282ebafb85cc1c93938ce5e093d9c0f2c16f44953a8bb9ccc5a83484

@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=7 relations=17 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=7 relations=18 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "alpha/impl.go" Go
 file "alpha/types.go" Go
@@ -28,4 +28,5 @@ RETURNS_TYPE Go:cmd/deps.go:function:Take -> Go:alpha/types.go:type:Service impo
 USES_TYPE Go:alpha/impl.go:method:Service.Run -> Go:alpha/types.go:type:Service name_only 0.75 module/symbol
 USES_TYPE Go:alpha/impl.go:method:Service.helper -> Go:alpha/types.go:type:Service name_only 0.75 module/symbol
 USES_TYPE Go:cmd/deps.go:function:Take -> Go:alpha/types.go:type:Service import_resolved 0.85 module/symbol
-records sha256 17151f657b5bbc6a53b26f06f3d28996260dd6eae4d028f1306d0906c7b06a66
+USES_TYPE Go:cmd/deps.go:type:Deps -> Go:alpha/types.go:type:Service import_resolved 0.85 module/symbol
+records sha256 8bce012e7775f479b457e87b8a4659e1b8171e997979f62b16386e7c1612df72

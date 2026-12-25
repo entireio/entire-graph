@@ -1,6 +1,5 @@
-stats files=5 parsed=5 symbols=9 relations=19 partial_failures=1 completeness=degraded
+stats files=5 parsed=5 symbols=10 relations=21 partial_failures=0 completeness=ok
 languages Astro=semantic TypeScript=semantic Vue=semantic
-failure E_PARSE_ERROR "a.ets"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 1 near \"@Entry\\n@Component\\nstruct Index\""
 file "L.astro" Astro
 file "a.ets" TypeScript
 file "b.ts" TypeScript
@@ -8,7 +7,8 @@ file "c.vue" Vue
 file "p.astro" Astro
 symbol Astro:L.astro:document:L 1-4 "astro document L"
 symbol Astro:L.astro:component:L 1-4 "Astro component L"
-symbol TypeScript:a.ets:method:build 5-5 "build()"
+symbol TypeScript:a.ets:class:Index 2-6 "@Entry @Component struct Index"
+symbol TypeScript:a.ets:method:Index.build 5-5 "build()" qualified "Index.build" in TypeScript:a.ets:class:Index
 symbol TypeScript:a.ets:function:etsFn 7-7 "function etsFn(): number"
 symbol TypeScript:b.ts:function:helper 1-1 "function helper(): number"
 symbol Vue:c.vue:document:c 1-6 "html document c"
@@ -18,13 +18,15 @@ symbol Astro:p.astro:component:p 1-7 "Astro component p"
 CALLS Astro:p.astro:component:p -> Astro:L.astro:component:L import_resolved 0.95 module/symbol
 CALLS Astro:p.astro:component:p -> TypeScript:b.ts:function:helper import_resolved 0.8 module/symbol
 CALLS TypeScript:a.ets:function:etsFn -> TypeScript:b.ts:function:helper import_resolved 0.86 module/symbol
-CALLS TypeScript:a.ets:method:build -> TypeScript:b.ts:function:helper import_resolved 0.86 module/symbol
+CALLS TypeScript:a.ets:method:Index.build -> TypeScript:b.ts:function:helper import_resolved 0.86 module/symbol
 CALLS Vue:c.vue:component:c -> TypeScript:b.ts:function:helper import_resolved 0.8 module/symbol
+CONTAINS TypeScript:a.ets:class:Index -> TypeScript:a.ets:method:Index.build exact 1 file/symbol
 DATA_FLOWS TypeScript:b.ts:function:helper -> TypeScript:a.ets:function:etsFn import_resolved 0.75 module/symbol
 DEFINES file:L.astro -> Astro:L.astro:component:L exact 1 file/symbol
 DEFINES file:L.astro -> Astro:L.astro:document:L exact 1 file/symbol
+DEFINES file:a.ets -> TypeScript:a.ets:class:Index exact 1 file/symbol
 DEFINES file:a.ets -> TypeScript:a.ets:function:etsFn exact 1 file/symbol
-DEFINES file:a.ets -> TypeScript:a.ets:method:build exact 1 file/symbol
+DEFINES file:a.ets -> TypeScript:a.ets:method:Index.build exact 1 file/symbol
 DEFINES file:b.ts -> TypeScript:b.ts:function:helper exact 1 file/symbol
 DEFINES file:c.vue -> Vue:c.vue:component:c exact 1 file/symbol
 DEFINES file:c.vue -> Vue:c.vue:document:c exact 1 file/symbol
@@ -34,4 +36,4 @@ IMPORTS file:a.ets -> file:b.ts import_resolved 0.95 module/file
 IMPORTS file:c.vue -> file:b.ts import_resolved 0.95 module/file
 IMPORTS file:p.astro -> file:L.astro import_resolved 0.95 module/file
 IMPORTS file:p.astro -> file:b.ts import_resolved 0.95 module/file
-records sha256 e89634c248c76f88e9a2c163d5fc0c43fa17c07bec1d22a868b1f8ec28438d43
+records sha256 43e90af905ebf811171163e448daa244cda041a954efcb1009fd07f01aae9d05

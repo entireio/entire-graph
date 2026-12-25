@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "a.go" Go
 file "go.mod" Go Module
@@ -13,6 +13,7 @@ DEFINES file:a.go -> Go:a.go:type:Limit exact 1 file/symbol
 DEFINES file:a.go -> Go:a.go:variable:Default exact 1 file/symbol
 DEFINES file:a.go -> Go:a.go:variable:MaxRetries exact 1 file/symbol
 DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1 file/symbol
+READS_FIELD Go:a.go:function:Use -> Go:a.go:variable:MaxRetries exact 0.85 file/symbol
 RETURNS_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85 file/symbol
 USES_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85 file/symbol
-records sha256 98d999fb3439f37fd3ccb0f793494a48047ea352cfaadd35b42b6c08e184e4d5
+records sha256 6c4a19c242416f9a2cbc4188672b0dd43396650df5540488ea2cf7ab3c0032d8

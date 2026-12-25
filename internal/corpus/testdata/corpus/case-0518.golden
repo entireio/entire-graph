@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=17 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 symbol C#:A.cs:interface:IBar 1-1 "public interface IBar"
@@ -26,5 +26,6 @@ DEFINES file:A.cs -> C#:A.cs:method:Ctl.Go exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:Foo.Go exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:IBar.Baz exact 1 file/symbol
 PARAM_TYPE C#:A.cs:method:Ctl.Ctl -> C#:A.cs:interface:IBar exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Ctl -> C#:A.cs:interface:IBar exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:Ctl.Ctl -> C#:A.cs:interface:IBar exact 0.85 file/symbol
-records sha256 d4cd8b362f879dda0bb5885e1e612976b50760ee5332c6ec9d96b3b212b0daf2
+records sha256 10711f2372231dd26271e43984a3afc372879a666065b185d0fa4805e01de440

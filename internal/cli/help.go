@@ -96,8 +96,8 @@ var commandDocs = []commandDoc{
 		name:    "setup",
 		group:   groupSetup,
 		summary: "Install the coding-agent guide into AGENTS.md/CLAUDE.md",
-		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline]"},
-		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.",
+		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline] [--dry-run]"},
+		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.\n\n--dry-run runs the same checks and decisions and lists, as absolute paths, every file and directory a real run with the same flags would create or change, the exclude file included, then writes nothing. A repository setup refuses is refused the same way. It never asks: a status line setup would ask about is named as undecided, and --statusline or --no-statusline decides it.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository to install into (default: current repo)"},
 			{name: "--strict", desc: "Save strict guidance for all enabled products (exclusive with --normal)"},
@@ -105,8 +105,9 @@ var commandDocs = []commandDoc{
 			{name: "--no-claude-hook", desc: "Do not register the Claude Code SubagentStart hook in .claude/settings.local.json"},
 			{name: "--statusline", desc: "Install the status line without asking, even when .claude/settings.json or ~/.claude/settings.json defines another (exclusive with --no-statusline)"},
 			{name: "--no-statusline", desc: "Do not install the Claude Code status line in .claude/settings.local.json"},
+			{name: "--dry-run", desc: "List every path setup would create or change, and write nothing"},
 		},
-		examples: []string{"entire graph setup --repo ."},
+		examples: []string{"entire graph setup --repo .", "entire graph setup --repo . --dry-run"},
 	},
 	{
 		name:     "hook",
@@ -266,9 +267,10 @@ var commandDocs = []commandDoc{
 		summary: "Who calls this / what does it call (targeted relations)",
 		usage:   []string{"entire graph neighbors --symbol NAME|<file>:<line> --repo . [--relation CALLS] [--direction both|in|out] [--depth 1|2] [--limit 20]"},
 		long: "Direct incoming/outgoing relations for one symbol, with definition locations, plus bounded two-hop paths at --depth 2. Use it when you want one specific relation/direction; for the full blast radius of a change, prefer impact.\n\n" +
-			"Select a definition with --symbol <file>:<line>, or --symbol NAME plus --file/--line/--kind when a name is ambiguous. The ambiguity error prints the exact selector for each definition it found.",
+			"Select a definition with --symbol <file>:<line>, or --symbol NAME plus --file/--line/--kind when a name is ambiguous. The ambiguity error prints the exact selector for each definition it found.\n\n" +
+			"Repeat --symbol to ask about several symbols in one call: each is answered as its own lookup, in order (JSON one object per line, text under a \"== name ==\" header), and --max-context-bytes is shared evenly. JSON answers carry next_steps: follow-up commands derived from the answer.",
 		flags: []flagDoc{
-			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to inspect (required)"},
+			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to inspect (required; repeatable)"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--file", arg: "path", desc: "Disambiguate an ambiguous name by file"},
 			{name: "--line", arg: "n", desc: "Disambiguate by line"},
@@ -297,9 +299,10 @@ var commandDocs = []commandDoc{
 		summary: "One-shot blast radius for changing a symbol",
 		usage:   []string{"entire graph impact --symbol NAME|<file>:<line> --repo . [--depth N|all] [--limit 15] [--format text|json]"},
 		long: "The default overview shows callers up to two hops away, callees, types, data flows, co-change and siblings. Depths above two and all trace incoming calls, constructors and type dependencies to covering tests. Tests end a path. Missing paths cannot establish that a change is safe.\n\n" +
-			"Ambiguous names return the definition list; rerun with --file/--line/--kind (or --symbol <file>:<line>) to pick one.",
+			"Ambiguous names return the definition list; rerun with --file/--line/--kind (or --symbol <file>:<line>) to pick one.\n\n" +
+			"Repeat --symbol to analyze several symbols in one call, as neighbors does. JSON answers carry next_steps.",
 		flags: []flagDoc{
-			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to analyze (required)"},
+			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to analyze (required; repeatable)"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--file", arg: "path", desc: "Disambiguate an ambiguous name by file"},
 			{name: "--line", arg: "n", desc: "Disambiguate by line"},
@@ -318,7 +321,47 @@ var commandDocs = []commandDoc{
 			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
 			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
-		examples: []string{"entire graph impact --repo . --symbol WriteText", "entire graph impact --repo . --symbol WriteText --depth all --format json"},
+		examples: []string{"entire graph impact --repo . --symbol WriteText", "entire graph impact --repo . --symbol WriteText --depth all --format json", "entire graph impact --repo . --symbol WriteText --symbol ReadText"},
+	},
+	{
+		name:    "file",
+		group:   groupInspect,
+		summary: "What a file defines and imports, and which files import it",
+		usage:   []string{"entire graph file <path>... --repo . [--limit 50] [--format text|json] [--head]"},
+		long:    "A file card from the graph's own records: the symbols defined in the file with their nesting, the IMPORTS relations leaving the file or a symbol in it (internal targets first, each with its resolution and confidence), and the files whose imports reach it. A path may be given in any spelling that names one indexed file, including a unique suffix. Several paths are answered in order. Reads the working tree unless --head is given. JSON answers carry next_steps.",
+		args:    []argDoc{{name: "<path>", desc: "File to describe (repeatable; --path is the same)"}},
+		flags: append([]flagDoc{
+			{name: "--limit", arg: "n", def: "50", desc: "Max entries per list"},
+		}, graphLookupFlagDocs...),
+		examples: []string{"entire graph file internal/cli/root.go --repo .", "entire graph file root.go --repo . --format json"},
+	},
+	{
+		name:    "path",
+		group:   groupInspect,
+		summary: "The shortest recorded path between two symbols",
+		usage:   []string{"entire graph path --from NAME|<file>:<line> --to NAME|<file>:<line> --repo . [--relation CALLS,...] [--max-depth 8] [--undirected]"},
+		long:    "Breadth-first search over recorded relations from --from to --to, reporting each hop's relation, confidence, resolution and, for a call, its line in the caller. Both ends resolve exactly as neighbors does; a name with several definitions starts from all of them. The default relations are the call family (CALLS, CONSTRUCTS, ASYNC_CALLS). When no path runs from --from to --to but one runs the other way, that path is shown and marked reverse. --undirected crosses relations in either direction. A missing path is not proof that none exists: static relations can be incomplete. JSON answers carry next_steps.",
+		flags: append([]flagDoc{
+			{name: "--from", arg: "NAME|<file>:<line>", desc: "Start symbol (required)"},
+			{name: "--to", arg: "NAME|<file>:<line>", desc: "End symbol (required)"},
+			{name: "--relation", arg: "TYPE[,TYPE...]", def: "CALLS,CONSTRUCTS,ASYNC_CALLS", desc: "Relation types to walk"},
+			{name: "--max-depth", arg: "n", def: "8", desc: "Max hops"},
+			{name: "--undirected", desc: "Walk relations in either direction"},
+		}, graphLookupFlagDocs...),
+		examples: []string{"entire graph path --repo . --from runSearch --to LoadOrBuildProviderSnapshot", "entire graph path --repo . --from main --to Leaf --format json"},
+	},
+	{
+		name:    "entry-points",
+		group:   groupInspect,
+		summary: "Where execution enters: routes, main functions, jobs",
+		usage:   []string{"entire graph entry-points --repo . [--kind route,tool,main,job] [--limit 100] [--exclude-tests] [--format text|json]"},
+		long:    "Lists entry points from records the parsers produce: routes (HANDLES_ROUTE, HANDLES_GRPC, HANDLES_GRAPHQL and HANDLES_TRPC relations with their handlers, file-based routes such as Next.js and SvelteKit route files with the function that handles them, and route endpoints no handler reaches), tools (HANDLES_TOOL relations and tool symbols), main functions (a function or method named exactly main), and jobs (CI workflow jobs, and Kubernetes Job and CronJob resources). Exit status 2 when none is recorded. JSON answers carry next_steps.",
+		flags: append([]flagDoc{
+			{name: "--kind", arg: "route,tool,main,job", desc: "Entry point kinds to list (default: all)"},
+			{name: "--limit", arg: "n", def: "100", desc: "Max entry points listed"},
+			{name: "--exclude-tests", desc: "Drop entry points in test code"},
+		}, graphLookupFlagDocs...),
+		examples: []string{"entire graph entry-points --repo .", "entire graph entry-points --repo . --kind route --format json"},
 	},
 	{
 		name:    "def",
@@ -382,16 +425,21 @@ var commandDocs = []commandDoc{
 		name:    "edges",
 		group:   groupInspect,
 		summary: "Stream every relation (bulk NDJSON)",
-		usage:   []string{"entire graph edges --repo . --format ndjson [--worktree] [--to ID|NAME] [--from ID|NAME] [--relation TYPE[,TYPE...]]"},
-		long:    "A bulk NDJSON stream of every relation record across all relation types (CALLS, IMPORTS, EXTENDS, HANDLES_ROUTE, ...), each tagged with resolution and confidence. For one symbol's callers/callees use neighbors instead. The trailing summary record carries aggregate stats and completeness." + streamOutputNote,
+		usage:   []string{"entire graph edges --repo . --format ndjson [--worktree] [--to ID|NAME] [--from ID|NAME] [--relation TYPE[,TYPE...]] [--min-confidence F] [--confidence-below F] [--resolution R[,R...]] [--provenance P[,P...]]"},
+		long:    "A bulk NDJSON stream of every relation record across all relation types (CALLS, IMPORTS, EXTENDS, HANDLES_ROUTE, ...), each tagged with resolution and confidence. For one symbol's callers/callees use neighbors instead. The trailing summary record carries aggregate stats and completeness.\n\nThe filters combine: every one given must hold. --confidence-below 0.8 lists the relations below a confidence; --resolution name_only,import_external selects by how the target was resolved; --provenance AMBIGUOUS selects by the provenance label each record carries." + streamOutputNote,
 		flags: append([]flagDoc{
 			{name: "--to", arg: "ID|NAME", desc: "Keep relations whose destination matches a stable ID or trailing symbol name"},
 			{name: "--from", arg: "ID|NAME", desc: "Keep relations whose source matches a stable ID or trailing symbol name"},
 			{name: "--relation", arg: "TYPE[,TYPE...]", desc: "Keep one or more relation types (case-insensitive)"},
+			{name: "--min-confidence", arg: "F", desc: "Keep relations whose confidence is at least F (0 to 1)"},
+			{name: "--confidence-below", arg: "F", desc: "Keep relations whose confidence is below F (0 to 1)"},
+			{name: "--resolution", arg: "R[,R...]", desc: "Keep relations with one of these resolutions (exact, import_resolved, name_only, ...)"},
+			{name: "--provenance", arg: "P[,P...]", desc: "Keep relations with one of these provenance labels (EXTRACTED, INFERRED, AMBIGUOUS)"},
 		}, providerFlagDocs...),
 		examples: []string{
 			"entire graph edges --repo . --format ndjson",
 			"entire graph edges --repo . --to validateToken --relation CALLS",
+			"entire graph edges --repo . --relation CALLS --confidence-below 0.8 --resolution name_only",
 		},
 	},
 	{
@@ -483,24 +531,49 @@ var commandDocs = []commandDoc{
 		examples: []string{"entire graph checkpoint abc123 --json"},
 	},
 	{
+		name:    "relation-diff",
+		group:   groupAnalyze,
+		summary: "Relation-level change list between two views of the repository",
+		usage:   []string{"entire graph relation-diff --repo . [--base REV] [--head REV] [--relation TYPE,...] [--file path] [--limit 100] [--format text|json]"},
+		long:    "Compares the relations of two views, keyed by relation type and the stable IDs of both ends: added, removed, and changed (same relation, different confidence or resolution). --base defaults to HEAD and --head to the working tree, so the default answer is what uncommitted edits did to the graph; give two revisions to compare commits. HEAD's commit is read from the index cache; any other commit is built from its tree without a cache, which takes as long as a cold index. DEFINES, CONTAINS and FILE_CHANGES_WITH are not compared unless --relation names them: the first two restate the symbol list diff already compares, and the third comes from history. --file keeps relations with an end in the file. Stable IDs survive ordinary edits, so a moved function keeps its relations; a renamed one shows removed and added relations. JSON answers carry next_steps.",
+		flags: []flagDoc{
+			{name: "--base", arg: "REV", def: "HEAD", desc: "Base revision"},
+			{name: "--head", arg: "REV", desc: "Head revision (default: the working tree)"},
+			{name: "--relation", arg: "TYPE[,TYPE...]", desc: "Compare only these relation types"},
+			{name: "--file", arg: "path", desc: "Keep relations with an end in this file (repeatable)"},
+			{name: "--limit", arg: "n", def: "100", desc: "Max entries per list"},
+			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
+			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+			{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
+			{name: "--no-cache", desc: "Do not read or write the index cache"},
+			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
+		},
+		examples: []string{"entire graph relation-diff --repo .", "entire graph relation-diff --repo . --base main --head HEAD --relation CALLS --format json"},
+	},
+	{
 		name:    "risk",
 		group:   groupAnalyze,
 		summary: "Classify a changeset's graph-derived risk and recommend tests",
-		usage:   []string{"entire graph risk [--base <rev> --head <rev> [--merge-base] | <base>..<head> | <base>...<head> | --checkpoint <id>] [--format text|json] [--max-entities n] [--repo path]"},
-		long:    "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them." + diffComparisonNote,
+		usage:   []string{"entire graph risk [--base <rev> --head <rev> [--merge-base] | <base>..<head> | <base>...<head> | --checkpoint <id>] [--format text|json|markdown] [--fail-on low|medium|high] [--max-dependents n] [--max-entities n] [--repo path]"},
+		long: "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them.\n\n" +
+			"Gate: --fail-on and --max-dependents make the command exit 5 after writing the whole report when the change is above a threshold. --fail-on compares the overall level (low < medium < high); a NOT ASSESSED change never meets it. --max-dependents compares each analyzed entity's graph dependents: its production direct callers plus the distinct production symbols that use it as a type (types the entity itself uses do not count), not the diff's short-name dependent count. An entity the graph did not resolve has no count to compare; JSON marks it graph_resolved false. Both cases, and entities left out by --max-entities, are named as gate notes. Exit 0 means no threshold was exceeded; 1 is an error. --format markdown writes a summary for a pull-request comment or job summary, with repository text escaped and the body kept under 60,000 bytes." + diffComparisonNote,
 		flags: []flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
 			{name: "--merge-base", desc: "Compare head with the merge base of base and head, as <base>...<head> does"},
 			{name: "--checkpoint", arg: "id", desc: "Analyze the semantic diff associated with an Entire checkpoint"},
-			{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
+			{name: "--format", arg: "text|json|markdown", def: "text", desc: "Output format"},
+			{name: "--fail-on", arg: "low|medium|high", desc: "Exit 5 when the overall risk is at or above this level"},
+			{name: "--max-dependents", arg: "n", desc: "Exit 5 when an analyzed entity has more than n graph dependents (direct callers plus symbols using it as a type)"},
 			{name: "--max-entities", arg: "n", def: "5", desc: "Maximum changed entities to impact-analyze"},
 			{name: "--profile", arg: "full|fast|syntax-only", def: "full", desc: "Graph snapshot profile"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
 			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
-		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk main...HEAD", "entire graph risk --checkpoint abc123 --format json"},
+		examples: []string{"entire graph risk --repo . --base HEAD~1 --head HEAD", "entire graph risk main..HEAD", "entire graph risk main...HEAD", "entire graph risk --checkpoint abc123 --format json", "entire graph risk main...HEAD --fail-on high --max-dependents 20 --format markdown"},
 	},
 	{
 		name:    "stats",
@@ -538,16 +611,21 @@ var commandDocs = []commandDoc{
 		name:    "doctor",
 		group:   groupMeta,
 		summary: "Diagnose the environment and confirm no-egress",
-		usage:   []string{`entire graph doctor [--json] [--cache-dir DIR] [--assert "<command line>"]`},
+		usage:   []string{`entire graph doctor [--json] [--repo DIR] [--cache-dir DIR] [--assert "<command line>"]`},
 		long: "Reports the resolved repo, the Entire environment variables, plugin-data-dir writability, the cache location and size (bytes, files, staging files left by killed runs, bytes per family), and confirms no_egress=true (no remote fetches, hosted APIs, telemetry, or grammar downloads). The cache is resolved as the repository commands resolve it (--cache-dir, then ENTIRE_PLUGIN_DATA_DIR, then the per-user cache directory; a relative path at the checkout top level) and only read.\n\n" +
+			"It also checks the Rust engine every graph command starts: ENTIRE_GRAPH_RUST_BINARY or the companion beside this binary must exist, be executable and complete an empty provider exchange of the protocol version this wrapper speaks, and in a release build match the companion it bundles. It lists every distinct `entire` on PATH and warns when there is more than one, since only the first runs, for shells and the Claude Code hook alike.\n\n" +
+			"--repo also checks that repository's installation: the guide, AGENTS.md and CLAUDE.md are current (setup --dry-run would change nothing), the Claude Code SubagentStart hook is registered where Claude Code reads it (in a linked worktree, the main checkout's .claude/settings.local.json), and setup's hook command answers with this build's directive when run through PATH. A hook rewritten to name another program is not run, since that file can come from the repository: a missing program is a problem, any other is reported as unverified. Without --repo the installation is not checked.\n\n" +
+			"Every problem is reported, in the text or the JSON (problems, warnings), and then doctor exits non-zero.\n\n" +
 			"--assert is the preflight: it parses a command line against this binary and exits non-zero if this binary would reject it, WITHOUT running anything — no repo read, no index build, no writes. Run it once before a batch or a benchmark cell so a flag set built for a different build fails at startup instead of failing the first call of every session and leaving an agent to explore by hand. Repeatable. It runs each command's real parser, so a command that requires a flag will say so; assert the command line you actually intend to run.",
 		flags: []flagDoc{
 			{name: "--json", desc: "Emit the report as JSON"},
+			{name: "--repo", arg: "dir", desc: "Also check this repository's guide and Claude Code hook"},
 			{name: "--cache-dir", arg: "dir", desc: "Cache root to report on"},
 			{name: "--assert", arg: "cmdline", desc: "Verify this binary accepts a command line, without running it (repeatable)"},
 		},
 		examples: []string{
 			"entire graph doctor --json",
+			"entire graph doctor --repo .",
 			`entire graph doctor --assert "query --profile full --top-k 10 --format text"`,
 		},
 	},
@@ -580,6 +658,19 @@ var commandDocs = []commandDoc{
 		},
 		examples: []string{"entire graph version --json"},
 	},
+}
+
+// graphLookupFlagDocs are the flags the whole-graph lookups share
+// (graphLookupFlags).
+var graphLookupFlagDocs = []flagDoc{
+	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+	{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
+	{name: "--head", desc: "Query the committed tree (cached)"},
+	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+	{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
+	{name: "--no-cache", desc: "Do not read or write the index cache"},
+	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 }
 
 // providerFlagDocs are shared by the snapshot/symbols/edges bulk-stream commands.

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=29 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=31 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 file "b.cs" C#
@@ -42,7 +42,9 @@ IMPORTS file:c.cs -> external:import:App.Models name_only 0.8 external/external
 PARAM_TYPE C#:c.cs:method:User.F -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
 RETURNS_TYPE C#:c.cs:method:User.G -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
 RETURNS_TYPE C#:c.cs:method:User.H -> C#:b.cs:enum:Color import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:b.cs:enum:Color import_resolved 0.85 module/symbol
 USES_TYPE C#:c.cs:method:User.F -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:c.cs:method:User.G -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:c.cs:method:User.H -> C#:b.cs:enum:Color import_resolved 0.85 module/symbol
-records sha256 8f1d64aa9524991f1295494d7facb17e8e3454c61b3438a4fce9b0fc7eb91516
+records sha256 13059a7e4220af69c1018b9034d0a3906e17364e21456081080e4f323faf6469

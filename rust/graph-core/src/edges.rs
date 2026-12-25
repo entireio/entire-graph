@@ -28,6 +28,7 @@ pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
+mod members;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;
@@ -160,10 +161,22 @@ fn scans(language: &str) -> bool {
             | "Zsh"
     )
 }
+// The text every relation scan of a file reads. A Luau or ArkTS file the
+// base grammar rejects is read through its dialect projection, computed
+// once per file, so the calls inside Luau interpolations are scanned and
+// `import lazy` reads as an import.
+//
 // PHP symbol and namespace spans use raw byte offsets. In legacy files
 // a replacement character can expand a single byte, shifting every later
 // block. Mask only malformed bytes and preserve the rest of the source.
 fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
+    let projected = file.relation_text.get_or_init(|| {
+        crate::syntax::dialect::relation_text(&file.language, &file.path, &file.content)
+            .map(|text| String::from_utf8_lossy(&text).into_owned())
+    });
+    if let Some(text) = projected {
+        return text.as_str().into();
+    }
     if file.language != "PHP" {
         return String::from_utf8_lossy(&file.content);
     }
@@ -212,6 +225,7 @@ pub(crate) fn resolve_masked_with_sites(
     handled: &HashSet<String>,
     site_sink: Option<&scip::Sink<'_>>,
 ) -> Vec<Diagnostic> {
+    crate::gradle::resolve(inv, emit);
     crate::legacy::resolve(inv, emit);
     crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);
@@ -654,6 +668,7 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            objc: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -914,6 +929,9 @@ pub(crate) fn resolve_masked_with_sites(
                     } else {
                         call_block
                     };
+                    if f.language == "Objective-C" {
+                        calls.objc_messages(extra, from, range.clone(), emit);
+                    }
                     let owners = vue.owners(from);
                     if owners.is_empty() {
                         if f.language == "Vue" {
@@ -1097,6 +1115,8 @@ struct Calls<'a> {
     scope_timeout: Option<&'a (u64, String)>,
     scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
+    // Objective-C message facts of this source file, parsed on first use.
+    objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
 }
 
 impl Calls<'_> {
@@ -1426,6 +1446,11 @@ impl Calls<'_> {
                         .filter(eligible)
                         .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
                     if let (Some(s), None) = (foreign.next(), foreign.next()) {
+                        // Every path match counts toward ambiguity; a unique
+                        // one binds only when the importer can load it.
+                        if !full_calls::importable(lang, &s.language) {
+                            continue;
+                        }
                         add(
                             s,
                             0.84,
@@ -1928,3 +1953,6 @@ mod non_calls;
 
 #[cfg(test)]
 mod import_forms;
+
+#[cfg(test)]
+mod import_languages;

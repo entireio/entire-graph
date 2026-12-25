@@ -31,7 +31,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `E_PARSE_DEPTH_EXCEEDED` | `file` | The syntax walk reached its nesting limit, so deeper declarations and calls are missing. |
 | `E_PARSE_ERROR` | `file` | The file did not parse cleanly, so some of its symbols and relations may be missing. |
 | `E_PARSE_TIMEOUT` | `file` | Parsing the file ran over its time budget. A snapshot with this failure is never cached. |
-| `E_TEMPLATE` | `file` | Demonstration edit for trail #3658: this line conflicts with main on purpose. Do not merge. |
+| `E_TEMPLATE` | `file` | A YAML template, such as a Helm chart template: the file does not parse, but does once its `{{ }}` actions are blanked out (a GitHub Actions `${{ }}` is not an action). It has a file record but no symbols. An intentional skip, counted as `template` in `skipped_paths`. Any other parse error stays `E_PARSE_ERROR`, and a file that parses is read without naming anything after an expression. |
 | `E_REPO_IGNORE_COUNT_INCOMPLETE` | `snapshot` | The tree the repository's ignore rules excluded was larger than the bounded count, so the `repo_ignored` count is a lower bound. |
 | `E_REPO_IGNORE_GIT_UNAVAILABLE` | `snapshot` | Git could not list the checkout, so the ignore rules were applied by a filesystem walk and tracked files they removed are not counted. |
 | `E_REPO_IGNORE_UNREADABLE` | `snapshot` | Counting an excluded tree met something unreadable, so the `repo_ignored` count is a lower bound and names the paths responsible. |

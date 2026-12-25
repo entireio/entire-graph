@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=10 relations=28 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=10 relations=29 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Controller.php" PHP
 file "LeadService.php" PHP
@@ -38,6 +38,7 @@ DEFINES file:LeadService.php -> PHP:LeadService.php:method:LeadService.lockLead 
 DEFINES file:LeadService.php -> PHP:LeadService.php:method:LeadService.unlockLead exact 1 file/symbol
 PARAM_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:Controller.php:method:Controller.viaParam -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:class:Controller -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
 USES_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
 USES_TYPE PHP:Controller.php:method:Controller.viaParam -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
-records sha256 525f5ab23c011be01977b95393259534be97e2b5e515e56d2ced55edc05d95a6
+records sha256 b7bc8784d536f7e98416c71d1f52e1f8397e47bddba39044d25a59b58445d906

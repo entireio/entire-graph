@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=9 relations=21 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=22 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/demo/Impl.java" Java
 file "src/demo/Main.java" Java
@@ -29,7 +29,8 @@ DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:method:Main.make exac
 DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:method:Main.take exact 1 file/symbol
 PARAM_TYPE Java:src/demo/Main.java:method:Main.take -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
 RETURNS_TYPE Java:src/demo/Main.java:method:Main.make -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
+USES_TYPE Java:src/demo/Main.java:class:Main -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
 USES_TYPE Java:src/demo/Main.java:method:Main.make -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
 USES_TYPE Java:src/demo/Main.java:method:Main.take -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
 WRITES_FIELD Java:src/demo/Impl.java:method:Impl.Impl -> Java:src/demo/Impl.java:field:Impl.n type_inferred 0.9 file/symbol
-records sha256 3837850e21a7eb00de442fc9b0b8a9c0c97b94c191e0e5e72a5ef25e46b3df03
+records sha256 df3e365cfaf24c87e065a0fdd82487ba41d57f7b61f6e9cdd4e682106347df3c

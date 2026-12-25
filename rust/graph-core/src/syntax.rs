@@ -7,6 +7,7 @@ mod bindings;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
+pub(crate) mod dialect;
 mod extra;
 mod flow;
 pub(crate) mod generics;
@@ -16,6 +17,7 @@ pub(crate) mod go_values;
 mod groovy;
 mod hcl;
 mod js_parameters;
+pub(crate) mod kotlin_members;
 mod parameters;
 mod reparse;
 pub(crate) mod secrets;
@@ -23,12 +25,16 @@ pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+pub(crate) mod csharp_patterns;
+pub(crate) mod field_types;
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 pub(crate) mod lexical;
+pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
+pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod php_scopes;
 pub(crate) mod powershell;
@@ -180,6 +186,7 @@ fn receiver_tree(
             "PHP" => (tree_sitter_php(), Some(mask::php(source.as_bytes()))),
             "C#" => (tree_sitter_c_sharp(), None),
             "Rust" => (tree_sitter_rust(), None),
+            "Objective-C" => (tree_sitter_objc(), Some(mask::objc(source.as_bytes()))),
             _ => unreachable!(),
         }
     };
@@ -304,7 +311,14 @@ fn name_line_short_name(name: &str) -> &str {
 // distinguish the identifier token from preceding annotations and types.
 fn declaration_name_line(node: Node, name: &str, src: &[u8]) -> usize {
     let line = |n: Node| unsafe { ts_node_start_point(n).row as usize + 1 };
-    let short = name_line_short_name(name).as_bytes();
+    let short = name_line_short_name(name);
+    // An Objective-C keyword selector ends in a colon; its line is the
+    // line of its first part.
+    let short = match short.split_once(':') {
+        Some((first, _)) if node.ty() == b"method_definition" && short.ends_with(':') => first,
+        _ => short,
+    }
+    .as_bytes();
     if short.is_empty() {
         return 0;
     }
@@ -390,6 +404,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
             "view",
             "index",
             "trigger",
+            "annotation",
         ][row.kind as usize]
             .into(),
         // Go compares the complete entity name and its last component.
@@ -816,6 +831,9 @@ fn parse_masked(
     if let Some(names) = mask::names_for(lang).filter(|_| !masked.is_ascii()) {
         mask::identifiers(masked.to_mut(), names);
     }
+    let dialect = dialect::Dialect::of(lang, path);
+    // Whether the dialect's own grammar accepted the file.
+    let mut dialect_valid = false;
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(
@@ -833,6 +851,14 @@ fn parse_masked(
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
         let root = unsafe { ts_tree_root_node(tree.0) };
+        if pass == 0 && root.has_error() {
+            if let Some(changed) = dialect.and_then(|d| d.project(src, masked.to_mut())) {
+                dialect_valid = true;
+                if changed {
+                    continue;
+                }
+            }
+        }
         if pass < 4 && js && root.has_error() && mask::jsx(root, masked.to_mut()) {
             continue;
         }
@@ -947,6 +973,13 @@ fn parse_masked(
                 && reparse::kotlin_member_separators(&mut parser, root, &masked))
         {
             let mut detail = syntax_errors(root, src, line_offset);
+            if let Some(d) = dialect.filter(|_| dialect_valid) {
+                detail.push_str(&format!(
+                    "; the file is valid {}, but a construct could not be mapped onto the {} grammar",
+                    d.name(),
+                    d.base()
+                ));
+            }
             if out.exceeded {
                 detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"))
             } else if lang == Language::Go {

@@ -1,4 +1,4 @@
-stats files=11 parsed=11 symbols=23 relations=59 partial_failures=0 completeness=ok
+stats files=11 parsed=11 symbols=24 relations=61 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "core/Cargo.toml" TOML
@@ -27,6 +27,7 @@ symbol TOML:core/Cargo.toml:setting:version 3-3 "setting version"
 symbol Rust:core/src/api.rs:struct:ApiError 1-1 "pub struct ApiError"
 symbol Rust:core/src/api.rs:method:ApiError.new 2-2 "pub fn new() -> ApiError" qualified "ApiError.new" in Rust:core/src/api.rs:struct:ApiError
 symbol Rust:core/src/client.rs:function:calls 2-2 "pub fn calls() -> ApiError"
+symbol TOML:example/Cargo.toml:dependency:serde_json 5-5 "dependencies: serde_json 1"
 symbol TOML:example/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:example/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:example/Cargo.toml:setting:version 3-3 "setting version"
@@ -69,6 +70,7 @@ DEFINES file:core/Cargo.toml -> TOML:core/Cargo.toml:setting:version exact 1 fil
 DEFINES file:core/src/api.rs -> Rust:core/src/api.rs:method:ApiError.new exact 1 file/symbol
 DEFINES file:core/src/api.rs -> Rust:core/src/api.rs:struct:ApiError exact 1 file/symbol
 DEFINES file:core/src/client.rs -> Rust:core/src/client.rs:function:calls exact 1 file/symbol
+DEFINES file:example/Cargo.toml -> TOML:example/Cargo.toml:dependency:serde_json exact 1 file/symbol
 DEFINES file:example/Cargo.toml -> TOML:example/Cargo.toml:section:dependencies exact 1 file/symbol
 DEFINES file:example/Cargo.toml -> TOML:example/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:example/Cargo.toml -> TOML:example/Cargo.toml:setting:name exact 1 file/symbol
@@ -86,6 +88,7 @@ DEFINES file:server/src/lib.rs -> Rust:server/src/lib.rs:method:Value.from_str e
 DEFINES file:server/src/lib.rs -> Rust:server/src/lib.rs:struct:Value exact 1 file/symbol
 IMPORTS file:core/src/client.rs -> file:core/src/api.rs import_resolved 0.88 module/file
 IMPORTS file:example/src/lib.rs -> external:import:serde_json::Value name_only 0.8 external/external
+IMPORTS file:example/src/lib.rs -> TOML:example/Cargo.toml:dependency:serde_json import_resolved 0.85 module/symbol
 IMPORTS file:server/src/handler.rs -> file:server/src/error.rs import_resolved 0.88 module/file
 PARAM_TYPE Rust:example/src/lib.rs:function:handler -> Rust:server/src/lib.rs:struct:Value name_only 0.75 module/symbol
 RETURNS_TYPE Rust:core/src/api.rs:method:ApiError.new -> Rust:core/src/api.rs:struct:ApiError exact 0.85 file/symbol
@@ -101,4 +104,4 @@ USES_TYPE Rust:example/src/lib.rs:function:handler -> Rust:server/src/lib.rs:str
 USES_TYPE Rust:server/src/error.rs:method:ApiError.new -> Rust:server/src/error.rs:struct:ApiError exact 0.85 file/symbol
 USES_TYPE Rust:server/src/handler.rs:function:handle -> Rust:server/src/error.rs:struct:ApiError import_resolved 0.85 module/symbol
 USES_TYPE Rust:server/src/lib.rs:method:Value.from_str -> Rust:server/src/lib.rs:struct:Value exact 0.85 file/symbol
-records sha256 e685613ca5d9c55a73ba3cd4d9906018d3dade7608a9ac69f017de3adde3424a
+records sha256 8372e09efdc8c5fc82d7a126828e578afe3b91d1ba355d569c82aae035284b89

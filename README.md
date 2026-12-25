@@ -69,6 +69,9 @@ Rust is the default graph engine. Keep the CLI and its `standalone-graph`
 companion together. The frozen Go engine remains available with
 `ENTIRE_GRAPH_ENGINE=go`. Releases cover Linux and macOS on amd64 and
 arm64, and Windows on amd64. Windows arm64 releases are discontinued.
+Linux archives need glibc 2.28 or later, such as RHEL 8, Debian 12 or
+Ubuntu 22.04. Each archive carries a signed build provenance attestation; see
+[Release archives](docs/operations.md#release-archives).
 
 ### Activate it for your agent
 

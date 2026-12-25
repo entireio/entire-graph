@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=10 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=12 partial_failures=0 completeness=ok
 languages C++=semantic
 file "a.cpp" C++
 symbol C++:a.cpp:type:Session 1-1 "using Session = int;"
@@ -19,4 +19,6 @@ DEFINES file:a.cpp -> C++:a.cpp:function:token exact 1 file/symbol
 DEFINES file:a.cpp -> C++:a.cpp:struct:H2 exact 1 file/symbol
 DEFINES file:a.cpp -> C++:a.cpp:struct:Holder exact 1 file/symbol
 DEFINES file:a.cpp -> C++:a.cpp:type:Session exact 1 file/symbol
-records sha256 1d65265d032cc9bfef15c3826ffededc71c27abb06f0c20051254c6ec73a06e2
+USES_TYPE C++:a.cpp:struct:H2 -> C++:a.cpp:class:Token exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:struct:Holder -> C++:a.cpp:type:Session exact 0.85 file/symbol
+records sha256 1c4410bfdbf30f491f8778bae38473af0efd291de56add8ce809d8f3150a9ffb

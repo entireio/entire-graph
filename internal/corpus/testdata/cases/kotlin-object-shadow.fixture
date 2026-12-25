@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Icons.kt" 341
+package ui
+interface Greeter { fun greet() {} }
+object DefaultIcon { fun icon() = 1 }
+object Fallback { fun icon() = 2 }
+class Other { fun icon() = 3 }
+object Foo : Greeter {}
+class Panel {
+    fun render() = Fallback.icon()
+    fun shadow(Fallback: Other) = Fallback.icon()
+    fun missing() = Fallback.nope()
+    fun inh() = Foo.greet()
+}
+
+file "Solo.kt" 74
+package ui
+object Solo { fun unique() = 1 }
+fun useSolo() = Solo.unique()
+

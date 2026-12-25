@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=11 relations=22 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Svc.java" Java
 file "User.java" Java
@@ -36,4 +36,5 @@ DEFINES file:User.java -> Java:User.java:method:User.c exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1 file/symbol
 DEFINES file:User.java -> Java:User.java:method:User.run exact 1 file/symbol
 IMPORTS file:User.java -> external:import:java.util.function.* name_only 0.8 external/external
-records sha256 7e1342af492ccfe30462de5bb6ff3d9156187a9949a14e3cf32df1997da14179
+USES_TYPE Java:User.java:class:User -> Java:Svc.java:class:Svc import_resolved 0.85 module/symbol
+records sha256 7ea37f7ec54d44a0bba5ffed76a0cb67848bdddde47a92a2e9a89b82d2cb677b

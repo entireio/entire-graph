@@ -1,0 +1,44 @@
+stats files=1 parsed=1 symbols=11 relations=28 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "C.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 2-3 "@interface Cache : NSObject @end"
+symbol Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2 4-10 "@implementation Cache - (void)refresh { } + (void)refresh { } - (void)moveLayout:(int)a intoGroupType:(int)b {} - (void)moveLayout:(int)a intoOther:(int)b {} - (void)rec { [self rec]; } @end"
+symbol Objective-C:C.m:method:Cache.refresh#sig:32cf92577c62ef29 5-5 "- (void)refresh" qualified "Cache.refresh" in Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2
+symbol Objective-C:C.m:method:Cache.refresh#sig:02667f228056192a 6-6 "+ (void)refresh" qualified "Cache.refresh" in Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2
+symbol Objective-C:C.m:method:Cache.moveLayout:intoGroupType: 7-7 "- (void)moveLayout:(int)a intoGroupType:(int)b" qualified "Cache.moveLayout:intoGroupType:" in Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2
+symbol Objective-C:C.m:method:Cache.moveLayout:intoOther: 8-8 "- (void)moveLayout:(int)a intoOther:(int)b" qualified "Cache.moveLayout:intoOther:" in Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2
+symbol Objective-C:C.m:method:Cache.rec 9-9 "- (void)rec" qualified "Cache.rec" in Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2
+symbol Objective-C:C.m:function:classSend 11-11 "void classSend(void)"
+symbol Objective-C:C.m:function:instSend 12-12 "void instSend(Cache *c)"
+symbol Objective-C:C.m:function:selA 13-13 "void selA(Cache *c)"
+symbol Objective-C:C.m:function:selB 14-14 "void selB(Cache *c)"
+CALLS Objective-C:C.m:function:classSend -> Objective-C:C.m:method:Cache.refresh#sig:02667f228056192a type_inferred 0.82 file/symbol
+CALLS Objective-C:C.m:function:instSend -> Objective-C:C.m:method:Cache.refresh#sig:32cf92577c62ef29 type_inferred 0.83 file/symbol
+CALLS Objective-C:C.m:function:selA -> Objective-C:C.m:method:Cache.moveLayout:intoGroupType: type_inferred 0.83 file/symbol
+CALLS Objective-C:C.m:function:selB -> Objective-C:C.m:method:Cache.moveLayout:intoOther: type_inferred 0.83 file/symbol
+CONTAINS Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2 -> Objective-C:C.m:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
+CONTAINS Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2 -> Objective-C:C.m:method:Cache.moveLayout:intoOther: exact 1 file/symbol
+CONTAINS Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2 -> Objective-C:C.m:method:Cache.rec exact 1 file/symbol
+CONTAINS Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2 -> Objective-C:C.m:method:Cache.refresh#sig:02667f228056192a exact 1 file/symbol
+CONTAINS Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2 -> Objective-C:C.m:method:Cache.refresh#sig:32cf92577c62ef29 exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:class:Cache#sig:aa080969c1abc1a2 exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:function:classSend exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:function:instSend exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:function:selA exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:function:selB exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:method:Cache.moveLayout:intoOther: exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:method:Cache.rec exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:method:Cache.refresh#sig:02667f228056192a exact 1 file/symbol
+DEFINES file:C.m -> Objective-C:C.m:method:Cache.refresh#sig:32cf92577c62ef29 exact 1 file/symbol
+EXTENDS Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 -> external:type:NSObject name_only 0.8 external/external
+PARAM_TYPE Objective-C:C.m:function:instSend -> Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 exact 0.85 file/symbol
+PARAM_TYPE Objective-C:C.m:function:selA -> Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 exact 0.85 file/symbol
+PARAM_TYPE Objective-C:C.m:function:selB -> Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 exact 0.85 file/symbol
+USES_TYPE Objective-C:C.m:function:instSend -> Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 exact 0.85 file/symbol
+USES_TYPE Objective-C:C.m:function:selA -> Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 exact 0.85 file/symbol
+USES_TYPE Objective-C:C.m:function:selB -> Objective-C:C.m:class:Cache#sig:fa0c0642547509f1 exact 0.85 file/symbol
+records sha256 7aacda2019f65227e932bd955eba2262b346dabb389955c9a4c5a9393570c8ae

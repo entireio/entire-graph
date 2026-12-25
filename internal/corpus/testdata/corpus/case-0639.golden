@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=12 relations=26 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=12 relations=28 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/Base.java" Java
 file "src/Dependency.java" Java
@@ -46,5 +46,7 @@ INHERITS Java:src/Plain.java:class:Plain -> Java:src/Dependency.java:class:Depen
 INHERITS Java:src/Service.java:class:Service -> Java:src/Base.java:class:Base name_only 0.85 module/symbol
 OVERRIDES Java:src/Service.java:method:Service.handle -> Java:src/Handler.java:method:Handler.handle exact 0.85 module/symbol
 PARAM_TYPE Java:src/Service.java:method:Service.handle -> Java:src/Event.java:class:Event import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Service.java:class:Service -> Java:src/Dependency.java:class:Dependency import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Service.java:class:Service -> Java:src/Event.java:class:Event import_resolved 0.85 module/symbol
 USES_TYPE Java:src/Service.java:method:Service.handle -> Java:src/Event.java:class:Event import_resolved 0.85 module/symbol
-records sha256 a3d74f6fd5d2efcd59f84a248288550ba550570dfe6e10e6222d46d27f0a0171
+records sha256 419e3f53abbad064bd7388b42efb8d01dd9e300a0ca8c0bc556638b21d24db2b

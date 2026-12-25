@@ -16,6 +16,10 @@ type searchSelectionStore struct {
 	rename         func(string) string
 	symbolsTotal   int
 	refreshHistory bool
+	// The IDs of symbols search never ranks, read once (see excludedSymbols).
+	excludedIDs    map[string]bool
+	excludedJSON   string
+	excludedLoaded bool
 }
 
 func openSearchSelectionStore(ctx context.Context, entry cacheEntry, absRepo, commit, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions) (preloadedCompleteSnapshot, bool) {

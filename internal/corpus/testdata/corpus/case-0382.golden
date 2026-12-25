@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=7 relations=17 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=7 relations=18 partial_failures=0 completeness=ok
 languages Python=semantic
 file "a/__init__.py" Python
 file "a/prices.py" Python
@@ -33,5 +33,6 @@ IMPORTS file:user.py -> file:a/prices.py import_resolved 0.88 module/file
 INHERITS Python:user.py:class:Sub -> Python:a/prices.py:class:PricePoint name_only 0.85 module/symbol
 PARAM_TYPE Python:user.py:function:take -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
 RETURNS_TYPE Python:user.py:function:take -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
+USES_TYPE Python:user.py:class:Holder -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
 USES_TYPE Python:user.py:function:take -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
-records sha256 007d4999f715e8e13085c6f65ce681fee830f9c6eb1d19cf3b4146880d4c0e53
+records sha256 c84a2cc3d85f1c662c41cf8720207d984c2baaadf521a45ebe3b4d52f26d18fe

@@ -58,7 +58,13 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             _ => None,
         };
         if let Some(mut kind) = kind {
+            let selector;
             let name = match n.ty() {
+                // An Objective-C method is named by its full selector.
+                b"method_definition" if lang == Language::ObjectiveC => {
+                    selector = objc::method_selector(n, src);
+                    &selector[..]
+                }
                 b"method_definition" => children
                     .iter()
                     .find(|c| c.ty() == b"identifier")
