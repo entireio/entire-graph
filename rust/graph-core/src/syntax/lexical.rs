@@ -33,9 +33,27 @@ pub(crate) struct Scopes {
     containers: Vec<Container>,
     /// Rust: the modules the file itself declares, inline or out of line.
     top_modules: Vec<String>,
-    /// Java: each method declaration's span, and whether its modifiers
-    /// include `static`.
-    methods: Vec<(Range<usize>, bool)>,
+    /// Java: each method declaration's span and its modifiers.
+    methods: Vec<(Range<usize>, JavaModifiers)>,
+    /// Java: each type declaration's span, and whether it is an interface
+    /// (whose methods are implicitly public).
+    types: Vec<(Range<usize>, bool)>,
+}
+
+/// A Java method's `static` modifier and declared access.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct JavaModifiers {
+    pub(crate) is_static: bool,
+    pub(crate) access: JavaAccess,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum JavaAccess {
+    Private,
+    #[default]
+    Package,
+    Protected,
+    Public,
 }
 
 impl Scopes {
@@ -65,13 +83,25 @@ impl Scopes {
         found.into_iter()
     }
 
-    /// Whether the innermost Java method declaration around `at` is static.
-    pub(crate) fn java_static(&self, at: usize) -> bool {
-        self.methods
+    /// The modifiers of the innermost Java method declaration around `at`;
+    /// a method of an interface is public unless declared private.
+    pub(crate) fn java_method(&self, at: usize) -> Option<JavaModifiers> {
+        let (span, mut modifiers) = self
+            .methods
             .iter()
             .filter(|(span, _)| span.contains(&at))
             .min_by_key(|(span, _)| span.len())
-            .is_some_and(|(_, is_static)| *is_static)
+            .cloned()?;
+        let interface = self
+            .types
+            .iter()
+            .filter(|(t, _)| t.contains(&span.start))
+            .min_by_key(|(t, _)| t.len())
+            .is_some_and(|(_, interface)| *interface);
+        if interface && modifiers.access != JavaAccess::Private {
+            modifiers.access = JavaAccess::Public;
+        }
+        Some(modifiers)
     }
 
     /// Whether a Rust file declares module `name` at its top level.
@@ -266,29 +296,43 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
     }
 }
 
-// A Java method declaration and whether its modifiers include `static`.
+// A Java type declaration, or a method declaration with its modifiers.
 // The modifier keywords are the `modifiers` node's unnamed tokens: its text
 // outside the named children (annotations and comments).
 fn java_node(n: Node, out: &mut Scopes, source: &str) {
-    if n.ty() != b"method_declaration" {
-        return;
+    match n.ty() {
+        b"class_declaration" | b"enum_declaration" | b"record_declaration" => {
+            out.types.push((n.start()..n.end(), false));
+            return;
+        }
+        b"interface_declaration" | b"annotation_type_declaration" => {
+            out.types.push((n.start()..n.end(), true));
+            return;
+        }
+        b"method_declaration" => {}
+        _ => return,
     }
-    let is_static = n
-        .children()
-        .into_iter()
-        .filter(|c| c.ty() == b"modifiers")
-        .any(|m| {
-            let mut at = m.start();
-            let mut keywords = String::new();
-            for named in m.children() {
-                keywords.push_str(source.get(at..named.start()).unwrap_or_default());
-                keywords.push(' ');
-                at = named.end();
+    let mut modifiers = JavaModifiers::default();
+    for m in n.children().into_iter().filter(|c| c.ty() == b"modifiers") {
+        let mut at = m.start();
+        let mut keywords = String::new();
+        for named in m.children() {
+            keywords.push_str(source.get(at..named.start()).unwrap_or_default());
+            keywords.push(' ');
+            at = named.end();
+        }
+        keywords.push_str(source.get(at..m.end()).unwrap_or_default());
+        for keyword in keywords.split_whitespace() {
+            match keyword {
+                "static" => modifiers.is_static = true,
+                "public" => modifiers.access = JavaAccess::Public,
+                "protected" => modifiers.access = JavaAccess::Protected,
+                "private" => modifiers.access = JavaAccess::Private,
+                _ => {}
             }
-            keywords.push_str(source.get(at..m.end()).unwrap_or_default());
-            keywords.split_whitespace().any(|k| k == "static")
-        });
-    out.methods.push((n.start()..n.end(), is_static));
+        }
+    }
+    out.methods.push((n.start()..n.end(), modifiers));
 }
 
 // A Rust name as written, without the `r#` of a raw identifier.
@@ -425,8 +469,20 @@ mod tests {
             ("v()", false),
             ("w()", false),
         ] {
-            assert_eq!(s.java_static(src.find(name).unwrap()), want, "{name}");
+            assert_eq!(
+                s.java_method(src.find(name).unwrap()).unwrap().is_static,
+                want,
+                "{name}"
+            );
         }
+        let access = |name: &str| s.java_method(src.find(name).unwrap()).unwrap().access;
+        assert_eq!(access("s()"), JavaAccess::Public);
+        assert_eq!(access("i()"), JavaAccess::Package);
+        assert_eq!(
+            access("u()"),
+            JavaAccess::Public,
+            "interface methods are public"
+        );
     }
 
     #[test]

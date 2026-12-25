@@ -1,4 +1,4 @@
-//! One scope chain for C# and Rust import bindings, built from the syntax
+//! One scope chain for C#, Rust and Java import bindings, built from the syntax
 //! tree: block locals, parameters and items first, then enclosing types or
 //! modules (with C# partial parts and bases), and only then the file's
 //! import bindings. An import binds a name only when no nearer scope
@@ -28,7 +28,7 @@ impl Calls<'_> {
             match lexical::scopes(f, &source, self.scope_timeout) {
                 Ok(scopes) => Some(Rc::new(scopes)),
                 Err(mut d) => {
-                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls and Rust path calls through imports in this file get no import-resolved edge".into();
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge".into();
                     self.scope_failures
                         .borrow_mut()
                         .entry(path.to_owned())

@@ -1458,15 +1458,16 @@ fn java_static_import_of_a_package_private_inherited_member() {
             "src/other/Child.java",
             "package other;\n\nimport base.Parent;\n\npublic class Child extends Parent {\n}\n",
         ),
-        // A subclass in Parent's package does.
+        // A subclass in Parent's package does, and the package-private
+        // member is importable from that package only.
         ("src/base/Kin.java", "package base;\n\npublic class Kin extends Parent {\n}\n"),
         (
             "src/app/Far.java",
             "package app;\n\nimport static other.Child.hidden;\n\npublic class Far {\n    public int go() {\n        return hidden();\n    }\n}\n",
         ),
         (
-            "src/app/Near.java",
-            "package app;\n\nimport static base.Kin.hidden;\n\npublic class Near {\n    public int go() {\n        return hidden();\n    }\n}\n",
+            "src/base/Near.java",
+            "package base;\n\nimport static base.Kin.hidden;\n\npublic class Near {\n    public int go() {\n        return hidden();\n    }\n}\n",
         ),
     ]);
     assert!(
@@ -1476,8 +1477,8 @@ fn java_static_import_of_a_package_private_inherited_member() {
         "{rows:#?}"
     );
     assert_eq!(
-        calls(&rows, "src/app/Near.java:Near.go"),
-        ["CALLS src/app/Near.java:Near.go -> src/base/Parent.java:Parent.hidden"]
+        calls(&rows, "src/base/Near.java:Near.go"),
+        ["CALLS src/base/Near.java:Near.go -> src/base/Parent.java:Parent.hidden"]
     );
 }
 
@@ -1659,4 +1660,47 @@ fn java_static_imports_reach_only_static_methods() {
             "{from}: {rows:#?}"
         );
     }
+}
+
+#[test]
+fn java_static_imports_reach_only_accessible_methods() {
+    let rows = graph(&[
+        (
+            "src/p/One.java",
+            "package p;\n\npublic class One {\n    private static int run() {\n        return 1;\n    }\n    static int near() {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "src/p/Two.java",
+            "package p;\n\npublic class Two {\n    public static int run() {\n        return 3;\n    }\n}\n",
+        ),
+        // A private static is not imported; Two's public one is.
+        (
+            "src/app/Stars.java",
+            "package app;\n\nimport static p.One.*;\nimport static p.Two.*;\n\npublic class Stars {\n    public int go() {\n        return run();\n    }\n    public int far() {\n        return near();\n    }\n}\n",
+        ),
+        // Package access within the package.
+        (
+            "src/p/Same.java",
+            "package p;\n\nimport static p.One.near;\n\npublic class Same {\n    public int go() {\n        return near();\n    }\n}\n",
+        ),
+        // A Kotlin function of the same name in a mixed repository.
+        (
+            "src/p/Util.kt",
+            "package p\n\nfun run(): Int = 4\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/Stars.java:Stars.go"),
+        ["CALLS src/app/Stars.java:Stars.go -> src/p/Two.java:Two.run"]
+    );
+    assert!(
+        calls(&rows, "src/app/Stars.java:Stars.far")
+            .iter()
+            .all(|r| r.ends_with("-> external")),
+        "{rows:#?}"
+    );
+    assert_eq!(
+        calls(&rows, "src/p/Same.java:Same.go"),
+        ["CALLS src/p/Same.java:Same.go -> src/p/One.java:One.near"]
+    );
 }
