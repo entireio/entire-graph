@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "52d6742b47c5",
+  "session_id": "12b383a1-f44c-43d5-aca8-aa17fd9bd0f8",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T13:21:27.782233Z",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact_rules_test.go",
+    "internal/cli/testdata/impact-rules/scala-boundary/Model.scala",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/syntax/field_types.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "40bed2a3bc72",
+  "previous_checkpoint_id": "4bc232bc3889",
+  "checkpoint_transcript_start": 10599,
+  "transcript_lines_at_start": 10599,
+  "compact_transcript_start": 1217,
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 10491,
+    "cache_read_tokens": 4837279,
+    "output_tokens": 6343,
+    "api_call_count": 6
+  },
+  "session_token_usage": {
+    "input_tokens": 2216,
+    "cache_creation_tokens": 1754388,
+    "cache_read_tokens": 526923583,
+    "output_tokens": 851582,
+    "api_call_count": 1108
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 35
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "52d6742b47c5",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact_rules_test.go",
+    "internal/cli/testdata/impact-rules/scala-boundary/Model.scala",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/syntax/field_types.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/52/d6742b47c5/0/metadata.json",
+      "transcript": "/52/d6742b47c5/0/full.jsonl",
+      "compact_transcript": "/52/d6742b47c5/0/transcript.jsonl",
+      "content_hash": "/52/d6742b47c5/0/content_hash.txt",
+      "prompt": "/52/d6742b47c5/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 10491,
+    "cache_read_tokens": 4837279,
+    "output_tokens": 6343,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "d810310bc93305e9b139b75db6eb64896cb94592"
+  ]
+}
