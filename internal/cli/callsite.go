@@ -3,16 +3,21 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/redact"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -108,7 +113,9 @@ type sourceLine struct {
 }
 
 // lineReader returns a repo-relative file's lines. Missing/unreadable/binary
-// files report false; callers degrade to the definition line.
+// files report false; callers degrade to the definition line. The lines are
+// quoted, so credential values and prompt-steering characters in them are
+// already rewritten (redactSourceLines).
 type lineReader func(relPath string) ([]string, bool)
 
 // openSnapshotLineReader returns one memoized source reader whose provenance
@@ -121,8 +128,20 @@ func openSnapshotLineReader(
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
 ) (lineReader, func() error, error) {
+	return openSnapshotLineReaderWith(ctx, snapshot, worktree, (*quotedRewrites)(nil).rewrite)
+}
+
+// openSnapshotLineReaderWith is openSnapshotLineReader with the rewrite its
+// lines get before they are cached: redactSourceLines for quoted source, or
+// none for a caller that applies it itself with more context.
+func openSnapshotLineReaderWith(
+	ctx context.Context,
+	snapshot sem.ProviderSnapshot,
+	worktree bool,
+	rewrite func(path string, lines []string) []string,
+) (lineReader, func() error, error) {
 	if worktree || snapshot.Header.Commit == "" {
-		return newRepoLineReader(snapshot.Header.RepoRoot), nil, nil
+		return newRepoLineReaderWith(snapshot.Header.RepoRoot, rewrite), nil, nil
 	}
 	if err := sem.EnsureGitMetadataSafeForSubprocess(snapshot.Header.RepoRoot); err != nil {
 		return nil, nil, err
@@ -180,6 +199,10 @@ func openSnapshotLineReader(
 			return nil, false
 		}
 		lines, ok := sourceLines([]byte(content))
+		if ok {
+			// Redaction runs on the decoded text (UTF-16, Windows-1252, …).
+			lines = rewrite(relPath, lines)
+		}
 		cache[relPath] = lines
 		return lines, ok
 	}
@@ -204,11 +227,12 @@ func openSnapshotLineReaderOrDegrade(
 	snapshot sem.ProviderSnapshot,
 	worktree bool,
 	warn io.Writer,
+	rewrites *quotedRewrites,
 ) (lineReader, func() error) {
 	if sourceReaderOpenHook != nil {
 		sourceReaderOpenHook()
 	}
-	read, closeSource, err := openSnapshotLineReader(ctx, snapshot, worktree)
+	read, closeSource, err := openSnapshotLineReaderWith(ctx, snapshot, worktree, rewrites.rewrite)
 	if err != nil {
 		if warn != nil {
 			warnf(warn, "committed source unavailable (%v); reporting locations without source", err)
@@ -246,6 +270,10 @@ func noSourceLineReader(string) ([]string, bool) { return nil, false }
 // ingests externally supplied snapshot records. Making the boundary structural
 // costs one syscall per distinct file and removes the question.
 func newRepoLineReader(repoRoot string) lineReader {
+	return newRepoLineReaderWith(repoRoot, (*quotedRewrites)(nil).rewrite)
+}
+
+func newRepoLineReaderWith(repoRoot string, rewrite func(path string, lines []string) []string) lineReader {
 	cache := map[string][]string{}
 	return func(relPath string) ([]string, bool) {
 		if relPath == "" || repoRoot == "" {
@@ -259,6 +287,7 @@ func newRepoLineReader(repoRoot string) lineReader {
 			cache[relPath] = nil
 			return nil, false
 		}
+		lines = rewrite(relPath, lines)
 		cache[relPath] = lines
 		return lines, true
 	}
@@ -880,14 +909,10 @@ func bracedLanguage(path string) bool {
 
 // hashCommentLanguage reports whether `#` starts a line comment. It must stay
 // false for C (`#include`) and Rust (`#[attr]`), whose `#` is program text.
+// The table is the redactor's (redact.HashComments), so call-site scanning
+// and quoted-source redaction agree on what a comment is.
 func hashCommentLanguage(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".py", ".pyi", ".rb", ".sh", ".bash", ".zsh", ".pl", ".pm", ".r",
-		".jl", ".yaml", ".yml", ".toml", ".tf", ".hcl", ".ex", ".exs", ".nim":
-		return true
-	default:
-		return false
-	}
+	return redact.HashComments(path)
 }
 
 // tripleQuoteLanguage reports whether the language has triple-quoted multi-line
@@ -1004,4 +1029,122 @@ func trimSourceLine(text string, dedent int) string {
 		return trimmed[:callContextLineWidth] + "…"
 	}
 	return trimmed
+}
+
+// quotedRewrites records, per file, the lines a command's source reader
+// rewrote (redactSourceLines), so the answer can say which of its quotes are
+// not the files' own bytes. A nil recorder rewrites without recording.
+type quotedRewrites struct {
+	lines map[string][]string
+}
+
+func (rewrites *quotedRewrites) rewrite(path string, lines []string) []string {
+	out, changed := redactSourceLinesChanged(path, lines)
+	if !changed || rewrites == nil {
+		return out
+	}
+	if rewrites.lines == nil {
+		rewrites.lines = map[string][]string{}
+	}
+	for index, line := range out {
+		if line != lines[index] {
+			rewrites.lines[path] = append(rewrites.lines[path], rewrittenFragment(lines[index], line))
+		}
+	}
+	return out
+}
+
+// rewrittenFragment is the part of a rewritten line a display shows when it
+// shows the rewrite: up to 24 bytes before the first changed byte, and that
+// byte (the start of a marker, an asterisk, U+FFFD or a bracket). Renderers
+// dedent and cut long lines (callContextLineWidth), so the whole line is not
+// what they print; a cut before the change point shows no rewrite at all.
+func rewrittenFragment(raw, rewritten string) string {
+	changed := 0
+	for changed < len(raw) && changed < len(rewritten) && raw[changed] == rewritten[changed] {
+		changed++
+	}
+	indent := len(rewritten) - len(strings.TrimLeft(rewritten, " \t"))
+	start := max(indent, changed-24)
+	for start > indent && !utf8.RuneStart(rewritten[start]) {
+		start--
+	}
+	end := min(len(rewritten), changed+1)
+	// A change at the start of the line's text (a fully masked line of a
+	// multi-line literal) would leave a one-byte fragment that any '<' or '*'
+	// matches: take at least minRewrittenFragment bytes, or the whole line.
+	end = max(end, min(len(rewritten), start+minRewrittenFragment))
+	for end < len(rewritten) && !utf8.RuneStart(rewritten[end]) {
+		end++
+	}
+	return rewritten[min(start, end):end]
+}
+
+// minRewrittenFragment is the shortest fragment withWarning looks for: the
+// length of the redaction marker.
+const minRewrittenFragment = 10
+
+// withWarning appends one sem.QuotedSourceRewrittenCode warning per file,
+// in path order, one of whose rewritten fragments (rewrittenFragment)
+// appears in shown, the answer as it is displayed. A file the reader rewrote but whose rewritten lines the answer
+// does not show (an inventory scan, a body cut by the budget) is not named.
+// The slice is fresh (warnings may be the snapshot's). Text output prints
+// each as "- warning CODE: path". jsonShown says shown is a JSON encoding
+// (no HTML escaping), so each line is looked for in that encoding.
+func (rewrites *quotedRewrites) withWarning(warnings []sem.ProviderWarning, shown string, jsonShown bool) []sem.ProviderWarning {
+	if rewrites == nil || len(rewrites.lines) == 0 {
+		return warnings
+	}
+	out := slices.Clone(warnings)
+	for _, path := range slices.Sorted(maps.Keys(rewrites.lines)) {
+		if !slices.ContainsFunc(rewrites.lines[path], func(line string) bool {
+			if jsonShown {
+				line = jsonStringBody(line)
+			}
+			return strings.Contains(shown, line)
+		}) {
+			continue
+		}
+		out = append(out, sem.ProviderWarning{
+			Code:                 sem.QuotedSourceRewrittenCode,
+			Severity:             "warning",
+			FilePath:             path,
+			EffectOnCompleteness: "quoted source from this file is not its own bytes: credential values are masked and control characters neutralised; read the file before using a quoted line as an edit anchor",
+			EffectScope:          sem.DiagnosticEffectScope(sem.QuotedSourceRewrittenCode, path),
+		})
+	}
+	return out
+}
+
+// jsonStringBody is text as it appears inside a JSON string written without
+// HTML escaping, the way the commands encode their answers.
+func jsonStringBody(text string) string {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(text); err != nil {
+		return text
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(buffer.String()), `"`), `"`)
+}
+
+// shownJSON is an answer's JSON encoding, the form withWarning searches.
+func shownJSON(answer any) string {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(answer); err != nil {
+		return ""
+	}
+	return buffer.String()
+}
+
+// dryRender renders an answer into memory, for deciding what it shows
+// before the real write.
+func dryRender(render func(io.Writer) error) string {
+	var buffer bytes.Buffer
+	if err := render(&buffer); err != nil {
+		return ""
+	}
+	return buffer.String()
 }

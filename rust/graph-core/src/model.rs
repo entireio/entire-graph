@@ -40,6 +40,11 @@ pub struct Entity {
     pub kind: String,
     pub name: String,
     pub signature: String,
+    /// The signature as written when `signature` shows redacted values. The
+    /// ID digest of an overloaded name is taken over this one, so redaction
+    /// never re-keys a symbol.
+    #[serde(skip)]
+    pub id_signature: Option<Box<str>>,
     pub start_line: usize,
     pub end_line: usize,
     pub body_hash: String,

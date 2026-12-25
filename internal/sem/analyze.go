@@ -1932,6 +1932,9 @@ func signatureKey(entity Entity) string {
 	if entity.changeKeyed {
 		return entity.changeSignature
 	}
+	if entity.writtenSignature != "" {
+		return entity.Signature + "\x00" + entity.writtenSignature
+	}
 	return entity.Signature
 }
 

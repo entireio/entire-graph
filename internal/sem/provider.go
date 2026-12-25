@@ -54,8 +54,19 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 55: Gradle task registrations use the declared task name and
+	// Revision 56: Gradle task registrations use the declared task name and
 	// task kind instead of a synthetic register function.
+	//
+	// Revision 55: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
+	// decorator arguments, recovered declarations) show a redaction marker in
+	// place of credential values: literals under a credential-named binding,
+	// key, pair or read fallback, or with a credential's shape. HCL settings
+	// with a URL password containing `/`, a scheme-less DSN, a computed key or
+	// a credential line in a heredoc are redacted too. IDs are unchanged (the
+	// ID digest uses the signature as written), but cached snapshots of the
+	// same tree must not keep serving the credential values the old
+	// signatures carried. Development builds of this change wrote caches under
+	// revisions 39, 48 and 53, which are therefore not reused.
 	//
 	// Revision 54: identifiers outside ASCII are read whole. The Rust engine
 	// masks non-ASCII identifier characters before parsing, so grammars that
@@ -245,7 +256,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "55"
+	IdentityRevision     = "56"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
