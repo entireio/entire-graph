@@ -6,7 +6,7 @@ use super::*;
 use std::collections::HashMap;
 
 /// Shown in place of a value that looks like a credential.
-pub(super) const REDACTED: &str = "<redacted>";
+pub(crate) const REDACTED: &str = "<redacted>";
 
 /// Whether a setting or parameter name ends in a credential noun, singular or
 /// plural. Matching the end keeps names such as `max_tokens` or
@@ -56,7 +56,7 @@ pub(super) fn secret_name(name: &str) -> bool {
 /// Whether the text holds a credential by shape: a URL whose user
 /// information carries a password, a scheme-less DSN (`user:pass@host`) at
 /// the start of a quoted string, or a token in a known provider format.
-pub(super) fn secret_text(text: &[u8]) -> bool {
+pub(crate) fn secret_text(text: &[u8]) -> bool {
     url_password(text) || dsn(text) || provider_token(text)
 }
 
