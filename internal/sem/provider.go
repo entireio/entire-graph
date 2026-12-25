@@ -54,6 +54,13 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 60 (trail #3480): an OCaml `let () = ...` or `let _ = ...`
+	// binds no name and is no longer a function named after the first value
+	// in its body, so a real `main` beside `let () = main ()` keeps its plain
+	// ID. Rake tasks, declarative Ruby tests, Zig tests and class static
+	// blocks become symbols, and top-level calls leave from the file.
+	// Revisions 57 to 59 are held by other trails.
+	//
 	// Revision 56: Gradle task registrations use the declared task name and
 	// task kind instead of a synthetic register function.
 	//
@@ -256,7 +263,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "56"
+	IdentityRevision     = "60"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
