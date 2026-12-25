@@ -28,6 +28,8 @@ pub(super) struct Registry {
     explicit_dirs: Vec<String>,
     // (file, name) for each file-level `mod name;` a file declares.
     children: HashSet<(String, String)>,
+    // The inline modules of each file that has any.
+    inline: HashMap<String, Vec<InlineMod>>,
 }
 
 // Cargo's auto-discovered target directories, relative to the package.
@@ -239,18 +241,28 @@ pub(super) fn rust_mod_decls(source: &str) -> Vec<ModDecl> {
     out
 }
 
-// The byte spans of inline `mod name { ... }` bodies, from masked source.
-// A path inside one starts from that inline module, not from the file's.
-pub(in crate::edges) fn rust_inline_module_spans(source: &str) -> Vec<std::ops::Range<usize>> {
+// An inline `mod name { ... }` body: its byte span, the module names
+// declared inside it, and whether it imports its parent with `use super::*;`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct InlineMod {
+    pub span: std::ops::Range<usize>,
+    pub children: Vec<String>,
+    pub glob_super: bool,
+}
+
+// The inline modules of a Rust file, from masked source.
+pub(super) fn rust_inline_modules(source: &str) -> Vec<InlineMod> {
     if !source.contains("mod") {
         return vec![];
     }
     let m = rust_tests::mask(source.as_bytes());
     let masked = String::from_utf8_lossy(&m);
-    re!(r"\bmod\s+[\w\x{80}-\x{10FFFF}]+\s*\{")
-        .find_iter(&masked)
-        .map(|found| {
-            let open = found.end() - 1;
+    let modules = re!(r"\bmod\s+([\w\x{80}-\x{10FFFF}]+)\s*([;{])");
+    modules
+        .captures_iter(&masked)
+        .filter(|c| &c[2] == "{")
+        .map(|c| {
+            let open = c.get(2).unwrap().start();
             let mut depth = 0usize;
             let mut end = m.len();
             for (j, &b) in m.iter().enumerate().skip(open) {
@@ -264,7 +276,15 @@ pub(in crate::edges) fn rust_inline_module_spans(source: &str) -> Vec<std::ops::
                     }
                 }
             }
-            open..end
+            let body = &masked[open + 1..end.saturating_sub(1).max(open + 1)];
+            InlineMod {
+                span: open..end,
+                children: modules
+                    .captures_iter(body)
+                    .map(|c| c[1].to_owned())
+                    .collect(),
+                glob_super: re!(r"\buse\s+super\s*::\s*\*\s*;").is_match(body),
+            }
         })
         .collect()
 }
@@ -556,6 +576,12 @@ impl Registry {
             }
             let source = String::from_utf8_lossy(&file.content);
             let decls = rust_mod_decls(&source);
+            if decls.iter().any(|d| d.nested) || source.contains('{') && source.contains("mod ") {
+                let inline = rust_inline_modules(&source);
+                if !inline.is_empty() {
+                    this.inline.insert(file.path.clone(), inline);
+                }
+            }
             for decl in decls.iter().filter(|d| !d.nested) {
                 this.children.insert((file.path.clone(), decl.name.clone()));
             }
@@ -705,6 +731,18 @@ impl Registry {
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
         self.lookup(path, spec, false)
+    }
+
+    // Whether, at byte `at` of `path`, a bare first segment `name` still
+    // names the file module's child: every inline module around `at` lacks
+    // its own `name` and brings its parent's names in with `use super::*`.
+    pub fn file_scope_at(&self, path: &str, at: usize, name: &str) -> bool {
+        self.inline.get(path).is_none_or(|inline| {
+            inline
+                .iter()
+                .filter(|m| m.span.contains(&at))
+                .all(|m| m.glob_super && !m.children.iter().any(|c| c == name))
+        })
     }
 
     // The file of exactly the module `spec` names, never an enclosing one.

@@ -29,7 +29,7 @@ pub(super) struct JavaHeader {
 }
 
 fn ident(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
 }
 
 // The index after the bracket that closes the one at `i`.
@@ -63,7 +63,7 @@ fn type_list(text: &str) -> Vec<String> {
         .split(',')
         .filter_map(|item| {
             let item = re!(r"\s*\.\s*").replace_all(item.trim(), ".");
-            let name = re!(r"^[A-Za-z_$][\w.$]*").find(&item)?.as_str().to_owned();
+            let name = re!(r"^[\p{L}_$][\w.$]*").find(&item)?.as_str().to_owned();
             Some(name)
         })
         .collect()
@@ -78,7 +78,7 @@ pub(super) fn java_class_header(source: &str) -> JavaHeader {
         let Some((class, member)) = spec.rsplit_once('.') else {
             continue;
         };
-        if !re!(r"^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$").is_match(class) {
+        if !re!(r"^[\p{L}_$][\w$]*(?:\.[\p{L}_$][\w$]*)*$").is_match(class) {
             continue;
         }
         header.static_imports.push(StaticImport {
@@ -86,7 +86,7 @@ pub(super) fn java_class_header(source: &str) -> JavaHeader {
             member: (member != "*").then(|| member.to_owned()),
         });
     }
-    for c in re!(r"\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)").captures_iter(&masked) {
+    for c in re!(r"\b(class|interface|enum|record)\s+([\p{L}_$][\w$]*)").captures_iter(&masked) {
         let keyword = c.get(1).unwrap();
         // `Foo.class` is an expression, not a declaration.
         let before = masked[..keyword.start()].trim_end();
@@ -210,6 +210,25 @@ mod tests {
         assert!(
             !names.contains(&"Fake") && !names.contains(&"Commented"),
             "{names:?}"
+        );
+    }
+
+    #[test]
+    fn non_ascii_names_are_identifiers() {
+        let header = java_class_header(
+            "import static ünïcode.Wörter.*;\nclass Équipe extends Basé implements Ζώο {}\n",
+        );
+        let class = class(&header, "Équipe");
+        assert_eq!(
+            (class.extends.as_slice(), class.implements.as_slice()),
+            (&["Basé".to_owned()][..], &["Ζώο".to_owned()][..])
+        );
+        assert_eq!(
+            header.static_imports,
+            [StaticImport {
+                class: "ünïcode.Wörter".into(),
+                member: None
+            }]
         );
     }
 

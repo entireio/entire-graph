@@ -106,10 +106,11 @@ impl Calls<'_> {
                 let head = head.trim_end();
                 let ident = head.len()
                     - head
-                        .bytes()
+                        .chars()
                         .rev()
-                        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b >= 0x80)
-                        .count();
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .map(char::len_utf8)
+                        .sum::<usize>();
                 if ident == head.len() {
                     break;
                 }
@@ -131,14 +132,14 @@ impl Calls<'_> {
                 .flatten()
                 .map(|i| self.modules.path(i))
                 // Inside an inline module a bare first segment names that
-                // module's child, which no file holds.
+                // module's child unless `use super::*` brings the file's in.
                 .filter(|_| {
                     !prefix.is_empty()
-                        || !modules::rust_inline_module_spans(&String::from_utf8_lossy(
-                            &self.source.content,
-                        ))
-                        .iter()
-                        .any(|span| span.contains(&from.source_start_byte))
+                        || self.modules.rust_file_scope_at(
+                            &self.source.path,
+                            from.source_start_byte,
+                            &c[1],
+                        )
                 });
             if bound.is_none() && child.is_none() {
                 continue;

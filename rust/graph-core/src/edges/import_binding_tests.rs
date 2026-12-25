@@ -1369,3 +1369,48 @@ fn rust_module_path_call_inside_an_inline_module_starts_there() {
     assert!(calls(&rows, "src/lib.rs:top")
         .contains(&"CALLS src/lib.rs:top -> src/util.rs:f".to_owned()));
 }
+
+#[test]
+fn rust_module_path_calls_through_a_glob_test_module_and_non_ascii_names() {
+    let rows = graph(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\n"),
+        (
+            "src/lib.rs",
+            "mod util;\nmod café_mod;\npub fn top() -> i32 {\n    café_mod::café_total()\n}\npub fn missing() -> i32 {\n    ünknown::café_total()\n}\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn t() {\n        util::f();\n    }\n}\n",
+        ),
+        ("src/util.rs", "pub fn f() {}\n"),
+        ("src/other.rs", "pub fn f() {}\npub fn café_total() -> i32 {\n    0\n}\n"),
+        ("src/café_mod.rs", "pub fn café_total() -> i32 {\n    1\n}\n"),
+    ]);
+    // `use super::*` brings the file's `mod util;` into the test module.
+    assert_eq!(
+        calls(&rows, "src/lib.rs:t"),
+        ["CALLS src/lib.rs:t -> src/util.rs:f"]
+    );
+    assert_eq!(
+        calls(&rows, "src/lib.rs:top"),
+        ["CALLS src/lib.rs:top -> src/café_mod.rs:café_total"]
+    );
+    // An undeclared non-ASCII segment names no module.
+    assert!(
+        calls(&rows, "src/lib.rs:missing")
+            .iter()
+            .all(|r| r.ends_with("-> external")),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn java_non_ascii_class_keeps_its_supertype() {
+    let rows = graph(&[
+        ("src/p/Base.java", "package p;\n\npublic class Base {\n}\n"),
+        (
+            "src/p/Équipe.java",
+            "package p;\n\npublic class Équipe extends Base {\n}\n",
+        ),
+    ]);
+    assert!(
+        rows.contains(&"EXTENDS src/p/Équipe.java:Équipe -> src/p/Base.java:Base".to_owned()),
+        "{rows:#?}"
+    );
+}

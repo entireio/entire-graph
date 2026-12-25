@@ -10,7 +10,7 @@ mod module_calls;
 mod packages;
 #[path = "rust_modules.rs"]
 mod rust_modules;
-pub(super) use rust_modules::{mask_codegen, rust_bindings, rust_inline_module_spans};
+pub(super) use rust_modules::{mask_codegen, rust_bindings};
 
 // Scan masked source at statement boundaries. Re-exports with a following
 // "from" cannot make a same-named private declaration visible.
@@ -459,6 +459,11 @@ impl<'a> Modules<'a> {
                 }
             })
             .copied()
+    }
+
+    // Whether a bare Rust path segment at byte `at` names a file-level module.
+    pub fn rust_file_scope_at(&self, path: &str, at: usize, name: &str) -> bool {
+        self.rust.file_scope_at(path, at, name)
     }
 
     // The file of exactly the Rust module `spec` names from `path`.
