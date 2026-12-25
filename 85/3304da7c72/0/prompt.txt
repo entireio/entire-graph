@@ -1,0 +1,13 @@
+Hm, the Risk Eval (Graph) review is never green. Review the last 10-20 merged trails and your two to figure out how we can improve this.
+
+---
+
+Update the Risk Eval (Graph) prompt as proposed and replay it against the 17 trails and earlier revisions with confirmed defects. Show me the before and after.
+
+---
+
+Try a v4 prompt that separates defect discovery from risk scoring. Replay it against the same 25 revisions and compare it to v2 and v3 before updating the live agent.
+
+---
+
+Rerun Risk Eval (Graph) with v4 on #3589 and #3591. Check for approval and merge if all gates are green. Then start #3590 once #3589 is merged.
