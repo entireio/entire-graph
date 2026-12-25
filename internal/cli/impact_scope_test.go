@@ -19,7 +19,9 @@ import (
 // holds no `p.Customer`. A `let` declared after a `const` on the same line
 // is no constant, so nothing reads it as one. Every C# pattern, out and
 // deconstruction form hides a bare constant and a receiver alike, and a
-// comment or attribute string in a Rust payload holds no type.
+// comment or attribute string in a Rust payload holds no type. A Python
+// decorator named by a local import calls that import, and a JavaScript
+// `var` loop variable hides the constant for the rest of its function.
 func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -29,6 +31,8 @@ func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 		others  []string
 		readers []string
 		nobody  []string
+		callers []string
+		strays  []string
 	}{
 		{
 			fixture: "go", args: []string{"--symbol", "Customer"},
@@ -99,6 +103,16 @@ func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 			holders: []string{"Order", "Event"},
 		},
 		{
+			fixture: "py-imports", args: []string{"--symbol", "tracked", "--kind", "function"},
+			callers: []string{"Plain.m"},
+			strays:  []string{"Imported.m", "outer.Local.m", "Local.m"},
+		},
+		{
+			fixture: "js-var", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"afterLetLoop"},
+			nobody:  []string{"afterVarLoop"},
+		},
+		{
 			fixture: "ts-constants", args: []string{"--symbol", "mutable"},
 			nobody: []string{"readMutable"},
 		},
@@ -131,6 +145,16 @@ func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 			for _, reader := range tc.readers {
 				if !impactSectionHas(readers, reader, "in") {
 					t.Errorf("no reader %s: %+v", reader, readers)
+				}
+			}
+			for _, caller := range tc.callers {
+				if !impactSectionHas(got.Callers, caller, "in") {
+					t.Errorf("no caller %s: %+v", caller, got.Callers)
+				}
+			}
+			for _, caller := range tc.strays {
+				if impactSectionHas(got.Callers, caller, "in") {
+					t.Errorf("%s calls a local import, not %s: %+v", caller, got.Focus.Name, got.Callers)
 				}
 			}
 			for _, reader := range tc.nobody {

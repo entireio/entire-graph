@@ -500,6 +500,26 @@ impl Lang {
             // local to all of it, as do nested definitions and loop targets;
             // in a class body, from the end of the statement.
             Self::Python => match ty {
+                // An import binds its alias, or the first name it imports,
+                // as a local of the function around it.
+                b"import_statement" | b"import_from_statement" => {
+                    let module = n.field(b"module_name").map(|m| m.id);
+                    for c in n.children() {
+                        if Some(c.id) == module {
+                            continue;
+                        }
+                        let name = match c.ty() {
+                            b"aliased_import" => c.field(b"alias"),
+                            b"dotted_name" => {
+                                c.children().into_iter().find(|i| i.ty() == b"identifier")
+                            }
+                            _ => None,
+                        };
+                        if let Some(name) = name {
+                            bind(name, Level::Function, 0);
+                        }
+                    }
+                }
                 b"assignment" | b"augmented_assignment" => {
                     if let Some(left) = n.field(b"left") {
                         bind(left, Level::Function, 0);
@@ -549,9 +569,16 @@ impl Lang {
                         bind(p, Level::Block, 0);
                     }
                 }
+                // `var` binds for the whole function, `let` and `const` for
+                // the loop.
                 b"for_in_statement" if n.field(b"kind").is_some() => {
+                    let level = if n.field(b"kind").is_some_and(|k| k.ty() == b"var") {
+                        Level::Function
+                    } else {
+                        Level::Block
+                    };
                     if let Some(left) = n.field(b"left") {
-                        bind(left, Level::Block, 0);
+                        bind(left, level, 0);
                     }
                 }
                 _ => {}
@@ -759,6 +786,29 @@ function w() { return { LIMIT }; }\n";
         want.extend(&l4[..2]);
         let l11 = uses_on(src, "LIMIT", &[11]);
         want.extend(&l11[..2]);
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    // A function-local import binds for the whole function; a module-level
+    // one binds nothing here.
+    #[test]
+    fn python_local_imports_bind_in_their_function() {
+        let src = "import os\ndef tracked(f):\n    return f\n\ndef outer():\n    from functools import lru_cache as tracked\n    @tracked\n    def inner():\n        pass\n\ndef plain():\n    @tracked\n    def inner():\n        pass\n";
+        let got = hidden_in("Python", "a.py", src, "tracked");
+        // Line 6 declares the alias and line 7 reads it; line 12 reads the
+        // module function.
+        let want = uses_on(src, "tracked", &[6, 7]);
+        assert_eq!(got, want);
+    }
+
+    // A `var` loop variable binds for the whole function.
+    #[test]
+    fn javascript_var_loop_variables_bind_for_the_function() {
+        let src = "const LIMIT = 1;\nfunction f(xs) { for (var LIMIT of xs) {} return LIMIT; }\nfunction g(xs) { for (let LIMIT of xs) {} return LIMIT; }\n";
+        let got = hidden_in("JavaScript", "a.js", src, "LIMIT");
+        let mut want = uses_on(src, "LIMIT", &[2]);
+        want.push(uses_on(src, "LIMIT", &[3])[0]);
         want.sort();
         assert_eq!(got, want);
     }
