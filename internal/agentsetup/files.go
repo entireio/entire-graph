@@ -170,14 +170,7 @@ func install(root string, render func() (string, error), out io.Writer) (install
 		claudeContent = renderPointerBlock(claudeSource, claudeBegin, claudeEnd, claudeBlock)
 	}
 
-	// The read bound accepts a file sitting exactly on the limit, but the managed
-	// block is APPENDED to it, so the rendered result can land past the bound the
-	// read enforces. Writing that would leave the repository holding an instruction
-	// file this command itself produced and will refuse on the next run, telling
-	// the user to shrink a file whose excess bytes are the block setup added.
-	// The bound therefore has to hold for what is WRITTEN, not only for what was
-	// read, and the refusal has to land here — every byte is computed and nothing
-	// has been created or modified yet.
+	// The next run must find the block where this one puts it, outside Markdown code.
 	if err := ensureRenderedBlockIsLive(agentsPath, agentsContent); err != nil {
 		return result, fmt.Errorf("agent instructions: %w", err)
 	}
@@ -186,6 +179,15 @@ func install(root string, render func() (string, error), out io.Writer) (install
 			return result, fmt.Errorf("agent instructions: %w", err)
 		}
 	}
+
+	// The read bound accepts a file sitting exactly on the limit, but the managed
+	// block is APPENDED to it, so the rendered result can land past the bound the
+	// read enforces. Writing that would leave the repository holding an instruction
+	// file this command itself produced and will refuse on the next run, telling
+	// the user to shrink a file whose excess bytes are the block setup added.
+	// The bound therefore has to hold for what is WRITTEN, not only for what was
+	// read, and the refusal has to land here — every byte is computed and nothing
+	// has been created or modified yet.
 	if err := ensureRenderedInstructionFits(agentsPath, agentsSource, agentsContent); err != nil {
 		return result, fmt.Errorf("agent instructions: %w", err)
 	}
@@ -2075,11 +2077,10 @@ func validatePointerMarkers(path string, content []byte) (int, int, error) {
 // would not be found again: the next run would refuse it or add another, and agents would read
 // it as a code sample. The refusal lands before anything is written.
 func ensureRenderedBlockIsLive(path string, rendered []byte) error {
-	lines := scanMarkdownCode(rendered)
 	if begin, _, err := validatePointerMarkers(path, rendered); err == nil && begin >= 0 {
 		return nil
 	}
-	if fenceLine := endsInOpenFence(lines); fenceLine > 0 {
+	if fenceLine := endsInOpenFence(scanMarkdownCode(rendered)); fenceLine > 0 {
 		return fmt.Errorf(
 			"%s: the code fence opened on line %d is never closed, so the Entire agent managed block appended at the end of the file would be read as code; nothing was changed. Close the fence, then rerun setup",
 			path, fenceLine,

@@ -3,6 +3,7 @@ package agentsetup
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestScanMarkdownCodeClassifiesLines pins the CommonMark rules the managed-marker search relies
@@ -78,5 +79,22 @@ func TestScanMarkdownCodeOffsetsCoverTheContent(t *testing.T) {
 	}
 	if lines[2].fence != 1 || lines[2].kind != mdOpenFence {
 		t.Fatalf("open fence line not attributed to its opener: %+v", lines[2])
+	}
+}
+
+// TestScanMarkdownCodeBoundsListNesting: a line of a million nested list markers is a 2 MiB file
+// setup accepts. Every list item opened on a line rescans the rest of it, so the nesting bound is
+// what keeps the scan linear; without it this line takes about a trillion steps.
+func TestScanMarkdownCodeBoundsListNesting(t *testing.T) {
+	content := []byte(strings.Repeat("- ", 1<<20) + "x\n" + "```\n" + agentPointerBegin + "\n```\n")
+	done := make(chan []mdLine, 1)
+	go func() { done <- scanMarkdownCode(content) }()
+	select {
+	case lines := <-done:
+		if got := len(lines); got != 4 || lines[0].kind != mdText || lines[2].kind != mdCode {
+			t.Fatalf("unexpected classification of %d lines: %+v", got, lines)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("scanning deeply nested list markers did not finish: the nesting bound is missing")
 	}
 }

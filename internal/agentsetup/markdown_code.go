@@ -143,7 +143,7 @@ func scanMarkdownCode(content []byte) []mdLine {
 				paragraph = false
 				break
 			}
-			if width, contentIndent, ok := listItemStart(body, paragraph); ok {
+			if width, contentIndent, ok := listItemStart(body, paragraph); ok && len(containers) < maxListNesting {
 				containers = append(containers, indent+contentIndent)
 				paragraph = false
 				if strings.TrimSpace(body[width:]) == "" {
@@ -165,6 +165,11 @@ func scanMarkdownCode(content []byte) []mdLine {
 	}
 	return lines
 }
+
+// maxListNesting bounds the list items open at once. Each item opened on a line rescans the rest
+// of that line, so without a bound a line of repeated "- " costs time quadratic in its length.
+// A marker nested deeper than this is read as paragraph text.
+const maxListNesting = 64
 
 type mdFence struct {
 	char  byte
