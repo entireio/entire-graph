@@ -151,7 +151,7 @@ pub(crate) fn rust_import_names(content: &[u8]) -> std::collections::BTreeSet<St
     let text = String::from_utf8_lossy(content);
     let mut specs = std::collections::BTreeSet::new();
     for line in text.lines() {
-        if let Some(c) = re!(r"^\s*use\s+([^;]+);").captures(line) {
+        if let Some(c) = imports::rust_use_pattern().captures(line) {
             specs.insert(c[1].trim().to_owned());
         }
     }

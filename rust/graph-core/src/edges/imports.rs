@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::BTreeSet;
 
+// Both IMPORTS and the incremental dependency planner use this spelling.
+pub(super) fn rust_use_pattern() -> &'static regex::Regex {
+    re!(r"^\s*use\s+([^;]+);")
+}
+
 pub type Bindings<'a> = HashMap<String, Binding<'a>>;
 #[derive(Default)]
 pub struct Binding<'a> {
@@ -842,7 +847,7 @@ pub(super) fn declarations<'a>(
                 }
                 "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
-                "rs" => re!(r"^\s*use\s+([^;]+);"),
+                "rs" => rust_use_pattern(),
                 _ => {
                     return (
                         bindings,
