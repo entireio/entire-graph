@@ -586,7 +586,7 @@ impl<'a> Calls<'a> {
                     .map(|m| m.init.clone())
             };
             let call = |receiver: Option<&str>, name: &str| {
-                self.kotlin_call_type(idx, &from.container_id, receiver, name)
+                self.kotlin_call_type(idx, &from.file_path, &from.container_id, receiver, name)
             };
             vars.shadows = kotlin::shadows(
                 from,

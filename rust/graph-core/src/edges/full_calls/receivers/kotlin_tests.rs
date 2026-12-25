@@ -786,7 +786,7 @@ fn a_type_parameter_in_scope_is_read_before_any_type_of_that_name() {
 
 #[test]
 fn a_qualified_singleton_initializer_types_the_binding_by_its_own_declaration() {
-    let a = "package a\nimport f.make\nobject Fallback {}\nobject Other { fun icon() = 1 }\nclass Thing { fun icon() = 4 }\nfun ref() { val Fallback = b.Other; Fallback.icon() }\nfun ctor() { val Fallback = b.Thing(); Fallback.icon() }\nfun near() { val Fallback = a.Other; Fallback.icon() }\nclass Prop {\n    val Fallback = b.Other\n    fun p() = Fallback.icon()\n}\nclass Outer {\n    object Inner { fun icon() = 5 }\n}\nobject Inner { fun icon() = 6 }\nfun nested() { val Fallback = Outer.Inner; Fallback.icon() }\nfun missing() { val Fallback = d.Other; Fallback.icon() }\nfun java(Fallback: lib.Other) = Fallback.icon()\nfun fac() { val Fallback = make(); Fallback.icon() }\nclass Outer2 {\n    object Inner {\n        object Deep { fun icon() = 8 }\n    }\n    fun e() { val Fallback = Inner.Deep; Fallback.icon() }\n}\n";
+    let a = "package a\nimport f.make\nobject Fallback {}\nobject Other { fun icon() = 1 }\nclass Thing { fun icon() = 4 }\nfun ref() { val Fallback = b.Other; Fallback.icon() }\nfun ctor() { val Fallback = b.Thing(); Fallback.icon() }\nfun near() { val Fallback = a.Other; Fallback.icon() }\nclass Prop {\n    val Fallback = b.Other\n    fun p() = Fallback.icon()\n}\nclass Outer {\n    object Inner { fun icon() = 5 }\n}\nobject Inner { fun icon() = 6 }\nfun nested() { val Fallback = Outer.Inner; Fallback.icon() }\nfun missing() { val Fallback = d.Other; Fallback.icon() }\nfun java(Fallback: lib.Other) = Fallback.icon()\nfun fac() { val Fallback = make(); Fallback.icon() }\nclass Outer2 {\n    object Inner {\n        object Deep { fun icon() = 8 }\n    }\n    fun e() { val Fallback = Inner.Deep; Fallback.icon() }\n}\nclass Prop2 {\n    object Inner {\n        object Deep { fun icon() = 10 }\n    }\n    val Fallback = Inner.Deep\n    fun p() = Fallback.icon()\n}\n";
     let factory = "package f\nfun make(): c.Other = c.Other\n";
     let c = "package c\nobject Other { fun icon() = 7 }\n";
     let java = "package lib;\npublic class Other { public int icon() { return 9; } }\n";
@@ -820,6 +820,7 @@ fn a_qualified_singleton_initializer_types_the_binding_by_its_own_declaration() 
         ("java", ":Java:lib/Other.java:method:Other.icon"),
         ("fac", ":Kotlin:c/C.kt:method:Other.icon"),
         ("Outer2.e", ":Kotlin:a/A.kt:method:Outer2.Inner.Deep.icon"),
+        ("Prop2.p", ":Kotlin:a/A.kt:method:Prop2.Inner.Deep.icon"),
     ] {
         assert_eq!(icons(caller), [to], "{caller}");
     }
@@ -875,4 +876,34 @@ fn a_receiver_less_call_in_an_extension_on_a_type_parameter_uses_its_bound() {
         "{:?}",
         calls("free")
     );
+}
+
+#[test]
+fn a_factory_is_the_one_kotlin_sees_not_a_namesake_in_another_package() {
+    let a = "package a\nobject Fallback { fun icon() = 1 }\nclass Other { fun icon() = 2 }\nfun make(): Other = Other()\nfun same() { val Fallback = make(); Fallback.icon() }\n";
+    let b = "package b\nclass Thing { fun icon() = 3 }\nfun make(): Thing = Thing()\n";
+    let c = "package c\nclass Third { fun icon() = 4 }\nfun make(): Third = Third()\n";
+    let imported = "package z\nimport b.make\nimport c.*\nobject Fallback { fun icon() = 5 }\nfun named() { val Fallback = make(); Fallback.icon() }\n";
+    let star = "package y\nimport c.*\nobject Fallback { fun icon() = 6 }\nfun starred() { val Fallback = make(); Fallback.icon() }\n";
+    let none = "package x\nobject Fallback { fun icon() = 7 }\nfun unseen() { val Fallback = make(); Fallback.icon() }\n";
+    let all = relations(&[
+        ("a/A.kt", a),
+        ("b/B.kt", b),
+        ("c/C.kt", c),
+        ("z/Z.kt", imported),
+        ("y/Y.kt", star),
+        ("x/X.kt", none),
+    ]);
+    let icons = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
+            .collect::<Vec<_>>()
+    };
+    // Its own package's, an explicit import over a star import, a star
+    // import's; with no visible factory the binding is of unknown type.
+    assert_eq!(icons("same"), ["CALLS same -> Other.icon"]);
+    assert_eq!(icons("named"), ["CALLS named -> Thing.icon"]);
+    assert_eq!(icons("starred"), ["CALLS starred -> Third.icon"]);
+    assert_eq!(icons("unseen"), Vec::<&str>::new());
 }

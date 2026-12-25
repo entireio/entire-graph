@@ -66,6 +66,7 @@ impl<'a> Calls<'a> {
     pub(super) fn kotlin_call_type(
         &self,
         idx: &Index<'_>,
+        file: &str,
         context: &str,
         receiver: Option<&str>,
         name: &str,
@@ -112,10 +113,25 @@ impl<'a> Calls<'a> {
                     owner = parent;
                 }
                 if level.is_empty() {
-                    level = self
+                    // Top-level functions as Kotlin sees them from `file`:
+                    // imported by name, else its own package, else a star
+                    // import. Same-named functions elsewhere are not
+                    // overloads of the visible one.
+                    let visible = |s: &Symbol| {
+                        let package = self.type_imports.namespace(&s.file_path, 0);
+                        self.type_imports.kotlin_visibility(file, package, name)
+                    };
+                    let top: Vec<_> = self
                         .named(name)
                         .filter(callable)
                         .filter(|s| !s.qualified_name.contains('.'))
+                        .filter_map(|s| visible(s).map(|v| (v, s)))
+                        .collect();
+                    let best = top.iter().map(|(v, _)| *v).min();
+                    level = top
+                        .into_iter()
+                        .filter(|(v, _)| Some(*v) == best)
+                        .map(|(_, s)| s)
                         .collect();
                 }
                 level
@@ -192,10 +208,11 @@ impl<'a> Calls<'a> {
             self.modules.file(&from.file_path)
         };
         let candidates = self.named(short).filter(|s| is_type(s));
-        // A member sees its class's nested types first; the class then
-        // resolves the rest, from the declarations enclosing it outward.
+        // A class body, and so each member, sees the class's nested types
+        // first; the class then resolves the rest, from the declarations
+        // enclosing it outward.
         let class = if is_type(from) {
-            None
+            Some(from)
         } else {
             self.symbol_by_id(&from.container_id).filter(|c| is_type(c))
         };
@@ -300,7 +317,7 @@ impl<'a> Calls<'a> {
                 && !(ancestor && m.private)
         }) {
             let ty = crate::syntax::kotlin_members::resolved_type(&all, m, &|r, n| {
-                self.kotlin_call_type(idx, owner, r, n)
+                self.kotlin_call_type(idx, &class.file_path, owner, r, n)
             });
             let ty = scope.get(&ty).cloned().unwrap_or(ty);
             // A qualified type names its declaration from the declaring class.
@@ -499,7 +516,13 @@ impl<'a> Calls<'a> {
                         || field_type(field).unwrap_or_default().to_owned(),
                         |(all, m)| {
                             crate::syntax::kotlin_members::resolved_type(all, m, &|r, n| {
-                                self.kotlin_call_type(idx, &field.container_id, r, n)
+                                self.kotlin_call_type(
+                                    idx,
+                                    &field.file_path,
+                                    &field.container_id,
+                                    r,
+                                    n,
+                                )
                             })
                         },
                     );
