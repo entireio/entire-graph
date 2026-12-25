@@ -26,6 +26,8 @@ pub(super) struct Registry {
     // Directories of declared roots outside every library root. A file there
     // that no walk reached (the walk's bounds cut it off) names no crate.
     explicit_dirs: Vec<String>,
+    // (file, name) for each file-level `mod name;` a file declares.
+    children: HashSet<(String, String)>,
 }
 
 // Cargo's auto-discovered target directories, relative to the package.
@@ -523,6 +525,9 @@ impl Registry {
             }
             let source = String::from_utf8_lossy(&file.content);
             let decls = rust_mod_decls(&source);
+            for decl in decls.iter().filter(|d| !d.nested) {
+                this.children.insert((file.path.clone(), decl.name.clone()));
+            }
             let flat_root = this
                 .target(&file.path)
                 .filter(|(stem, target)| target.flat && !stem.contains('/'))
@@ -668,6 +673,23 @@ impl Registry {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
+        self.lookup(path, spec, false)
+    }
+
+    // The file of exactly the module `spec` names, never an enclosing one.
+    // A bare first segment must be a module `path` declares with `mod`.
+    pub fn module(&self, path: &str, spec: &str) -> Option<usize> {
+        let spec = normalize(spec);
+        if let Some(name) = spec.strip_prefix("self::") {
+            let head = name.split("::").next().unwrap_or(name);
+            if !self.children.contains(&(path.to_owned(), head.to_owned())) {
+                return None;
+            }
+        }
+        self.lookup(path, spec, true)
+    }
+
+    fn lookup(&self, path: &str, spec: &str, exact: bool) -> Option<usize> {
         if self.modules.is_empty() {
             return None;
         }
@@ -702,6 +724,8 @@ impl Registry {
             }
             if let Some(next) = expanded.filter(|next| *next != key) {
                 key = next;
+            } else if exact {
+                return None;
             } else {
                 let (parent, _) = key.rsplit_once("::")?;
                 key.truncate(parent.len());

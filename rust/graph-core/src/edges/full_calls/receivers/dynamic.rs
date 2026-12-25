@@ -127,9 +127,9 @@ impl Calls<'_> {
             };
             let child = bound
                 .is_none()
-                .then(|| self.modules.resolve(&self.source.path, &module))
+                .then(|| self.modules.rust_module(&self.source.path, &module))
                 .flatten()
-                .map(|(i, ..)| self.modules.path(i));
+                .map(|i| self.modules.path(i));
             if bound.is_none() && child.is_none() {
                 continue;
             }

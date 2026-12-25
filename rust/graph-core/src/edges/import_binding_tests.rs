@@ -1317,3 +1317,34 @@ fn rust_calls_through_a_path_attributed_module_resolve() {
         ["CALLS tools/cli.rs:main -> tools/actual.rs:g"]
     );
 }
+
+#[test]
+fn rust_module_path_calls_need_the_exact_declared_module() {
+    let rows = graph(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[dependencies]\ndep = \"1\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "mod util;\npub fn init() {}\npub fn run() {\n    dep::f();\n    util::one::f();\n}\n",
+        ),
+        // Not declared by any `mod`: an external crate's name, not a module.
+        ("src/dep.rs", "pub fn f() {}\n"),
+        // A second `init` and `f` keep the bare-name workspace match out.
+        ("src/other.rs", "pub fn f() {}\npub fn init() {}\n"),
+        (
+            "src/util.rs",
+            "pub mod one {\n    pub fn f() {}\n}\npub mod two {\n    pub fn f() {}\n}\n",
+        ),
+        // An external crate path in the package binary is not the library.
+        ("src/main.rs", "fn main() {\n    env_logger::init();\n}\n"),
+    ]);
+    for from in ["src/lib.rs:run", "src/main.rs:main"] {
+        let local: Vec<_> = calls(&rows, from)
+            .into_iter()
+            .filter(|r| !r.ends_with("-> external"))
+            .collect();
+        assert!(local.is_empty(), "{from}: {local:#?}");
+    }
+}

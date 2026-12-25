@@ -461,6 +461,13 @@ impl<'a> Modules<'a> {
             .copied()
     }
 
+    // The file of exactly the Rust module `spec` names from `path`.
+    pub fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.rust
+            .module(path, spec)
+            .filter(|&i| self.inv.files[i].path != path)
+    }
+
     // Whether a JVM file in this repository declares the package.
     pub fn jvm_package(&self, name: &str) -> bool {
         self.packages_by_name.jvm_package(name)
