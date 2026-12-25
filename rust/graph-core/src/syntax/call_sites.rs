@@ -383,13 +383,24 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                     )
                 }),
             (Language::Ruby, b"method" | b"singleton_method") => {
-                // Keep evaluated receivers and defaults. Exclude the separator
-                // with the declared name so self. cannot bind the next call.
+                // Keep calls inside computed receivers and default values.
+                // A bare receiver left before the parameter list would turn
+                // def Invoice.render() into an apparent Invoice() call.
                 if let Some(name) = n.field(b"name") {
                     let mut start = n.start();
-                    if let Some(receiver) = n.field(b"object") {
-                        ranges.push(start..receiver.start());
-                        start = receiver.end();
+                    if n.ty() == b"singleton_method" {
+                        // The receiver parentheses are direct children of the
+                        // declaration. Parameter parentheses belong to its list.
+                        for token in n.all_children() {
+                            if token.start() >= name.start() {
+                                break;
+                            }
+                            match token.ty() {
+                                b"(" => ranges.push(start..token.start()),
+                                b")" => start = token.end(),
+                                _ => {}
+                            }
+                        }
                     }
                     ranges.push(start..name.end());
                 }
@@ -637,7 +648,7 @@ mod tests {
                 assert_eq!(code.len(), src.len());
                 assert_eq!(code.find("live"), src.find("live"));
                 if language == "Ruby" {
-                    assert!(!code.contains("self."), "{path}: {code}");
+                    assert!(!code.contains("self"), "{path}: {code}");
                 }
                 assert!(!code.contains(excluded), "{path}: {code}");
                 for (i, b) in src.bytes().enumerate() {

@@ -1107,6 +1107,7 @@ mod tests {
     #[test]
     fn nested_declarations_do_not_call_constructors() {
         for (path, expected, source) in [
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  def Invoice.render()\n  end\nend"),
             ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
             ("billing.rb", "Invoice.initialize", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
             ("billing.rb", "Invoice.render", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
@@ -1130,7 +1131,7 @@ mod tests {
             for full in [false, true] {
                 inv.full = full;
                 crate::edges::resolve(&inv, &mut |row| {
-                    assert_ne!(row.kind, "CALLS", "{path} full={full}: {} -> {}\n{source}", row.from_id, row.to_id);
+                    assert!(!matches!(row.kind.as_str(), "CALLS" | "CONSTRUCTS"), "{path} full={full}: {} {} -> {}\n{source}", row.kind, row.from_id, row.to_id);
                 });
             }
         }
