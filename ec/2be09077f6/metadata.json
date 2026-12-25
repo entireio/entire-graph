@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "ec2be09077f6",
+  "strategy": "manual-commit",
+  "branch": "codex/incremental-store-3589",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "docs/store-contract.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ec/2be09077f6/0/metadata.json",
+      "transcript": "/ec/2be09077f6/0/full.jsonl",
+      "compact_transcript": "/ec/2be09077f6/0/transcript.jsonl",
+      "content_hash": "/ec/2be09077f6/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8007,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 917273,
+    "output_tokens": 1944,
+    "api_call_count": 13
+  },
+  "redaction": {
+    "replacements": 764,
+    "layers": {
+      "betterleaks": 150,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 36,
+      "entropy": 719,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
