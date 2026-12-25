@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "cec6c622cf5e",
+  "session_id": "43c0a6eb-e60b-4bd0-8d77-c2e2ebce7dec",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T21:13:34.857121Z",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "agent": "Antigravity",
+  "model": "",
+  "previous_checkpoint_id": "",
+  "token_usage": {
+    "input_tokens": 50323,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 142902,
+    "output_tokens": 2430,
+    "api_call_count": 7
+  },
+  "session_token_usage": {
+    "input_tokens": 50323,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 142902,
+    "output_tokens": 2430,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
