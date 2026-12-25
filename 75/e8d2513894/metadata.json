@@ -1,0 +1,70 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "75e8d2513894",
+  "strategy": "manual-commit",
+  "branch": "codex/3480-top-level-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "docs/rust-engine.md",
+    "internal/cli/rust_engine_test.go",
+    "internal/corpus/testdata/cases/ets.golden",
+    "internal/corpus/testdata/cases/luau-as-lua.golden",
+    "internal/corpus/testdata/corpus/case-0049.golden",
+    "internal/corpus/testdata/corpus/case-0377.gap",
+    "internal/corpus/testdata/corpus/case-0377.golden",
+    "internal/corpus/testdata/corpus/case-1585.golden",
+    "internal/sem/provider.go",
+    "rust/graph-core/Cargo.lock",
+    "rust/graph-core/Cargo.toml",
+    "rust/graph-core/licenses/tree-sitter-luau-1.2.0.LICENSE",
+    "rust/graph-core/licenses/tree-sitter-luau-1.2.0.md",
+    "rust/graph-core/src/dialect_tests.rs",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/dialect.rs",
+    "rust/graph-core/src/syntax/extra.rs",
+    "rust/graph-core/src/syntax/generics.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/module_sites.rs",
+    "rust/graph-core/tests/grammar_pin.rs",
+    "rust/graph-core/tests/testdata/grammar-pin/arkts.ets",
+    "rust/graph-core/tests/testdata/grammar-pin/luau.luau"
+  ],
+  "sessions": [
+    {
+      "metadata": "/75/e8d2513894/0/metadata.json",
+      "transcript": "/75/e8d2513894/0/full.jsonl",
+      "compact_transcript": "/75/e8d2513894/0/transcript.jsonl",
+      "content_hash": "/75/e8d2513894/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 6752,
+    "cache_read_tokens": 3999082,
+    "output_tokens": 3797,
+    "api_call_count": 5
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5e6d5a70782658e0656c51a161f2860aebeda408"
+  ]
+}
