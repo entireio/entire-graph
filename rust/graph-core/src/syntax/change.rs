@@ -15,6 +15,7 @@ extern "C" {
     fn tree_sitter_cpp() -> *const c_void;
     fn ts_node_prev_sibling(n: Node) -> Node;
     fn ts_node_descendant_for_byte_range(n: Node, start: u32, end: u32) -> Node;
+    fn ts_tree_language(tree: *const c_void) -> *const c_void;
 }
 
 // The smallest node spanning `range`. Starting each walk there instead of at
@@ -107,15 +108,37 @@ fn comment_with_unicode_escape(root: Node, src: &[u8]) -> bool {
     false
 }
 
+#[cfg(test)]
+thread_local! {
+    // Sources `keys` parsed itself on this thread, rather than reusing the
+    // tree it was given.
+    pub(crate) static KEY_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Keys for one parsed file, aligned with `entities`. `None` means the file
 /// could not be keyed, and the host falls back to its text comparison.
-pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) -> Option<Change> {
+/// `parsed` is the declaration parser's tree of these same bytes, when it
+/// kept one; it is used when its grammar is the one the keys read with, and
+/// the source is parsed again otherwise.
+pub(crate) fn keys(
+    path: &str,
+    language: &str,
+    src: &[u8],
+    entities: &[Entity],
+    parsed: Option<Tree>,
+) -> Option<Change> {
     let mut starts = Vec::new();
     let ranges: Vec<Range<usize>> = entities.iter().map(|e| span(e, src, &mut starts)).collect();
     match tree_grammar(language, path, src) {
         Some(grammar) => {
-            let mut parser = Parser::new(grammar);
-            let tree = parser.parse(src)?;
+            let tree = match parsed.filter(|t| unsafe { ts_tree_language(t.0) } == grammar) {
+                Some(tree) => tree,
+                None => {
+                    #[cfg(test)]
+                    KEY_PARSES.with(|n| n.set(n.get() + 1));
+                    Parser::new(grammar).parse(src)?
+                }
+            };
             let root = unsafe { ts_tree_root_node(tree.0) };
             // A tree with errors may have taken code for a comment.
             if root.has_error() {
@@ -131,6 +154,10 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
         None => {
             if let Some(flavor) = markup::Flavor::of(language) {
                 let tokens = markup_tokens(flavor, src)?;
+                return token_keys(&tokens, entities, &ranges, |e| hash(written(e)));
+            }
+            if language == "Markdown" {
+                let tokens = markdown::tokens(path, src)?;
                 return token_keys(&tokens, entities, &ranges, |e| hash(written(e)));
             }
             let lower = path.to_ascii_lowercase();
@@ -150,6 +177,9 @@ pub(crate) fn keys(path: &str, language: &str, src: &[u8], entities: &[Entity]) 
 
 #[path = "change_markup.rs"]
 mod markup;
+
+#[path = "change_markdown.rs"]
+mod markdown;
 
 // How whitespace in markup is keyed: kept byte for byte (template output,
 // raw elements, code blocks), reduced to one separator (HTML text), reduced
@@ -419,6 +449,7 @@ fn script_tokens(
         return None;
     }
     let at = |p: usize| range.start + p;
+    let source = Source::new(body, language);
     let mut out = Vec::new();
     enum Step {
         Visit(Node),
@@ -439,7 +470,7 @@ fn script_tokens(
         }
         let ty = n.ty();
         if is_comment(ty) {
-            if directive(n.text(body), start, body, language) {
+            if source.directive(n.text(body), start) {
                 out.push((at(start)..at(end), n.text(body).to_vec()));
             }
             continue;
@@ -541,12 +572,12 @@ fn signature_end(
 }
 
 // The comment spans under `node` that keys leave out (not directives).
-fn comments_in(node: Node, src: &[u8], language: &str) -> Vec<Range<usize>> {
+fn comments_in(node: Node, source: &Source) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
         if is_comment(n.ty()) {
-            if !directive(n.text(src), n.start(), src, language) {
+            if !source.directive(n.text(source.src), n.start()) {
                 found.push(n.start()..n.end());
             }
         } else {
@@ -560,43 +591,127 @@ fn is_comment(ty: &[u8]) -> bool {
     ty.ends_with(b"comment") || ty == b"haddock" || ty == b"marginalia"
 }
 
-// Comments that tools read: they change what is built or how, so they stay
-// in every key. A shebang, Go build constraints and cgo directives, the cgo
-// preamble (the comment right before `import "C"`), TypeScript triple-slash
-// references and checker pragmas, Flow and JSX pragmas, and Python encoding
-// declarations.
-fn directive(text: &[u8], start: usize, src: &[u8], language: &str) -> bool {
-    if (start == 0 && text.starts_with(b"#!")) || tool_comment(text) {
-        return true;
-    }
-    // An inner doc comment (`//!`, `/*!`) documents its enclosing module or
-    // crate; it belongs to no declaration's decorations, so it stays in the
-    // keys of whatever contains it, the module key at least.
-    if language == "Rust" && (text.starts_with(b"//!") || text.starts_with(b"/*!")) {
-        return true;
-    }
-    let has = |prefixes: &[&str]| prefixes.iter().any(|p| text.starts_with(p.as_bytes()));
-    match language {
-        "Go" => {
-            has(&["//go:", "// +build", "//line ", "//export ", "//extern "])
-                || cgo_preamble(start + text.len(), src)
+// One source's comment checks, with the scans they share computed at most
+// once for the source rather than once per comment.
+struct Source<'a> {
+    src: &'a [u8],
+    language: &'a str,
+    // Where the source's second line ends: a Python encoding declaration
+    // counts only on the first two lines.
+    coding_end: std::cell::OnceCell<usize>,
+    // Whether only whitespace and comments separate a position from
+    // `import "C"`, by position.
+    cgo: std::cell::RefCell<std::collections::HashMap<usize, bool>>,
+    // Whether the source names `"C"` at all.
+    has_c: std::cell::OnceCell<bool>,
+}
+
+#[cfg(test)]
+thread_local! {
+    // Bytes the coding-line check has read, and steps the cgo scan has
+    // taken, on this thread: tests bound the work per file with them.
+    pub(crate) static CODING_BYTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static CGO_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl<'a> Source<'a> {
+    fn new(src: &'a [u8], language: &'a str) -> Self {
+        Source {
+            src,
+            language,
+            coding_end: Default::default(),
+            cgo: Default::default(),
+            has_c: Default::default(),
         }
-        "TypeScript" | "JavaScript" => has(&[
-            "/// <reference",
-            "/// <amd-",
-            "// @ts-",
-            "/* @ts-",
-            "// @flow",
-            "/* @flow",
-            "/** @flow",
-            "/** @jsx",
-            "/* @jsx",
-        ]),
-        "Python" => {
-            src[..start].iter().filter(|&&b| b == b'\n').count() < 2
-                && text.windows(6).any(|w| w == b"coding")
+    }
+
+    // Comments that tools read: they change what is built or how, so they
+    // stay in every key. A shebang, Go build constraints and cgo directives,
+    // the cgo preamble (the comment right before `import "C"`), TypeScript
+    // triple-slash references and checker pragmas, Flow and JSX pragmas, and
+    // Python encoding declarations.
+    fn directive(&self, text: &[u8], start: usize) -> bool {
+        if (start == 0 && text.starts_with(b"#!")) || tool_comment(text) {
+            return true;
         }
-        _ => false,
+        // An inner doc comment (`//!`, `/*!`) documents its enclosing module
+        // or crate; it belongs to no declaration's decorations, so it stays in
+        // the keys of whatever contains it, the module key at least.
+        if self.language == "Rust" && (text.starts_with(b"//!") || text.starts_with(b"/*!")) {
+            return true;
+        }
+        let has = |prefixes: &[&str]| prefixes.iter().any(|p| text.starts_with(p.as_bytes()));
+        match self.language {
+            "Go" => {
+                has(&["//go:", "// +build", "//line ", "//export ", "//extern "])
+                    || self.cgo_preamble(start + text.len())
+            }
+            "TypeScript" | "JavaScript" => has(&[
+                "/// <reference",
+                "/// <amd-",
+                "// @ts-",
+                "/* @ts-",
+                "// @flow",
+                "/* @flow",
+                "/** @flow",
+                "/** @jsx",
+                "/* @jsx",
+            ]),
+            "Python" => text.windows(6).any(|w| w == b"coding") && start < self.coding_end(),
+            _ => false,
+        }
+    }
+
+    // The end of the second line, found by one scan that stops there.
+    fn coding_end(&self) -> usize {
+        *self.coding_end.get_or_init(|| {
+            let src = self.src;
+            let mut newlines = 0;
+            src.iter()
+                .inspect(|_| {
+                    #[cfg(test)]
+                    CODING_BYTES_READ.with(|n| n.set(n.get() + 1));
+                })
+                .position(|&b| {
+                    newlines += usize::from(b == b'\n');
+                    newlines == 2
+                })
+                .unwrap_or(src.len())
+        })
+    }
+
+    // Whether only whitespace and comments separate `end` from `import "C"`.
+    // Each position the scan passes is remembered, so a run of comments
+    // before an import is read once, not once per comment in it.
+    fn cgo_preamble(&self, end: usize) -> bool {
+        let src = self.src;
+        if !*self
+            .has_c
+            .get_or_init(|| src.windows(3).any(|w| w == b"\"C\""))
+        {
+            return false;
+        }
+        let mut known = self.cgo.borrow_mut();
+        let mut passed = Vec::new();
+        let mut at = end.min(src.len());
+        let answer = loop {
+            if let Some(&answer) = known.get(&at) {
+                break answer;
+            }
+            #[cfg(test)]
+            CGO_STEPS.with(|n| n.set(n.get() + 1));
+            passed.push(at);
+            let rest = src[at..].trim_ascii_start();
+            match go_comment(rest) {
+                Some(Some(len)) => at = src.len() - rest.len() + len,
+                Some(None) => break imports_c(rest),
+                None => break false,
+            }
+        };
+        for at in passed {
+            known.insert(at, answer);
+        }
+        answer
     }
 }
 
@@ -1053,32 +1168,37 @@ fn stringifying_macro_rules(src: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
+// The length of the Go comment `rest` opens with: Some(None) when it opens
+// with no comment, None when it opens an unclosed block comment.
+fn go_comment(rest: &[u8]) -> Option<Option<usize>> {
+    if rest.starts_with(b"//") {
+        Some(Some(
+            rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len()),
+        ))
+    } else if rest.starts_with(b"/*") {
+        Some(Some(rest.windows(2).position(|w| w == b"*/")? + 2))
+    } else {
+        Some(None)
+    }
+}
+
 // The source after leading whitespace and comments; None inside an
 // unclosed block comment.
 fn skip_go_comments(mut rest: &[u8]) -> Option<&[u8]> {
     loop {
         rest = rest.trim_ascii_start();
-        if rest.starts_with(b"//") {
-            let line = rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
-            rest = &rest[line..];
-        } else if rest.starts_with(b"/*") {
-            let close = rest.windows(2).position(|w| w == b"*/")?;
-            rest = &rest[close + 2..];
-        } else {
-            return Some(rest);
+        match go_comment(rest)? {
+            Some(len) => rest = &rest[len..],
+            None => return Some(rest),
         }
     }
 }
 
-// Whether only whitespace and comments separate `end` from `import "C"`.
-fn cgo_preamble(end: usize, src: &[u8]) -> bool {
-    // Past whitespace and comments: `"C"` itself (a comment inside an import
-    // group), or `import`, optional whitespace, an optional `(` and more
-    // whitespace or comments, then `"C"` (`import "C"`, `import"C"`,
-    // `import ("C")`, `import (\n/* ... */\n"C"\n)`).
-    let Some(rest) = skip_go_comments(&src[end.min(src.len())..]) else {
-        return false;
-    };
+// Whether `rest`, which starts past whitespace and comments, is `"C"` itself
+// (a comment inside an import group), or `import`, optional whitespace, an
+// optional `(` and more whitespace or comments, then `"C"` (`import "C"`,
+// `import"C"`, `import ("C")`, `import (\n/* ... */\n"C"\n)`).
+fn imports_c(rest: &[u8]) -> bool {
     if rest.starts_with(b"\"C\"") {
         return true;
     }
@@ -1133,6 +1253,7 @@ fn doc_comment(text: &[u8], language: &str) -> bool {
 struct Walk<'a> {
     src: &'a [u8],
     language: &'a str,
+    source: &'a Source<'a>,
     // Skipped without a trace: decorations and comments.
     skip: Vec<Range<usize>>,
     // Replaced by one placeholder each: nested declarations, and each one's
@@ -1216,7 +1337,7 @@ impl Walk<'_> {
             if is_comment(ty) {
                 // A comment a tool reads is kept whole: its own children
                 // (Rust's doc_comment) are comment-typed too.
-                if directive(n.text(self.src), start, self.src, self.language) {
+                if self.source.directive(n.text(self.src), start) {
                     let text = &self.src[start.max(window.start)..end.min(window.end)];
                     self.token(text.trim_ascii());
                 }
@@ -1354,7 +1475,7 @@ impl Walk<'_> {
             }
             let clipped = start.max(window.start)..end.min(window.end);
             if is_comment(n.ty()) {
-                if directive(n.text(self.src), start, self.src, self.language) {
+                if self.source.directive(n.text(self.src), start) {
                     leaves.push((clipped, false));
                 }
                 continue;
@@ -1540,9 +1661,11 @@ fn tree_keys(
     entities: &[Entity],
     ranges: &[Range<usize>],
 ) -> Change {
+    let source = Source::new(src, language);
     let mut walk = Walk {
         src,
         language,
+        source: &source,
         skip: Vec::new(),
         nested: Vec::new(),
         nested_labels: Vec::new(),
@@ -1622,7 +1745,7 @@ fn tree_keys(
                     // others leave them out (a Go field): try both.
                     signature_end(src, range, written(entity), &[])
                         .or_else(|| {
-                            let comments = comments_in(outer, src, language);
+                            let comments = comments_in(outer, &source);
                             signature_end(src, range, written(entity), &comments)
                         })
                         .map(|end| range.start..end)
@@ -1839,6 +1962,11 @@ pub(crate) mod lexical {
         Backslash,
         /// A doubled closing quote stands for one; `\` is an ordinary byte.
         Doubled,
+        /// `` ` `` escapes the next byte, and a doubled closing quote stands
+        /// for one (PowerShell `"a`"b"`, `"a""b"`).
+        Backtick,
+        /// Nothing escapes: the literal ends at its first closer.
+        Verbatim,
     }
 
     const VERILOG_DIRECTIVES: &[&str] = &[
@@ -1897,6 +2025,20 @@ pub(crate) mod lexical {
         /// `\\` escapes the next byte inside a name (Common Lisp `foo\\ bar`
         /// is one symbol).
         pub single_escape: bool,
+        /// Whitespace between two tokens on a line always counts as one
+        /// separator (PowerShell arguments: `a -b` passes a parameter where
+        /// `a-b` passes one word, `a .b` two words where `a.b` one).
+        pub spaced: bool,
+        /// A comment marker counts only at the start or after whitespace
+        /// that is not itself escaped by a backtick, not after a bracket.
+        pub marker_after_space: bool,
+        /// Comments the language's own tools read (PowerShell `#Requires`
+        /// and comment-based help): they stay in the keys.
+        pub kept: fn(&[u8]) -> bool,
+        /// The fail-safe guard for one literal's text: a literal holding a
+        /// construct the table does not model (an expression inside a
+        /// string, whose quotes would end it early) gets the file no keys.
+        pub literal_unmodelled: fn(&[u8]) -> bool,
     }
 
     const NONE: &[&str] = &[];
@@ -2057,6 +2199,81 @@ pub(crate) mod lexical {
             })
     }
 
+    // PowerShell: a block comment holding another `<#`, whose nesting this
+    // table does not model, curly quotes (PowerShell reads them as quotes),
+    // braced variable names (`${a#b}` holds any byte), the stop-parsing token
+    // `--%`, a here-string opener with text after it on its line, help
+    // written as `#` comments (`# .SYNOPSIS`) and Authenticode signature
+    // blocks, both read by tools line by line, are not modelled. Neither is
+    // text that is not UTF-8, nor a carriage return without a line feed,
+    // which PowerShell reads as a line end.
+    fn powershell_unmodelled(src: &[u8]) -> bool {
+        let Ok(text) = std::str::from_utf8(src) else {
+            return true;
+        };
+        if src.windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n') || src.last() == Some(&b'\r') {
+            return true;
+        }
+        if text.contains([
+            '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}', '\u{201c}', '\u{201d}', '\u{201e}',
+        ]) || text.contains("${")
+            || text.contains("--%")
+            || text.contains("# SIG # Begin signature block")
+        {
+            return true;
+        }
+        let mut rest = text;
+        while let Some(open) = rest.find("<#") {
+            let body = &rest[open + 2..];
+            let close = body.find("#>").unwrap_or(body.len());
+            if body[..close].contains("<#") {
+                return true;
+            }
+            rest = &body[close..];
+        }
+        text.lines().any(|line| {
+            let line = line.trim_start();
+            line.strip_prefix('#').is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.len() > 1 && rest.starts_with('.') && rest.as_bytes()[1].is_ascii_alphabetic()
+            })
+        }) || text.match_indices('@').any(|(i, _)| {
+            matches!(src.get(i + 1), Some(b'"' | b'\''))
+                && !src[i + 2..]
+                    .iter()
+                    .take_while(|&&b| b != b'\n')
+                    .all(|&b| matches!(b, b' ' | b'\t' | b'\r'))
+        })
+    }
+
+    // A PowerShell expandable string holding `$(`, whose subexpression may
+    // hold quotes of its own, or a here-string whose closing line follows
+    // a backtick.
+    fn powershell_literal_unmodelled(text: &[u8]) -> bool {
+        let expandable = text.starts_with(b"\"") || text.starts_with(b"@\"");
+        (expandable && contains(text, b"$("))
+            || (text.starts_with(b"@")
+                && text.len() >= 4
+                && text[..text.len() - 3].trim_ascii_end().ends_with(b"`"))
+    }
+
+    // `#Requires` and comment-based help in a block comment (`.SYNOPSIS`,
+    // `.PARAMETER x`), which `Get-Help` shows.
+    fn powershell_kept(comment: &[u8]) -> bool {
+        let lower = comment.to_ascii_lowercase();
+        let words = lower
+            .strip_prefix(b"#")
+            .unwrap_or(&lower)
+            .trim_ascii_start();
+        words.starts_with(b"requires")
+            || (comment.starts_with(b"<#")
+                && comment.split(|&b| b == b'\n').any(|line| {
+                    let line = line.trim_ascii_start();
+                    let line = line.strip_prefix(b"<#").unwrap_or(line).trim_ascii_start();
+                    line.len() > 1 && line[0] == b'.' && line[1].is_ascii_alphabetic()
+                }))
+    }
+
     /// The verified table. Each entry lists every literal form, the escape
     /// rule, every comment form and whether it nests, as the language defines
     /// them; directives inside comments are kept by `super::tool_comment`.
@@ -2079,6 +2296,10 @@ pub(crate) mod lexical {
             unmodelled: never,
             hollerith: false,
             single_escape: false,
+            spaced: false,
+            marker_after_space: false,
+            kept: never,
+            literal_unmodelled: never,
         };
         Some(match language {
             // '...' only, backslash escapes; // and non-nesting /* */.
@@ -2205,6 +2426,32 @@ pub(crate) mod lexical {
                 unmodelled: dream_maker_unmodelled,
                 ..base
             },
+            // '...' with doubled quotes and no escape; "..." with backtick
+            // escapes and doubled quotes; here-strings @'...'@ and @"..."@,
+            // whose closer opens a line; # and non-nesting <# #> comments,
+            // starting only after whitespace; a backtick outside a literal
+            // escapes the next byte (`` `# `` is no comment). Expressions in
+            // strings, braced variable names and other constructs listed in
+            // `powershell_unmodelled` are not modelled.
+            "PowerShell" => Syntax {
+                line: &["#"],
+                block: &[("<#", "#>")],
+                strings: &[
+                    ("@\"", "\n\"@", true),
+                    ("@'", "\n'@", true),
+                    ("\"", "\"", true),
+                    ("'", "'", true),
+                ],
+                escape: Escape::Backtick,
+                lines: true,
+                char_prefix: Some("`"),
+                spaced: true,
+                marker_after_space: true,
+                kept: powershell_kept,
+                unmodelled: powershell_unmodelled,
+                literal_unmodelled: powershell_literal_unmodelled,
+                ..base
+            },
             // No literals; # starts a comment only at a cell start, and `\#`
             // is an escaped hash; cells are separated by two or more spaces.
             "Robot Framework" => Syntax {
@@ -2266,7 +2513,9 @@ pub(crate) mod lexical {
         let mut j = body;
         while j < src.len() {
             if src[j..].starts_with(close) {
-                if escape == Escape::Doubled && src[j + close.len()..].starts_with(close) {
+                if matches!(escape, Escape::Doubled | Escape::Backtick)
+                    && src[j + close.len()..].starts_with(close)
+                {
                     j += 2 * close.len();
                     continue;
                 }
@@ -2275,7 +2524,9 @@ pub(crate) mod lexical {
             if src[j] == b'\n' && !multiline {
                 return None;
             }
-            if escape == Escape::Backslash && src[j] == b'\\' {
+            if (escape == Escape::Backslash && src[j] == b'\\')
+                || (escape == Escape::Backtick && src[j] == b'`')
+            {
                 j += 1;
             }
             j += 1;
@@ -2293,7 +2544,20 @@ pub(crate) mod lexical {
         if (syntax.unmodelled)(src) {
             return None;
         }
-        let sure = |at: usize| at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1]);
+        let sure = |at: usize| {
+            if syntax.marker_after_space {
+                // The whitespace must not be escaped: `` ` `` before a space,
+                // a line feed, or a carriage return and line feed.
+                let escaped = (at >= 2 && src[at - 2] == b'`')
+                    || (at >= 3
+                        && src[at - 1] == b'\n'
+                        && src[at - 2] == b'\r'
+                        && src[at - 3] == b'`');
+                at == 0 || (src[at - 1].is_ascii_whitespace() && !escaped)
+            } else {
+                at == 0 || src[at - 1].is_ascii_whitespace() || bracket(src[at - 1])
+            }
+        };
         // A comment marker where the tokenizer cannot be sure a comment
         // starts (`1/* a // b */ + 2`) may hide code either way: no keys.
         let unsure = |at: usize| {
@@ -2373,7 +2637,9 @@ pub(crate) mod lexical {
             let prev_literal = literal(prev.start).is_some();
             let next_literal = literal(at).is_some();
             let (last, next) = (src[prev.end - 1], src[at]);
-            let keep = if prev_literal || next_literal {
+            let keep = if syntax.spaced {
+                true
+            } else if prev_literal || next_literal {
                 (prev_literal || name(last)) && (next_literal || name(next))
             } else {
                 (name(last) && name(next))
@@ -2449,7 +2715,10 @@ pub(crate) mod lexical {
                 }
                 // A shebang or a directive is read by a tool, so it stays.
                 let comment = &src[start..i];
-                if (start == 0 && comment.starts_with(b"#!")) || super::tool_comment(comment) {
+                if (start == 0 && comment.starts_with(b"#!"))
+                    || super::tool_comment(comment)
+                    || (syntax.kept)(comment)
+                {
                     flush(&mut out, &mut newline, &mut space);
                     separate(&mut out, &mut space, start);
                     out.push(start..i);
@@ -2460,7 +2729,9 @@ pub(crate) mod lexical {
             }
             if let Some((open, close)) = block_marker(i) {
                 let end = block_end(src, i + open.len(), open, close, syntax.nested_blocks)?;
-                if super::tool_comment(&src[i..end]) {
+                // PowerShell's `<#` reads as `#` to the tool-comment check.
+                let leader = usize::from(*open == "<#");
+                if super::tool_comment(&src[i + leader..end]) || (syntax.kept)(&src[i..end]) {
                     flush(&mut out, &mut newline, &mut space);
                     separate(&mut out, &mut space, i);
                     out.push(i..end);
@@ -2498,7 +2769,17 @@ pub(crate) mod lexical {
                 continue;
             }
             if let Some((open, close, multiline)) = literal(i) {
-                let end = literal_end(src, i + open.len(), close, *multiline, syntax.escape)?;
+                let escape = match (syntax.escape, *open) {
+                    // PowerShell: a backtick is an ordinary byte in '...',
+                    // and a here-string ends at its first closing line.
+                    (Escape::Backtick, "'") => Escape::Doubled,
+                    (Escape::Backtick, "@\"" | "@'") => Escape::Verbatim,
+                    (escape, _) => escape,
+                };
+                let end = literal_end(src, i + open.len(), close, *multiline, escape)?;
+                if (syntax.literal_unmodelled)(&src[i..end]) {
+                    return None;
+                }
                 out.push(i..end);
                 i = end;
                 continue;
@@ -2574,7 +2855,8 @@ pub(crate) mod lexical {
     /// and stays); `D` debug lines stay whole; columns 1-5 hold a label;
     /// a column-6 character other than blank or `0` continues the previous
     /// line; the rest is read with doubled-quote literals, Hollerith
-    /// constants and `!` comments. A tab in columns 1-6 is not modelled.
+    /// constants and `!` comments. A tab or a non-ASCII byte (a byte order
+    /// mark) in columns 1-6 is not modelled.
     pub(crate) fn fixed_form(src: &[u8]) -> Option<Vec<Range<usize>>> {
         let body = Syntax {
             line: &["!"],
@@ -2595,7 +2877,9 @@ pub(crate) mod lexical {
             let line = &src[at..end];
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             let next = (end + 1).min(src.len());
-            if line.iter().take(6).any(|&b| b == b'\t') {
+            // Columns are bytes only while they are ASCII: a tab, a byte
+            // order mark or another multi-byte character there moves them.
+            if line.iter().take(6).any(|&b| b == b'\t' || b >= 0x80) {
                 return None;
             }
             if line.iter().all(u8::is_ascii_whitespace) {
