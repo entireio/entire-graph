@@ -149,7 +149,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             lexical = open.last().copied();
             open.push(i);
-        } else if !dependency && e.start_line > 0 && e.end_line >= e.start_line {
+        } else if !dependency
+            && e.start_line > 0
+            && e.end_line >= e.start_line
+            && !(lang == "OCaml" && e.local)
+        {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -287,6 +291,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
         });
+    }
+    if file.language == "OCaml" {
+        // Keep local lets in the signature counts and ordinals above so
+        // surviving symbols retain their compound IDs. Never index them.
+        out.retain(|symbol| !symbol.local);
     }
     crate::boundaries::append(key, file, &mut out);
     out

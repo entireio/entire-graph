@@ -3,12 +3,56 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) fn opened(source: &str) -> Vec<&str> {
-    re!(r"(?m)^\s*open!?\s+([A-Z][\w']*)")
-        .captures_iter(source)
-        .map(|c| c.get(1).unwrap().as_str())
-        .collect()
+pub(super) struct Scope<'a> {
+    source: &'a str,
+    opens: Vec<&'a str>,
+    methods: BTreeMap<usize, usize>,
 }
+
+pub(super) fn scope<'a>(source: &'a str, symbols: &[Symbol]) -> Scope<'a> {
+    Scope {
+        source,
+        opens: re!(r"(?m)^\s*open!?\s+([A-Z][\w']*)")
+            .captures_iter(source)
+            .map(|c| c.get(1).unwrap().as_str())
+            .collect(),
+        methods: symbols
+            .iter()
+            .filter(|s| s.kind == "method")
+            .map(|s| (s.source_start_byte, s.source_end_byte))
+            .collect(),
+    }
+}
+
+impl Scope<'_> {
+    // A method is scanned separately, even when it shares its owner's line.
+    fn own_body<'a>(&self, from: &Symbol, block: &'a str) -> std::borrow::Cow<'a, str> {
+        let start = from.source_start_byte;
+        let mut body = std::borrow::Cow::Borrowed(block);
+        for (&a, &b) in self.methods.range(start..start + block.len()) {
+            if a > start && b > a && b <= start + block.len() {
+                body.to_mut()
+                    .replace_range(a - start..b - start, &" ".repeat(b - a));
+            }
+        }
+        body
+    }
+
+    fn visible_at(&self, binding: &Symbol, at: usize) -> bool {
+        if binding.source_end_byte <= at {
+            return binding.kind == "function";
+        }
+        // Only a recursive declaration is visible inside its initializer.
+        // A module let is indexed as a method, but still binds its own name.
+        binding.source_start_byte <= at
+            && matches!(binding.kind.as_str(), "function" | "method")
+            && self
+                .source
+                .get(binding.source_start_byte..binding.source_end_byte)
+                .is_some_and(|s| re!(r"(?s)^\s*let\b(?:\s|\(\*.*?\*\))*rec\b").is_match(s))
+    }
+}
+
 fn keyword(word: &str) -> bool {
     matches!(
         word,
@@ -89,15 +133,16 @@ pub(super) fn scan(
     from: &Symbol,
     block: &str,
     global: &ByName,
-    opens: &[&str],
+    scope: &Scope<'_>,
     full: bool,
     emit: &mut dyn FnMut(Relation),
 ) {
     if !matches!(from.kind.as_str(), "function" | "method") || from.file_path.ends_with(".mli") {
         return;
     }
+    let body = scope.own_body(from, block);
     let code =
-        re!(r#"(?s)\(\*.*?\*\)|"(?:\\.|[^"\\])*""#).replace_all(block, |c: &regex::Captures| {
+        re!(r#"(?s)\(\*.*?\*\)|"(?:\\.|[^"\\])*""#).replace_all(&body, |c: &regex::Captures| {
             if c[0].starts_with('"') {
                 "\"\""
             } else {
@@ -156,12 +201,27 @@ pub(super) fn scan(
         }
     }
     for ((path, name), reference) in sites {
-        let eligible = global[name].iter().filter(|s| {
-            s.language == "OCaml"
-                && (!full || !reference || reference_target(s))
-                && s.id != from.id
-                && matches!(s.kind.as_str(), "function" | "method")
-        });
+        // Non-recursive right-hand sides see the previous binding. Pick
+        // the nearest declaration before applying the callable-value test:
+        // a nearer value must not expose an older function.
+        let candidates = &global[name];
+        let visible = candidates
+            .iter()
+            .filter(|s| {
+                path.is_empty()
+                    && s.file_path == from.file_path
+                    && scope.visible_at(s, from.source_start_byte)
+            })
+            .max_by_key(|s| s.source_start_byte);
+        let eligible = visible
+            .map_or(candidates.as_slice(), std::slice::from_ref)
+            .iter()
+            .filter(|s| {
+                s.language == "OCaml"
+                    && (!full || !reference || reference_target(s))
+                    && s.id != from.id
+                    && matches!(s.kind.as_str(), "function" | "method")
+            });
         let mut targets = vec![];
         for to in eligible {
             let root = stem(&to.file_path).rsplit('/').next().unwrap();
@@ -176,17 +236,14 @@ pub(super) fn scan(
                     "module",
                     "exact",
                 )
-            } else if to.file_path == from.file_path
-                && to.kind == "function"
-                && to.start_line <= from.end_line
-            {
+            } else if visible.is_some() {
                 (
                     0.92,
                     "bare application resolved to same-file let binding",
                     "file",
                     "exact",
                 )
-            } else if opens.iter().any(|m| matches(m)) {
+            } else if scope.opens.iter().any(|m| matches(m)) {
                 (
                     0.84,
                     "bare application resolved through open module",
@@ -198,10 +255,9 @@ pub(super) fn scan(
             };
             targets.push((*to, target));
         }
-        let local = targets.iter().any(|(_, t)| t.2 == "file");
         let implementation = targets.iter().any(|(s, _)| s.file_path.ends_with(".ml"));
         for (to, (confidence, reason, scope, resolution)) in targets {
-            if local && scope != "file" || implementation && to.file_path.ends_with(".mli") {
+            if implementation && to.file_path.ends_with(".mli") {
                 continue;
             }
             let reason = if reference {

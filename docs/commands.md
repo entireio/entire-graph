@@ -142,6 +142,11 @@ uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
 
+For OCaml, the Rust engine excludes local `let ... in` bindings from
+`def`. If one file defines a top-level `helper` and another defines only
+a local `helper`, `def helper` returns the top-level function. Its callers
+in `neighbors` and `impact` exclude calls to the local binding.
+
 For Ruby, `neighbors --direction in` on `Invoice.initialize` excludes a
 module that only declares the nested class. Use `--profile full` to include
 a module that calls `Invoice.new`.

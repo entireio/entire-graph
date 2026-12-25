@@ -815,6 +815,15 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 && n.parent().is_some_and(|p| p.ty() == b"protocol_body")
             {
                 BODYLESS
+            } else if lang == Language::OCaml {
+                // A let expression also occurs outside a named callable.
+                if n.ty() == b"value_definition"
+                    && n.parent().is_some_and(|p| p.ty() == b"let_expression")
+                {
+                    LOCAL
+                } else {
+                    0
+                }
             } else if callable && ctx.local {
                 LOCAL
             } else {
