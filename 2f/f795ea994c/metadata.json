@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "2ff795ea994c",
+  "strategy": "manual-commit",
+  "branch": "codex/3533-md-ps-tokenizers",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "internal/sem/change_keys_e2e_test.go",
+    "rust/graph-core/src/syntax/change_markdown.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2f/f795ea994c/0/metadata.json",
+      "transcript": "/2f/f795ea994c/0/full.jsonl",
+      "compact_transcript": "/2f/f795ea994c/0/transcript.jsonl",
+      "content_hash": "/2f/f795ea994c/0/content_hash.txt",
+      "prompt": "/2f/f795ea994c/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 9788,
+    "cache_read_tokens": 2593498,
+    "output_tokens": 5538,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 8,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 6,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "0ced59d1c9d583fde714a527aa7a374f655b6ecf"
+  ]
+}

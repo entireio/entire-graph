@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bktycfni9</task-id>
+<tool-use-id>toolu_019JafL8W8fWVrsUWqtQ5PZK</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/ddbce07d-85f2-4989-9d5c-9c72640288f9/tasks/bktycfni9.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
