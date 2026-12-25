@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Tests for scripts/changelog.py: fragments, release assembly and the PR check.
+
+    python3 scripts/changelog_test.py
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+import changelog  # noqa: E402
+
+REAL = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+
+def explode(text):
+    """Today's [Unreleased] entries as fragments, in their current order."""
+    log = changelog.Changelog(text)
+    _, subs = changelog.split_subsections(log.versions[0][1])
+    by_heading = {h: s for s, h in changelog.SECTIONS}
+    fragments = []
+    for heading, lines in subs:
+        entries = []
+        for line in lines:
+            if line.startswith("- "):
+                entries.append([line[2:]])
+            else:
+                entries[-1].append(line[2:] if line.startswith("  ") else line)
+        for n, entry in enumerate(entries):
+            path = f"changelog.d/{by_heading[heading]}/{n:04d}-entry.md"
+            fragments.append(changelog.Fragment(path, "\n".join(entry) + "\n"))
+    return fragments
+
+
+def separated(body):
+    """body with exactly one blank line between entries.
+
+    The assembler writes every entry that way, as most of CHANGELOG.md does;
+    a few hand-written entries sit directly under the previous one.
+    """
+    out = []
+    for line in body:
+        if line.startswith("- ") and out and out[-1] and not out[-1].startswith("#"):
+            out.append("")
+        out.append(line)
+    return out
+
+
+def emptied(text):
+    """text with its [Unreleased] section emptied."""
+    log = changelog.Changelog(text)
+    log.versions[0][1] = [""]
+    return log.render()
+
+
+class StructureTest(unittest.TestCase):
+    def test_real_changelog_renders_byte_identical(self):
+        self.assertEqual(changelog.Changelog(REAL).render(), REAL)
+
+    def test_preview_without_fragments_is_todays_unreleased(self):
+        log = changelog.Changelog(REAL)
+        expected = "\n".join([log.versions[0][0]] + log.versions[0][1]).rstrip("\n") + "\n"
+        self.assertEqual(changelog.preview(REAL, []), expected)
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_fragments_reassemble_todays_layout(self):
+        # Every [Unreleased] entry becomes a fragment; releasing them into an
+        # empty [Unreleased] must reproduce today's section, under a version
+        # heading, with every older section untouched. The only difference
+        # allowed is one blank line between entries that today sit together.
+        fragments = explode(REAL)
+        self.assertGreater(len(fragments), 50)
+        out = changelog.assemble(emptied(REAL), fragments, "9.9.9", "2027-01-02")
+        log = changelog.Changelog(REAL)
+        expected = changelog.Changelog(REAL)
+        expected.versions[0][1] = [""]
+        body = separated(log.versions[0][1])
+        self.assertEqual([line for line in body if line],
+                         [line for line in log.versions[0][1] if line])
+        expected.versions.insert(1, ["## [9.9.9] - 2027-01-02", body])
+        expected.links.insert(
+            0, "[9.9.9]: https://github.com/entireio/entire-graph/compare/v0.5.0...v9.9.9")
+        self.assertEqual(out, expected.render())
+
+    def test_release_of_real_changelog_keeps_every_existing_line(self):
+        out = changelog.assemble(REAL, [], "0.6.0", "2027-01-02")
+        lines = out.split("\n")
+        self.assertEqual(lines[12:15], ["## [Unreleased]", "", "## [0.6.0] - 2027-01-02"])
+        # Removing the two inserted lines and the new link gives back the file.
+        rest = lines[:13] + lines[15:]
+        rest.remove("[0.6.0]: https://github.com/entireio/entire-graph/compare/v0.5.0...v0.6.0")
+        self.assertEqual("\n".join(rest), REAL)
+
+    def test_fragments_go_first_and_in_canonical_section_order(self):
+        text = ("# Changelog\n\n## [Unreleased]\n\n### Added\n\n- Old entry.\n\n"
+                "## [1.0.0] - 2026-01-01\n\n### Fixed\n\n- A fix.\n\n"
+                "[1.0.0]: https://example.invalid\n")
+        fragments = [
+            changelog.Fragment("changelog.d/added/100-b.md", "Second\nwrapped.\n"),
+            changelog.Fragment("changelog.d/added/99-a.md", "First.\n"),
+            changelog.Fragment("changelog.d/removed/1-x.md", "Gone.\n"),
+        ]
+        out = changelog.assemble(text, fragments, "1.1.0", "2026-02-02")
+        self.assertEqual(out, (
+            "# Changelog\n\n## [Unreleased]\n\n## [1.1.0] - 2026-02-02\n\n"
+            "### Removed\n\n- Gone.\n\n"
+            "### Added\n\n- First.\n\n- Second\n  wrapped.\n\n- Old entry.\n\n"
+            "## [1.0.0] - 2026-01-01\n\n### Fixed\n\n- A fix.\n\n"
+            "[1.1.0]: https://github.com/entireio/entire-graph/compare/v1.0.0...v1.1.0\n"
+            "[1.0.0]: https://example.invalid\n"))
+
+    def test_release_refusals(self):
+        empty = emptied(REAL)
+        for args, message in [
+            ((empty, [], "1.0.0", "2027-01-01"), "nothing to release"),
+            ((REAL, [], "0.5.0", "2027-01-01"), "already has a section"),
+            ((REAL, [], "1.0", "2027-01-01"), "not a version"),
+            ((REAL, [], "1.0.0-nightly.3", "2027-01-01"), "nightly"),
+        ]:
+            with self.assertRaisesRegex(changelog.ChangelogError, message):
+                changelog.assemble(*args)
+
+    def test_release_notes_script_reads_the_assembled_section(self):
+        out = changelog.assemble(emptied(REAL), explode(REAL), "9.9.9", "2027-01-02")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "CHANGELOG.md")
+            path.write_text(out, encoding="utf-8")
+            notes = subprocess.run(["sh", str(HERE / "changelog-section.sh"), "v9.9.9"],
+                                   env={**os.environ, "CHANGELOG_FILE": str(path)},
+                                   check=True, capture_output=True, text=True).stdout
+        body = separated(changelog.Changelog(REAL).versions[0][1])
+        self.assertEqual(notes, "\n".join(body).strip("\n") + "\n")
+
+
+class FragmentTest(unittest.TestCase):
+    def problems(self, path, text):
+        return changelog.Fragment(path, text).problems()
+
+    def test_valid(self):
+        self.assertEqual(self.problems("changelog.d/fixed/12-x.md", "Text\nmore.\n"), [])
+        self.assertEqual(self.problems("changelog.d/added/a.md",
+                                       "Text:\n\n```sh\n# a comment\n```\n"), [])
+
+    def test_invalid(self):
+        for path, text, message in [
+            ("changelog.d/x.md", "T", "<section>/<name>.md"),
+            ("changelog.d/added/x.txt", "T", "<section>/<name>.md"),
+            ("changelog.d/new/x.md", "T", "unknown section"),
+            ("changelog.d/added/x.md", "\n \n", "empty"),
+            ("changelog.d/added/x.md", "- T", "list marker"),
+            ("changelog.d/added/x.md", "T\n### Fixed\n", "heading"),
+        ]:
+            found = self.problems(path, text)
+            self.assertTrue(any(message in p for p in found), (path, text, found))
+
+    def test_user_visible_paths(self):
+        for path, visible in [
+            ("internal/cli/run.go", True), ("internal/cli/run_test.go", False),
+            ("rust/graph-core/src/lib.rs", True), ("rust/graph-core/tests/x.rs", False),
+            ("rust/graph-core/src/edges/tests.rs", False),
+            ("internal/sem/testdata/a.go", False), ("internal/corpus/x.go", False),
+            ("entire-plugin.yml", True), ("action/run.sh", True),
+            ("action/comment_test.py", False), ("docs/commands.md", False),
+            ("scripts/release.sh", False), (".github/workflows/test.yml", False),
+        ]:
+            self.assertEqual(changelog.is_user_visible(path), visible, path)
+
+
+class GitTest(unittest.TestCase):
+    """Branches, merges, releases and the PR check in a scratch repository."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.git("init", "-q", "-b", "main")
+        (self.dir / "CHANGELOG.md").write_text(REAL, encoding="utf-8")
+        (self.dir / "changelog.d").mkdir()
+        (self.dir / "changelog.d/README.md").write_text("fragments\n", encoding="utf-8")
+        (self.dir / "internal").mkdir()
+        (self.dir / "internal/a.go").write_text("package a\n", encoding="utf-8")
+        self.commit("base")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.dir), *args], check=True, env=GIT_ENV,
+                              capture_output=True, text=True).stdout
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def write(self, path, text):
+        p = self.dir / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+    def branch(self, name, start="main"):
+        self.git("checkout", "-q", "-b", name, start)
+
+    def check(self, labels=(), body=""):
+        return changelog.check_pr(self.dir, "main", "HEAD", set(labels), body)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(HERE / "changelog.py"), "--repo",
+                               str(self.dir), *args], env=GIT_ENV, capture_output=True,
+                              text=True)
+
+    def test_two_fragment_branches_merge_without_conflict(self):
+        for name in ("one", "two"):
+            self.branch(name)
+            self.write(f"changelog.d/added/{name}.md", f"Entry {name}.\n")
+            self.write("internal/a.go", "package a\n")
+            self.commit(name)
+            self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-edit", "one")
+        self.git("merge", "-q", "--no-edit", "two")  # raises on a conflict
+        self.assertEqual(self.git("ls-files", "changelog.d/added").split(),
+                         ["changelog.d/added/one.md", "changelog.d/added/two.md"])
+        result = self.cli("release", "1.0.0", "--date", "2027-01-01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = (self.dir / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## [1.0.0] - 2027-01-01\n\n### Added\n\n- Entry one.\n\n- Entry two.\n\n"
+                      "- Exit codes say", text)
+        self.assertFalse((self.dir / "changelog.d/added").exists())
+        self.assertTrue((self.dir / "changelog.d/README.md").exists())
+
+    def test_direct_changelog_edit_fails(self):
+        self.branch("direct")
+        self.write("CHANGELOG.md", REAL.replace("### Added\n\n", "### Added\n\n- New.\n\n", 1))
+        self.write("internal/a.go", "package a // changed\n")
+        self.commit("direct")
+        problems = self.check()
+        self.assertTrue(any("changes only at a release" in p for p in problems), problems)
+        self.assertTrue(any("no changelog fragment" in p for p in problems), problems)
+        self.assertEqual(self.check(labels=["changelog-edit", "no-changelog"]), [])
+
+    def test_shipped_change_needs_a_fragment_or_an_opt_out(self):
+        self.branch("code")
+        self.write("internal/a.go", "package a // changed\n")
+        self.commit("code")
+        self.assertEqual(len(self.check()), 1)
+        self.assertEqual(self.check(body="Fixes a typo.\n\nChangelog: none\n"), [])
+        self.assertEqual(self.check(labels=["no-changelog"]), [])
+        self.write("changelog.d/fixed/1-code.md", "Fixed it.\n")
+        self.commit("fragment")
+        self.assertEqual(self.check(), [])
+
+    def test_test_only_change_needs_no_fragment(self):
+        self.branch("tests")
+        self.write("internal/a_test.go", "package a\n")
+        self.write("docs/x.md", "doc\n")
+        self.commit("tests")
+        self.assertEqual(self.check(), [])
+
+    def test_invalid_fragment_fails(self):
+        self.branch("bad")
+        self.write("changelog.d/misc/1.md", "Text.\n")
+        self.commit("bad")
+        self.assertTrue(any("unknown section" in p for p in self.check()))
+
+    def test_merging_main_does_not_count_as_an_edit(self):
+        self.branch("feature")
+        self.write("changelog.d/added/1-f.md", "Feature.\n")
+        self.commit("feature")
+        self.git("checkout", "-q", "main")
+        self.write("CHANGELOG.md", REAL.replace("# Changelog", "# Changelog ", 1))
+        self.commit("main edits changelog")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.check(), [])
+
+    def test_release_pull_request_passes_and_a_tampered_one_fails(self):
+        self.write("changelog.d/added/1-a.md", "Landed.\n")
+        self.commit("fragment on main")
+        self.branch("release")
+        result = self.cli("release", "0.6.0", "--date", "2027-01-01")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.commit("release 0.6.0")
+        self.assertEqual(self.check(), [])
+        self.write("CHANGELOG.md", (self.dir / "CHANGELOG.md").read_text(encoding="utf-8")
+                   .replace("- Landed.", "- Landed, edited.", 1))
+        self.commit("tamper")
+        self.assertTrue(any("differs from what" in p for p in self.check()))
+
+    def test_deleting_a_fragment_outside_a_release_fails(self):
+        self.write("changelog.d/added/1-a.md", "Landed.\n")
+        self.commit("fragment on main")
+        self.branch("drop")
+        (self.dir / "changelog.d/added/1-a.md").unlink()
+        self.commit("drop")
+        self.assertTrue(any("removed only by a release" in p for p in self.check()))
+
+    def test_cli_reads_labels_and_body_from_the_event(self):
+        self.branch("event")
+        self.write("internal/a.go", "package a // changed\n")
+        self.commit("event")
+        event = self.dir.parent / (self.dir.name + "-event.json")
+        try:
+            for body, code in [("no marker", 1), ("Changelog: none", 0)]:
+                event.write_text(json.dumps({"pull_request": {"labels": [], "body": body}}))
+                result = self.cli("check-pr", "--base", "main", "--head", "HEAD",
+                                  "--event", str(event))
+                self.assertEqual(result.returncode, code, result.stderr)
+        finally:
+            event.unlink()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -482,7 +482,10 @@ them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
 
 Release notes come from the tag's `CHANGELOG.md` section when one exists, and
 fall back to auto-generated commit notes otherwise, which is the path nightly
-prereleases take.
+prereleases take. Before tagging, run `mise run changelog:release <version>`
+in the release pull request: it moves the fragments under `changelog.d/` into
+a new `CHANGELOG.md` section and deletes them (see
+[`changelog.d/README.md`](../changelog.d/README.md)).
 
 Linux archives need glibc 2.28 or later on amd64 and arm64. That covers
 RHEL 8 and 9 and their rebuilds, Debian 12 and Ubuntu 22.04. The workflow

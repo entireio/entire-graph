@@ -96,9 +96,14 @@ covers its comment script locally).
   tool knows. Check the entry's `note`, regenerate
   `NOTICES`, and bump `IdentityRevision` in `internal/sem/provider.go` in the
   same commit when parse results change.
-- **User-visible behavior** belongs in `CHANGELOG.md` under the unreleased
-  section, grouped by Keep a Changelog heading. Tagged releases publish that
-  section verbatim as their release notes.
+- **User-visible behavior** gets a changelog fragment: one file,
+  `changelog.d/<section>/<name>.md`, holding the entry without its leading
+  `- `. Do not edit `CHANGELOG.md`; the `changelog` pull request check fails a
+  direct edit, and a shipped change without a fragment unless the description
+  has a line `Changelog: none`. `mise run changelog:release <version>`
+  assembles the fragments into `CHANGELOG.md` at a release, and tagged
+  releases publish that section verbatim as their release notes.
+  [`changelog.d/README.md`](changelog.d/README.md) has the details.
 - **A test that creates a symlink fixture** must skip where the host withholds
   the privilege rather than fail. An ordinary Windows account without Developer
   Mode refuses `os.Symlink`, and nothing a pull request is checked on can see
