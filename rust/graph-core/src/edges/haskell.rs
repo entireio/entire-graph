@@ -242,6 +242,10 @@ pub(super) fn resolve(inv: &Inventory, modules: &Modules<'_>, emit: &mut dyn FnM
         };
         let mut seen = HashSet::new();
         for (import, targets) in &imports.imports {
+            // Two files declaring one module leave the import undecided.
+            if targets.len() > 1 {
+                continue;
+            }
             super::references::emit_import(f, &import.spec, import.line, targets, &mut seen, emit);
         }
         let mut emitted = HashSet::new();

@@ -315,17 +315,56 @@ impl<'a> Index<'a> {
                 (_, ImportKind::Package) => Vec::new(),
                 (Family::R, ImportKind::Path) => self.r_source(unit, &import.spec),
                 (Family::Proto, _) => self.proto_import(unit, &import.spec),
-                (family, _) => self
-                    .modules
-                    .get(&(family, import.spec.clone()))
-                    .cloned()
-                    .unwrap_or_default(),
+                (family, _) => self.declaring(unit, family, &import.spec),
             };
+            let declared = self.modules.contains_key(&(u.family, import.spec.clone()));
+            if targets.is_empty() && declared && u.family == Family::Clojure {
+                // Several files declare the namespace and none is the one
+                // this file loads: no edge, not an external one.
+                out.push(targets);
+                continue;
+            }
             let files: Vec<&File> = targets.iter().map(|&t| self.units[t].file).collect();
             emit_import(u.file, &import.spec, import.line, &files, &mut seen, emit);
             out.push(targets.into_iter().filter(|&t| t != unit).collect());
         }
         out
+    }
+
+    /// The one file that declares a namespace for this importer. A
+    /// namespace declared in several files resolves to the one in the
+    /// importer's dialect (`.clj` or `.cljs`, both reading `.cljc`), and
+    /// stays undecided when that leaves more than one.
+    fn declaring(&self, unit: usize, family: Family, spec: &str) -> Vec<usize> {
+        let found = self
+            .modules
+            .get(&(family, spec.to_owned()))
+            .cloned()
+            .unwrap_or_default();
+        if found.len() <= 1 {
+            return found;
+        }
+        let dialect = |path: &str| extension(path).to_ascii_lowercase();
+        let own = dialect(&self.units[unit].file.path);
+        let readable: Vec<usize> = found
+            .into_iter()
+            .filter(|&t| {
+                let other = dialect(&self.units[t].file.path);
+                other == own || other == "cljc" || own == "cljc"
+            })
+            .collect();
+        if readable.len() == 1 {
+            return readable;
+        }
+        let exact: Vec<usize> = readable
+            .into_iter()
+            .filter(|&t| dialect(&self.units[t].file.path) == own)
+            .collect();
+        if exact.len() == 1 {
+            exact
+        } else {
+            Vec::new()
+        }
     }
 
     fn container(&self, s: &Symbol) -> Option<&'a Symbol> {
@@ -344,23 +383,6 @@ impl<'a> Index<'a> {
             .flatten()
             .copied()
             .filter(move |&(t, _)| units(t))
-    }
-
-    fn owner(
-        &self,
-        unit: usize,
-        offset: usize,
-        accept: impl Fn(&Symbol) -> bool,
-    ) -> Option<&'a Symbol> {
-        owner(self.units[unit].file, offset, accept)
-    }
-
-    fn caller(&self, unit: usize, offset: usize) -> Option<&'a str> {
-        caller(self.units[unit].file, offset)
-    }
-
-    fn unique<'s>(candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
-        unique(candidates)
     }
 
     // Clojure: namespaces, aliases and referred vars.
@@ -385,7 +407,7 @@ impl<'a> Index<'a> {
         };
         // A private var is reachable only from its own file.
         let named = |units: &[usize]| {
-            Self::unique(
+            unique(
                 self.named(&r.name, |t| units.contains(&t))
                     .filter(|&(t, s)| t == unit || !self.units[t].facts.private.contains(&s.name))
                     .map(|(_, s)| s)
@@ -437,11 +459,11 @@ impl<'a> Index<'a> {
             return None;
         }
         let from = if r.kind == RefKind::Implements {
-            self.owner(unit, r.offset, |s| s.kind == "class")?
+            owner(self.units[unit].file, r.offset, |s| s.kind == "class")?
                 .id
                 .as_str()
         } else {
-            self.caller(unit, r.offset)?
+            caller(self.units[unit].file, r.offset)?
         };
         (from != target.id).then_some((from, target, r.kind, resolution))
     }
@@ -501,7 +523,7 @@ impl<'a> Index<'a> {
             "class"
         };
         let named = |units: &dyn Fn(usize) -> bool| {
-            Self::unique(
+            unique(
                 self.named(&r.name, units)
                     .map(|(_, s)| s)
                     .filter(|s| s.kind == kind && s.container_id.is_empty()),
@@ -526,11 +548,10 @@ impl<'a> Index<'a> {
             return None;
         }
         let from = match r.kind {
-            RefKind::Extends => self
-                .owner(unit, r.offset, |s| s.kind == "class")?
+            RefKind::Extends => owner(self.units[unit].file, r.offset, |s| s.kind == "class")?
                 .id
                 .as_str(),
-            _ => self.caller(unit, r.offset)?,
+            _ => caller(self.units[unit].file, r.offset)?,
         };
         (from != target.id).then_some((from, target, r.kind, resolution))
     }
@@ -582,7 +603,7 @@ impl<'a> Index<'a> {
             }
         };
         let lookup = |name: &str, units: &dyn Fn(usize) -> bool| {
-            Self::unique(
+            unique(
                 self.proto_types
                     .get(name)
                     .into_iter()
@@ -592,8 +613,8 @@ impl<'a> Index<'a> {
             )
         };
         let from = match r.kind {
-            RefKind::Field => self.owner(unit, r.offset, |s| s.kind == "message")?,
-            _ => self.owner(unit, r.offset, |s| s.kind == "rpc")?,
+            RefKind::Field => owner(self.units[unit].file, r.offset, |s| s.kind == "message")?,
+            _ => owner(self.units[unit].file, r.offset, |s| s.kind == "rpc")?,
         };
         // Search the enclosing scopes from the innermost outwards. A leading
         // dot names the type from the root.
@@ -1036,6 +1057,95 @@ mod tests {
         ] {
             assert!(!has(&rows, edge), "{edge}: {rows:?}");
         }
+    }
+
+    #[test]
+    fn clojure_binding_is_in_scope_after_its_initializer() {
+        let files = [(
+            "src/a.clj",
+            "(ns a)\n(defn helper [] 1)\n(defn init [] (let [helper (helper)] helper))\n\
+(defn body [] (let [helper 1] (helper)))\n\
+(defn later [] (let [x (helper) helper 2 y (helper)] y))\n",
+        )];
+        let rows = both("Clojure", &files);
+        assert!(has(&rows, "init CALLS helper"), "{rows:?}");
+        assert!(!has(&rows, "body CALLS helper"), "{rows:?}");
+        // `later` calls the var once, before the binding.
+        assert!(has(&rows, "later CALLS helper"), "{rows:?}");
+    }
+
+    #[test]
+    fn clojure_and_haskell_imports_of_a_namespace_two_files_declare() {
+        let clojure = [
+            ("src/app/util.clj", "(ns app.util)\n(defn f [] 1)\n"),
+            ("src/app/util.cljs", "(ns app.util)\n(defn f [] 2)\n"),
+            (
+                "src/app/core.clj",
+                "(ns app.core (:require [app.util :as u]))\n",
+            ),
+            (
+                "src/app/shared.cljc",
+                "(ns app.shared (:require [app.util :as u]))\n",
+            ),
+        ];
+        let rows: Vec<_> = edges("Clojure", false, &clojure)
+            .into_iter()
+            .filter(|r| r.contains(" IMPORTS "))
+            .collect();
+        // The JVM file reads the JVM namespace; a portable file could read
+        // either, so it gets no edge at all.
+        assert_eq!(rows, ["src/app/core.clj IMPORTS src/app/util.clj"]);
+        let haskell = [
+            ("a/Lib.hs", "module Lib where\nf = 1\n"),
+            ("b/Lib.hs", "module Lib where\nf = 2\n"),
+            ("Use.hs", "module Use where\nimport Lib\n"),
+        ];
+        let rows: Vec<_> = edges("Haskell", false, &haskell)
+            .into_iter()
+            .filter(|r| r.contains(" IMPORTS "))
+            .collect();
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    #[test]
+    fn fsharp_the_last_open_wins_for_a_qualified_call() {
+        let files = [
+            (
+                "A.fs",
+                "namespace A\nmodule Shapes =\n    let area (x: int) = x\n",
+            ),
+            (
+                "B.fs",
+                "namespace B\nmodule Shapes =\n    let area (x: int) = x + 1\n",
+            ),
+            (
+                "Use.fs",
+                "module Use\nopen A\nopen B\nlet run () = Shapes.area 1\n",
+            ),
+        ];
+        let mut inv = Inventory {
+            full: true,
+            key: "local/unit".into(),
+            files: files
+                .iter()
+                .map(|(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: (*path).into(),
+                    language: "F#".into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.from_id.ends_with(":run") {
+                calls.push(r.to_id);
+            }
+        });
+        assert_eq!(calls, ["local/unit:F#:B.fs:function:area"]);
     }
 
     #[test]

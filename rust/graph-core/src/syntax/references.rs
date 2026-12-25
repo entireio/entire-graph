@@ -537,6 +537,9 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
         }
         let mut names = Vec::new();
         let mut definitions = Vec::new();
+        // A binding vector walked pair by pair, each part with its own scope.
+        let mut sequential: Vec<(Node, Option<Rc<CljScope>>)> = Vec::new();
+        let mut skip = None;
         if n.ty() == b"list_lit" {
             let values = clj_values(n);
             let head = values
@@ -581,9 +584,28 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
                 }
                 Some(h) if CLJ_LETS.contains(&h) => {
                     if let Some(bindings) = values.get(1).filter(|v| v.ty() == b"vec_lit") {
-                        for p in clj_values(*bindings).into_iter().step_by(2) {
-                            clj_pattern(p, src, &mut names);
+                        // Each binding is in scope after its initializer:
+                        // `(let [f (f)] ...)` calls the outer `f`.
+                        let pairs = clj_values(*bindings);
+                        let mut earlier = scope.clone();
+                        for pair in pairs.chunks(2) {
+                            if let Some(init) = pair.get(1) {
+                                sequential.push((*init, earlier.clone()));
+                            }
+                            let mut bound = Vec::new();
+                            clj_pattern(pair[0], src, &mut bound);
+                            sequential.push((pair[0], earlier.clone()));
+                            if !bound.is_empty() {
+                                let depth = earlier.as_ref().map_or(0, |s| s.depth + 1);
+                                earlier = Some(Rc::new(CljScope {
+                                    names: bound.clone(),
+                                    parent: earlier,
+                                    depth,
+                                }));
+                            }
+                            names.extend(bound);
                         }
+                        skip = Some(bindings.id);
                     }
                 }
                 Some("letfn") => {
@@ -620,6 +642,12 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
             }))
         };
         for child in n.children().into_iter().rev() {
+            if Some(child.id) == skip {
+                for (part, part_scope) in sequential.drain(..).rev() {
+                    stack.push((part, part_scope, depth + 2, false));
+                }
+                continue;
+            }
             let defines = definitions.contains(&child.id);
             stack.push((child, inner.clone(), depth + 1, defines));
         }

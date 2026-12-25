@@ -88,23 +88,27 @@ pub(super) fn visit_scopes<'a>(
                 break;
             };
             if parent.kind == "module" {
-                modules.push(parent.name.as_str());
                 if depth == 0 {
                     direct_module = Some(*parent);
                 }
+                if facts.is_some() {
+                    break;
+                }
+                modules.push(parent.name.as_str());
             }
             parent_id = &parent.container_id;
         }
-        let namespace = ns;
-        if !namespace.is_empty() {
-            modules.push(ns);
-        }
-        modules.reverse();
-        let path = match facts {
-            Some(_) => enclosing_of(s).unwrap_or_default(),
-            None => modules.join("."),
+        // Without a syntax tree the container chain names the path.
+        let path = if facts.is_some() {
+            enclosing_of(s).unwrap_or_default()
+        } else {
+            if !ns.is_empty() {
+                modules.push(ns);
+            }
+            modules.reverse();
+            modules.join(".")
         };
-        visit(s, namespace, path, direct_module);
+        visit(s, ns, path, direct_module);
     }
 }
 
@@ -477,6 +481,17 @@ impl<'a> Project<'a> {
         let raw: Vec<_> = source.split('\n').collect();
         for from in file.symbols.iter().chain([&file_symbol]) {
             let top = from.id == file.id;
+            // The opens in scope where the declaration starts, the last first.
+            let opened_here = facts
+                .map(|facts| {
+                    let at = if top {
+                        file.content.len().saturating_sub(1)
+                    } else {
+                        from.source_start_byte
+                    };
+                    self.opened_at(facts, at)
+                })
+                .unwrap_or_default();
             let Some(slice) = lines.get(from.start_line.saturating_sub(1)..from.end_line) else {
                 continue;
             };
@@ -557,7 +572,7 @@ impl<'a> Project<'a> {
                 let current = before.rsplit('\n').next().unwrap();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
-                let scope = path.and_then(|q| self.scope_in(caller, &opened_in_file, &q));
+                let scope = path.and_then(|q| self.scope_in(caller, &opened_here, &q));
                 if let (Some(measured), Some(scope)) = (&mut qualified, &scope) {
                     let token = cap.get(2).unwrap();
                     if code[token.end()..].trim_start().starts_with('(') {
