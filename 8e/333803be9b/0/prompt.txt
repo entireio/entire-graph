@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b7lr0jxjd</task-id>
+<tool-use-id>toolu_01SUoLRaQo8YrCdnGHuV3ps7</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/fa1bf52e-9c0a-49c5-af3a-3b30bb851824/tasks/b7lr0jxjd.output</output-file>
+<status>completed</status>
+<summary>Background command "Build main baseline in scratch directory" completed (exit code 0)</summary>
+</task-notification>
