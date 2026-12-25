@@ -484,8 +484,11 @@ downloaded archive. The container check needs Docker.
 
 The publish job attests build provenance for each archive with GitHub
 artifact attestations, and verifies the attestations before upload.
-Every action in the release workflow is pinned to a commit SHA, and
-`scripts/check-action-pins.sh` fails the workflow on a tag-pinned `uses:`. Check a
+Every action in the release workflow is pinned to a commit SHA, and its
+build container to an image digest. `scripts/check-action-pins.py` parses the
+workflow as YAML and fails it on any `uses:` that is not a commit SHA with a
+version comment, and on any `docker://`, container or service image without
+an `@sha256:` digest. Check a
 download with the GitHub CLI:
 
 ```sh

@@ -10,8 +10,8 @@ on:
       - scripts/release-distro-smoke.sh
       - scripts/release-glibc.sh
       - scripts/release-glibc-test.sh
-      - scripts/check-action-pins.sh
-      - scripts/check-action-pins-test.sh
+      - scripts/check-action-pins.py
+      - scripts/check-action-pins-test.py
       - scripts/graph-core.py
       - rust/graph-core/Cargo.*
       - rust/graph-core/build.rs
@@ -50,10 +50,11 @@ jobs:
           sparse-checkout: |
             scripts
             .github/workflows
-      - name: Require commit-pinned actions
+      # The runner's system Python ships PyYAML; nothing is installed here.
+      - name: Require commit-pinned actions and digest-pinned images
         run: |
-          sh scripts/check-action-pins-test.sh
-          sh scripts/check-action-pins.sh .github/workflows/release.yml
+          python3 scripts/check-action-pins-test.py
+          python3 scripts/check-action-pins.py .github/workflows/release.yml
 
   build:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
