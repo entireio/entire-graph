@@ -1391,7 +1391,10 @@ impl<'a> Calls<'a> {
                     send(call, r, emit)
                 }
             }
-            if !found && count == 1 {
+            if !found
+                && count == 1
+                && imports::importable(&from.file_path, &single.unwrap().file_path)
+            {
                 send(
                     call,
                     call.call(

@@ -96,9 +96,6 @@ impl Binding<'_> {
         {
             return false;
         }
-        if !importable(path, target) {
-            return false;
-        }
         let base = stem(target);
         self.raw.iter().any(|s| {
             if matches!(extension(path), "py" | "pyi") && s.starts_with('.') {
@@ -152,11 +149,13 @@ impl Binding<'_> {
 }
 
 // An unresolved specifier is matched against declarations by path alone, so
-// a same-named file in another language would pass. For an importer whose
-// language loads only modules of known languages, a target file of any
-// other language (or of no known language) is a different module. Any
-// other importer keeps the path match.
-fn importable(path: &str, target: &str) -> bool {
+// a same-named file in another language passes `matches`. A unique match
+// is a binding only when the importer's language can load that file: for an
+// importer whose language loads only modules of known languages, a file of
+// any other language (or of no known language) is a different module. Any
+// other importer keeps the path match. Callers still count every path match,
+// so a file in another language keeps an ambiguous binding unresolved.
+pub(super) fn importable(path: &str, target: &str) -> bool {
     use crate::inventory::path_language;
     let Some(from) = path_language(path) else {
         return true;

@@ -286,49 +286,100 @@ fn a_python_and_a_typescript_module_of_one_name_each_keep_their_importers() {
 
 #[test]
 fn importable_languages_follow_the_importer() {
-    let python = imports::Binding::python("models", "helper");
-    assert!(python.matches("use.py", "models.py"));
-    assert!(python.matches("use.py", "models.pyi"));
+    let can = imports::importable;
+    assert!(can("use.py", "models.py"));
+    assert!(can("use.py", "models.pyi"));
     // Native extension modules.
-    assert!(python.matches("use.py", "models.c"));
-    assert!(python.matches("use.py", "models.cpp"));
-    assert!(!python.matches("use.py", "models.ts"));
-    assert!(!python.matches("use.py", "models.js"));
-    assert!(!python.matches("use.py", "models.rb"));
+    assert!(can("use.py", "models.c"));
+    assert!(can("use.py", "models.cpp"));
+    assert!(!can("use.py", "models.ts"));
+    assert!(!can("use.py", "models.js"));
+    assert!(!can("use.py", "models.rb"));
     // A file of no known language is not a Python module.
-    assert!(!python.matches("use.py", "models.unknownext"));
+    assert!(!can("use.py", "models.unknownext"));
 
-    let spec = |s: &str| imports::Binding {
-        raw: vec![s.into()],
-        ..Default::default()
-    };
-    let relative = spec("./models");
-    assert!(relative.matches("use.ts", "models.ts"));
-    assert!(relative.matches("use.ts", "models.js"));
-    assert!(relative.matches("use.js", "models.ts"));
-    assert!(relative.matches("Use.vue", "models.ts"));
-    assert!(!relative.matches("use.ts", "models.py"));
-    assert!(!relative.matches("use.js", "models.py"));
-    assert!(!relative.matches("use.jsx", "models.go"));
+    assert!(can("use.ts", "models.ts"));
+    assert!(can("use.ts", "models.js"));
+    assert!(can("use.js", "models.ts"));
+    assert!(can("Use.vue", "models.ts"));
+    assert!(!can("use.ts", "models.py"));
+    assert!(!can("use.js", "models.py"));
+    assert!(!can("use.jsx", "models.go"));
 
-    let go = spec("models");
-    assert!(go.matches("main.go", "models/models.go"));
-    assert!(!go.matches("main.go", "app/models.py"));
+    assert!(can("main.go", "models/models.go"));
+    assert!(can("main.go", "native.c"));
+    assert!(!can("main.go", "app/models.py"));
 
-    let jvm = spec("com.acme.Models");
-    assert!(jvm.matches("Use.kt", "com/acme/Models.java"));
-    assert!(jvm.matches("Use.java", "com/acme/Models.kt"));
-    assert!(!jvm.matches("Use.java", "com/acme/Models.py"));
+    assert!(can("Use.kt", "com/acme/Models.java"));
+    assert!(can("Use.java", "com/acme/Models.kt"));
+    assert!(!can("Use.java", "com/acme/Models.py"));
 
-    let swift = spec("Models");
-    assert!(swift.matches("Use.swift", "Models.h"));
-    assert!(swift.matches("Use.swift", "Models.m"));
-    assert!(swift.matches("Use.swift", "Models.swift"));
-    assert!(!swift.matches("Use.swift", "Models.py"));
+    assert!(can("Use.swift", "Models.h"));
+    assert!(can("Use.swift", "Models.m"));
+    assert!(can("Use.swift", "Models.swift"));
+    assert!(!can("Use.swift", "Models.py"));
 
     // An importer outside the table keeps the path match.
-    let ruby = spec("models");
-    assert!(ruby.matches("use.rb", "models.py"));
+    assert!(can("use.rb", "models.py"));
+}
+
+#[test]
+fn an_other_language_match_keeps_an_ambiguous_import_unresolved() {
+    // A same-named declaration in another language still makes the path
+    // match ambiguous, so the call stays external as on main.
+    for full in [false, true] {
+        let rows = snapshot(
+            &[
+                (
+                    "frobnicate.c",
+                    "int compute(int value) { return value + 1; }\n",
+                ),
+                (
+                    "lib/frobnicate.ts",
+                    "export function compute(v) { return v + 1; }\n",
+                ),
+                (
+                    "app.py",
+                    "from frobnicate import compute\ndef run():\n    return compute(1)\n",
+                ),
+            ],
+            full,
+        );
+        let calls: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with("app.py:function:run"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        // The fast profile emits no placeholder for an unbound call.
+        let expected: &[&str] = if full {
+            &["external:symbol:frobnicate.compute"]
+        } else {
+            &[]
+        };
+        assert_eq!(calls, expected, "full={full}");
+    }
+    // Control: the C module alone is a native extension the import binds.
+    for full in [false, true] {
+        let rows = snapshot(
+            &[
+                (
+                    "frobnicate.c",
+                    "int compute(int value) { return value + 1; }\n",
+                ),
+                (
+                    "app.py",
+                    "from frobnicate import compute\ndef run():\n    return compute(1)\n",
+                ),
+            ],
+            full,
+        );
+        resolved(
+            &rows,
+            "CALLS",
+            "app.py:function:run",
+            "frobnicate.c:function:compute",
+        );
+    }
 }
 
 #[test]
