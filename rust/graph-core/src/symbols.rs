@@ -137,7 +137,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         // when the parent and child occupy a single line.
         let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
-        if hdl {
+        // A manifest's dependency records sit beside its generic section
+        // and setting records. Neither contains the other.
+        let dependency = e.kind == crate::manifests::KIND;
+        if hdl && !dependency {
             while open
                 .last()
                 .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
@@ -146,7 +149,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             lexical = open.last().copied();
             open.push(i);
-        } else if e.start_line > 0 && e.end_line >= e.start_line {
+        } else if !dependency && e.start_line > 0 && e.end_line >= e.start_line {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -186,6 +189,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
             || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
+            || dependency
         {
             // Dots in these names are literal. Preserve lexical nesting.
             (lexical, e.name.as_str())
@@ -238,7 +242,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         if lang == "Pascal" {
             pascal_names.insert(e.name.to_lowercase(), i);
-        } else {
+        } else if !dependency {
             names.insert(&e.name, i);
         }
         out.push(Symbol {

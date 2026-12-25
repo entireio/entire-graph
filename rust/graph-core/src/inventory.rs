@@ -1058,10 +1058,14 @@ mod tests {
         }
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
-        assert_eq!(symbols.len(), 1);
+        // The module, then its one required dependency.
+        assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].kind, "module");
         assert_eq!(symbols[0].name, "example.org/~user/a.b");
         assert_eq!(symbols[0].start_line, 2);
+        assert_eq!(symbols[1].kind, "dependency");
+        assert_eq!(symbols[1].name, "example.org/dep");
+        assert_eq!(symbols[1].start_line, 3);
     }
 
     #[test]
