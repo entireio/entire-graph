@@ -296,12 +296,7 @@ pub(crate) fn resolve_masked_with_sites(
                 ScopeRequest {
                     collisions: &collisions,
                     aliases,
-                    receivers: instances
-                        || inv.full
-                            && !collisions.is_empty()
-                            && (f.language == "JavaScript"
-                                || f.language == "TypeScript"
-                                    && bindings.values().any(|b| b.js_whole_require)),
+                    receivers: instances || inv.full && !collisions.is_empty() && js(&f.language),
                     instances,
                 },
                 inv.scope_timeout.as_ref(),

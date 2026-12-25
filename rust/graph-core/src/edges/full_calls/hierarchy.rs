@@ -339,12 +339,6 @@ impl<'a> Index<'a> {
                 index.properties.insert(&file.path, props);
                 index.swift_cases.insert(&file.path, cases);
             }
-            if file.language == "TypeScript" && !file.skip {
-                let properties = variables::properties(file);
-                if !properties.is_empty() {
-                    index.properties.insert(&file.path, properties);
-                }
-            }
             for s in modules.workspace_symbols(file) {
                 if s.language == "Swift" && s.kind == "field" {
                     index.swift_fields.entry(&s.name).or_default().push(s);
@@ -406,6 +400,26 @@ impl<'a> Index<'a> {
                 for s in &file.symbols {
                     if let Some(parent) = vue.base(s) {
                         index.overrides.push((&s.id, parent));
+                    }
+                }
+            }
+            if js(&file.language) && !file.skip {
+                let extracted = crate::syntax::js_properties::extract(
+                    file,
+                    index.returns.get(file.path.as_str()),
+                    inv.scope_timeout.as_ref(),
+                );
+                if !extracted.is_empty() {
+                    let classes: HashMap<usize, &'a Symbol> = file
+                        .symbols
+                        .iter()
+                        .filter(|s| s.kind == "class")
+                        .map(|s| (s.source_start_byte, s))
+                        .collect();
+                    for (start, props) in extracted {
+                        if let Some(&class) = classes.get(&start) {
+                            index.js_properties.insert(&class.id, (class, props));
+                        }
                     }
                 }
             }

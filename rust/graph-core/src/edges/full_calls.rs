@@ -38,6 +38,7 @@ pub(super) struct Index<'a> {
     swift_cases: HashMap<&'a str, HashMap<String, String>>,
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
+    js_properties: HashMap<&'a str, (&'a Symbol, HashMap<String, Option<String>>)>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
     // Kotlin class members and function-body bindings read from each file's
     // syntax tree, parsed once and only for files that are asked about.
@@ -45,7 +46,24 @@ pub(super) struct Index<'a> {
         std::sync::Mutex<HashMap<String, std::sync::Arc<crate::syntax::kotlin_members::Facts>>>,
 }
 
-impl Index<'_> {
+impl<'a> Index<'a> {
+    pub(super) fn js_property(
+        &self,
+        owner: &str,
+        name: &str,
+    ) -> Option<(&'a Symbol, Option<&str>)> {
+        let mut owner = owner;
+        for _ in 0..32 {
+            if let Some((declaring, props)) = self.js_properties.get(owner) {
+                if let Some(ty) = props.get(name) {
+                    return Some((*declaring, ty.as_deref()));
+                }
+            }
+            owner = self.parent.get(owner)?;
+        }
+        None
+    }
+
     // A file that fails to parse is not cached, so it is never read as one
     // without members.
     fn kotlin_facts(

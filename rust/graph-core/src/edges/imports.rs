@@ -30,6 +30,7 @@ pub struct Binding<'a> {
     pub(super) js_non_default: bool,
     pub(super) js_namespace: bool,
     pub(super) js_whole_require: bool,
+    pub(super) js_local_loader: bool,
     pub(super) js_client: bool,
     // File-wide call resolution can see function-local imports, while a
     // module-level base or annotation may use only a module binding.
@@ -709,6 +710,7 @@ pub(super) fn declarations<'a>(
                 )
             }
             let mut namespaces = Vec::new();
+            let mut local_loaders = Vec::new();
             // Dynamic imports may use multiline strings, constants, templates
             // and concatenation. Ignore methods named "import" or "require".
             let values = std::cell::OnceCell::new();
@@ -760,6 +762,7 @@ pub(super) fn declarations<'a>(
                                     let tail = c.get(2).map(|_| &rest[end + 1..]);
                                     let (local, selected, named) = loader_member(item, tail, call.as_str().starts_with("require"), &mut namespaces);
                                     bind_member(local, value.trim(), selected, named, tail.is_some() && selected.is_none() && call.as_str().starts_with("import"));
+                                    local_loaders.push(local);
                                 }
                             }
                         }
@@ -789,6 +792,7 @@ pub(super) fn declarations<'a>(
                             loader_member(item, tail, require, &mut namespaces);
                         let module = !require && tail.is_some() && selected.is_none();
                         bind_member(local, &c[2], selected, named, module);
+                        local_loaders.push(local);
                         if let Some(pos) = pattern {
                             pending.push((local, c[2].to_owned(), selected.unwrap_or(local), pos));
                         }
@@ -809,6 +813,11 @@ pub(super) fn declarations<'a>(
                 if let Some(binding) = bindings.get_mut(local) {
                     binding.js_namespace |= !require;
                     binding.js_whole_require |= require;
+                }
+            }
+            for local in local_loaders {
+                if let Some(binding) = bindings.get_mut(local) {
+                    binding.js_local_loader = true;
                 }
             }
         }

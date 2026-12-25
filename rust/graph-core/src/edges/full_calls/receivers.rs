@@ -22,6 +22,20 @@ fn selector_prefix(prefix: &str) -> bool {
     before.ends_with('#') || before.ends_with('.') && !before.ends_with("...")
 }
 
+fn js_this_prefix(prefix: &str) -> Option<usize> {
+    let before_dot = prefix.trim_end().strip_suffix('.')?;
+    let before_opt = before_dot
+        .strip_suffix('?')
+        .unwrap_or(before_dot)
+        .trim_end();
+    let before_this = before_opt.strip_suffix("this")?;
+    (!before_this
+        .as_bytes()
+        .last()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$'))
+    .then_some(before_this.len())
+}
+
 fn js_receiver_calls() -> &'static regex::Regex {
     re!(r"([\w$]+)\s*\??\.\s*([\w$]+)\s*(?:<[^>\n;{}()]*>)?\s*(?:\?\.\s*)?\(")
 }
@@ -355,6 +369,27 @@ impl<'a> Calls<'a> {
             candidates.clone(),
         );
         (choice, candidates)
+    }
+
+    fn js_property_owner(
+        &self,
+        idx: &Index<'_>,
+        declaring: &Symbol,
+        ty: &str,
+        method: Option<&str>,
+    ) -> Option<&'a Symbol> {
+        if declaring.language == "JavaScript" && declaring.file_path == self.source.path {
+            if let Some(binding) = self.bindings.get(ty.split('.').next().unwrap()) {
+                let member = binding.member.as_deref().unwrap_or(ty);
+                let mut candidates = self.named(hierarchy::last_segment(member)).filter(|s| {
+                    is_type(s) && binding.matches_call(&declaring.file_path, &s.file_path)
+                });
+                if let (Some(only), None) = (candidates.next(), candidates.next()) {
+                    return Some(only);
+                }
+            }
+        }
+        self.receiver_owner(idx, declaring, ty, method)
     }
     // The bare-call scanner excludes names after a dot. Resolve a qualified
     // new expression as a type path, never as a call to its final identifier.
@@ -722,7 +757,31 @@ impl<'a> Calls<'a> {
             |start: usize| from.language == "Kotlin" && stripped[..start].trim_end().ends_with('.');
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
         let javascript = from.language == "JavaScript";
+        let js_like = js(&from.language);
         let python = from.language == "Python";
+        if js_like && !from.container_id.is_empty() && !is_static(from) && stripped.contains("this")
+        {
+            // Destructuring `const { prop } = this` explicitly binds a local to
+            // a property of `this`, unlike a bare identifier without `this`.
+            for c in
+                re!(r"\b(?:const|let|var)\s*\{([^{}]+)\}\s*=\s*this\b").captures_iter(&stripped)
+            {
+                for item in c[1].split(',') {
+                    let item = item.split('=').next().unwrap_or(item).trim();
+                    if item.is_empty() || item.starts_with("...") {
+                        continue;
+                    }
+                    let (prop, local) = item
+                        .split_once(':')
+                        .map_or((item, item), |(k, v)| (k.trim(), v.trim()));
+                    if let Some((_, Some(ty))) = idx.js_property(&from.container_id, prop) {
+                        vars.methods
+                            .entry(local.to_owned())
+                            .or_insert_with(|| (ty.to_owned(), Source::Property));
+                    }
+                }
+            }
+        }
         let pattern = if javascript {
             js_receiver_calls()
         } else if from.language == "C++"
@@ -739,23 +798,12 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
-            if javascript || from.language == "TypeScript" {
-                // The TS property scanner also sees the suffix in
-                // this.field.method(). Consult the owner of the same this.
+            let mut js_this_prop = false;
+            if js_like {
                 let this = if raw.as_str() == "this" {
                     Some(raw.start())
                 } else {
-                    stripped[..raw.start()]
-                        .trim_end()
-                        .strip_suffix('.')
-                        .and_then(|prefix| {
-                            prefix
-                                .strip_suffix('?')
-                                .unwrap_or(prefix)
-                                .trim_end()
-                                .strip_suffix("this")
-                        })
-                        .map(str::len)
+                    js_this_prefix(&stripped[..raw.start()])
                 };
                 if this.is_some_and(|pos| {
                     self.js.get(from.file_path.as_str()).is_some_and(|scan| {
@@ -764,12 +812,18 @@ impl<'a> Calls<'a> {
                 }) {
                     continue;
                 }
+                if raw.as_str() != "this" && this.is_some() {
+                    js_this_prop = true;
+                } else if selector_prefix(&stripped[..raw.start()]) {
+                    // Only keep qualified namespace/type receivers (e.g. ns.Host.m()).
+                    // Never treat an arbitrary chained property as a bare class or local.
+                    if self.qualified_receiver(&stripped, raw) == raw.as_str() {
+                        continue;
+                    }
+                }
             }
-            // TypeScript also resolves this.field.method() through typed properties.
-            // Keep those local receivers while excluding import-name suffixes.
-            if (javascript
-                || matches!(from.language.as_str(), "TypeScript" | "Vue" | "Python")
-                    && self.bindings.contains_key(raw.as_str()))
+            if from.language == "Python"
+                && self.bindings.contains_key(raw.as_str())
                 && selector_prefix(&stripped[..raw.start()])
             {
                 continue;
@@ -849,9 +903,9 @@ impl<'a> Calls<'a> {
             }
             // A require of an object literal cannot refer to a private class
             // just because the importing alias has that class's name.
-            let required = commonjs(receiver);
+            let required = !js_this_prop && commonjs(receiver);
             if required && self.commonjs_visible(receiver, offset + raw.start()) {
-                if first((receiver, method, None), &c) {
+                if first((receiver, method, None, false), &c) {
                     object_calls.push(Site {
                         receiver,
                         method,
@@ -869,7 +923,9 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            if vars.shadows.contains_key(receiver) && kotlin_dotted(raw.start()) {
+            if js_this_prop {
+                this_dotted.insert(open);
+            } else if vars.shadows.contains_key(receiver) && kotlin_dotted(raw.start()) {
                 dotted.insert(open);
                 if this_prefix(raw.start()) {
                     this_dotted.insert(open);
@@ -878,7 +934,7 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
-                    || first((receiver, method, capture(open)), &c))
+                    || first((receiver, method, capture(open), js_this_prop), &c))
             {
                 calls.push(Site {
                     receiver,
@@ -892,7 +948,7 @@ impl<'a> Calls<'a> {
             for c in re!(r"\$(\w+)\s*\?->\s*(\w+)\s*\(").captures_iter(&stripped) {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if first((receiver, method, None), &c) {
+                if first((receiver, method, None, false), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -908,7 +964,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
-                if first((receiver, method, None), &c) {
+                if first((receiver, method, None, false), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -946,7 +1002,7 @@ impl<'a> Calls<'a> {
                     continue;
                 }
                 if (!dart && vars.shadows.contains_key(receiver))
-                    || first((receiver, method, None), &c)
+                    || first((receiver, method, None, false), &c)
                 {
                     calls.push(Site {
                         receiver,
@@ -983,7 +1039,7 @@ impl<'a> Calls<'a> {
                             resolved: false,
                         })
                     }
-                } else if first((receiver, method, None), &c) {
+                } else if first((receiver, method, None, false), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -1001,7 +1057,7 @@ impl<'a> Calls<'a> {
                 if after.starts_with('=') && !after.starts_with("==") {
                     continue;
                 }
-                if first((receiver, method, None), &c) {
+                if first((receiver, method, None, false), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -1011,23 +1067,66 @@ impl<'a> Calls<'a> {
                 }
             }
         }
+        let is_this_dotted =
+            |call: &Site<'_>| call.arg_open.is_some_and(|pos| this_dotted.contains(&pos));
+        let js_shadowed = |name: &str, open: Option<usize>| -> bool {
+            if !js_like {
+                return false;
+            }
+            if let Some(binding) = self.bindings.get(name) {
+                if binding.js_local_loader {
+                    let live = !binding.js_whole_require
+                        || open.is_some_and(|pos| {
+                            self.js
+                                .get(self.source.path.as_str())
+                                .is_some_and(|scan| scan.require_visible(name, offset + pos))
+                        });
+                    if live {
+                        return false;
+                    }
+                }
+            }
+            if from
+                .parameter_names
+                .as_deref()
+                .is_some_and(|params| params.iter().any(|p| p == name))
+            {
+                return true;
+            }
+            if let Some(pos) = open {
+                if vars.shadow_at(name, pos).is_some() {
+                    return true;
+                }
+                if self
+                    .js
+                    .get(self.source.path.as_str())
+                    .is_some_and(|scan| scan.shadows_receiver(name, offset + pos))
+                {
+                    return true;
+                }
+            }
+            false
+        };
         let send = |call: &Site<'_>, edge: Relation, emit: &mut dyn FnMut(Relation)| {
             if let Some(positions) = &positions {
-                positions.record(self, call, &edge, true);
+                positions.record(self, call, &edge, true, is_this_dotted(call));
             }
             emit(edge);
         };
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
-            if commonjs(call.receiver)
+            if (js_like
+                && (is_this_dotted(call)
+                    || vars.methods.contains_key(call.receiver)
+                    || js_shadowed(call.receiver, call.arg_open)))
+                || commonjs(call.receiver)
                 || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
                         .arg_open
                         .filter(|pos| !dotted.contains(pos))
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
-                || call.arg_open.is_some_and(|pos| this_dotted.contains(&pos))
-                    && property(call.receiver).is_some()
+                || is_this_dotted(call) && property(call.receiver).is_some()
             {
                 continue;
             }
@@ -1078,7 +1177,13 @@ impl<'a> Calls<'a> {
                 let edge = call.call(from, to, score, reason, resolution);
                 if let Some(positions) = &positions {
                     // Only the first argument list was resolved for an overload.
-                    positions.record(self, call, &edge, resolution != "type_inferred");
+                    positions.record(
+                        self,
+                        call,
+                        &edge,
+                        resolution != "type_inferred",
+                        is_this_dotted(call),
+                    );
                 }
                 emit(edge);
                 call.resolved = true;
@@ -1145,6 +1250,22 @@ impl<'a> Calls<'a> {
                     0.9,
                     "method call on this/self resolved to the enclosing type",
                 )
+            } else if js_like && is_this_dotted(call) {
+                if from.container_id.is_empty() || is_static(from) {
+                    continue;
+                }
+                let Some((declaring, Some(ty))) = idx.js_property(&from.container_id, name) else {
+                    continue;
+                };
+                let Some(owner) = self.js_property_owner(idx, declaring, ty, Some(call.method))
+                else {
+                    continue;
+                };
+                (
+                    &owner.id,
+                    0.8,
+                    "method call resolved via typed property receiver",
+                )
             } else if let Some((ty, source)) = match call.arg_open {
                 Some(pos) if this_dotted.contains(&pos) => property(name),
                 // Only a property can be the member a dotted receiver names.
@@ -1178,6 +1299,9 @@ impl<'a> Calls<'a> {
                     Source::Local => (0.85, "method call resolved via inferred receiver type"),
                 };
                 (&owner.id, score, why)
+            } else if js_shadowed(name, call.arg_open) {
+                // An untyped local or parameter hides any imported or file-level class.
+                continue;
             } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
                 (
                     &ty.id,
@@ -1357,10 +1481,9 @@ impl<'a> Calls<'a> {
         if from.language == "TypeScript" && !from.container_id.is_empty() {
             for call in &calls {
                 if call.resolved
+                    || is_this_dotted(call)
                     || self.bindings.contains_key(call.receiver)
-                    || call
-                        .arg_open
-                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                    || js_shadowed(call.receiver, call.arg_open)
                 {
                     continue;
                 }
@@ -1433,7 +1556,13 @@ impl<'a> Calls<'a> {
             );
         for call in calls
             .iter()
-            .filter(|call| !commonjs(call.receiver))
+            .filter(|call| {
+                !(js_like
+                    && (is_this_dotted(call)
+                        || vars.methods.contains_key(call.receiver)
+                        || js_shadowed(call.receiver, call.arg_open)))
+                    && !commonjs(call.receiver)
+            })
             .chain(&object_calls)
             .filter(|_| imports_enabled)
         {
@@ -1913,5 +2042,7 @@ mod tests {
 mod declared_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod js_property_tests;
 #[cfg(test)]
 mod kotlin_tests;

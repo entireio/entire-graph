@@ -1,0 +1,1118 @@
+//! Regression tests for TypeScript and JavaScript properties named like
+//! classes. A property whose name matches a class must resolve `this.<Prop>`
+//! calls through the property's type without capturing bare calls on the
+//! class, while local variables and parameters named like a class shadow the
+//! class in their own scope.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn infer_language(path: &str) -> &'static str {
+    match path.rsplit('.').next() {
+        Some("ts" | "tsx" | "mts" | "cts") => "TypeScript",
+        Some("js" | "jsx" | "mjs" | "cjs") => "JavaScript",
+        other => panic!("unexpected test file extension: {other:?} ({path})"),
+    }
+}
+
+/// Resolve `CALLS` edges for `sources` under `full` (`true` = full profile,
+/// `false` = fast profile), returning both per-caller target sets and the
+/// deduplicated `(from, to, resolution)` list.
+fn resolve_calls(
+    sources: &[(&str, &str)],
+    full: bool,
+) -> (
+    BTreeMap<String, BTreeSet<String>>,
+    Vec<(String, String, String)>,
+) {
+    let files = sources
+        .iter()
+        .map(|&(path, text)| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: infer_language(path).into(),
+            content: text.into(),
+            ..Default::default()
+        })
+        .collect();
+    let mut inv = Inventory {
+        files,
+        full,
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.as_str(), s.qualified_name.as_str()))
+        .collect::<HashMap<_, _>>();
+    let mut seen = HashSet::new();
+    let mut by_caller: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut detailed = Vec::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" && seen.insert(crate::edge_key(&r)) {
+            let from = symbols
+                .get(r.from_id.as_str())
+                .copied()
+                .unwrap_or(r.from_id.as_str())
+                .to_owned();
+            let to = symbols
+                .get(r.to_id.as_str())
+                .copied()
+                .unwrap_or(r.to_id.as_str())
+                .to_owned();
+            by_caller
+                .entry(from.clone())
+                .or_default()
+                .insert(to.clone());
+            detailed.push((from, to, r.resolution));
+        }
+    });
+    (by_caller, detailed)
+}
+
+fn calls_full(sources: &[(&str, &str)]) -> BTreeMap<String, BTreeSet<String>> {
+    resolve_calls(sources, true).0
+}
+
+fn assert_calls(by_caller: &BTreeMap<String, BTreeSet<String>>, caller: &str, expected: &[&str]) {
+    let actual: BTreeSet<&str> = by_caller
+        .get(caller)
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let wanted: BTreeSet<&str> = expected.iter().copied().collect();
+    assert_eq!(actual, wanted, "CALLS from {caller}; all={by_caller:?}");
+}
+
+const TS_ROOM: &str = r#"
+export class GameRoom {
+    endGame() {}
+}
+export class Host {
+    static endGame() {}
+}
+"#;
+
+#[test]
+fn typescript_property_named_like_class_does_not_capture_static_call() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "svc.ts",
+            r#"
+import { GameRoom, Host } from './room';
+
+class Svc {
+    constructor(
+        private Host: GameRoom,
+        private host: GameRoom,
+        private Any: any,
+    ) {}
+
+    direct() {
+        Host.endGame();
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    lower() {
+        this.host.endGame();
+    }
+
+    anyCall() {
+        this.Any.endGame();
+    }
+
+    both() {
+        Host.endGame();
+        this.Host.endGame();
+    }
+}
+
+class CtorBare {
+    constructor(private Host: GameRoom) {
+        Host.endGame();
+    }
+}
+
+class CtorThis {
+    constructor(private Host: GameRoom) {
+        this.Host.endGame();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "Svc.direct", &["Host.endGame"]);
+    assert_calls(&calls, "Svc.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.lower", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.anyCall", &[]);
+    assert_calls(&calls, "Svc.both", &["GameRoom.endGame", "Host.endGame"]);
+    assert_calls(&calls, "CtorBare.constructor", &["GameRoom.endGame"]);
+    assert_calls(&calls, "CtorThis.constructor", &["GameRoom.endGame"]);
+}
+
+#[test]
+fn typescript_property_declaration_forms_and_modifiers() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "forms.ts",
+            r#"
+import { GameRoom, Host } from './room';
+
+class PlainField {
+    Host: GameRoom;
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
+class OptionalField {
+    Host?: GameRoom;
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
+class InitializedField {
+    Host = new GameRoom();
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
+class InjectedField {
+    Host = inject(GameRoom);
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
+class PublicParam {
+    constructor(public Host: GameRoom) {}
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
+class ProtectedParam {
+    constructor(protected Host: GameRoom) {}
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
+class ReadonlyParam {
+    constructor(readonly Host: GameRoom) {}
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
+class BaseWithAny {
+    Host: any;
+}
+
+class OverrideParam extends BaseWithAny {
+    constructor(override Host: GameRoom) {
+        super();
+    }
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+"#,
+        ),
+    ]);
+
+    for cls in [
+        "PlainField",
+        "OptionalField",
+        "InitializedField",
+        "InjectedField",
+        "PublicParam",
+        "ProtectedParam",
+        "ReadonlyParam",
+        "OverrideParam",
+    ] {
+        assert_calls(&calls, &format!("{cls}.disconnect"), &["GameRoom.endGame"]);
+        assert_calls(&calls, &format!("{cls}.direct"), &["Host.endGame"]);
+    }
+}
+
+#[test]
+fn typescript_inherited_sibling_unimported_optional_and_negative_receivers() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "base.ts",
+            r#"
+import { GameRoom } from './room';
+
+export class Base {
+    protected Host: GameRoom;
+}
+"#,
+        ),
+        (
+            "sub.ts",
+            r#"
+import { Host } from './room';
+import { Base } from './base';
+
+class Sub extends Base {
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+"#,
+        ),
+        (
+            "svc.ts",
+            r#"
+import { GameRoom, Host } from './room';
+
+class Svc {
+    constructor(private Host: GameRoom) {}
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+
+    optThis() {
+        this?.Host.endGame();
+    }
+
+    dynamicThis() {
+        (function () {
+            this.Host.endGame();
+        })();
+    }
+
+    arrowThis() {
+        (() => {
+            this.Host.endGame();
+        })();
+    }
+
+    chainedUntyped(other: any) {
+        other.Host.endGame();
+    }
+}
+
+class Other {
+    direct() {
+        Host.endGame();
+    }
+
+    missingProp() {
+        this.Host.endGame();
+    }
+}
+
+class AnyHostProp {
+    constructor(private Host: any) {}
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+
+function topDirect() {
+    Host.endGame();
+}
+"#,
+        ),
+        (
+            "unimported_host.ts",
+            r#"
+import { GameRoom } from './room';
+
+class OnlyRoom {
+    constructor(private Host: GameRoom) {}
+
+    disconnect() {
+        this.Host.endGame();
+    }
+}
+
+class OnlyRoomAny {
+    constructor(private Host: any) {}
+
+    disconnect() {
+        this.Host.endGame();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "Sub.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Sub.direct", &["Host.endGame"]);
+
+    assert_calls(&calls, "Svc.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.direct", &["Host.endGame"]);
+    assert_calls(&calls, "Svc.optThis", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.dynamicThis", &[]);
+    assert_calls(&calls, "Svc.arrowThis", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Svc.chainedUntyped", &[]);
+
+    assert_calls(&calls, "Other.direct", &["Host.endGame"]);
+    assert_calls(&calls, "Other.missingProp", &[]);
+    assert_calls(&calls, "topDirect", &["Host.endGame"]);
+
+    assert_calls(&calls, "AnyHostProp.disconnect", &[]);
+    assert_calls(&calls, "AnyHostProp.direct", &["Host.endGame"]);
+
+    assert_calls(&calls, "OnlyRoom.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "OnlyRoomAny.disconnect", &[]);
+}
+
+#[test]
+fn typescript_local_parameter_shadowing_and_getters() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "shadow.ts",
+            r#"
+import { GameRoom, Host } from './room';
+
+class Shadows {
+    localNew() {
+        const Host = new GameRoom();
+        Host.endGame();
+    }
+
+    localAnnotated(source: any) {
+        const Host: GameRoom = source;
+        Host.endGame();
+    }
+
+    paramShadow(Host: GameRoom) {
+        Host.endGame();
+    }
+
+    paramAny(Host: any) {
+        Host.endGame();
+    }
+
+    localAny(x: any) {
+        const Host: any = x;
+        Host.endGame();
+    }
+
+    localUntyped(x: any) {
+        const Host = x;
+        Host.endGame();
+    }
+
+    control() {
+        Host.endGame();
+    }
+}
+
+class TypedGetterSvc {
+    private host: GameRoom;
+
+    get Host(): GameRoom {
+        return this.host;
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+
+class InferredGetterSvc {
+    get Host() {
+        return new GameRoom();
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    direct() {
+        Host.endGame();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "Shadows.localNew", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Shadows.localAnnotated", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Shadows.paramShadow", &["GameRoom.endGame"]);
+    assert_calls(&calls, "Shadows.paramAny", &[]);
+    assert_calls(&calls, "Shadows.localAny", &[]);
+    assert_calls(&calls, "Shadows.localUntyped", &[]);
+    assert_calls(&calls, "Shadows.control", &["Host.endGame"]);
+
+    assert_calls(&calls, "TypedGetterSvc.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "TypedGetterSvc.direct", &["Host.endGame"]);
+    assert_calls(
+        &calls,
+        "InferredGetterSvc.disconnect",
+        &["GameRoom.endGame"],
+    );
+    assert_calls(&calls, "InferredGetterSvc.direct", &["Host.endGame"]);
+}
+
+#[test]
+fn tsx_property_named_like_class_and_shadowing() {
+    let calls = calls_full(&[
+        ("room.ts", TS_ROOM),
+        (
+            "svc.tsx",
+            r#"
+import { GameRoom, Host } from './room';
+
+class CtorPropView {
+    constructor(private Host: GameRoom, private Any: any) {}
+
+    direct() {
+        Host.endGame();
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    anyCall() {
+        this.Any.endGame();
+    }
+
+    paramShadow(Host: GameRoom) {
+        Host.endGame();
+    }
+
+    localShadow() {
+        const Host = new GameRoom();
+        Host.endGame();
+    }
+
+    paramAny(Host: any) {
+        Host.endGame();
+    }
+
+    localAny(x: any) {
+        const Host: any = x;
+        Host.endGame();
+    }
+
+    render() {
+        return <div />;
+    }
+}
+
+class FieldView {
+    Host: GameRoom;
+
+    direct() {
+        Host.endGame();
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    render() {
+        return <span />;
+    }
+}
+
+class GetterView {
+    private host: GameRoom;
+
+    get Host(): GameRoom {
+        return this.host;
+    }
+
+    direct() {
+        Host.endGame();
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    render() {
+        return <section />;
+    }
+}
+
+class AnyHostView {
+    constructor(private Host: any) {}
+
+    direct() {
+        Host.endGame();
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    render() {
+        return <p />;
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "CtorPropView.direct", &["Host.endGame"]);
+    assert_calls(&calls, "CtorPropView.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&calls, "CtorPropView.anyCall", &[]);
+    assert_calls(&calls, "CtorPropView.paramShadow", &["GameRoom.endGame"]);
+    assert_calls(&calls, "CtorPropView.localShadow", &["GameRoom.endGame"]);
+    assert_calls(&calls, "CtorPropView.paramAny", &[]);
+    assert_calls(&calls, "CtorPropView.localAny", &[]);
+
+    assert_calls(&calls, "FieldView.direct", &["Host.endGame"]);
+    assert_calls(&calls, "FieldView.disconnect", &["GameRoom.endGame"]);
+
+    assert_calls(&calls, "GetterView.direct", &["Host.endGame"]);
+    assert_calls(&calls, "GetterView.disconnect", &["GameRoom.endGame"]);
+
+    assert_calls(&calls, "AnyHostView.direct", &["Host.endGame"]);
+    assert_calls(&calls, "AnyHostView.disconnect", &[]);
+}
+
+#[test]
+fn javascript_property_named_like_class_core_and_distinct_class_hijack() {
+    let same_class = calls_full(&[
+        (
+            "repo.js",
+            r#"
+export class Repo {
+    save() {}
+    static staticSave() {}
+}
+"#,
+        ),
+        (
+            "u.js",
+            r#"
+import { Repo } from './repo.js';
+
+class U {
+    constructor() {
+        this.Repo = new Repo();
+        this.repo = new Repo();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.staticSave();
+    }
+
+    lower() {
+        this.repo.save();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&same_class, "U.go", &["Repo.save"]);
+    assert_calls(&same_class, "U.st", &["Repo.staticSave"]);
+    assert_calls(&same_class, "U.lower", &["Repo.save"]);
+
+    let distinct = calls_full(&[
+        (
+            "repo.js",
+            r#"
+export class Repo {
+    static save() {}
+}
+"#,
+        ),
+        (
+            "other.js",
+            r#"
+export class OtherRepo {
+    save() {}
+}
+"#,
+        ),
+        (
+            "u.js",
+            r#"
+import { Repo } from './repo.js';
+import { OtherRepo } from './other.js';
+
+class U {
+    constructor() {
+        this.Repo = new OtherRepo();
+        Repo.save();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+
+    both() {
+        Repo.save();
+        this.Repo.save();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&distinct, "U.constructor", &["Repo.save"]);
+    assert_calls(&distinct, "U.go", &["OtherRepo.save"]);
+    assert_calls(&distinct, "U.st", &["Repo.save"]);
+    assert_calls(&distinct, "U.both", &["OtherRepo.save", "Repo.save"]);
+}
+
+#[test]
+fn javascript_fields_getters_shadowing_and_negative_cases() {
+    let calls = calls_full(&[
+        (
+            "repo.js",
+            r#"
+export class Repo {
+    static save() {}
+    static staticSave() {}
+}
+"#,
+        ),
+        (
+            "other.js",
+            r#"
+export class OtherRepo {
+    save() {}
+}
+"#,
+        ),
+        (
+            "shapes.js",
+            r#"
+import { Repo } from './repo.js';
+import { OtherRepo } from './other.js';
+
+class FieldClass {
+    Repo = new OtherRepo();
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+}
+
+class GetterClass {
+    get Repo() {
+        return new OtherRepo();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+}
+
+class ShadowClass {
+    localShadow() {
+        const Repo = new OtherRepo();
+        Repo.save();
+    }
+
+    localUnknown() {
+        const Repo = getSomething();
+        Repo.save();
+    }
+
+    paramShadow(Repo) {
+        Repo.save();
+    }
+
+    control() {
+        Repo.save();
+    }
+}
+
+function fnParamShadow(Repo) {
+    Repo.save();
+}
+
+function fnControl() {
+    Repo.save();
+}
+
+class UnknownProps {
+    constructor() {
+        this.Unknown = getSomething();
+        this.Repo = getSomething();
+    }
+
+    useUnknown() {
+        this.Unknown.save();
+    }
+
+    useRepo() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.staticSave();
+    }
+}
+
+class Conflicting {
+    constructor() {
+        this.Repo = new Repo();
+    }
+
+    swap() {
+        this.Repo = new OtherRepo();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+}
+
+class NestedFunctionNoPollute {
+    setup() {
+        (function () {
+            this.Repo = new OtherRepo();
+        })();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+}
+
+class NestedFunctionPreservesRealProp {
+    constructor() {
+        this.Repo = new OtherRepo();
+    }
+
+    setup() {
+        (function () {
+            this.Repo = new Repo();
+        })();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    dynamicThis() {
+        (function () {
+            this.Repo.save();
+        })();
+    }
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "FieldClass.go", &["OtherRepo.save"]);
+    assert_calls(&calls, "FieldClass.st", &["Repo.save"]);
+
+    assert_calls(&calls, "GetterClass.go", &["OtherRepo.save"]);
+    assert_calls(&calls, "GetterClass.st", &["Repo.save"]);
+
+    assert_calls(&calls, "ShadowClass.localShadow", &["OtherRepo.save"]);
+    assert_calls(&calls, "ShadowClass.localUnknown", &[]);
+    assert_calls(&calls, "ShadowClass.paramShadow", &[]);
+    assert_calls(&calls, "ShadowClass.control", &["Repo.save"]);
+    assert_calls(&calls, "fnParamShadow", &[]);
+    assert_calls(&calls, "fnControl", &["Repo.save"]);
+
+    assert_calls(&calls, "UnknownProps.useUnknown", &[]);
+    assert_calls(&calls, "UnknownProps.useRepo", &[]);
+    assert_calls(&calls, "UnknownProps.st", &["Repo.staticSave"]);
+
+    assert_calls(&calls, "Conflicting.go", &[]);
+    assert_calls(&calls, "Conflicting.st", &["Repo.save"]);
+
+    assert_calls(&calls, "NestedFunctionNoPollute.go", &[]);
+    assert_calls(&calls, "NestedFunctionNoPollute.st", &["Repo.save"]);
+
+    assert_calls(
+        &calls,
+        "NestedFunctionPreservesRealProp.go",
+        &["OtherRepo.save"],
+    );
+    assert_calls(&calls, "NestedFunctionPreservesRealProp.dynamicThis", &[]);
+}
+
+#[test]
+fn mjs_property_named_like_class_and_shadowing() {
+    let calls = calls_full(&[
+        (
+            "repo.mjs",
+            r#"
+export class Repo {
+    static save() {}
+    static staticSave() {}
+}
+"#,
+        ),
+        (
+            "other.mjs",
+            r#"
+export class OtherRepo {
+    save() {}
+}
+"#,
+        ),
+        (
+            "u.mjs",
+            r#"
+import { Repo } from './repo.mjs';
+import { OtherRepo } from './other.mjs';
+
+class U {
+    constructor() {
+        this.Repo = new OtherRepo();
+        this.repo = new OtherRepo();
+        Repo.save();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+
+    st2() {
+        Repo.staticSave();
+    }
+
+    lower() {
+        this.repo.save();
+    }
+}
+
+class FieldMjs {
+    Repo = new OtherRepo();
+    go() { this.Repo.save(); }
+    st() { Repo.save(); }
+}
+
+class GetterMjs {
+    get Repo() { return new OtherRepo(); }
+    go() { this.Repo.save(); }
+    st() { Repo.save(); }
+}
+
+class ShadowMjs {
+    localShadow() {
+        const Repo = new OtherRepo();
+        Repo.save();
+    }
+
+    paramShadow(Repo) {
+        Repo.save();
+    }
+}
+
+class NegativeMjs {
+    constructor() {
+        this.Repo = getSomething();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+}
+
+class ConflictingMjs {
+    constructor() {
+        this.Repo = new Repo();
+    }
+
+    swap() {
+        this.Repo = new OtherRepo();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+}
+
+function topParam(Repo) {
+    Repo.save();
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&calls, "U.constructor", &["Repo.save"]);
+    assert_calls(&calls, "U.go", &["OtherRepo.save"]);
+    assert_calls(&calls, "U.st", &["Repo.save"]);
+    assert_calls(&calls, "U.st2", &["Repo.staticSave"]);
+    assert_calls(&calls, "U.lower", &["OtherRepo.save"]);
+
+    assert_calls(&calls, "FieldMjs.go", &["OtherRepo.save"]);
+    assert_calls(&calls, "FieldMjs.st", &["Repo.save"]);
+
+    assert_calls(&calls, "GetterMjs.go", &["OtherRepo.save"]);
+    assert_calls(&calls, "GetterMjs.st", &["Repo.save"]);
+
+    assert_calls(&calls, "ShadowMjs.localShadow", &["OtherRepo.save"]);
+    assert_calls(&calls, "ShadowMjs.paramShadow", &[]);
+
+    assert_calls(&calls, "NegativeMjs.go", &[]);
+    assert_calls(&calls, "NegativeMjs.st", &["Repo.save"]);
+
+    assert_calls(&calls, "ConflictingMjs.go", &[]);
+    assert_calls(&calls, "topParam", &[]);
+}
+
+#[test]
+fn fast_profile_omits_inferred_property_calls_while_full_resolves_them() {
+    let ts_sources = [
+        ("room.ts", TS_ROOM),
+        (
+            "svc.ts",
+            r#"
+import { GameRoom, Host } from './room';
+
+class Svc {
+    constructor(
+        private Host: GameRoom,
+        private host: GameRoom,
+        private Any: any,
+    ) {}
+
+    direct() {
+        Host.endGame();
+    }
+
+    disconnect() {
+        this.Host.endGame();
+    }
+
+    lower() {
+        this.host.endGame();
+    }
+
+    anyCall() {
+        this.Any.endGame();
+    }
+}
+"#,
+        ),
+    ];
+
+    let (ts_fast, ts_fast_edges) = resolve_calls(&ts_sources, false);
+    assert!(
+        !ts_fast_edges.iter().any(|(_, _, r)| r == "type_inferred"),
+        "fast TS profile emitted inferred edges: {ts_fast_edges:?}"
+    );
+    assert_calls(&ts_fast, "Svc.disconnect", &[]);
+    assert_calls(&ts_fast, "Svc.lower", &[]);
+    assert_calls(&ts_fast, "Svc.anyCall", &[]);
+
+    let (ts_full, _) = resolve_calls(&ts_sources, true);
+    assert_calls(&ts_full, "Svc.direct", &["Host.endGame"]);
+    assert_calls(&ts_full, "Svc.disconnect", &["GameRoom.endGame"]);
+    assert_calls(&ts_full, "Svc.lower", &["GameRoom.endGame"]);
+    assert_calls(&ts_full, "Svc.anyCall", &[]);
+
+    let js_sources = [
+        (
+            "repo.js",
+            r#"
+export class Repo {
+    static save() {}
+}
+"#,
+        ),
+        (
+            "other.js",
+            r#"
+export class OtherRepo {
+    save() {}
+}
+"#,
+        ),
+        (
+            "u.js",
+            r#"
+import { Repo } from './repo.js';
+import { OtherRepo } from './other.js';
+
+class U {
+    constructor() {
+        this.Repo = new OtherRepo();
+        this.repo = new OtherRepo();
+    }
+
+    go() {
+        this.Repo.save();
+    }
+
+    st() {
+        Repo.save();
+    }
+
+    lower() {
+        this.repo.save();
+    }
+}
+"#,
+        ),
+    ];
+
+    let (js_fast, js_fast_edges) = resolve_calls(&js_sources, false);
+    assert!(
+        !js_fast_edges.iter().any(|(_, _, r)| r == "type_inferred"),
+        "fast JS profile emitted inferred edges: {js_fast_edges:?}"
+    );
+    assert_calls(&js_fast, "U.go", &[]);
+    assert_calls(&js_fast, "U.lower", &[]);
+
+    let (js_full, _) = resolve_calls(&js_sources, true);
+    assert_calls(&js_full, "U.go", &["OtherRepo.save"]);
+    assert_calls(&js_full, "U.st", &["Repo.save"]);
+    assert_calls(&js_full, "U.lower", &["OtherRepo.save"]);
+}

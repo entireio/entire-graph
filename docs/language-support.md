@@ -131,6 +131,19 @@ config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 
+With the default Rust engine, full-profile receiver call resolution in
+TypeScript and JavaScript (including `.tsx` and `.mjs`) distinguishes bare
+identifier calls (`Host.endGame()`) from property calls on `this`
+(`this.Host.endGame()`). A bare identifier resolves only through locals,
+parameters, imports and module-level declarations (including classes), never
+through a `this` property of the same name. A `this.<name>.method()` call
+resolves through the property type on the enclosing class or an inherited base
+class regardless of `<name>`'s capitalisation, covering TypeScript constructor
+parameter properties (`public`, `protected`, `private`, `readonly`,
+`override`), declared fields, `this.<name> = ...` assignments and getters.
+When a `this.<name>` property or a shadowing local or parameter has an
+unknown, `any` or conflicting type, no `CALLS` edge is emitted.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure

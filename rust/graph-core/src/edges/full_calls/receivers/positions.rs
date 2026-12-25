@@ -10,7 +10,7 @@ struct Occurrence {
     open: usize,
 }
 
-type Key<'a> = (&'a str, &'a str, Option<&'a str>);
+type Key<'a> = (&'a str, &'a str, Option<&'a str>, bool);
 
 pub(super) struct Positions<'a, 's> {
     output: &'a scip::Sites<'s>,
@@ -53,6 +53,7 @@ impl<'a, 's> Positions<'a, 's> {
         site: &Site<'_>,
         edge: &Relation,
         grouped: bool,
+        this_dotted: bool,
     ) {
         // A Site borrows the exact matched method in the byte-preserving
         // block. Other passes may synthesize methods in a different buffer.
@@ -77,7 +78,7 @@ impl<'a, 's> Positions<'a, 's> {
         }];
         let group = self
             .groups
-            .get(&(site.receiver, site.method, capture))
+            .get(&(site.receiver, site.method, capture, this_dotted))
             .filter(|positions| grouped && positions[0].method == method)
             .map_or(single.as_slice(), Vec::as_slice);
         let imported = edge.resolution == "import_resolved" || edge.target_kind == "external";

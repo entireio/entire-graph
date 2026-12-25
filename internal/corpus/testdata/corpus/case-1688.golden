@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=7 relations=25 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=7 relations=24 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "cache.ts" TypeScript
 file "ext.ts" TypeScript
@@ -15,7 +15,6 @@ symbol TypeScript:use.ts:function:build 3-3 "function build(): Cache"
 symbol TypeScript:use.ts:function:aliased 4-4 "function aliased(): Cache"
 CALLS TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create exact 0.82 file/symbol
 CALLS TypeScript:ext.ts:function:extBuild -> external:symbol:lru-external.create import_external 0.78 external/external
-CALLS TypeScript:shadow.ts:function:shadowed -> TypeScript:cache.ts:method:Cache.create name_only 0.66 module/symbol
 CALLS TypeScript:use.ts:function:aliased -> TypeScript:cache.ts:method:Cache.create import_resolved 0.84 module/symbol
 CALLS TypeScript:use.ts:function:build -> TypeScript:cache.ts:method:Cache.create type_inferred 0.82 module/symbol
 CONSTRUCTS TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.92 file/symbol
@@ -38,4 +37,4 @@ USES_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:C
 USES_TYPE TypeScript:shadow.ts:function:shadowed -> TypeScript:cache.ts:class:Cache name_only 0.75 module/symbol
 USES_TYPE TypeScript:use.ts:function:aliased -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:build -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
-records sha256 16efbdfc48c7c0e7eaeccb172fcd4c7bdceb5b65b95a2d37afba63934b6346ef
+records sha256 8df363b57bdac4c4c3107be108d5f1ecda08a512af47ea67196585491dbbab88

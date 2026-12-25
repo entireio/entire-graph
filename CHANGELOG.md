@@ -250,6 +250,16 @@ auto-generated notes on
 
 ### Fixed
 
+- In TypeScript and JavaScript (including `.tsx` and `.mjs`), a `this`
+  property named like a class no longer captures bare calls on that class:
+  `Host.endGame()` resolves only through locals, parameters, imports and
+  module-level declarations, never a `this` property. Calls on `this.<name>`
+  resolve through the enclosing or inherited class's property type regardless
+  of capitalisation across constructor parameter properties, declared fields,
+  `this.<name> = ...` assignments and getters, and emit no `CALLS` edge when
+  the property or a shadowing local or parameter has an unknown, `any` or
+  conflicting type.
+
 - Terraform `RESOURCE_DEPENDS_ON` edges stay inside the module directory
   that declares their target. `var.cidr` in one module no longer binds to a
   variable of the same name in another, and a resource reference no longer

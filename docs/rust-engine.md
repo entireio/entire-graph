@@ -76,9 +76,17 @@ types. The Go fallback can report syntax errors for these inputs.
 Rust infers receiver types in the full profile. Calls through declared fields, constructors, parameters, imports and
 returned values can have different targets and evidence. Rust marks those
 edges `type_inferred` and omits a Rust method call when the returned receiver
-is unknown and the only evidence is a unique method name. The Go engine keeps
-its existing behavior. Inspect differences against the
-[receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs)
+is unknown and the only evidence is a unique method name. In TypeScript and
+JavaScript (including `.tsx` and `.mjs`), bare receiver calls (`Host.endGame()`)
+resolve only through locals, parameters, imports and module-level declarations
+and never through a `this` property of the same name, while `this.<property>`
+calls resolve through enclosing or inherited property types regardless of
+capitalisation (constructor parameter properties, declared fields,
+`this.<property> = ...` assignments and getters) and emit no `CALLS` edge when
+a property or shadowing local or parameter has an unknown, `any` or conflicting
+type. The Go engine keeps its existing behavior. Inspect differences against the
+[receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs),
+the [TypeScript and JavaScript property receiver tests](../rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs)
 and the host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and
 `TestRustTokioStyleBlockingSpawnEdges`. Worker-order tests compare complete Rust streams against the checked-in fixtures.
 

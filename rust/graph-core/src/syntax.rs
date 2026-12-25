@@ -16,6 +16,7 @@ pub(crate) mod go_values;
 mod groovy;
 mod hcl;
 mod js_parameters;
+pub(crate) mod js_properties;
 pub(crate) mod kotlin_members;
 mod parameters;
 mod reparse;
