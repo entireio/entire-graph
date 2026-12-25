@@ -1429,6 +1429,14 @@ mod tests {
             .iter()
             .map(|p| p.as_str().unwrap())
             .collect();
+        // {P}: a credential value with no credential shape.
+        let plain: String = cases["plain_secret_parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        assert!(!plain.is_empty() && !secret_text(plain.as_bytes()));
         let bindings = cases["bindings"].as_array().unwrap();
         assert!(!bindings.is_empty());
         for case in bindings {
@@ -1439,7 +1447,11 @@ mod tests {
             if case["lang"] == "YAML" || case["lang"] == "" {
                 continue;
             }
-            let source = case["source"].as_str().unwrap().replace("{S}", &secret);
+            let source = case["source"]
+                .as_str()
+                .unwrap()
+                .replace("{S}", &secret)
+                .replace("{P}", &plain);
             // An encoded case goes through the engine's own decoder first.
             let bytes = match case["encoding"].as_str() {
                 Some("utf-16le") => {
@@ -1467,7 +1479,7 @@ mod tests {
                 .collect();
             let all = all.join("\n");
             assert!(
-                !all.contains(&secret),
+                !all.contains(&secret) && !all.contains(&plain),
                 "{name}: the secret survives in a signature"
             );
             // Keep strings are checked where records show defaults.

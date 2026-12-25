@@ -391,6 +391,7 @@ func TestSharedBindingCases(t *testing.T) {
 	}
 	var cases struct {
 		SecretParts []string `json:"secret_parts"`
+		PlainParts  []string `json:"plain_secret_parts"`
 		Bindings    []struct {
 			Name     string   `json:"name"`
 			File     string   `json:"file"`
@@ -405,11 +406,14 @@ func TestSharedBindingCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strings.Join(cases.SecretParts, "")
-	if len(cases.Bindings) == 0 || len(cases.SecretLines) == 0 {
-		t.Fatal("empty binding or line table")
+	// {P} is a credential value with no credential shape: only the rule
+	// masks it, never its look.
+	plain := strings.Join(cases.PlainParts, "")
+	if len(cases.Bindings) == 0 || len(cases.SecretLines) == 0 || plain == "" || SecretText(plain) {
+		t.Fatal("empty binding or line table, or a plain secret with a credential's shape")
 	}
 	for _, testCase := range cases.Bindings {
-		text := strings.ReplaceAll(testCase.Source, "{S}", secret)
+		text := strings.ReplaceAll(strings.ReplaceAll(testCase.Source, "{S}", secret), "{P}", plain)
 		if testCase.Encoding != "" {
 			decoded, err := sem.DecodeSource(encodeCase(text, testCase.Encoding))
 			if err != nil {
@@ -418,7 +422,7 @@ func TestSharedBindingCases(t *testing.T) {
 			text = string(decoded)
 		}
 		got, _ := SourceIn(testCase.File, text)
-		if strings.Contains(got, secret) {
+		if strings.Contains(got, secret) || strings.Contains(got, plain) {
 			t.Errorf("%s: the secret survives in quoted source", testCase.Name)
 		}
 		for _, keep := range testCase.Keep {

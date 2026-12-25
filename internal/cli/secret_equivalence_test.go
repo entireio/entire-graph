@@ -33,6 +33,7 @@ func TestRedactionEnginesAgree(t *testing.T) {
 	}
 	var cases struct {
 		SecretParts []string `json:"secret_parts"`
+		PlainParts  []string `json:"plain_secret_parts"`
 		Bindings    []struct {
 			Name     string `json:"name"`
 			Lang     string `json:"lang"`
@@ -45,6 +46,7 @@ func TestRedactionEnginesAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strings.Join(cases.SecretParts, "")
+	plain := strings.Join(cases.PlainParts, "")
 
 	type row struct{ name, path, source, encoding string }
 	var rows []row
@@ -55,7 +57,7 @@ func TestRedactionEnginesAgree(t *testing.T) {
 			continue
 		}
 		path := fmt.Sprintf("rows/%03d%s", i, filepath.Ext(binding.File))
-		rows = append(rows, row{binding.Name, path, strings.ReplaceAll(binding.Source, "{S}", secret), binding.Encoding})
+		rows = append(rows, row{binding.Name, path, strings.ReplaceAll(strings.ReplaceAll(binding.Source, "{S}", secret), "{P}", plain), binding.Encoding})
 	}
 	url := func(gap string) string {
 		return `"postgres` + `://app:"` + gap + `"` + secret + `@db.example.invalid/x"`
@@ -145,7 +147,7 @@ func TestRedactionEnginesAgree(t *testing.T) {
 			}
 		}
 		for _, signature := range signatures[r.path] {
-			if strings.Contains(signature, secret) {
+			if strings.Contains(signature, secret) || plain != "" && strings.Contains(signature, plain) {
 				t.Errorf("%s: the record shows the secret: %s", r.name, signature)
 			}
 			// A signature the engine composes (password : string) quotes no

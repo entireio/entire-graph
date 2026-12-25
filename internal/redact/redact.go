@@ -65,9 +65,25 @@ func SecretName(name string) bool {
 
 // SecretText reports whether text holds a credential by shape: a URL whose
 // user information carries a password, a scheme-less DSN (user:pass@host) at
-// its start, or a token in a known provider format.
+// its start, after a quote or at a line start, or a token in a known
+// provider format.
 func SecretText(text string) bool {
-	return urlPassword(text) || dsnAt(text) || providerToken(text)
+	return urlPassword(text) || dsnIn(text) || providerToken(text)
+}
+
+// dsnIn finds a scheme-less DSN at the start of text, after a quote inside
+// it ('{"dsn":"app:…@tcp(db)/x"}'), or at the start of one of its lines past
+// the indentation, as the Rust engine's secrets::dsn does.
+func dsnIn(text string) bool {
+	if dsnAt(text) {
+		return true
+	}
+	for i := 0; i < len(text); i++ {
+		if strings.IndexByte("\"'`\n", text[i]) >= 0 && dsnAt(strings.TrimLeft(text[i+1:], " \t")) {
+			return true
+		}
+	}
+	return false
 }
 
 // urlPassword finds scheme://user:password@host anywhere in text. The
@@ -1202,7 +1218,7 @@ func fallbackName(text string, i int) (string, bool) {
 	prefix := strings.TrimRight(text[max(0, i-maxBinding):i], " \t\r\n")
 	for _, operator := range []string{"||", "??", " or"} {
 		if left, ok := strings.CutSuffix(prefix, operator); ok {
-			return readName(left)
+			return readBehind(left)
 		}
 	}
 	if head, ok := strings.CutSuffix(prefix, "="); ok {
@@ -1224,6 +1240,57 @@ func fallbackName(text string, i int) (string, bool) {
 	}
 	first, _, _ := strings.Cut(args[open+1:], ",")
 	return quotedContent(first)
+}
+
+// readBehind returns the name of a credential read among the operands of a
+// ||, ?? or or chain ending at the end of left, past any other operands, as
+// readAhead does forward: os.getenv("DB_PASSWORD") or cfg or "…", across
+// lines as well. With no credential read it returns the nearest read's name.
+func readBehind(left string) (string, bool) {
+	nearest, found := "", false
+	for {
+		left = strings.TrimRight(left, " \t\r\n")
+		if left == "" {
+			return nearest, found
+		}
+		start := len(left)
+		if quote := left[len(left)-1]; strings.IndexByte("\"'`", quote) >= 0 {
+			// A literal operand.
+			start = strings.LastIndexByte(left[:len(left)-1], quote)
+			if start < 0 {
+				return nearest, found
+			}
+		} else {
+			if quote == ')' || quote == ']' {
+				if start = matchOpen(left[:len(left)-1]); start < 0 {
+					return nearest, found
+				}
+			}
+			for start > 0 && (isAlnum(left[start-1]) || strings.IndexByte("_$.", left[start-1]) >= 0 || left[start-1] >= utf8.RuneSelf) {
+				start--
+			}
+			if start == len(left) {
+				return nearest, found
+			}
+			if name, ok := readName(left[start:]); ok {
+				if SecretName(name) {
+					return name, true
+				}
+				if !found {
+					nearest, found = name, true
+				}
+			}
+		}
+		left = strings.TrimRight(left[:start], " \t\r\n")
+		switch {
+		case strings.HasSuffix(left, "||"), strings.HasSuffix(left, "??"):
+			left = left[:len(left)-2]
+		case strings.HasSuffix(left, "or") && len(left) > 2 && isSpace(left[len(left)-3]):
+			left = left[:len(left)-2]
+		default:
+			return nearest, found
+		}
+	}
 }
 
 // readAhead returns the name of a credential read that follows the literal
