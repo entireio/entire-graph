@@ -945,24 +945,27 @@ pub(crate) fn resolve_masked_with_sites(
             continue;
         }
         let mut top = String::from_utf8(top).unwrap();
-        if js(&f.language) {
-            let sig = re!(
+        // Declaration lines without a symbol to mask them. The receiver pass
+        // reads file offsets, so it always sees them blanked in place.
+        let stubs = if js(&f.language) {
+            Some(re!(
                 r"(?m)^[ \t\r]*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};\n]*\)\s*:\s*[^{};\n]+;?\s*$"
-            );
-            top = if sites.is_some() {
-                sig.replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
-                    .into_owned()
-            } else {
-                sig.replace_all(&top, "").into_owned()
-            };
+            ))
         } else if f.language == "Python" {
             // Ellipsis stubs have no symbol to mask their declaration line.
-            let stub = re!(
+            Some(re!(
                 r"(?m)^[ \t\r]*(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^{}\n]*\)[ \t]*(?:->[^:\n]+)?:[ \t]*\.\.\.[ \t\r]*$"
-            );
+            ))
+        } else {
+            None
+        };
+        let mut receiver_top = top.clone();
+        if let Some(stub) = stubs {
+            receiver_top = stub
+                .replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
+                .into_owned();
             top = if sites.is_some() {
-                stub.replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
-                    .into_owned()
+                receiver_top.clone()
             } else {
                 stub.replace_all(&top, "").into_owned()
             };
@@ -985,13 +988,22 @@ pub(crate) fn resolve_masked_with_sites(
                     vue.calls(component.unwrap_or(&file_symbol), &top, bindings, emit);
                 }
             }
+            let mut seen = HashSet::new();
             calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
                 if let Some(owner) = component.filter(|_| r.from_id == f.id) {
                     r.from_id = owner.id.clone();
                     vue_renders.merge(&mut r);
+                } else if r.from_id == f.id {
+                    seen.insert((r.kind.clone(), r.to_id.clone()));
                 }
                 emit(r)
             });
+            // Receiver calls outside every declaration, such as
+            // `Widget.tally` in a script, belong to the file. A component
+            // owns its file's top level and is scanned above.
+            if let Some(extra) = extra.as_ref().filter(|_| component.is_none()) {
+                calls.top_level_receivers(extra, &receiver_top, &seen, emit);
+            }
             // Finish top-level calls (including Vue renders) before class edges.
             vue_renders.flush(emit);
         }
@@ -1188,7 +1200,8 @@ impl Calls<'_> {
                 names.insert(cap.get(1).unwrap().as_str(), false);
             }
         }
-        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
+        // Shell commands at the top level of a script are calls too.
+        if matches!(lang, "Bash" | "Zsh") {
             shell::scan(block, &mut names, None);
         }
         if let Some(extra) = self
@@ -1929,3 +1942,6 @@ mod non_calls;
 
 #[cfg(test)]
 mod import_forms;
+
+#[cfg(test)]
+mod top_level_tests;

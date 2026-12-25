@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=3 relations=7 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "ns.ts" TypeScript
 file "use.ts" TypeScript
@@ -6,9 +6,10 @@ symbol TypeScript:ns.ts:variable:MN 1-1 "MN: any = {}"
 symbol TypeScript:ns.ts:method:MN.helper 3-3 "MN.helper = function (g: number) { return g; };" qualified "MN.helper" in TypeScript:ns.ts:variable:MN
 symbol TypeScript:use.ts:function:caller 2-2 "function caller()"
 CALLS TypeScript:use.ts:function:caller -> TypeScript:ns.ts:method:MN.helper name_only 0.66 module/symbol
+CALLS file:ns.ts -> TypeScript:ns.ts:method:MN.helper exact 0.8 file/symbol
 CONTAINS TypeScript:ns.ts:variable:MN -> TypeScript:ns.ts:method:MN.helper exact 1 file/symbol
 DEFINES file:ns.ts -> TypeScript:ns.ts:method:MN.helper exact 1 file/symbol
 DEFINES file:ns.ts -> TypeScript:ns.ts:variable:MN exact 1 file/symbol
 DEFINES file:use.ts -> TypeScript:use.ts:function:caller exact 1 file/symbol
 IMPORTS file:use.ts -> file:ns.ts import_resolved 0.95 module/file
-records sha256 844a592ab04cd8838f7cf2fa7bdf5c517d759a6225cbb670d6032fff102b9d5e
+records sha256 d7c9e48243e5d60957435eb4c38d5e64f8b614ddb6b8e0705786d4018c37b4f1

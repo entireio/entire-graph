@@ -473,6 +473,13 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             match node.ty() {
                 b"function_definition" | b"event_definition" => callable(node, src, &mut facts),
                 b"struct_declaration" => struct_members(node, src, &mut facts),
+                // A file-level constant's initializer belongs to the constant,
+                // as a state variable's belongs to its field.
+                b"constant_variable_declaration" => {
+                    if let Some(value) = node.field(b"value") {
+                        collect_sites(value, node.start(), src, &mut facts);
+                    }
+                }
                 _ => {}
             }
             continue;

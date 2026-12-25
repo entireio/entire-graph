@@ -68,6 +68,9 @@ struct Declaration {
     end: usize,
 }
 
+// The caller of a reference outside every declaration: the file itself.
+const FILE: usize = usize::MAX;
+
 struct Reference {
     caller: usize,
     name: String,
@@ -418,11 +421,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     .map(|s| (s.qualified_name.as_str(), r.name.as_str()))
             })
             .collect();
+        let top = Symbol {
+            id: file.id.clone(),
+            file_path: file.path.as_str().into(),
+            ..Default::default()
+        };
         for r in &scan.references {
             if r.parent && !inv.full {
                 continue;
             }
-            let Some(from) = file.symbols.get(r.caller) else {
+            let from = if r.caller == FILE && !r.parent {
+                &top
+            } else if let Some(from) = file.symbols.get(r.caller) {
+                from
+            } else {
                 continue;
             };
             let (owner, name) = if lang == "Robot Framework"
@@ -512,6 +524,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 )],
                 ..Default::default()
             };
+            if r.caller == FILE {
+                edge.evidence[0].kind = "top_level_call_site".into();
+                edge.confidence = edge.confidence.min(0.8);
+                edge.reason = "top-level call expression resolved to symbol".into();
+            }
             if r.parent {
                 emit(edge.clone());
                 edge.kind = "INHERITS".into();

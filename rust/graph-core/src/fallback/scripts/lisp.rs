@@ -118,7 +118,12 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             pos = t[pos].next;
             continue;
         }
-        if t[i].text != "(" || pos < i + 4 {
+        if t[i].text != "(" {
+            continue;
+        }
+        if pos < i + 4 {
+            // A short form such as `(main)` is a call from the file.
+            calls(&t, i, pos, FILE, out);
             continue;
         }
         let head = t[i + 1]
@@ -164,7 +169,11 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             "defstruct" => "struct",
             "defpackage" => "package",
             "defsystem" => "system",
-            _ => continue,
+            _ => {
+                // Any other top-level form runs when the file is loaded.
+                calls(&t, i, pos, FILE, out);
+                continue;
+            }
         };
         if raw.is_empty() || raw == ")" {
             out.error = Some(format!("missing {head} name at line {}", t[i].line));

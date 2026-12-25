@@ -214,7 +214,8 @@ impl<'a> Sites<'a> {
     }
 
     fn key(&self, edge: &Relation) -> Edge {
-        let from = if edge.from_id == self.file_id {
+        // An empty caller is the file's top level (see top_level_receivers).
+        let from = if edge.from_id == self.file_id || edge.from_id.is_empty() {
             self.component.unwrap_or(self.file_id)
         } else {
             &edge.from_id

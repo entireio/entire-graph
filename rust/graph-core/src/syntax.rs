@@ -4,6 +4,7 @@ include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
 mod bindings;
+mod blocks;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
@@ -902,6 +903,7 @@ fn parse_masked(
                 entity.signature_types = signature_types(row.node, src);
             }
         }
+        blocks::entities(root, src, lang, &mut parsed.entities);
         if line_offset > 0 {
             let bytes = src
                 .split_inclusive(|&b| b == b'\n')

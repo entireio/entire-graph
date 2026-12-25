@@ -1,0 +1,326 @@
+// Calls outside every declaration belong to the file; calls in a named
+// test or task block belong to that block's symbol (trail #3480).
+use super::*;
+
+fn language(path: &str) -> &'static str {
+    match extension(path) {
+        "py" => "Python",
+        "rb" => "Ruby",
+        "ts" => "TypeScript",
+        "js" => "JavaScript",
+        "zig" => "Zig",
+        "zsh" => "Zsh",
+        "sh" => "Bash",
+        "swift" => "Swift",
+        "php" => "PHP",
+        "lisp" => "Common Lisp",
+        "sol" => "Solidity",
+        _ => "",
+    }
+}
+
+fn snapshot(files: &[(&str, &str)]) -> (Inventory, Vec<Relation>) {
+    let mut inv = Inventory {
+        full: true,
+        key: "local/unit".into(),
+        files: files
+            .iter()
+            .map(|(path, text)| File {
+                id: format!("file:{path}"),
+                path: (*path).into(),
+                language: language(path).into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    let mut rows = Vec::new();
+    resolve(&inv, &mut |r| rows.push(r));
+    (inv, rows)
+}
+
+fn calls(rows: &[Relation], from: &str, to: &str) -> bool {
+    rows.iter()
+        .any(|r| r.kind == "CALLS" && r.from_id == from && r.to_id.ends_with(to))
+}
+
+#[test]
+fn python_module_selector_at_top_level() {
+    let (_, rows) = snapshot(&[
+        ("widget.py", "def tally():\n    return 42\n"),
+        ("main.py", "import widget\nwidget.tally()\n"),
+    ]);
+    assert!(
+        calls(&rows, "file:main.py", "widget.py:function:tally"),
+        "{rows:#?}"
+    );
+}
+
+fn symbol<'i>(inv: &'i Inventory, id: &str) -> Option<&'i Symbol> {
+    inv.files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .find(|s| s.id == id)
+}
+
+const WIDGET_RB: (&str, &str) = (
+    "widget.rb",
+    "class Widget\n  def self.tally\n    42\n  end\nend\n",
+);
+
+#[test]
+fn python_module_selector_needs_an_import() {
+    // A local object that shares the module's name is not the module.
+    let (_, rows) = snapshot(&[
+        ("widget.py", "def tally():\n    return 42\n"),
+        ("main.py", "widget = object()\nwidget.tally()\n"),
+    ]);
+    assert!(
+        !calls(&rows, "file:main.py", "widget.py:function:tally"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn ruby_receiver_call_at_top_level_belongs_to_the_file() {
+    let (_, rows) = snapshot(&[
+        WIDGET_RB,
+        ("toplevel.rb", "Widget.tally\n"),
+        // Control: the same call inside a method stays with the method.
+        (
+            "incontext.rb",
+            "class Runner\n  def self.go\n    Widget.tally\n  end\nend\n",
+        ),
+    ]);
+    let edge = rows
+        .iter()
+        .find(|r| r.from_id == "file:toplevel.rb" && r.to_id.ends_with("method:Widget.tally"))
+        .unwrap_or_else(|| panic!("{rows:#?}"));
+    assert_eq!(edge.kind, "CALLS");
+    assert_eq!(edge.evidence[0].kind, "top_level_call_site", "{edge:?}");
+    assert!(calls(
+        &rows,
+        "local/unit:Ruby:incontext.rb:method:Runner.go",
+        "method:Widget.tally"
+    ));
+    assert!(
+        !calls(&rows, "file:incontext.rb", "method:Widget.tally"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn rake_task_block_is_a_task_symbol_and_the_caller() {
+    let (inv, rows) = snapshot(&[
+        WIDGET_RB,
+        (
+            "blockcall.rb",
+            "namespace :ops do\n  task fix: :environment do\n    Widget.tally\n  end\nend\n",
+        ),
+        ("plain.rb", "task :build do\n  Widget.tally\nend\n"),
+    ]);
+    let task = symbol(&inv, "local/unit:Ruby:blockcall.rb:task:ops:fix")
+        .unwrap_or_else(|| panic!("{:#?}", inv.files));
+    assert_eq!((task.start_line, task.end_line), (2, 4));
+    assert!(calls(&rows, &task.id, "method:Widget.tally"), "{rows:#?}");
+    assert!(
+        !calls(&rows, "file:blockcall.rb", "method:Widget.tally"),
+        "{rows:#?}"
+    );
+    assert!(calls(
+        &rows,
+        "local/unit:Ruby:plain.rb:task:build",
+        "method:Widget.tally"
+    ));
+}
+
+#[test]
+fn ruby_block_without_a_literal_name_stays_with_the_file() {
+    // An interpolated name and a receiver call are not Rake task blocks.
+    let (inv, rows) = snapshot(&[
+        WIDGET_RB,
+        (
+            "dynamic.rb",
+            "task \"build-#{ENV['X']}\" do\n  Widget.tally\nend\nRake.task :x do\n  1\nend\n",
+        ),
+    ]);
+    let file = inv.files.iter().find(|f| f.path == "dynamic.rb").unwrap();
+    assert!(
+        file.symbols.iter().all(|s| s.kind != "task"),
+        "{:#?}",
+        file.symbols
+    );
+    assert!(
+        calls(&rows, "file:dynamic.rb", "method:Widget.tally"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn ruby_declarative_test_block_keeps_dots_in_its_name() {
+    let (inv, rows) = snapshot(&[
+        WIDGET_RB,
+        (
+            "widget_test.rb",
+            "class WidgetTest\n  test \"tallies 1.5 widgets\" do\n    Widget.tally\n  end\nend\n",
+        ),
+    ]);
+    let test = symbol(
+        &inv,
+        "local/unit:Ruby:widget_test.rb:test:tallies 1.5 widgets",
+    )
+    .unwrap_or_else(|| panic!("{:#?}", inv.files));
+    assert_eq!(test.name, "tallies 1.5 widgets");
+    assert_eq!(
+        &*test.container_id,
+        "local/unit:Ruby:widget_test.rb:class:WidgetTest"
+    );
+    assert!(calls(&rows, &test.id, "method:Widget.tally"), "{rows:#?}");
+}
+
+#[test]
+fn zig_named_test_is_the_caller_and_an_unnamed_test_is_the_file() {
+    let (inv, rows) = snapshot(&[
+        (
+            "named.zig",
+            "fn localZig() i32 {\n    return 2;\n}\ntest \"local works\" {\n    _ = localZig();\n}\n",
+        ),
+        (
+            "unnamed.zig",
+            "fn other() i32 {\n    return 2;\n}\ntest {\n    _ = other();\n}\n",
+        ),
+    ]);
+    let test = symbol(&inv, "local/unit:Zig:named.zig:test:local works")
+        .unwrap_or_else(|| panic!("{:#?}", inv.files));
+    assert!(calls(&rows, &test.id, "function:localZig"), "{rows:#?}");
+    assert!(
+        !calls(&rows, "file:named.zig", "function:localZig"),
+        "{rows:#?}"
+    );
+    assert!(
+        calls(&rows, "file:unnamed.zig", "function:other"),
+        "{rows:#?}"
+    );
+    // A test is never a call target.
+    let file = inv.files.iter().find(|f| f.path == "unnamed.zig").unwrap();
+    assert!(file.symbols.iter().all(|s| s.kind != "test"));
+}
+
+#[test]
+fn class_static_block_is_a_member_of_its_class() {
+    let (inv, rows) = snapshot(&[
+        (
+            "h.ts",
+            "export function mk(): number { return 1; }\nexport function boot(): void {}\n",
+        ),
+        (
+            "c.ts",
+            "import { mk, boot } from './h';\nexport class C {\n  x = mk();\n  static { boot(); }\n}\n",
+        ),
+        ("d.js", "function start() {}\nclass D {\n  static {\n    start();\n  }\n}\n"),
+    ]);
+    let block = symbol(&inv, "local/unit:TypeScript:c.ts:method:C.static")
+        .unwrap_or_else(|| panic!("{:#?}", inv.files));
+    assert_eq!(&*block.container_id, "local/unit:TypeScript:c.ts:class:C");
+    assert!(calls(&rows, &block.id, "h.ts:function:boot"), "{rows:#?}");
+    // Control: the field initializer keeps its own caller.
+    assert!(calls(
+        &rows,
+        "local/unit:TypeScript:c.ts:field:C.x",
+        "h.ts:function:mk"
+    ));
+    assert!(calls(
+        &rows,
+        "local/unit:JavaScript:d.js:method:D.static",
+        "d.js:function:start"
+    ));
+}
+
+#[test]
+fn shell_commands_at_top_level_belong_to_the_file() {
+    let (_, rows) = snapshot(&[
+        ("lib.zsh", "helper_zsh() {\n  echo 1\n}\n"),
+        (
+            "main.zsh",
+            "local_zsh() { echo 2; }\nlocal_zsh\nhelper_zsh\n",
+        ),
+    ]);
+    assert!(
+        calls(&rows, "file:main.zsh", "function:local_zsh"),
+        "{rows:#?}"
+    );
+    assert!(
+        calls(&rows, "file:main.zsh", "lib.zsh:function:helper_zsh"),
+        "{rows:#?}"
+    );
+}
+
+#[test]
+fn lisp_top_level_forms_call_from_the_file() {
+    let (_, rows) = snapshot(&[(
+        "main.lisp",
+        "(defun local-lisp () 2)\n(defun other () (local-lisp))\n(local-lisp)\n(defvar *x* (other))\n'(local-lisp-data)\n",
+    )]);
+    let top: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:main.lisp")
+        .collect();
+    assert!(
+        top.iter().any(|r| r.to_id.ends_with("function:local-lisp")),
+        "{rows:#?}"
+    );
+    assert!(
+        top.iter().any(|r| r.to_id.ends_with("function:other")),
+        "{rows:#?}"
+    );
+    for r in &top {
+        assert_eq!(r.evidence[0].kind, "top_level_call_site", "{r:?}");
+        assert!(r.confidence <= 0.8, "{r:?}");
+    }
+    // Control: the call inside a function stays with the function.
+    assert!(calls(
+        &rows,
+        "local/unit:Common Lisp:main.lisp:function:other",
+        "function:local-lisp"
+    ));
+}
+
+#[test]
+fn solidity_file_constant_initializer_belongs_to_the_constant() {
+    let (_, rows) = snapshot(&[(
+        "C.sol",
+        "pragma solidity ^0.8.0;\nfunction free() pure returns (uint) { return 1; }\nuint constant X = free();\ncontract C {\n    uint y = free();\n}\n",
+    )]);
+    assert!(
+        calls(
+            &rows,
+            "local/unit:Solidity:C.sol:variable:X",
+            "function:free"
+        ),
+        "{rows:#?}"
+    );
+    // Control: a state variable keeps its own caller.
+    assert!(calls(
+        &rows,
+        "local/unit:Solidity:C.sol:field:C.y",
+        "function:free"
+    ));
+}
+
+#[test]
+fn zig_test_names_decode_only_quote_and_backslash_escapes() {
+    let (inv, rows) = snapshot(&[(
+        "a.zig",
+        "fn helper() i32 {\n    return 1;\n}\ntest \"adds \\\"one\\\" ok\" {\n    _ = helper();\n}\ntest \"line\\nbreak\" {\n    _ = helper();\n}\n",
+    )]);
+    let test = symbol(&inv, "local/unit:Zig:a.zig:test:adds \"one\" ok")
+        .unwrap_or_else(|| panic!("{:#?}", inv.files));
+    assert!(calls(&rows, &test.id, "function:helper"), "{rows:#?}");
+    // A name with another escape is not read: that test's call stays with
+    // the file.
+    let file = inv.files.iter().find(|f| f.path == "a.zig").unwrap();
+    assert_eq!(file.symbols.iter().filter(|s| s.kind == "test").count(), 1);
+    assert!(calls(&rows, "file:a.zig", "function:helper"), "{rows:#?}");
+}

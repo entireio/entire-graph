@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=14 relations=70 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=72 partial_failures=0 completeness=ok
 languages Python=semantic
 file "repo/a.py" Python
 file "scripts/hook.py" Python
@@ -29,11 +29,13 @@ external external:symbol:os.path.isfile symbol "os.path.isfile"
 external external:symbol:os.path.join symbol "os.path.join"
 external external:symbol:os.path.realpath symbol "os.path.realpath"
 external external:symbol:os.path.splitdrive symbol "os.path.splitdrive"
+external external:symbol:re.compile symbol "re.compile"
 external external:symbol:re.match symbol "re.match"
 external external:symbol:shlex.split symbol "shlex.split"
 external external:symbol:shutil.which symbol "shutil.which"
 external external:symbol:subprocess.CompletedProcess symbol "subprocess.CompletedProcess"
 external external:symbol:subprocess.Popen symbol "subprocess.Popen"
+external external:symbol:sys.exit symbol "sys.exit"
 external external:symbol:time.monotonic symbol "time.monotonic"
 symbol Python:repo/a.py:function:completed_task 1-2 "def completed_task()"
 symbol Python:scripts/hook.py:function:enabled 38-40 "def enabled(env): # Match the shell gate: ASCII whitespace and case-insensitive boolean spellings."
@@ -88,6 +90,8 @@ CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:sh
 CALLS Python:scripts/hook.py:function:search -> external:symbol:time.monotonic import_external 0.78 external/external
 CALLS Python:scripts/hook.py:function:search -> Python:scripts/hook.py:function:run_bounded exact 0.92 file/symbol
 CALLS Python:scripts/hook.py:function:write_marker -> external:symbol:json.dump import_external 0.78 external/external
+CALLS file:scripts/hook.py -> external:symbol:re.compile import_external 0.78 external/external
+CALLS file:scripts/hook.py -> external:symbol:sys.exit import_external 0.78 external/external
 CALLS file:scripts/hook.py -> Python:scripts/hook.py:function:main exact 0.8 file/symbol
 DATA_FLOWS Python:scripts/hook.py:function:graph_argv -> Python:scripts/hook.py:function:safe_path_executable exact 0.7 file/symbol
 DATA_FLOWS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:enabled exact 0.7 file/symbol
@@ -119,4 +123,4 @@ IMPORTS file:scripts/hook.py -> external:import:signal name_only 0.8 external/ex
 IMPORTS file:scripts/hook.py -> external:import:subprocess name_only 0.8 external/external
 IMPORTS file:scripts/hook.py -> external:import:sys name_only 0.8 external/external
 IMPORTS file:scripts/hook.py -> external:import:time name_only 0.8 external/external
-records sha256 029f49ab2de55059dc2bf542709657154285bb40cf3c31fe51cc8fdfb6c75624
+records sha256 e8e6a882d44410cd561958bbebaa6ce12f67f30e421137d252ad6284b3078b93
