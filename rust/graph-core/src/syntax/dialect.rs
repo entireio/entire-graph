@@ -300,11 +300,17 @@ fn component(children: &[Node], src: &[u8], edits: &mut Edits) {
     let Some(arguments) = at.checked_sub(1).map(|i| children[i]) else {
         return;
     };
-    // The separator needs a byte between the call and its children block.
-    if arguments.end() >= children[at].start() || !src[arguments.end()].is_ascii_whitespace() {
+    // The call and its children block are separated by whitespace only. A
+    // line break there already ends the call statement, and is never
+    // overwritten; otherwise a space or tab becomes the separator.
+    let gap = arguments.end()..children[at].start();
+    if gap.is_empty() || !src[gap.clone()].iter().all(u8::is_ascii_whitespace) {
         return;
     }
-    let mut planned = vec![(arguments.end()..arguments.end() + 1, Fill::Bytes(b";"))];
+    let mut planned = Edits::new();
+    if !src[gap.clone()].iter().any(|b| matches!(b, b'\n' | b'\r')) {
+        planned.push((gap.start..gap.start + 1, Fill::Bytes(b";")));
+    }
     for c in &children[at + 1..] {
         match c.ty() {
             b"." if !named(*c) => planned.push((c.start()..c.end(), Fill::Bytes(b";"))),
@@ -428,6 +434,13 @@ export class  C<T> {
          function b() { Row();{} }
  interface Note { level: number     }
 ";
+        assert_eq!(projected(Dialect::ArkTs, src), want);
+    }
+
+    #[test]
+    fn a_children_block_on_its_own_line_keeps_the_line_break() {
+        let src = "struct A {\n  build() {\n    Column()\n    {\n      Text('a')\n    }\n    Row()\r\n{ Text('b') }\n  }\n}\n";
+        let want = "class  A {\n  build() {\n    Column()\n    {\n      Text('a')\n    }\n    Row()\r\n{ Text('b') }\n  }\n}\n";
         assert_eq!(projected(Dialect::ArkTs, src), want);
     }
 

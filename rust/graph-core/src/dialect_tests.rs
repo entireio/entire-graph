@@ -400,3 +400,65 @@ return run
         ["typed.luau:function:add", "typed.luau:function:first"]
     );
 }
+
+// A children block opened on the next line keeps every later declaration on
+// its own line: the line break is the statement separator, never rewritten.
+#[test]
+fn a_children_block_on_the_next_line_keeps_later_lines() {
+    let source = "@Component
+struct Page {
+  build() {
+    Column()
+    {
+      Text('a')
+    }
+  }
+  later(): void {}
+}
+function after() {}
+";
+    let inv = inventory(&[("TypeScript", "Page.ets", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    let lines: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.qualified_name.as_str(), s.start_line, s.end_line))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("Page", 1, 10),
+            ("Page.build", 3, 8),
+            ("Page.later", 9, 9),
+            ("after", 11, 11)
+        ]
+    );
+}
+
+// Generic scopes of an ArkTS file come from the projected tree: a struct's
+// type parameter is bound inside the struct and nowhere else.
+#[test]
+fn arkts_struct_type_parameters_are_scoped() {
+    let source = "@Component\nstruct Card<T> {\n  @State item: T | undefined = undefined\n  build() { Text('a') }\n}\nfunction outside(x: T) {}\n";
+    let scopes = syntax::generics::scopes("Card.ets", "TypeScript", source.as_bytes())
+        .expect("scopes of a projected ArkTS file");
+    let at = |needle: &str| syntax::generics::At::Byte(source.find(needle).unwrap());
+    assert!(syntax::generics::binds(
+        &scopes,
+        at("T | undefined"),
+        "T",
+        false
+    ));
+    assert!(!syntax::generics::binds(&scopes, at("T) {}"), "T", false));
+    // Control: without the projection, the struct is a syntax error and its
+    // type parameter is not bound.
+    syntax::dialect::WITHOUT_DIALECTS.set(true);
+    let unprojected = syntax::generics::scopes("Card.ets", "TypeScript", source.as_bytes());
+    syntax::dialect::WITHOUT_DIALECTS.set(false);
+    assert!(!unprojected.is_some_and(|s| syntax::generics::binds(
+        &s,
+        at("T | undefined"),
+        "T",
+        false
+    )));
+}

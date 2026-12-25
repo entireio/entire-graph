@@ -58,8 +58,7 @@ const (
 	// rejects are read through their dialect grammars, so their declarations
 	// are recovered whole: an ArkTS struct is a class with its members, and a
 	// Luau local function is `helper` rather than `helper<T>`. A Lua local
-	// function takes its name from its identifier node. Revision 57 is held
-	// by another change.
+	// function takes its name from its identifier node.
 	//
 	// Revision 56: Gradle task registrations use the declared task name and
 	// task kind instead of a synthetic register function.
