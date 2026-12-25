@@ -325,53 +325,29 @@ pub(crate) fn run() -> io::Result<()> {
     } else {
         row(&mut out, (2, inv.files.len(), cached.len()))?;
     }
+    // Validate cached dependencies while the host consumes declaration
+    // rows. Complete both before changing the inventory or resolving edges.
+    let capture = req.capture_resolution && inv.full;
+    let plan = if capture && !cached.is_empty() && inv.workers > 1 {
+        std::thread::scope(|scope| -> io::Result<_> {
+            let task = scope.spawn(|| crate::incremental::prepare(&inv, raw));
+            declarations(&inv, &mut out)?;
+            Ok(Some(task.join().unwrap()))
+        })?
+    } else {
+        declarations(&inv, &mut out)?;
+        capture.then(|| crate::incremental::prepare(&inv, raw))
+    };
+    inv.files.retain(|f| !f.language.is_empty());
     for f in &mut inv.files {
         if syntax_only {
             f.content = Vec::new();
         }
-        if f.language.is_empty() {
-            row(
-                &mut out,
-                serde_json::json!({"id":f.id,"unclassified":true,"count":0}),
-            )?;
-            continue;
-        }
-        row(
-            &mut out,
-            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
-        )?;
         for s in &mut f.symbols {
-            let cpp = s.cpp.as_deref();
-            row(
-                &mut out,
-                Metadata {
-                    symbol: s,
-                    vue: s.vue.as_deref(),
-                    local: s.local,
-                    bodyless: s.bodyless,
-                    start: s.source_start_byte,
-                    end: s.source_end_byte,
-                    js_block: (!s.js_block.is_empty())
-                        .then_some([s.js_block.start, s.js_block.end]),
-                    js_object_owner: (s.js_object_owner != 0).then_some(s.js_object_owner),
-                    line: s.name_line,
-                    declaration: s.declaration_line,
-                    params: s.parameter_names.as_deref(),
-                    types: s.signature_types.as_deref(),
-                    linkage: cpp.is_some_and(|c| c.c_linkage),
-                    owners: cpp.map_or(&[], |c| c.owners.as_slice()),
-                    definition: cpp.map_or("", |c| c.definition_name.as_str()),
-                },
-            )?;
             s.release_wire_fields();
         }
     }
-    inv.files.retain(|f| !f.language.is_empty());
-    out.flush()?;
-    let mut summary = None;
-    if req.capture_resolution && inv.full {
-        summary = Some(crate::incremental::prepare(&mut inv, raw));
-    }
+    let mut summary = plan.map(|plan| plan.apply(&mut inv));
     let mut captured = std::collections::BTreeMap::new();
     let mut status = Ok(());
     let mut compact = Vec::new();
@@ -460,5 +436,46 @@ pub(crate) fn run() -> io::Result<()> {
         &mut out,
         serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings,"resolution_stats":summary}),
     )?;
+    out.flush()
+}
+
+fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
+    for f in &inv.files {
+        if f.language.is_empty() {
+            row(
+                out,
+                serde_json::json!({"id":f.id,"unclassified":true,"count":0}),
+            )?;
+            continue;
+        }
+        row(
+            out,
+            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
+        )?;
+        for s in &f.symbols {
+            let cpp = s.cpp.as_deref();
+            row(
+                out,
+                Metadata {
+                    symbol: s,
+                    vue: s.vue.as_deref(),
+                    local: s.local,
+                    bodyless: s.bodyless,
+                    start: s.source_start_byte,
+                    end: s.source_end_byte,
+                    js_block: (!s.js_block.is_empty())
+                        .then_some([s.js_block.start, s.js_block.end]),
+                    js_object_owner: (s.js_object_owner != 0).then_some(s.js_object_owner),
+                    line: s.name_line,
+                    declaration: s.declaration_line,
+                    params: s.parameter_names.as_deref(),
+                    types: s.signature_types.as_deref(),
+                    linkage: cpp.is_some_and(|c| c.c_linkage),
+                    owners: cpp.map_or(&[], |c| c.owners.as_slice()),
+                    definition: cpp.map_or("", |c| c.definition_name.as_str()),
+                },
+            )?;
+        }
+    }
     out.flush()
 }

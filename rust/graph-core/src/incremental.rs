@@ -190,7 +190,22 @@ pub(crate) fn raw_input(h: &mut Sha256, path: &str, bytes: &[u8]) {
     field(h, bytes);
 }
 
-pub(crate) fn prepare(inv: &mut Inventory, mut context: Sha256) -> Summary {
+struct Inputs {
+    declarations: Fingerprint,
+    lookups: Fingerprint,
+    words: Vec<String>,
+}
+
+pub(crate) struct Plan {
+    // None keeps the previous fragment in the same file slot.
+    inputs: Vec<Option<Inputs>>,
+    fallback: bool,
+    context: Fingerprint,
+}
+
+// Only inspect immutable extraction results here. The writer may still be
+// sending declaration metadata, including unclassified response slots.
+pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
     context.update([0xff]);
     for (name, bytes) in &inv.manifests {
         field(&mut context, name.as_bytes());
@@ -202,7 +217,7 @@ pub(crate) fn prepare(inv: &mut Inventory, mut context: Sha256) -> Summary {
     }
     let mut env = Environment::default();
     let mut declarations = Vec::new();
-    for f in &inv.files {
+    for f in inv.files.iter().filter(|f| !f.language.is_empty()) {
         if replayable(f) {
             declarations.push(env.declare(f));
         }
@@ -227,21 +242,17 @@ pub(crate) fn prepare(inv: &mut Inventory, mut context: Sha256) -> Summary {
         .map(|(name, h)| (name, h.finalize()))
         .collect();
 
-    for (f, declarations) in inv
-        .files
-        .iter_mut()
-        .filter(|f| replayable(f))
-        .zip(declarations)
-    {
+    let mut inputs = Vec::with_capacity(declarations.len());
+    for (f, declarations) in inv.files.iter().filter(|f| replayable(f)).zip(declarations) {
         // Over-approximate candidates with the scanner's identifier alphabet.
         // Importantly a negative lookup contributes its spelling too. Include
         // synthetic lookups made by the naming-convention TESTS pass.
-        let words = match &mut f.resolution {
-            Some(old) => std::mem::take(&mut old.words),
-            None => lookup_names_for_source(&f.content, &f.symbols),
+        let words = match f.resolution.as_deref() {
+            Some(old) => std::borrow::Cow::Borrowed(old.words.as_slice()),
+            None => std::borrow::Cow::Owned(lookup_names_for_source(&f.content, &f.symbols)),
         };
         let mut h = env.shared.clone();
-        for word in &words {
+        for word in words.iter() {
             field(&mut h, word.as_bytes());
             if let Some(bucket) = names.get(word) {
                 field(&mut h, bucket);
@@ -250,32 +261,63 @@ pub(crate) fn prepare(inv: &mut Inventory, mut context: Sha256) -> Summary {
             }
         }
         let lookups = h.finalize().into();
-        if !fallback && f.cached {
-            if let Some(old) = f.resolution.as_mut() {
-                if old.declarations == declarations && old.lookups == lookups {
-                    old.reused = true;
-                    continue;
-                }
-            }
-        }
-        f.resolution = Some(Box::new(Resolution {
-            words,
-            handled_routes: Default::default(),
-            exclusions: f.call_exclusions.clone(),
-            package: Default::default(),
-            dispatch: Default::default(),
-            routes: Default::default(),
-            sketches: crate::similarity::sketches(f),
+        let reuse = !fallback
+            && f.cached
+            && f.resolution
+                .as_ref()
+                .is_some_and(|old| old.declarations == declarations && old.lookups == lookups);
+        inputs.push((!reuse).then(|| Inputs {
             declarations,
             lookups,
-            context,
-            passes: Default::default(),
-            reused: false,
+            words: words.into_owned(),
         }));
     }
-    Summary {
-        files_resolved: 0,
-        resolution_fallback: fallback,
+    Plan {
+        inputs,
+        context,
+        fallback,
+    }
+}
+
+impl Plan {
+    pub(crate) fn apply(self, inv: &mut Inventory) -> Summary {
+        let Self {
+            inputs,
+            context,
+            fallback,
+        } = self;
+        for (f, input) in inv.files.iter_mut().filter(|f| replayable(f)).zip(inputs) {
+            let Some(Inputs {
+                words,
+                declarations,
+                lookups,
+            }) = input
+            else {
+                f.resolution
+                    .as_mut()
+                    .expect("replay requires a validated fragment")
+                    .reused = true;
+                continue;
+            };
+            f.resolution = Some(Box::new(Resolution {
+                words,
+                handled_routes: Default::default(),
+                exclusions: f.call_exclusions.clone(),
+                package: Default::default(),
+                dispatch: Default::default(),
+                routes: Default::default(),
+                sketches: crate::similarity::sketches(f),
+                declarations,
+                lookups,
+                context,
+                passes: Default::default(),
+                reused: false,
+            }));
+        }
+        Summary {
+            files_resolved: 0,
+            resolution_fallback: fallback,
+        }
     }
 }
 
@@ -314,7 +356,6 @@ pub(crate) fn check_routes(inv: &mut Inventory, handled: &std::collections::Hash
                 if state.reused {
                     state.reused = false;
                     state.passes = Default::default();
-                    state.words = lookup_names_for_source(&f.content, &f.symbols);
                 }
                 state.handled_routes = digest;
             }
