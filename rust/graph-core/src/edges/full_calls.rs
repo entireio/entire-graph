@@ -2683,15 +2683,7 @@ let via_for () = for helper = 0 to 1 do helper 1 done
         }
     }
 
-    #[test]
-    fn ocaml_nonrecursive_rebinding_uses_the_previous_definition() {
-        let source = r#"let solo x = x
-let solo x = solo x
-let later x = solo x
-let rec solo x = solo x
-let latest x = solo x
-let local () = let rec solo x = solo x in solo 1
-"#;
+    fn assert_ocaml_calls_by_line(source: &str, expected: &[(usize, usize)]) {
         for full in [false, true] {
             let inv = inventory(&[("code.ml", source)], full);
             let symbols = &inv.files[0].symbols;
@@ -2703,9 +2695,58 @@ let local () = let rec solo x = solo x in solo 1
                 }
             });
             calls.sort_unstable();
-            // The recursive definition hides its predecessors even in its own body.
-            assert_eq!(calls, [(2, 1), (3, 2), (5, 4)], "full={full}");
+            assert_eq!(calls, expected, "full={full}");
         }
+    }
+
+    #[test]
+    fn ocaml_nonrecursive_rebinding_uses_the_previous_definition() {
+        let source = r#"let solo x = x
+let solo x = solo x
+let later x = solo x
+let rec solo x = solo x
+let latest x = solo x
+let local () = let rec solo x = solo x in solo 1
+"#;
+        // The recursive definition hides its predecessors even in its own body.
+        assert_ocaml_calls_by_line(source, &[(2, 1), (3, 2), (5, 4)]);
+    }
+
+    #[test]
+    fn ocaml_method_can_call_its_enclosing_recursive_binding() {
+        let source = r#"let build n = n
+let rec build n =
+  object
+    method again = build (n + 1)
+  end
+"#;
+        assert_ocaml_calls_by_line(source, &[(4, 2)]);
+    }
+
+    #[test]
+    fn ocaml_recursive_group_hides_earlier_bindings() {
+        let source = r#"let odd n = false
+let before n = odd n
+let rec even n = n = 0 || odd (n - 1)
+and odd n = n <> 0 && even (n - 1)
+let after n = even n
+"#;
+        // The group has a single symbol. Neither call targets the earlier odd.
+        assert_ocaml_calls_by_line(source, &[(2, 1), (5, 3)]);
+    }
+
+    #[test]
+    fn ocaml_bare_calls_ignore_module_members_and_respect_label_bindings() {
+        let source = r#"let helper x = x
+module M = struct
+  let helper x = x + 1
+end
+let top () = helper 1
+let label ~helper = helper 1
+let opt ?helper () = helper 1
+let alias ~helper:f = helper 1
+"#;
+        assert_ocaml_calls_by_line(source, &[(5, 1), (8, 1)]);
     }
 
     #[test]

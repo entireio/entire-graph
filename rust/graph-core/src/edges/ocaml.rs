@@ -156,6 +156,12 @@ pub(super) fn scan(
         }
     }
     for ((path, name), reference) in sites {
+        // A recursive call belongs to this definition. Suppress the self
+        // edge here, where the caller is known, so a nested method can
+        // still call the enclosing function.
+        if path.is_empty() && name == from.name && re!(r"^\s*let\b[^=]*\brec\b").is_match(&code) {
+            continue;
+        }
         // Non-recursive right-hand sides see the previous binding. Pick
         // the nearest declaration before applying the callable-value test:
         // a nearer value must not expose an older function.

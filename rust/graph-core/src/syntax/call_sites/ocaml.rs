@@ -43,7 +43,14 @@ pub(super) fn exclude<'a>(
             if local.is_some() || recursive {
                 let start = if recursive { node.start() } else { node.end() };
                 let end = local.unwrap_or(node).end();
-                for binding in children.iter().filter(|n| n.ty() == b"let_binding") {
+                // Only the first member of a file-level group has a
+                // symbol. Keep it available to nested callers such as
+                // object methods. The resolver handles self-recursion.
+                let mut members = children.iter().filter(|n| n.ty() == b"let_binding");
+                if local.is_none() {
+                    members.next();
+                }
+                for binding in members {
                     if let Some(pattern) = binding.field(b"pattern") {
                         bind(pattern, src, start..end, bindings);
                     }
