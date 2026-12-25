@@ -285,9 +285,12 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 
 var rustGoldenMu sync.Mutex
 
-// Pin all records, including evidence, warnings and the summary. Store
-// representative streams verbatim for review and digest the rest.
-// Only the temporary checkout and Git object IDs vary between runs.
+// Pin all records, including evidence, warnings and the summary. Each
+// worker-order test and profile has its own expectation under streamsDir;
+// three representative streams also keep their record order verbatim.
+// Neither form keeps the header fields that are not output of the fixture,
+// the identity revision among them. Only the temporary checkout and Git
+// object IDs vary between runs.
 func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	t.Helper()
 	header, _, _ := bytes.Cut(raw, []byte("\n"))
@@ -323,8 +326,10 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 		fixture = "vue-helpdesk"
 	}
 	if fixture != "" {
+		header, records, _ := strings.Cut(stream, "\n")
+		stream = streamExpectationHeader(t, header) + "\n" + records
 		path := filepath.Join("testdata", "rust-"+fixture+".ndjson.golden")
-		if *updateGolden {
+		if *updateGolden || *updateStreams {
 			if err := os.WriteFile(path, []byte(stream), 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -347,6 +352,8 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 		}
 		return
 	}
+
+	checkStreamExpectation(t, h.Profile, stream)
 
 	const path = "testdata/rust-streams.golden"
 	prefix := t.Name() + "\t" + h.Profile + "\t"
