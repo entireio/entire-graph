@@ -1,0 +1,18 @@
+<task-notification>
+<task-id>bz8v1183s</task-id>
+<tool-use-id>toolu_01YWhMfC4dzEpJCCbekgbj2T</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bz8v1183s.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 1eda17b3" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3479 (head 1eda17b3). The orchestrator stopped your turn: four hours and seven heads without converging (open findings 3, 9, 3, 4, 2, 2, 7). First `git status`: finish or discard what the stopped turn left, deliberately. The cause is the same each time: a new hand-written text scan draws findings as fast as you fix them. `go_without_parameter_names` (added in f51db9a7) has six findings on its own. Change the approach, do not patch:
+1. DELETE `go_without_parameter_names` and any other scan added this round that decides structure from text. Read Go parameter and result lists (named vs unnamed, grouped names, variadic, func-typed and channel-typed parameters, nested func types) from the SYNTAX TREE the engine already has for the file. Same for any C#/Java/TS signature piece you split by hand. If a tree is unavailable for a construct, emit NO type edge for it (fail safe) and list it in the notes; never guess.
+2. 01MANEQPQAXK (medium): a receiver that is a lexical binding (parameter, local, field, pattern variable, lambda parameter) must be resolved through that binding BEFORE class-owned constant lookup, in C# AND Java (and every language whose constant-read path does a type-name lookup: list them). Use the scope/shadow tables that exist (#3478's `syntax/lexical.rs` scope chain is on `main` now for C#; Java and C++ have positional shadow tables): do not write a new scan.
+3. 01MANE2XAHEB (medium, Go func-typed field): falls out of 1; test it.
+4. Every case gets a test END TO END through the built binary from files on disk (helper-only tests are not evidence: another trail today passed its unit test while the shipped binary was wrong), shadowed and unshadowed control.
+5. Merge `origin/main` (9437e185 or later: #3478, #3533 and #3487 merged; `IdentityRevision` 54, store v9: take `main`'s; bump only if your goldens' symbol IDs change, then STOP and ask for a number). Corpus goldens by cause.
+Resolve each finding naming the commit; a finding asking for an exotic form outside the done-when gets a reply and stays for the reviewer. STOP and report after at most TWO pushes even if not green: say what is open and why, so the reviewer can rule.
+Report (at most 10 lines): RESULT; head; what was deleted and what reads the tree now; languages covered by 2; tests end to end; findings; the three gating agent rows.
