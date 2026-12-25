@@ -34,7 +34,7 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Vec<u8>> {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut out = src.to_vec();
     let mut keep = vec![false; src.len()];
-    visit(root, lang, src, &mut out, &mut keep, 0);
+    visit(root, lang, src, &mut out, &mut keep);
     for (i, b) in out.iter_mut().enumerate() {
         if !matches!(*b, b'.' | b':' | b'-' | b'>' | b'?' | b'&') || !operator_byte(src, i) {
             continue;
@@ -130,77 +130,71 @@ fn receiver_callee(n: Node, lang: Language) -> Option<Node> {
     }
 }
 
-fn visit(n: Node, lang: Language, src: &[u8], out: &mut [u8], keep: &mut [bool], depth: usize) {
-    if depth >= LIMIT as usize {
-        return;
-    }
-    let ty = n.ty();
-    if comment(ty) {
-        blank(out, n.start(), n.end());
-        return;
-    }
-    if literal(ty) {
-        blank(out, n.start(), n.end());
-        restore_interpolations(n, lang, src, out, keep, depth + 1);
-        return;
-    }
-    if let Some(callee) = receiver_callee(n, lang) {
-        // Generic arguments of a type receiver, as in `Box<Int>.make()`,
-        // are not part of the name the call is resolved by.
-        if lang == Language::Swift {
-            if let Some(args) = callee.find(&[b"type_arguments"]) {
-                blank(out, args.start(), args.end());
+// The walk is iterative: deeply nested sources must not exhaust the stack.
+// A node is read as code, or (inside a literal) searched for the code of
+// its interpolations.
+fn visit(root: Node, lang: Language, src: &[u8], out: &mut [u8], keep: &mut [bool]) {
+    let mut stack = vec![(root, 0usize, false)];
+    while let Some((n, depth, in_literal)) = stack.pop() {
+        if depth >= LIMIT as usize {
+            continue;
+        }
+        if in_literal {
+            for c in n.children() {
+                let php_code = lang == Language::Php
+                    && n.ty() == b"encapsed_string"
+                    && !literal(c.ty())
+                    && !matches!(
+                        c.ty(),
+                        b"escape_sequence" | b"string_content" | b"string_value"
+                    );
+                if php_code {
+                    out[c.start()..c.end()].copy_from_slice(&src[c.start()..c.end()]);
+                    stack.push((c, depth + 1, false));
+                } else if interpolation(c.ty()) {
+                    // Only the expressions: a delimiter such as `#{` would
+                    // read as a comment to the resolver's own masking.
+                    for e in c.children() {
+                        out[e.start()..e.end()].copy_from_slice(&src[e.start()..e.end()]);
+                        stack.push((e, depth + 2, false));
+                    }
+                } else {
+                    stack.push((c, depth + 1, true));
+                }
+            }
+            continue;
+        }
+        let ty = n.ty();
+        if comment(ty) {
+            blank(out, n.start(), n.end());
+            continue;
+        }
+        if literal(ty) {
+            blank(out, n.start(), n.end());
+            stack.push((n, depth + 1, true));
+            continue;
+        }
+        if let Some(callee) = receiver_callee(n, lang) {
+            // Generic arguments of a type receiver, as in `Box<Int>.make()`,
+            // are not part of the name the call is resolved by.
+            if lang == Language::Swift {
+                if let Some(args) = callee.find(&[b"type_arguments"]) {
+                    blank(out, args.start(), args.end());
+                }
+            }
+            // Only the receiver, the operator and the method name: arguments
+            // are read on their own.
+            let name = match lang {
+                Language::Ruby => callee.field(b"method"),
+                Language::Php => callee.field(b"name"),
+                _ => None,
+            };
+            let end = name.map_or(callee.end(), |n| n.end()).min(keep.len());
+            for b in &mut keep[callee.start()..end] {
+                *b = true;
             }
         }
-        // Only the receiver, the operator and the method name: arguments
-        // are read on their own.
-        let name = match lang {
-            Language::Ruby => callee.field(b"method"),
-            Language::Php => callee.field(b"name"),
-            _ => None,
-        };
-        let end = name.map_or(callee.end(), |n| n.end()).min(keep.len());
-        for b in &mut keep[callee.start()..end] {
-            *b = true;
-        }
-    }
-    for c in n.children() {
-        visit(c, lang, src, out, keep, depth + 1);
-    }
-}
-
-fn restore_interpolations(
-    n: Node,
-    lang: Language,
-    src: &[u8],
-    out: &mut [u8],
-    keep: &mut [bool],
-    depth: usize,
-) {
-    if depth >= LIMIT as usize {
-        return;
-    }
-    for c in n.children() {
-        let php_code = lang == Language::Php
-            && n.ty() == b"encapsed_string"
-            && !literal(c.ty())
-            && !matches!(
-                c.ty(),
-                b"escape_sequence" | b"string_content" | b"string_value"
-            );
-        if php_code {
-            out[c.start()..c.end()].copy_from_slice(&src[c.start()..c.end()]);
-            visit(c, lang, src, out, keep, depth + 1);
-        } else if interpolation(c.ty()) {
-            // Only the expressions: a delimiter such as `#{` would read as
-            // a comment to the resolver's own masking.
-            for e in c.children() {
-                out[e.start()..e.end()].copy_from_slice(&src[e.start()..e.end()]);
-                visit(e, lang, src, out, keep, depth + 1);
-            }
-        } else {
-            restore_interpolations(c, lang, src, out, keep, depth + 1);
-        }
+        stack.extend(n.children().into_iter().map(|c| (c, depth + 1, false)));
     }
 }
 
@@ -231,4 +225,27 @@ pub(crate) fn php_sections(src: &[u8]) -> Vec<std::ops::Range<usize>> {
         out.push(n.start()..end);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    // Deeply nested sources must not exhaust a small thread stack (the
+    // Windows default is 1 MiB), as a recursive walk did.
+    #[test]
+    fn deep_nesting_fits_a_small_stack() {
+        let depth = 6000;
+        let src = format!("x = {}1{}\nw.go()\n", "(".repeat(depth), ")".repeat(depth));
+        let ruby = format!("x = {}1{}\nW.go\n", "[".repeat(depth), "]".repeat(depth));
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                for (lang, path, text) in [("Python", "a.py", &src), ("Ruby", "a.rb", &ruby)] {
+                    let out = super::read(path, lang, text.as_bytes());
+                    assert!(out.is_some_and(|o| o.len() == text.len()), "{lang}");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }

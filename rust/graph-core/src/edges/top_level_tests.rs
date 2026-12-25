@@ -706,8 +706,9 @@ fn widget_methods(def: &str) -> String {
         .collect()
 }
 
-// m01 in an interpolation is a call and m02 a plain call (the control);
-// m03 to m08 sit in a string, regular expression, %q or comment.
+// m01 in an interpolation is a call and m02 a plain call (the control); in
+// Ruby m07 is called with `&.`. m03, m04, m05, m06 and m08 sit in a string,
+// regular expression, %q or comment.
 #[test]
 fn top_level_receiver_calls_come_from_the_tree() {
     let ruby = widget_methods("  def self.mNN; end\n");
@@ -720,7 +721,7 @@ fn top_level_receiver_calls_come_from_the_tree() {
                 ("w.rb", format!("class Widget\n{ruby}end\n")),
                 (
                     "main.rb",
-                    "x = /Widget.m05()/\r\ny = %q(Widget.m08())\n\t\"#{Widget.m01}\"\n# Widget.m04()\nWidget.m02\nWidget&.m02\n".into(),
+                    "x = /Widget.m05()/\r\ny = %q(Widget.m08())\n\t\"#{Widget.m01}\"\n# Widget.m04()\nWidget.m02\nWidget&.m07\n".into(),
                 ),
             ],
             "main.rb",
@@ -762,6 +763,9 @@ fn top_level_receiver_calls_come_from_the_tree() {
         let got = file_targets(&rows, main);
         assert!(got.iter().any(|t| t.ends_with("m01")), "{main}: {got:?}");
         assert!(got.iter().any(|t| t.ends_with("m02")), "{main}: {got:?}");
+        if main == "main.rb" {
+            assert!(got.iter().any(|t| t.ends_with("m07")), "{main}: {got:?}");
+        }
         for none in ["m03", "m04", "m05", "m06", "m08"] {
             assert!(
                 !got.iter().any(|t| t.ends_with(none)),
@@ -926,4 +930,51 @@ fn top_level_statement_with_a_syntax_error_gives_no_receiver_edge() {
     assert!(calls(&rows, "file:good.rb", "Widget.ok"), "{rows:#?}");
     // The statement the parser could not read is not guessed at.
     assert!(!calls(&rows, "file:bad.rb", "Widget.bad"), "{rows:#?}");
+}
+
+#[test]
+fn php_namespace_sections_each_use_their_own_scope() {
+    // Each class name exists in two namespaces; only the section's own
+    // namespace and `use` decide the target.
+    let classes = [
+        (
+            "a/Gadget.php",
+            "<?php\nnamespace A;\nclass Gadget { public static function spin() {} }\n",
+        ),
+        (
+            "b/Gadget.php",
+            "<?php\nnamespace B;\nclass Gadget { public static function spin() {} }\n",
+        ),
+        (
+            "a/Tool.php",
+            "<?php\nnamespace A;\nclass Tool { public static function run() {} }\n",
+        ),
+        (
+            "c/Tool.php",
+            "<?php\nnamespace C;\nclass Tool { public static function run() {} }\n",
+        ),
+    ];
+    for (path, text) in [
+        (
+            "braced.php",
+            "<?php\nnamespace A {\n  Gadget::spin();\n}\nnamespace B {\n  use C\\Tool;\n  Tool::run();\n}\n",
+        ),
+        (
+            "plain.php",
+            "<?php\nnamespace A;\nGadget::spin();\nnamespace B;\nuse C\\Tool;\nTool::run();\n",
+        ),
+    ] {
+        let mut files = classes.to_vec();
+        files.push((path, text));
+        let (_, rows) = snapshot(&files);
+        let got: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id == format!("file:{path}"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert!(got.iter().any(|t| t.contains("a/Gadget.php")), "{path}: {got:?}");
+        assert!(got.iter().any(|t| t.contains("c/Tool.php")), "{path}: {got:?}");
+        assert!(!got.iter().any(|t| t.contains("b/Gadget.php")), "{path}: {got:?}");
+        assert!(!got.iter().any(|t| t.contains("a/Tool.php")), "{path}: {got:?}");
+    }
 }
