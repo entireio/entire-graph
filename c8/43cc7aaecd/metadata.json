@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "c843cc7aaecd",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "internal/cli/impact.go",
+    "internal/cli/impact_members_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/c8/43cc7aaecd/0/metadata.json",
+      "transcript": "/c8/43cc7aaecd/0/full.jsonl",
+      "compact_transcript": "/c8/43cc7aaecd/0/transcript.jsonl",
+      "content_hash": "/c8/43cc7aaecd/0/content_hash.txt",
+      "prompt": "/c8/43cc7aaecd/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 34847,
+    "cache_read_tokens": 28934081,
+    "output_tokens": 16373,
+    "api_call_count": 31
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "37ee2ba377c32c2df5d88ea72ef3531f9eb6a1a4"
+  ]
+}

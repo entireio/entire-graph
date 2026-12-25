@@ -1,0 +1,33 @@
+<task-notification>
+<task-id>buai9yxct</task-id>
+<tool-use-id>toolu_018Us1UwphpSAyvJPKeMkMJU</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/buai9yxct.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3479 (head bcbdf56a). Final verification: no false edge, no edge `main` has is lost, the fallbacks are gone, the merge is right; the reviewer dismissed the three medium findings as limits. ONE required change, to the DESCRIPTION only: "This change covers" must also name these limits in plain prose, each of which gives no edge: (1) a JavaScript parameter default that reads a constant while the function body declares a `var` of the same name; (2) an `export const` whose name sits on the next line; (3) a Java `instanceof` pattern variable, which hides the constant to the end of its block rather than only its flow scope; (4) a qualified member type whose qualifier the graph does not record (C++ namespaces and nested aliases) or whose name is ambiguous (Swift `NS.Engine` beside a bare `Engine`). No Graph output in the description.
+Then: Code review still shows as flagging head bcbdf56a although no finding is open. `origin/main` has moved (three trails merged this hour): merge `origin/main` (merge commit), regenerate goldens only by cause, push, and wait for the agents on the new head. Stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict. NO code changes beyond the merge unless an agent finds a false edge, a lost edge against `main`, a cost problem or a plain bug; requests for edges beyond the boundary get the boundary reply and stay for the reviewer. THERE IS NO PUSH LIMIT.
+Report (at most 5 lines): RESULT; head; description updated; the merge; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>bb11ml4ni</task-id>
+<tool-use-id>toolu_01Vu5bBGT5bVxgwjMvqfXX8b</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bb11ml4ni.output</output-file>
+<status>completed</status>
+<summary>Background command "Narrow Rust and CLI tests" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b6a2qq4hq</task-id>
+<tool-use-id>toolu_019uTrL68LdwrHGHFDMg42dV</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/b6a2qq4hq.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
