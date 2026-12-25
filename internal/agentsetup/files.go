@@ -178,6 +178,14 @@ func install(root string, render func() (string, error), out io.Writer) (install
 	// The bound therefore has to hold for what is WRITTEN, not only for what was
 	// read, and the refusal has to land here — every byte is computed and nothing
 	// has been created or modified yet.
+	if err := ensureRenderedBlockIsLive(agentsPath, agentsContent); err != nil {
+		return result, fmt.Errorf("agent instructions: %w", err)
+	}
+	if !sharedInstructions {
+		if err := ensureRenderedBlockIsLive(claudePath, claudeContent); err != nil {
+			return result, fmt.Errorf("agent instructions: %w", err)
+		}
+	}
 	if err := ensureRenderedInstructionFits(agentsPath, agentsSource, agentsContent); err != nil {
 		return result, fmt.Errorf("agent instructions: %w", err)
 	}
@@ -2026,25 +2034,33 @@ func ensureRenderedInstructionFits(path string, source, rendered []byte) error {
 	)
 }
 
-// validatePointerMarkers intentionally counts the raw marker tokens. Markers in examples,
-// comments, or other Markdown regions are still managed-marker tokens and must not make the
-// replacement range ambiguous.
+// validatePointerMarkers finds the managed block among the marker tokens that lie outside
+// Markdown code. A marker shown in a fenced or indented code sample documents the block; it is
+// user text, so it neither counts toward the pair nor gets replaced, and with only samples
+// present the block is appended outside them. Every marker outside code still counts, inline
+// code spans included, so an unbalanced or repeated pair stays refused rather than guessed at.
+// A fence that is never closed cannot be told apart from one closed by mistake, so a marker
+// inside it is refused too; ensureRenderedBlockIsLive refuses a block appended inside one.
 func validatePointerMarkers(path string, content []byte) (int, int, error) {
-	beginToken := []byte(agentPointerBegin)
-	endToken := []byte(agentPointerEnd)
-	beginCount := bytes.Count(content, beginToken)
-	endCount := bytes.Count(content, endToken)
-	begin := bytes.Index(content, beginToken)
-	end := bytes.Index(content, endToken)
+	lines := scanMarkdownCode(content)
+	begins, openBegin := liveTokens(content, lines, agentPointerBegin)
+	ends, openEnd := liveTokens(content, lines, agentPointerEnd)
+	if markerLine := minPositive(openBegin, openEnd); markerLine > 0 {
+		return -1, -1, fmt.Errorf(
+			"%s: the Entire agent managed marker on line %d is inside the code fence opened on line %d, which is never closed, so setup cannot tell whether it is the managed block or a sample of it; nothing was changed. Close the fence (or remove the marker), then rerun setup",
+			path, markerLine, lines[markerLine-1].fence+1,
+		)
+	}
+	beginCount, endCount := len(begins), len(ends)
 
 	if beginCount == 0 && endCount == 0 {
 		return -1, -1, nil
 	}
-	if beginCount == 1 && endCount == 1 && begin < end {
-		return begin, end, nil
+	if beginCount == 1 && endCount == 1 && begins[0] < ends[0] {
+		return begins[0], ends[0], nil
 	}
 
-	reason := fmt.Sprintf("found %d begin marker(s) and %d end marker(s)", beginCount, endCount)
+	reason := fmt.Sprintf("found %d begin marker(s) and %d end marker(s) outside code blocks", beginCount, endCount)
 	if beginCount == 1 && endCount == 1 {
 		reason = "the end marker appears before the begin marker"
 	}
@@ -2054,22 +2070,55 @@ func validatePointerMarkers(path string, content []byte) (int, int, error) {
 	)
 }
 
+// ensureRenderedBlockIsLive rereads the rendered file the way the next run will. A block that
+// would land inside Markdown code, such as one appended after a fence that is never closed,
+// would not be found again: the next run would refuse it or add another, and agents would read
+// it as a code sample. The refusal lands before anything is written.
+func ensureRenderedBlockIsLive(path string, rendered []byte) error {
+	lines := scanMarkdownCode(rendered)
+	if begin, _, err := validatePointerMarkers(path, rendered); err == nil && begin >= 0 {
+		return nil
+	}
+	if fenceLine := endsInOpenFence(lines); fenceLine > 0 {
+		return fmt.Errorf(
+			"%s: the code fence opened on line %d is never closed, so the Entire agent managed block appended at the end of the file would be read as code; nothing was changed. Close the fence, then rerun setup",
+			path, fenceLine,
+		)
+	}
+	return fmt.Errorf(
+		"%s: the Entire agent managed block would be read as Markdown code where setup places it; nothing was changed. Move or close the surrounding code block, then rerun setup",
+		path,
+	)
+}
+
+func minPositive(a, b int) int {
+	if a <= 0 || (b > 0 && b < a) {
+		return b
+	}
+	return a
+}
+
 // claudeDirectlyImportsAgents recognizes a standalone @path directive outside the Markdown
 // regions where Claude suppresses imports. Ambiguous syntax returns false so the direct pointer
 // remains in place.
 func claudeDirectlyImportsAgents(content []byte, claudePath, agentsPath string) bool {
-	var found, fence bool
+	var found bool
 	var until string
-	var fenceChar byte
-	var fenceWidth int
 	var codeTicks int
-	for _, raw := range strings.Split(string(content), "\n") {
+	for _, md := range scanMarkdownCode(content) {
+		if md.kind == mdOpenFence {
+			return false
+		}
+		raw := string(bytes.TrimSuffix(content[md.start:md.end], []byte("\r")))
 		indent := markdownIndent(raw)
 		line := strings.TrimSpace(raw)
 		if until != "" {
 			if strings.Contains(line, until) {
 				until = ""
 			}
+			continue
+		}
+		if md.kind == mdCode {
 			continue
 		}
 		if strings.Contains(line, agentPointerBegin) {
@@ -2089,18 +2138,6 @@ func claudeDirectlyImportsAgents(content []byte, claudePath, agentsPath string) 
 		}
 		if strings.Contains(line, "-->") {
 			return false
-		}
-		if fence {
-			width := len(line) - len(strings.TrimLeft(line, string(fenceChar)))
-			if indent <= 3 && width >= fenceWidth && strings.TrimSpace(line[width:]) == "" {
-				fence = false
-			}
-			continue
-		}
-		if indent <= 3 && len(line) >= 3 && (strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~")) {
-			fence, fenceChar = true, line[0]
-			fenceWidth = len(line) - len(strings.TrimLeft(line, string(fenceChar)))
-			continue
 		}
 		if codeTicks != 0 || strings.Contains(line, "`") {
 			codeTicks = nextCodeSpanWidth(line, codeTicks)
@@ -2126,7 +2163,7 @@ func claudeDirectlyImportsAgents(content []byte, claudePath, agentsPath string) 
 			found = true
 		}
 	}
-	return found && until == "" && !fence
+	return found && until == ""
 }
 
 func markdownIndent(line string) int {
@@ -2237,7 +2274,7 @@ func AgentsWired(root string) (bool, []string) {
 	}
 	pointed := false
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if fileContains(repoRoot, name, agentPointerBegin) {
+		if fileCarriesLiveMarker(repoRoot, name, agentPointerBegin) {
 			pointed = true
 			break
 		}
@@ -2253,9 +2290,10 @@ func regularFileExists(root *os.Root, name string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// fileContains uses the same contained read bound as setup. Existing
-// instructions can place the managed pointer anywhere within that bound.
-func fileContains(root *os.Root, name, needle string) bool {
+// fileCarriesLiveMarker uses the same contained read bound as setup. Existing
+// instructions can place the managed pointer anywhere within that bound, but a marker
+// shown in a Markdown code sample is not the managed block.
+func fileCarriesLiveMarker(root *os.Root, name, marker string) bool {
 	content, err := readContainedFile(root, name, maxInstructionFileBytes)
-	return err == nil && bytes.Contains(content, []byte(needle))
+	return err == nil && hasLiveToken(content, marker)
 }
