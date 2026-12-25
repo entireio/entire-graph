@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "2ca7cf2c444a",
+  "strategy": "manual-commit",
+  "branch": "codex/3480-top-level-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/commands.md",
+    "internal/cli/argnorm.go",
+    "internal/cli/def.go",
+    "internal/cli/entry_points.go",
+    "internal/cli/exitcodes_test.go",
+    "internal/cli/file_card.go",
+    "internal/cli/graph_lookups_test.go",
+    "internal/cli/help.go",
+    "internal/cli/help_test.go",
+    "internal/cli/impact.go",
+    "internal/cli/lookup_common.go",
+    "internal/cli/multi_symbol.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/next_steps.go",
+    "internal/cli/relation_diff.go",
+    "internal/cli/root.go",
+    "internal/cli/stats.go",
+    "internal/cli/stats_displacement.go",
+    "internal/cli/symbol_path.go",
+    "internal/cli/verified_worktree_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_revision_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/2c/a7cf2c444a/0/metadata.json",
+      "transcript": "/2c/a7cf2c444a/0/full.jsonl",
+      "compact_transcript": "/2c/a7cf2c444a/0/transcript.jsonl",
+      "content_hash": "/2c/a7cf2c444a/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "f4a082f613643893675771c9adbd78477340aff4"
+  ]
+}
