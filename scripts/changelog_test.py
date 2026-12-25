@@ -18,7 +18,12 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import changelog  # noqa: E402
 
-REAL = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+# A frozen copy of CHANGELOG.md as it was when fragments were introduced:
+# a long hand-written [Unreleased] above the released 0.5.0. The release and
+# layout tests read this copy, so they keep passing after a real release
+# empties the live file's [Unreleased]. LIVE is checked for structure only.
+REAL = (HERE / "testdata/changelog-before-fragments.md").read_text(encoding="utf-8")
+LIVE = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
@@ -65,13 +70,15 @@ def emptied(text):
 
 
 class StructureTest(unittest.TestCase):
-    def test_real_changelog_renders_byte_identical(self):
-        self.assertEqual(changelog.Changelog(REAL).render(), REAL)
+    def test_changelogs_render_byte_identical(self):
+        for text in (REAL, LIVE):
+            self.assertEqual(changelog.Changelog(text).render(), text)
 
-    def test_preview_without_fragments_is_todays_unreleased(self):
-        log = changelog.Changelog(REAL)
-        expected = "\n".join([log.versions[0][0]] + log.versions[0][1]).rstrip("\n") + "\n"
-        self.assertEqual(changelog.preview(REAL, []), expected)
+    def test_preview_without_fragments_is_the_unreleased_section(self):
+        for text in (REAL, LIVE):
+            log = changelog.Changelog(text)
+            body = "\n".join([log.versions[0][0]] + log.versions[0][1])
+            self.assertEqual(changelog.preview(text, []), body.rstrip("\n") + "\n")
 
 
 class ReleaseTest(unittest.TestCase):
