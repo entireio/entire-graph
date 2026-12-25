@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=76 relations=232 partial_failures=1 completeness=unsafe
+stats files=2 parsed=2 symbols=76 relations=236 partial_failures=1 completeness=unsafe
 languages Kotlin=semantic
 failure E_PARSE_ERROR "one/OneLine.kt"  "tree-sitter syntax error nodes present: error ERROR at line 16 column 1 near \"class Inner<Fallback : Other> { inner class In { fun s(Fallback: Fallback) = Fal...\"; error ERROR at line 16 column 50 near \"fun s(Fallback: Fallback) = Fallback.icon() }\"; error ERROR at line 17 column 48 near \"fun n(Fallback: Fallback) = Fallback.icon() }\""
 file "multi/Multi.kt" Kotlin
@@ -291,6 +291,8 @@ SIMILAR_TO Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:
 SIMILAR_TO Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:one/OneLine.kt:function:top#sig:88444b035bb70920 -> Kotlin:one/OneLine.kt:function:untypedFactory pattern 1 workspace/symbol
 SIMILAR_TO Kotlin:one/OneLine.kt:method:P.constructor -> Kotlin:one/OneLine.kt:method:P.p pattern 1 workspace/symbol
+USES_TYPE Kotlin:multi/Multi.kt:class:P -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:class:Q -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:multi/Multi.kt:function:generic -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:multi/Multi.kt:function:lambda -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:multi/Multi.kt:function:loop -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
@@ -301,6 +303,8 @@ USES_TYPE Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:mult
 USES_TYPE Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:multi/Multi.kt:method:Nested.n -> Kotlin:multi/Multi.kt:class:Fallback exact 0.85 file/symbol
 USES_TYPE Kotlin:multi/Multi.kt:method:P.constructor -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:class:P -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:class:Q -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:one/OneLine.kt:function:generic -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:one/OneLine.kt:function:lambda -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:one/OneLine.kt:function:loop -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
@@ -311,4 +315,4 @@ USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:one/
 USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:class:Fallback exact 0.85 file/symbol
 USES_TYPE Kotlin:one/OneLine.kt:method:P.constructor -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
-records sha256 1861d6408e39db5b0df325498335caec3f7697d500163c90b9fb1bb5d65e2688
+records sha256 d0e36d89a1ce058dff5ed6ebe28ef6e40db732acbcda141f569e7137d39c7020

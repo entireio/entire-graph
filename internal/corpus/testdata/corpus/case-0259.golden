@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=7 relations=8 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=7 relations=10 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "main.go" Go
@@ -18,4 +18,6 @@ DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:DefaultName exact 
 DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:Limits exact 1 file/symbol
 DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:MaxRetries exact 1 file/symbol
 IMPORTS file:main.go -> file:policy/policy.go import_resolved 0.93 module/file
-records sha256 0f70e2a98e6b5106e6a20a593d59050847dac3fe5f6b850f206e01b5a380c667
+READS_FIELD Go:main.go:function:main -> Go:policy/policy.go:variable:MaxRetries import_resolved 0.85 module/symbol
+READS_FIELD Go:policy/policy.go:function:Use -> Go:policy/policy.go:variable:MaxRetries exact 0.85 file/symbol
+records sha256 770420a7d404094a900af04ff45d7d5c64709af9f05c4c34b35c5f291ca3d579

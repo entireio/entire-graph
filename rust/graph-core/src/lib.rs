@@ -512,7 +512,11 @@ fn resolve_with_sites(
     // the scope-evidenced relation is the one kept, so the test stays marked.
     rust_tests.finish(&mut emit);
     if full {
-        edges::signature::resolve_with_sites(inv, &mut emit, sites);
+        let failures = edges::signature::resolve_with_sites(inv, &mut emit, sites);
+        if !failures.is_empty() {
+            inv.failures.extend(failures);
+            inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        }
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

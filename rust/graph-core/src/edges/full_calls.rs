@@ -123,8 +123,16 @@ pub(super) fn php_bare_call(text: &str, site: usize) -> bool {
             .is_some_and(|word| word.eq_ignore_ascii_case("new"))
 }
 
-fn compatible(source: &str, target: &str) -> bool {
-    let jvm = |s: &str| matches!(s, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure");
+fn jvm(language: &str) -> bool {
+    matches!(language, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure")
+}
+
+fn native(language: &str) -> bool {
+    matches!(language, "C" | "C++" | "Objective-C" | "Objective-C++")
+}
+
+// Same-family languages: a candidate of one of them is preferred.
+pub(super) fn compatible(source: &str, target: &str) -> bool {
     source == target
         || (js(source) && js(target))
         || (jvm(source) && jvm(target))
@@ -136,6 +144,20 @@ fn compatible(source: &str, target: &str) -> bool {
                 | ("Swift", "Objective-C" | "C" | "C++")
                 | ("Objective-C", "Swift" | "C")
         )
+}
+
+// Whether a file of the target language can be the module an import names,
+// asked of a unique path match; both are classified file languages. Beyond
+// its own family, a listed importer loads only the languages its arm names,
+// so a same-named file in any other language is a different module. An
+// importer not listed keeps every path match.
+pub(super) fn importable(source: &str, target: &str) -> bool {
+    compatible(source, target)
+        || match source {
+            // Native extension modules, cgo and Clang modules.
+            "Python" | "Go" | "Swift" => native(target),
+            _ => !js(source) && !jvm(source),
+        }
 }
 
 impl Calls<'_> {

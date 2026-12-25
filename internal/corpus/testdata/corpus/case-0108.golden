@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
 languages C++=semantic
 file "a.cpp" C++
 symbol C++:a.cpp:struct:Point 1-1 "struct Point"
@@ -22,4 +22,5 @@ DEFINES file:a.cpp -> C++:a.cpp:struct:Rect exact 1 file/symbol
 PARAM_TYPE C++:a.cpp:function:area -> C++:a.cpp:struct:Rect exact 0.85 file/symbol
 READS_FIELD C++:a.cpp:function:area -> C++:a.cpp:field:Rect.w type_inferred 0.83 file/symbol
 USES_TYPE C++:a.cpp:function:area -> C++:a.cpp:struct:Rect exact 0.85 file/symbol
-records sha256 6a67875773c5e71b36e80603ae06db7155dbe1c2083dfe41580e261d44d9293c
+USES_TYPE C++:a.cpp:struct:Rect -> C++:a.cpp:struct:Point exact 0.85 file/symbol
+records sha256 a858d78cffff5e0c51cf73a8346f22b5192b2977493212e230e96d2eaf487a62

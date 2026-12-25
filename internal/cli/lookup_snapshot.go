@@ -89,10 +89,10 @@ func symbolResolvesExactly(snapshot sem.ProviderSnapshot, symbol, file string, l
 
 // impactCallTypes and impactTouchTypes are the relation families impact
 // reads: the call family (impactCallRelation), and the type family
-// (impactTypeRelation) with DATA_FLOWS.
+// (impactTypeRelation) with DATA_FLOWS and the READS_FIELD of its readers.
 var (
 	impactCallTypes  = []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"}
-	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS"}
+	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS", "READS_FIELD"}
 	// testScopeHop reads the outgoing TESTS edges of the symbols the previous
 	// hop reached, so a caller that is test code only by scope (a Rust
 	// #[cfg(test)] module) is classified as a test. See markTestScopedEndpoints.

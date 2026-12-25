@@ -14,6 +14,7 @@ authoritative in `entire graph capabilities --json`.
 | [Agent activation](agents.md) | `setup` file effects, rerun and marker behavior, client notes, verification, and recovery |
 | [Command reference](commands.md) | Task-grouped manual and automation surface, with the defaults that matter |
 | [Search results and ranking](search.md) | What `query` returns and how to read it |
+| [Risk gate](risk-gate-action.md) | Fail a pull request on change impact with `risk --fail-on`/`--max-dependents`, and the GitHub Action that comments the summary |
 | [Operations](operations.md) | Installation channels, cache locations and keys, prewarming, reports, and release archives |
 | [Trust and security](trust-and-security.md) | What the tool reads, writes, executes, and sends over the network |
 | [Language support](language-support.md) | Current semantic and inventory-only language matrix |

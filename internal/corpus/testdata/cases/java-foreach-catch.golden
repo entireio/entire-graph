@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=14 relations=44 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=15 relations=45 partial_failures=0 completeness=ok
 languages Java=semantic
 file "p/Ann.java" Java
 file "p/Err.java" Java
@@ -7,6 +7,7 @@ file "p/Use.java" Java
 external external:import:java.util.List import "java.util.List"
 external external:type:AutoCloseable type "AutoCloseable"
 external external:type:RuntimeException type "RuntimeException"
+symbol Java:p/Ann.java:annotation:Ann 2-2 "public @interface Ann"
 symbol Java:p/Err.java:class:Err 2-2 "public class Err extends RuntimeException"
 symbol Java:p/Err.java:method:Err.report 2-2 "public void report()" qualified "Err.report" in Java:p/Err.java:class:Err
 symbol Java:p/Foo.java:class:Foo 2-2 "public class Foo implements AutoCloseable"
@@ -40,6 +41,7 @@ CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.twrVar exact 1 
 CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.typed exact 1 file/symbol
 CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.varLocal exact 1 file/symbol
 CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.varargs exact 1 file/symbol
+DEFINES file:p/Ann.java -> Java:p/Ann.java:annotation:Ann exact 1 file/symbol
 DEFINES file:p/Err.java -> Java:p/Err.java:class:Err exact 1 file/symbol
 DEFINES file:p/Err.java -> Java:p/Err.java:method:Err.report exact 1 file/symbol
 DEFINES file:p/Foo.java -> Java:p/Foo.java:class:Foo exact 1 file/symbol
@@ -65,4 +67,4 @@ SIMILAR_TO Java:p/Foo.java:method:Foo.close -> Java:p/Foo.java:method:Foo.go pat
 USES_TYPE Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE Java:p/Use.java:method:Use.each -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
-records sha256 3093f7082ceea82eb710b9beaa8da427f51cc47150833e899f183736ed277e34
+records sha256 d0f065edf50e846521e77d13ceb43e87cb17de6b9b110fef3361615a121fdaee

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=15 relations=31 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=15 relations=33 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 symbol C#:A.cs:interface:IStore 1-1 "public interface IStore"
@@ -47,4 +47,6 @@ DEFINES file:A.cs -> C#:A.cs:method:U.Ctl exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:V.Run exact 1 file/symbol
 IMPLEMENTS C#:A.cs:class:Store -> C#:A.cs:interface:IStore exact 0.7 file/symbol
 OVERRIDES C#:A.cs:method:Store.Save -> C#:A.cs:method:IStore.Save exact 0.85 module/symbol
-records sha256 57868abc80bf754b9a129c843f066e09409cbd00e3d73af4d2153151c56a2905
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:interface:IStore exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:V -> C#:A.cs:interface:IStore exact 0.85 file/symbol
+records sha256 445a939817b178c1718c692d0ce06630ba065aa7ce91468d9ede8f07264dd526

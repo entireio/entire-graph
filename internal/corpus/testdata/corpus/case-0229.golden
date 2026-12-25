@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=10 relations=24 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Controller.php" PHP
 file "Service.php" PHP
@@ -34,5 +34,6 @@ DEFINES file:Service.php -> PHP:Service.php:class:Service exact 1 file/symbol
 DEFINES file:Service.php -> PHP:Service.php:method:Service.post exact 1 file/symbol
 DEFINES file:Service.php -> PHP:Service.php:method:Service.save exact 1 file/symbol
 PARAM_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:class:Controller -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
 USES_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
-records sha256 40eabea0625e5d3e2f9fadde526742dc76c7ccf53b6d4b9f6f4657c2f9758d17
+records sha256 c40fdb13ff221dae35c3c4bd7d1d8092f6657ef1047c4ccefb803b5c3fefff78

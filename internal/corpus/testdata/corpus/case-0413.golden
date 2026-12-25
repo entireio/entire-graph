@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=13 relations=32 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=13 relations=33 partial_failures=0 completeness=ok
 languages C++=semantic
 file "thing.cpp" C++
 file "thing.h" C++
@@ -45,7 +45,8 @@ PARAM_TYPE C++:use.cpp:function:viaRef -> C++:thing.h:class:Thing name_only 0.75
 PARAM_TYPE C++:use.cpp:function:viaValue -> C++:thing.h:class:Thing name_only 0.75 module/symbol
 USES_TYPE C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 -> C++:thing.h:class:Thing name_only 0.75 module/symbol
 USES_TYPE C++:thing.cpp:function:IsOk#sig:bdb51772dbb0adec -> C++:thing.h:class:Other name_only 0.75 module/symbol
+USES_TYPE C++:use.cpp:class:Holder -> C++:thing.h:class:Thing name_only 0.75 module/symbol
 USES_TYPE C++:use.cpp:function:viaPtr -> C++:thing.h:class:Thing name_only 0.75 module/symbol
 USES_TYPE C++:use.cpp:function:viaRef -> C++:thing.h:class:Thing name_only 0.75 module/symbol
 USES_TYPE C++:use.cpp:function:viaValue -> C++:thing.h:class:Thing name_only 0.75 module/symbol
-records sha256 64f52563197a67c2c02e4481a03f06b98f23a4609bccf189b7353cef83936509
+records sha256 c4372d0a7a50f8832219cd24cdb20f73286d95759ecf402b6fb949f8352fca9d

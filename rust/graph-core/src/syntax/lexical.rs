@@ -143,7 +143,7 @@ pub(crate) fn scopes(
                     | b"interface_declaration"
                     | b"record_declaration"
                     | b"delegate_declaration"
-            );
+            ) || super::csharp_patterns::arm(n);
             if opens_scope {
                 span
             } else {
@@ -264,8 +264,12 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                     .last()
             }),
         ),
-        b"single_variable_designation" => declare(block.clone(), Some(n)),
         _ => {}
+    }
+    // Pattern, out and deconstruction variables, from the list both scope
+    // tables share.
+    for name in super::csharp_patterns::declares(n) {
+        declare(block.clone(), Some(name));
     }
     if ty == b"foreach_statement" {
         declare(span, n.field(b"left"));
@@ -410,6 +414,14 @@ mod tests {
             assert!(s.declares(name, at), "{name}");
         }
         assert!(!s.declares("Write", at));
+        let src = "class C { int M(object o) { if (o is Other c) { return c.Max; } return 0; } }";
+        let s2 = scopes_of("C#", "b.cs", src);
+        assert!(s2.declares("c", src.find("c.Max").unwrap()));
+        // A switch expression arm's variable stays in its arm.
+        let src = "class C { int M(object o) { var r = o switch { Other c => c.Max, _ => 0 }; return c.Max; } }";
+        let s3 = scopes_of("C#", "c.cs", src);
+        assert!(s3.declares("c", src.find("c.Max").unwrap()));
+        assert!(!s3.declares("c", src.rfind("c.Max").unwrap()));
         let names: Vec<_> = s
             .enclosing(at)
             .map(|c| (c.name.clone(), c.bases.clone()))
