@@ -115,6 +115,10 @@ uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
 
+For Ruby, `neighbors --direction in` on `Invoice.initialize` excludes a
+module that only declares the nested class. Use `--profile full` to include
+a module that calls `Invoice.new`.
+
 For Vue single-file components, a resolved component tag also creates a
 `CALLS` edge. A child’s callers include the enclosing component, even inside
 slots. Full snapshots record each opening tag as `render_site` evidence on
@@ -397,7 +401,7 @@ Stream and record formats are specified in
 | Command | What it does |
 | --- | --- |
 | `health` | Reports source indexing coverage and diagnostics for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. `--strict` exits 4 on any structural failure. |
-| `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). `--assert "<command line>"` validates flags without running the command. |
+| `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). Fails when the Rust engine is missing, does not start, or does not complete a provider exchange of this wrapper's protocol version, and warns about a second `entire` on PATH. `--repo DIR` also fails when that repository's guide or Claude Code hook is missing, stale or unresolvable, including from a linked worktree. `--assert "<command line>"` validates flags without running the command. |
 | `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `--dry-run` reports without removing. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
 | `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
