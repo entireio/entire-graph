@@ -62,12 +62,27 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 		{
 			fixture: "csharp-expr", args: []string{"--symbol", "Limit", "--line", "10"},
 			readers: []string{"K.Plain"},
-			nobody:  []string{"K.Named", "K.Init", "K.Anon"},
+			nobody:  []string{"K.Named", "K.Init", "K.Anon", "K.Pattern"},
 		},
 		{
 			fixture: "go-expr", args: []string{"--symbol", "Limit", "--file", "m/m.go", "--line", "3"},
 			readers: []string{"Plain", "Mapped"},
 			nobody:  []string{"Keyed", "Label"},
+		},
+		{
+			fixture: "ts-regex", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"reads"},
+			nobody:  []string{"matches"},
+		},
+		{
+			fixture: "csharp-generic", args: []string{"--symbol", "Widget", "--line", "3"},
+			holders: []string{"Box.Qualified"},
+			others:  []string{"Box.Local"},
+		},
+		{
+			fixture: "csharp-generic", args: []string{"--symbol", "Widget", "--line", "8"},
+			holders: []string{"Box.Local"},
+			others:  []string{"Box.Qualified"},
 		},
 		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},

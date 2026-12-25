@@ -21,7 +21,8 @@ namespace Shop
             public int Read() { return Limit; }
         }
 
-        // In C# a method shares the member name space.
+        // No edge from this change: the innermost type does not declare a
+        // Limit constant, as for every nested type here.
         public class Method
         {
             public int Limit() { return 0; }
@@ -38,7 +39,7 @@ namespace Shop
             public int Read() { return Limit; }
         }
 
-        // A nested type is a member of that name too.
+        // No edge from this change, as on main.
         public class Nested
         {
             public class Limit {}

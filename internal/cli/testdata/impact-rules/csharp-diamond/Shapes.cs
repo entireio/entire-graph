@@ -14,13 +14,13 @@ namespace Shop
         int Read() { return Limit; }
     }
 
-    // E reaches I0 only through I2, which D's walk visited second.
+    // Inherited through I2: no edge from this change, as on main.
     public interface E : I2
     {
         int Read() { return Limit; }
     }
 
-    // A class does not inherit an interface constant as a simple name.
+    // F reads its own field, not a constant.
     public class F : I2
     {
         public int Limit = 2;

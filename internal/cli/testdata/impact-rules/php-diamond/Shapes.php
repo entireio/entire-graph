@@ -14,7 +14,8 @@ class D implements I1, I2
     public function read(): int { return self::LIMIT; }
 }
 
-// E reaches I0 only through I2, which D's walk visited second.
+// A constant an interface declares is inherited: no edge from this change,
+// as on main.
 class E implements I2
 {
     public function read(): int { return self::LIMIT; }

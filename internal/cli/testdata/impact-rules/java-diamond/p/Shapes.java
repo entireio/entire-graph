@@ -3,7 +3,8 @@ package p;
 class Outer {
     static final int LIMIT = 9;
 
-    // An interface constant, which the tree shows though it is no symbol.
+    // An interface constant; D, E and F read no Outer constant from this
+    // change, as on main.
     interface I0 {
         int LIMIT = 1;
     }
@@ -16,7 +17,7 @@ class Outer {
         int read() { return LIMIT; }
     }
 
-    // E reaches I0 only through I2, which D's walk visited second.
+    // Inherited through I2: no edge from this change.
     class E implements I2 {
         int read() { return LIMIT; }
     }

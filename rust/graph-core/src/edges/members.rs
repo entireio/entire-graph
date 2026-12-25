@@ -1038,7 +1038,13 @@ impl<'p, 'a> Pass<'p, 'a> {
                 return;
             };
             let args = &sig[begin + 1..end];
-            for name in type_names(args) {
+            // A qualified Java or C# argument keeps its qualifier.
+            let names = if matches!(self.f.language.as_str(), "Java" | "C#") {
+                type_paths(args)
+            } else {
+                type_names(args)
+            };
+            for name in names {
                 if !signature::type_parameter(self.f, s, args, name, true, &mut self.generics) {
                     self.link(
                         s,
@@ -1404,7 +1410,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                             let path = q[..q.len() - owner.len()].trim_end();
                             if owner.is_empty()
                                 || path.ends_with('.')
-                                || self.hides(q.len() - owner.len())
+                                || !self.reads_at(q.len() - owner.len())
                             {
                                 None
                             } else {
@@ -1464,13 +1470,17 @@ impl<'p, 'a> Pass<'p, 'a> {
                         // parameter or field named like the type is the
                         // receiver, not the type.
                         let target = self.member_constant(from, owner, name, m.start());
-                        if target.is_some() && self.binds(from, owner, q.len() - owner.len()) {
+                        let at = q.len() - owner.len();
+                        if target.is_some() && (!self.reads_at(at) || self.binds(from, owner, at)) {
                             continue;
                         }
                         target
                     }
                     // A parameter or local named like the import hides it.
-                    _ if self.hides(q.len() - owner.len()) => continue,
+                    // The receiver must be code: a parameter or local of that
+                    // name hides the import, and text the masker missed is no
+                    // expression.
+                    _ if !self.reads_at(q.len() - owner.len()) => continue,
                     _ => self.imported_constant(owner, name),
                 }
             } else {
@@ -1741,7 +1751,9 @@ fn csharp_type_arguments(
         if !(after.starts_with('(') || after.starts_with('.') || declaration) {
             continue;
         }
-        for name in type_names(args) {
+        // A qualified argument keeps its qualifier, which the resolver binds
+        // by namespace or not at all.
+        for name in type_paths(args) {
             let offset = name.as_ptr() as usize - masked.as_ptr() as usize;
             sites.push((offset, name.into(), "USES_TYPE", "type argument", true));
         }

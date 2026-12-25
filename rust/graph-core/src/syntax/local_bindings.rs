@@ -493,6 +493,11 @@ impl Lang {
                     b"invocation_expression" => !is(b"function"),
                     // `F(Limit: 2)` names a parameter.
                     b"argument" => !is(b"name"),
+                    // `{ Limit: 3 }` in a property pattern and `[A(Limit = 2)]`
+                    // name members: the key before the pattern or value.
+                    b"subpattern" | b"attribute_argument" => {
+                        !(first() && parent.children().len() > 1)
+                    }
                     b"qualified_name"
                     | b"generic_name"
                     | b"type_argument_list"
@@ -1037,8 +1042,6 @@ function w() { return { LIMIT }; }\n";
         assert_eq!(got, want);
     }
 
-    // Nested arrays open no scope: the walk visits each node a fixed number
-    // of times, however deep or long the literal is.
     // Deciding expression positions reads each node's parent from the walk
     // itself: no lookup walks down from the root, however deep the source.
     #[test]
@@ -1104,6 +1107,8 @@ function w() { return { LIMIT }; }\n";
         }
     }
 
+    // Nested arrays open no scope: the walk visits each node a fixed number
+    // of times, however deep or long the literal is.
     #[test]
     fn nested_array_literals_cost_one_visit_per_node() {
         let mut src = String::from("const X = 1;\nexport const T = [");
