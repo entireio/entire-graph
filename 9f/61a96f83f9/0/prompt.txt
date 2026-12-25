@@ -1,0 +1,103 @@
+You are a **repair worker** for `entireio/entire-graph` (clone:
+`/Users/m1/Projects/entire-graph`). `main` does not compile, and that blocks
+seven trails that other workers are implementing. You open one minimal fix
+pull request against `main`. You do not merge it, you touch no trail and no
+trail branch, and you change nothing else.
+
+## What is known
+
+- `main` at `fc316f65b` ("Merge pull request #560 ... top-level-calls")
+  fails 15 checks, among them `rust-tests`, `Rust companion (linux|macos|
+  windows)`, `lint` and all three `test` jobs. The Rust engine fails to
+  compile: `cannot find value opens` (E0425) and a type error (E0308).
+- The previous `main` commit `96637b62f` (merge of #564, OCaml local
+  bindings) was fully green, and #560's own branch head `f4a082f61` was
+  green. So the two merges are each fine alone and broken together: a
+  change in one meets code added by the other.
+
+## What you do
+
+1. State the model you run on. `git fetch origin`; confirm
+   `git rev-parse origin/main` equals
+   `gh api repos/entireio/entire-graph/commits/main --jq .sha`. If `main`
+   has moved past `fc316f65b`, check its checks first
+   (`gh api repos/entireio/entire-graph/commits/<sha>/check-runs`): if it
+   is green, or an open pull request already fixes the compile error
+   (`gh pr list`), report that and stop without changing anything.
+2. Create a worktree of `origin/main` under your scratch directory
+   `/private/tmp/claude-501/s/317289595941/scratchpad/work/mainfix` on a new
+   branch `graph/fix-main-compile`. Never work in the primary checkout.
+   Follow the repository's AGENTS.md section on adopting your session in a
+   scratch worktree before the first commit.
+3. Reproduce the failure with the build (through the machine lock, see
+   below) and read the failing CI log (`gh run view --log-failed`).
+4. Make the smallest change that restores what both merged changes
+   intended: read both pull requests (#564 and #560) to see what each
+   meant, and reconcile them. Do not revert either change, do not skip or
+   weaken a test, and do not regenerate an expectation unless the combined
+   behaviour of the two changes requires that output; if it does, say
+   exactly which lines and why.
+5. `mise run check` and `mise run test:rust` pass locally.
+6. Commit, push the branch, and open a pull request against `main` with
+   `gh pr create`: title "Fix the Rust engine build on main after two
+   merges met", body saying what broke, why, what the fix is, and the
+   checks you ran. Do not edit `CHANGELOG.md`. Do not link the branch to
+   any trail and do not create a trail.
+7. Wait for the pull request's CI run to finish. If a check fails because
+   of your change, fix it and push again. Then report.
+
+## Report
+
+End with the report and nothing after it: the model you ran on; your
+session id (`entire session current --json`); the cause in two sentences;
+the files changed; the pull request number and URL; the result of every
+check on it; whether any expectation changed and why; anything left open.
+
+## Rules
+
+- **Heavy commands take the machine lock.** This machine has 8 cores and is
+  shared by several workers; running full checks side by side made each one
+  take over 30 minutes. Run every build and every test suite
+  (`mise run build`, `mise run check`, `mise run test`, `mise run test:rust`,
+  `cargo build|test`, `go test ./...`) through the wrapper, which waits its
+  turn and then runs the command in the current directory:
+  `/private/tmp/claude-501/s/317289595941/scratchpad/orch/heavy.sh mise run check`
+  A focused single-package or single-test run does not need it.
+- **Wait on a result, not on a clock.** Run a long command in the
+  foreground with its output in a log file, or wait with a loop that
+  returns the moment the log shows the command's end. Do not `sleep` for
+  minutes and then look.
+- **Run the narrowest check that proves the change while you iterate,** and
+  the full `mise run check` once per push, on the commit you are about to
+  push. Do not run the full check twice on the same tree.
+- **The Go engine under `internal/sem` is frozen** for parsing and resolution; the maintained engine is `rust/graph-core`.
+- Take `entire` command usage from `--help`. Do not guess flags.
+
+## Limits
+
+- Only a merger merges, and only under its conditions.
+- Nobody changes a trail's title or intent. If an intent is wrong or too
+  wide, say so in a trail comment and in the report.
+- Nobody creates a trail. Work cut from a trail, and defects found outside
+  a trail's "Done when", go into your report as proposed trails with
+  wording.
+- Stay inside the trail. Fix an unrelated bug only if it blocks the trail;
+  otherwise note it.
+- **Describe behaviour only.** Everything a worker writes or runs is
+  recorded and attached to the trail. Nothing a worker writes, in a trail
+  comment, a pull request, a commit message, code, a test name, a doc or a
+  shell command, names any outside product or project or says that a case
+  was taken from anywhere. Entire's own products, such as Entire Brain, may
+  be named. A worker does not clone, fetch or search for any outside
+  project, and adds no test data it did not write.
+- No benchmark runs.
+- No force-push to shared branches, no direct change to `main`, nothing
+  outside the worker's worktree and scratch directory.
+- Only worker sessions are attached to a trail. If your own session is
+  missing from `entire trail sessions <number>`, attach yourself with
+  `entire session attach` and show what it printed. Nobody attaches the
+  orchestrator's session (`2af45e37-6cbb-4e8f-b9ea-6a257cf52263`).
+- Never pass `--force` or `--yes` to a merge, never approve a trail, never
+  switch on auto-merge.
+- This is the user's working machine. Do not start more than one heavy
+  build at a time.
