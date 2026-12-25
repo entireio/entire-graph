@@ -508,6 +508,55 @@ impl<'a> Calls<'a> {
                     call.call(from, method, confidence, &reason, "type_inferred"),
                     emit,
                 );
+                if matches!(
+                    from.language.as_str(),
+                    "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
+                ) && idx.interfaces.contains(owner.id.as_str())
+                {
+                    for to in idx.implementations(&owner.id, call.method, Some(method)) {
+                        if to.id != from.id {
+                            send(
+                                call,
+                                call.call(
+                                    from,
+                                    to,
+                                    confidence.min(0.7),
+                                    INTERFACE_IMPL,
+                                    "type_inferred",
+                                ),
+                                emit,
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            if from.language == "TypeScript" {
+                if let Some(imp) = idx.implementation(&owner.id, call.method) {
+                    if imp.id != from.id {
+                        send(
+                            call,
+                            call.call(from, imp, score.min(0.72), UNIQUE_IMPL, "type_inferred"),
+                            emit,
+                        );
+                    }
+                } else if idx.interfaces.contains(owner.id.as_str()) {
+                    for to in idx.implementations(&owner.id, call.method, None) {
+                        if to.id != from.id {
+                            send(
+                                call,
+                                call.call(
+                                    from,
+                                    to,
+                                    score.min(0.7),
+                                    INTERFACE_IMPL,
+                                    "type_inferred",
+                                ),
+                                emit,
+                            );
+                        }
+                    }
+                }
             }
         }
         call.resolved = true;

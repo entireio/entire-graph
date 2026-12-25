@@ -33,6 +33,8 @@ pub(crate) struct LocalBinding {
     pub range: std::ops::Range<usize>,
     pub kind: BindingKind,
     pub source: BindingSource,
+    /// True when the type came from a TypeScript annotation or a class name.
+    pub declared: bool,
 }
 
 /// Typed JS/TS locals, parameters, local classes, and `this` aliases from the
@@ -82,16 +84,46 @@ impl LocalBindings {
         })
     }
 
-    /// Declared or inferred types visible at file byte `at`.
-    fn typed_values_at(&self, at: usize) -> HashMap<String, String> {
+    /// Type of the identifier a right-hand expression names, if that local is typed.
+    fn rhs_typed_locals(
+        &self,
+        src: &[u8],
+        value: Option<Node>,
+        at: usize,
+    ) -> HashMap<String, String> {
         let mut locals = HashMap::new();
-        for name in self.entries.keys() {
+        let Some(mut node) = value else {
+            return locals;
+        };
+        for _ in 0..8 {
+            match node.ty() {
+                b"parenthesized_expression" | b"non_null_expression" => {
+                    let Some(inner) = node.children().into_iter().next() else {
+                        break;
+                    };
+                    node = inner;
+                }
+                b"await_expression" => {
+                    let Some(inner) = node.field(b"argument").or_else(|| {
+                        node.children()
+                            .into_iter()
+                            .find(|child| child.ty() != b"await")
+                    }) else {
+                        break;
+                    };
+                    node = inner;
+                }
+                _ => break,
+            }
+        }
+        if node.ty() == b"identifier" {
+            let name = text(src, node);
             if let Some(LocalBinding {
                 kind: BindingKind::Value(Some(ty)),
                 ..
             }) = self.at(name, at)
             {
-                locals.insert(name.clone(), ty.clone());
+                locals.insert(name.to_owned(), ty.clone());
             }
         }
         locals
@@ -244,6 +276,7 @@ fn push_untyped_names(
                 range: range.clone(),
                 kind: BindingKind::Value(None),
                 source,
+                declared: false,
             },
         );
     }
@@ -326,6 +359,28 @@ fn extract_type_node(src: &[u8], node: Node) -> Option<String> {
         1 => names.pop(),
         _ => Some(names.join("|")),
     }
+}
+
+fn this_member_property(src: &[u8], mut node: Node) -> Option<String> {
+    for _ in 0..8 {
+        match node.ty() {
+            b"parenthesized_expression" | b"non_null_expression" => {
+                node = node.children().into_iter().next()?;
+            }
+            _ => break,
+        }
+    }
+    if node.ty() != b"member_expression" {
+        return None;
+    }
+    let object = node.field(b"object")?;
+    if object.ty() != b"this" {
+        return None;
+    }
+    let prop = node
+        .field(b"property")
+        .filter(|p| p.ty() == b"property_identifier")?;
+    Some(text(src, prop).to_owned())
 }
 
 fn constructor_name(src: &[u8], node: Node) -> Option<String> {
@@ -1114,19 +1169,16 @@ fn record_callable_params(
                 };
                 if pat.ty() == b"identifier" {
                     let name = text(src, pat);
-                    let ty = inferred_value_type(
-                        src,
-                        annotated_type(param),
-                        param.field(b"value"),
-                        &empty,
-                        returns,
-                    );
+                    let annotated = annotated_type(param);
+                    let ty =
+                        inferred_value_type(src, annotated, param.field(b"value"), &empty, returns);
                     out.push(
                         name,
                         LocalBinding {
                             range: body_range.clone(),
                             kind: BindingKind::Value(ty),
                             source: BindingSource::Parameter,
+                            declared: annotated.is_some(),
                         },
                     );
                 } else {
@@ -1140,6 +1192,7 @@ fn record_callable_params(
                         range: body_range.clone(),
                         kind: BindingKind::Value(None),
                         source: BindingSource::Parameter,
+                        declared: false,
                     },
                 );
             }
@@ -1154,6 +1207,7 @@ fn record_callable_params(
                                 range: body_range.clone(),
                                 kind: BindingKind::Value(ty),
                                 source: BindingSource::Parameter,
+                                declared: false,
                             },
                         );
                     } else {
@@ -1235,6 +1289,7 @@ fn walk_bindings_node(
                                 is_valid_type_name(class_name).then(|| class_name.to_owned()),
                             ),
                             source: BindingSource::Local,
+                            declared: is_valid_type_name(class_name),
                         },
                     );
                 }
@@ -1262,6 +1317,7 @@ fn walk_bindings_node(
                             range: ctx.block.clone(),
                             kind: BindingKind::Value(None),
                             source: BindingSource::Local,
+                            declared: false,
                         },
                     );
                 }
@@ -1343,15 +1399,34 @@ fn walk_bindings_node(
                     }
                     if pat.ty() == b"identifier" {
                         let name = text(src, pat);
-                        let locals = out.typed_values_at(child.start());
-                        let ty =
-                            inferred_value_type(src, annotated_type(child), val, &locals, returns);
+                        if let (Some(class_start), Some(value)) = (ctx.this_class, val) {
+                            if let Some(prop) = this_member_property(src, value) {
+                                out.push(
+                                    name,
+                                    LocalBinding {
+                                        range: scope.clone(),
+                                        kind: BindingKind::ThisProperty { class_start, prop },
+                                        source: BindingSource::Property,
+                                        declared: false,
+                                    },
+                                );
+                                continue;
+                            }
+                        }
+                        let annotated = annotated_type(child);
+                        let locals = if annotated.is_some() {
+                            HashMap::new()
+                        } else {
+                            out.rhs_typed_locals(src, val, child.start())
+                        };
+                        let ty = inferred_value_type(src, annotated, val, &locals, returns);
                         out.push(
                             name,
                             LocalBinding {
                                 range: scope.clone(),
                                 kind: BindingKind::Value(ty),
                                 source: BindingSource::Local,
+                                declared: annotated.is_some(),
                             },
                         );
                     } else if pat.ty() == b"object_pattern"
@@ -1372,6 +1447,7 @@ fn walk_bindings_node(
                                                 prop: prop.to_owned(),
                                             },
                                             source: BindingSource::Property,
+                                            declared: false,
                                         },
                                     );
                                 }
@@ -1389,6 +1465,7 @@ fn walk_bindings_node(
                                                     prop: prop.to_owned(),
                                                 },
                                                 source: BindingSource::Property,
+                                                declared: false,
                                             },
                                         );
                                     }
@@ -1413,6 +1490,7 @@ fn walk_bindings_node(
                                                         prop: prop.to_owned(),
                                                     },
                                                     source: BindingSource::Property,
+                                                    declared: false,
                                                 },
                                             );
                                         } else {
@@ -1448,26 +1526,43 @@ fn walk_bindings_node(
                 if let (Some(left), Some(right)) = (node.field(b"left"), node.field(b"right")) {
                     if left.ty() == b"identifier" {
                         let name = text(src, left);
-                        if let Some((end, source, previous)) = out
+                        if let Some((end, source, previous, declared)) = out
                             .at(name, node.start())
-                            .map(|b| (b.range.end, b.source, b.kind.clone()))
+                            .map(|b| (b.range.end, b.source, b.kind.clone(), b.declared))
                         {
-                            let locals = out.typed_values_at(node.start());
-                            let mut ty =
-                                inferred_value_type(src, None, Some(right), &locals, returns);
-                            if ty.is_none() {
-                                if let BindingKind::Value(Some(prev)) = previous {
-                                    ty = Some(prev);
+                            if let (Some(class_start), Some(prop)) =
+                                (ctx.this_class, this_member_property(src, right))
+                            {
+                                out.push(
+                                    name,
+                                    LocalBinding {
+                                        range: node.start()..end,
+                                        kind: BindingKind::ThisProperty { class_start, prop },
+                                        source: BindingSource::Property,
+                                        declared: false,
+                                    },
+                                );
+                            } else {
+                                let locals = out.rhs_typed_locals(src, Some(right), node.start());
+                                let mut ty =
+                                    inferred_value_type(src, None, Some(right), &locals, returns);
+                                let mut keep_declared = false;
+                                if ty.is_none() && declared {
+                                    if let BindingKind::Value(Some(prev)) = previous {
+                                        ty = Some(prev);
+                                        keep_declared = true;
+                                    }
                                 }
+                                out.push(
+                                    name,
+                                    LocalBinding {
+                                        range: node.start()..end,
+                                        kind: BindingKind::Value(ty),
+                                        source,
+                                        declared: keep_declared,
+                                    },
+                                );
                             }
-                            out.push(
-                                name,
-                                LocalBinding {
-                                    range: node.start()..end,
-                                    kind: BindingKind::Value(ty),
-                                    source,
-                                },
-                            );
                         }
                     }
                 }

@@ -1917,13 +1917,7 @@ function run() {
 }
 "#,
     )]);
-    let targets = calls.get("run").cloned().unwrap_or_default();
-    assert!(
-        targets
-            .iter()
-            .any(|to| to.ends_with("Repo.save") || to == "save"),
-        "local class static call missing: {calls:?}"
-    );
+    assert_calls(&calls, "run", &["Repo.save"]);
 }
 
 #[test]
@@ -1972,6 +1966,73 @@ function run(source: Repo) {
 "#,
     )]);
     assert_calls(&calls, "run", &["Repo.save"]);
+}
+
+#[test]
+fn inferred_local_drops_type_after_unknown_reassignment() {
+    let calls = calls_full(&[(
+        "run.ts",
+        r#"
+class Repo {
+    save() {}
+}
+function getOther() {}
+function run() {
+    let repo = new Repo();
+    repo = getOther();
+    repo.save();
+}
+"#,
+    )]);
+    assert_calls(&calls, "run", &["getOther"]);
+}
+
+#[test]
+fn this_property_alias_keeps_member_call() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    constructor(private repo: Repo) {}
+    run() {
+        const repo = this.repo;
+        repo.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+}
+
+#[test]
+fn union_interface_property_reaches_implementations() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+interface A {
+    save(): void;
+}
+interface B {
+    save(): void;
+}
+class Left implements A {
+    save() {}
+}
+class Right implements B {
+    save() {}
+}
+class Svc {
+    repo: A | B;
+    run() {
+        this.repo.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &["Left.save", "Right.save"]);
 }
 
 #[test]
