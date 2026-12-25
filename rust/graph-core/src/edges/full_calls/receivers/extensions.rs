@@ -28,29 +28,70 @@ pub(super) fn field_type(s: &Symbol) -> Option<&str> {
         .next()?;
     (!ty.is_empty()).then_some(ty)
 }
-/// Names of functions a Kotlin body declares directly in its own block, which
-/// a receiver-less call of that name reaches before any receiver's member.
-/// Members of a local class or object and functions inside a lambda are in
-/// a nested scope and do not count.
-pub(in crate::edges::full_calls) fn local_functions(block: &str) -> HashSet<String> {
+/// For each name a Kotlin body declares as a local function, how many of
+/// the body's receiver-less calls of that name can see such a function and
+/// how many calls there are. A local function is visible from its
+/// declaration to the end of its enclosing block, at any depth (an `if`
+/// block or a lambda), unless that block is a class, object or interface
+/// body, where it is a member. One pass over the masked body.
+pub(in crate::edges::full_calls) fn local_function_calls(
+    block: &str,
+) -> HashMap<String, (usize, usize)> {
     let masked = resolver::masked(block);
     let text = masked.as_bytes();
-    let mut depth = 0usize;
-    let mut out = HashSet::new();
-    let mut at = 0;
-    for c in re!(r"\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)\s*\(").captures_iter(&masked) {
-        let start = c.get(0).unwrap().start();
-        // Brace depth at the declaration, counted from the body's start.
-        while at < start {
-            match text[at] {
-                b'{' => depth += 1,
-                b'}' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            at += 1;
+    let declarations: Vec<(usize, String)> = re!(r"\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)\s*\(")
+        .captures_iter(&masked)
+        .map(|c| (c.get(0).unwrap().start(), c[1].to_owned()))
+        .collect();
+    // The function's own header has no enclosing brace and is skipped below.
+    if declarations.is_empty() {
+        return HashMap::new();
+    }
+    // Innermost open brace at each declaration, and every brace's close.
+    let (mut stack, mut close) = (Vec::new(), HashMap::new());
+    let mut enclosing = Vec::with_capacity(declarations.len());
+    let mut next = declarations.iter().peekable();
+    for (i, &c) in text.iter().enumerate() {
+        while next.peek().is_some_and(|d| d.0 == i) {
+            enclosing.push(stack.last().copied());
+            next.next();
         }
-        if depth == 1 {
-            out.insert(c[1].to_owned());
+        match c {
+            b'{' => stack.push(i),
+            b'}' => {
+                if let Some(open) = stack.pop() {
+                    close.insert(open, i);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut scopes: HashMap<&str, Vec<std::ops::Range<usize>>> = HashMap::new();
+    for ((at, name), open) in declarations.iter().zip(enclosing) {
+        let Some(open) = open else {
+            continue;
+        };
+        let head = &masked[..open];
+        let head = &head[head.rfind([';', '{', '}']).map_or(0, |i| i + 1)..];
+        if re!(r"\b(?:class|object|interface)\b").is_match(head) {
+            continue;
+        }
+        let end = close.get(&open).copied().unwrap_or(text.len());
+        scopes.entry(name.as_str()).or_default().push(*at..end);
+    }
+    let mut out = HashMap::new();
+    for c in re!(r"(?:^|[^.\w$])([A-Za-z_]\w*)\s*\(").captures_iter(&masked) {
+        let name = c.get(1).unwrap();
+        let Some(ranges) = scopes.get(name.as_str()) else {
+            continue;
+        };
+        if masked[..name.start()].trim_end().ends_with("fun") {
+            continue;
+        }
+        let entry = out.entry(name.as_str().to_owned()).or_insert((0, 0));
+        entry.1 += 1;
+        if ranges.iter().any(|r| r.contains(&name.start())) {
+            entry.0 += 1;
         }
     }
     out
@@ -374,12 +415,14 @@ impl<'a> Calls<'a> {
                 if let Some(t) = class {
                     owner = &t.id
                 }
-                // Computed once: a local function of a name is called in Kotlin.
-                let local = local_functions(block);
+                // Computed once: a visible local function of a name is what a
+                // receiver-less call of it reaches in Kotlin.
+                let local = local_function_calls(block);
                 for name in resolver::scan_names(block, false, false, false).into_keys() {
                     // A bounded type-parameter receiver is known exactly: its
                     // bound decides before a same-named free target does.
-                    let bounded = bound_class.is_some() && !local.contains(name);
+                    let bounded = bound_class.is_some()
+                        && !local.get(name).is_some_and(|&(seen, all)| seen == all);
                     if name == from.name
                         || (!bounded && !self.targets(Some(from), name, false).is_empty())
                     {

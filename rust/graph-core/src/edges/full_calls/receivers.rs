@@ -9,7 +9,7 @@ pub(super) mod kotlin;
 mod swift;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
-pub(super) use extensions::local_functions;
+pub(super) use extensions::local_function_calls;
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
 

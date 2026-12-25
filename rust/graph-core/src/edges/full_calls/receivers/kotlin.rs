@@ -234,6 +234,23 @@ pub(in crate::edges::full_calls) fn shadows(
         // A bare name: a parameter, property or local value of that name
         // first, the object of that name otherwise.
         let value = |name: &str| -> Option<String> {
+            // The innermost binding first: the latest local visible here (its
+            // annotation or constructed type, else unknown), then a parameter.
+            if let Some(c) = locals.iter().rev().find(|c| {
+                c.get(1).is_some_and(|n| n.as_str() == name) && {
+                    let whole = c.get(0).unwrap();
+                    statement_end(block, whole.end()) <= at
+                        && at < delimiters.block_end(whole.start())
+                }
+            }) {
+                let ty = c.get(3).map(|m| m.as_str().to_owned()).or_else(|| {
+                    match tree(offset + c.get(0).unwrap().start()) {
+                        Some(Init::Constructor(n)) => Some(n),
+                        _ => None,
+                    }
+                });
+                return Some(ty.unwrap_or_default());
+            }
             params
                 .iter()
                 .find(|p| p.1 == name)

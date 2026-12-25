@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Factories.kt" 3612
+file "Factories.kt" 3713
 package ui
 import lib.makeLibOther
 object Fallback { fun icon() = 2 }
@@ -123,6 +123,11 @@ fun laterLocal(): Int {
     val r = Fallback.icon()
     val makeOther = 0
     return r + makeOther
+}
+fun innermost(x: Third): Int {
+    val x = Other()
+    val Fallback = x
+    return Fallback.icon()
 }
 
 file "lib/Lib.kt" 80

@@ -460,9 +460,12 @@ impl Calls<'_> {
                 .flatten()
             {
                 if let Some(methods) = index.methods.get(class.id.as_str()) {
-                    // A local function of that name is the call's target.
-                    let local = receivers::local_functions(block);
-                    names.retain(|name, _| !methods.contains_key(*name) || local.contains(*name));
+                    // A call that sees a local function of that name targets it.
+                    let local = receivers::local_function_calls(block);
+                    names.retain(|name, _| {
+                        !methods.contains_key(*name)
+                            || local.get(*name).is_some_and(|&(seen, _)| seen > 0)
+                    });
                 }
             }
             // Inside the scope of a Kotlin parameter or local named like a

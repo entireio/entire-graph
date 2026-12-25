@@ -1,5 +1,5 @@
 fixture-archive v1
-file "TypeParameters.kt" 2269
+file "TypeParameters.kt" 2427
 package ui
 import lib.Bound
 import java.io.Closeable
@@ -57,6 +57,13 @@ fun <Fallback : Bound> Fallback.localWins(): Int {
 fun <Fallback : Bound> Fallback.objectMember(): Int {
     val o = object { fun boundOnly() = 3 }
     return boundOnly() + o.boundOnly()
+}
+fun <Fallback : Bound> Fallback.nestedLocal(flag: Boolean): Int {
+    if (flag) {
+        fun boundOnly() = 2
+        return boundOnly()
+    }
+    return 0
 }
 fun control() = Fallback.icon()
 
