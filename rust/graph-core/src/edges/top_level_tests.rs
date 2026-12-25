@@ -557,3 +557,35 @@ fn rake_prerequisite_arguments_run_with_the_file() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn ocaml_top_level_call_sees_only_earlier_bindings() {
+    let (_, rows) = snapshot(&[
+        ("other.ml", "let helper () = 1\n"),
+        (
+            "main.ml",
+            "open Other\nlet () = ignore (helper ())\nlet helper () = 2\n",
+        ),
+        (
+            "after.ml",
+            "open Other\nlet helper () = 2\nlet () = ignore (helper ())\n",
+        ),
+    ]);
+    assert!(
+        calls(&rows, "file:main.ml", "other.ml:function:helper"),
+        "{rows:#?}"
+    );
+    assert!(
+        !calls(&rows, "file:main.ml", "main.ml:function:helper"),
+        "{rows:#?}"
+    );
+    // Control: once the local binding precedes the call, it shadows.
+    assert!(
+        calls(&rows, "file:after.ml", "after.ml:function:helper"),
+        "{rows:#?}"
+    );
+    assert!(
+        !calls(&rows, "file:after.ml", "other.ml:function:helper"),
+        "{rows:#?}"
+    );
+}

@@ -95,24 +95,45 @@ pub(super) fn scan_top(
     full: bool,
     emit: &mut dyn FnMut(Relation),
 ) {
-    // The file stands in as a caller that spans every line.
-    let from = Symbol {
-        id: file.id.clone(),
-        kind: "function".into(),
-        file_path: file.path.as_str().into(),
-        end_line: usize::MAX,
-        ..Default::default()
-    };
-    scan(&from, top, global, opens, full, &mut |mut r| {
-        r.confidence = r.confidence.min(0.8);
-        r.reason = "top-level call expression resolved to symbol".into();
-        for e in &mut r.evidence {
-            if e.kind == "call_site" {
-                *e = Evidence::new("top_level_call_site", &file.path, 0, 0, &e.detail);
+    // Comments and strings are blanked first, keeping their line breaks, so
+    // each line can be read on its own.
+    let code =
+        re!(r#"(?s)\(\*.*?\*\)|"(?:\\.|[^"\\])*""#).replace_all(top, |c: &regex::Captures| {
+            let breaks = "\n".repeat(c[0].matches('\n').count());
+            if c[0].starts_with('"') {
+                format!("\"\"{breaks}")
+            } else {
+                format!(" {breaks}")
             }
+        });
+    // Each line is a caller that sees only the bindings declared up to it,
+    // so a later `let helper` does not shadow an opened module's `helper`.
+    let mut seen = std::collections::HashSet::new();
+    for (index, line) in code.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
         }
-        emit(r)
-    });
+        let from = Symbol {
+            id: file.id.clone(),
+            kind: "function".into(),
+            file_path: file.path.as_str().into(),
+            end_line: index + 1,
+            ..Default::default()
+        };
+        scan(&from, line, global, opens, full, &mut |mut r| {
+            if !seen.insert((r.kind.clone(), r.to_id.clone())) {
+                return;
+            }
+            r.confidence = r.confidence.min(0.8);
+            r.reason = "top-level call expression resolved to symbol".into();
+            for e in &mut r.evidence {
+                if e.kind == "call_site" {
+                    *e = Evidence::new("top_level_call_site", &file.path, 0, 0, &e.detail);
+                }
+            }
+            emit(r)
+        });
+    }
 }
 
 pub(super) fn scan(
