@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "25c2d2b4eb9b",
+  "strategy": "manual-commit",
+  "branch": "codex/gradle-build-graph",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/gradle.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/25/c2d2b4eb9b/0/metadata.json",
+      "transcript": "/25/c2d2b4eb9b/0/full.jsonl",
+      "compact_transcript": "/25/c2d2b4eb9b/0/transcript.jsonl",
+      "content_hash": "/25/c2d2b4eb9b/0/content_hash.txt",
+      "prompt": "/25/c2d2b4eb9b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 7252,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2899768,
+    "output_tokens": 1860,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 312,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 305,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
