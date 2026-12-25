@@ -141,8 +141,9 @@ resolves through the property type on the enclosing class or an inherited base
 class regardless of `<name>`'s capitalisation, covering TypeScript constructor
 parameter properties (`public`, `protected`, `private`, `readonly`,
 `override`), declared fields, `this.<name> = ...` assignments and getters.
-When a `this.<name>` property or a shadowing local or parameter has an
-unknown, `any` or conflicting type, no `CALLS` edge is emitted.
+When a `this.<name>` property has an unknown, `any` or conflicting type, or
+when a shadowing local or parameter has an unknown or `any` type, no `CALLS`
+edge is emitted.
 
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original

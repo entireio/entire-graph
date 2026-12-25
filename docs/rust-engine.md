@@ -83,8 +83,8 @@ and never through a `this` property of the same name, while `this.<property>`
 calls resolve through enclosing or inherited property types regardless of
 capitalisation (constructor parameter properties, declared fields,
 `this.<property> = ...` assignments and getters) and emit no `CALLS` edge when
-a property or shadowing local or parameter has an unknown, `any` or conflicting
-type. The Go engine keeps its existing behavior. Inspect differences against the
+a property has an unknown, `any` or conflicting type, or when a shadowing local
+or parameter has an unknown or `any` type. The Go engine keeps its existing behavior. Inspect differences against the
 [receiver fixtures](../rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs),
 the [TypeScript and JavaScript property receiver tests](../rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs)
 and the host tests `TestTypeScriptAbstractBaseMethodNeighborhood` and

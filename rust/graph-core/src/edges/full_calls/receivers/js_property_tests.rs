@@ -1116,3 +1116,212 @@ class U {
     assert_calls(&js_full, "U.st", &["Repo.save"]);
     assert_calls(&js_full, "U.lower", &["OtherRepo.save"]);
 }
+
+#[test]
+fn same_file_unimported_cjs_chained_this_and_unknown_reassignment_negatives() {
+    // Same-file and unimported classes shadowed by untyped/any/object locals.
+    let ts_shadow_calls = calls_full(&[
+        (
+            "cache.ts",
+            r#"
+export class Cache {
+    static create() {}
+}
+"#,
+        ),
+        (
+            "same_file.ts",
+            r#"
+class Host {
+    static endGame() {}
+}
+
+class Svc {
+    endGame() {}
+    localAny(x: any) {
+        const Host: any = x;
+        Host.endGame();
+    }
+    localUntyped(x: any) {
+        const Host = x;
+        Host.endGame();
+    }
+    localObj() {
+        const Host = { endGame() {} };
+        Host.endGame();
+    }
+    blockScoped(x: any) {
+        {
+            const Host = x;
+            Host.endGame();
+        }
+        Host.endGame();
+    }
+    paramAnySelf(Host: any) {
+        Host.endGame();
+    }
+    localAnySelf(x: any) {
+        const Host: any = x;
+        Host.endGame();
+    }
+}
+
+export function unimportedLocalShadow(x: any) {
+    const Cache = x;
+    Cache.create();
+}
+
+export function unimportedLocalAny(x: any) {
+    const Cache: any = x;
+    Cache.create();
+}
+"#,
+        ),
+    ]);
+
+    assert_calls(&ts_shadow_calls, "Svc.localAny", &[]);
+    assert_calls(&ts_shadow_calls, "Svc.localUntyped", &[]);
+    assert_calls(&ts_shadow_calls, "Svc.localObj", &[]);
+    assert_calls(&ts_shadow_calls, "Svc.blockScoped", &["Host.endGame"]);
+    assert_calls(&ts_shadow_calls, "Svc.paramAnySelf", &[]);
+    assert_calls(&ts_shadow_calls, "Svc.localAnySelf", &[]);
+    assert_calls(&ts_shadow_calls, "unimportedLocalShadow", &[]);
+    assert_calls(&ts_shadow_calls, "unimportedLocalAny", &[]);
+
+    // Same-file JS local shadowing.
+    let js_same_file = calls_full(&[(
+        "same.js",
+        r#"
+class Repo {
+    static save() {}
+}
+
+class Svc {
+    localUnknown() {
+        const Repo = getSomething();
+        Repo.save();
+    }
+    localObj() {
+        const Repo = { save() {} };
+        Repo.save();
+    }
+    control() {
+        Repo.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&js_same_file, "Svc.localUnknown", &[]);
+    assert_calls(&js_same_file, "Svc.localObj", &[]);
+    assert_calls(&js_same_file, "Svc.control", &["Repo.save"]);
+
+    // Destructured CommonJS require shadowed by a parameter or local.
+    let cjs_calls = calls_full(&[
+        (
+            "repo.cjs",
+            r#"
+class Repo {
+    save() {}
+    static staticSave() {}
+}
+module.exports = { Repo };
+"#,
+        ),
+        (
+            "svc.cjs",
+            r#"
+const { Repo } = require('./repo.cjs');
+
+class Svc {
+    shadowParam(Repo) {
+        Repo.staticSave();
+    }
+    shadowLocal(x) {
+        const Repo = x;
+        Repo.staticSave();
+    }
+    control() {
+        Repo.staticSave();
+    }
+}
+"#,
+        ),
+    ]);
+    assert_calls(&cjs_calls, "Svc.shadowParam", &[]);
+    assert_calls(&cjs_calls, "Svc.shadowLocal", &[]);
+    assert_calls(&cjs_calls, "Svc.control", &["Repo.staticSave"]);
+
+    // Chained `.this.Host.endGame()` must not be classified as enclosing `this.Host`.
+    // Reassigning `this.Host` to an unknown/any/object-literal value invalidates inferred type.
+    // Shadowed `import * as Room` must not resolve to module exports.
+    let edge_calls = calls_full(&[
+        (
+            "room.ts",
+            r#"
+export class GameRoom {
+    endGame() {}
+}
+export function stop() {}
+"#,
+        ),
+        (
+            "edge.ts",
+            r#"
+import { GameRoom } from './room';
+import * as Room from './room';
+
+class ChainedThis {
+    constructor(private Host: GameRoom) {}
+    fooThis(foo: any) {
+        foo.this.Host.endGame();
+    }
+    control() {
+        this.Host.endGame();
+    }
+}
+
+class ReassignedUnknown {
+    constructor(x: any) {
+        this.Host = new GameRoom();
+        this.Host = x;
+    }
+    go() {
+        this.Host.endGame();
+    }
+}
+
+class AssignNewAndObjLiteral {
+    constructor() {
+        this.Host = new GameRoom();
+    }
+    mock() {
+        this.Host = { endGame() {} };
+    }
+    go() {
+        this.Host.endGame();
+    }
+}
+
+export function nsParamShadow(Room: any) {
+    Room.stop();
+}
+
+export function nsLocalShadow(x: any) {
+    const Room = x;
+    Room.stop();
+}
+
+export function nsControl() {
+    Room.stop();
+}
+"#,
+        ),
+    ]);
+    assert_calls(&edge_calls, "ChainedThis.fooThis", &[]);
+    assert_calls(&edge_calls, "ChainedThis.control", &["GameRoom.endGame"]);
+    assert_calls(&edge_calls, "ReassignedUnknown.go", &[]);
+    assert_calls(&edge_calls, "AssignNewAndObjLiteral.go", &[]);
+    assert_calls(&edge_calls, "nsParamShadow", &[]);
+    assert_calls(&edge_calls, "nsLocalShadow", &[]);
+    assert_calls(&edge_calls, "nsControl", &["stop"]);
+}

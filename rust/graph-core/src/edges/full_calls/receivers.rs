@@ -32,8 +32,83 @@ fn js_this_prefix(prefix: &str) -> Option<usize> {
     (!before_this
         .as_bytes()
         .last()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$'))
+        .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$')
+        && !selector_prefix(before_this))
     .then_some(before_this.len())
+}
+
+// Track block-scoped `const`/`let` and function-scoped `var` local declarations
+// inside a JS/TS callable's masked body so shadowing works for same-file and
+// unimported classes as well as imported ones.
+fn js_local_shadows(block: &str) -> HashMap<String, Vec<std::ops::Range<usize>>> {
+    let mut shadows: HashMap<String, Vec<std::ops::Range<usize>>> = HashMap::new();
+    if !block.contains("const") && !block.contains("let") && !block.contains("var") {
+        return shadows;
+    }
+    let tokens = re!(r"(?x)
+        [{}]
+        | \b(const|let|var)\s+(?:([A-Za-z_$][\w$]*)|\{([^{}]+)\})
+    ");
+    let loader = re!(r"^(?:\s*:\s*[^=;\n]+)?\s*=\s*(?:await\s+)?(?:import|require)\s*\(");
+    let mut scopes: Vec<(usize, Vec<(String, usize)>)> = Vec::new();
+    for c in tokens.captures_iter(block) {
+        let m = c.get(0).unwrap();
+        match m.as_str() {
+            "{" => scopes.push((m.start(), Vec::new())),
+            "}" => {
+                if let Some((_, entries)) = scopes.pop() {
+                    for (name, idx) in entries {
+                        shadows.get_mut(&name).unwrap()[idx].end = m.start();
+                    }
+                }
+            }
+            _ => {
+                let kind = &c[1];
+                let after = &block[m.end()..];
+                if loader.is_match(after) {
+                    continue;
+                }
+                let start = if kind == "var" {
+                    0
+                } else {
+                    scopes.last().map_or(0, |(s, _)| *s)
+                };
+                let mut record = |name: &str| {
+                    if name.is_empty() {
+                        return;
+                    }
+                    let entries = shadows.entry(name.to_owned()).or_default();
+                    let idx = entries.len();
+                    entries.push(start..block.len());
+                    if kind != "var" {
+                        if let Some((_, scope)) = scopes.last_mut() {
+                            scope.push((name.to_owned(), idx));
+                        }
+                    }
+                };
+                if let Some(id) = c.get(2) {
+                    record(id.as_str());
+                } else if let Some(destructured) = c.get(3) {
+                    for item in destructured.as_str().split(',') {
+                        let item = item.split('=').next().unwrap_or(item).trim();
+                        let item = item.strip_prefix("...").unwrap_or(item).trim();
+                        if item.is_empty() {
+                            continue;
+                        }
+                        let local = item.split_once(':').map_or(item, |(_, v)| v.trim());
+                        if local
+                            .as_bytes()
+                            .first()
+                            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_' || *b == b'$')
+                        {
+                            record(local);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    shadows
 }
 
 fn js_receiver_calls() -> &'static regex::Regex {
@@ -759,6 +834,11 @@ impl<'a> Calls<'a> {
         let javascript = from.language == "JavaScript";
         let js_like = js(&from.language);
         let python = from.language == "Python";
+        let local_js_shadows = if js_like {
+            js_local_shadows(&stripped)
+        } else {
+            HashMap::new()
+        };
         if js_like && !from.container_id.is_empty() && !is_static(from) && stripped.contains("this")
         {
             // Destructuring `const { prop } = this` explicitly binds a local to
@@ -934,6 +1014,8 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
+                    || (!vars.methods.contains_key(receiver)
+                        && local_js_shadows.contains_key(receiver))
                     || first((receiver, method, capture(open), js_this_prop), &c))
             {
                 calls.push(Site {
@@ -1073,19 +1155,6 @@ impl<'a> Calls<'a> {
             if !js_like {
                 return false;
             }
-            if let Some(binding) = self.bindings.get(name) {
-                if binding.js_local_loader {
-                    let live = !binding.js_whole_require
-                        || open.is_some_and(|pos| {
-                            self.js
-                                .get(self.source.path.as_str())
-                                .is_some_and(|scan| scan.require_visible(name, offset + pos))
-                        });
-                    if live {
-                        return false;
-                    }
-                }
-            }
             if from
                 .parameter_names
                 .as_deref()
@@ -1097,10 +1166,27 @@ impl<'a> Calls<'a> {
                 if vars.shadow_at(name, pos).is_some() {
                     return true;
                 }
-                if self
-                    .js
-                    .get(self.source.path.as_str())
-                    .is_some_and(|scan| scan.shadows_receiver(name, offset + pos))
+                if local_js_shadows
+                    .get(name)
+                    .is_some_and(|ranges| ranges.iter().any(|r| r.contains(&pos)))
+                {
+                    return true;
+                }
+                let live_local_loader = self.bindings.get(name).is_some_and(|binding| {
+                    binding.js_local_loader
+                        && if binding.js_whole_require {
+                            self.js
+                                .get(self.source.path.as_str())
+                                .is_some_and(|scan| scan.require_visible(name, offset + pos))
+                        } else {
+                            binding.js_namespace
+                        }
+                });
+                if !live_local_loader
+                    && self
+                        .js
+                        .get(self.source.path.as_str())
+                        .is_some_and(|scan| scan.shadows_receiver(name, offset + pos))
                 {
                     return true;
                 }
@@ -1119,7 +1205,9 @@ impl<'a> Calls<'a> {
             if (js_like
                 && (is_this_dotted(call)
                     || vars.methods.contains_key(call.receiver)
-                    || js_shadowed(call.receiver, call.arg_open)))
+                    || ((self.named(call.receiver).any(is_type)
+                        || self.bindings.contains_key(call.receiver))
+                        && js_shadowed(call.receiver, call.arg_open))))
                 || commonjs(call.receiver)
                 || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
@@ -1486,6 +1574,8 @@ impl<'a> Calls<'a> {
                     || call
                         .arg_open
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                    || (variable(call.receiver, call.arg_open).is_none()
+                        && js_shadowed(call.receiver, call.arg_open))
                 {
                     continue;
                 }
@@ -1562,8 +1652,7 @@ impl<'a> Calls<'a> {
                 !(js_like
                     && (is_this_dotted(call)
                         || vars.methods.contains_key(call.receiver)
-                        || !self.bindings.get(call.receiver).is_some_and(|b| b.module)
-                            && js_shadowed(call.receiver, call.arg_open)))
+                        || js_shadowed(call.receiver, call.arg_open)))
                     && !commonjs(call.receiver)
             })
             .chain(&object_calls)

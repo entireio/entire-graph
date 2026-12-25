@@ -42,6 +42,12 @@ impl ClassProps {
         }
     }
 
+    fn record_uninitialized(&mut self, name: String) {
+        if !name.is_empty() {
+            self.inferred.entry(name).or_insert(None);
+        }
+    }
+
     fn record_inferred(&mut self, name: String, ty: ExprType) {
         if name.is_empty() {
             return;
@@ -51,7 +57,8 @@ impl ClassProps {
                 self.inferred.entry(name).or_insert(None);
             }
             ExprType::Unknown => {
-                self.inferred.entry(name).or_insert(None);
+                self.conflict.insert(name.clone());
+                self.inferred.insert(name, None);
             }
             ExprType::Typed(t) => {
                 if self.conflict.contains(&name) {
@@ -525,7 +532,7 @@ fn extract_class(
                     let ty = expr_type(src, val, &empty, returns);
                     props.record_inferred(name.to_owned(), ty);
                 } else {
-                    props.record_inferred(name.to_owned(), ExprType::Unknown);
+                    props.record_uninitialized(name.to_owned());
                 }
             }
             b"method_definition" => {

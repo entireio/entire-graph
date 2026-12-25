@@ -257,8 +257,8 @@ auto-generated notes on
   resolve through the enclosing or inherited class's property type regardless
   of capitalisation across constructor parameter properties, declared fields,
   `this.<name> = ...` assignments and getters, and emit no `CALLS` edge when
-  the property or a shadowing local or parameter has an unknown, `any` or
-  conflicting type.
+  the property has an unknown, `any` or conflicting type, or when a shadowing
+  local or parameter has an unknown or `any` type.
 
 - Terraform `RESOURCE_DEPENDS_ON` edges stay inside the module directory
   that declares their target. `var.cidr` in one module no longer binds to a
