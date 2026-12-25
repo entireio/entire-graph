@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "db93526dfa24",
+  "strategy": "manual-commit",
+  "branch": "graph/3658-conflict-check",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/merge-conflict.yml",
+    "mise.toml",
+    "scripts/merge-conflict-check-test.py",
+    "scripts/merge-conflict-check.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/db/93526dfa24/0/metadata.json",
+      "transcript": "/db/93526dfa24/0/full.jsonl",
+      "compact_transcript": "/db/93526dfa24/0/transcript.jsonl",
+      "content_hash": "/db/93526dfa24/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 32104,
+    "cache_read_tokens": 3173309,
+    "output_tokens": 15695,
+    "api_call_count": 22
+  },
+  "redaction": {
+    "replacements": 44,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 9,
+      "credentialed_uri": 0,
+      "entropy": 33,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
