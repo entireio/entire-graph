@@ -224,7 +224,7 @@ pub(crate) fn subject(name: &str) -> Option<&str> {
         .or_else(|| name.strip_suffix("Spec"))
         .filter(|s| !s.is_empty())
 }
-fn compatible(from: &Symbol, to: &Symbol) -> bool {
+pub(super) fn compatible(from: &Symbol, to: &Symbol) -> bool {
     let (a, b) = (from.language.as_str(), to.language.as_str());
     if a == b {
         return true;
@@ -336,7 +336,8 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
         .collect()
 }
 
-fn select<'a>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn select<'a>(
     s: &Symbol,
     file: &File,
     modules: &modules::Modules<'a>,
@@ -346,6 +347,7 @@ fn select<'a>(
     annotation: Option<&crate::syntax::python_scopes::Annotation>,
     qualified: Option<&[&str]>,
     test: bool,
+    accept: fn(&Symbol) -> bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
     let type_imports = &modules.type_imports;
@@ -376,7 +378,7 @@ fn select<'a>(
         if test {
             subject(&to.name).is_none() && to.id != s.id
         } else {
-            is_type(to) && compatible(s, to) && to.id != s.id
+            accept(to) && compatible(s, to) && to.id != s.id
         }
     });
     if !test {
@@ -427,7 +429,7 @@ fn select<'a>(
 }
 // Type parameter scopes of one file, computed on first use. A missing
 // candidate set means any name may be bound.
-enum Generics<'a> {
+pub(super) enum Generics<'a> {
     Unknown,
     Absent,
     Candidates(Option<HashSet<&'a [u8]>>),
@@ -443,7 +445,7 @@ enum Generics<'a> {
 
 // A name the symbol's own declaration, or one enclosing it, binds as a type
 // parameter refers to that parameter, never to a repository type.
-fn type_parameter<'a>(
+pub(super) fn type_parameter<'a>(
     f: &'a File,
     s: &Symbol,
     text: &str,
@@ -454,31 +456,7 @@ fn type_parameter<'a>(
     if s.language != f.language {
         return false;
     }
-    if matches!(state, Generics::Unknown) {
-        *state = match generics::supported(&f.language)
-            .then(|| generics::candidates(&f.language, &f.content))
-            .flatten()
-        {
-            Some(names) => Generics::Candidates((!names.is_empty()).then_some(names)),
-            None => Generics::Absent,
-        };
-    }
-    let candidate =
-        |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
-    match state {
-        Generics::Candidates(names) if candidate(names) => {
-            let scan = || generics::scopes(&f.path, &f.language, &f.content);
-            let scopes = if let Some(facts) = &f.facts {
-                crate::model::file_facts(&facts.scopes, scan).to_vec()
-            } else {
-                scan().unwrap_or_default()
-            };
-            *state = Generics::Parsed(names.take(), scopes, None);
-        }
-        Generics::Parsed(names, _, _) if candidate(names) => {}
-        _ => return false,
-    }
-    let Generics::Parsed(_, scopes, kotlin) = state else {
+    let Some((scopes, kotlin)) = parsed_scopes(f, name, state) else {
         return false;
     };
     // A Kotlin name is also a type parameter where a declaration whose
@@ -522,6 +500,58 @@ fn declared_at(f: &File, s: &Symbol) -> generics::At {
     } else {
         generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
     }
+}
+
+// The parsed type-parameter scopes of `f`, and its Kotlin member cache, when
+// `name` may be a type parameter there.
+#[allow(clippy::type_complexity)]
+fn parsed_scopes<'s, 'a>(
+    f: &'a File,
+    name: &str,
+    state: &'s mut Generics<'a>,
+) -> Option<(
+    &'s [generics::Scope],
+    &'s mut Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+)> {
+    if matches!(state, Generics::Unknown) {
+        *state = match generics::supported(&f.language)
+            .then(|| generics::candidates(&f.language, &f.content))
+            .flatten()
+        {
+            Some(names) => Generics::Candidates((!names.is_empty()).then_some(names)),
+            None => Generics::Absent,
+        };
+    }
+    let candidate =
+        |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
+    match state {
+        Generics::Candidates(names) if candidate(names) => {
+            let scan = || generics::scopes(&f.path, &f.language, &f.content);
+            let scopes = if let Some(facts) = &f.facts {
+                crate::model::file_facts(&facts.scopes, scan).to_vec()
+            } else {
+                scan().unwrap_or_default()
+            };
+            *state = Generics::Parsed(names.take(), scopes, None);
+        }
+        Generics::Parsed(names, _, _) if candidate(names) => {}
+        _ => return None,
+    }
+    match state {
+        Generics::Parsed(_, scopes, kotlin) => Some((scopes, kotlin)),
+        _ => None,
+    }
+}
+
+// Whether `name` at byte `at` of `f` is a type parameter in scope there.
+pub(super) fn parameter_at<'a>(
+    f: &'a File,
+    at: usize,
+    name: &str,
+    state: &mut Generics<'a>,
+) -> bool {
+    parsed_scopes(f, name, state)
+        .is_some_and(|(scopes, _)| generics::binds(scopes, generics::At::Byte(at), name, true))
 }
 
 // The source bytes of the bare uses of `name` in `text`, a slice of the
@@ -622,15 +652,16 @@ fn ordered_files<T: Send>(
 }
 
 #[cfg(test)]
-pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
     resolve_with_sites(inv, emit, None)
 }
 
+// Returns the files whose scope parse ran out of time.
 pub(crate) fn resolve_with_sites<'a>(
     inv: &'a Inventory,
     emit: &mut dyn FnMut(Relation),
     site_sink: Option<&scip::Sink<'_>>,
-) {
+) -> Vec<Diagnostic> {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -800,6 +831,7 @@ pub(crate) fn resolve_with_sites<'a>(
                             annotation,
                             qualified,
                             test,
+                            is_type,
                         )
                     };
                     let Some((to, res)) = target else {
@@ -925,6 +957,7 @@ pub(crate) fn resolve_with_sites<'a>(
             });
         }
     }
+    super::members::resolve(inv, &modules, &all, emit)
 }
 
 // Whether `name` is a type parameter in scope at the Kotlin declaration `s`,

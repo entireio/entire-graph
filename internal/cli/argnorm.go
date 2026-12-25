@@ -112,7 +112,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"commit":         {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
 	"checkpoint":     {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
 	"risk": {
-		values:     []string{"--repo", "--base", "--head", "--checkpoint", "--format", "--profile", "--max-entities", "--ignore-file", "--include-file"},
+		values:     []string{"--repo", "--base", "--head", "--checkpoint", "--format", "--profile", "--max-entities", "--fail-on", "--max-dependents", "--ignore-file", "--include-file"},
 		repeatable: policyFlags,
 		json:       jsonViaFormat,
 	},
@@ -123,7 +123,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"statusline":   {values: []string{"--cache-dir"}},
 	"setup":        {values: []string{"--repo"}},
 	"agent-guide":  {values: []string{"--repo"}},
-	"doctor":       {values: []string{"--assert", "--cache-dir"}, repeatable: []string{"--assert"}, json: jsonViaBool},
+	"doctor":       {values: []string{"--assert", "--cache-dir", "--repo"}, repeatable: []string{"--assert"}, json: jsonViaBool},
 	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat},
 	"capabilities": {json: jsonViaBool},
 	"version":      {json: jsonViaBool},

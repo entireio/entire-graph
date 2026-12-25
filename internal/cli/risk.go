@@ -51,19 +51,28 @@ type riskFlags struct {
 	// snapshot the impact evidence is read from.
 	IgnoreFiles  []string
 	IncludeFiles []string
+	// FailOn and MaxDependents are the optional gate: the command still
+	// writes the whole report, then exits ExitThreshold when either is
+	// exceeded. FailOn is empty and MaxDependents negative when unset.
+	FailOn        riskLevel
+	MaxDependents int
 }
 
 // riskEvidence counts production callers only: a test that calls the changed
 // symbol is a way to verify the change, not something it can break, so tests
 // are counted and listed separately and never raise the risk level.
 type riskEvidence struct {
-	DirectCallers     int                `json:"direct_callers"`
-	TransitiveCallers int                `json:"transitive_callers"`
-	TestCallers       int                `json:"test_callers"`
-	TypeConsumers     int                `json:"type_consumers"`
-	Callees           int                `json:"callees"`
-	TopCallers        []neighborEndpoint `json:"top_callers"`
-	TopTestCallers    []neighborEndpoint `json:"top_test_callers,omitempty"`
+	DirectCallers     int `json:"direct_callers"`
+	TransitiveCallers int `json:"transitive_callers"`
+	TestCallers       int `json:"test_callers"`
+	TypeConsumers     int `json:"type_consumers"`
+	// IncomingTypeConsumers counts only the symbols that use the entity as a
+	// type. TypeConsumers is the whole type section, which also counts the
+	// types the entity itself uses.
+	IncomingTypeConsumers int                `json:"incoming_type_consumers"`
+	Callees               int                `json:"callees"`
+	TopCallers            []neighborEndpoint `json:"top_callers"`
+	TopTestCallers        []neighborEndpoint `json:"top_test_callers,omitempty"`
 }
 
 type riskEntry struct {
@@ -80,6 +89,9 @@ type riskEntry struct {
 	Tests           []string     `json:"affected_tests"`
 	Inference       string       `json:"inference"`
 	Limitations     []string     `json:"limitations,omitempty"`
+	// GraphResolved reports that Evidence was read from the graph for this
+	// entity, so its counts are measurements rather than zeros.
+	GraphResolved bool `json:"graph_resolved"`
 }
 
 type riskReport struct {
@@ -110,10 +122,12 @@ type riskReport struct {
 	PartialFailuresOmitted int                  `json:"partial_failures_omitted,omitempty"`
 	PartialFailureScope    string               `json:"partial_failure_scope,omitempty"`
 	Limitations            []string             `json:"limitations,omitempty"`
+	// Gate is present only when --fail-on or --max-dependents was given.
+	Gate *riskGate `json:"gate,omitempty"`
 }
 
 func parseRiskFlags(args []string) (riskFlags, error) {
-	flags := riskFlags{Base: "HEAD~1", Head: "HEAD", Format: "text", Profile: "full", MaxEntities: defaultRiskMaxEntities}
+	flags := riskFlags{Base: "HEAD~1", Head: "HEAD", Format: "text", Profile: "full", MaxEntities: defaultRiskMaxEntities, MaxDependents: -1}
 	baseSet, headSet, rangeSet := false, false, false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -192,6 +206,26 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 				return flags, fmt.Errorf("--max-entities requires a positive integer, got %q", item)
 			}
 			flags.MaxEntities = count
+		case "--fail-on":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			level := riskLevel(item)
+			if level != riskLow && level != riskMedium && level != riskHigh {
+				return flags, fmt.Errorf("risk --fail-on must be low, medium or high, got %q", item)
+			}
+			flags.FailOn = level
+		case "--max-dependents":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			count, parseErr := strconv.Atoi(item)
+			if parseErr != nil || count < 0 {
+				return flags, fmt.Errorf("--max-dependents requires a non-negative integer, got %q", item)
+			}
+			flags.MaxDependents = count
 		case "--merge-base":
 			flags.MergeBase = true
 		default:
@@ -218,8 +252,8 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 	if flags.Checkpoint != "" && (baseSet || headSet || rangeSet || flags.MergeBase) {
 		return flags, errors.New("risk --checkpoint cannot be combined with --base, --head, --merge-base or a range")
 	}
-	if flags.Format != "text" && flags.Format != "json" {
-		return flags, fmt.Errorf("risk --format must be text or json, got %q", flags.Format)
+	if flags.Format != "text" && flags.Format != "json" && flags.Format != "markdown" {
+		return flags, fmt.Errorf("risk --format must be text, json or markdown, got %q", flags.Format)
 	}
 	return flags, nil
 }
@@ -293,16 +327,24 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	if profile != sem.ProfileFull {
 		report.Limitations = append(report.Limitations, "the selected graph profile may omit relationship families; use --profile full for the most complete risk evidence")
 	}
+	gateErr := applyRiskGate(&report, flags)
+	var writeErr error
 	switch flags.Format {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(report)
+		writeErr = encoder.Encode(report)
 	case "text":
-		return writeRiskText(opts.Stdout, report)
+		writeErr = writeRiskText(opts.Stdout, report)
+	case "markdown":
+		writeErr = writeRiskMarkdown(opts.Stdout, report)
 	default:
-		return fmt.Errorf("risk --format must be text or json, got %q", flags.Format)
+		return fmt.Errorf("risk --format must be text, json or markdown, got %q", flags.Format)
 	}
+	if writeErr != nil {
+		return writeErr
+	}
+	return gateErr
 }
 
 // riskEvidenceMatchesHead prevents a range from being paired with graph data
@@ -517,7 +559,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 	annotateImpactCallSites(&impact, readSource)
 	evidence := riskEvidence{
 		DirectCallers: impact.Callers.Direct - impact.Callers.TestsDirect, TransitiveCallers: impact.Callers.Transitive - (impact.Callers.Tests - impact.Callers.TestsDirect),
-		TestCallers: impact.Callers.Tests, TypeConsumers: impact.TypeConsumers.Total, Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{},
+		TestCallers: impact.Callers.Tests, TypeConsumers: impact.TypeConsumers.Total, IncomingTypeConsumers: riskIncomingTypeConsumers(snapshot, impact.Focus.ID), Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{},
 	}
 	for _, caller := range impact.Callers.Entries {
 		if endpointIsTest(caller.Endpoint) {
@@ -527,6 +569,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		}
 	}
 	entry.Evidence = evidence
+	entry.GraphResolved = true
 	entry.Tests = collectAffectedTests(impact)
 	// The short-name dependent count cannot tell test code from production
 	// code. Discount the direct callers the graph resolved to tests, so a
@@ -539,6 +582,39 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		entry.Limitations = append(entry.Limitations, impact.DegenerateReason)
 	}
 	return entry
+}
+
+// riskIncomingTypeConsumers counts the distinct production symbols that use
+// the focus as a type (USES_TYPE, PARAM_TYPE or RETURNS_TYPE pointing at it).
+// The impact section counts relations in both directions, so a function that
+// merely takes a type would count that type, and one consumer with three
+// type relations would count three times. A relation whose source is not a
+// known symbol is not counted, nor is test code: a conventional test path, or
+// a symbol that is test code or test support by scope (a helper in a Rust
+// #[cfg(test)] module, see sem.TestScopedSymbolIDs), which a path check
+// cannot see.
+func riskIncomingTypeConsumers(snapshot sem.ProviderSnapshot, focusID string) int {
+	sources := map[string]bool{}
+	for _, relation := range snapshot.Relations {
+		if relation.ToID == focusID && relation.FromID != focusID && impactTypeRelation(relation.Type) {
+			sources[relation.FromID] = true
+		}
+	}
+	if len(sources) == 0 {
+		return 0
+	}
+	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
+	count := 0
+	for _, symbol := range snapshot.Symbols {
+		if !sources[symbol.ID] {
+			continue
+		}
+		if _, test := scoped[symbol.ID]; test || endpointIsTest(endpointForSymbol(symbol)) {
+			continue
+		}
+		count++
+	}
+	return count
 }
 
 // riskFailureScope decides which of the snapshot's partial failures can affect
@@ -789,6 +865,15 @@ func writeRiskText(out io.Writer, report riskReport) error {
 		fmt.Fprintf(out, "Checkpoint: %s\n", report.Checkpoint)
 	} else {
 		fmt.Fprintf(out, "Base: %s  Head: %s\n", report.Base, report.Head)
+	}
+	if gate := report.Gate; gate != nil {
+		fmt.Fprintf(out, "GATE: %s (%s)\n", gate.verdict(), gate.thresholds())
+		for _, reason := range gate.Reasons {
+			fmt.Fprintf(out, "  - %s\n", reason)
+		}
+		for _, note := range gate.Notes {
+			fmt.Fprintf(out, "  Note: %s\n", note)
+		}
 	}
 	writeRiskPartialFailures(out, report)
 	if len(report.Entries) == 0 {

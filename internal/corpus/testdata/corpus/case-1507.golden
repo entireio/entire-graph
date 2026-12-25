@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=21 relations=56 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=21 relations=57 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Shapes.cs" C#
 external external:import:System import "System"
@@ -78,6 +78,7 @@ PARAM_TYPE C#:Shapes.cs:method:Circle.Take -> C#:Shapes.cs:class:Widget import_r
 READS_FIELD C#:Shapes.cs:method:Circle.Helper -> C#:Shapes.cs:field:Circle._w type_inferred 0.9 file/symbol
 RETURNS_TYPE C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
 SIMILAR_TO C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:method:Widget.Spin pattern 1 workspace/symbol
+USES_TYPE C#:Shapes.cs:class:Circle -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:Shapes.cs:method:Circle.Take -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
-records sha256 21446607806ba3861a2105d77a5fa60b4ccfe29f1c8d18cbc21c2a006e3e1358
+records sha256 2e1b3653921871a319311a27bc9c03f8a9ebbb4c38f9b4d538d6ea0141d6b6ed

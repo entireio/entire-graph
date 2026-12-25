@@ -456,11 +456,17 @@ func printHelp(out io.Writer) {
 func runDoctor(ctx context.Context, opts Options, args []string) error {
 	asJSON := false
 	var asserts []string
-	var cacheFlag string
+	var cacheFlag, repoFlag string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
 		case "--json":
 			asJSON = true
+		case "--repo":
+			if index+1 >= len(args) || args[index+1] == "" {
+				return errors.New("doctor --repo needs a directory")
+			}
+			index++
+			repoFlag = args[index]
 		case "--cache-dir":
 			if index+1 >= len(args) {
 				return errors.New("doctor --cache-dir needs a directory")
@@ -476,7 +482,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			index++
 			asserts = append(asserts, args[index])
 		default:
-			return errors.New("doctor accepts only --json, --cache-dir DIR and --assert \"<command line>\"")
+			return errors.New("doctor accepts only --json, --repo DIR, --cache-dir DIR and --assert \"<command line>\"")
 		}
 	}
 	// The assertions run FIRST and stop the report: a caller that asked whether this binary can
@@ -545,7 +551,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 
 	// Where the cache lives and how big it is: a cache is derivative state, and
 	// one entry can be many times the size of the source it was built from.
-	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, "", cacheFlag))
+	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag))
 	report["cache"] = cache
 	if !asJSON {
 		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
@@ -558,7 +564,13 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 		}
 	}
 
-	repo, err := resolveRepo(ctx, opts.Env, "")
+	// The engine every graph command starts, and the entire binaries a shell or a hook could
+	// run. A failure in either is a problem: doctor reports everything, then exits non-zero.
+	checks := &doctorChecks{report: report, text: !asJSON, out: opts.Stdout}
+	checks.engine(ctx)
+	checks.entireOnPath(os.Getenv("PATH"))
+
+	repo, err := resolveRepo(ctx, opts.Env, repoFlag)
 	if err == nil {
 		// Snapshot construction converts the resolved repository to an absolute,
 		// cleaned path before deriving either RepoRoot or RepoKey. Doctor is the
@@ -569,12 +581,14 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		report["repo_root"] = ""
 		report["repo_error"] = err.Error()
-		if asJSON {
-			return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(report)
+		if !asJSON {
+			fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
+			fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
 		}
-		fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
-		fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
-		return nil
+		if repoFlag != "" {
+			checks.problem("--repo " + repoFlag + ": " + err.Error())
+		}
+		return checks.finish()
 	}
 	report["repo_root"] = repo
 	// The repo_key and schema_version this binary WILL use are part of the
@@ -584,11 +598,16 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 	// it from the finished snapshot costs the whole (up to 30 minute) run.
 	report["repo_key"] = sem.RepoKey(ctx, repo)
 	report["schema_version"] = sem.SchemaVersion
-	if asJSON {
-		return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(report)
+	if !asJSON {
+		fmt.Fprintf(opts.Stdout, "repo_root=%s\n", repo)
 	}
-	fmt.Fprintf(opts.Stdout, "repo_root=%s\n", repo)
-	return nil
+	// --repo asks whether that repository is set up for agents. Without it the installation is
+	// not checked: doctor also runs before every Brain snapshot, in repositories that may never
+	// have run setup.
+	if repoFlag != "" {
+		checks.installation(ctx, opts, repo)
+	}
+	return checks.finish()
 }
 
 func runCapabilities(opts Options, args []string) error {

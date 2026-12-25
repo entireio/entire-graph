@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=13 relations=36 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=13 relations=37 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/other.ts" TypeScript
 file "src/service.ts" TypeScript
@@ -50,8 +50,9 @@ PARAM_TYPE TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam -> TypeS
 PARAM_TYPE TypeScript:src/via-param.ts:method:ViaParam.constructor -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
 READS_FIELD TypeScript:src/via-field.ts:method:ViaField.runViaField -> TypeScript:src/via-field.ts:field:ViaField.widgets type_inferred 0.9 file/symbol
 SIMILAR_TO TypeScript:src/via-field.ts:method:ViaField.runViaField -> TypeScript:src/via-param.ts:method:ViaParam.runViaParam pattern 0.86 workspace/symbol
+USES_TYPE TypeScript:src/via-field.ts:class:ViaField -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:src/via-field.ts:method:ViaField.constructor -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:src/via-param.ts:method:ViaParam.constructor -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
 WRITES_FIELD TypeScript:src/via-field.ts:method:ViaField.constructor -> TypeScript:src/via-field.ts:field:ViaField.widgets type_inferred 0.9 file/symbol
-records sha256 6a0dc88baf547c7d5f7abbb09bac8c4d546bccd9d1b18be0ad3f2162e8e83f11
+records sha256 a709a16d505e24cb5274635fb961306d98e60d42644d0025def3df5cb3ab2e52

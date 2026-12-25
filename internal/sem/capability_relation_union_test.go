@@ -428,6 +428,10 @@ function make(a, b) {
   q.x = a;
   return q;
 }
+
+export const LIMIT = 3;
+
+function limit() { return LIMIT; }
 `},
 	"Kotlin": {path: "src/Flow.kt", source: `class Point(var x: Int, var y: Int)
 
@@ -449,9 +453,12 @@ class Child : Base(), Tag { override fun size(): Int = 1 }
 `, exhaustive: true},
 	"PHP": {path: "src/Flow.php", source: `<?php
 class Point {
+  const ORIGIN = 0;
   public int $x = 0;
   public int $y = 0;
 }
+
+function origin(): int { return Point::ORIGIN; }
 
 function add(int $a, int $b): int { return $a + $b; }
 
@@ -918,6 +925,9 @@ func declaresFieldRelation(language string) bool {
 // appears in no Go source in this repository -- so Zig extracts the struct and
 // none of its members, and the relation was unreachable rather than merely
 // unexercised.
+// constantReadLanguages declare READS_FIELD for constant reads alone.
+var constantReadLanguages = map[string]bool{"JavaScript": true, "PHP": true}
+
 func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 	t.Parallel()
 
@@ -954,7 +964,10 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 					continue
 				}
 				total++
-				if symbol.Kind == "field" {
+				// JavaScript and PHP reach READS_FIELD only through constant
+				// reads (an `export const`, a class `const`), whose target is
+				// a variable symbol. Every other language still needs a field.
+				if symbol.Kind == "field" || constantReadLanguages[language] && symbol.Kind == "variable" {
 					fields++
 				}
 			}
@@ -962,7 +975,7 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 				t.Fatalf("%s produced no symbols; %s no longer reaches the extractor", language, probe.path)
 			}
 			if fields == 0 {
-				t.Fatalf("%s declares %v but extracts no symbol of kind %q from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
+				t.Fatalf("%s declares %v but extracts no symbol of kind %q, nor a constant, from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, and constant reads need a constant, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
 			}
 		})
 	}

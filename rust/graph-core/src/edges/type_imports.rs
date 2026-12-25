@@ -800,7 +800,12 @@ impl<'a> Index<'a> {
             }
             // A nested class's emitted short name omits its outer type. Use
             // declaration spans, including when both are on the same line.
-            let mut types: Vec<_> = file.symbols.iter().filter(|s| is_type(s)).collect();
+            // A Java annotation type resolves like a type for its annotations.
+            let mut types: Vec<_> = file
+                .symbols
+                .iter()
+                .filter(|s| is_type(s) || s.kind == "annotation")
+                .collect();
             types.sort_unstable_by_key(|s| s.source_start_byte);
             let mut owners: Vec<(&Symbol, String)> = vec![];
             for ty in types {

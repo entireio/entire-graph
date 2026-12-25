@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=25 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=28 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/A.php" PHP
 file "src/B.php" PHP
@@ -36,6 +36,9 @@ DEFINES file:src/Foo.php -> PHP:src/Foo.php:method:Foo.make exact 1 file/symbol
 DEFINES file:src/Foo.php -> PHP:src/Foo.php:variable:Foo.X exact 1 file/symbol
 IMPORTS file:src/A.php -> file:src/Foo.php import_resolved 0.87 module/file
 IMPORTS file:src/B.php -> file:src/Foo.php import_resolved 0.87 module/file
+READS_FIELD PHP:src/A.php:method:A.c -> PHP:src/Foo.php:variable:Foo.X import_resolved 0.85 module/symbol
 RETURNS_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/A.php:method:A.c -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/A.php:method:A.i -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
-records sha256 d69a16fa6a4284d1d9e3062ea41ffd7393318606fc158119ceb441e19ea5dc18
+records sha256 3c762c1b80290118bee259acaaa36925cd90bd7abd603a98b903ea0b16c8b4aa

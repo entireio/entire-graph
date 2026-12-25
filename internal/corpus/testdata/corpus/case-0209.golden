@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=16 relations=38 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=16 relations=42 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 symbol C#:a.cs:class:Payload 2-2 "public class Payload"
@@ -53,6 +53,10 @@ PARAM_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Bag import_resolved 0.85 modul
 PARAM_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
 RETURNS_TYPE C#:a.cs:method:Bag.Make -> C#:a.cs:class:Bag import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Bag.Make -> C#:a.cs:class:Bag import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.A -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.B -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Bag import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
-records sha256 c8a697efa415722b3d9409f282e6d9d0220fa22eab1d58a59672bc73758d4725
+USES_TYPE C#:a.cs:method:User.D2 -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.D -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+records sha256 be0b5bc87d541c6ea882af2483e4fd26401f0eda6d1912752323340000d23872

@@ -24,10 +24,13 @@ pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+pub(crate) mod csharp_patterns;
+pub(crate) mod field_types;
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
 pub(crate) mod lexical;
+pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
@@ -392,6 +395,7 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
             "view",
             "index",
             "trigger",
+            "annotation",
         ][row.kind as usize]
             .into(),
         // Go compares the complete entity name and its last component.

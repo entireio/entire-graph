@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=8 relations=17 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=8 relations=18 partial_failures=0 completeness=ok
 languages Dart=semantic YAML=semantic
 file "lib/main.dart" Dart
 file "lib/src/home.dart" Dart
@@ -29,4 +29,5 @@ DEFINES file:lib/src/service.dart -> Dart:lib/src/service.dart:method:AuthServic
 DEFINES file:pubspec.yaml -> YAML:pubspec.yaml:section:environment exact 1 file/symbol
 IMPORTS file:lib/main.dart -> file:lib/src/home.dart import_resolved 0.9 module/file
 IMPORTS file:lib/src/home.dart -> file:lib/src/service.dart import_resolved 0.9 module/file
-records sha256 313550bc99a18375acea41fee91afc5c9cc0ca123821eb822ed5d395f00e5f81
+USES_TYPE Dart:lib/src/home.dart:class:Home -> Dart:lib/src/service.dart:class:AuthService name_only 0.75 module/symbol
+records sha256 30231ea31b74b179ff0d267df8b63104813b008b782b42e4192f44679f8eaed8

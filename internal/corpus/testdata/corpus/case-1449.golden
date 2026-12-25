@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=10 relations=25 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=10 relations=27 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/ClassicController.php" PHP
 file "src/LeadService.php" PHP
@@ -37,6 +37,8 @@ DEFINES file:src/PromotedController.php -> PHP:src/PromotedController.php:method
 PARAM_TYPE PHP:src/ClassicController.php:method:ClassicController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:src/PromotedController.php:method:PromotedController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
 SIMILAR_TO PHP:src/ClassicController.php:method:ClassicController.unlock -> PHP:src/PromotedController.php:method:PromotedController.unlock pattern 1 workspace/symbol
+USES_TYPE PHP:src/ClassicController.php:class:ClassicController -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/ClassicController.php:method:ClassicController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/PromotedController.php:class:PromotedController -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
 USES_TYPE PHP:src/PromotedController.php:method:PromotedController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
-records sha256 f215a77e5a281ffba1408c97233d29394570a9a7521d753a6c9aad08a2b2aa24
+records sha256 e58d4a13b391a8e88263aaffde3bbb11dec1de2a894c37de97f6aad2c00073aa

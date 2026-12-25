@@ -33,6 +33,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"E_PARSE_DEPTH_EXCEEDED":         true,
 	"E_PARSE_ERROR":                  true,
 	"E_PARSE_TIMEOUT":                true,
+	"E_TEMPLATE":                     true,
 	"E_UNSUPPORTED_LANGUAGE":         true,
 	UnsupportedEncodingCode:          true,
 	UndecodedSourceCode:              true,
