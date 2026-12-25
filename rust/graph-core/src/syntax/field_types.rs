@@ -233,6 +233,89 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
     Some(out)
 }
 
+/// Each Java, C# or PHP type's name range and the ranges of the base types
+/// it names: superclass and interfaces, a C# base list, a PHP `extends` and
+/// `implements`. A generic base is named by its type, without arguments.
+/// None for another language or when the file does not parse within the
+/// budget.
+pub(crate) fn bases(
+    file: &File,
+    budget: Option<&(u64, String)>,
+) -> Option<Vec<(Range<usize>, Vec<Range<usize>>)>> {
+    let tree = match file.language.as_str() {
+        "Java" | "C#" => local_bindings::tree(file, budget.map(|(micros, _)| *micros))?,
+        "PHP" => {
+            let source = std::str::from_utf8(&file.content).ok()?;
+            receiver_tree(file, source, budget).ok()?
+        }
+        _ => return None,
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    // The node that names a base: its type without type arguments.
+    let named = |t: Node| -> Option<Node> {
+        match t.ty() {
+            b"generic_type" | b"generic_name" => t.children().into_iter().next(),
+            b"type_identifier"
+            | b"scoped_type_identifier"
+            | b"identifier"
+            | b"qualified_name"
+            | b"name" => Some(t),
+            _ => None,
+        }
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        stack.extend(n.children());
+        let lists: Vec<Node> = match n.ty() {
+            b"class_declaration"
+            | b"interface_declaration"
+            | b"enum_declaration"
+            | b"record_declaration"
+            | b"struct_declaration"
+            | b"record_struct_declaration" => n
+                .children()
+                .into_iter()
+                .filter(|c| {
+                    matches!(
+                        c.ty(),
+                        b"superclass"
+                            | b"super_interfaces"
+                            | b"extends_interfaces"
+                            | b"base_list"
+                            | b"base_clause"
+                            | b"class_interface_clause"
+                    )
+                })
+                .collect(),
+            _ => continue,
+        };
+        let Some(name) = n.field(b"name") else {
+            continue;
+        };
+        let mut found = Vec::new();
+        for list in lists {
+            // A Java interface list wraps its types in a type list.
+            let mut items = Vec::new();
+            for c in list.children() {
+                if c.ty() == b"type_list" {
+                    items.extend(c.children());
+                } else {
+                    items.push(c);
+                }
+            }
+            found.extend(
+                items
+                    .into_iter()
+                    .filter_map(named)
+                    .map(|t| t.start()..t.end()),
+            );
+        }
+        out.push((name.start()..name.end(), found));
+    }
+    Some(out)
+}
+
 #[derive(Clone, Copy)]
 enum Lang {
     Go,
@@ -478,6 +561,58 @@ mod tests {
         assert_eq!(constants_of("C#", "K.cs", cs), ["A", "C"]);
         let php = "<?php\nclass K { const A = 1; public $b = 2; const C = 3, D = 4; }\nenum E: string { case X = 'x'; private const L = 'l'; }\n";
         assert_eq!(constants_of("PHP", "K.php", php), ["A", "C", "D", "L"]);
+    }
+
+    #[test]
+    fn bases_name_their_types_without_arguments() {
+        let read = |language: &str, path: &str, src: &str| -> Vec<(String, Vec<String>)> {
+            let file = File {
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            let mut out: Vec<_> = bases(&file, None)
+                .unwrap()
+                .into_iter()
+                .map(|(n, b)| {
+                    (
+                        src[n].to_string(),
+                        b.into_iter().map(|r| src[r].to_string()).collect(),
+                    )
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        let java = "class A extends Base<String> implements I, p.J {}\ninterface I extends K {}\nclass Plain {}\n";
+        assert_eq!(
+            read("Java", "A.java", java),
+            [
+                (
+                    "A".to_string(),
+                    vec!["Base".to_string(), "I".into(), "p.J".into()]
+                ),
+                ("I".to_string(), vec!["K".to_string()]),
+                ("Plain".to_string(), vec![]),
+            ]
+        );
+        let cs = "class A : Base<int>, IThing, N.IOther {}\n";
+        assert_eq!(
+            read("C#", "A.cs", cs),
+            [(
+                "A".to_string(),
+                vec!["Base".to_string(), "IThing".into(), "N.IOther".into()]
+            )]
+        );
+        let php = "<?php\nclass A extends Base implements I, J {}\n";
+        assert_eq!(
+            read("PHP", "A.php", php),
+            [(
+                "A".to_string(),
+                vec!["Base".to_string(), "I".into(), "J".into()]
+            )]
+        );
     }
 
     #[test]

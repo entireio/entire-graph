@@ -24,16 +24,7 @@ import (
 // `var` loop variable hides the constant for the rest of its function.
 func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		fixture string
-		args    []string
-		holders []string
-		others  []string
-		readers []string
-		nobody  []string
-		callers []string
-		strays  []string
-	}{
+	cases := []impactCase{
 		{
 			fixture: "go", args: []string{"--symbol", "Customer"},
 			holders: []string{"Unnamed", "Mapped", "Variadic", "Nested", "Grouped", "Channel"},
@@ -117,10 +108,28 @@ func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 			nobody: []string{"readMutable"},
 		},
 	}
+	runImpactCases(t, "impact-scope", cases)
+}
+
+// impactCase is one impact query over a fixture with the consumers,
+// readers and callers it must list and those it must not.
+type impactCase struct {
+	fixture string
+	args    []string
+	holders []string
+	others  []string
+	readers []string
+	nobody  []string
+	callers []string
+	strays  []string
+}
+
+func runImpactCases(t *testing.T, root string, cases []impactCase) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.fixture+"/"+tc.args[len(tc.args)-1], func(t *testing.T) {
 			t.Parallel()
-			repo := fixtureRepo(t, filepath.Join("testdata", "impact-scope", tc.fixture), "repo")
+			repo := fixtureRepo(t, filepath.Join("testdata", root, tc.fixture), "repo")
 			var out bytes.Buffer
 			args := append([]string{"impact", "--format", "json", "--no-cache"}, tc.args...)
 			err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "impact-test", Stdout: &out}, args)

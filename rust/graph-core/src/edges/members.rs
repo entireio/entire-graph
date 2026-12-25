@@ -15,6 +15,17 @@ pub(super) fn resolve<'a>(
     emit: &mut dyn FnMut(Relation),
 ) -> Vec<Diagnostic> {
     let (constants, mut failures) = constants(inv);
+    // Every declared member by (container ID, name), for lookups that stop
+    // at the nearest type declaring a name.
+    let mut declared: HashMap<(&str, &str), Vec<&Symbol>> = HashMap::new();
+    for f in &inv.files {
+        for s in f.symbols.iter().filter(|s| !s.container_id.is_empty()) {
+            declared
+                .entry((s.container_id.as_str(), s.name.as_str()))
+                .or_default()
+                .push(s);
+        }
+    }
     // Java annotation types are no target of calls or signatures, so only
     // annotation lookups see them.
     let mut annotated = None;
@@ -35,7 +46,9 @@ pub(super) fn resolve<'a>(
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     for f in files {
-        let pass = Pass::new(f, modules, all, annotations, &constants);
+        let mut pass = Pass::new(f, modules, all, annotations, &constants);
+        pass.inv = Some(inv);
+        pass.declared = Some(&declared);
         failures.extend(pass.run(inv.scope_timeout.as_ref(), emit));
     }
     failures
@@ -156,6 +169,19 @@ fn scope_timeout(path: &str, budget: Option<&(u64, String)>, skipped: &str) -> D
     d
 }
 
+// A type's name range and the ranges of the base types it names.
+type BaseList = (std::ops::Range<usize>, Vec<std::ops::Range<usize>>);
+
+// What a type declares under a name, its own or inherited.
+enum Member<'a> {
+    // A constant: the read is of it.
+    Constant(&'a Symbol),
+    // Another member that a bare name finds first: the read is not of an
+    // enclosing type's constant.
+    Other,
+    Nothing,
+}
+
 struct Pass<'p, 'a> {
     f: &'a File,
     modules: &'p modules::Modules<'a>,
@@ -179,6 +205,11 @@ struct Pass<'p, 'a> {
     field_index: HashMap<&'a str, Vec<(usize, usize)>>,
     // Field and property symbols by (container ID, name), built once.
     members: Option<HashMap<(&'a str, &'a str), &'a Symbol>>,
+    // The inventory, for the base lists of types in other files, and each
+    // file's base lists read from its parse tree.
+    inv: Option<&'a Inventory>,
+    declared: Option<&'p HashMap<(&'a str, &'a str), Vec<&'a Symbol>>>,
+    bases: HashMap<&'a str, Option<Vec<BaseList>>>,
     scopes: Option<Option<crate::syntax::lexical::Scopes>>,
     budget: Option<&'a (u64, String)>,
     failures: Vec<Diagnostic>,
@@ -217,6 +248,9 @@ impl<'p, 'a> Pass<'p, 'a> {
             fields: None,
             field_index: HashMap::new(),
             members: None,
+            inv: None,
+            declared: None,
+            bases: HashMap::new(),
             scopes: None,
             budget: None,
             failures: Vec::new(),
@@ -466,6 +500,11 @@ impl<'p, 'a> Pass<'p, 'a> {
             Accept::Decorators => decorator,
             Accept::Annotations => annotation,
         };
+        if leaf == spelling {
+            if let Some(found) = self.through_import(from, leaf, all, ok) {
+                return found;
+            }
+        }
         let qualified: Option<Vec<&str>> = if php && spelling.contains('\\') {
             Some(vec![spelling])
         } else if let Some((root, _)) = spelling.split_once(['.', ':']) {
@@ -494,7 +533,20 @@ impl<'p, 'a> Pass<'p, 'a> {
             }
             let path = self.f.path.clone();
             let js_file = js(&self.f.language);
+            let python = self.f.language == "Python";
             let binding = self.bindings().get(root)?;
+            // A Python module import, `deco.instrument`, names a member of
+            // the module it resolves to.
+            if python && binding.module {
+                let resolved = binding.resolved.clone();
+                return unique(all.get(leaf)?.iter().copied().filter(|to| {
+                    ok(to)
+                        && signature::compatible(from, to)
+                        && to.id != from.id
+                        && resolved.contains(to.file_path.as_str())
+                }))
+                .map(|to| (to, "import_resolved"));
+            }
             // A JavaScript or TypeScript namespace import, `dec.Log`, names
             // the member of that module itself.
             if js_file && (binding.module || binding.js_namespace) {
@@ -528,6 +580,82 @@ impl<'p, 'a> Pass<'p, 'a> {
             false,
             ok,
         )
+    }
+
+    // A bare name the file binds through an import names the imported
+    // declaration: an alias its original member, a default import its
+    // module's member, a name from outside the repository nothing. Some
+    // when the import decides, None when the ordinary lookup applies.
+    // C# `using X = ...` and PHP `use ... as ...` are resolved by the
+    // type-import index inside that lookup, and Go qualifies every
+    // imported name.
+    fn through_import(
+        &mut self,
+        from: &Symbol,
+        name: &str,
+        all: &'p ByName<'a>,
+        ok: fn(&Symbol) -> bool,
+    ) -> Option<Option<(&'a Symbol, &'static str)>> {
+        let lang = self.f.language.clone();
+        let path = self.f.path.clone();
+        let pick = |member: &str, within: &dyn Fn(&Symbol) -> bool| {
+            unique(all.get(member)?.iter().copied().filter(|to| {
+                ok(to) && signature::compatible(from, to) && to.id != from.id && within(to)
+            }))
+            .map(|to| (to, "import_resolved"))
+        };
+        match lang.as_str() {
+            "JavaScript" | "TypeScript" | "Vue" => {
+                let binding = self.bindings().get(name)?;
+                if binding.module {
+                    return None;
+                }
+                if binding.external_package() {
+                    return Some(None);
+                }
+                let member = binding.member.clone().unwrap_or_else(|| name.to_owned());
+                Some(pick(&member, &|to| {
+                    binding.matches_call(&path, &to.file_path)
+                }))
+            }
+            "Python" => {
+                let binding = self.bindings().get(name)?;
+                if binding.module {
+                    return None;
+                }
+                if let Some((_, member)) = binding.python_aliases.first() {
+                    let member = member.clone();
+                    return Some(pick(&member, &|to| {
+                        binding.resolved.contains(to.file_path.as_str())
+                    }));
+                }
+                // A name imported from outside the repository is no
+                // repository function of that name.
+                binding.resolved.is_empty().then_some(None)
+            }
+            "Rust" => {
+                let binding = self.bindings().get(name)?;
+                let member = binding.member.clone().filter(|m| m != name)?;
+                Some(pick(&member, &|to| {
+                    binding.matches_call(&path, &to.file_path)
+                }))
+            }
+            "Kotlin" => {
+                let type_imports = &self.modules.type_imports;
+                let member = type_imports.kotlin_imported_name(self.f, name)?;
+                if member == name {
+                    return None;
+                }
+                let candidates = all.get(member)?.iter().copied().filter(|to| ok(to));
+                Some(
+                    type_imports
+                        .kotlin_type(self.f, from, name, candidates)
+                        .flatten()
+                        .map(|to| (to, "import_resolved")),
+                )
+            }
+            _ => None,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1357,15 +1485,8 @@ impl<'p, 'a> Pass<'p, 'a> {
         self.masked = masked;
     }
 
-    fn children(&self, owner: &Symbol, name: &str) -> Option<&'a Symbol> {
-        self.constants
-            .get(name)?
-            .iter()
-            .copied()
-            .find(|c| c.container_id == owner.id)
-    }
-
-    // `Owner.NAME` in Java and C#, `Owner::NAME` in PHP.
+    // `Owner.NAME` in Java and C#, `Owner::NAME` in PHP: a constant Owner
+    // declares or inherits.
     fn member_constant(
         &mut self,
         from: &'a Symbol,
@@ -1374,24 +1495,136 @@ impl<'p, 'a> Pass<'p, 'a> {
         at: usize,
     ) -> Option<(&'a Symbol, &'static str)> {
         let (ty, res) = self.target(from, owner, at, Accept::Types)?;
-        Some((self.children(ty, name)?, res))
+        match self.member_of(ty, name, 0, &mut HashSet::new()) {
+            Member::Constant(c) => Some((c, res)),
+            _ => None,
+        }
     }
 
-    // A bare name inside a type reads that type's constant, or an enclosing one's.
-    fn enclosing_constant(&self, from: &Symbol, name: &str) -> Option<(&'a Symbol, &'static str)> {
-        let mut id = from.container_id.as_str();
-        if is_type(from) {
-            id = from.id.as_str();
-        }
+    // A bare name inside a type reads the constant of the nearest enclosing
+    // type that declares a member of that name, its own or inherited. A
+    // nearer type whose member of that name is no constant ends the walk.
+    fn enclosing_constant(
+        &mut self,
+        from: &Symbol,
+        name: &str,
+    ) -> Option<(&'a Symbol, &'static str)> {
+        let mut id = if is_type(from) {
+            from.id.as_str()
+        } else {
+            from.container_id.as_str()
+        };
         while let Some(owner) = self.by_id.get(id).copied() {
             if is_type(owner) {
-                if let Some(c) = self.children(owner, name) {
-                    return Some((c, "exact"));
+                match self.member_of(owner, name, 0, &mut HashSet::new()) {
+                    Member::Constant(c) => {
+                        let res = if c.file_path == self.f.path {
+                            "exact"
+                        } else {
+                            "name_only"
+                        };
+                        return Some((c, res));
+                    }
+                    Member::Other => return None,
+                    Member::Nothing => {}
                 }
             }
             id = owner.container_id.as_str();
         }
         None
+    }
+
+    // What `ty` declares under `name`, directly or through its bases. A bare
+    // name finds, in Java, a field (a method lives apart); in C#, any member
+    // but a constructor; in PHP, `self::NAME` names a constant only, since a
+    // property is spelled with `$`. A base that names several types, any of
+    // which declares the name, ends the walk: the read is then unknown.
+    fn member_of(
+        &mut self,
+        ty: &'a Symbol,
+        name: &str,
+        depth: usize,
+        seen: &mut HashSet<&'a str>,
+    ) -> Member<'a> {
+        if depth > 8 || !seen.insert(ty.id.as_str()) {
+            return Member::Nothing;
+        }
+        let all = self.all;
+        let direct: Vec<&'a Symbol> = self
+            .declared
+            .and_then(|d| d.get(&(ty.id.as_str(), name)))
+            .cloned()
+            .unwrap_or_default();
+        let constants = self.constants;
+        let constant = |m: &Symbol| {
+            constants
+                .get(name)
+                .is_some_and(|cs| cs.iter().any(|c| c.id == m.id))
+        };
+        if let Some(&c) = direct.iter().find(|m| constant(m)) {
+            return Member::Constant(c);
+        }
+        let counts = |m: &Symbol| match ty.language.as_str() {
+            "Java" => matches!(
+                m.kind.as_str(),
+                "field" | "constant" | "variable" | "property"
+            ),
+            "C#" => m.kind != "constructor",
+            _ => false,
+        };
+        if direct.iter().any(|m| counts(m)) {
+            return Member::Other;
+        }
+        let mut found = Member::Nothing;
+        for base in self.bases_of(ty) {
+            let leaf = base.rsplit(['.', ':', '\\']).next().unwrap_or(base).trim();
+            let candidates: Vec<&'a Symbol> = all
+                .get(leaf)
+                .map(|v| {
+                    v.iter()
+                        .copied()
+                        .filter(|t| is_type(t) && t.language == ty.language)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let several = candidates.len() > 1;
+            for candidate in candidates {
+                match self.member_of(candidate, name, depth + 1, seen) {
+                    Member::Nothing => {}
+                    _ if several => return Member::Other,
+                    Member::Other => return Member::Other,
+                    Member::Constant(c) => match found {
+                        Member::Constant(prev) if prev.id != c.id => return Member::Other,
+                        _ => found = Member::Constant(c),
+                    },
+                }
+            }
+        }
+        found
+    }
+
+    // The base types `ty` names, read from its file's parse tree.
+    fn bases_of(&mut self, ty: &'a Symbol) -> Vec<&'a str> {
+        let Some(inv) = self.inv else {
+            return Vec::new();
+        };
+        let Some(file) = inv.files.iter().find(|f| f.path == ty.file_path) else {
+            return Vec::new();
+        };
+        let budget = self.budget;
+        let lists = self
+            .bases
+            .entry(file.path.as_str())
+            .or_insert_with(|| crate::syntax::field_types::bases(file, budget));
+        let text =
+            |r: &std::ops::Range<usize>| std::str::from_utf8(file.content.get(r.clone())?).ok();
+        let range = ty.source_start_byte..ty.source_end_byte.max(ty.source_start_byte + 1);
+        lists
+            .iter()
+            .flatten()
+            .find(|(n, _)| range.contains(&n.start) && text(n) == Some(ty.name.as_str()))
+            .map(|(_, bases)| bases.iter().filter_map(text).collect())
+            .unwrap_or_default()
     }
 
     // A bare Go name reads a constant of its own package.
