@@ -1,0 +1,14 @@
+Check PR 542 CI (gh pr checks 542), trail 3578 findings and the three gating agents on head 2608c983d; fix real findings with tests; stay until green; then report ≤6 lines.
+
+---
+
+Check PR 542 CI (gh pr checks 542), trail 3578 findings and the three gating agents on head 2608c983d; fix real findings with tests; stay until green; then report ≤6 lines.
+
+---
+
+Trail #3578 (URGENT; head 2608c983). Final verification: twelve adversarial pairs clean, earlier rounds hold, IDs and goldens fine. Three findings filed by the reviewer, all required (`entire trail finding list 3578`):
+- 01MAPDWK7YFA (medium, a FALSE edge and a lost one): a block-local `fun top(): Third` declared before `val Fallback = top()` is ignored: the call resolves to the top-level `top(): Other` (false edge) and the `Third.icon` that `main` reports is lost. Same inside an `if` block and when the local function has no declared return type (then: unknown, no edge, never the top-level one). Rule: a factory name is looked up in Kotlin's scope order: local functions of enclosing blocks declared before the call (innermost first), then members, then imports/package/star imports; the first scope that declares the name decides, even if its return type is unknown.
+- 01MAPDWN6M67 (low): the one-line form `class Inner<Fallback : Other> { inner class In { fun s(Fallback: Fallback) = Fallback.icon() } }` still binds to the object, because type parameters are scoped BY LINE. Scope must come from the syntax tree (the declaration node that owns the type parameters and everything inside it), never from line numbers. Search your code for every scope decision made by line or byte-offset heuristics rather than tree ancestry in the code this trail added, and convert each; test each construct in one-line and multi-line layout with the same expectations (a table-driven test that reformats the same source both ways).
+- 01MAPDWQNJDW (low): the description still describes the first-round design. Rewrite "This change covers" in plain prose for a reader new to it: the binding kinds covered (parameter, local, class property, type parameter, destructuring, lambda parameter, `it`, catch, for-loop, `when` subject), the typing rule in two sentences, and the limits, including that `ui.Fallback.icon()` where `ui.Fallback` is a property is treated as the object, as on `main`. No Graph output.
+Tests end to end through the built binary plus unit tests. THERE IS NO PUSH LIMIT: stay until green (all checks passed, 0 open findings, three gating agents false, no conflict), fixing real agent findings with tests. Merge `origin/main` only on conflict.
+Report (at most 6 lines): RESULT; head; scope decisions converted from lines to the tree; the lookup order; findings; the three gating agent rows.
