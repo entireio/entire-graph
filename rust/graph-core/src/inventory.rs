@@ -597,6 +597,11 @@ pub(crate) fn classify_content<'a>(path: &str, language: &'a str, data: &[u8]) -
     }
 }
 
+// The language a path's name routes to, before any content is read.
+pub(crate) fn path_language(path: &str) -> Option<&'static str> {
+    languages::for_path(path)
+}
+
 // Both Go import indexes and the module symbol use the same path and
 // one-based declaration line, including the path inside a directive block.
 pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {

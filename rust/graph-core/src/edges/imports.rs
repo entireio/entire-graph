@@ -96,6 +96,9 @@ impl Binding<'_> {
         {
             return false;
         }
+        if !importable(path, target) {
+            return false;
+        }
         let base = stem(target);
         self.raw.iter().any(|s| {
             if matches!(extension(path), "py" | "pyi") && s.starts_with('.') {
@@ -145,6 +148,31 @@ impl Binding<'_> {
             }
             base.ends_with(suffix)
         })
+    }
+}
+
+// An unresolved specifier is matched against declarations by path alone, so
+// a same-named file in another language would pass. For an importer whose
+// language loads only modules of known languages, a target file of any
+// other language (or of no known language) is a different module. Any
+// other importer keeps the path match.
+fn importable(path: &str, target: &str) -> bool {
+    use crate::inventory::path_language;
+    let Some(from) = path_language(path) else {
+        return true;
+    };
+    let to = path_language(target).unwrap_or("");
+    let jvm = |s: &str| matches!(s, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure");
+    match from {
+        // A native extension module is built from C or C++ sources.
+        "Python" => matches!(to, "Python" | "C" | "C++"),
+        _ if js(from) => js(to),
+        // Go reaches C only through cgo's `import "C"`.
+        "Go" => matches!(to, "Go" | "C"),
+        _ if jvm(from) => jvm(to),
+        // Swift imports Clang modules as well as Swift ones.
+        "Swift" => matches!(to, "Swift" | "Objective-C" | "Objective-C++" | "C" | "C++"),
+        _ => true,
     }
 }
 

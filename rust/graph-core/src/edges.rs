@@ -1928,3 +1928,6 @@ mod non_calls;
 
 #[cfg(test)]
 mod import_forms;
+
+#[cfg(test)]
+mod import_languages;
