@@ -1,4 +1,4 @@
-//! Cross-file references for F#, R and Protocol Buffers,
+//! Cross-file references for R and Protocol Buffers,
 //! read from each file's syntax tree: the module a file declares, its
 //! imports, and the names its code constructs, calls, extends or uses as a
 //! type. Resolution against declarations happens in `edges::references`.
@@ -9,24 +9,12 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Facts {
     /// The Protocol Buffers package.
     pub module: Option<String>,
-    /// F# namespaces and modules, by full name, with their byte range.
-    pub scopes: Vec<Scope>,
     pub imports: Vec<Import>,
     pub refs: Vec<Ref>,
 }
 
-#[derive(Debug)]
-pub(crate) struct Scope {
-    pub name: String,
-    pub span: std::ops::Range<usize>,
-    /// A `namespace` declaration rather than a module.
-    pub namespace: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ImportKind {
-    /// A module or namespace declared in source.
-    Module,
     /// An installed package, never a workspace file.
     Package,
     /// A file named by its path.
@@ -40,8 +28,6 @@ pub(crate) struct Import {
     /// Protocol Buffers `import public`.
     pub public: bool,
     pub line: usize,
-    /// Where the import applies (F# opens are scoped to their parent).
-    pub scope: std::ops::Range<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,7 +35,6 @@ pub(crate) enum RefKind {
     Call,
     Construct,
     Extends,
-    Implements,
     Field,
     Param,
     Return,
@@ -73,48 +58,6 @@ fn text(n: Node, src: &[u8]) -> String {
     String::from_utf8_lossy(n.text(src)).into_owned()
 }
 
-/// The file's references, parsed once and shared by every resolver.
-pub(crate) fn of(f: &File) -> Option<&Facts> {
-    f.references
-        .get_or_init(|| facts(&f.language, &f.content).map(Box::new))
-        .as_deref()
-}
-
-/// The most enclosing names `enclosing` reports, and the longest name it
-/// expands; a deeper or longer chain is cut, which can only withhold edges.
-const ENCLOSING_LIMIT: usize = 64;
-const ENCLOSING_NAME_LIMIT: usize = 1024;
-
-/// The namespaces and modules enclosing `offset`, with the dotted prefixes
-/// they also enclose (`module A.B` encloses `A`), innermost first.
-pub(crate) fn enclosing(facts: &Facts, offset: usize) -> Vec<String> {
-    let mut scopes: Vec<_> = facts
-        .scopes
-        .iter()
-        .filter(|s| s.span.contains(&offset) && s.name.len() <= ENCLOSING_NAME_LIMIT)
-        .map(|s| s.name.as_str())
-        .collect();
-    scopes.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    let mut seen = HashSet::new();
-    let mut out: Vec<String> = Vec::new();
-    'scopes: for scope in scopes {
-        let mut name = scope;
-        loop {
-            if out.len() >= ENCLOSING_LIMIT {
-                break 'scopes;
-            }
-            if seen.insert(name) {
-                out.push(name.to_owned());
-            }
-            match name.rsplit_once('.') {
-                Some((parent, _)) => name = parent,
-                None => break,
-            }
-        }
-    }
-    out
-}
-
 /// Parses a supported file and reads its references. `None` when the
 /// language is not covered or the parse fails; the declaration pass reports
 /// parse failures.
@@ -126,10 +69,6 @@ pub(crate) fn facts(language: &str, src: &[u8]) -> Option<Facts> {
             injected = prefix;
             (unsafe { tree_sitter_proto() }, masked.into())
         }
-        "F#" => (
-            grammar_for(language, "", false, false)?.1,
-            mask::fsharp(src).into(),
-        ),
         "R" => (grammar_for(language, "", false, false)?.1, src.into()),
         _ => return None,
     };
@@ -139,7 +78,6 @@ pub(crate) fn facts(language: &str, src: &[u8]) -> Option<Facts> {
     let mut facts = Facts::default();
     match language {
         "Protocol Buffers" => protobuf(root, &text, &mut facts),
-        "F#" => fsharp(root, &text, &mut facts),
         _ => r(root, &text, &mut facts),
     }
     if injected > 0 {
@@ -163,130 +101,6 @@ fn preorder(root: Node, mut visit: impl FnMut(Node) -> bool) {
             continue;
         }
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1)));
-    }
-}
-
-// F#
-
-fn fs_long(n: Node, src: &[u8]) -> String {
-    n.children()
-        .into_iter()
-        .filter(|c| c.ty() == b"identifier")
-        .map(|c| text(c, src))
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
-fn fsharp(root: Node, src: &[u8], facts: &mut Facts) {
-    // Namespaces and modules nest; record each with its full name.
-    let mut stack = vec![(root, String::new(), 0)];
-    while let Some((n, path, depth)) = stack.pop() {
-        if depth >= LIMIT {
-            continue;
-        }
-        let join = |name: String| {
-            if path.is_empty() {
-                name
-            } else {
-                format!("{path}.{name}")
-            }
-        };
-        let mut inner = path.clone();
-        match n.ty() {
-            b"namespace" | b"named_module" => {
-                if let Some(name) = n.field(b"name") {
-                    let name = fs_long(name, src);
-                    let name = name.strip_prefix("global.").unwrap_or(&name).to_owned();
-                    if name != "global" {
-                        inner = join(name);
-                        facts.scopes.push(Scope {
-                            name: inner.clone(),
-                            span: n.start()..n.end(),
-                            namespace: n.ty() == b"namespace",
-                        });
-                    }
-                }
-            }
-            b"module_defn" => {
-                if let Some(name) = n.child(b"identifier") {
-                    inner = join(text(name, src));
-                    facts.scopes.push(Scope {
-                        name: inner.clone(),
-                        span: n.start()..n.end(),
-                        namespace: false,
-                    });
-                }
-            }
-            b"import_decl" => {
-                if let Some(name) = n.child(b"long_identifier") {
-                    let parent = n.parent().unwrap_or(root);
-                    facts.imports.push(Import {
-                        kind: ImportKind::Module,
-                        spec: fs_long(name, src),
-                        public: false,
-                        line: line(n),
-                        scope: n.start()..parent.end(),
-                    });
-                }
-            }
-            b"class_inherits_decl" | b"interface_implementation" => {
-                let kind = if n.ty() == b"class_inherits_decl" {
-                    RefKind::Extends
-                } else {
-                    RefKind::Implements
-                };
-                let ty = n
-                    .children()
-                    .into_iter()
-                    .find(|c| c.ty() == b"simple_type")
-                    .and_then(|t| t.child(b"long_identifier"));
-                if let Some(ty) = ty {
-                    let full = fs_long(ty, src);
-                    let (qualifier, name) = full.rsplit_once('.').unwrap_or(("", &full));
-                    facts.refs.push(Ref {
-                        kind,
-                        qualifier: qualifier.to_owned(),
-                        name: name.to_owned(),
-                        offset: n.start(),
-                        line: line(n),
-                    });
-                }
-            }
-            b"long_identifier_or_op" => {
-                let full = n
-                    .child(b"long_identifier")
-                    .map(|l| fs_long(l, src))
-                    .or_else(|| n.child(b"identifier").map(|i| text(i, src)))
-                    .unwrap_or_default();
-                let (qualifier, name) = full.rsplit_once('.').unwrap_or(("", &full));
-                if name.starts_with(|c: char| c.is_ascii_uppercase()) {
-                    facts.refs.push(Ref {
-                        kind: RefKind::Construct,
-                        qualifier: qualifier.to_owned(),
-                        name: name.to_owned(),
-                        offset: n.start(),
-                        line: line(n),
-                    });
-                }
-            }
-            _ => {}
-        }
-        // Patterns match a union case; they do not construct one.
-        stack.extend(
-            n.children()
-                .into_iter()
-                .rev()
-                .filter(|c| {
-                    !(c.ty().ends_with(b"_pattern")
-                        || matches!(
-                            c.ty(),
-                            b"argument_patterns"
-                                | b"function_declaration_left"
-                                | b"value_declaration_left"
-                        ))
-                })
-                .map(|c| (c, inner.clone(), depth + 1)),
-        );
     }
 }
 
@@ -388,7 +202,6 @@ fn r(root: Node, src: &[u8], facts: &mut Facts) {
                         spec,
                         public: false,
                         line: line(n),
-                        scope: 0..usize::MAX,
                     });
                 }
             }
@@ -407,7 +220,6 @@ fn r(root: Node, src: &[u8], facts: &mut Facts) {
                         spec,
                         public: false,
                         line: line(n),
-                        scope: 0..usize::MAX,
                     });
                 }
             }
@@ -531,7 +343,6 @@ fn protobuf(root: Node, src: &[u8], facts: &mut Facts) {
                         spec: path,
                         public: n.all_children().iter().any(|c| c.ty() == b"public"),
                         line: line(n),
-                        scope: 0..usize::MAX,
                     });
                 }
             }

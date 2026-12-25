@@ -1315,7 +1315,6 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 			// Imports and cross-file references read from each file's syntax tree.
-			"F#":               {"IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS"},
 			"R":                {"IMPORTS", "EXTENDS", "INHERITS"},
 			"Protocol Buffers": {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
 		} {

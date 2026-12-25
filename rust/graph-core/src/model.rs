@@ -156,10 +156,6 @@ pub struct File {
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     #[serde(skip)]
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
-    /// Imports, scopes and references read from the syntax tree, parsed on
-    /// first use (`syntax::references::of`).
-    #[serde(skip)]
-    pub(crate) references: std::sync::OnceLock<Option<Box<crate::syntax::references::Facts>>>,
     pub record_type: &'static str,
     pub id: String,
     pub path: String,

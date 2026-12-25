@@ -39,4 +39,4 @@ USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:common
 USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:common/money.proto:message:Money import_resolved 0.88 module/symbol
 USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:orders.proto:message:Card exact 0.92 file/symbol
 USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:orders.proto:message:Order.Line exact 0.92 file/symbol
-records sha256 0e30f2dc4d091c1a740241f652f17e68fd64e27f41b59a71fd8aaea4ce1e5aac
+records sha256 4a7c4b6db4fb0e0fb64f455cf1fe7d048599fcb5c4c826033fdc536dd2f000c7

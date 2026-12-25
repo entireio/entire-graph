@@ -69,9 +69,8 @@ func semanticTierEdgesNamed(t *testing.T, dir string, profile Profile, withFiles
 }
 
 // Each fixture gives the cross-file edge its language could not resolve
-// before: imports, F# inheritance and union cases, R right-assigned
-// functions and S4 classes, and Protocol Buffers field types. Each also
-// holds a case that must stay unresolved.
+// before: imports, R right-assigned functions and S4 classes, and Protocol
+// Buffers field types. Each also holds a case that must stay unresolved.
 func TestSemanticTierCrossFileEdges(t *testing.T) {
 	if !RustEngineEnabled() {
 		t.Skip("the semantic tier for these languages is provided by the Rust engine")
@@ -85,26 +84,6 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 		// Never emitted.
 		absent []string
 	}{
-		{
-			dir: "fsharp",
-			calls: []string{
-				"Use.fs IMPORTS Shapes.fs",
-				"make CONSTRUCTS Shape.Circle",
-				"makeSquare CONSTRUCTS Shape.Square",
-			},
-			full: []string{
-				"Disc EXTENDS Base",
-				"Disc INHERITS Base",
-				"Disc IMPLEMENTS IDescribe",
-			},
-			absent: []string{
-				// Patterns match a case; they do not construct one.
-				"size CONSTRUCTS Shape.Circle",
-				"size CONSTRUCTS Shape.Square",
-				// Other.fs does not open Geo.
-				"unopened CONSTRUCTS Shape.Circle",
-			},
-		},
 		{
 			dir: "r",
 			calls: []string{
@@ -186,46 +165,5 @@ func TestSemanticTierProtobufScopes(t *testing.T) {
 	// which does not exist, and other.Money is not imported.
 	if want := []string{"Order@shop/order.proto USES_TYPE Money@common/money.proto"}; !slices.Equal(money, want) {
 		t.Fatalf("got %q, want %q", money, want)
-	}
-}
-
-// A union-case construction beside a type annotation of the same name
-// leaves the ordinary signature scan's type edges in place.
-func TestSemanticTierUnionCaseBesideTypeAnnotation(t *testing.T) {
-	if !RustEngineEnabled() {
-		t.Skip("the semantic tier for these languages is provided by the Rust engine")
-	}
-	edges := func(files map[string]string) []string {
-		repo := t.TempDir()
-		for path, content := range files {
-			writeFile(t, repo, path, content)
-		}
-		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull})
-		if err != nil {
-			t.Fatal(err)
-		}
-		names := map[string]string{}
-		for _, symbol := range snap.Symbols {
-			names[symbol.ID] = symbol.QualifiedName + "@" + symbol.FilePath
-		}
-		var out []string
-		for _, edge := range snap.Relations {
-			out = append(out, names[edge.FromID]+" "+edge.Type+" "+names[edge.ToID])
-		}
-		return out
-	}
-	fsharp := edges(map[string]string{
-		"Types.fs":  "module Types\ntype Circle = { R: int }\n",
-		"Shapes.fs": "module Shapes\ntype Shape =\n    | Circle of int\n",
-		"Use.fs":    "module Use\nopen Types\nlet make (c: Circle) = Shapes.Circle c.R\n",
-	})
-	for _, want := range []string{
-		"make@Use.fs CONSTRUCTS Shape.Circle@Shapes.fs",
-		"make@Use.fs USES_TYPE Circle@Types.fs",
-		"make@Use.fs PARAM_TYPE Circle@Types.fs",
-	} {
-		if !slices.Contains(fsharp, want) {
-			t.Errorf("missing %q in\n%s", want, strings.Join(fsharp, "\n"))
-		}
 	}
 }

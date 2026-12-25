@@ -1,10 +1,9 @@
 //! Imports and cross-file references read from each file's syntax tree
-//! (`syntax::references`). R and Protocol Buffers resolve here; F# resolves
-//! in `fsharp` through the import and scope model it also uses for calls,
-//! with the relation helpers below. A reference becomes an edge only when
-//! exactly one declaration is visible under the language's scoping rules.
+//! (`syntax::references`) for R and Protocol Buffers. A reference becomes an
+//! edge only when exactly one declaration in exactly one file is reachable
+//! through the file's own import forms.
 use super::*;
-use crate::syntax::references::{of, Facts, ImportKind, Ref, RefKind};
+use crate::syntax::references::{facts, Facts, ImportKind, Ref, RefKind};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,7 +23,7 @@ fn family(language: &str) -> Option<Family> {
 struct Unit<'a> {
     file: &'a File,
     family: Family,
-    facts: &'a Facts,
+    facts: Facts,
 }
 
 struct Index<'a> {
@@ -43,12 +42,11 @@ fn last(name: &str) -> &str {
 }
 
 /// The relations a resolved reference gives.
-pub(super) fn kinds(kind: RefKind) -> &'static [&'static str] {
+fn kinds(kind: RefKind) -> &'static [&'static str] {
     match kind {
         RefKind::Call => &["CALLS"],
         RefKind::Construct => &["CONSTRUCTS"],
         RefKind::Extends => &["EXTENDS", "INHERITS"],
-        RefKind::Implements => &["IMPLEMENTS"],
         RefKind::Field => &["USES_TYPE"],
         RefKind::Param => &["PARAM_TYPE"],
         RefKind::Return => &["RETURNS_TYPE"],
@@ -57,7 +55,7 @@ pub(super) fn kinds(kind: RefKind) -> &'static [&'static str] {
 
 /// Emits the relations of one resolved reference once each. Structural
 /// relations belong to the full profile.
-pub(super) fn emit_reference<'a>(
+fn emit_reference<'a>(
     file: &File,
     full: bool,
     (from, to, kind, resolution): (&'a str, &'a Symbol, RefKind, &str),
@@ -115,7 +113,7 @@ fn reference_relation(
             match r.kind {
                 RefKind::Call => "call_site",
                 RefKind::Construct => "construction_site",
-                RefKind::Extends | RefKind::Implements => "type_declaration",
+                RefKind::Extends => "type_declaration",
                 _ => "type_reference",
             },
             &file.path,
@@ -134,7 +132,7 @@ fn reference_relation(
 /// Emits one import's IMPORTS: to each other file it names, or to an
 /// external target when it names none. An import that names only the file
 /// itself emits nothing.
-pub(super) fn emit_import(
+fn emit_import(
     file: &File,
     spec: &str,
     line: usize,
@@ -182,7 +180,7 @@ pub(super) fn emit_import(
 }
 
 /// The innermost declaration in the file whose span holds `offset`.
-pub(super) fn owner<'a>(
+fn owner<'a>(
     file: &'a File,
     offset: usize,
     accept: impl Fn(&Symbol) -> bool,
@@ -196,7 +194,7 @@ pub(super) fn owner<'a>(
 /// The calling declaration, or the file for top-level code. As in the
 /// ordinary call scan, code inside a type but outside its members has no
 /// caller.
-pub(super) fn caller(file: &File, offset: usize) -> Option<&str> {
+fn caller(file: &File, offset: usize) -> Option<&str> {
     match owner(file, offset, |_| true) {
         None => Some(file.id.as_str()),
         Some(s) if matches!(s.kind.as_str(), "function" | "method" | "variable") => {
@@ -206,7 +204,7 @@ pub(super) fn caller(file: &File, offset: usize) -> Option<&str> {
     }
 }
 
-pub(super) fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
+fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
     let first = candidates.next()?;
     candidates.all(|s| s.id == first.id).then_some(first)
 }
@@ -221,7 +219,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             Some(Unit {
                 file: f,
                 family,
-                facts: of(f)?,
+                facts: facts(&f.language, &f.content)?,
             })
         })
         .collect();
@@ -296,9 +294,13 @@ impl<'a> Index<'a> {
                 (_, ImportKind::Package) => Vec::new(),
                 (Family::R, ImportKind::Path) => self.r_source(unit, &import.spec),
                 (Family::Proto, _) => self.proto_import(unit, &import.spec),
-                (Family::R, _) => Vec::new(),
             };
             let files: Vec<&File> = targets.iter().map(|&t| self.units[t].file).collect();
+            // A Protocol Buffers import always reports its external target,
+            // as the ordinary import scan did, beside the local file.
+            if u.family == Family::Proto {
+                emit_import(u.file, &import.spec, import.line, &[], &mut seen, emit);
+            }
             emit_import(u.file, &import.spec, import.line, &files, &mut seen, emit);
             out.push(targets.into_iter().filter(|&t| t != unit).collect());
         }
@@ -595,21 +597,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fsharp_opens_a_nested_module_and_ignores_an_unopened_one() {
-        let files = [
-            ("Lib.fs", "namespace Lib\nmodule Shapes =\n    type Shape =\n        | Dot\n        | Line of int\n"),
-            ("Use.fs", "module Use\nopen Lib.Shapes\nlet make () = Line 1\n"),
-            ("Other.fs", "module Other\nopen Lib\nlet unopened () = Line 2\nlet qualified () = Shapes.Line 3\n"),
-        ];
-        let rows = edges("F#", false, &files);
-        assert!(has(&rows, "make CONSTRUCTS Shape.Line"), "{rows:?}");
-        assert!(has(&rows, "Use.fs IMPORTS Lib.fs"), "{rows:?}");
-        // `open Lib` does not open the module Lib.Shapes.
-        assert!(!has(&rows, "unopened CONSTRUCTS Shape.Line"), "{rows:?}");
-        assert!(has(&rows, "qualified CONSTRUCTS Shape.Line"), "{rows:?}");
-    }
-
     /// The relations of one kind from a source symbol, with their target
     /// path, resolution, confidence and scope.
     fn detailed(language: &str, files: &[(&str, &str)], kind: &str) -> Vec<String> {
@@ -684,22 +671,6 @@ mod tests {
     }
 
     #[test]
-    fn fsharp_open_prefers_the_enclosing_namespace() {
-        let files = [
-            ("Global.fs", "module Lib\ntype G =\n    | X of int\n"),
-            (
-                "Outer.fs",
-                "namespace Outer\nmodule Lib =\n    type T =\n        | X of int\n",
-            ),
-            ("Use.fs", "module Outer.Use\nopen Lib\nlet make () = X 1\n"),
-        ];
-        let rows = edges("F#", false, &files);
-        assert!(has(&rows, "make CONSTRUCTS T.X"), "{rows:?}");
-        assert!(!has(&rows, "make CONSTRUCTS G.X"), "{rows:?}");
-        assert!(has(&rows, "Use.fs IMPORTS Outer.fs"), "{rows:?}");
-    }
-
-    #[test]
     fn r_local_function_shadows_a_sourced_one() {
         let files = [
             ("R/util.R", "helper <- function(x) x\n"),
@@ -740,22 +711,6 @@ mod tests {
     }
 
     #[test]
-    fn fsharp_qualifier_resolves_through_the_opened_namespace_only() {
-        let files = [
-            ("A.fs", "namespace A\nmodule Shapes =\n    type Circle(r: int) =\n        member this.R = r\n"),
-            ("B.fs", "namespace B\nmodule Shapes =\n    type Shape =\n        | Circle of int\n"),
-            ("UseA.fs", "module UseA\nopen A\nlet viaA () = Shapes.Circle(1)\n"),
-            ("UseB.fs", "module UseB\nopen B\nlet viaB () = Shapes.Circle 1\n"),
-            ("UseNone.fs", "module UseNone\nlet bare () = Shapes.Circle 1\n"),
-        ];
-        let rows = edges("F#", false, &files);
-        assert!(has(&rows, "viaB CONSTRUCTS Shape.Circle"), "{rows:?}");
-        assert!(!has(&rows, "viaA CONSTRUCTS Shape.Circle"), "{rows:?}");
-        // `Shapes` alone names no visible module.
-        assert!(!has(&rows, "bare CONSTRUCTS Shape.Circle"), "{rows:?}");
-    }
-
-    #[test]
     fn r_parameter_named_new_is_not_an_s4_construction() {
         let files = [
             ("R/classes.R", "setClass(\"Circle\", representation(r = \"numeric\"))\n"),
@@ -784,47 +739,6 @@ mod tests {
     }
 
     #[test]
-    fn fsharp_the_last_open_wins_for_a_qualified_call() {
-        let files = [
-            (
-                "A.fs",
-                "namespace A\nmodule Shapes =\n    let area (x: int) = x\n",
-            ),
-            (
-                "B.fs",
-                "namespace B\nmodule Shapes =\n    let area (x: int) = x + 1\n",
-            ),
-            (
-                "Use.fs",
-                "module Use\nopen A\nopen B\nlet run () = Shapes.area 1\n",
-            ),
-        ];
-        let mut inv = Inventory {
-            full: true,
-            key: "local/unit".into(),
-            files: files
-                .iter()
-                .map(|(path, text)| File {
-                    id: format!("file:{path}"),
-                    path: (*path).into(),
-                    language: "F#".into(),
-                    content: text.as_bytes().to_vec(),
-                    ..Default::default()
-                })
-                .collect(),
-            ..Default::default()
-        };
-        crate::populate_with_options(&mut inv, 1, false);
-        let mut calls = Vec::new();
-        super::super::resolve(&inv, &mut |r| {
-            if r.kind == "CALLS" && r.from_id.ends_with(":run") {
-                calls.push(r.to_id);
-            }
-        });
-        assert_eq!(calls, ["local/unit:F#:B.fs:function:area"]);
-    }
-
-    #[test]
     fn r_nested_function_locals_do_not_hide_the_outer_new() {
         let files = [
             ("R/classes.R", "setClass(\"Circle\", representation(r = \"numeric\"))\n"),
@@ -835,49 +749,6 @@ mod tests {
             rows,
             ["make@R/run.R -> Circle@R/classes.R import_resolved 0.88 module"]
         );
-    }
-
-    #[test]
-    fn fsharp_scope_and_open_reads_stay_bounded() {
-        // A namespace of many components and many opens: the enclosing
-        // chain and the opens read per reference are capped.
-        let namespace = vec!["A"; 500].join(".");
-        let opens = "open A\n".repeat(300);
-        let lets = "let f () = A\n".repeat(300);
-        let source = format!(
-            "namespace {namespace}\n{opens}module M =\n    {}\n",
-            lets.replace('\n', "\n    ")
-        );
-        let read = crate::syntax::references::facts("F#", source.as_bytes()).unwrap();
-        let offset = source.len() - 2;
-        assert!(crate::syntax::references::enclosing(&read, offset).len() <= 64);
-        let rows = edges("F#", true, &[("Big.fs", &source)]);
-        assert!(
-            rows.iter().all(|r| !r.contains("CONSTRUCTS")),
-            "{}",
-            rows.len()
-        );
-    }
-
-    #[test]
-    fn fsharp_the_last_open_wins_for_an_unqualified_case() {
-        let files = [
-            (
-                "A.fs",
-                "namespace A\nmodule Shapes =\n    type K =\n        | Circle of int\n",
-            ),
-            (
-                "B.fs",
-                "namespace B\nmodule Shapes =\n    type T =\n        | Circle of int\n",
-            ),
-            (
-                "Use.fs",
-                "module Use\nopen A.Shapes\nopen B.Shapes\nlet make () = Circle 1\n",
-            ),
-        ];
-        let rows = edges("F#", false, &files);
-        assert!(has(&rows, "make CONSTRUCTS T.Circle"), "{rows:?}");
-        assert!(!has(&rows, "make CONSTRUCTS K.Circle"), "{rows:?}");
     }
 
     #[test]
@@ -926,53 +797,6 @@ mod tests {
                 .any(|s| s.name == "area" && !s.local && s.signature.starts_with("setGeneric")),
             "{:?}",
             inv.files[0].symbols
-        );
-    }
-
-    #[test]
-    fn fsharp_calls_and_union_cases_share_one_qualifier_resolver() {
-        let files = [
-            ("A.fs", "namespace A\nmodule Shapes =\n    let area (x: int) = x\n    type K =\n        | Dot of int\n"),
-            ("B.fs", "namespace B\nmodule Shapes =\n    let area (x: int) = x + 1\n    type K =\n        | Dot of int\n"),
-            ("Use.fs", "module Use\nopen A\nlet run () = Shapes.area 1\nlet make () = Shapes.Dot 2\n"),
-        ];
-        let mut inv = Inventory {
-            full: true,
-            key: "local/unit".into(),
-            files: files
-                .iter()
-                .map(|(path, text)| File {
-                    id: format!("file:{path}"),
-                    path: (*path).into(),
-                    language: "F#".into(),
-                    content: text.as_bytes().to_vec(),
-                    ..Default::default()
-                })
-                .collect(),
-            ..Default::default()
-        };
-        crate::populate_with_options(&mut inv, 1, false);
-        let mut rows = Vec::new();
-        super::super::resolve(&inv, &mut |r| {
-            if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
-                rows.push(format!("{} {} {}", r.from_id, r.kind, r.to_id));
-            }
-        });
-        let to = |kind: &str, name: &str| {
-            rows.iter()
-                .filter(|r| r.contains(&format!(":{name} {kind} ")))
-                .map(|r| r.rsplit(' ').next().unwrap().to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            to("CALLS", "run"),
-            ["local/unit:F#:A.fs:function:area"],
-            "{rows:?}"
-        );
-        assert_eq!(
-            to("CONSTRUCTS", "make"),
-            ["local/unit:F#:A.fs:field:K.Dot"],
-            "{rows:?}"
         );
     }
 

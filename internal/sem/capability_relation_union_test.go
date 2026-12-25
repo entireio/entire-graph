@@ -96,18 +96,6 @@ type Point = { X: int; Y: int }
 let add a b = a + b
 
 let sum (p: Point) = add p.X p.Y
-
-type IShape =
-    abstract member Area : unit -> int
-
-type Base() =
-    abstract member Size : unit -> int
-    default this.Size() = 0
-
-type Square() =
-    inherit Base()
-    interface IShape with
-        member this.Area() = 1
 `, exhaustive: true},
 	"Haskell": {path: "src/Flow.hs", source: `module Fixture where
 

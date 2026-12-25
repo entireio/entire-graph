@@ -5,7 +5,6 @@
 mod application;
 use super::*;
 use crate::syntax::fsharp_calls as mask;
-use crate::syntax::references::{Facts, Import, Ref, RefKind};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -15,14 +14,7 @@ pub(super) struct Project<'a> {
     scopes: HashMap<&'a str, String>,
     declared: HashSet<String>,
     module_members: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
-    /// The files declaring each namespace and module, by full name.
-    files: HashMap<String, Vec<&'a File>>,
-    /// Each file's resolved opens with their scope, keyed by its facts.
-    opens: std::cell::RefCell<HashMap<usize, Vec<(std::ops::Range<usize>, String)>>>,
 }
-
-/// The most `open` declarations read from one file.
-const OPEN_LIMIT: usize = 256;
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 enum Scope {
@@ -57,34 +49,33 @@ pub(super) fn visit_scopes<'a>(
     symbols: impl Iterator<Item = &'a Symbol>,
     mut visit: impl FnMut(&'a Symbol, &str, String, Option<&'a Symbol>),
 ) {
-    // The innermost `namespace` declaration holding each symbol, read
-    // from the same syntax tree as every other F# scope.
-    let facts = crate::syntax::references::of(f);
-    let namespace_of = |offset: usize| {
-        facts
-            .into_iter()
-            .flat_map(|facts| facts.scopes.iter())
-            .filter(|scope| scope.namespace && scope.span.contains(&offset))
-            .max_by_key(|scope| scope.span.start)
-            .map_or("", |scope| scope.name.as_str())
+    let src = String::from_utf8_lossy(&f.content);
+    let text = if src.contains("namespace") {
+        mask(&src)
+    } else {
+        String::new()
     };
+    let mut namespaces = text
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            Some((
+                i + 1,
+                re!(r"^namespace[ \t]+(?:rec[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)[ \t]*$")
+                    .captures(l)?
+                    .get(1)?
+                    .as_str(),
+            ))
+        })
+        .peekable();
+    let mut ns = "";
     // Match the explicit containment chain. A same-line declaration
     // can share the module's range without being its child.
     let by_id: HashMap<_, _> = f.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-    // The innermost namespace or module strictly enclosing a declaration,
-    // by its full name (`module App.Main` is `App.Main`, not `Main`).
-    let enclosing_of = |s: &Symbol| {
-        facts
-            .into_iter()
-            .flat_map(|facts| facts.scopes.iter())
-            .filter(|scope| {
-                scope.span.contains(&s.source_start_byte) && scope.span.start != s.source_start_byte
-            })
-            .max_by_key(|scope| scope.span.start)
-            .map(|scope| scope.name.clone())
-    };
     for s in symbols {
-        let ns = namespace_of(s.source_start_byte);
+        while namespaces.peek().is_some_and(|(n, _)| *n <= s.start_line) {
+            ns = namespaces.next().unwrap().1;
+        }
         let mut modules = Vec::new();
         let mut direct_module = None;
         let mut parent_id = s.container_id.as_str();
@@ -93,27 +84,19 @@ pub(super) fn visit_scopes<'a>(
                 break;
             };
             if parent.kind == "module" {
+                modules.push(parent.name.as_str());
                 if depth == 0 {
                     direct_module = Some(*parent);
                 }
-                if facts.is_some() {
-                    break;
-                }
-                modules.push(parent.name.as_str());
             }
             parent_id = &parent.container_id;
         }
-        // Without a syntax tree the container chain names the path.
-        let path = if facts.is_some() {
-            enclosing_of(s).unwrap_or_default()
-        } else {
-            if !ns.is_empty() {
-                modules.push(ns);
-            }
-            modules.reverse();
-            modules.join(".")
-        };
-        visit(s, ns, path, direct_module);
+        let namespace = if ns == "global" { "" } else { ns };
+        if !namespace.is_empty() {
+            modules.push(ns);
+        }
+        modules.reverse();
+        visit(s, namespace, modules.join("."), direct_module);
     }
 }
 
@@ -151,58 +134,11 @@ impl<'a> Project<'a> {
                 }
                 project.scopes.insert(&s.id, path);
             });
-            for scope in crate::syntax::references::of(f)
-                .into_iter()
-                .flat_map(|facts| facts.scopes.iter())
-            {
-                // A namespace can qualify a type as a module can.
-                project.declared.insert(scope.name.clone());
-                let files = project.files.entry(scope.name.clone()).or_default();
-                if !files.iter().any(|g| std::ptr::eq(*g, f)) {
-                    files.push(f);
-                }
-            }
         }
         project
     }
 
-    /// The namespace or module an `open` names: relative to the enclosing
-    /// namespaces and modules, the innermost first, and then as written.
-    fn open_name(&self, facts: &Facts, import: &Import) -> Option<String> {
-        crate::syntax::references::enclosing(facts, import.scope.start)
-            .into_iter()
-            .map(|scope| format!("{scope}.{}", import.spec))
-            .chain([import.spec.clone()])
-            .find(|name| self.files.contains_key(name))
-    }
-
-    /// The modules opened where `offset` is, the last opened first. Each
-    /// file's opens are resolved once, and at most `OPEN_LIMIT` of them are
-    /// read, so the cost per reference stays bounded.
-    fn opened_at(&self, facts: &Facts, offset: usize) -> Vec<String> {
-        let key = facts as *const Facts as usize;
-        let mut cache = self.opens.borrow_mut();
-        let resolved = cache.entry(key).or_insert_with(|| {
-            facts
-                .imports
-                .iter()
-                .take(OPEN_LIMIT)
-                .filter_map(|i| Some((i.scope.clone(), self.open_name(facts, i)?)))
-                .collect()
-        });
-        let mut opened: Vec<_> = resolved
-            .iter()
-            .filter(|(scope, _)| scope.contains(&offset))
-            .map(|(_, name)| name.clone())
-            .collect();
-        opened.reverse();
-        opened
-    }
-
-    /// Resolves a qualifier from the caller's namespace and module chain
-    /// outwards, then through the opened modules, then as written. Only a
-    /// qualifier none of these decide falls back to a module suffix.
-    fn scope_in(&self, caller: &str, opened: &[String], qualifier: &str) -> Option<Scope> {
+    fn scope(&self, caller: &str, qualifier: &str) -> Option<Scope> {
         if let Some(root) = qualifier.strip_prefix("global.") {
             return self
                 .declared
@@ -217,12 +153,6 @@ impl<'a> Project<'a> {
             }
             parent = parent.rsplit_once('.').map_or("", |x| x.0);
         }
-        for module in opened {
-            let name = format!("{module}.{qualifier}");
-            if self.declared.contains(&name) {
-                return Some(Scope::Exact(name));
-            }
-        }
         if self.declared.contains(qualifier) {
             return Some(Scope::Exact(qualifier.to_owned()));
         }
@@ -232,150 +162,6 @@ impl<'a> Project<'a> {
             .iter()
             .any(|m| m.ends_with(&suffix))
             .then_some(Scope::Suffix(suffix))
-    }
-
-    /// IMPORTS for each `open`, and the union cases, base types and
-    /// interfaces the syntax tree names, through the same scopes, opens and
-    /// qualifier resolution as calls.
-    pub fn references(&self, inv: &'a Inventory, emit: &mut dyn FnMut(Relation)) {
-        let files: Vec<&File> = inv
-            .files
-            .iter()
-            .filter(|f| !f.skip && f.language == "F#")
-            .collect();
-        let mut by_name: HashMap<&str, Vec<&Symbol>> = HashMap::new();
-        let mut by_id: HashMap<&str, &Symbol> = HashMap::new();
-        for f in &files {
-            for s in &f.symbols {
-                by_id.insert(&s.id, s);
-                if matches!(s.kind.as_str(), "field" | "type") {
-                    by_name.entry(short_name(s)).or_default().push(s);
-                }
-            }
-        }
-        for f in files {
-            let Some(facts) = crate::syntax::references::of(f) else {
-                continue;
-            };
-            let mut seen = HashSet::new();
-            for import in &facts.imports {
-                let targets = self
-                    .open_name(facts, import)
-                    .and_then(|name| self.files.get(&name))
-                    .cloned()
-                    .unwrap_or_default();
-                super::references::emit_import(
-                    f,
-                    &import.spec,
-                    import.line,
-                    &targets,
-                    &mut seen,
-                    emit,
-                );
-            }
-            let mut emitted = HashSet::new();
-            for r in &facts.refs {
-                if let Some(resolved) = self.reference(f, facts, r, &by_name, &by_id) {
-                    super::references::emit_reference(
-                        f,
-                        self.full,
-                        resolved,
-                        r,
-                        &mut emitted,
-                        emit,
-                    );
-                }
-            }
-        }
-    }
-
-    fn reference(
-        &self,
-        file: &'a File,
-        facts: &Facts,
-        r: &Ref,
-        by_name: &HashMap<&str, Vec<&'a Symbol>>,
-        by_id: &HashMap<&str, &'a Symbol>,
-    ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
-        let enclosing = crate::syntax::references::enclosing(facts, r.offset);
-        let opened = self.opened_at(facts, r.offset);
-        // Namespaces and modules whose declarations need no qualifier.
-        let visible: HashSet<&str> = enclosing
-            .iter()
-            .chain(&opened)
-            .map(String::as_str)
-            .collect();
-        let caller = enclosing.first().map_or("", String::as_str);
-        // The module a qualifier names, decided by the resolver calls use.
-        let names = |q: &str| match self.scope_in(caller, &opened, q) {
-            Some(Scope::Exact(name)) => Some(name),
-            _ => None,
-        };
-        let constructing = r.kind == RefKind::Construct;
-        let mut candidates = Vec::new();
-        for &s in by_name.get(r.name.as_str()).into_iter().flatten() {
-            if constructing != (s.kind == "field") {
-                continue;
-            }
-            let module = self.scopes.get(s.id.as_str()).map_or("", String::as_str);
-            // A declaration outside any namespace or module is visible in its file.
-            let in_scope = if module.is_empty() {
-                s.file_path == file.path.as_str()
-            } else {
-                visible.contains(module)
-            };
-            let union = if constructing {
-                match by_id.get(s.container_id.as_str()) {
-                    Some(c) => short_name(c),
-                    None => continue,
-                }
-            } else {
-                ""
-            };
-            let q = r.qualifier.as_str();
-            let admitted = if q.is_empty() || constructing && q == union {
-                // `Circle`, or `Shape.Circle` with the union type in scope.
-                in_scope
-            } else if let Some(module_part) = q
-                .strip_suffix(union)
-                .and_then(|m| m.strip_suffix('.'))
-                .filter(|_| constructing)
-            {
-                // `Shapes.Shape.Circle`.
-                names(module_part).as_deref() == Some(module)
-            } else {
-                // `Shapes.Circle` or `Shapes.Base`.
-                names(q).as_deref() == Some(module)
-            };
-            if admitted {
-                let scoped = q.is_empty() || constructing && q == union;
-                candidates.push((s, module, scoped));
-            }
-        }
-        // A name in scope through several opens is the last one opened's. A
-        // name both an open and an enclosing module declare, or two
-        // enclosing modules, decides nothing.
-        let rank = |module: &str| opened.iter().position(|o| o == module);
-        let scoped: Vec<_> = candidates.iter().filter(|c| c.2).collect();
-        let target = if scoped.len() > 1 && scoped.iter().all(|c| rank(c.1).is_some()) {
-            let first = scoped.iter().filter_map(|c| rank(c.1)).min()?;
-            super::references::unique(
-                scoped
-                    .iter()
-                    .filter(|c| rank(c.1) == Some(first))
-                    .map(|c| c.0),
-            )?
-        } else {
-            super::references::unique(candidates.iter().map(|c| c.0))?
-        };
-        let from = if constructing {
-            super::references::caller(file, r.offset)?
-        } else {
-            super::references::owner(file, r.offset, |s| s.kind == "type")?
-                .id
-                .as_str()
-        };
-        (from != target.id).then_some((from, target, r.kind, "import_resolved"))
     }
 
     fn resolve(
@@ -485,19 +271,11 @@ impl<'a> Project<'a> {
             .filter(|s| callable(s))
             .map(short_name)
             .collect();
-        let facts = crate::syntax::references::of(file);
-        let opened_in_file: Vec<String> = facts
-            .into_iter()
-            .flat_map(|facts| {
-                facts
-                    .imports
-                    .iter()
-                    .map(|i| self.open_name(facts, i).unwrap_or_else(|| i.spec.clone()))
-            })
-            .collect();
         if self.full {
-            for opened in &opened_in_file {
-                let opened = opened.as_str();
+            for cap in
+                re!(r"(?m)^\s*open\s+(?:type\s+)?([A-Za-z_][A-Za-z0-9_'.]*)").captures_iter(&text)
+            {
+                let opened = &cap[1];
                 let short = opened.rsplit('.').next().unwrap_or_default();
                 if let Some(members) = self.module_members.get(short) {
                     let suffix =
@@ -513,17 +291,6 @@ impl<'a> Project<'a> {
         let raw: Vec<_> = source.split('\n').collect();
         for from in file.symbols.iter().chain([&file_symbol]) {
             let top = from.id == file.id;
-            // The opens in scope where the declaration starts, the last first.
-            let opened_here = facts
-                .map(|facts| {
-                    let at = if top {
-                        file.content.len().saturating_sub(1)
-                    } else {
-                        from.source_start_byte
-                    };
-                    self.opened_at(facts, at)
-                })
-                .unwrap_or_default();
             let Some(slice) = lines.get(from.start_line.saturating_sub(1)..from.end_line) else {
                 continue;
             };
@@ -604,7 +371,7 @@ impl<'a> Project<'a> {
                 let current = before.rsplit('\n').next().unwrap();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
-                let scope = path.and_then(|q| self.scope_in(caller, &opened_here, &q));
+                let scope = path.and_then(|q| self.scope(caller, &q));
                 if let (Some(measured), Some(scope)) = (&mut qualified, &scope) {
                     let token = cap.get(2).unwrap();
                     if code[token.end()..].trim_start().starts_with('(') {

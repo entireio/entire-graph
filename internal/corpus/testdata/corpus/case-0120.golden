@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=13 relations=32 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=28 partial_failures=0 completeness=ok
 languages F#=semantic
 file "Main.fs" F#
 file "Util.fs" F#
@@ -43,8 +43,4 @@ DEFINES file:Main.fs -> F#:Main.fs:variable:run2 exact 1 file/symbol
 DEFINES file:Util.fs -> F#:Util.fs:function:double exact 1 file/symbol
 DEFINES file:Util.fs -> F#:Util.fs:function:inc exact 1 file/symbol
 DEFINES file:Util.fs -> F#:Util.fs:module:App.Util exact 1 file/symbol
-EXTENDS F#:Main.fs:type:Circle -> F#:Main.fs:type:Base exact 0.92 file/symbol
-IMPLEMENTS F#:Main.fs:type:Circle -> F#:Main.fs:type:IShape exact 0.92 file/symbol
-IMPORTS file:Main.fs -> file:Util.fs import_resolved 0.95 module/file
-INHERITS F#:Main.fs:type:Circle -> F#:Main.fs:type:Base exact 0.92 file/symbol
-records sha256 2d6842f643cea49de077c56b4ad620ae69ed0ed9b5b60cd5246e99cc1038cd7b
+records sha256 c790a14340b4c89fa8058df0e841fef70ac89a8caffc3bb94163212e2b06a860

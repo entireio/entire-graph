@@ -1,17 +1,13 @@
-stats files=2 parsed=2 symbols=17 relations=41 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=14 relations=33 partial_failures=0 completeness=ok
 languages F#=semantic
 file "App.fs" F#
 file "Lib.fs" F#
-external external:import:System import "System"
 symbol F#:App.fs:module:App 1-7 "module App"
 symbol F#:App.fs:function:run 5-5 "let run () =" in F#:App.fs:module:App
 symbol F#:App.fs:function:run2 6-6 "let run2 () =" in F#:App.fs:module:App
 symbol F#:App.fs:function:run3 7-7 "let run3 v =" in F#:App.fs:module:App
 symbol F#:Lib.fs:module:Lib 1-15 "module Lib"
 symbol F#:Lib.fs:type:Color 5-5 "type Color" in F#:Lib.fs:module:Lib
-symbol F#:Lib.fs:field:Color.Blue 5-5 "Blue" qualified "Color.Blue" in F#:Lib.fs:type:Color
-symbol F#:Lib.fs:field:Color.Green 5-5 "Green" qualified "Color.Green" in F#:Lib.fs:type:Color
-symbol F#:Lib.fs:field:Color.Red 5-5 "Red" qualified "Color.Red" in F#:Lib.fs:type:Color
 symbol F#:Lib.fs:type:Point 6-6 "type Point" in F#:Lib.fs:module:Lib
 symbol F#:Lib.fs:type:DepGraph 7-7 "type DepGraph = Map<string, string list>" in F#:Lib.fs:module:Lib
 symbol F#:Lib.fs:function:add 9-9 "let add x y =" in F#:Lib.fs:module:Lib
@@ -39,16 +35,10 @@ CONTAINS F#:Lib.fs:module:Lib -> F#:Lib.fs:module:Inner exact 1 file/symbol
 CONTAINS F#:Lib.fs:module:Lib -> F#:Lib.fs:type:Color exact 1 file/symbol
 CONTAINS F#:Lib.fs:module:Lib -> F#:Lib.fs:type:DepGraph exact 1 file/symbol
 CONTAINS F#:Lib.fs:module:Lib -> F#:Lib.fs:type:Point exact 1 file/symbol
-CONTAINS F#:Lib.fs:type:Color -> F#:Lib.fs:field:Color.Blue exact 1 file/symbol
-CONTAINS F#:Lib.fs:type:Color -> F#:Lib.fs:field:Color.Green exact 1 file/symbol
-CONTAINS F#:Lib.fs:type:Color -> F#:Lib.fs:field:Color.Red exact 1 file/symbol
 DEFINES file:App.fs -> F#:App.fs:function:run exact 1 file/symbol
 DEFINES file:App.fs -> F#:App.fs:function:run2 exact 1 file/symbol
 DEFINES file:App.fs -> F#:App.fs:function:run3 exact 1 file/symbol
 DEFINES file:App.fs -> F#:App.fs:module:App exact 1 file/symbol
-DEFINES file:Lib.fs -> F#:Lib.fs:field:Color.Blue exact 1 file/symbol
-DEFINES file:Lib.fs -> F#:Lib.fs:field:Color.Green exact 1 file/symbol
-DEFINES file:Lib.fs -> F#:Lib.fs:field:Color.Red exact 1 file/symbol
 DEFINES file:Lib.fs -> F#:Lib.fs:function:add exact 1 file/symbol
 DEFINES file:Lib.fs -> F#:Lib.fs:function:double exact 1 file/symbol
 DEFINES file:Lib.fs -> F#:Lib.fs:function:inc exact 1 file/symbol
@@ -59,6 +49,4 @@ DEFINES file:Lib.fs -> F#:Lib.fs:module:Lib exact 1 file/symbol
 DEFINES file:Lib.fs -> F#:Lib.fs:type:Color exact 1 file/symbol
 DEFINES file:Lib.fs -> F#:Lib.fs:type:DepGraph exact 1 file/symbol
 DEFINES file:Lib.fs -> F#:Lib.fs:type:Point exact 1 file/symbol
-IMPORTS file:App.fs -> file:Lib.fs import_resolved 0.95 module/file
-IMPORTS file:Lib.fs -> external:import:System name_only 0.8 external/external
-records sha256 5b7df8e5febd47afbc987deb1576be87fba7791bc06b12e12bfac5866df12f50
+records sha256 f33015f9569985083529210f5d427547182de7b94143eadfb7bde832056e04c0

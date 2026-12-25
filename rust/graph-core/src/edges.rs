@@ -422,7 +422,6 @@ pub(crate) fn resolve_masked_with_sites(
         }
     }
     let fsharp = fsharp::Project::new(inv);
-    fsharp.references(inv, emit);
     let pascal = crate::pascal::Project::new(inv);
     let erlang_modules: HashSet<_> = inv
         .files

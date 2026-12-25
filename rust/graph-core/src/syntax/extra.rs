@@ -626,13 +626,6 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
             return vec![n.ident(src)]
         }
         b"enum_member_declaration" if lang == Language::CSharp => return vec![n.ident(src)],
-        // Union cases are members of their type.
-        b"union_type_case" if lang == Language::FSharp => {
-            return n
-                .child(b"identifier")
-                .map(|c| vec![c.text(src)])
-                .unwrap_or_default()
-        }
         b"enum_entry" if matches!(lang, Language::Kotlin | Language::Swift) => {
             return n
                 .children()
