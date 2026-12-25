@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bd95fkx12</task-id>
+<tool-use-id>toolu_01Ujd3v4oshX3DRNMgiAFbvJ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/bd95fkx12.output</output-file>
+<status>completed</status>
+<summary>Background command "CLI and golden checks; stage" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3yjur3fr</task-id>
+<tool-use-id>toolu_01LHCqjfxSKFrMLMZXGpzdFU</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/b3yjur3fr.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun CLI tests alone" completed (exit code 0)</summary>
+</task-notification>
