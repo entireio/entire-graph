@@ -1,0 +1,35 @@
+fixture-archive v1
+file "Members.kt" 902
+package ui
+object Fallback { fun icon() = 2 }
+class Other { fun icon() = 3 }
+class Third { fun icon() = 4 }
+class P(val Fallback: Other) {
+    fun bare() = Fallback.icon()
+    fun self() = this.Fallback.icon()
+    fun local(): Int { val Fallback = Third(); return Fallback.icon() }
+    fun param(Fallback: Third) = this.Fallback.icon()
+}
+class Q {
+    val Fallback: Third = Third()
+    fun body() = Fallback.icon()
+}
+class R {
+    val Fallback = make()
+    fun make(): Any = 1
+    fun unknown() = Fallback.icon()
+}
+open class Base(val Fallback: Other)
+class Sub : Base(Other()) {
+    fun inherited() = Fallback.icon()
+}
+class Plain {
+    fun control() = Fallback.icon()
+}
+fun <Fallback : Other> bounded(x: Fallback) = x.icon()
+fun <Fallback> free(x: Fallback) = x.icon()
+class Box<Fallback : Other>(val item: Fallback) {
+    fun member(x: Fallback) = x.icon()
+}
+fun objectTyped(x: Fallback) = x.icon()
+

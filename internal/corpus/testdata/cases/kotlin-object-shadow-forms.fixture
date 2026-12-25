@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Forms.kt" 911
+package ui
+object Fallback { fun icon() = 2 }
+class Other { fun icon() = 3 }
+class Oops : Exception() { fun icon() = 4 }
+class Forms {
+    fun visit(cb: (Other) -> Unit) {}
+    fun lambda() = visit { Fallback -> Fallback.icon() }
+    fun typedLambda() = run { val f = { Fallback: Other -> Fallback.icon() }; f }
+    fun loop(items: List<Other>) { for (Fallback: Other in items) { Fallback.icon() }; Fallback.icon() }
+    fun caught() { try { } catch (Fallback: Oops) { Fallback.icon() } }
+    fun subject(): Int = when (val Fallback = Other()) { else -> Fallback.icon() }
+    fun branch(x: Any): Int = when (x) { Fallback -> Fallback.icon() else -> 0 }
+    fun before() { Fallback.icon(); val Fallback = Other(); Fallback.icon() }
+    fun alias() { val Fallback = Fallback; Fallback.icon() }
+    fun qualified(Fallback: Other) { ui.Fallback.icon() }
+    fun invoked(Fallback: () -> Other) = Fallback().icon()
+}
+

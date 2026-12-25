@@ -154,6 +154,11 @@ impl<'a> Calls<'a> {
                         None
                     }
                 });
+                if kotlin {
+                    vars.properties
+                        .entry(field.name.clone())
+                        .or_insert_with(|| (ty.clone().unwrap_or_default(), Source::Property));
+                }
                 if let Some(t) = ty {
                     vars.methods
                         .entry(field.name.clone())

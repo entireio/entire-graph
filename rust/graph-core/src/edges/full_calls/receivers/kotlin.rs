@@ -125,14 +125,14 @@ pub(super) fn shadows(
     from: &Symbol,
     block: &str,
     methods: &Types,
+    properties: &Types,
     names_type: impl Fn(&str) -> bool,
 ) -> Shadows {
     // A receiver, or a value invoked before a call, as in `Fallback().icon()`.
-    let receivers: HashSet<&str> =
-        re!(r"\b([A-Za-z_]\w*)\s*(?:\([^()]*\)\s*)?(?:\?\.|!!\.|\.)\s*[A-Za-z_]\w*")
-            .captures_iter(block)
-            .map(|c| c.get(1).unwrap().as_str())
-            .collect();
+    let receivers: HashSet<&str> = re!(r"\b([A-Za-z_]\w*)\s*(?:\([^()]*\)\s*)?(?:\?\.|!!\.|\.)")
+        .captures_iter(block)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
     let receivers: HashSet<&str> = receivers.into_iter().filter(|n| names_type(n)).collect();
     let mut out = Shadows::new();
     if receivers.is_empty() {
@@ -165,6 +165,11 @@ pub(super) fn shadows(
             });
         }
     };
+    // A class property, own or inherited, covers the whole body; anything
+    // the body binds itself is recorded later and takes precedence.
+    for (name, (ty, _)) in properties {
+        add(name, ty, 0..text.len(), Source::Property);
+    }
     let params = signature::kotlin_parameters(signature::parameter_list(&from.signature));
     for &(_, name, ty) in &params {
         add(name, ty, 0..text.len(), Source::Parameter);
@@ -319,6 +324,57 @@ pub(super) fn shadows(
     }
     for entries in out.values_mut() {
         entries.sort_by_key(|s| s.range.start);
+    }
+    out
+}
+
+// Type parameters a Kotlin declaration binds that are also the names of
+// types, with the bound each declares (empty when it declares none). Inside
+// their scope such a name is the type parameter, never the type it spells.
+pub(super) fn type_parameters(
+    signatures: &[&str],
+    names_type: impl Fn(&str) -> bool,
+) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for signature in signatures {
+        // `fun <A : B> f(` and `class Box<A : B>(`, before any parameters.
+        let head = signature.split('(').next().unwrap_or_default();
+        let Some(open) = head.find('<') else {
+            continue;
+        };
+        let mut depth = 0;
+        let Some(close) = head[open..].find(|c| {
+            match c {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        }) else {
+            continue;
+        };
+        for item in items(&head[open + 1..open + close]) {
+            let Some(c) =
+                re!(r"^\s*(?:(?:reified|in|out)\s+)*([A-Za-z_]\w*)\s*(?::\s*([A-Za-z_][\w.]*))?")
+                    .captures(item)
+            else {
+                continue;
+            };
+            let name = &c[1];
+            if names_type(name) {
+                let bound = c.get(2).map(|m| m.as_str()).or_else(|| {
+                    re!(r"\bwhere\b(.*)$").captures(signature).and_then(|w| {
+                        w.get(1)?.as_str().split(',').find_map(|clause| {
+                            let (n, b) = clause.split_once(':')?;
+                            (n.trim() == name)
+                                .then(|| b.trim().split(['<', ' ', '{', '=']).next())?
+                        })
+                    })
+                });
+                out.entry(name.to_owned())
+                    .or_insert_with(|| bound.unwrap_or_default().to_owned());
+            }
+        }
     }
     out
 }

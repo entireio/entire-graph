@@ -243,7 +243,13 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
         ..Default::default()
     };
     let block = "fun f() { Fallback.icon(); for (x in \u{e9}";
-    let shadows = super::kotlin::shadows(&from, block, &Default::default(), |_| true);
+    let shadows = super::kotlin::shadows(
+        &from,
+        block,
+        &Default::default(),
+        &Default::default(),
+        |_| true,
+    );
     assert!(shadows.is_empty());
 }
 
@@ -355,4 +361,53 @@ fn a_local_class_constructor_property_is_no_local_of_the_function() {
     }
     // A local inside a lambda argument is still a local.
     assert_eq!(calls("Panel.h"), ["CALLS Panel.h -> Other.icon"]);
+}
+
+#[test]
+fn class_properties_and_type_parameters_named_like_an_object() {
+    let source = "package ui\nobject Fallback { fun icon() = 2 }\nclass Other { fun icon() = 3 }\nclass Third { fun icon() = 4 }\nclass P(val Fallback: Other) {\n    fun bare() = Fallback.icon()\n    fun self() = this.Fallback.icon()\n    fun local(): Int { val Fallback = Third(); return Fallback.icon() }\n    fun param(Fallback: Third) = this.Fallback.icon()\n}\nclass Q {\n    val Fallback: Third = Third()\n    fun body() = Fallback.icon()\n}\nclass R {\n    val Fallback = make()\n    fun make(): Any = 1\n    fun unknown() = Fallback.icon()\n}\nopen class Base(val Fallback: Other)\nclass Sub : Base(Other()) {\n    fun inherited() = Fallback.icon()\n}\nclass Plain {\n    fun control() = Fallback.icon()\n}\nfun <Fallback : Other> bounded(x: Fallback) = x.icon()\nfun <Fallback> free(x: Fallback) = x.icon()\nclass Box<Fallback : Other>(val item: Fallback) {\n    fun member(x: Fallback) = x.icon()\n}\nfun objectTyped(x: Fallback) = x.icon()\n";
+    let all = relations(&[("Members.kt", source)]);
+    let calls = |caller: &str| {
+        from(&all, caller)
+            .into_iter()
+            .filter(|r| r.starts_with("CALLS ") && !r.ends_with("-> R.make"))
+            .collect::<Vec<_>>()
+    };
+    // A constructor property, bare or after this., and over a parameter.
+    assert_eq!(calls("P.bare"), ["CALLS P.bare -> Other.icon"]);
+    assert_eq!(calls("P.self"), ["CALLS P.self -> Other.icon"]);
+    assert_eq!(calls("P.param"), ["CALLS P.param -> Other.icon"]);
+    // A local shadows the property in turn.
+    assert_eq!(calls("P.local"), ["CALLS P.local -> Third.icon"]);
+    // A body property, one of unknown type, and an inherited one.
+    assert_eq!(calls("Q.body"), ["CALLS Q.body -> Third.icon"]);
+    assert_eq!(calls("R.unknown"), Vec::<&str>::new());
+    assert_eq!(
+        calls("Sub.inherited"),
+        ["CALLS Sub.inherited -> Other.icon"]
+    );
+    // Type parameters: through the bound, or nothing without one.
+    assert_eq!(calls("bounded"), ["CALLS bounded -> Other.icon"]);
+    assert_eq!(calls("free"), Vec::<&str>::new());
+    assert_eq!(calls("Box.member"), ["CALLS Box.member -> Other.icon"]);
+    // Controls keep the object.
+    assert_eq!(
+        calls("Plain.control"),
+        ["CALLS Plain.control -> Fallback.icon"]
+    );
+    assert_eq!(calls("objectTyped"), ["CALLS objectTyped -> Fallback.icon"]);
+    // No type use of the object from a property or type parameter name.
+    for caller in [
+        "P.constructor",
+        "Base.constructor",
+        "Box.constructor",
+        "bounded",
+    ] {
+        assert!(
+            from(&all, caller)
+                .iter()
+                .all(|r| !r.ends_with("-> Fallback")),
+            "{caller}"
+        );
+    }
 }

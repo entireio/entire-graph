@@ -560,9 +560,30 @@ impl<'a> Calls<'a> {
         // After typed_members, which types trailing lambda parameters from
         // their callback.
         if from.language == "Kotlin" {
-            vars.shadows = kotlin::shadows(from, &stripped, &vars.methods, |name| {
-                self.named(name).any(is_type)
+            let names_type = |name: &str| self.named(name).any(is_type);
+            vars.shadows =
+                kotlin::shadows(from, &stripped, &vars.methods, &vars.properties, names_type);
+            // A type parameter named like a type is that parameter in its
+            // declaration's scope: read it as its bound, or as unknown.
+            let container = from.qualified_name.rsplit_once('.').and_then(|(owner, _)| {
+                self.named(owner.rsplit('.').next().unwrap())
+                    .find(|s| s.id == from.container_id)
             });
+            let mut signatures = vec![from.signature.as_str()];
+            signatures.extend(container.map(|c| c.signature.as_str()));
+            let parameters = kotlin::type_parameters(&signatures, names_type);
+            if !parameters.is_empty() {
+                let types = vars
+                    .methods
+                    .values_mut()
+                    .map(|(ty, _)| ty)
+                    .chain(vars.shadows.values_mut().flatten().map(|s| &mut s.ty));
+                for ty in types {
+                    if let Some(bound) = parameters.get(ty.as_str()) {
+                        ty.clone_from(bound);
+                    }
+                }
+            }
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         let mut seen = HashSet::new();
@@ -578,6 +599,22 @@ impl<'a> Calls<'a> {
         // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
         // a qualified name or member, never the local binding it spells.
         let mut dotted = HashSet::new();
+        // Of those, sites after `this.`, which name a property of the class.
+        let mut this_dotted = HashSet::new();
+        let this_prefix = |start: usize| {
+            stripped[..start]
+                .trim_end()
+                .strip_suffix('.')
+                .and_then(|p| p.trim_end().strip_suffix("this"))
+                .is_some_and(|p| !p.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        };
+        let property = |name: &str| {
+            vars.shadows
+                .get(name)?
+                .iter()
+                .find(|s| matches!(s.source, Source::Property))
+                .map(|s| (s.ty.as_str(), s.source))
+        };
         let kotlin_dotted =
             |start: usize| from.language == "Kotlin" && stripped[..start].trim_end().ends_with('.');
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
@@ -727,6 +764,9 @@ impl<'a> Calls<'a> {
             }
             if vars.shadows.contains_key(receiver) && kotlin_dotted(raw.start()) {
                 dotted.insert(open);
+                if this_prefix(raw.start()) {
+                    this_dotted.insert(open);
+                }
             }
             if !receiver.is_empty()
                 && (required
@@ -825,6 +865,9 @@ impl<'a> Calls<'a> {
                     if !plain {
                         if kotlin_dotted(c.get(1).unwrap().start()) {
                             dotted.insert(whole.end() - 1);
+                            if this_prefix(c.get(1).unwrap().start()) {
+                                this_dotted.insert(whole.end() - 1);
+                            }
                         }
                         calls.push(Site {
                             receiver,
@@ -870,6 +913,8 @@ impl<'a> Calls<'a> {
                         .arg_open
                         .filter(|pos| !dotted.contains(pos))
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                || call.arg_open.is_some_and(|pos| this_dotted.contains(&pos))
+                    && property(call.receiver).is_some()
             {
                 continue;
             }
@@ -983,6 +1028,7 @@ impl<'a> Calls<'a> {
                     "method call on this/self resolved to the enclosing type",
                 )
             } else if let Some((ty, source)) = match call.arg_open {
+                Some(pos) if this_dotted.contains(&pos) => property(name),
                 // Only a property can be the member a dotted receiver names.
                 Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
                     .filter(|(_, source)| matches!(source, Source::Property)),
