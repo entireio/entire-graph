@@ -1063,3 +1063,18 @@ fn groovy_division_after_a_closure_is_not_a_slashy_string() {
     assert_eq!((later.start_line, later.end_line), (4, 6));
     assert!(calls(&rows, "file:s.groovy", "Widget.m02"), "{rows:#?}");
 }
+
+#[test]
+fn groovy_division_after_a_postfix_increment_is_not_a_slashy_string() {
+    let (inv, rows) = snapshot(&[
+        ("Lib.groovy", "class Widget { static void m02() {} }\n"),
+        (
+            "s.groovy",
+            "def n = i++ / 2\nWidget.m02()\nclass Later {\n  def m() { 1 }\n}\n",
+        ),
+    ]);
+    let later = symbol(&inv, "local/unit:Groovy:s.groovy:class:Later")
+        .unwrap_or_else(|| panic!("{:#?}", inv.files));
+    assert_eq!((later.start_line, later.end_line), (3, 5));
+    assert!(calls(&rows, "file:s.groovy", "Widget.m02"), "{rows:#?}");
+}

@@ -104,6 +104,19 @@ fn groovy_keyword(word: &[u8]) -> bool {
 // Interpolations nested deeper than this are blanked rather than lexed.
 const GROOVY_NESTING: usize = 32;
 
+// Whether a `/` at `i` opens a slashy string. The declaration scan
+// (`keep` false) keeps the opener rule it has always had: only after `=`,
+// `(`, `,` or `[` in the code so far. Top-level calls read the token
+// context: after anything but an operand.
+fn slashy(keep: bool, operand: bool, rest: &[u8], out: &[u8], i: usize) -> bool {
+    if !keep {
+        return trim(&out[..i])
+            .last()
+            .is_some_and(|b| matches!(*b, b'=' | b'(' | b',' | b'['));
+    }
+    !operand && !rest.starts_with(b"/=")
+}
+
 // Lexes code from `i`; inside an interpolation it stops after the brace
 // that closes it and returns the position after it. With `keep` false every
 // string is blanked whole (interpolations included) and operators are left
@@ -146,7 +159,7 @@ fn groovy_code(
             Some((b"'", b"'", false))
         } else if c == b'"' {
             Some((b"\"", b"\"", true))
-        } else if c == b'/' && !operand && !rest.starts_with(b"/=") {
+        } else if c == b'/' && slashy(keep, operand, rest, out, i) {
             Some((b"/", b"/", true))
         } else {
             None
@@ -183,6 +196,11 @@ fn groovy_code(
                 i += 1;
             }
             operand = !groovy_keyword(&src[word..i]);
+            continue;
+        }
+        // A postfix `++` or `--` leaves an operand, as in `i++ / 2`.
+        if operand && matches!(c, b'+' | b'-') && src.get(i + 1) == Some(&c) {
+            i += 2;
             continue;
         }
         if keep && matches!(c, b'?' | b'*') && src.get(i + 1) == Some(&b'.') {
