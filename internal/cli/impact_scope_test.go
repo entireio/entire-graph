@@ -14,7 +14,10 @@ import (
 // unnamed, variadic, nested, grouped and channel-typed Go parameters do. A
 // C# or Java receiver that a parameter, local, pattern variable, lambda
 // parameter or field names is that value, so `Customer.Max` there reads no
-// Customer constant; the plain read beside them does.
+// Customer constant; the plain read beside them does, and so does a read
+// through a field of Customer's own type. A Java field typed `q.Customer`
+// holds no `p.Customer`. A `let` declared after a `const` on the same line
+// is no constant, so nothing reads it as one.
 func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -47,7 +50,7 @@ func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 		},
 		{
 			fixture: "csharp", args: []string{"--symbol", "Max", "--line", "8"},
-			readers: []string{"Readers.Plain"},
+			readers: []string{"Readers.Plain", "SameType.Read"},
 			nobody:  []string{"Readers.Param", "Readers.Local", "Readers.Pattern", "Readers.Lambda", "WithField.Read"},
 		},
 		{
@@ -56,8 +59,26 @@ func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 		},
 		{
 			fixture: "java", args: []string{"--symbol", "MAX", "--line", "7"},
-			readers: []string{"Readers.plain"},
+			readers: []string{"Readers.plain", "SameType.read"},
 			nobody:  []string{"Readers.param", "Readers.local", "Readers.pattern", "Readers.lambda", "WithField.read"},
+		},
+		{
+			fixture: "java-qualified", args: []string{"--symbol", "Customer", "--file", "p/Customer.java"},
+			holders: []string{"Local"},
+			others:  []string{"Order"},
+		},
+		{
+			fixture: "java-qualified", args: []string{"--symbol", "Customer", "--file", "q/Customer.java"},
+			holders: []string{"Order"},
+			others:  []string{"Local"},
+		},
+		{
+			fixture: "ts-constants", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"readLimit"},
+		},
+		{
+			fixture: "ts-constants", args: []string{"--symbol", "mutable"},
+			nobody: []string{"readMutable"},
 		},
 	}
 	for _, tc := range cases {

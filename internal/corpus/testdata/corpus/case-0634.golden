@@ -47,5 +47,5 @@ OVERRIDES Java:src/b/Circle.java:method:Circle.area -> Java:src/a/Shape.java:met
 OVERRIDES Java:src/b/Circle.java:method:Circle.name -> Java:src/a/Named.java:method:Named.name exact 0.85 module/symbol
 USES_TYPE Java:src/b/Circle.java:class:Circle -> Java:src/a/Named.java:interface:Named import_resolved 0.85 module/symbol
 USES_TYPE Java:src/b/Circle.java:class:Circle -> Java:src/a/Service.java:annotation:Service import_resolved 0.85 module/symbol
-USES_TYPE Java:src/b/Circle.java:class:Circle -> Java:src/a/Shape.java:interface:Shape name_only 0.75 module/symbol
-records sha256 087e1e1806eef977aab0c1d292c162f084b362a7868e8f33a0dd2c283301465e
+USES_TYPE Java:src/b/Circle.java:class:Circle -> Java:src/a/Shape.java:interface:Shape import_resolved 0.85 module/symbol
+records sha256 d728064ff259f82ba15dadfb56dbf81a33847f972cce4538696b42ca487969c1

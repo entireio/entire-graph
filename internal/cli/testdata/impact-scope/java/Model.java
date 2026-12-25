@@ -27,3 +27,8 @@ class WithField {
     Other Customer;
     int read() { return Customer.MAX; }
 }
+
+class SameType {
+    Customer Customer;
+    int read() { return Customer.MAX; }
+}

@@ -8,7 +8,9 @@ type Results struct{ R func() (Customer int) }
 
 // Each of these holds Customer.
 type Unnamed struct{ F func(Customer, chan int) }
-type Mapped struct{ F func(Customer, map[string]int) }
+type Mapped struct {
+	F func(Customer, map[string]int)
+}
 type Variadic struct{ F func(xs ...Customer) }
 type Nested struct{ F func(func(Customer)) }
 type Grouped struct{ F func(a, b Customer) }

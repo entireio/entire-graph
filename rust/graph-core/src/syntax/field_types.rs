@@ -50,6 +50,168 @@ pub(crate) fn declarations(file: &File, timeout_us: Option<u64>) -> Option<Vec<D
     Some(out)
 }
 
+/// The name ranges of the constants a file declares, read from the parse
+/// tree: module-level `const` bindings in JavaScript, TypeScript and Vue,
+/// package-level `const` in Go, `static final` Java fields, `const` and
+/// `static readonly` C# fields, and PHP class constants. Each declaration
+/// carries its own modifiers, so a constant declared earlier on the same
+/// line marks nothing else. None for another language or when the file does
+/// not parse within the budget.
+pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<Vec<Range<usize>>> {
+    let src = &file.content;
+    let tree = if file.language == "PHP" {
+        let source = std::str::from_utf8(src).ok()?;
+        receiver_tree(file, source, budget).ok()?
+    } else {
+        local_bindings::tree(file, budget.map(|(micros, _)| *micros))?
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    // The keywords of a modifier node: its unnamed leaves, by word. An
+    // annotation among them is a named child and is skipped.
+    let words = |n: Node| -> Vec<&[u8]> {
+        let mut out = Vec::new();
+        let mut stack = vec![n];
+        while let Some(c) = stack.pop() {
+            let named = c.children();
+            if named.is_empty() {
+                out.extend(
+                    c.text(src)
+                        .split(|b| b.is_ascii_whitespace())
+                        .filter(|w| !w.is_empty()),
+                );
+            } else if c.ty() == b"modifiers" || c.ty() == b"modifier" {
+                // Keywords between annotations: take the words outside them.
+                let mut at = c.start();
+                for a in named {
+                    out.extend(
+                        src[at..a.start()]
+                            .split(|b| b.is_ascii_whitespace())
+                            .filter(|w| !w.is_empty()),
+                    );
+                    at = a.end();
+                }
+                out.extend(
+                    src[at..c.end()]
+                        .split(|b| b.is_ascii_whitespace())
+                        .filter(|w| !w.is_empty()),
+                );
+            }
+        }
+        out
+    };
+    let mut out = Vec::new();
+    let mut push = |n: Option<Node>| {
+        if let Some(n) = n.filter(|n| matches!(n.ty(), b"identifier" | b"name")) {
+            out.push(n.start()..n.end());
+        }
+    };
+    let mut stack = vec![(root, true)];
+    while let Some((n, top)) = stack.pop() {
+        let ty = n.ty();
+        match file.language.as_str() {
+            "JavaScript" | "TypeScript" | "Vue" if top && ty == b"lexical_declaration" => {
+                if n.field(b"kind").is_some_and(|k| k.text(src) == b"const") {
+                    for d in n
+                        .children()
+                        .into_iter()
+                        .filter(|d| d.ty() == b"variable_declarator")
+                    {
+                        push(d.field(b"name"));
+                    }
+                }
+            }
+            "Go" if top && ty == b"const_declaration" => {
+                for spec in n.children().into_iter().filter(|c| c.ty() == b"const_spec") {
+                    for c in spec
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"identifier")
+                    {
+                        push(Some(c));
+                    }
+                }
+            }
+            "Java" if ty == b"field_declaration" => {
+                let modifiers: Vec<_> = n
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"modifiers")
+                    .flat_map(words)
+                    .collect();
+                if modifiers.contains(&&b"static"[..]) && modifiers.contains(&&b"final"[..]) {
+                    for d in n
+                        .children()
+                        .into_iter()
+                        .filter(|d| d.ty() == b"variable_declarator")
+                    {
+                        push(d.field(b"name"));
+                    }
+                }
+            }
+            "C#" if ty == b"field_declaration" => {
+                let modifiers: Vec<_> = n
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"modifier")
+                    .flat_map(words)
+                    .collect();
+                let has = |w: &[u8]| modifiers.contains(&w);
+                if has(b"const") || has(b"static") && has(b"readonly") {
+                    for v in n
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"variable_declaration")
+                    {
+                        for d in v
+                            .children()
+                            .into_iter()
+                            .filter(|d| d.ty() == b"variable_declarator")
+                        {
+                            push(d.field(b"name").or_else(|| {
+                                d.children().into_iter().find(|c| c.ty() == b"identifier")
+                            }));
+                        }
+                    }
+                }
+            }
+            "PHP" if ty == b"const_declaration" => {
+                for e in n
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"const_element")
+                {
+                    push(e.children().into_iter().find(|c| c.ty() == b"name"));
+                }
+            }
+            // The grammar reads an enum's `const` as an enum case; its
+            // keywords before the name tell the two apart.
+            "PHP" if ty == b"enum_case" => {
+                if let Some(name) = n.children().into_iter().find(|c| c.ty() == b"name") {
+                    let keywords = &src[n.start()..name.start()];
+                    if keywords
+                        .split(|b| b.is_ascii_whitespace())
+                        .any(|w| w == b"const")
+                    {
+                        push(Some(name));
+                    }
+                }
+            }
+            _ => {}
+        }
+        // Module level reaches through an export, and in Vue through the
+        // script the tree holds; a function or class body is not module level.
+        let below = top
+            && matches!(
+                ty,
+                b"program" | b"source_file" | b"export_statement" | b"ERROR"
+            );
+        for c in n.children() {
+            stack.push((c, below));
+        }
+    }
+    Some(out)
+}
+
 #[derive(Clone, Copy)]
 enum Lang {
     Go,
@@ -218,6 +380,37 @@ mod tests {
         ];
         want.sort();
         assert_eq!(got, want);
+    }
+
+    fn constants_of(language: &str, path: &str, src: &str) -> Vec<String> {
+        let file = File {
+            path: path.into(),
+            language: language.into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let mut out: Vec<_> = constants(&file, None)
+            .unwrap()
+            .into_iter()
+            .map(|r| src[r].to_string())
+            .collect();
+        out.sort();
+        out
+    }
+
+    // A constant earlier on the line marks nothing after it.
+    #[test]
+    fn constants_carry_their_own_modifiers() {
+        let ts = "export const A = 1; export let mutable = 2;\nconst B = 3, C = 4;\nfunction f() { const local = 5; }\n";
+        assert_eq!(constants_of("TypeScript", "a.ts", ts), ["A", "B", "C"]);
+        let go = "package m\n\nconst A = 1; var b = 2\nconst (\n\tC = iota\n\tD\n)\nfunc f() { const local = 1 }\n";
+        assert_eq!(constants_of("Go", "m.go", go), ["A", "C", "D"]);
+        let java = "class K { static final int A = 1; static int b = 2; final int c = 3; public static final String D = \"d\"; }\n";
+        assert_eq!(constants_of("Java", "K.java", java), ["A", "D"]);
+        let cs = "class K { const int A = 1; static int b = 2; static readonly int C = 3; readonly int d = 4; }\n";
+        assert_eq!(constants_of("C#", "K.cs", cs), ["A", "C"]);
+        let php = "<?php\nclass K { const A = 1; public $b = 2; const C = 3, D = 4; }\nenum E: string { case X = 'x'; private const L = 'l'; }\n";
+        assert_eq!(constants_of("PHP", "K.php", php), ["A", "C", "D", "L"]);
     }
 
     #[test]

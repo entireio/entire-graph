@@ -37,4 +37,10 @@ namespace Shop
         private Other Customer;
         public int Read() { return Customer.Max; }
     }
+
+    public class SameType
+    {
+        public Customer Customer { get; set; }
+        public int Read() { return Customer.Max; }
+    }
 }

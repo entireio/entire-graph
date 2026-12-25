@@ -118,6 +118,6 @@ USES_TYPE C#:Calls.cs:method:Service.Get -> C#:GameData.cs:class:WeaponData impo
 USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:class:Loot import_resolved 0.85 module/symbol
 USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:enum:Rarity import_resolved 0.85 module/symbol
 USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:struct:Vec import_resolved 0.85 module/symbol
-USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:class:Box name_only 0.75 module/symbol
-USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:enum:Rarity name_only 0.75 module/symbol
-records sha256 172929f58ab8f0550d9ba485306543190039decbbb7fb24a4cfc76caf363defe
+USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:class:Box import_resolved 0.85 module/symbol
+USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:enum:Rarity import_resolved 0.85 module/symbol
+records sha256 ff266822aa503e21bf15669773b704dfefcc63b5efb94a531fd83769c4cdd62d

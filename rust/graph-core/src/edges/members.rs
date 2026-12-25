@@ -14,7 +14,7 @@ pub(super) fn resolve<'a>(
     all: &ByName<'a>,
     emit: &mut dyn FnMut(Relation),
 ) -> Vec<Diagnostic> {
-    let constants = constants(inv);
+    let (constants, mut failures) = constants(inv);
     // Java annotation types are no target of calls or signatures, so only
     // annotation lookups see them.
     let mut annotated = None;
@@ -34,7 +34,6 @@ pub(super) fn resolve<'a>(
         .filter(|f| supported(&f.language))
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
-    let mut failures = Vec::new();
     for f in files {
         let pass = Pass::new(f, modules, all, annotations, &constants);
         failures.extend(pass.run(inv.scope_timeout.as_ref(), emit));
@@ -64,21 +63,47 @@ fn supported(language: &str) -> bool {
 
 // Constants by name: top-level `const` declarations in Go, JavaScript and
 // TypeScript, `static final` Java fields, `const` and `static readonly` C#
-// fields, and PHP class constants.
-fn constants(inv: &Inventory) -> ByName<'_> {
+// fields, and PHP class constants. The parse tree decides, so each
+// declaration's own modifiers count; the line's text only picks the files
+// worth parsing. A file whose parse runs out of time declares none.
+fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
     let mut result = ByName::new();
+    let mut failures = Vec::new();
     for f in &inv.files {
-        let mut keywords = None;
-        for s in &f.symbols {
-            if constant(f, s, &mut keywords) {
+        let candidates: Vec<_> = f.symbols.iter().filter(|s| candidate(f, s)).collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let Some(declared) = crate::syntax::field_types::constants(f, inv.scope_timeout.as_ref())
+        else {
+            failures.push(scope_timeout(
+                &f.path,
+                inv.scope_timeout.as_ref(),
+                "constant reads",
+            ));
+            continue;
+        };
+        let mut by_name: HashMap<&[u8], Vec<usize>> = HashMap::new();
+        for r in &declared {
+            if let Some(name) = f.content.get(r.clone()) {
+                by_name.entry(name).or_default().push(r.start);
+            }
+        }
+        for s in candidates {
+            let range = s.source_start_byte..s.source_end_byte.max(s.source_start_byte + 1);
+            if by_name
+                .get(s.name.as_bytes())
+                .is_some_and(|starts| starts.iter().any(|at| range.contains(at)))
+            {
                 result.entry(s.name.as_str()).or_default().push(s);
             }
         }
     }
-    result
+    (result, failures)
 }
 
-fn constant(f: &File, s: &Symbol, keywords: &mut Option<Vec<(usize, bool)>>) -> bool {
+// A symbol that may be a constant: the parse tree has the last word.
+fn candidate(f: &File, s: &Symbol) -> bool {
     if !matches!(s.kind.as_str(), "variable" | "field" | "constant") || s.language != f.language {
         return false;
     }
@@ -92,7 +117,7 @@ fn constant(f: &File, s: &Symbol, keywords: &mut Option<Vec<(usize, bool)>>) -> 
             .any(|w| w == word)
     };
     match f.language.as_str() {
-        "Go" => top && go_const(f, s, keywords),
+        "Go" => top,
         "JavaScript" | "TypeScript" | "Vue" => top && has("const"),
         "Java" => s.kind == "field" && has("static") && has("final"),
         "C#" => s.kind == "field" && (has("const") || has("static") && has("readonly")),
@@ -117,19 +142,18 @@ fn declaration_prefix<'f>(f: &'f File, s: &Symbol) -> Option<&'f str> {
     std::str::from_utf8(&content[line..start + at]).ok()
 }
 
-// A Go value is a constant when the nearest `const` or `var` keyword that
-// opens a declaration before it is `const`. The file's keywords are found
-// once, as (offset, is const).
-fn go_const(f: &File, s: &Symbol, keywords: &mut Option<Vec<(usize, bool)>>) -> bool {
-    let keywords = keywords.get_or_insert_with(|| {
-        let text = String::from_utf8_lossy(&f.content);
-        re!(r"(?m)^[ \t]*(const|var)\b")
-            .captures_iter(&text)
-            .map(|c| (c.get(1).unwrap().start(), &c[1] == "const"))
-            .collect()
-    });
-    let before = keywords.partition_point(|&(at, _)| at < s.source_start_byte);
-    before > 0 && keywords[before - 1].1
+// A relation-phase parse of `path` that ran out of time, naming the edges
+// it skips for the file.
+fn scope_timeout(path: &str, budget: Option<&(u64, String)>, skipped: &str) -> Diagnostic {
+    let duration = budget.map_or("5s", |(_, label)| label.as_str());
+    let mut d = crate::syntax::diagnostic(
+        path,
+        "E_PARSE_TIMEOUT",
+        format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
+    );
+    d.effect_on_semantic_completeness =
+        format!("relation-phase scope parse failed; {skipped} skipped for this file");
+    d
 }
 
 struct Pass<'p, 'a> {
@@ -150,6 +174,11 @@ struct Pass<'p, 'a> {
     // Field and property declarations read from the parse tree, and the C#
     // lexical scopes; None inside when that parse ran out of time.
     fields: Option<Option<Vec<crate::syntax::field_types::Declaration>>>,
+    // The declarations above by each name they declare, as (name start,
+    // index), built once.
+    field_index: HashMap<&'a str, Vec<(usize, usize)>>,
+    // Field and property symbols by (container ID, name), built once.
+    members: Option<HashMap<(&'a str, &'a str), &'a Symbol>>,
     scopes: Option<Option<crate::syntax::lexical::Scopes>>,
     budget: Option<&'a (u64, String)>,
     failures: Vec<Diagnostic>,
@@ -186,6 +215,8 @@ impl<'p, 'a> Pass<'p, 'a> {
             by_id: f.symbols.iter().map(|s| (s.id.as_str(), s)).collect(),
             hidden: None,
             fields: None,
+            field_index: HashMap::new(),
+            members: None,
             scopes: None,
             budget: None,
             failures: Vec::new(),
@@ -233,14 +264,7 @@ impl<'p, 'a> Pass<'p, 'a> {
     // Reports a relation-phase parse that ran out of time, naming the
     // edges it skips for the file.
     fn timed_out(&mut self, skipped: &str) {
-        let duration = self.budget.map_or("5s", |(_, label)| label.as_str());
-        let mut d = crate::syntax::diagnostic(
-            &self.f.path,
-            "E_PARSE_TIMEOUT",
-            format!("context deadline exceeded: tree-sitter scope parse exceeded {duration}"),
-        );
-        d.effect_on_semantic_completeness =
-            format!("relation-phase scope parse failed; {skipped} skipped for this file");
+        let d = scope_timeout(&self.f.path, self.budget, skipped);
         self.failures.push(d);
     }
 
@@ -248,28 +272,35 @@ impl<'p, 'a> Pass<'p, 'a> {
     // in Go, JavaScript, TypeScript, Vue, Java and C#. Empty when the parse
     // ran out of time or no declaration of that name lies in the symbol.
     fn declared_types(&mut self, s: &Symbol) -> Vec<&'a str> {
+        let f: &'a File = self.f;
+        let text = |r: &std::ops::Range<usize>| std::str::from_utf8(f.content.get(r.clone())?).ok();
         if self.fields.is_none() {
             let micros = self.budget.map(|(micros, _)| *micros);
-            let fields = crate::syntax::field_types::declarations(self.f, micros);
-            if fields.is_none() {
-                self.timed_out("field type edges");
+            let fields = crate::syntax::field_types::declarations(f, micros);
+            match &fields {
+                Some(declarations) => {
+                    for (i, d) in declarations.iter().enumerate() {
+                        for n in &d.names {
+                            if let Some(name) = text(n) {
+                                self.field_index.entry(name).or_default().push((n.start, i));
+                            }
+                        }
+                    }
+                }
+                None => self.timed_out("field type edges"),
             }
             self.fields = Some(fields);
         }
-        let f: &'a File = self.f;
-        let text = |r: &std::ops::Range<usize>| std::str::from_utf8(f.content.get(r.clone())?).ok();
         let range = s.source_start_byte..s.source_end_byte.max(s.source_start_byte + 1);
-        let Some(Some(fields)) = &self.fields else {
+        let (Some(Some(fields)), Some(found)) =
+            (&self.fields, self.field_index.get(s.name.as_str()))
+        else {
             return Vec::new();
         };
-        fields
+        found
             .iter()
-            .find(|d| {
-                d.names
-                    .iter()
-                    .any(|n| range.contains(&n.start) && text(n) == Some(s.name.as_str()))
-            })
-            .map(|d| d.types.iter().filter_map(text).collect())
+            .find(|(at, _)| range.contains(at))
+            .map(|&(_, i)| fields[i].types.iter().filter_map(text).collect())
             .unwrap_or_default()
     }
 
@@ -283,17 +314,35 @@ impl<'p, 'a> Pass<'p, 'a> {
         } else {
             from.container_id.as_str()
         };
+        let f: &'a File = self.f;
+        let members = self.members.get_or_insert_with(|| {
+            f.symbols
+                .iter()
+                .filter(|m| matches!(m.kind.as_str(), "field" | "property"))
+                .map(|m| ((m.container_id.as_str(), m.name.as_str()), m))
+                .collect()
+        });
+        let mut found = None;
         while let Some(owner) = self.by_id.get(id).copied() {
-            if is_type(owner)
-                && self.f.symbols.iter().any(|m| {
-                    m.container_id == owner.id
-                        && m.name == name
-                        && matches!(m.kind.as_str(), "field" | "property")
-                })
+            if let Some(&m) = members
+                .get(&(owner.id.as_str(), name))
+                .filter(|_| is_type(owner))
             {
-                return true;
+                found = Some(m);
+                break;
             }
             id = owner.container_id.as_str();
+        }
+        if let Some(m) = found {
+            // A field of the owner's own type, C#'s `Status Status`, still
+            // names the type: the read is the type's constant.
+            let same = self
+                .declared_types(m)
+                .iter()
+                .any(|t| t.rsplit(['.', ':']).next().map(str::trim) == Some(name));
+            if !same {
+                return true;
+            }
         }
         if self.f.language != "C#" {
             return self.hides(at);
@@ -411,6 +460,25 @@ impl<'p, 'a> Pass<'p, 'a> {
             // Any other path is left alone: a fully qualified name may
             // denote a type outside the repository with the same leaf.
             let root = root.trim();
+            // A qualified Java or C# name resolves by its package,
+            // namespace or enclosing type, or not at all.
+            if matches!(self.f.language.as_str(), "Java" | "C#") {
+                let (f, modules) = (self.f, self.modules);
+                let bindings = self.bindings();
+                let whole = [spelling.trim()];
+                return signature::select(
+                    from,
+                    f,
+                    modules,
+                    leaf,
+                    all,
+                    bindings,
+                    None,
+                    Some(&whole),
+                    false,
+                    ok,
+                );
+            }
             let path = self.f.path.clone();
             let js_file = js(&self.f.language);
             let binding = self.bindings().get(root)?;
@@ -512,10 +580,13 @@ impl<'p, 'a> Pass<'p, 'a> {
                 }
                 names
             }
+            // A qualified Java or C# type keeps its qualifier: it resolves
+            // through an import of its root or not at all, never by its leaf
+            // to a same-named type elsewhere.
             "Java" | "C#" => {
                 let mut names = Vec::new();
                 for t in self.declared_types(s) {
-                    names.extend(type_names(t));
+                    names.extend(type_paths(t));
                 }
                 names
             }
