@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>b43wih3uh</task-id>
+<tool-use-id>toolu_018uJ1qttjqLf4N698gPdDWo</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/5f15ad0a-01e3-4df3-a0d9-98d79b5cc54d/tasks/b43wih3uh.output</output-file>
+<status>completed</status>
+<summary>Background command "export MISE_TRUSTED_CONFIG_PATHS=$PWD CARGO_BUILD_JOBS=6; (mise run build:rust &gt; /tmp/g3490/rust-build.log 2&gt;&amp;1; echo EXIT $? &gt;&gt; /tmp/g3490/rust-build.log) " completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bj2awalfn</task-id>
+<tool-use-id>toolu_015B732haKnFYmz9NjSGQWYy</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/5f15ad0a-01e3-4df3-a0d9-98d79b5cc54d/tasks/bj2awalfn.output</output-file>
+<status>completed</status>
+<summary>Background command "export ENTIRE_GRAPH_RUST_BINARY=$PWD/standalone-graph GOFLAGS=-p=6; go test ./internal/cli -run 'Impact|Neighbor|Def|Edge|Golden|Help|Registry|ArgSpec|Docs|Exit|Graph|Verb|Lookup|Normalize' -timeout 10m 2&gt;&amp;1 | grep -v mise | grep -E '^(--- FAIL|FAIL|ok|panic)|_test.go:[0-9]+:' | head -40" completed (exit code 0)</summary>
+</task-notification>
