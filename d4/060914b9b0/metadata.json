@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "d4060914b9b0",
+  "strategy": "manual-commit",
+  "branch": "codex/3480-top-level-calls",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/calls.txt"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d4/060914b9b0/0/metadata.json",
+      "transcript": "/d4/060914b9b0/0/full.jsonl",
+      "compact_transcript": "/d4/060914b9b0/0/transcript.jsonl",
+      "content_hash": "/d4/060914b9b0/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 7637,
+    "cache_read_tokens": 5976018,
+    "output_tokens": 3662,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a00538467b1bdcf5e263bb5194d5b6681c4e13d7"
+  ]
+}
