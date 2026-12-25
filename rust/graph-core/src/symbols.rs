@@ -218,7 +218,19 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
-            (owner, e.name.rsplit('.').next().unwrap())
+            let name = e.name.rsplit('.').next().unwrap();
+            // An Objective-C method is qualified by its full selector and
+            // named by its first part, so `moveLayout` finds every selector
+            // that starts with it.
+            let name = if lang == "Objective-C" && e.kind == "method" {
+                name.split(':')
+                    .next()
+                    .filter(|first| !first.is_empty())
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            (owner, name)
         };
         let container_id = owner
             .map(|j| {

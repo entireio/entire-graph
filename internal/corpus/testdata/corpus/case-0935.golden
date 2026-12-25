@@ -6,20 +6,20 @@ symbol Objective-C:Demo.m:class:Guide#sig:2ccb950c8852633b 1-4 "@interface Guide
 symbol Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a 5-10 "@implementation Guide - (void)show {} + (void)show {} - (void)run:(int)x {} - (void)run:(int)x with:(int)y {} @end"
 symbol Objective-C:Demo.m:method:Guide.show#sig:628cdd5263aeca67 6-6 "- (void)show" qualified "Guide.show" in Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a
 symbol Objective-C:Demo.m:method:Guide.show#sig:e2df05ff12dc9d5b 7-7 "+ (void)show" qualified "Guide.show" in Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a
-symbol Objective-C:Demo.m:method:Guide.run#sig:a147fcdeebcb074f 8-8 "- (void)run:(int)x" qualified "Guide.run" in Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a
-symbol Objective-C:Demo.m:method:Guide.run#sig:cb94b05d51fdf8c2 9-9 "- (void)run:(int)x with:(int)y" qualified "Guide.run" in Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a
+symbol Objective-C:Demo.m:method:Guide.run: 8-8 "- (void)run:(int)x" qualified "Guide.run:" in Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a
+symbol Objective-C:Demo.m:method:Guide.run:with: 9-9 "- (void)run:(int)x with:(int)y" qualified "Guide.run:with:" in Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a
 symbol Objective-C:Demo.m:class:Worker#sig:4654814263eeb49e 11-13 "@interface Worker : NSObject - (void)show; @end"
 symbol Objective-C:Demo.m:class:Worker#sig:dce343a420d14ddc 14-16 "@implementation Worker - (void)show {} @end"
 symbol Objective-C:Demo.m:method:Worker.show 15-15 "- (void)show" qualified "Worker.show" in Objective-C:Demo.m:class:Worker#sig:dce343a420d14ddc
 symbol Objective-C:Demo.m:class:Controller 17-26 "@implementation Controller - (void)go { Worker *Guide = [[Worker alloc] init]; [Guide show]; } - (void)go2 { Guide *g = [[Guide alloc] init]; [g run:1 with:2]; } @end"
 symbol Objective-C:Demo.m:method:Controller.go 18-21 "- (void)go" qualified "Controller.go" in Objective-C:Demo.m:class:Controller
 symbol Objective-C:Demo.m:method:Controller.go2 22-25 "- (void)go2" qualified "Controller.go2" in Objective-C:Demo.m:class:Controller
-CALLS Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run#sig:a147fcdeebcb074f type_inferred 0.85 file/symbol
+CALLS Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run:with: type_inferred 0.85 file/symbol
 CALLS Objective-C:Demo.m:method:Controller.go -> Objective-C:Demo.m:method:Worker.show type_inferred 0.85 file/symbol
 CONTAINS Objective-C:Demo.m:class:Controller -> Objective-C:Demo.m:method:Controller.go exact 1 file/symbol
 CONTAINS Objective-C:Demo.m:class:Controller -> Objective-C:Demo.m:method:Controller.go2 exact 1 file/symbol
-CONTAINS Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a -> Objective-C:Demo.m:method:Guide.run#sig:a147fcdeebcb074f exact 1 file/symbol
-CONTAINS Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a -> Objective-C:Demo.m:method:Guide.run#sig:cb94b05d51fdf8c2 exact 1 file/symbol
+CONTAINS Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a -> Objective-C:Demo.m:method:Guide.run: exact 1 file/symbol
+CONTAINS Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a -> Objective-C:Demo.m:method:Guide.run:with: exact 1 file/symbol
 CONTAINS Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a -> Objective-C:Demo.m:method:Guide.show#sig:628cdd5263aeca67 exact 1 file/symbol
 CONTAINS Objective-C:Demo.m:class:Guide#sig:de26746dd861b23a -> Objective-C:Demo.m:method:Guide.show#sig:e2df05ff12dc9d5b exact 1 file/symbol
 CONTAINS Objective-C:Demo.m:class:Worker#sig:dce343a420d14ddc -> Objective-C:Demo.m:method:Worker.show exact 1 file/symbol
@@ -30,8 +30,8 @@ DEFINES file:Demo.m -> Objective-C:Demo.m:class:Worker#sig:4654814263eeb49e exac
 DEFINES file:Demo.m -> Objective-C:Demo.m:class:Worker#sig:dce343a420d14ddc exact 1 file/symbol
 DEFINES file:Demo.m -> Objective-C:Demo.m:method:Controller.go exact 1 file/symbol
 DEFINES file:Demo.m -> Objective-C:Demo.m:method:Controller.go2 exact 1 file/symbol
-DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.run#sig:a147fcdeebcb074f exact 1 file/symbol
-DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.run#sig:cb94b05d51fdf8c2 exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.run: exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.run:with: exact 1 file/symbol
 DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.show#sig:628cdd5263aeca67 exact 1 file/symbol
 DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.show#sig:e2df05ff12dc9d5b exact 1 file/symbol
 DEFINES file:Demo.m -> Objective-C:Demo.m:method:Worker.show exact 1 file/symbol
@@ -39,4 +39,4 @@ EXTENDS Objective-C:Demo.m:class:Guide#sig:2ccb950c8852633b -> external:type:NSO
 EXTENDS Objective-C:Demo.m:class:Worker#sig:4654814263eeb49e -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Demo.m:class:Guide#sig:2ccb950c8852633b -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Demo.m:class:Worker#sig:4654814263eeb49e -> external:type:NSObject name_only 0.8 external/external
-records sha256 fcfb3d1452847cb30a6b1b7a54a04356692b5cdb6286e5291631620438070151
+records sha256 9bdcc7dab1044df3ac672872b9983e2f42bd93b56baa572bc5397b4771b60f5a

@@ -17517,16 +17517,17 @@ func TestObjectiveCMethodFallbackExtractsColonSelectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The method is qualified by its @implementation, exactly as the
-	// tree-sitter walk names it. The recovery scanner used to emit an
-	// unqualified twin instead, so this method existed twice at one source
-	// location; count the records so that cannot come back.
-	if !snapshotHasSymbol(snapshot, "AFURLSessionManager.invalidateSessionCancelingTasks") {
+	// The method is qualified by its @implementation and its full selector,
+	// exactly as the tree-sitter walk names it, and named by the selector's
+	// first part. The recovery scanner used to emit an unqualified twin
+	// instead, so this method existed twice at one source location; count
+	// the records so that cannot come back.
+	if !snapshotHasSymbol(snapshot, "AFURLSessionManager.invalidateSessionCancelingTasks:resetSession:") {
 		t.Fatalf("missing Objective-C colon selector method: %#v", snapshot.Symbols)
 	}
 	records := 0
 	for _, symbol := range snapshot.Symbols {
-		if strings.HasSuffix(symbol.QualifiedName, "invalidateSessionCancelingTasks") {
+		if symbol.Name == "invalidateSessionCancelingTasks" {
 			records++
 		}
 	}

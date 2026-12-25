@@ -37,6 +37,7 @@ pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
+pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod php_scopes;
 pub(crate) mod powershell;
@@ -188,6 +189,7 @@ fn receiver_tree(
             "PHP" => (tree_sitter_php(), Some(mask::php(source.as_bytes()))),
             "C#" => (tree_sitter_c_sharp(), None),
             "Rust" => (tree_sitter_rust(), None),
+            "Objective-C" => (tree_sitter_objc(), Some(mask::objc(source.as_bytes()))),
             _ => unreachable!(),
         }
     };
@@ -312,7 +314,14 @@ fn name_line_short_name(name: &str) -> &str {
 // distinguish the identifier token from preceding annotations and types.
 fn declaration_name_line(node: Node, name: &str, src: &[u8]) -> usize {
     let line = |n: Node| unsafe { ts_node_start_point(n).row as usize + 1 };
-    let short = name_line_short_name(name).as_bytes();
+    let short = name_line_short_name(name);
+    // An Objective-C keyword selector ends in a colon; its line is the
+    // line of its first part.
+    let short = match short.split_once(':') {
+        Some((first, _)) if node.ty() == b"method_definition" && short.ends_with(':') => first,
+        _ => short,
+    }
+    .as_bytes();
     if short.is_empty() {
         return 0;
     }

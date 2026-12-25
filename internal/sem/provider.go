@@ -61,7 +61,11 @@ const (
 	// blocks become symbols, and top-level calls leave from the file. On the
 	// Rust engine a Rakefile is Ruby rather than inventory-only Rake, so its
 	// document symbol gives way to Ruby symbols, and *.rake files are read.
-	// Revisions 57 and 59 are held by other trails.
+	// Revision 57 is held by another trail.
+	//
+	// Revision 59: Objective-C methods are qualified by their full selector,
+	// `Cache.moveLayout:intoGroupType:` instead of `Cache.moveLayout`, so
+	// methods with keyword parameters re-key and lose their `#sig:` suffix.
 	//
 	// Revision 58: ArkTS (.ets) and Luau files the TypeScript or Lua grammar
 	// rejects are read through their dialect grammars, so their declarations

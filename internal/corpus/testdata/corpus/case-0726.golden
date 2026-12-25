@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=8 relations=14 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=8 relations=17 partial_failures=0 completeness=ok
 languages Objective-C=semantic
 file "include/Widget.h" Objective-C
 file "src/User.m" Objective-C
@@ -13,6 +13,9 @@ symbol Objective-C:src/Widget+Cat.m:method:Widget.bar 6-6 "- (void)bar" qualifie
 symbol Objective-C:src/Widget.m:class:Widget 2-5 "@implementation Widget - (void)render {} - (void)go { [self render]; } @end"
 symbol Objective-C:src/Widget.m:method:Widget.render 3-3 "- (void)render" qualified "Widget.render" in Objective-C:src/Widget.m:class:Widget
 symbol Objective-C:src/Widget.m:method:Widget.go 4-4 "- (void)go" qualified "Widget.go" in Objective-C:src/Widget.m:class:Widget
+CALLS Objective-C:src/User.m:function:drive -> Objective-C:src/Widget+Cat.m:method:Widget.bar type_inferred 0.83 module/symbol
+CALLS Objective-C:src/User.m:function:drive -> Objective-C:src/Widget.m:method:Widget.render type_inferred 0.83 module/symbol
+CALLS Objective-C:src/Widget+Cat.m:method:Widget.bar -> Objective-C:src/Widget.m:method:Widget.render type_inferred 0.9 module/symbol
 CALLS Objective-C:src/Widget.m:method:Widget.go -> Objective-C:src/Widget.m:method:Widget.render type_inferred 0.9 file/symbol
 CONTAINS Objective-C:src/Widget+Cat.m:class:Widget#sig:3a48a0d7471216ce -> Objective-C:src/Widget+Cat.m:method:Widget.bar exact 1 file/symbol
 CONTAINS Objective-C:src/Widget.m:class:Widget -> Objective-C:src/Widget.m:method:Widget.go exact 1 file/symbol
@@ -27,4 +30,4 @@ DEFINES file:src/Widget.m -> Objective-C:src/Widget.m:method:Widget.go exact 1 f
 DEFINES file:src/Widget.m -> Objective-C:src/Widget.m:method:Widget.render exact 1 file/symbol
 EXTENDS Objective-C:include/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:include/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
-records sha256 28ee9881e7bd7602781eb61863d709f19a0644ca5a0b4a2fa85cf1859d9722f4
+records sha256 d48e7a2ad23a09ee1e2f5618284acfff485ae6ff21614903ea332e161a977a0f

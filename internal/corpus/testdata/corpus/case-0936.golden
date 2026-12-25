@@ -24,4 +24,4 @@ DEFINES file:Demo.m -> Objective-C:Demo.m:method:Controller.helper exact 1 file/
 DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.show exact 1 file/symbol
 EXTENDS Objective-C:Demo.m:class:Guide#sig:4d21608ee8faf769 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Demo.m:class:Guide#sig:4d21608ee8faf769 -> external:type:NSObject name_only 0.8 external/external
-records sha256 2a755406734978f3350a998d7c067f963b99930de1bba35c2153a1570be63e83
+records sha256 3e1e7a27c4b3232a70391a2c0b882e040fbd2075dbba6ddd4b61e12557fb01d4
