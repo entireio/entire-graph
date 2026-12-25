@@ -125,6 +125,9 @@ pub(super) struct Variables {
     pub fields: Types,
     pub methods: Types,
     pub shadows: Shadows,
+    // Kotlin class properties, own and inherited, the nearest owner first;
+    // an empty type when the declaration names none.
+    pub properties: Types,
 }
 impl Variables {
     pub(super) fn shadow_at(&self, name: &str, pos: usize) -> Option<(&str, Source)> {
@@ -259,6 +262,7 @@ impl Variables {
             fields,
             methods,
             shadows,
+            properties: Types::new(),
         }
     }
 }
