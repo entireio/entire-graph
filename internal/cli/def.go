@@ -196,9 +196,13 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// Only the source-quoting formats read source. Opening before the format
 	// switch spawned a git cat-file child that `--format json` never touched.
 	var readSource lineReader
+	// rewrites records the lines the reader rewrote; shownText is what the
+	// cards displayed, so only a file whose rewritten lines were shown is named.
+	rewrites := &quotedRewrites{}
+	var shownText strings.Builder
 	if flags.Format == "text" || flags.Format == "agent" {
 		var closeSource func() error
-		readSource, closeSource = openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+		readSource, closeSource = openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 		if closeSource != nil {
 			defer closeSource()
 		}
@@ -294,6 +298,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 				continue
 			}
 			section.Write(renderDefAnswerText(response, readSource, query.From, answerBudget, flags.MaxContextBytes, flags.Worktree))
+			shownText.Write(section.Bytes())
 			if _, err := termsafe.NewWriter(opts.Stdout).Write(section.Bytes()); err != nil {
 				return err
 			}
@@ -305,7 +310,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// The text and agent cards report a store this run could not write the way explain's text does: once
 	// per invocation, after every answer and outside --max-context-bytes, which bounds the answers. A
 	// budget that dropped the warning would drop a failure silently. JSON carries it in each answer.
-	if warnings := append(explainWarnings(snapshot.Header.Warnings), drift...); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
+	if warnings := append(explainWarnings(rewrites.withWarning(snapshot.Header.Warnings, shownText.String(), false)), drift...); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
 		var lines []byte
 		if !endsLine {
 			lines = append(lines, '\n')

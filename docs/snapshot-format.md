@@ -163,10 +163,20 @@ which is **not** globally unique. Two unrelated repositories whose directories
 are both named `tools` publish the same `local/tools` in their headers and in
 every symbol ID. A consumer must therefore use `repo_key` as a necessary and
 not a sufficient identity test: a mismatch proves a foreign snapshot, a match
-does not prove a native one. Pair it with `repo_root`, `commit` and `tree` — or
-with the consumer's own storage key — for identity. `graph doctor --json`
-advertises the same `repo_key` and `repo_root` before a snapshot is built, so
-the pair can be checked up front.
+does not prove a native one. Pair it with `commit` and `tree` — or with the
+consumer's own storage key — for identity. `graph doctor --json` advertises the
+same `repo_key`, and the checkout's `repo_root`, before a snapshot is built, so
+the key can be checked up front.
+
+**`repo_root` in a stream header is `"."`.** Every path in the `snapshot`,
+`symbols` and `edges` streams (native and compact) is relative to the repository
+root, and the header names no checkout, so a stream written to a file or shared
+does not disclose where the repository was checked out. A consumer that needs
+the checkout resolves it itself, for example with `graph doctor --json` run in
+the same directory. The field keeps its name and type; only absolute values are
+gone, and the header's `schema_features` lists `portable_repo_root` so a
+consumer can tell a portable header from an older one that named the checkout. The SCIP projection's `project_root` remains the checkout URI that format
+requires.
 
 **Symbol ID fields are not escaped, so an ID must never be split positionally.**
 An ID is `<repo_key>:<language>:<file_path>:<kind>:<qualified_name>` joined with

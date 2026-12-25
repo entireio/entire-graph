@@ -97,6 +97,9 @@ type impactSection struct {
 }
 
 type impactResponse struct {
+	// quoted records the lines the source reader rewrote; the warning is
+	// decided against the rendered answer (quotedRewrites.withWarning).
+	quoted *quotedRewrites
 	// Text groups and counts must be computed before the display limit is applied.
 	textLimit          int
 	FormatVersion      int               `json:"format_version"`
@@ -178,10 +181,14 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 	}
 	switch flags.Format {
 	case "json":
+		response.Warnings = response.quoted.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
 		err = encoder.Encode(response)
 	case "text":
+		response.Warnings = response.quoted.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeImpactBounded(out, response, flags.MaxContextBytes)
+		}), false)
 		err = writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
 	default:
 		return fmt.Errorf("impact --format must be text or json, got %q", flags.Format)
@@ -235,7 +242,8 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 		report.update("Checking committed graph cache", "Cache hit; parsing and linking skipped")
 	}
 	report.update("Collecting impact", "Callers, dependencies, types and coupling")
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -245,6 +253,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	}
 	report.update("Locating caller source lines", "")
 	annotateImpactCallSites(&response, readSource)
+	response.quoted = rewrites
 	// The verdict is computed once, on the finished response, so the text marker and the JSON fields
 	// can never disagree about whether this answer was worth reading.
 	if reason := impactDegenerateReason(response); reason != "" {

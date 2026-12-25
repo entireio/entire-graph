@@ -18,6 +18,7 @@ mod hcl;
 mod js_parameters;
 mod parameters;
 mod reparse;
+pub(crate) mod secrets;
 pub(crate) mod verilog;
 mod vue;
 mod wrapper;
@@ -861,6 +862,17 @@ fn parse_masked(
             if lang == Language::Python {
                 wrapper::extend(entity, row.node, src);
             }
+            if matches!(
+                lang,
+                Language::Python
+                    | Language::JavaScript
+                    | Language::TypeScript
+                    | Language::Kotlin
+                    | Language::Php
+            ) {
+                secrets::redact_defaults(row.node, src, entity);
+                secrets::redact_decorators(row.node, src, entity);
+            }
             if matches!(row.kind, Kind::Function | Kind::Method) {
                 entity.parameter_names = if js {
                     Some(js_parameters::names(row, src))
@@ -887,7 +899,11 @@ fn parse_masked(
             }
         }
         if js {
+            let declared = parsed.entities.len();
             recovery::supplement(path, src, &mut parsed.entities);
+            if parsed.entities.len() > declared {
+                secrets::redact_supplemented(root, src, &mut parsed.entities[declared..]);
+            }
             if inline
                 || src.windows(6).any(|s| s == b"export")
                     && (src.windows(7).any(|s| s == b"default")
