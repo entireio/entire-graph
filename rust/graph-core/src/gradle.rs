@@ -335,8 +335,9 @@ fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
         let unqualified = i == 0 || ts[i - 1].text != ".";
         match t.text {
             "{" => {
-                if depth == 0 {
-                    block = at(ts, i.saturating_sub(1));
+                // Only unqualified blocks describe the current project.
+                if depth == 0 && i > 0 && (i == 1 || ts[i - 2].text != ".") {
+                    block = ts[i - 1].text;
                 }
                 depth += 1;
             }
@@ -839,6 +840,27 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
             script("build.gradle", &ts).projects,
             [(2, ":a"), (2, ":b"), (3, ":bom"), (4, ":extra")]
         );
+    }
+
+    #[test]
+    fn foreign_blocks_do_not_configure_the_declaring_project() {
+        for (path, src) in [
+            (
+                "build.gradle",
+                r#"rootProject.dependencies { implementation project(':rates') }
+dependencies { implementation project(':local') }
+project(':other').dependencies { api project(':rates') }"#,
+            ),
+            (
+                "build.gradle.kts",
+                r#"rootProject.dependencies { implementation(project(":rates")) }
+dependencies { implementation(project(":local")) }
+project(":other").dependencies { api(project(":rates")) }"#,
+            ),
+        ] {
+            let ts = tokens(path, src);
+            assert_eq!(script(path, &ts).projects, [(2, ":local")]);
+        }
     }
 
     #[test]
