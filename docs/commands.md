@@ -344,15 +344,10 @@ Stream and record formats are specified in
 
 | Command | What it does |
 | --- | --- |
-| `statusline` | Renders the Claude Code status line from the session JSON on stdin. Claude Code runs it; you do not. |
-| `stats` | Reports Graph and exploration usage in local coding-agent transcripts, for humans. |
+| `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
+| `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
 
-`statusline` renders index status, session token estimates, and context window
-usage when available. Claude Code runs it when you [opt in](agents.md).
-
-`stats` reports Graph and exploration usage in local coding-agent transcripts
-for humans. It can cache summaries locally unless you pass `--no-cache`.
-The headline shows observed follow-up rates and a signed modeled balance with
+The `stats` headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove
 an avoided call or measured savings. `--verbose` also retains the legacy
 unvalidated 1:1 context model. See [trust and security](trust-and-security.md)

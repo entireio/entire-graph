@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -223,16 +224,17 @@ func emittedDiagnosticCodes(t *testing.T) map[string]string {
 			})
 		})
 	}
+	rustSources := map[string]string{}
 	walkSource(t, filepath.Join(docsRepoRoot, "rust", "graph-core", "src"), ".rs", func(path string, data []byte) {
-		if strings.HasSuffix(path, "_tests.rs") || strings.HasSuffix(path, "_test.rs") {
-			return
-		}
-		for number, line := range rustNonTestLines(string(data)) {
+		rustSources[filepath.ToSlash(path)] = string(data)
+	})
+	for path, lines := range rustNonTestSources(rustSources) {
+		for number, line := range lines {
 			for _, match := range rustDiagnosticCodeLiteral.FindAllStringSubmatch(line, -1) {
 				note(match[1], path+":"+strconv.Itoa(number+1))
 			}
 		}
-	})
+	}
 	return found
 }
 
@@ -263,31 +265,93 @@ func walkSource(t *testing.T, root, suffix string, visit func(path string, data 
 	}
 }
 
-// rustNonTestLines returns the file's lines with everything from the first
-// `#[cfg(test)]` that opens a module blanked out, keeping line numbers. Test
-// modules sit at the end of a Rust file by convention, and their codes are
-// fixtures, not codes the engine emits.
-func rustNonTestLines(source string) []string {
-	lines := strings.Split(source, "\n")
-	for i, line := range lines {
-		if strings.TrimSpace(line) != "#[cfg(test)]" {
-			continue
-		}
-		for j := i + 1; j < len(lines); j++ {
-			next := strings.TrimSpace(lines[j])
-			if next == "" || strings.HasPrefix(next, "#[") {
+// rustNonTestSources returns the lines of every Rust file that is not test
+// code, keyed by slash path, with inline test modules blanked so line numbers
+// hold. A file is test code when a `#[cfg(test)]` module declaration (`mod x;`)
+// or one of its own module declarations leads to it. An inline
+// `#[cfg(test)] mod x {` is blanked through the line that closes it at the
+// margin, as rustfmt writes it. Codes in test code are fixtures, not codes the
+// engine emits.
+func rustNonTestSources(sources map[string]string) map[string][]string {
+	lines := map[string][]string{}
+	testFiles := map[string]bool{}
+	var pending []string
+	for path, source := range sources {
+		fileLines := strings.Split(source, "\n")
+		lines[path] = fileLines
+		for i := 0; i < len(fileLines); i++ {
+			if strings.TrimSpace(fileLines[i]) != "#[cfg(test)]" {
 				continue
 			}
-			if strings.HasPrefix(next, "mod ") || strings.HasPrefix(next, "pub mod ") || strings.HasPrefix(next, "pub(crate) mod ") {
-				for k := i; k < len(lines); k++ {
-					lines[k] = ""
-				}
-				return lines
+			j := i + 1
+			for j < len(fileLines) && (strings.TrimSpace(fileLines[j]) == "" || strings.HasPrefix(strings.TrimSpace(fileLines[j]), "#[")) {
+				j++
 			}
-			break
+			if j == len(fileLines) {
+				break
+			}
+			name, external, ok := rustModuleDeclaration(fileLines[j])
+			if !ok {
+				continue
+			}
+			if external {
+				pending = append(pending, rustModuleFiles(path, name)...)
+				continue
+			}
+			k := j
+			for k < len(fileLines) && fileLines[k] != "}" {
+				k++
+			}
+			for blank := i; blank <= k && blank < len(fileLines); blank++ {
+				fileLines[blank] = ""
+			}
+			i = k
+		}
+	}
+	for len(pending) > 0 {
+		path := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if _, exists := sources[path]; !exists || testFiles[path] {
+			continue
+		}
+		testFiles[path] = true
+		for _, line := range strings.Split(sources[path], "\n") {
+			if name, external, ok := rustModuleDeclaration(line); ok && external {
+				pending = append(pending, rustModuleFiles(path, name)...)
+			}
+		}
+	}
+	for path := range testFiles {
+		delete(lines, path)
+	}
+	for path := range lines {
+		if strings.HasSuffix(path, "_tests.rs") || strings.HasSuffix(path, "_test.rs") {
+			delete(lines, path)
 		}
 	}
 	return lines
+}
+
+var rustModuleLine = regexp.MustCompile(`^\s*(?:pub(?:\([a-z]+\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])`)
+
+// rustModuleDeclaration parses `mod x;` (external) and `mod x {` (inline).
+func rustModuleDeclaration(line string) (name string, external, ok bool) {
+	match := rustModuleLine.FindStringSubmatch(line)
+	if match == nil {
+		return "", false, false
+	}
+	return match[1], match[2] == ";", true
+}
+
+// rustModuleFiles lists the files `mod name;` in declaring may load: name.rs
+// or name/mod.rs, beside lib.rs, main.rs and mod.rs, else under a directory
+// named for the declaring file.
+func rustModuleFiles(declaring, name string) []string {
+	dir := pathpkg.Dir(declaring)
+	if base := pathpkg.Base(declaring); base != "lib.rs" && base != "main.rs" && base != "mod.rs" {
+		dir = pathpkg.Join(dir, strings.TrimSuffix(base, ".rs"))
+	}
+	return []string{pathpkg.Join(dir, name+".rs"), pathpkg.Join(dir, name, "mod.rs")}
 }
 
 // documentedDiagnosticCodes maps each code in the "Code" tables of the
@@ -344,24 +408,37 @@ func TestDiagnosticCodeListMatchesSource(t *testing.T) {
 
 func TestDiagnosticCodeScanSkipsRustTestModules(t *testing.T) {
 	t.Parallel()
-	source := strings.Join([]string{
-		`fn real() { issue("E_PARSE_ERROR", "x"); }`,
-		`#[cfg(test)]`,
-		`fn helper_only_in_tests() {}`,
-		`fn after() { issue("E_KEPT", "y"); }`,
-		`#[cfg(test)]`,
-		`#[allow(dead_code)]`,
-		`mod tests {`,
-		`    fn t() { issue("W_FIXTURE_ONLY", "z"); }`,
-		`}`,
-	}, "\n")
+	sources := map[string]string{
+		"src/lib.rs": strings.Join([]string{
+			`#[cfg(test)]`,
+			`mod declaration_tests;`,
+			`mod edges;`,
+			`fn real() { issue("E_PARSE_ERROR", "x"); }`,
+			`#[cfg(test)]`,
+			`fn helper_only_in_tests() {}`,
+			`#[cfg(test)]`,
+			`#[allow(dead_code)]`,
+			`mod tests {`,
+			`    fn t() { issue("W_INLINE_FIXTURE", "z"); }`,
+			`}`,
+			`fn after() { issue("E_KEPT", "y"); }`,
+		}, "\n"),
+		"src/declaration_tests.rs":         `fn t() { issue("W_FILE_FIXTURE", "z"); }`,
+		"src/edges.rs":                     "#[cfg(test)]\nmod import_forms;\npub(crate) fn e() { issue(\"W_EDGE\", \"\"); }",
+		"src/edges/import_forms.rs":        "mod nested;\nfn t() { issue(\"W_FORMS_FIXTURE\", \"\"); }",
+		"src/edges/import_forms/nested.rs": `fn t() { issue("W_NESTED_FIXTURE", "z"); }`,
+		"src/raw_change_tests.rs":          `fn t() { issue("W_SUFFIX_FIXTURE", "z"); }`,
+	}
 	var got []string
-	for _, line := range rustNonTestLines(source) {
-		for _, match := range rustDiagnosticCodeLiteral.FindAllStringSubmatch(line, -1) {
-			got = append(got, match[1])
+	for _, fileLines := range rustNonTestSources(sources) {
+		for _, line := range fileLines {
+			for _, match := range rustDiagnosticCodeLiteral.FindAllStringSubmatch(line, -1) {
+				got = append(got, match[1])
+			}
 		}
 	}
-	if want := []string{"E_PARSE_ERROR", "E_KEPT"}; !slices.Equal(got, want) {
+	slices.Sort(got)
+	if want := []string{"E_KEPT", "E_PARSE_ERROR", "W_EDGE"}; !slices.Equal(got, want) {
 		t.Fatalf("codes = %v, want %v", got, want)
 	}
 	scopes, listed := documentedDiagnosticCodes("| Code | Scope | Meaning |\n| --- | --- | --- |\n| `E_PARSE_ERROR` | `file` | x |\n| prose | y | z |")
