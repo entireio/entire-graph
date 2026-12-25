@@ -1,0 +1,41 @@
+<task-notification>
+<task-id>b202mgfqx</task-id>
+<tool-use-id>toolu_01UZMoxzejXpfB5xQavptMia</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/b202mgfqx.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bmnoaf9va</task-id>
+<tool-use-id>toolu_01L6s7ciDziWyvGmFxCjFna3</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bmnoaf9va.output</output-file>
+<status>completed</status>
+<summary>Monitor "CI and agents on fd2a1ea0b" stream ended</summary>
+<event>DONE ci=0 19 agents_pending=8 heads=8 elapsed=3s
+Open findings: 0  high 0  medium 0  low 0
+Resolved: 6        Dismissed: 0     Stale: 3
+AGENT                    READING  TREND  STATUS   HEAD      RUN
+Code review              true            running  fd2a1ea0  01MAQ2SYAW90869MBXERDMJG17
+Confidence Eval (Graph)  80%             running  fd2a1ea0  01MAQ2SYATYN6PDHW761JGB247
+Drift Eval (Graph)       14%             running  fd2a1ea0  01MAQ2SYF18MQ0MF5C04CTFNAR
+Risk Eval (Graph)        22%             running  fd2a1ea0  01MAQ2SYF4ACF8GETH0C4SD1MF
+Security Review (Graph)  3%              running  fd2a1ea0  01MAQ2SYG3JKREGPAVJKRZ8CSK
+Security review          false           running  fd2a1ea0  01MAQ2SYAWX68K4C93QR2HFDSZ
+Slop                     small           running  fd2a1ea0  01MAQ2SYAX210QTAE20A9ZV4ZN
+Trail Review (Graph)     false           running  fd2a1ea0  01MAQ2SYQSHTBGF0F0TVAC5PNK
+[exited with code 0]</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfhqbubuo</task-id>
+<tool-use-id>toolu_01Kv9mC5o133hDzyd5Zupbpu</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/bfhqbubuo.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on fd2a1ea0" completed (exit code 0)</summary>
+</task-notification>
