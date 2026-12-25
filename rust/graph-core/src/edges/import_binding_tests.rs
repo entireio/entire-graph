@@ -1500,3 +1500,21 @@ fn rust_inline_module_scope_reads_only_its_own_items() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn java_text_block_imports_bind_nothing() {
+    let rows = graph(&[
+        (
+            "src/local/Tools.java",
+            "package local;\n\npublic class Tools {\n    public static int run() {\n        return 1;\n    }\n}\n",
+        ),
+        (
+            "src/app/App.java",
+            "package app;\n\nimport static local.Tools.*;\n\npublic class App {\n    String doc = \"\"\"\n        import static external.Tools.run;\n        \"\"\";\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/local/Tools.java:Tools.run"]
+    );
+}

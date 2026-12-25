@@ -69,8 +69,47 @@ fn type_list(text: &str) -> Vec<String> {
         .collect()
 }
 
+// Java source with comments and literals blanked, offsets and newlines
+// kept. A text block (`"""` ... `"""`) spans lines, which the shared masker's
+// strings do not, so it is blanked first.
+fn java_masked(source: &str) -> String {
+    let mut bytes = source.as_bytes().to_vec();
+    let mut i = 0;
+    while let Some(open) = source[i..].find("\"\"\"").map(|p| i + p) {
+        let mut j = open + 3;
+        let close = loop {
+            match source[j..].find("\"\"\"") {
+                None => break source.len(),
+                Some(p) => {
+                    let at = j + p;
+                    // An escaped quote does not end the block.
+                    let escapes = source[..at]
+                        .bytes()
+                        .rev()
+                        .take_while(|&b| b == b'\\')
+                        .count();
+                    if escapes % 2 == 0 {
+                        break at + 3;
+                    }
+                    j = at + 1;
+                }
+            }
+        };
+        for b in &mut bytes[open..close] {
+            if *b != b'\n' {
+                *b = b' ';
+            }
+        }
+        i = close;
+        if i >= source.len() {
+            break;
+        }
+    }
+    resolver::masked(&String::from_utf8_lossy(&bytes))
+}
+
 pub(super) fn java_class_header(source: &str) -> JavaHeader {
-    let masked = resolver::masked(source);
+    let masked = java_masked(source);
     let m = masked.as_bytes();
     let mut header = JavaHeader::default();
     for c in re!(r"\bimport\s+static\s+([^;]+);").captures_iter(&masked) {
@@ -230,6 +269,22 @@ mod tests {
                 member: None
             }]
         );
+    }
+
+    #[test]
+    fn text_blocks_declare_nothing() {
+        let header = java_class_header(
+            "import static local.Tools.*;\nclass A {\n    String s = \"\"\"\n        import static external.Tools.run;\n        class Fake extends Nope {\n        \\\"\"\" still inside\n        \"\"\";\n}\n",
+        );
+        assert_eq!(
+            header.static_imports,
+            [StaticImport {
+                class: "local.Tools".into(),
+                member: None
+            }]
+        );
+        let names: Vec<_> = header.classes.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["A"]);
     }
 
     #[test]
