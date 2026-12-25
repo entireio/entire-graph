@@ -3,6 +3,7 @@
 //! imports, and the names its code constructs, calls, extends or uses as a
 //! type. Resolution against declarations happens in `edges::references`.
 use super::*;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
@@ -12,6 +13,11 @@ pub(crate) struct Facts {
     pub scopes: Vec<Scope>,
     pub imports: Vec<Import>,
     pub refs: Vec<Ref>,
+    /// A Haskell module's export list. `None` exports everything, or names
+    /// a re-exported module whose contents are not read.
+    pub exports: Option<Vec<String>>,
+    /// Clojure vars a file declares private (`defn-`, `^:private`).
+    pub private: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -191,6 +197,24 @@ const CLJ_DEFINERS: &[&str] = &[
 
 fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
     for form in clj_values(root) {
+        if let Some(head @ ("defn" | "defn-" | "def" | "defonce" | "defmacro")) =
+            clj_head(form, src).as_deref()
+        {
+            let name = clj_values(form).get(1).copied();
+            let marked = name.is_some_and(|n| {
+                n.children().into_iter().any(|m| {
+                    matches!(m.ty(), b"meta_lit" | b"old_meta_lit")
+                        && m.children()
+                            .into_iter()
+                            .any(|k| clj_keyword(k, src).as_deref() == Some("private"))
+                })
+            });
+            if head == "defn-" || marked {
+                if let Some((_, name)) = name.and_then(|n| clj_sym(n, src)) {
+                    facts.private.push(name);
+                }
+            }
+        }
         match clj_head(form, src).as_deref() {
             Some("ns") => {
                 let values = clj_values(form);
@@ -206,7 +230,7 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
                     };
                     if matches!(keyword.as_str(), "require" | "use") {
                         for spec in clj_values(*clause).into_iter().skip(1) {
-                            clj_libspec(spec, "", keyword == "use", src, facts);
+                            clj_libspec(spec, keyword == "use", src, facts);
                         }
                     }
                 }
@@ -215,7 +239,7 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
                 for arg in clj_values(form).into_iter().skip(1) {
                     if arg.ty() == b"quoting_lit" {
                         if let Some(spec) = arg.field(b"value") {
-                            clj_libspec(spec, "", head == "use", src, facts);
+                            clj_libspec(spec, head == "use", src, facts);
                         }
                     }
                 }
@@ -264,6 +288,11 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
         let Some((ns, name)) = clj_sym(head, src) else {
             return true;
         };
+        // A local binding shadows the callee as spelled, before a
+        // constructor spelling is reduced to its record name.
+        if ns.is_empty() && clj_bound(n, &name, src) {
+            return true;
+        }
         let (kind, ns, name) = if ns.is_empty() && name == "new" {
             let Some((ns, class)) = values.get(1).and_then(|c| clj_sym(*c, src)) else {
                 return true;
@@ -279,7 +308,7 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
         } else {
             (RefKind::Call, ns, name)
         };
-        if name.is_empty() || ns.is_empty() && clj_bound(n, &name, src) {
+        if name.is_empty() {
             return true;
         }
         facts.refs.push(Ref {
@@ -295,108 +324,155 @@ fn clojure(root: Node, src: &[u8], facts: &mut Facts) {
 }
 
 /// One libspec: `a.b`, `[a.b :as x :refer [f]]`, or a prefix list
-/// `[a b [c :as d]]` naming `a.b` and `a.c`.
-fn clj_libspec(spec: Node, prefix: &str, all: bool, src: &[u8], facts: &mut Facts) {
-    let full = |name: &str| {
-        if prefix.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{prefix}.{name}")
+/// `[a b [c :as d]]` naming `a.b` and `a.c`. Nested prefix lists are walked
+/// with an explicit stack, at most `LIMIT` deep.
+fn clj_libspec(spec: Node, all: bool, src: &[u8], facts: &mut Facts) {
+    let mut stack = vec![(spec, String::new(), 0)];
+    while let Some((spec, prefix, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
         }
-    };
-    match spec.ty() {
-        b"sym_lit" => {
-            if let Some((_, name)) = clj_sym(spec, src).filter(|s| s.0.is_empty()) {
+        let full = |name: &str| {
+            if prefix.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{prefix}.{name}")
+            }
+        };
+        match spec.ty() {
+            b"sym_lit" => {
+                if let Some((_, name)) = clj_sym(spec, src).filter(|s| s.0.is_empty()) {
+                    facts.imports.push(Import {
+                        kind: ImportKind::Module,
+                        spec: full(&name),
+                        alias: None,
+                        names: None,
+                        hiding: false,
+                        qualified: !all,
+                        public: false,
+                        line: line(spec),
+                        scope: 0..usize::MAX,
+                    });
+                }
+            }
+            b"vec_lit" | b"list_lit" => {
+                let values = clj_values(spec);
+                let Some((_, name)) = values.first().and_then(|n| clj_sym(*n, src)) else {
+                    continue;
+                };
+                let prefix_list = values
+                    .get(1)
+                    .is_some_and(|n| matches!(n.ty(), b"sym_lit" | b"vec_lit" | b"list_lit"));
+                if prefix_list {
+                    let nested = full(&name);
+                    for value in values.into_iter().skip(1).rev() {
+                        stack.push((value, nested.clone(), depth + 1));
+                    }
+                    continue;
+                }
+                // `:refer [f]` and `:only [f]` name what comes into scope,
+                // `:refer :all` and a bare `:use` bring every public var, and
+                // `:exclude [f]` brings all but those.
+                let symbols = |v: Node| -> Vec<String> {
+                    clj_values(v)
+                        .into_iter()
+                        .filter_map(|n| clj_sym(n, src).map(|s| s.1))
+                        .collect()
+                };
+                let (mut alias, mut names, mut hiding, mut refer_all) = (None, None, false, all);
+                let mut i = 1;
+                while i + 1 < values.len() {
+                    let value = values[i + 1];
+                    match clj_keyword(values[i], src).as_deref() {
+                        Some("as") => alias = clj_sym(value, src).map(|s| s.1),
+                        Some("refer" | "only") if value.ty() == b"vec_lit" => {
+                            names = Some(symbols(value));
+                            refer_all = false;
+                        }
+                        Some("refer") if clj_keyword(value, src).as_deref() == Some("all") => {
+                            refer_all = true;
+                        }
+                        Some("exclude") if value.ty() == b"vec_lit" => {
+                            names = Some(symbols(value));
+                            hiding = true;
+                        }
+                        _ => {}
+                    }
+                    i += 2;
+                }
                 facts.imports.push(Import {
                     kind: ImportKind::Module,
                     spec: full(&name),
-                    alias: None,
-                    names: None,
-                    hiding: false,
-                    qualified: !all,
+                    alias,
+                    names: if refer_all && !hiding {
+                        None
+                    } else {
+                        names.clone()
+                    },
+                    hiding,
+                    qualified: !refer_all && names.is_none(),
                     public: false,
                     line: line(spec),
                     scope: 0..usize::MAX,
                 });
             }
+            _ => {}
         }
-        b"vec_lit" | b"list_lit" => {
-            let values = clj_values(spec);
-            let Some((_, name)) = values.first().and_then(|n| clj_sym(*n, src)) else {
-                return;
-            };
-            let prefix_list = values
-                .get(1)
-                .is_some_and(|n| matches!(n.ty(), b"sym_lit" | b"vec_lit" | b"list_lit"));
-            if prefix_list {
-                for nested in values.into_iter().skip(1) {
-                    clj_libspec(nested, &full(&name), all, src, facts);
-                }
-                return;
-            }
-            let (mut alias, mut names) = (None, None);
-            let mut i = 1;
-            while i + 1 < values.len() {
-                match clj_keyword(values[i], src).as_deref() {
-                    Some("as") => alias = clj_sym(values[i + 1], src).map(|s| s.1),
-                    Some("refer") => {
-                        names = Some(if values[i + 1].ty() == b"vec_lit" {
-                            clj_values(values[i + 1])
-                                .into_iter()
-                                .filter_map(|n| clj_sym(n, src).map(|s| s.1))
-                                .collect()
-                        } else {
-                            // `:refer :all` refers every public var.
-                            Vec::new()
-                        });
-                    }
-                    _ => {}
-                }
-                i += 2;
-            }
-            let refer_all = names.as_ref().is_some_and(Vec::is_empty);
-            let qualified = !all && names.is_none();
-            facts.imports.push(Import {
-                kind: ImportKind::Module,
-                spec: full(&name),
-                alias,
-                names: if all || refer_all { None } else { names },
-                hiding: false,
-                qualified,
-                public: false,
-                line: line(spec),
-                scope: 0..usize::MAX,
-            });
-        }
-        _ => {}
     }
 }
 
 /// Whether an enclosing function parameter or local binding names `name`.
 fn clj_bound(mut n: Node, name: &str, src: &[u8]) -> bool {
+    // Any symbol in a binding pattern binds, including inside vector and
+    // map destructuring (`[a & more]`, `{:keys [a] :as m}`). Reading more
+    // names as bound only withholds edges.
+    let pattern = |p: Node| {
+        let mut found = false;
+        preorder(p, |n| {
+            found |= clj_sym(n, src).is_some_and(|(ns, s)| ns.is_empty() && s == name);
+            !found
+        });
+        found
+    };
     let binds = |v: Node, every_other: bool| {
         clj_values(v)
             .into_iter()
             .enumerate()
             .filter(|(i, _)| !every_other || i % 2 == 0)
-            .any(|(_, s)| clj_sym(s, src).is_some_and(|(ns, s)| ns.is_empty() && s == name))
+            .any(|(_, p)| pattern(p))
     };
+    let functions = ["defn", "defn-", "fn", "defmacro", "defmethod"];
     for _ in 0..LIMIT {
         let Some(parent) = n.parent() else {
             return false;
         };
         n = parent;
+        // One arity of a multi-arity function: `([x] body)`.
+        let arity = clj_values(n)
+            .first()
+            .filter(|v| n.ty() == b"list_lit" && v.ty() == b"vec_lit")
+            .copied();
+        if let Some(params) = arity {
+            let in_function = n
+                .parent()
+                .and_then(|p| clj_head(p, src))
+                .is_some_and(|h| functions.contains(&h.as_str()));
+            if in_function && binds(params, false) {
+                return true;
+            }
+        }
         let Some(head) = clj_head(n, src) else {
             continue;
         };
         let values = clj_values(n);
         let bound = match head.as_str() {
-            "defn" | "defn-" | "fn" | "defmacro" | "defmethod" => values
+            // The parameter vector follows the name, a docstring and an
+            // attribute map; a multi-arity form has none at this level.
+            h if functions.contains(&h) => values
                 .iter()
                 .skip(1)
-                .take(3)
-                .filter(|v| v.ty() == b"vec_lit")
-                .any(|v| binds(*v, false)),
+                .find(|v| v.ty() == b"vec_lit")
+                .is_some_and(|v| binds(*v, false)),
             "let" | "loop" | "binding" | "for" | "doseq" | "when-let" | "if-let" | "when-some"
             | "if-some" | "with-open" | "dotimes" => values
                 .get(1)
@@ -549,9 +625,53 @@ fn hs_module(n: Node, src: &[u8]) -> String {
         .join(".")
 }
 
+/// The names an import or export list brings: variables, types,
+/// constructors, and `T(..)` for every constructor of `T`. `None` when an
+/// entry re-exports a whole module.
+fn hs_items(list: Node, src: &[u8]) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for item in list.children() {
+        if item.field(b"module").is_some() {
+            return None;
+        }
+        for c in item.children() {
+            match c.ty() {
+                b"variable" | b"name" | b"constructor" | b"qualified" => {
+                    let id = c.field(b"id").unwrap_or(c);
+                    names.push(text(id, src));
+                }
+                b"children" => {
+                    // `T(..)` brings every constructor; `T(A, B)` names them.
+                    for child in c.children() {
+                        match child.ty() {
+                            b"all_names" => names
+                                .push(format!("{}(..)", names.last().cloned().unwrap_or_default())),
+                            _ => preorder(child, |x| {
+                                if matches!(x.ty(), b"constructor" | b"name" | b"variable") {
+                                    names.push(text(x, src));
+                                }
+                                true
+                            }),
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(names)
+}
+
+fn hs_names(list: Node, src: &[u8]) -> Vec<String> {
+    hs_items(list, src).unwrap_or_default()
+}
+
 fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
-    if let Some(module) = root.child(b"header").and_then(|h| h.field(b"module")) {
-        facts.module = Some(hs_module(module, src));
+    if let Some(header) = root.child(b"header") {
+        if let Some(module) = header.field(b"module") {
+            facts.module = Some(hs_module(module, src));
+        }
+        facts.exports = header.field(b"exports").and_then(|e| hs_items(e, src));
     }
     for import in root
         .child(b"imports")
@@ -563,40 +683,7 @@ fn haskell(root: Node, src: &[u8], facts: &mut Facts) {
             continue;
         };
         let words: Vec<_> = import.all_children().into_iter().map(|c| c.ty()).collect();
-        let names = import.field(b"names").map(|list| {
-            let mut names = Vec::new();
-            for item in list
-                .children()
-                .into_iter()
-                .filter(|c| c.ty() == b"import_name")
-            {
-                for c in item.children() {
-                    match c.ty() {
-                        b"variable" | b"name" | b"constructor" => names.push(text(c, src)),
-                        b"children" => {
-                            // `T(..)` brings every constructor; `T(A, B)` names them.
-                            for child in c.children() {
-                                match child.ty() {
-                                    b"all_names" => names.push(format!(
-                                        "{}(..)",
-                                        names.last().cloned().unwrap_or_default()
-                                    )),
-                                    _ => preorder(child, |x| {
-                                        if matches!(x.ty(), b"constructor" | b"name" | b"variable")
-                                        {
-                                            names.push(text(x, src));
-                                        }
-                                        true
-                                    }),
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            names
-        });
+        let names = import.field(b"names").map(|list| hs_names(list, src));
         facts.imports.push(Import {
             kind: ImportKind::Module,
             spec: hs_module(module, src),
@@ -706,6 +793,7 @@ fn r_strings(n: Node, src: &[u8]) -> Vec<String> {
 }
 
 fn r(root: Node, src: &[u8], facts: &mut Facts) {
+    let mut locals = HashMap::new();
     preorder(root, |n| {
         if n.ty() != b"call" {
             return true;
@@ -723,12 +811,15 @@ fn r(root: Node, src: &[u8], facts: &mut Facts) {
             line: line(n),
             owner: None,
         };
-        // A plain call can reach a function defined in a sourced file,
-        // unless a parameter of an enclosing function shadows it.
+        // A parameter or local of an enclosing function shadows a plain
+        // callee, for `new` and `library` as for a call into a sourced file.
         let plain = n
             .field(b"function")
             .is_some_and(|f| f.ty() == b"identifier");
-        if plain && !r_parameter(n, callee, src) {
+        if plain && r_shadowed(n, callee, src, &mut locals) {
+            return true;
+        }
+        if plain {
             facts.refs.push(reference(
                 RefKind::Call,
                 text(n.field(b"function").unwrap(), src),
@@ -825,21 +916,49 @@ fn r(root: Node, src: &[u8], facts: &mut Facts) {
     });
 }
 
-/// Whether a parameter of a function enclosing `n` is named `name`.
-fn r_parameter(mut n: Node, name: &[u8], src: &[u8]) -> bool {
+/// Whether a function enclosing `n` binds `name`: a parameter, or a
+/// variable or function assigned anywhere in its body. `locals` caches each
+/// function's assigned names by its start byte.
+fn r_shadowed(
+    mut n: Node,
+    name: &[u8],
+    src: &[u8],
+    locals: &mut HashMap<usize, HashSet<Vec<u8>>>,
+) -> bool {
     for _ in 0..LIMIT {
         let Some(parent) = n.parent() else {
             return false;
         };
         n = parent;
-        if n.ty() == b"function_definition"
-            && n.field(b"parameters").is_some_and(|ps| {
-                ps.children()
-                    .into_iter()
-                    .filter_map(|p| p.field(b"name"))
-                    .any(|p| p.text(src) == name)
-            })
-        {
+        if n.ty() != b"function_definition" {
+            continue;
+        }
+        let parameter = n.field(b"parameters").is_some_and(|ps| {
+            ps.children()
+                .into_iter()
+                .filter_map(|p| p.field(b"name"))
+                .any(|p| p.text(src) == name)
+        });
+        let assigned = locals.entry(n.start()).or_insert_with(|| {
+            let mut names = HashSet::new();
+            if let Some(body) = n.field(b"body") {
+                preorder(body, |x| {
+                    if x.ty() == b"binary_operator" {
+                        let target = match x.field(b"operator").map(|o| o.text(src)) {
+                            Some(b"<-" | b"=" | b"<<-") => x.field(b"lhs"),
+                            Some(b"->" | b"->>") => x.field(b"rhs"),
+                            _ => None,
+                        };
+                        if let Some(t) = target.filter(|t| t.ty() == b"identifier") {
+                            names.insert(t.text(src).to_vec());
+                        }
+                    }
+                    true
+                });
+            }
+            names
+        });
+        if parameter || assigned.contains(name) {
             return true;
         }
     }

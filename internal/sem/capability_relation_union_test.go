@@ -218,9 +218,9 @@ sub total {
 
 1;
 `, exhaustive: true},
-	// R declares no type symbols -- `setClass` produces none -- so USES_TYPE is
-	// unreachable here however the signature is written, and only DATA_FLOWS is
-	// declared for it.
+	// R has no typed signatures, so USES_TYPE is unreachable here however a
+	// function is written. `setClass` declares S4 classes, and `contains =`
+	// gives the EXTENDS and INHERITS that R declares beside DATA_FLOWS.
 	"R": {path: "R/flow.R", source: `add <- function(a, b) {
   a + b
 }

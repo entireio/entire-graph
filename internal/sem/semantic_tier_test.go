@@ -85,6 +85,9 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 		full []string
 		// Never emitted.
 		absent []string
+		// Never emitted by import resolution. The full profile's
+		// name-only call scan predates it and still reads these.
+		fastAbsent []string
 	}{
 		{
 			dir: "clojure",
@@ -112,6 +115,8 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 				"Circle.area CALLS Shape.area",
 				"Square.area CALLS Shape.area",
 			},
+			// A parameter of each arity shadows the referred var.
+			fastAbsent: []string{"shadowed-arity CALLS unit"},
 		},
 		{
 			dir: "fsharp",
@@ -202,6 +207,11 @@ func TestSemanticTierCrossFileEdges(t *testing.T) {
 					}
 				}
 				if profile == ProfileFast {
+					for _, edge := range tc.fastAbsent {
+						if slices.Contains(edges, edge) {
+							t.Errorf("fast: unexpected %q", edge)
+						}
+					}
 					for _, edge := range tc.full {
 						if slices.Contains(edges, edge) {
 							t.Errorf("fast profile emitted the full-profile relation %q", edge)

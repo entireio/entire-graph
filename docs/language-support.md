@@ -335,11 +335,12 @@ emits `IMPORTS` to the local file it names, or to an `external:import:` target
 when no workspace file declares it:
 
 - Clojure `ns` `:require` and `:use` clauses and top-level `require` resolve
-  to the file declaring that namespace. A call through an alias, a referred var
-  or a `:refer :all` reaches a function or a protocol method; `->Record`,
-  `map->Record`, `Record.` and `new` construct a record or type. Protocol
-  method signatures and inline record methods are `method` symbols, and a
-  record or type `IMPLEMENTS` the protocols it lists.
+  to the file declaring that namespace. A call through an alias or a var
+  brought in by `:refer`, `:only`, `:refer :all` or `:exclude` reaches a
+  public function or a protocol method, unless a local binding shadows it;
+  `->Record`, `map->Record`, `Record.` and `new` construct a record or type.
+  Protocol method signatures and inline record methods are `method` symbols,
+  and a record or type `IMPLEMENTS` the protocols it lists.
 - F# `open` resolves to the files declaring that namespace or module. Union
   cases are `field` symbols of their union type; constructing one, bare or
   qualified by its type or module, is `CONSTRUCTS`, while a pattern is not.
@@ -348,7 +349,7 @@ when no workspace file declares it:
 - Haskell `import` resolves to the file whose header declares the module.
   Data, newtype and GADT constructors are `field` symbols of their type;
   using one in an expression is `CONSTRUCTS`, honouring qualified aliases,
-  import lists and `hiding`.
+  export lists, import lists and `hiding`.
 - R `library`, `require`, `requireNamespace` and `loadNamespace` import a
   package; `source` and `sys.source` import the file, relative to the script's
   directory or an ancestor. A function assigned rightwards,
@@ -356,12 +357,13 @@ when no workspace file declares it:
   body extends over `->` and nothing is assigned. `setClass` declares an S4
   class and `setGeneric` a function. `new("Class")` constructs the class,
   `contains =` gives `EXTENDS` and `INHERITS`, and calls reach functions in
-  sourced files.
+  sourced files unless a parameter or local of the caller shadows them.
 - Protocol Buffers `import` resolves relative to the importing file or, as an
   include path, to the one file that ends with it. Field types give
   `USES_TYPE`, and rpc request and response types `PARAM_TYPE` and
   `RETURNS_TYPE`, resolved through package and nested-message scopes in the
-  file, its imports and their public imports.
+  file, its imports and their public imports. A type that only an import
+  outside the workspace could declare stays unresolved.
 
 A reference becomes an edge only when exactly one declaration is visible;
 otherwise none is emitted. `EXTENDS`, `INHERITS`, `IMPLEMENTS` and the type

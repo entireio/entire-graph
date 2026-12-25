@@ -9,3 +9,5 @@
 (defn referred [] (s/area (unit)))
 
 (defn shadowed [area] (area 1))
+
+(defn shadowed-arity ([unit] (unit)) ([x unit] (unit)))

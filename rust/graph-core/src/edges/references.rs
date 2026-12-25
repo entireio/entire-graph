@@ -39,6 +39,8 @@ struct Index<'a> {
     by_id: HashMap<&'a str, &'a Symbol>,
     /// Protocol Buffers messages and enums by package-qualified name.
     proto_types: HashMap<String, Vec<(usize, &'a Symbol)>>,
+    /// Protocol Buffers files by each path suffix that starts a component.
+    proto_suffixes: HashMap<&'a str, Vec<usize>>,
     /// Declared module, namespace or package names, per family.
     modules: HashMap<(Family, String), Vec<usize>>,
     paths: HashMap<(Family, String), usize>,
@@ -92,7 +94,15 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut by_name: HashMap<_, Vec<_>> = HashMap::new();
     let mut by_id = HashMap::new();
     let mut proto_types: HashMap<_, Vec<_>> = HashMap::new();
+    let mut proto_suffixes: HashMap<_, Vec<_>> = HashMap::new();
     for (i, u) in units.iter().enumerate() {
+        if u.family == Family::Proto {
+            let path = u.file.path.as_str();
+            let starts = std::iter::once(0).chain(path.match_indices('/').map(|(at, _)| at + 1));
+            for start in starts {
+                proto_suffixes.entry(&path[start..]).or_default().push(i);
+            }
+        }
         for s in &u.file.symbols {
             by_name.entry(last(&s.name)).or_default().push((i, s));
             by_id.insert(s.id.as_str(), s);
@@ -112,6 +122,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         by_name,
         by_id,
         proto_types,
+        proto_suffixes,
         modules,
         paths,
     };
@@ -132,7 +143,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 Family::FSharp => index.fsharp(i, r),
                 Family::Haskell => index.haskell(i, &imported, r),
                 Family::R => index.r(i, &reach, r),
-                Family::Proto => index.proto(i, &imported, &reach, r),
+                Family::Proto => index.proto(i, &reach, r),
             }) else {
                 continue;
             };
@@ -182,15 +193,23 @@ impl<'a> Index<'a> {
             }
             _ => format!("{language} type reference resolved through its scope and imports"),
         };
+        // A declaration in the same file needs no import to reach it. A
+        // match by name alone ranks below one an import decided.
+        let (resolution, confidence, scope) = if local {
+            ("exact", 0.92, "file")
+        } else if resolution == "name_only" {
+            ("name_only", 0.68, "workspace")
+        } else {
+            (resolution, 0.88, "module")
+        };
         Relation {
             from_id: from.to_owned(),
             to_id: to.id.clone(),
             kind: kind.into(),
-            confidence: if local { 0.92 } else { 0.88 },
+            confidence,
             reason,
-            relation_scope: if local { "file" } else { "module" }.into(),
-            // A declaration in the same file needs no import to reach it.
-            resolution: if local { "exact" } else { resolution }.into(),
+            relation_scope: scope.into(),
+            resolution: resolution.into(),
             target_kind: "symbol".into(),
             evidence: vec![Evidence::new(
                 match r.kind {
@@ -365,9 +384,11 @@ impl<'a> Index<'a> {
                         && self.container(s).is_some_and(|c| c.kind == "interface")
             }
         };
+        // A private var is reachable only from its own file.
         let named = |units: &[usize]| {
             Self::unique(
                 self.named(&r.name, |t| units.contains(&t))
+                    .filter(|&(t, s)| t == unit || !self.units[t].facts.private.contains(&s.name))
                     .map(|(_, s)| s)
                     .filter(|s| wanted(s)),
             )
@@ -378,8 +399,18 @@ impl<'a> Index<'a> {
             } else {
                 let mut units = Vec::new();
                 for (import, targets) in u.facts.imports.iter().zip(imported) {
+                    // A record is referred through its constructor functions.
+                    let named = |names: &[String]| {
+                        names.iter().any(|n| {
+                            *n == r.name
+                                || r.kind == RefKind::Construct
+                                    && (n.strip_prefix("->") == Some(r.name.as_str())
+                                        || n.strip_prefix("map->") == Some(r.name.as_str()))
+                        })
+                    };
                     let admits = match &import.names {
-                        Some(names) => names.contains(&r.name),
+                        Some(names) if import.hiding => !named(names),
+                        Some(names) => named(names),
                         None => !import.qualified,
                     };
                     if admits {
@@ -430,13 +461,32 @@ impl<'a> Index<'a> {
         scopes.into_iter().map(|s| s.name.as_str()).collect()
     }
 
-    /// The namespace or module an `open` names: as written, or relative
-    /// to an enclosing namespace or module, the innermost first.
+    /// The namespace or module an `open` names: relative to an enclosing
+    /// namespace or module, the innermost first, and then as written.
     fn fsharp_open_name(&self, unit: usize, import: &Import) -> Option<String> {
-        let mut names = vec![import.spec.clone()];
-        for scope in self.fsharp_scopes(unit, import.scope.start) {
-            names.insert(1, format!("{scope}.{}", import.spec));
+        // `module A.B` and `namespace A.B` also enclose `A`.
+        let mut enclosing = Vec::new();
+        for scope in self
+            .fsharp_scopes(unit, import.scope.start)
+            .into_iter()
+            .rev()
+        {
+            let mut name = scope;
+            loop {
+                if !enclosing.contains(&name) {
+                    enclosing.push(name);
+                }
+                match name.rsplit_once('.') {
+                    Some((parent, _)) => name = parent,
+                    None => break,
+                }
+            }
         }
+        let mut names: Vec<_> = enclosing
+            .into_iter()
+            .map(|scope| format!("{scope}.{}", import.spec))
+            .collect();
+        names.push(import.spec.clone());
         names
             .into_iter()
             .find(|n| self.modules.contains_key(&(Family::FSharp, n.clone())))
@@ -470,6 +520,19 @@ impl<'a> Index<'a> {
                 visible.extend(self.fsharp_open_name(unit, import));
             }
         }
+        // The one namespace or module a qualifier names: as written, or
+        // under a visible namespace or module. Two candidates decide nothing.
+        let qualifier_module = |q: &str| {
+            let mut found = BTreeSet::new();
+            for name in
+                std::iter::once(q.to_owned()).chain(visible.iter().map(|v| format!("{v}.{q}")))
+            {
+                if self.modules.contains_key(&(Family::FSharp, name.clone())) {
+                    found.insert(name);
+                }
+            }
+            (found.len() == 1).then(|| found.into_iter().next().unwrap())
+        };
         // A declaration outside any namespace or module is visible in its file.
         let in_scope = |t: usize, module: &str| {
             if module.is_empty() {
@@ -505,19 +568,19 @@ impl<'a> Index<'a> {
                 let q = r.qualifier.as_str();
                 let qualified_ok = if q.is_empty() {
                     in_scope(t, module)
-                } else if ends_with_component(module, q) {
-                    // `Shapes.Circle` or `Shapes.Base`.
-                    true
                 } else if constructing && q == union {
                     // `Shape.Circle` needs the union type in scope.
                     in_scope(t, module)
-                } else {
+                } else if let Some(module_part) = q
+                    .strip_suffix(union)
+                    .and_then(|m| m.strip_suffix('.'))
+                    .filter(|_| constructing)
+                {
                     // `Shapes.Shape.Circle`.
-                    constructing
-                        && q.strip_suffix(union).is_some_and(|m| {
-                            m.strip_suffix('.')
-                                .is_some_and(|m| ends_with_component(module, m))
-                        })
+                    qualifier_module(module_part).as_deref() == Some(module)
+                } else {
+                    // `Shapes.Circle` or `Shapes.Base`.
+                    qualifier_module(q).as_deref() == Some(module)
                 };
                 if qualified_ok {
                     candidates.push(s);
@@ -556,44 +619,55 @@ impl<'a> Index<'a> {
                     .filter(|s| s.kind == "field" && admits(s)),
             )
         };
+        // Whether a names list holds a constructor: by name, or as `T(..)`.
+        let listed = |names: &[String], s: &Symbol| {
+            let ty = self.container(s).map(|c| last(&c.name)).unwrap_or("");
+            names.contains(&s.name) || names.contains(&format!("{ty}(..)"))
+        };
+        // The declaring module exports it, and the import list admits it.
+        let admits = |import: &Import, t: usize, s: &Symbol| {
+            let exported = self.units[t]
+                .facts
+                .exports
+                .as_deref()
+                .is_none_or(|names| listed(names, s));
+            exported
+                && match &import.names {
+                    None => true,
+                    Some(names) if import.hiding => !listed(names, s),
+                    Some(names) => listed(names, s),
+                }
+        };
+        let through = |accept: &dyn Fn(&Import) -> bool| {
+            let mut found = Vec::new();
+            for (import, targets) in u.facts.imports.iter().zip(imported) {
+                if !accept(import) {
+                    continue;
+                }
+                for &t in targets {
+                    if let Some(s) = constructors(&[t], &|s| admits(import, t, s)) {
+                        found.push(s);
+                    }
+                }
+            }
+            Self::unique(found.into_iter())
+        };
         let (target, resolution) = if r.qualifier.is_empty() {
             if let Some(s) = constructors(&[unit], &|_| true) {
                 (s, "exact")
             } else {
-                let mut found = Vec::new();
-                for (import, targets) in u.facts.imports.iter().zip(imported) {
-                    if import.qualified {
-                        continue;
-                    }
-                    let listed = |s: &Symbol| {
-                        let names = import.names.as_deref().unwrap_or_default();
-                        let ty = self.container(s).map(|c| last(&c.name)).unwrap_or("");
-                        names.contains(&s.name) || names.contains(&format!("{ty}(..)"))
-                    };
-                    let admits = |s: &Symbol| match &import.names {
-                        None => true,
-                        Some(_) if import.hiding => !listed(s),
-                        Some(_) => listed(s),
-                    };
-                    if let Some(s) = constructors(targets, &admits) {
-                        found.push(s);
-                    }
-                }
-                (Self::unique(found.into_iter())?, "import_resolved")
+                (through(&|import| !import.qualified)?, "import_resolved")
             }
+        } else if u.facts.module.as_deref() == Some(r.qualifier.as_str()) {
+            (constructors(&[unit], &|_| true)?, "exact")
         } else {
-            let mut units = Vec::new();
-            for (import, targets) in u.facts.imports.iter().zip(imported) {
-                if import.alias.as_deref() == Some(r.qualifier.as_str())
-                    || import.alias.is_none() && import.spec == r.qualifier
-                {
-                    units.extend(targets);
-                }
-            }
-            if u.facts.module.as_deref() == Some(r.qualifier.as_str()) {
-                units.push(unit);
-            }
-            (constructors(&units, &|_| true)?, "import_resolved")
+            let q = r.qualifier.as_str();
+            (
+                through(&|import| {
+                    import.alias.as_deref() == Some(q) || import.alias.is_none() && import.spec == q
+                })?,
+                "import_resolved",
+            )
         };
         let from = r
             .owner
@@ -710,20 +784,9 @@ impl<'a> Index<'a> {
         }
         // Otherwise the path is relative to an include root: one file whose
         // path ends with it on a directory boundary.
-        let suffix = format!("/{spec}");
-        let found: Vec<_> = self
-            .units
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| {
-                u.family == Family::Proto && (u.file.path == spec || u.file.path.ends_with(&suffix))
-            })
-            .map(|(t, _)| t)
-            .collect();
-        if found.len() == 1 {
-            found
-        } else {
-            Vec::new()
+        match self.proto_suffixes.get(spec).map(Vec::as_slice) {
+            Some(&[t]) => vec![t],
+            _ => Vec::new(),
         }
     }
 
@@ -742,11 +805,9 @@ impl<'a> Index<'a> {
     fn proto(
         &self,
         unit: usize,
-        imported: &[Vec<usize>],
         visible: &BTreeSet<usize>,
         r: &Ref,
     ) -> Option<(&'a str, &'a Symbol, RefKind, &'static str)> {
-        let undecided_import = imported.iter().any(Vec::is_empty);
         let package = |t: usize| self.units[t].facts.module.as_deref().unwrap_or("");
         let full = |t: usize, s: &Symbol| {
             let p = package(t);
@@ -798,14 +859,9 @@ impl<'a> Index<'a> {
             if let Some(target) = lookup(name, &|t| visible.contains(&t)) {
                 return Some((from.id.as_str(), target, r.kind, "import_resolved"));
             }
-            // An import that names no workspace file may be the one that
-            // declares the type: accept a single declaration anywhere.
-            if undecided_import {
-                if let Some(target) = lookup(name, &|_| true) {
-                    return Some((from.id.as_str(), target, r.kind, "name_only"));
-                }
-            }
         }
+        // A type an unresolved import may declare stays undecided: a match
+        // elsewhere in the workspace is not the file protoc would read.
         None
     }
 
@@ -940,6 +996,246 @@ mod tests {
         // `open Lib` does not open the module Lib.Shapes.
         assert!(!has(&rows, "unopened CONSTRUCTS Shape.Line"), "{rows:?}");
         assert!(has(&rows, "qualified CONSTRUCTS Shape.Line"), "{rows:?}");
+    }
+
+    /// The relations of one kind from a source symbol, with their target
+    /// path, resolution, confidence and scope.
+    fn detailed(language: &str, files: &[(&str, &str)], kind: &str) -> Vec<String> {
+        let mut inv = Inventory {
+            full: true,
+            key: "local/unit".into(),
+            files: files
+                .iter()
+                .map(|(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: (*path).into(),
+                    language: language.into(),
+                    content: text.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut names = HashMap::new();
+        for file in &inv.files {
+            for symbol in &file.symbols {
+                names.insert(
+                    symbol.id.clone(),
+                    format!("{}@{}", symbol.qualified_name, symbol.file_path.as_str()),
+                );
+            }
+        }
+        let mut rows = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == kind {
+                rows.push(format!(
+                    "{} -> {} {} {} {}",
+                    names.get(&r.from_id).cloned().unwrap_or(r.from_id.clone()),
+                    names.get(&r.to_id).cloned().unwrap_or(r.to_id.clone()),
+                    r.resolution,
+                    r.confidence,
+                    r.relation_scope
+                ));
+            }
+        });
+        rows.sort();
+        rows.dedup();
+        rows
+    }
+
+    #[test]
+    fn protobuf_visible_outer_scope_wins_over_an_unimported_inner_one() {
+        // The import outside the workspace leaves the file with an undecided
+        // import; that must not let an unimported inner-scope type win over
+        // the imported outer one protoc would choose.
+        let files = [
+            ("billing/order.proto", "syntax = \"proto3\";\npackage acme.billing;\nimport \"acme/money.proto\";\nimport \"google/protobuf/timestamp.proto\";\nmessage Order { Money total = 1; }\n"),
+            ("billing/money.proto", "syntax = \"proto3\";\npackage acme.billing;\nmessage Money {}\n"),
+            ("acme/money.proto", "syntax = \"proto3\";\npackage acme;\nmessage Money {}\n"),
+        ];
+        assert_eq!(
+            detailed("Protocol Buffers", &files, "USES_TYPE"),
+            ["Order@billing/order.proto -> Money@acme/money.proto import_resolved 0.88 module"]
+        );
+    }
+
+    #[test]
+    fn protobuf_type_behind_an_unresolved_import_stays_undecided() {
+        // `vendor/money.proto` names no workspace file; a same-named type
+        // elsewhere is not the file protoc would read.
+        let files = [
+            ("api/use.proto", "syntax = \"proto3\";\npackage api;\nimport \"vendor/money.proto\";\nmessage Use { core.Money m = 1; }\n"),
+            ("core/money.proto", "syntax = \"proto3\";\npackage core;\nmessage Money {}\n"),
+        ];
+        assert!(detailed("Protocol Buffers", &files, "USES_TYPE").is_empty());
+    }
+
+    #[test]
+    fn fsharp_open_prefers_the_enclosing_namespace() {
+        let files = [
+            ("Global.fs", "module Lib\ntype G =\n    | X of int\n"),
+            (
+                "Outer.fs",
+                "namespace Outer\nmodule Lib =\n    type T =\n        | X of int\n",
+            ),
+            ("Use.fs", "module Outer.Use\nopen Lib\nlet make () = X 1\n"),
+        ];
+        let rows = edges("F#", false, &files);
+        assert!(has(&rows, "make CONSTRUCTS T.X"), "{rows:?}");
+        assert!(!has(&rows, "make CONSTRUCTS G.X"), "{rows:?}");
+        assert!(has(&rows, "Use.fs IMPORTS Outer.fs"), "{rows:?}");
+    }
+
+    #[test]
+    fn haskell_export_lists_and_qualified_import_lists_hide_constructors() {
+        let files = [
+            ("src/Abstract.hs", "module Abstract (Shape, area) where\ndata Shape = Circle Double\narea :: Shape -> Double\narea _ = 0\n"),
+            ("src/Shapes.hs", "module Shapes where\ndata Shape = Disc Double | Square Double\n"),
+            ("src/Use.hs", "module Use where\nimport Abstract\nimport qualified Shapes as S (Shape(Square))\nhidden = Circle 1\nlisted = S.Square 2\nunlisted = S.Disc 3\n"),
+        ];
+        let rows = edges("Haskell", false, &files);
+        assert!(!has(&rows, "hidden CONSTRUCTS Shape.Circle"), "{rows:?}");
+        assert!(has(&rows, "listed CONSTRUCTS Shape.Square"), "{rows:?}");
+        assert!(!has(&rows, "unlisted CONSTRUCTS Shape.Disc"), "{rows:?}");
+    }
+
+    #[test]
+    fn clojure_only_exclude_empty_refer_and_private_vars() {
+        let files = [
+            ("src/lib/core.clj", "(ns lib.core)\n(defn helper [] 1)\n(defn other [] 2)\n(defn- secret [] 3)\n(defn ^:private hidden [] 4)\n"),
+            ("src/only.clj", "(ns only (:use [lib.core :only [helper]]))\n(defn a [] (helper))\n(defn b [] (other))\n"),
+            ("src/excl.clj", "(ns excl (:use [lib.core :exclude [helper]]))\n(defn c [] (helper))\n(defn d [] (other))\n"),
+            ("src/none.clj", "(ns none (:require [lib.core :refer []]))\n(defn e [] (helper))\n"),
+            ("src/all.clj", "(ns all (:require [lib.core :refer :all]))\n(defn f [] (secret) (hidden) (other))\n"),
+            ("src/destructure.clj", "(ns destructure (:require [lib.core :refer [helper]]))\n(defn g [{:keys [helper]}] (helper))\n(defn h [[helper]] (helper))\n"),
+        ];
+        let rows = edges("Clojure", false, &files);
+        for edge in ["a CALLS helper", "d CALLS other", "f CALLS other"] {
+            assert!(has(&rows, edge), "{edge}: {rows:?}");
+        }
+        for edge in [
+            "b CALLS other",
+            "c CALLS helper",
+            "e CALLS helper",
+            "f CALLS secret",
+            "f CALLS hidden",
+            "g CALLS helper",
+            "h CALLS helper",
+        ] {
+            assert!(!has(&rows, edge), "{edge}: {rows:?}");
+        }
+    }
+
+    #[test]
+    fn r_local_function_shadows_a_sourced_one() {
+        let files = [
+            ("R/util.R", "helper <- function(x) x\n"),
+            ("R/run.R", "source(\"R/util.R\")\nlocal_only <- function() {\n  helper <- function(y) y * 2\n  helper(1)\n}\nuses <- function() helper(2)\n"),
+        ];
+        let rows = detailed("R", &files, "CALLS");
+        assert!(
+            rows.iter()
+                .any(|r| r.starts_with("uses@R/run.R -> helper@R/util.R ")),
+            "{rows:?}"
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.starts_with("local_only@R/run.R -> helper@R/util.R ")),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn protobuf_include_path_that_two_files_end_with_is_undecided() {
+        let files = [
+            (
+                "a/use.proto",
+                "syntax = \"proto3\";\npackage a;\nimport \"common/money.proto\";\n",
+            ),
+            ("x/common/money.proto", "syntax = \"proto3\";\npackage x;\n"),
+            ("y/common/money.proto", "syntax = \"proto3\";\npackage y;\n"),
+        ];
+        let rows = edges("Protocol Buffers", true, &files);
+        assert!(
+            has(
+                &rows,
+                "a/use.proto IMPORTS external:import:common/money.proto"
+            ),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn fsharp_qualifier_resolves_through_the_opened_namespace_only() {
+        let files = [
+            ("A.fs", "namespace A\nmodule Shapes =\n    type Circle(r: int) =\n        member this.R = r\n"),
+            ("B.fs", "namespace B\nmodule Shapes =\n    type Shape =\n        | Circle of int\n"),
+            ("UseA.fs", "module UseA\nopen A\nlet viaA () = Shapes.Circle(1)\n"),
+            ("UseB.fs", "module UseB\nopen B\nlet viaB () = Shapes.Circle 1\n"),
+            ("UseNone.fs", "module UseNone\nlet bare () = Shapes.Circle 1\n"),
+        ];
+        let rows = edges("F#", false, &files);
+        assert!(has(&rows, "viaB CONSTRUCTS Shape.Circle"), "{rows:?}");
+        assert!(!has(&rows, "viaA CONSTRUCTS Shape.Circle"), "{rows:?}");
+        // `Shapes` alone names no visible module.
+        assert!(!has(&rows, "bare CONSTRUCTS Shape.Circle"), "{rows:?}");
+    }
+
+    #[test]
+    fn r_parameter_named_new_is_not_an_s4_construction() {
+        let files = [
+            ("R/classes.R", "setClass(\"Circle\", representation(r = \"numeric\"))\n"),
+            ("R/run.R", "source(\"R/classes.R\")\nrun <- function(new) new(\"Circle\")\nmake <- function() new(\"Circle\")\n"),
+        ];
+        let rows = detailed("R", &files, "CONSTRUCTS");
+        assert_eq!(
+            rows,
+            ["make@R/run.R -> Circle@R/classes.R import_resolved 0.88 module"]
+        );
+    }
+
+    #[test]
+    fn r_class_outside_sourced_files_is_a_name_only_guess() {
+        let files = [
+            (
+                "R/classes.R",
+                "setClass(\"Circle\", representation(r = \"numeric\"))\n",
+            ),
+            ("R/run.R", "make <- function() new(\"Circle\")\n"),
+        ];
+        assert_eq!(
+            detailed("R", &files, "CONSTRUCTS"),
+            ["make@R/run.R -> Circle@R/classes.R name_only 0.68 workspace"]
+        );
+    }
+
+    #[test]
+    fn clojure_bindings_shadow_constructor_spellings_and_multi_arity_parameters() {
+        let files = [
+            ("src/lib/core.clj", "(ns lib.core)\n(defn unit [] 1)\n(defrecord Circle [r])\n"),
+            ("src/use.clj", "(ns use (:require [lib.core :refer [unit ->Circle]]))\n(defn make [->Circle] (->Circle 1))\n(defn arity ([unit] (unit)) ([a unit] (unit)))\n(defn doc \"d\" {:a 1} [unit] (unit))\n(defn real [] (unit) (->Circle 2))\n"),
+        ];
+        let rows = edges("Clojure", false, &files);
+        assert!(has(&rows, "real CALLS unit"), "{rows:?}");
+        assert!(has(&rows, "real CONSTRUCTS Circle"), "{rows:?}");
+        assert!(!has(&rows, "make CONSTRUCTS Circle"), "{rows:?}");
+        assert!(!has(&rows, "arity CALLS unit"), "{rows:?}");
+        assert!(!has(&rows, "doc CALLS unit"), "{rows:?}");
+    }
+
+    #[test]
+    fn clojure_deeply_nested_prefix_lists_stay_bounded() {
+        // Each level is a prefix list; walking them must not recurse.
+        let depth = 20_000;
+        let source = format!(
+            "(ns deep (:require {}x{}))\n(defn f [] 1)\n",
+            "[a ".repeat(depth),
+            "]".repeat(depth)
+        );
+        let rows = edges("Clojure", false, &[("src/deep.clj", &source)]);
+        assert!(rows.iter().all(|r| !r.contains("CALLS")), "{rows:?}");
     }
 
     #[test]
