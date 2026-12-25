@@ -32,16 +32,37 @@ import (
 // still has the hook, and adding a second copy would only run the hook twice.
 const SubagentHookCommand = "entire graph hook claude-subagent-start"
 
-// subagentHookShellCommand is what lands in settings. The redirect and `|| true` make the hook
+const legacyWindowsHook = "try { & " + SubagentHookCommand + " 2>$null } catch {}; exit 0"
+
+// subagentHookShellCommand is what lands in settings. Both shell wrappers
 // fail open even for a binary older than this command ("unknown command"): SubagentStart cannot
 // block, but a non-zero exit is still reported to the user as a hook error on every subagent.
 var subagentHookShellCommand = subagentShellCommand(runtime.GOOS)
 
 func subagentShellCommand(goos string) string {
 	if goos == "windows" {
-		// Explicit PowerShell works with or without Git Bash, including Windows
-		// PowerShell 5.1, which has no || operator. Keep external exit codes silent.
-		return "try { & " + SubagentHookCommand + " 2>$null } catch {}; exit 0"
+		// Resolve the executable via PATH, never the working directory. Inherit
+		// stdin and stdout verbatim for hook JSON and drain stderr silently.
+		return `try {
+    $name, $arguments = '` + SubagentHookCommand + `' -split ' ', 2
+    $exe = (Get-Command $name -CommandType Application,ExternalScript -ErrorAction Stop | Select-Object -First 1).Source
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    if ([IO.Path]::GetExtension($exe) -eq '.exe') {
+        $info.FileName = $exe
+        $info.Arguments = $arguments
+    } else {
+        $info.FileName = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        $info.EnvironmentVariables['GRAPH_HOOK_SHIM'] = $exe
+        $info.Arguments = '-NoProfile -NonInteractive -Command "& $env:GRAPH_HOOK_SHIM ' + $arguments + '"'
+    }
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardError = $true
+    $child = [System.Diagnostics.Process]::Start($info)
+    $child.StandardError.BaseStream.CopyTo([IO.Stream]::Null)
+    $child.WaitForExit()
+} catch {}
+exit 0`
 	}
 	return SubagentHookCommand + " 2>/dev/null || true"
 }
@@ -96,7 +117,8 @@ func subagentHookGroup() map[string]any {
 
 // mergeSubagentHook adds the SubagentStart hook to a settings document and reports whether it
 // changed anything. Every existing key and hook is preserved; an entry that already runs
-// SubagentHookCommand makes this a no-op, which is what makes setup idempotent here.
+// SubagentHookCommand makes this a no-op, except for the exact former
+// PowerShell wrapper. Preserve user fields when upgrading that command.
 //
 // It refuses rather than repairs: settings that are not a JSON object, or whose hooks /
 // SubagentStart are not the documented shapes, belong to the user, and rewriting them would lose
@@ -118,26 +140,53 @@ func mergeSubagentHook(existing []byte) ([]byte, bool, error) {
 			return nil, false, fmt.Errorf("%s: \"hooks.SubagentStart\" is not a JSON array", ClaudeLocalSettings)
 		}
 	}
-	for _, group := range groups {
-		var parsed struct {
-			Hooks []struct {
-				Command string `json:"command"`
-			} `json:"hooks"`
-		}
-		if json.Unmarshal(group, &parsed) != nil {
+	installed, upgraded := false, false
+	for i, group := range groups {
+		var fields map[string]json.RawMessage
+		var entries []map[string]json.RawMessage
+		if json.Unmarshal(group, &fields) != nil || json.Unmarshal(fields["hooks"], &entries) != nil {
 			continue
 		}
-		for _, hook := range parsed.Hooks {
-			if strings.Contains(hook.Command, SubagentHookCommand) {
-				return existing, false, nil
+		groupChanged := false
+		for _, entry := range entries {
+			var command, shell, kind string
+			if json.Unmarshal(entry["command"], &command) != nil || !strings.Contains(command, SubagentHookCommand) {
+				continue
 			}
+			installed = true
+			if runtime.GOOS != "windows" || command != legacyWindowsHook ||
+				json.Unmarshal(entry["shell"], &shell) != nil || shell != "powershell" ||
+				json.Unmarshal(entry["type"], &kind) != nil || kind != "command" {
+				continue
+			}
+			entry["command"], err = marshalSettingsValue(subagentHookShellCommand)
+			if err != nil {
+				return nil, false, err
+			}
+			groupChanged = true
+		}
+		if groupChanged {
+			fields["hooks"], err = marshalSettingsValue(entries)
+			if err != nil {
+				return nil, false, err
+			}
+			groups[i], err = marshalSettingsValue(fields)
+			if err != nil {
+				return nil, false, err
+			}
+			upgraded = true
 		}
 	}
-	group, err := marshalSettingsValue(subagentHookGroup())
-	if err != nil {
-		return nil, false, err
+	if installed && !upgraded {
+		return existing, false, nil
 	}
-	groups = append(groups, group)
+	if !installed {
+		group, err := marshalSettingsValue(subagentHookGroup())
+		if err != nil {
+			return nil, false, err
+		}
+		groups = append(groups, group)
+	}
 	if hooks["SubagentStart"], err = marshalSettingsValue(groups); err != nil {
 		return nil, false, err
 	}

@@ -3,8 +3,11 @@
 package agentsetup
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -82,5 +85,38 @@ func TestSettingsRenameReplacesASwappedInSymlinkNotItsTarget(t *testing.T) {
 	info, err := os.Lstat(filepath.Join(repo, ".claude", "settings.local.json"))
 	if err != nil || !info.Mode().IsRegular() {
 		t.Fatalf("settings.local.json is not the new regular file (info %v, err %v)", info, err)
+	}
+}
+
+func TestSubagentHookShellWrapperFailsSilently(t *testing.T) {
+	shell, _ := exec.LookPath("sh")
+	definitions := []string{
+		"entire() { printf 'hook-context\\n'; }; ",
+		"entire() { printf 'unknown command\\n' >&2; return 1; }; ",
+		"",
+	}
+	if shell == "" {
+		t.Fatal("hook's platform shell is unavailable")
+	}
+	for i, name := range []string{"current binary", "old binary", "missing binary"} {
+		t.Run(name, func(t *testing.T) {
+			command := subagentHookShellCommand
+			if i == 2 {
+				command = strings.Replace(command, SubagentHookCommand, "entire-hook-missing-binary-for-test", 1)
+			}
+			cmd := exec.Command(shell, "-c", definitions[i]+command)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("wrapper failed: %v stderr=%q", err, stderr.String())
+			}
+			want := ""
+			if i == 0 {
+				want = "hook-context"
+			}
+			if strings.TrimSpace(stdout.String()) != want || stderr.Len() != 0 {
+				t.Fatalf("stdout=%q stderr=%q, want %q and no errors", stdout.String(), stderr.String(), want)
+			}
+		})
 	}
 }
