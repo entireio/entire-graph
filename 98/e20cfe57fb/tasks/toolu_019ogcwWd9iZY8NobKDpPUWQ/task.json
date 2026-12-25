@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "toolu_019ogcwWd9iZY8NobKDpPUWQ",
+  "agent_id": "a8119f9ecfb3d0e42",
+  "subagent_type": "Explore",
+  "task_description": "Map search pipeline term matching",
+  "files": [
+    "internal/sem/search_script.go"
+  ],
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 82522,
+    "cache_read_tokens": 1536478,
+    "output_tokens": 12344,
+    "api_call_count": 28
+  },
+  "started_at": "2026-12-24T19:36:56.327902-08:00",
+  "completed_at": "2026-12-24T19:39:26.040125-08:00"
+}
