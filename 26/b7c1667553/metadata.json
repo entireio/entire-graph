@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "26b7c1667553",
+  "strategy": "manual-commit",
+  "branch": "codex/3494-risk-gate",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/risk_markdown.go",
+    "internal/cli/risk_markdown_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/26/b7c1667553/0/metadata.json",
+      "transcript": "/26/b7c1667553/0/full.jsonl",
+      "compact_transcript": "/26/b7c1667553/0/transcript.jsonl",
+      "content_hash": "/26/b7c1667553/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 10262,
+    "cache_read_tokens": 1635702,
+    "output_tokens": 6058,
+    "api_call_count": 9
+  },
+  "redaction": {
+    "replacements": 10,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 8,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "cdae3da06dd32abaaa3390919888c1a0b78d00e9"
+  ]
+}
