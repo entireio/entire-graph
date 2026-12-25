@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=60 relations=149 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=62 relations=155 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "TypeParameters.kt" Kotlin
 file "lib/Lib.kt" Kotlin
@@ -61,8 +61,10 @@ symbol Kotlin:TypeParameters.kt:method:Qualified.q 45-45 "fun q()" qualified "Qu
 symbol Kotlin:TypeParameters.kt:class:QualifiedCtor 47-50 "class QualifiedCtor<"
 symbol Kotlin:TypeParameters.kt:field:QualifiedCtor.Fallback 48-48 "Fallback" qualified "QualifiedCtor.Fallback" in Kotlin:TypeParameters.kt:class:QualifiedCtor
 symbol Kotlin:TypeParameters.kt:method:QualifiedCtor.q 49-49 "fun q()" qualified "QualifiedCtor.q" in Kotlin:TypeParameters.kt:class:QualifiedCtor
-symbol Kotlin:TypeParameters.kt:function:control 51-51 "fun control()"
-symbol Kotlin:lib/Lib.kt:class:Bound 2-2 "class Bound"
+symbol Kotlin:TypeParameters.kt:function:localWins 51-54 "fun <Fallback : Bound> Fallback.localWins(): Int"
+symbol Kotlin:TypeParameters.kt:function:boundOnly 52-52 "fun boundOnly()" in Kotlin:TypeParameters.kt:function:localWins
+symbol Kotlin:TypeParameters.kt:function:control 55-55 "fun control()"
+symbol Kotlin:lib/Lib.kt:class:Bound 2-2 "open class Bound"
 symbol Kotlin:lib/Lib.kt:method:Bound.boundOnly 2-2 "fun boundOnly()" qualified "Bound.boundOnly" in Kotlin:lib/Lib.kt:class:Bound
 CALLS Kotlin:TypeParameters.kt:function:bounded -> Kotlin:lib/Lib.kt:method:Bound.boundOnly type_inferred 0.8 module/symbol
 CALLS Kotlin:TypeParameters.kt:function:control -> Kotlin:TypeParameters.kt:method:Fallback.icon exact 0.82 file/symbol
@@ -104,6 +106,7 @@ CONTAINS Kotlin:TypeParameters.kt:class:Deeper -> Kotlin:TypeParameters.kt:class
 CONTAINS Kotlin:TypeParameters.kt:class:Deepest -> Kotlin:TypeParameters.kt:method:Deepest.s exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:function:bounded exact 0.9 extension/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:function:ext exact 0.9 extension/symbol
+CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:function:localWins exact 0.9 extension/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:function:unindexed exact 0.9 extension/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:Fallback -> Kotlin:TypeParameters.kt:method:Fallback.icon exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:class:GenericBase -> Kotlin:TypeParameters.kt:method:GenericBase.constructor exact 1 file/symbol
@@ -123,7 +126,9 @@ CONTAINS Kotlin:TypeParameters.kt:class:Qualified -> Kotlin:TypeParameters.kt:me
 CONTAINS Kotlin:TypeParameters.kt:class:Third -> Kotlin:TypeParameters.kt:method:Third.icon exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:function:f#sig:40aeb39c16432360 -> Kotlin:TypeParameters.kt:function:f#sig:489eb5f2bc727608 exact 1 file/symbol
 CONTAINS Kotlin:TypeParameters.kt:function:f2#sig:6948a7101c334ef6 -> Kotlin:TypeParameters.kt:function:f2#sig:564063dc2a89e009 exact 1 file/symbol
+CONTAINS Kotlin:TypeParameters.kt:function:localWins -> Kotlin:TypeParameters.kt:function:boundOnly exact 1 file/symbol
 CONTAINS Kotlin:lib/Lib.kt:class:Bound -> Kotlin:lib/Lib.kt:method:Bound.boundOnly exact 1 file/symbol
+DATA_FLOWS Kotlin:TypeParameters.kt:function:boundOnly -> Kotlin:TypeParameters.kt:function:localWins exact 0.75 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Body exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Box2 exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:CtorB exact 1 file/symbol
@@ -146,6 +151,7 @@ DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:class:Third exact 1 f
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:field:Body.Fallback exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:field:Qualified.Fallback exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:field:QualifiedCtor.Fallback exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:boundOnly exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:bounded exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:control exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:ext exact 1 file/symbol
@@ -156,6 +162,7 @@ DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:f2#sig:6948a
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:fn exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:fromBox exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:helper exact 1 file/symbol
+DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:localWins exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:make exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:function:unindexed exact 1 file/symbol
 DEFINES file:TypeParameters.kt -> Kotlin:TypeParameters.kt:method:Body.s exact 1 file/symbol
@@ -208,9 +215,10 @@ USES_TYPE Kotlin:TypeParameters.kt:function:f2#sig:6948a7101c334ef6 -> Kotlin:Ty
 USES_TYPE Kotlin:TypeParameters.kt:function:fn -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:fromBox -> Kotlin:TypeParameters.kt:class:Box2 exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:fromBox -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:TypeParameters.kt:function:localWins -> Kotlin:lib/Lib.kt:class:Bound import_resolved 0.85 module/symbol
 USES_TYPE Kotlin:TypeParameters.kt:function:make -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:CtorB.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:CtorTwo.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:GenericBase.constructor -> Kotlin:TypeParameters.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:TypeParameters.kt:method:Nested.s -> Kotlin:TypeParameters.kt:class:Fallback exact 0.85 file/symbol
-records sha256 640d2a30f8e8fd9739a91e7c0e5a77c429e8d061365c3c0b2b492c48eed7791b
+records sha256 7f5ca681b45a4a596bdc72b0b8f93e5c34f7d11b4dd5bc7eb6a08dd429a79c11

@@ -11,7 +11,9 @@ use super::*;
 pub(crate) enum Init {
     /// No initializer: the declared type, if any, is all there is.
     None,
-    /// `= Name(...)` or `= pkg.Name(...)`: constructs `Name`.
+    /// `= Name(...)` or `= pkg.Name(...)`: constructs that type, a qualified
+    /// one under its full dotted path (`ui.Other`), which only a declaration
+    /// can resolve, never a type parameter.
     Constructor(String),
     /// `= fn(...)`, `= Type.fn(...)` or `= value.fn(...)`: exactly one call,
     /// whose result type is the called function's declared return type.

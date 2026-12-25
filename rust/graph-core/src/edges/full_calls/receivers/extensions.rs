@@ -28,6 +28,15 @@ pub(super) fn field_type(s: &Symbol) -> Option<&str> {
         .next()?;
     (!ty.is_empty()).then_some(ty)
 }
+/// Names of functions a Kotlin body declares locally, which a receiver-less
+/// call of that name reaches before any receiver's member.
+pub(in crate::edges::full_calls) fn local_functions(block: &str) -> HashSet<&str> {
+    re!(r"\bfun\s+(?:<[^>]*>\s*)?([A-Za-z_]\w*)\s*\(")
+        .captures_iter(block)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect()
+}
+
 impl<'a> Calls<'a> {
     fn kotlin_extension(&self, from: &Symbol, name: &str, ty: Option<&str>) -> Option<&'a Symbol> {
         let mut types = HashSet::new();
@@ -349,7 +358,8 @@ impl<'a> Calls<'a> {
                 for name in resolver::scan_names(block, false, false, false).into_keys() {
                     // A bounded type-parameter receiver is known exactly: its
                     // bound decides before a same-named free target does.
-                    let bounded = bound_class.is_some();
+                    // A local function of that name is called in Kotlin.
+                    let bounded = bound_class.is_some() && !local_functions(block).contains(name);
                     if name == from.name
                         || (!bounded && !self.targets(Some(from), name, false).is_empty())
                     {
