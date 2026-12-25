@@ -534,6 +534,18 @@ mod tests {
     }
 
     #[test]
+    fn ocaml_top_level_sites_come_from_their_own_item() {
+        // The file's call is measured where the top-level item applies
+        // `helper`, never at the call inside `run`.
+        let source = "let helper () = 1\nlet run () = helper ()\nlet () = ignore (helper ())\n";
+        let (native, _) = resolve("OCaml", "app.ml", source, false);
+        let (measured, mut ranges) = resolve("OCaml", "app.ml", source, true);
+        assert_eq!(native, measured);
+        ranges.sort();
+        assert_eq!(ranges, [[1, 13, 1, 19], [2, 17, 2, 23]]);
+    }
+
+    #[test]
     fn direct_go_sites_skip_shadowed_local_values_without_changing_native_relations() {
         let source = "package p\nfunc work() {}\nfunc run() {\n work()\n if true { work := func() {}; work() }\n work()\n}\nfunc skip(work func()) { work() }\n";
         let (native, empty) = resolve("Go", "app.go", source, false);

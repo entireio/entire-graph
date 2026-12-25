@@ -22,7 +22,11 @@ pub(super) fn scan(
     resolve(&mut |edge| edges.push(edge));
     let mut selected = HashMap::<_, (&Relation, bool)>::new();
     for edge in &edges {
-        if let Some(site) = edge.evidence.iter().find(|e| e.kind == "call_site") {
+        if let Some(site) = edge
+            .evidence
+            .iter()
+            .find(|e| matches!(e.kind.as_str(), "call_site" | "top_level_call_site"))
+        {
             selected
                 .entry(site.detail.as_str())
                 .and_modify(|(first, ambiguous)| *ambiguous |= first.to_id != edge.to_id)

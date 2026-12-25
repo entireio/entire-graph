@@ -943,9 +943,13 @@ pub(crate) fn resolve_masked_with_sites(
             }
         }
         if let Some(opens) = &opens {
-            specialists::scan(f, 0..source.len(), sites, emit, |emit| {
-                ocaml::scan_top(f, &source, &global, opens, inv.full, emit)
-            });
+            // Each item is its own range, so a reference position is taken
+            // only from the item that made the call.
+            for item in ocaml::top_level_items(f, &source) {
+                specialists::scan(f, item.clone(), sites, emit, |emit| {
+                    ocaml::scan_item(f, &source, item, &global, opens, inv.full, emit)
+                });
+            }
         }
         if matches!(f.language.as_str(), "Erlang" | "Haskell" | "OCaml") {
             if let Some((sites, sink)) = positions.zip(sink) {
