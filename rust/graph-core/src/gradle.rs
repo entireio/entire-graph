@@ -19,14 +19,74 @@ struct Token<'a> {
     line: usize,
 }
 
+fn block_comment_end(src: &[u8], mut i: usize, groovy: bool) -> usize {
+    let mut depth = 1;
+    while depth > 0 && i < src.len() {
+        match src.get(i..i + 2) {
+            Some(b"/*") if !groovy => {
+                depth += 1;
+                i += 2;
+            }
+            Some(b"*/") => {
+                depth -= 1;
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+// A template expression can contain quoted strings and further templates.
+// Walk the nesting iteratively, keeping the whole string opaque to the DSL.
+fn quoted_end(src: &[u8], mut i: usize, groovy: bool) -> usize {
+    let mut ends: Vec<&[u8]> = Vec::new();
+    while i < src.len() {
+        let rest = &src[i..];
+        match ends.last().copied() {
+            Some(end) if rest.starts_with(end) => {
+                i += end.len();
+                ends.pop();
+                if ends.is_empty() {
+                    break;
+                }
+            }
+            Some(b"}") | None => {
+                if rest.starts_with(b"//") {
+                    i += rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+                } else if rest.starts_with(b"/*") {
+                    i = block_comment_end(src, i + 2, groovy);
+                } else if matches!(rest[0], b'"' | b'\'') {
+                    let width = if rest.starts_with(&[rest[0]; 3]) {
+                        3
+                    } else {
+                        1
+                    };
+                    ends.push(&rest[..width]);
+                    i += width;
+                } else {
+                    if rest[0] == b'{' {
+                        ends.push(b"}");
+                    }
+                    i += 1;
+                }
+            }
+            Some(end) if end[0] == b'"' && rest.starts_with(b"${") => {
+                ends.push(b"}");
+                i += 2;
+            }
+            Some(end) if rest[0] == b'\\' && (groovy || end.len() == 1) => i += rest.len().min(2),
+            _ => i += 1,
+        }
+    }
+    i
+}
+
 // Consume comments and strings as units so braces and DSL examples inside
 // them cannot open a block. Keep byte offsets into the original source.
 fn tokens<'a>(path: &str, src: &'a str) -> Vec<Token<'a>> {
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r#"(?s)//[^\n]*|/\*|""".*?(?:"""|$)|'''.*?(?:'''|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|`[\w-]+`|[\w$]+|\S"#
-    ).unwrap()
-    });
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"//[^\n]*|/\*|`[\w-]+`|[\w$]+|\S").unwrap());
     // As in syntax/groovy.rs, distinguish slashy literals from division
     // using the preceding expression delimiter. Consume the entire literal
     // before looking for more tokens, even if it contains quotes or braces.
@@ -43,28 +103,17 @@ fn tokens<'a>(path: &str, src: &'a str) -> Vec<Token<'a>> {
         cursor = m.end();
         let mut text = m.as_str();
         if text == "/*" {
-            // Kotlin block comments nest. Groovy closes at the first */.
-            let mut depth = 1;
-            while depth > 0 && cursor < src.len() {
-                match src.as_bytes().get(cursor..cursor + 2) {
-                    Some(b"/*") if !groovy => {
-                        depth += 1;
-                        cursor += 2;
-                    }
-                    Some(b"*/") => {
-                        depth -= 1;
-                        cursor += 2;
-                    }
-                    _ => cursor += 1,
-                }
-            }
+            cursor = block_comment_end(src.as_bytes(), cursor, groovy);
             continue;
         }
         if text.starts_with("//") {
             continue;
         }
         let rest = &src[m.start()..];
-        if groovy {
+        if matches!(text, "\"" | "'") {
+            cursor = quoted_end(src.as_bytes(), m.start(), groovy);
+            text = &src[m.start()..cursor];
+        } else if groovy {
             let literal = match text {
                 "$" if rest.starts_with("$/") => DOLLAR_SLASHY.find(rest),
                 "/" if result.last().is_some_and(|t| {
@@ -689,6 +738,17 @@ other.tasks.register("foreign") {}"#,
         let parsed = script("build.gradle.kts", &ts);
         assert_eq!(parsed.tasks.len(), 2);
         assert_eq!(parsed.dependencies, [(5, "report", "prepare")]);
+    }
+
+    #[test]
+    fn quoted_templates_hide_nested_dsl_examples() {
+        let src = r####"val example = "${"tasks.register('fake') { dependsOn 'missing' }"}"
+val raw = """${run { /* } */ "${"tasks.register('nested') {}"}" }}"""
+tasks.register("real") { dependsOn("compileJava") }"####;
+        let ts = tokens("build.gradle.kts", src);
+        let parsed = script("build.gradle.kts", &ts);
+        assert_eq!(parsed.tasks.len(), 1);
+        assert_eq!(parsed.dependencies, [(3, "real", "compileJava")]);
     }
 
     #[test]
