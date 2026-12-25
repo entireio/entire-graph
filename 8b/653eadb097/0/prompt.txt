@@ -1,0 +1,12 @@
+<task-notification>
+<task-id>bla25qbyo</task-id>
+<tool-use-id>toolu_01Hk8E8rhWfuK8djgkkjsn9y</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/944156ee-6a34-41b5-955a-77b9d84a78bf/tasks/bla25qbyo.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3494 (head 56ebcf09). Three agent findings are open on this head (1 medium, 2 low; Code review flags it). Whatever an earlier instruction said about leaving new findings: triage and fix each real one now with an end-to-end test and a control, and stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false ON THE CURRENT HEAD (wait for the agents to finish on each head before you report), no conflict. THERE IS NO PUSH LIMIT. A cold reviewer reads the head in parallel and may file more: handle those too.
+Report (at most 6 lines): RESULT; head; findings fixed; the three gating agent rows; one proposed changelog line; minutes spent on builds, local tests and waiting for CI.
