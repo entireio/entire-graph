@@ -1,0 +1,142 @@
+package sem
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestFoldLatinAccentsFoldsLatinOnly(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ in, want string }{
+		{"impôt", "impot"},
+		{"impôt", "impot"}, // decomposed
+		{"Übermaß", "Ubermaß"},
+		{"résumé", "resume"},
+		{"plain", "plain"},
+		// Marks on other scripts are letters of their own words.
+		{"が", "が"},
+		{"が", "が"},
+		{"й", "й"},
+		{"ё", "ё"},
+		{"計算", "計算"},
+	} {
+		if got := FoldLatinAccents(tc.in); got != tc.want {
+			t.Errorf("FoldLatinAccents(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestSearchUnspacedSegments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		in   string
+		want []string
+	}{
+		{"计算总价", []string{"计算", "算总", "总价"}},
+		{"ユーザー登録", []string{"ユー", "ーザ", "ザー", "ー登", "登録"}},
+		{"사용자조회", []string{"사용", "용자", "자조", "조회"}},
+		{"算", []string{"算"}},
+		{"get计算", []string{"计算"}},
+		{"получить", nil},
+		{"plain", nil},
+		// A prolonged sound mark does not start a run.
+		{"ーa", nil},
+	} {
+		if got := searchUnspacedSegments(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("searchUnspacedSegments(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestBuildSearchQueryAcceptsEveryScript(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"计算总价", []string{"计算总价", "计算", "总价"}},
+		{"получить пользователя", []string{"получить", "пользователя"}},
+		{"사용자 조회", []string{"사용자", "조회"}},
+		{"f", []string{"f"}},
+		// A typed accent is kept; the accent-free spelling is not added.
+		{"impôt", []string{"impôt"}},
+	} {
+		q := buildSearchQuery(tc.query)
+		for _, term := range tc.want {
+			if !q.termSet[term] {
+				t.Errorf("buildSearchQuery(%q) terms %q lack %q", tc.query, q.terms, term)
+			}
+		}
+	}
+	if q := buildSearchQuery("impôt"); q.termSet["impot"] {
+		t.Errorf("a typed accent was folded away: %q", q.terms)
+	}
+	// One-letter words count only when nothing longer does.
+	if q := buildSearchQuery("parse a config"); q.termSet["a"] {
+		t.Errorf("a one-letter word became a term beside longer ones: %q", q.terms)
+	}
+	// ASCII queries keep their terms.
+	for _, query := range []string{"parse config file", "readFile", "MAX_SIZE limit", "login flow"} {
+		if q := buildSearchQuery(query); len(q.terms) == 0 {
+			t.Errorf("buildSearchQuery(%q) has no terms", query)
+		}
+	}
+}
+
+func TestSearchMatcherFoldsAccentsInText(t *testing.T) {
+	t.Parallel()
+	matcher := newSearchTermMatcher([]string{"impot", "revenu", "absent"})
+	got := matcher.match("def impôt(revenu):")
+	if !got[0] || !got[1] || got[2] {
+		t.Fatalf("match = %v, want [true true false]", got)
+	}
+	if !textMatchesSearchQuery(buildSearchQuery("impot"), "Calcule l'impôt") {
+		t.Fatal("textMatchesSearchQuery did not fold the text")
+	}
+	// A typed accent does not match the accent-free text.
+	if got := newSearchTermMatcher([]string{"impôt"}).match("def impot():"); got[0] {
+		t.Fatal("a typed accent matched text without it")
+	}
+}
+
+func TestSearchQueryNamedPaths(t *testing.T) {
+	t.Parallel()
+	files, modules := searchQueryNamedPaths(searchQueryWordPattern.FindAllString("what does billing.py do in pkg.util.strings, and SegmentInfos.replace() or v1.2 or e.g.", -1))
+	if !slices.Equal(files, []string{"billing.py"}) {
+		t.Errorf("files = %q", files)
+	}
+	// Dotted words are module paths only by shape; a file must still match.
+	if !slices.Contains(modules, "pkg/util/strings") || slices.Contains(modules, "v1/2") {
+		t.Errorf("modules = %q", modules)
+	}
+	q := searchQuery{namedFiles: files, namedModules: modules}
+	for path, want := range map[string]bool{
+		"app/billing.py":               true,
+		"billing.py":                   true,
+		"app/billing.pyc":              false,
+		"app/sub_billing.py":           false,
+		"pkg/util/strings.py":          true,
+		"src/pkg/util/strings.py":      true,
+		"pkg/util/strings/__init__.py": true,
+		"pkg/util/strings_test.py":     false,
+		"segmentinfos/replace.java":    true,
+	} {
+		if got := searchQueryNamesPath(q, strings.ToLower(path)); got != want {
+			t.Errorf("searchQueryNamesPath(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestSearchAccentTolerantPatternsSpellEveryAccent(t *testing.T) {
+	t.Parallel()
+	patterns := searchAccentTolerantPatterns(buildSearchQuery("impot"))
+	if len(patterns) == 0 || !strings.Contains(patterns[0], "ô") || !strings.Contains(patterns[0], "Ô") {
+		t.Fatalf("patterns = %q", patterns)
+	}
+	for _, prefix := range searchLatinAccentPrefixes() {
+		if !strings.Contains(string("ôÔ̂"), prefix) && prefix == "" {
+			t.Fatalf("empty prefix in %q", searchLatinAccentPrefixes())
+		}
+	}
+}

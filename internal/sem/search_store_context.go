@@ -9,7 +9,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // The store context query is the surface a downstream consumer (Entire Brain's
@@ -80,32 +83,37 @@ var storeContextStopwords = map[string]struct{}{
 	"should": {}, "must": {}, "does": {}, "use": {}, "add": {}, "make": {}, "then": {},
 }
 
-// storeContextTokens reduces task text to lowercase match tokens: alphanumeric
-// and underscore runs, three or more characters, stopwords dropped,
+// storeContextTokens reduces task text to lowercase match tokens: runs of
+// letters, marks, digits and underscores in any script, stopwords dropped,
 // deduplicated, capped so a pasted paragraph cannot turn the scan quadratic.
-// Two-character tokens are dropped because they match half the corpus ("go",
-// "db", "id") and drown the discriminative terms.
+// An ASCII token needs three or more characters: two-character tokens match
+// half the corpus ("go", "db", "id") and drown the discriminative terms. A
+// token outside ASCII needs two letters, and a run of Chinese, Japanese or
+// Korean letters also yields its two-letter segments, as query reads them
+// (search_script.go).
 func storeContextTokens(task string) []string {
-	lower := strings.ToLower(task)
+	lower := strings.ToLower(norm.NFC.String(task))
 	fields := strings.FieldsFunc(lower, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_')
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_')
 	})
 	seen := make(map[string]struct{}, len(fields))
 	var tokens []string
 	for _, field := range fields {
-		if len(field) < 3 {
-			continue
-		}
-		if _, ok := storeContextStopwords[field]; ok {
-			continue
-		}
-		if _, ok := seen[field]; ok {
-			continue
-		}
-		seen[field] = struct{}{}
-		tokens = append(tokens, field)
-		if len(tokens) == 16 {
-			break
+		for _, token := range append([]string{field}, searchUnspacedSegments(field)...) {
+			if asciiString(token) && len(token) < 3 || utf8.RuneCountInString(token) < 2 {
+				continue
+			}
+			if _, ok := storeContextStopwords[token]; ok {
+				continue
+			}
+			if _, ok := seen[token]; ok {
+				continue
+			}
+			seen[token] = struct{}{}
+			tokens = append(tokens, token)
+			if len(tokens) == 16 {
+				return tokens
+			}
 		}
 	}
 	return tokens
@@ -194,9 +202,11 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		if excluded {
 			excludedIDs = append(excludedIDs, id)
 		}
+		// An accent-free token (`impot`) names an accented name (`impôt`).
 		lowerName := strings.ToLower(name)
 		lowerQualified := strings.ToLower(qualified)
 		lowerPath := strings.ToLower(filePath)
+		foldedName, foldedQualified := FoldLatinAccents(lowerName), FoldLatinAccents(lowerQualified)
 		// Token weight scales with token length: in "render the widget name",
 		// "render" and "widget" are the content words and "name" matches half
 		// the corpus — a flat per-slot score let one generic exact-name hit
@@ -206,11 +216,11 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		for _, token := range tokens {
 			weight := float64(len(token))
 			switch {
-			case lowerName == token:
+			case lowerName == token || foldedName == token:
 				score += 4 * weight
-			case strings.Contains(lowerName, token):
+			case strings.Contains(lowerName, token) || strings.Contains(foldedName, token):
 				score += 3 * weight
-			case strings.Contains(lowerQualified, token):
+			case strings.Contains(lowerQualified, token) || strings.Contains(foldedQualified, token):
 				score += 2 * weight
 			case strings.Contains(lowerPath, token):
 				score += weight
@@ -218,6 +228,11 @@ func querySearchStoreContext(ctx context.Context, path, wantEntryDigest, wantTre
 		}
 		if score == 0 {
 			return nil
+		}
+		if kind == "section" && NonProgramTextPath(filePath) {
+			// A document heading named like a code symbol documents it: the
+			// code symbol ranks first, the heading is still listed.
+			score /= 2
 		}
 		if excluded {
 			excludedRecords++

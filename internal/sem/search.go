@@ -15,9 +15,11 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/termsafe"
+	"golang.org/x/text/unicode/norm"
 )
 
 // EffectiveSearchTopK is the number of results a search with SearchOptions.TopK = topK is cut at.
@@ -990,6 +992,13 @@ type searchQuery struct {
 	// wrote as explicit calls ("Type.method(...)") — a direct naming of the
 	// symbol the query is about.
 	dottedCallMentions []string
+	// typedTokens are the query's words as the caller spelled them, case
+	// kept; namedFiles and namedModules the files the query names by path
+	// (`billing.py`) or by dotted module path (`pkg.util.strings`, kept as
+	// `pkg/util/strings`), lowercased. See search_named.go.
+	typedTokens  []string
+	namedFiles   []string
+	namedModules []string
 	// words holds only the terms the caller actually WROTE as words: the maximal
 	// alphanumeric runs of the raw query. It is deliberately not the term set —
 	// `terms` also contains camelCase/compound fragments and morphological variants
@@ -1068,6 +1077,11 @@ func cachedContentReader(read contentReader) contentReader {
 }
 
 var searchWordPattern = regexp.MustCompile(`[[:alnum:]_./:+#-]+`)
+
+// searchQueryWordPattern reads the words of a query in any script: letters,
+// combining marks and digits of every script, with the identifier punctuation
+// of searchWordPattern. On ASCII text the two read the same words.
+var searchQueryWordPattern = regexp.MustCompile(`[\p{L}\p{M}\p{N}_./:+#-]+`)
 
 // Preserve complete Unicode source identifiers before splitting camel case.
 var searchSourceWordPattern = regexp.MustCompile(`[\p{L}\p{N}_./:+#-]+`)
@@ -1791,6 +1805,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	applySearchBoilerplatePrior(candidates, q)
 	sortSearchCandidates(candidates)
 	candidates = collapseNearDuplicateCandidates(candidates)
+	liftNamedSearchCandidates(candidates, q)
+	sortSearchCandidates(candidates)
 	if options.Ranking == "graph" {
 		stats.Ranking, err = rerankSearchCandidates(ctx, candidates, q, snapshot, graph, options.RankingComponents)
 		if err != nil {
@@ -2889,6 +2905,17 @@ func preselectSearchFiles(
 				marked <- markedScan{append(append([]string(nil), recorded...), paths...), err}
 			}()
 		}
+		// Files that spell a term only with accents, which neither term scan
+		// can see (search_script.go); scanned beside them.
+		accented := make(chan markedScan, 1)
+		if searchQueryFoldsAccents(q) {
+			go func() {
+				paths, err := gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, source.commit, searchLatinAccentPrefixes(), source.paths)
+				accented <- markedScan{paths, err}
+			}()
+		} else {
+			accented <- markedScan{}
+		}
 		// Only the plain fixed-string route below returns EVERY file containing a query term; the
 		// alias route selects by validated alias hits, a different term set, so it never claims
 		// exact corpus statistics.
@@ -2962,6 +2989,14 @@ func preselectSearchFiles(
 		if scan := <-marked; grepErr == nil {
 			grepErr = scan.err
 			matches = append(matches, scan.paths...)
+		}
+		if scan := <-accented; grepErr == nil {
+			grepErr = scan.err
+			if pending := searchAccentPending(scan.paths, matches); grepErr == nil && len(pending) > 0 {
+				var accentMatches []string
+				accentMatches, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, source.commit, searchAccentTolerantPatterns(q), pending)
+				matches = append(matches, accentMatches...)
+			}
 		}
 		if grepErr == nil {
 			// This branch deliberately keeps every matched file rather than
@@ -3158,8 +3193,39 @@ func preselectSearchFiles(
 			if byteOrderMarkScanHook != nil {
 				byteOrderMarkScanHook()
 			}
+			// Git's term scan cannot fold accents either: a file that
+			// holds an accented Latin letter is matched against every term
+			// on its text, which the matcher folds (search_script.go).
+			if searchQueryFoldsAccents(q) {
+				var accented []string
+				accented, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, searchLatinAccentPrefixes(), source.paths)
+				var pending []string
+				for _, filePath := range accented {
+					// A file the term scan sampled already has its evidence.
+					if allowed[filePath] && termMatches[filePath] == nil && !fullyScanned[filePath] {
+						pending = append(pending, filePath)
+					}
+				}
+				if grepErr == nil && len(pending) > 0 {
+					accented, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, "", searchAccentTolerantPatterns(q), pending)
+				} else {
+					accented = nil
+				}
+				// Git confirmed a term in each; the matcher reads which.
+				for _, filePath := range accented {
+					content, ok := source.read(filePath)
+					if grepErr != nil || !ok {
+						continue
+					}
+					selection.filesContentRead++
+					grepErr = record(gitutil.GrepMatch{Path: filePath, Text: decodeSourceText(content)})
+					fullyScanned[filePath] = true
+				}
+			}
 			var marked []string
-			marked, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, sourceByteOrderMarks, source.paths)
+			if grepErr == nil {
+				marked, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, sourceByteOrderMarks, source.paths)
+			}
 			for _, filePath := range marked {
 				if grepErr != nil || !allowed[filePath] || fullyScanned[filePath] {
 					continue
@@ -5003,6 +5069,9 @@ func searchQueryNameTermMatches(q searchQuery, name, term string) bool {
 		if searchNameTokenMatchesTerm(tokens, term) {
 			return true
 		}
+		if derived := searchDerivedTokenVariants(tokens); len(derived) > 0 && searchNameTokenMatchesTerm(derived, term) {
+			return true
+		}
 	}
 	return false
 }
@@ -5020,7 +5089,12 @@ func searchQueryTermMatches(q searchQuery, text, lower, term string) bool {
 		}
 		return false
 	}
-	return strings.Contains(lower, term)
+	if strings.Contains(lower, term) {
+		return true
+	}
+	// An accent-free term (`impot`) names accented text (`impôt`).
+	folded := searchFoldedText(lower)
+	return folded != "" && strings.Contains(folded, term)
 }
 
 // Use the same inflection routes for retrieval and name coverage, including
@@ -5048,6 +5122,7 @@ func searchNameCoversQuery(result SearchResult, q searchQuery) bool {
 	}
 	matched, concepts := 0, 0
 	tokens := searchTokenVariants(name)
+	tokens = append(tokens, searchDerivedTokenVariants(tokens)...)
 	lowerName := strings.ToLower(name)
 	for _, term := range q.terms {
 		if q.inferredAbbreviations[term] {
@@ -6778,6 +6853,9 @@ func buildSearchQuery(query string) searchQuery {
 	// Strip before anything reads the text, so terms, words and rawLower are all derived from
 	// the same URL-state-free query. SearchResponse.Query still echoes the caller's original.
 	query = stripSearchQueryURLState(query)
+	// One spelling of each letter: a voiced kana or an accented letter typed
+	// decomposed is the same word as its precomposed form.
+	query = norm.NFC.String(query)
 	weights := map[string]float64{}
 	add := func(term string, weight float64) {
 		if len(term) < 2 || searchStopWords[term] {
@@ -6805,7 +6883,7 @@ func buildSearchQuery(query string) searchQuery {
 	// nothing — they are emphasis, not identifier structure — so fold the query before
 	// reading code-likeness out of it. A single-word query (`ENOENT`), any mixed-case query,
 	// and separator-bearing tokens (`MAX_SIZE` stays code-like after folding) are untouched.
-	rawTokens := searchWordPattern.FindAllString(query, -1)
+	rawTokens := searchQueryWordPattern.FindAllString(query, -1)
 	if searchQueryIsShouted(rawTokens) {
 		for index := range rawTokens {
 			rawTokens[index] = strings.ToLower(rawTokens[index])
@@ -6819,7 +6897,8 @@ func buildSearchQuery(query string) searchQuery {
 				identifierTokens[compacted] = true
 			}
 		}
-		for index, term := range searchTokenVariants(raw) {
+		variants := searchTokenVariants(raw)
+		for index, term := range variants {
 			weight := 1.0
 			if codeLike && index == 0 {
 				weight = codeLikeSearchWeight(raw)
@@ -6827,6 +6906,22 @@ func buildSearchQuery(query string) searchQuery {
 				weight = 1.1
 			}
 			add(term, weight)
+		}
+		if !asciiString(raw) {
+			// The ASCII fragments of a word outside ASCII stay terms, as they
+			// were when the query read ASCII words only: a source in a legacy
+			// encoding spells only those fragments in bytes Git can find.
+			for _, fragment := range searchWordPattern.FindAllString(raw, -1) {
+				for _, term := range searchTokenVariants(fragment) {
+					add(term, 1.0)
+				}
+			}
+			// A run of an unspaced script is also its segments. Accents are
+			// not folded here: a typed accent is a deliberate spelling, and
+			// only text is folded to meet an accent-free term.
+			for _, term := range searchUnspacedSegments(variants[0]) {
+				add(term, 1.0)
+			}
 		}
 	}
 	// Prose splits compounds that code writes as one identifier, and the split throws away the
@@ -6852,6 +6947,16 @@ func buildSearchQuery(query string) searchQuery {
 	for _, phrase := range constraints.Phrases {
 		for _, word := range phrase.Words {
 			add(word, 1.0)
+		}
+	}
+	if len(weights) == 0 {
+		// A query of one-letter words (`f`, `x`) names a one-letter symbol:
+		// with nothing longer to go on, the letters are the terms.
+		for _, raw := range rawTokens {
+			if term := strings.ToLower(raw); utf8.RuneCountInString(term) == 1 &&
+				(unicode.IsLetter([]rune(term)[0]) || unicode.IsDigit([]rune(term)[0])) {
+				weights[term] = 1.0
+			}
 		}
 	}
 	originalTerms := make([]string, 0, len(weights))
@@ -6927,6 +7032,7 @@ func buildSearchQuery(query string) searchQuery {
 	}
 	rawLower := strings.ToLower(strings.TrimSpace(query))
 	wordSequence := searchQueryWordSequence(rawLower)
+	namedFiles, namedModules := searchQueryNamedPaths(searchQueryWordPattern.FindAllString(query, -1))
 	return searchQuery{
 		raw:                   query,
 		rawLower:              rawLower,
@@ -6941,6 +7047,9 @@ func buildSearchQuery(query string) searchQuery {
 		matchableWords:        matchableQueryWords(wordSequence, termSet, nil),
 		identifierTokens:      identifierTokens,
 		dottedCallMentions:    dottedCallMentionsIn(query),
+		typedTokens:           rawTokens,
+		namedFiles:            namedFiles,
+		namedModules:          namedModules,
 	}
 }
 
@@ -7162,7 +7271,7 @@ func morphologicalSearchTerms(term string) []string {
 func searchUnicodeTokenVariants(raw string) []string {
 	variants := []string{strings.ToLower(raw)}
 	for _, segment := range strings.FieldsFunc(raw, func(character rune) bool {
-		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
+		return !unicode.IsLetter(character) && !unicode.IsDigit(character) && !unicode.IsMark(character)
 	}) {
 		variants = append(variants, strings.ToLower(segment))
 	}
@@ -7175,6 +7284,10 @@ func searchUnicodeTokenVariants(raw string) []string {
 		}
 	}
 	for i, r := range runes {
+		if unicode.IsMark(r) && len(current) > 0 {
+			current = append(current, r)
+			continue
+		}
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			flush()
 			continue
@@ -7272,6 +7385,13 @@ func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 				counts[strings.Clone(token)]++
 			}
 		}
+		// Accent-free spellings and unspaced-script segments are evidence for
+		// a term, not more tokens in the region.
+		for _, token := range searchDerivedTokenVariants(wholeTokens) {
+			if q.termSet[token] && !q.inferredAbbreviations[token] {
+				counts[token]++
+			}
+		}
 		countSearchAliases(counts, q, wholeTokens)
 	}
 	return counts, length
@@ -7298,8 +7418,10 @@ func countSearchAliases(counts map[string]int, q searchQuery, tokens []string) {
 
 func textMatchesSearchQuery(q searchQuery, text string) bool {
 	lower := strings.ToLower(text)
+	folded := searchFoldedText(lower)
 	for _, term := range q.terms {
-		if !q.inferredAbbreviations[term] && strings.Contains(lower, term) {
+		if !q.inferredAbbreviations[term] &&
+			(strings.Contains(lower, term) || folded != "" && strings.Contains(folded, term)) {
 			return true
 		}
 	}
@@ -7351,6 +7473,9 @@ func pathSearchScore(q searchQuery, filePath string) float64 {
 	lower := strings.ToLower(filepath.ToSlash(filePath))
 	base := strings.ToLower(filepath.Base(filePath))
 	score := 0.0
+	if searchQueryNamesPath(q, lower) {
+		score += searchNamedPathScore
+	}
 	for _, term := range q.terms {
 		weight := q.weights[term]
 		if !q.inferredAbbreviations[term] && weight != 1 && weight < 1.25 {
