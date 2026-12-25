@@ -625,3 +625,33 @@ fn arkts_lazy_import_binds_like_an_import() {
     // The lazy import resolves exactly as the plain one.
     assert_eq!(results[0], results[1]);
 }
+
+// A full index computes a file's relation text once, however many relation
+// scans read it.
+#[test]
+fn relation_text_is_computed_once_per_file() {
+    let source = "-- relation-text-once\nlocal function sum(a: number, b: number): number return a + b end\nlocal function run(): string\n  return `x {sum(1, 2)}`\nend\nreturn run\n";
+    let inv = inventory(&[("Lua", "once.luau", source)]);
+    let before = syntax::dialect::DIALECT_PARSES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| *seen == source.as_bytes())
+        .count();
+    for _ in 0..3 {
+        edges::resolve(&inv, &mut |_| {});
+    }
+    let after = syntax::dialect::DIALECT_PARSES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|seen| *seen == source.as_bytes())
+        .count();
+    // One dialect parse for the declarations, at most one for the relation
+    // text, none for each further resolution.
+    assert!(after - before <= 1, "{before} -> {after}");
+    assert!(inv.files[0]
+        .relation_text
+        .get()
+        .is_some_and(Option::is_some));
+}
