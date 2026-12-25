@@ -2847,7 +2847,8 @@ pub(crate) mod lexical {
     /// and stays); `D` debug lines stay whole; columns 1-5 hold a label;
     /// a column-6 character other than blank or `0` continues the previous
     /// line; the rest is read with doubled-quote literals, Hollerith
-    /// constants and `!` comments. A tab in columns 1-6 is not modelled.
+    /// constants and `!` comments. A tab or a non-ASCII byte (a byte order
+    /// mark) in columns 1-6 is not modelled.
     pub(crate) fn fixed_form(src: &[u8]) -> Option<Vec<Range<usize>>> {
         let body = Syntax {
             line: &["!"],
@@ -2868,7 +2869,9 @@ pub(crate) mod lexical {
             let line = &src[at..end];
             let line = line.strip_suffix(b"\r").unwrap_or(line);
             let next = (end + 1).min(src.len());
-            if line.iter().take(6).any(|&b| b == b'\t') {
+            // Columns are bytes only while they are ASCII: a tab, a byte
+            // order mark or another multi-byte character there moves them.
+            if line.iter().take(6).any(|&b| b == b'\t' || b >= 0x80) {
                 return None;
             }
             if line.iter().all(u8::is_ascii_whitespace) {

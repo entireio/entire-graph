@@ -274,8 +274,18 @@ Compared by bytes (the file falls back):
   (`<div>`, `</p>`, `<?php`, `<!DOCTYPE`), names a raw-text element such as
   `<pre>`, `<script>` or `<textarea>`, holds `$$` math, opens a fence away
   from the margin (in a list item or quote), or holds a comment over several
-  lines in a place this rule does not accept, or ends a line with a carriage
-  return alone; and Markdown that is not UTF-8.
+  lines in a place this rule does not accept, ends a line with a carriage
+  return alone, or holds a character a reader may take for space or nothing
+  (a byte order mark, a no-break, zero-width or other Unicode space, NEL or a
+  Unicode line separator); and comments after front matter that a reader
+  without front matter reads differently: front matter counts only when it
+  opens on the first byte with `---` or `+++`, closes at the first line
+  repeating that marker with no `...` line before it, and holds no backtick,
+  tilde or `<`.
+- Markdown that is not UTF-8 or holds a control byte other than tab, line feed
+  and carriage return (form feed, NUL, DEL, ...), compared by its bytes.
+- Fixed-form Fortran with a tab or a non-ASCII byte, such as a byte order
+  mark, in columns 1-6.
 - Java and Scala comments holding a `\u` escape; Groovy files with a `\u`
   escape, a `$` (GString interpolation, dollar-slashy strings) or a `/` outside
   a `//` or `/* */` comment (slashy strings and division read alike);

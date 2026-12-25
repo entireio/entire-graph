@@ -8,8 +8,20 @@
 //! inline code spans, fences and front matter, `<!--` is ordinary text.
 use std::ops::Range;
 
-// A comment's placeholder. Byte 4 does not occur in Markdown text.
+// A comment's placeholder. It holds byte 4, and a source holding any control
+// byte gets no keys, so no text token can equal it.
 const COMMENT: &[u8] = b"\x04<!---->";
+
+// Characters a Markdown reader may take for whitespace, a line end or
+// nothing at all (a byte order mark, no-break and zero-width spaces, NEL and
+// the Unicode line and paragraph separators): readers differ on them, so a
+// file holding one keeps its comments as text.
+const UNCERTAIN: &[char] = &[
+    '\u{85}', '\u{a0}', '\u{1680}', '\u{180e}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}',
+    '\u{2004}', '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200a}', '\u{200b}',
+    '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}',
+    '\u{2060}', '\u{3000}', '\u{feff}',
+];
 
 // Files read as plain CommonMark. MDX, Quarto and R Markdown read comments
 // and code their own way.
@@ -34,10 +46,22 @@ const RAW_TEXT: &[&str] = &[
 
 /// The file's tokens in source order: each run of spaces, tabs and carriage
 /// returns, each other run of bytes up to whitespace, each line feed, and
-/// one placeholder per left-out comment. None when the source is not UTF-8.
+/// one placeholder per left-out comment. None, so the file is compared by
+/// its bytes, when the source is not UTF-8 or holds a control byte other
+/// than tab, line feed and carriage return (form feed, NUL, DEL, ...).
 pub(super) fn tokens(path: &str, src: &[u8]) -> Option<Vec<(Range<usize>, Vec<u8>)>> {
-    std::str::from_utf8(src).ok()?;
-    let comments = comments(path, src).unwrap_or_default();
+    let text = std::str::from_utf8(src).ok()?;
+    if src
+        .iter()
+        .any(|&b| (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r')) || b == 0x7f)
+    {
+        return None;
+    }
+    let comments = if text.contains(UNCERTAIN) {
+        Vec::new()
+    } else {
+        comments(path, src).unwrap_or_default()
+    };
     let mut comments = comments.into_iter().peekable();
     let space = |b: u8| matches!(b, b' ' | b'\t' | b'\r');
     let mut out = Vec::new();
@@ -117,7 +141,12 @@ fn closes(line: &[u8], (ch, n): (u8, usize)) -> bool {
 /// tool reads (`<!-- markdownlint-disable -->`) stay content. The file must
 /// open no other HTML block or raw-text element, hold no `$$` math, and every
 /// fence must open at the margin, which keeps fences inside list items and
-/// quotes, whose extent depends on indentation, out of the question.
+/// quotes, whose extent depends on indentation, out of the question. Front
+/// matter is read only where a reader that does not know it reads the same
+/// blocks after it: it opens on the first byte with `---` or `+++`, closes
+/// at the first line repeating that marker with no `...` line before it,
+/// and holds no backtick, tilde or `<`, so neither reading sees a fence, an
+/// HTML block or a comment in it.
 fn comments(path: &str, src: &[u8]) -> Option<Vec<Range<usize>>> {
     let lower = path.to_ascii_lowercase();
     if !EXTENSIONS.iter().any(|e| lower.ends_with(e)) || !contains(src, b"<!--") {
@@ -145,13 +174,19 @@ fn comments(path: &str, src: &[u8]) -> Option<Vec<Range<usize>>> {
     let mut found = Vec::new();
     let mut k = 0;
     let mut after_blank = true;
-    // Front matter is data, not Markdown.
+    // Front matter is data to a reader that knows it and Markdown to one
+    // that does not; both must read the same blocks after it.
     let first = line(0).trim_ascii_end();
     if first == b"---" || first == b"+++" {
         let close = (1..lines.len()).find(|&j| {
             let text = line(j).trim_ascii_end();
-            text == first || (first == b"---" && text == b"...")
+            text == first || text == b"..."
         })?;
+        if line(close).trim_ascii_end() != first
+            || (1..close).any(|j| line(j).iter().any(|b| matches!(b, b'`' | b'~' | b'<')))
+        {
+            return None;
+        }
         k = close + 1;
         after_blank = false;
     }
