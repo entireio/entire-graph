@@ -183,7 +183,9 @@ importers is not proof that nothing uses the package. A dependency declared with
 path (Cargo or Poetry `path`, a `[tool.uv.sources]` `path`, npm `file:` or
 `link:`, a go.mod `replace` by a local directory) links only when that
 directory holds the ecosystem's manifest and, for an import resolved to a file
-of the repository, contains that file. Maven `${...}` references in a
+of the repository, contains that file. A path outside the repository links nothing; an npm
+tarball (`file:pkg-1.0.0.tgz`) is linked by name. A versioned `replace` applies
+only to that version. Maven `${...}` references in a
 dependency are read from the module's coordinates and the `<properties>` of the
 module and its parents; one that cannot be read matches nothing. A manifest its parser
 rejects is reported as an `E_PARSE_ERROR` partial failure and has no

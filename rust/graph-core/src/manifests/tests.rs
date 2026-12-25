@@ -867,3 +867,83 @@ fn a_file_at_the_repository_root_uses_the_root_manifest() {
     .collect();
     assert_eq!(links, wanted);
 }
+
+#[test]
+fn an_external_import_matches_a_group_read_from_properties() {
+    let files = [
+        (
+            "pom.xml",
+            "<project><groupId>com.acme</groupId><artifactId>parent</artifactId>\
+<properties><commons.group>org.apache.commons</commons.group></properties></project>",
+        ),
+        (
+            "app/pom.xml",
+            "<project><parent><groupId>com.acme</groupId></parent><artifactId>app</artifactId><dependencies>\
+<dependency><groupId>${commons.group}</groupId><artifactId>commons-lang3</artifactId></dependency>\
+<dependency><groupId>${missing.group}</groupId><artifactId>guava</artifactId></dependency>\
+</dependencies></project>",
+        ),
+        (
+            "app/src/App.java",
+            "import org.apache.commons.lang3.StringUtils;\nimport com.google.common.collect.Lists;\nclass App {}\n",
+        ),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "app/src/App.java -> XML:app/pom.xml:dependency:commons-lang3 (app/pom.xml:1)".to_owned(),
+    ]
+    .into();
+    assert_eq!(links, wanted);
+}
+
+#[test]
+fn a_versioned_go_replace_applies_to_that_version_only() {
+    let deps = |src: &str| -> Vec<(String, String)> {
+        parse("go.mod", src.as_bytes())
+            .unwrap()
+            .dependencies
+            .into_iter()
+            .map(|d| (d.name, d.local_path))
+            .collect()
+    };
+    assert_eq!(
+        deps(
+            "module m\nrequire example.org/lib v1.2.0\nreplace example.org/lib v1.0.0 => ../old\n"
+        ),
+        [("example.org/lib".to_owned(), String::new())]
+    );
+    assert_eq!(
+        deps(
+            "module m\nrequire example.org/lib v1.0.0\nreplace example.org/lib v1.0.0 => ../old\n"
+        ),
+        [("example.org/lib".to_owned(), "../old".to_owned())]
+    );
+    // The non-matching replacement does not drop the link.
+    let files = [
+        ("svc/go.mod", "module example.org/svc\nrequire github.com/pkg/errors v0.9.1\nreplace github.com/pkg/errors v0.8.0 => ../old\n"),
+        ("svc/main.go", "package main\n\nimport \"github.com/pkg/errors\"\n\nvar _ = errors.New\n"),
+    ];
+    let (_, links) = graph(&files, true);
+    let wanted: BTreeSet<String> = [
+        "svc/main.go -> Go Module:svc/go.mod:dependency:github.com/pkg/errors (svc/go.mod:2)"
+            .to_owned(),
+    ]
+    .into();
+    assert_eq!(links, wanted);
+}
+
+#[test]
+fn an_npm_tarball_is_linked_by_name() {
+    let files = [
+        (
+            "package.json",
+            "{\"dependencies\": {\"foo\": \"file:vendor/foo-1.0.0.tgz\", \"bar\": \"file:vendor/bar\"}}",
+        ),
+        ("main.js", "import foo from \"foo\";\nimport bar from \"bar\";\nexport const x = [foo, bar];\n"),
+    ];
+    let (_, links) = graph(&files, true);
+    // The tarball links by name; the directory without package.json does not.
+    let wanted: BTreeSet<String> =
+        ["main.js -> JSON:package.json:dependency:foo (package.json:1)".to_owned()].into();
+    assert_eq!(links, wanted);
+}

@@ -282,9 +282,16 @@ fn npm(text: &str, lines: &Lines) -> Option<Manifest> {
                 continue;
             };
             let start = offset(value);
+            // A tarball (`file:pkg-1.0.0.tgz`) is a package file, not a
+            // directory: it is linked by name like a registry package.
             let local_path = ["file:", "link:"]
                 .iter()
                 .find_map(|scheme| constraint.strip_prefix(scheme))
+                .filter(|path| {
+                    ![".tgz", ".tar.gz", ".tar"]
+                        .iter()
+                        .any(|ext| path.ends_with(ext))
+                })
                 .unwrap_or_default()
                 .to_owned();
             out.dependencies.push(Dependency {
@@ -866,7 +873,13 @@ fn go(text: &str, lines: &Lines) -> Option<Manifest> {
         if !(new.starts_with("./") || new.starts_with("../")) {
             continue;
         }
-        for d in out.dependencies.iter_mut().filter(|d| d.name == *old) {
+        // `old v1.0.0 => ...` replaces that version only.
+        let version = (arrow == 2).then(|| words[1]);
+        for d in out
+            .dependencies
+            .iter_mut()
+            .filter(|d| d.name == *old && version.is_none_or(|v| d.constraint == v))
+        {
             d.local_path = (*new).to_owned();
         }
     }
@@ -1193,8 +1206,9 @@ fn resolve<'a>(
     source: &str,
     package: &str,
 ) -> Vec<(&'a str, &'a Dependency, &'a str)> {
-    let found = |m: &'a Declared| -> Vec<_> {
-        matches(m, ecosystem, package)
+    let found = |scope: &[&'a Declared]| -> Vec<_> {
+        let m = scope[0];
+        matches(m, ecosystem, package, scope)
             .into_iter()
             .map(|(d, id)| (m.path.as_str(), d, id))
             .collect()
@@ -1211,9 +1225,9 @@ fn resolve<'a>(
             .take(1)
             .collect(),
     };
-    candidates
-        .into_iter()
-        .map(found)
+    // References in a POM read that POM and the parents it inherits from.
+    (0..candidates.len())
+        .map(|i| found(&candidates[i..]))
         .find(|links| !links.is_empty())
         .unwrap_or_default()
 }
@@ -1348,10 +1362,12 @@ fn join(dir: &str, rel: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// `scope` is the manifest and, for Maven, the parents it inherits from.
 fn matches<'a>(
     m: &'a Declared,
     ecosystem: Ecosystem,
     package: &str,
+    scope: &[&Declared],
 ) -> Vec<(&'a Dependency, &'a str)> {
     let records = m.records.iter().filter(|(d, _)| !d.template);
     match ecosystem {
@@ -1386,34 +1402,45 @@ fn matches<'a>(
                 .collect()
         }
         // A JVM import names a package, not an artifact. Only a groupId that
-        // prefixes the import narrows it down, and only to one artifact:
-        // the longest such groupId, then the artifact whose name holds the
-        // next package segment. Anything less is no link.
+        // prefixes the import narrows it down, and only to one artifact: the
+        // longest such groupId, then the artifact whose name holds the next
+        // package segment. `${...}` references are read first; one that
+        // cannot be read matches nothing. Anything less is no link.
         Ecosystem::Maven => {
             let candidates: Vec<_> = records
-                .filter(|(d, _)| !d.group.is_empty() && segment_prefix(package, &d.group, '.'))
+                .filter_map(|(d, id)| {
+                    let group = expand(&d.group, scope)?;
+                    let name = expand(&d.name, scope)?;
+                    (!group.is_empty() && segment_prefix(package, &group, '.')).then_some((
+                        group,
+                        name,
+                        d,
+                        id.as_str(),
+                    ))
+                })
                 .collect();
-            let Some(longest) = candidates.iter().map(|(d, _)| d.group.len()).max() else {
+            let Some(longest) = candidates.iter().map(|c| c.0.len()).max() else {
                 return Vec::new();
             };
             let mut best: Vec<_> = candidates
                 .into_iter()
-                .filter(|(d, _)| d.group.len() == longest)
+                .filter(|c| c.0.len() == longest)
                 .collect();
-            let artifacts: HashSet<_> = best.iter().map(|(d, _)| (&d.group, &d.name)).collect();
+            let artifacts: HashSet<_> = best.iter().map(|c| (c.0.clone(), c.1.clone())).collect();
             if artifacts.len() > 1 {
                 let next = package[longest..]
                     .trim_start_matches('.')
                     .split('.')
                     .next()
                     .unwrap_or("");
-                best.retain(|(d, _)| d.name.split(['-', '.', '_']).any(|t| t == next));
-                let artifacts: HashSet<_> = best.iter().map(|(d, _)| (&d.group, &d.name)).collect();
+                best.retain(|c| c.1.split(['-', '.', '_']).any(|t| t == next));
+                let artifacts: HashSet<_> =
+                    best.iter().map(|c| (c.0.clone(), c.1.clone())).collect();
                 if artifacts.len() != 1 {
                     return Vec::new();
                 }
             }
-            best.into_iter().map(|(d, id)| (d, id.as_str())).collect()
+            best.into_iter().map(|c| (c.2, c.3)).collect()
         }
     }
 }
