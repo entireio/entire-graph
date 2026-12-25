@@ -53,7 +53,10 @@ sh scripts/gen-notices.sh --check
 
 `go test ./...` exercises the full suite and can take several minutes on a cold
 cache. CI additionally runs the POSIX shell suite
-(`sh scripts/entire-graph-statusline_test.sh`) and a sharded Windows run.
+(`sh scripts/entire-graph-statusline_test.sh`), a sharded Windows run, and the
+`risk-gate` workflow, which runs the GitHub Action in `action.yml` against a
+fixture pull request (`python3 -I -m unittest discover -s action -p '*_test.py'`
+covers its comment script locally).
 
 ## Changes that need more than code
 
