@@ -321,7 +321,10 @@ impl<W: Write> Stream<W> {
                 continue;
             }
             let s = sources.entry(&d.file_path).or_insert((lang, false, false));
-            if matches!(d.code.as_str(), "E_MINIFIED" | "E_FILE_TOO_LARGE") {
+            if matches!(
+                d.code.as_str(),
+                "E_MINIFIED" | "E_FILE_TOO_LARGE" | crate::yaml::TEMPLATE_CODE
+            ) {
                 s.2 = true
             } else {
                 s.1 = true
