@@ -7,18 +7,17 @@ pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
     validate_protobuf(path, &entity, &masked, injected as usize)
 }
 
-/// The bytes the declaration pass parses, and the length of the synthetic
-/// syntax line that precedes the source in them.
-pub(super) fn masked(src: &[u8]) -> (Vec<u8>, usize) {
+/// The authored source behind a synthetic syntax line when it has none, the
+/// masked proto3 view of it the declaration pass parses (aligned byte for
+/// byte), and the length of that synthetic line.
+pub(super) fn masked(src: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
     let (entity, masked, injected) = prepare(src);
-    (
-        masked,
-        if injected {
-            entity.len() - src.len()
-        } else {
-            0
-        },
-    )
+    let prefix = if injected {
+        entity.len() - src.len()
+    } else {
+        0
+    };
+    (entity, masked, prefix)
 }
 
 // The source with a synthetic syntax line when it has none, and the masked

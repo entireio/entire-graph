@@ -48,12 +48,19 @@ pub(crate) fn facts(language: &str, src: &[u8]) -> Option<Facts> {
     if language != "Protocol Buffers" {
         return None;
     }
-    let (text, injected) = proto::masked(src);
+    let (authored, masked, injected) = proto::masked(src);
     let mut parser = Parser::new(unsafe { tree_sitter_proto() });
-    let tree = parser.parse(&text)?;
+    let tree = parser.parse(&masked)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut facts = Facts::default();
-    protobuf(root, &text, &mut facts);
+    // Names come from the authored bytes: the mask rewrites `optional` and
+    // `required`, which can also be package or message names.
+    let text = if authored.len() == masked.len() {
+        &authored
+    } else {
+        &masked
+    };
+    protobuf(root, text, &mut facts);
     if injected > 0 {
         // Report positions in the authored source, after the synthetic line.
         for r in &mut facts.refs {

@@ -14,9 +14,16 @@ const SCOPE_LIMIT: usize = 1024;
 /// references times symbols exceed this gets no type edges.
 const OWNER_BUDGET: usize = 50_000_000;
 
+/// The files a file may visit while collecting what its imports make
+/// visible; a file whose walk goes over this gets no type edges.
+const WALK_BUDGET: usize = 4096;
+
 struct Unit<'a> {
     file: &'a File,
     facts: Facts,
+    /// The file each import names, or `None` when it names no single
+    /// workspace file other than this one.
+    targets: Vec<Option<usize>>,
 }
 
 impl Unit<'_> {
@@ -91,53 +98,57 @@ fn reference_relation(file: &File, from: &str, to: &Symbol, kind: &str, r: &Ref)
     }
 }
 
-/// Emits one import's IMPORTS: to each other file it names, or to an
-/// external target when it names none. An import that names only the file
-/// itself emits nothing.
+/// Emits one import's IMPORTS: always its external target, as the ordinary
+/// import scan did, and the workspace file it names when there is one.
 fn emit_import(
     file: &File,
     spec: &str,
     line: usize,
-    targets: &[&File],
+    target: Option<&File>,
     seen: &mut HashSet<String>,
     emit: &mut dyn FnMut(Relation),
 ) {
     let evidence = Evidence::new("import_statement", &file.path, line, line, spec);
-    let own = targets.iter().any(|t| t.path == file.path);
-    let others: Vec<_> = targets.iter().filter(|t| t.path != file.path).collect();
-    if others.is_empty() {
-        let id = format!("external:import:{spec}");
-        if !own && seen.insert(id.clone()) {
-            emit(Relation {
-                from_id: file.id.clone(),
-                to_id: id,
-                kind: "IMPORTS".into(),
-                confidence: 0.8,
-                reason: "import declaration matched by language-specific scanner".into(),
-                relation_scope: "external".into(),
-                resolution: "name_only".into(),
-                target_kind: "external".into(),
-                evidence: vec![evidence],
-                ..Default::default()
-            });
-        }
-        return;
+    let external = format!("external:import:{spec}");
+    if seen.insert(external.clone()) {
+        emit(Relation {
+            from_id: file.id.clone(),
+            to_id: external,
+            kind: "IMPORTS".into(),
+            confidence: 0.8,
+            reason: "import declaration matched by language-specific scanner".into(),
+            relation_scope: "external".into(),
+            resolution: "name_only".into(),
+            target_kind: "external".into(),
+            evidence: vec![evidence.clone()],
+            ..Default::default()
+        });
     }
-    for target in others {
-        if seen.insert(target.id.clone()) {
-            emit(Relation {
-                from_id: file.id.clone(),
-                to_id: target.id.clone(),
-                kind: "IMPORTS".into(),
-                confidence: 0.95,
-                reason: format!("{} import resolved to local file", file.language),
-                relation_scope: "module".into(),
-                resolution: "import_resolved".into(),
-                target_kind: "file".into(),
-                evidence: vec![evidence.clone()],
-                ..Default::default()
-            });
-        }
+    if let Some(target) = target.filter(|t| seen.insert(t.id.clone())) {
+        emit(Relation {
+            from_id: file.id.clone(),
+            to_id: target.id.clone(),
+            kind: "IMPORTS".into(),
+            confidence: 0.95,
+            reason: format!("{} import resolved to local file", file.language),
+            relation_scope: "module".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "file".into(),
+            evidence: vec![evidence],
+            ..Default::default()
+        });
+    }
+}
+
+fn budget_failure(file: &File) -> Diagnostic {
+    Diagnostic {
+        code: "E_PROTO_TYPE_BUDGET_EXCEEDED".into(),
+        severity: "warning".into(),
+        file_path: file.path.to_string(),
+        effect_scope: "file".into(),
+        effect_on_semantic_completeness: "Protocol Buffers type resolution exceeded its scope, owner or import-walk budget; the file's field and rpc type relations are omitted".into(),
+        detail: "A package or scope over 1024 bytes, references times symbols over 50 million, or an import walk over 4096 files".into(),
+        ..Default::default()
     }
 }
 
@@ -158,7 +169,7 @@ fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Sy
     candidates.all(|s| s.id == first.id).then_some(first)
 }
 
-pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
     // Type references are full-profile relations; the fast profile reads
     // imports only.
     let units: Vec<_> = inv
@@ -169,11 +180,12 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             Some(Unit {
                 file: f,
                 facts: facts(&f.language, &f.content)?,
+                targets: Vec::new(),
             })
         })
         .collect();
     if units.is_empty() {
-        return;
+        return Vec::new();
     }
     let mut paths = HashMap::new();
     let mut types: HashMap<_, Vec<_>> = HashMap::new();
@@ -201,23 +213,39 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             types.entry(full).or_default().push((i, s));
         }
     }
-    let index = Index {
+    let mut index = Index {
         units,
         types,
         suffixes,
         paths,
     };
+    // Each import is resolved once, before any file walks its imports.
     for i in 0..index.units.len() {
-        let imported = index.imports(i, emit);
+        let targets = index.units[i]
+            .facts
+            .imports
+            .iter()
+            .map(|import| index.import(i, &import.spec).filter(|&t| t != i))
+            .collect();
+        index.units[i].targets = targets;
+    }
+    let mut failures = Vec::new();
+    for i in 0..index.units.len() {
+        let u = &index.units[i];
+        let mut seen = HashSet::new();
+        for (import, target) in u.facts.imports.iter().zip(&u.targets) {
+            let target = target.map(|t| index.units[t].file);
+            emit_import(u.file, &import.spec, import.line, target, &mut seen, emit);
+        }
         if !inv.full {
             continue;
         }
-        let u = &index.units[i];
-        if u.long() || u.facts.refs.len().saturating_mul(u.file.symbols.len()) > OWNER_BUDGET {
+        let over =
+            u.long() || u.facts.refs.len().saturating_mul(u.file.symbols.len()) > OWNER_BUDGET;
+        let Some((visible, uncertain)) = (!over).then(|| index.visible(i)).flatten() else {
+            failures.push(budget_failure(u.file));
             continue;
-        }
-        let visible = index.visible(i, &imported);
-        let uncertain = index.uncertain(&imported, &visible);
+        };
         let mut emitted = HashSet::new();
         for r in &u.facts.refs {
             // An import outside the workspace could declare any name that is
@@ -230,34 +258,18 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+    failures
 }
 
 impl<'a> Index<'a> {
-    /// Emits the file's IMPORTS and returns, per import, the units it names.
-    fn imports(&self, unit: usize, emit: &mut dyn FnMut(Relation)) -> Vec<Vec<usize>> {
-        let u = &self.units[unit];
-        let mut out = Vec::with_capacity(u.facts.imports.len());
-        let mut seen = HashSet::new();
-        for import in &u.facts.imports {
-            let targets = self.import(unit, &import.spec);
-            let files: Vec<&File> = targets.iter().map(|&t| self.units[t].file).collect();
-            // An import always reports its external target, as the ordinary
-            // import scan did, beside the local file it names.
-            emit_import(u.file, &import.spec, import.line, &[], &mut seen, emit);
-            emit_import(u.file, &import.spec, import.line, &files, &mut seen, emit);
-            out.push(targets.into_iter().filter(|&t| t != unit).collect());
-        }
-        out
-    }
-
     // Import paths, packages and nested scopes.
 
     /// The one file an import path names: relative to the importing file or
     /// to an include root, as a path suffix on a directory boundary. Two or
     /// more candidates name none.
-    fn import(&self, unit: usize, spec: &str) -> Vec<usize> {
+    fn import(&self, unit: usize, spec: &str) -> Option<usize> {
         if spec.starts_with('/') {
-            return Vec::new();
+            return None;
         }
         let dir = directory(&self.units[unit].file.path);
         let mut candidates: BTreeSet<usize> = self
@@ -268,34 +280,43 @@ impl<'a> Index<'a> {
             .collect();
         candidates.extend(self.suffixes.get(spec).into_iter().flatten().copied());
         match candidates.len() {
-            1 => candidates.into_iter().collect(),
-            _ => Vec::new(),
+            1 => candidates.pop_first(),
+            _ => None,
         }
     }
 
-    /// This file, its imports, and what they publicly re-export.
-    fn visible(&self, unit: usize, imported: &[Vec<usize>]) -> BTreeSet<usize> {
+    /// This file, its imports, and what they publicly re-export, and
+    /// whether any import among them names no single workspace file. `None`
+    /// when the walk goes over its budget.
+    fn visible(&self, unit: usize) -> Option<(BTreeSet<usize>, bool)> {
+        let u = &self.units[unit];
+        let mut uncertain = u.targets.iter().any(Option::is_none);
         let mut visible = BTreeSet::from([unit]);
-        let mut queue: Vec<usize> = imported.iter().flatten().copied().collect();
+        let mut queue: Vec<usize> = u.targets.iter().flatten().copied().collect();
+        let mut work = queue.len();
+        if work > WALK_BUDGET {
+            return None;
+        }
         while let Some(t) = queue.pop() {
-            if visible.insert(t) {
-                queue.extend(self.public(t));
+            if !visible.insert(t) {
+                continue;
+            }
+            let reached = &self.units[t];
+            for (import, target) in reached.facts.imports.iter().zip(&reached.targets) {
+                if !import.public {
+                    continue;
+                }
+                work += 1;
+                if work > WALK_BUDGET {
+                    return None;
+                }
+                match target {
+                    Some(next) => queue.push(*next),
+                    None => uncertain = true,
+                }
             }
         }
-        visible
-    }
-
-    /// Whether an import the file reads, or a public import of a file it
-    /// reaches, names no single workspace file.
-    fn uncertain(&self, imported: &[Vec<usize>], visible: &BTreeSet<usize>) -> bool {
-        imported.iter().any(Vec::is_empty)
-            || visible.iter().any(|&t| {
-                self.units[t]
-                    .facts
-                    .imports
-                    .iter()
-                    .any(|i| i.public && self.import(t, &i.spec).is_empty())
-            })
+        Some((visible, uncertain))
     }
 
     fn resolve(
@@ -360,16 +381,6 @@ impl<'a> Index<'a> {
             }
         }
         None
-    }
-
-    fn public(&self, unit: usize) -> Vec<usize> {
-        self.units[unit]
-            .facts
-            .imports
-            .iter()
-            .filter(|i| i.public)
-            .flat_map(|i| self.import(unit, &i.spec))
-            .collect()
     }
 }
 
@@ -685,5 +696,54 @@ mod tests {
         let small = many(10);
         let rows = edges("Protocol Buffers", true, &[("a.proto", small.as_str())]);
         assert!(has(&rows, "M0 USES_TYPE T"), "{rows:?}");
+    }
+
+    #[test]
+    fn protobuf_import_walk_over_its_budget_gives_no_type_edges_and_a_failure() {
+        // A hub publicly re-exports more files than the walk may visit, so a
+        // file importing it gets no type edges and a budget failure.
+        let mut hub = String::from("syntax = \"proto3\";\nmessage T {}\n");
+        for i in 0..WALK_BUDGET + 10 {
+            hub.push_str(&format!("import public \"p{i}.proto\";\n"));
+        }
+        let reader = "syntax = \"proto3\";\nimport \"hub.proto\";\nmessage R { T t = 1; }\n";
+        let failures = |files: &[(&str, &str)]| {
+            let mut inv = Inventory {
+                full: true,
+                key: "local/unit".into(),
+                files: files
+                    .iter()
+                    .map(|(path, text)| File {
+                        id: format!("file:{path}"),
+                        path: (*path).into(),
+                        language: "Protocol Buffers".into(),
+                        content: text.as_bytes().to_vec(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = Vec::new();
+            let failures = super::resolve(&inv, &mut |r| rows.push(r.kind));
+            (rows, failures)
+        };
+        let (rows, failed) = failures(&[("hub.proto", hub.as_str()), ("r.proto", reader)]);
+        assert!(!rows.iter().any(|k| k == "USES_TYPE"));
+        assert!(failed
+            .iter()
+            .any(|f| f.code == "E_PROTO_TYPE_BUDGET_EXCEEDED" && f.file_path == "r.proto"));
+        // Control: a hub within the budget re-exports to a reader that resolves.
+        let small = "syntax = \"proto3\";\nmessage T {}\nimport public \"p0.proto\";\n";
+        let rows = edges(
+            "Protocol Buffers",
+            true,
+            &[
+                ("hub.proto", small),
+                ("p0.proto", "syntax = \"proto3\";\n"),
+                ("r.proto", reader),
+            ],
+        );
+        assert!(has(&rows, "R USES_TYPE T"), "{rows:?}");
     }
 }

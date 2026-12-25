@@ -79,10 +79,13 @@ func TestSemanticTierProtobufCrossFileEdges(t *testing.T) {
 		"Order.Line@shop/order.proto USES_TYPE Order.Line.Kind@shop/order.proto",
 		"Shop.Get@shop/order.proto PARAM_TYPE Order@shop/order.proto",
 		"Shop.Get@shop/order.proto RETURNS_TYPE Money@common/money.proto",
+		// The name is read as authored, not through the proto2 label mask.
+		"M@compat/c.proto USES_TYPE T@compat/o.proto",
 	}
 	absent := []string{
 		"shop/order.proto IMPORTS other/money.proto",
 		"Order@shop/order.proto USES_TYPE Money@other/money.proto",
+		"M@compat/c.proto USES_TYPE T@compat/r.proto",
 	}
 	for _, profile := range []Profile{ProfileFast, ProfileFull} {
 		edges := semanticTierEdges(t, "protobuf", profile)

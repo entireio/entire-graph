@@ -1060,7 +1060,7 @@ pub(crate) fn resolve_masked_with_sites(
     failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,
     // and this pass adds only what they do not resolve.
-    references::resolve(inv, emit);
+    failures.extend(references::resolve(inv, emit));
     failures
 }
 

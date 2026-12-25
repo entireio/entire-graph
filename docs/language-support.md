@@ -366,9 +366,10 @@ A reference becomes an edge only when exactly one declaration in exactly one
 file is reachable that way. When the file has an import that names no single
 workspace file, or reaches a public import that does not, only a fully
 qualified name with a leading dot gets an edge: the import could declare any
-other. A file whose package or scope is over 1024 bytes, or whose references
-times symbols are over 50 million, gets no type edges; its imports still
-resolve.
+other. A file whose package or scope is over 1024 bytes, whose references
+times symbols are over 50 million, or whose import walk visits more than 4096
+files gets no type edges and an `E_PROTO_TYPE_BUDGET_EXCEEDED` partial
+failure; its imports still resolve.
 
 Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
 cross-file reference resolution here; that is left to follow-up work.
