@@ -441,9 +441,12 @@ impl Lang {
                     // `Literal[...]` holds values; `Annotated[T, ...]` one type.
                     b"subscript" => {
                         let value = n.field(b"value");
-                        let head = value.map(|v| {
-                            let t = v.text(src);
-                            t.rsplit(|b| *b == b'.').next().unwrap_or(t).to_vec()
+                        // The head is a name or an attribute's last name;
+                        // any other value names nothing to look at.
+                        let head = value.and_then(|v| match v.ty() {
+                            b"identifier" => Some(v.text(src)),
+                            b"attribute" => v.field(b"attribute").map(|a| a.text(src)),
+                            _ => None,
                         });
                         stack.extend(value);
                         let args: Vec<Node> = n
@@ -451,7 +454,7 @@ impl Lang {
                             .into_iter()
                             .filter(|c| Some(c.id) != value.map(|v| v.id))
                             .collect();
-                        match head.as_deref() {
+                        match head {
                             Some(b"Literal") => {}
                             Some(b"Annotated") => stack.extend(args.into_iter().take(1)),
                             _ => stack.extend(args),
@@ -461,7 +464,10 @@ impl Lang {
                     // its type parameters.
                     b"generic_type" => {
                         let parts = n.children();
-                        let head = parts.first().map(|h| h.text(src).to_vec());
+                        let head = parts
+                            .first()
+                            .filter(|h| h.ty() == b"identifier")
+                            .map(|h| h.text(src));
                         if let Some(h) = parts.first() {
                             stack.push(*h);
                         }
@@ -476,7 +482,7 @@ impl Lang {
                                 }
                             })
                             .collect();
-                        match head.as_deref() {
+                        match head {
                             Some(b"Literal") => {}
                             Some(b"Annotated") => stack.extend(args.into_iter().take(1)),
                             _ => stack.extend(args),
@@ -631,6 +637,28 @@ mod tests {
                     "models.Account"
                 ]
             )]
+        );
+    }
+
+    // A long chain of subscripts reads no text per level: the walk stays
+    // within the file's budget.
+    #[test]
+    fn python_subscript_chains_stay_linear() {
+        let depth = 20000;
+        let src = format!("class C:\n    x: A{}\n", "[0]".repeat(depth));
+        let file = File {
+            path: "a.py".into(),
+            language: "Python".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        STEPS.with(|s| s.set(0));
+        let _ = declarations(&file, None).unwrap();
+        let steps = STEPS.with(|s| s.get());
+        assert!(
+            steps <= 6 * src.len() + 1024,
+            "{steps} steps for {} bytes",
+            src.len()
         );
     }
 

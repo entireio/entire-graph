@@ -151,6 +151,20 @@ pub(crate) fn scope(
                 }
                 stack.push((n, true, parent));
                 lang.own(n, &mut |t, l, from| bind(t, l, from, &scopes, &functions));
+                // A C# `set`, `init`, `add` or `remove` accessor reads its
+                // implicit `value` parameter.
+                if lang == Lang::CSharp && n.ty() == b"accessor_declaration" {
+                    let head = n.field(b"body").map_or(n.end(), |b| b.start());
+                    let keyword = src[n.start()..head]
+                        .split(|b: &u8| !(b.is_ascii_alphanumeric() || *b == b'_'))
+                        .any(|w| matches!(w, b"set" | b"init" | b"add" | b"remove"));
+                    if keyword && wanted("value") {
+                        declared
+                            .entry(n.id as usize)
+                            .or_default()
+                            .insert("value", 0);
+                    }
+                }
             }
         }
         for c in n.children().into_iter().rev() {
@@ -437,6 +451,7 @@ impl Lang {
                     | b"local_function_statement"
                     | b"lambda_expression"
                     | b"anonymous_method_expression"
+                    | b"accessor_declaration"
             ),
             Self::Python => matches!(ty, b"function_definition" | b"lambda" | b"class_definition"),
         };
@@ -1157,6 +1172,16 @@ function w() { return { LIMIT }; }\n";
         let got = hidden_in("Go", "m.go", go, "Limit");
         // Lines 10 and 18 read the constant after each statement.
         let want = uses_on(go, "Limit", &[7, 8, 14, 16]);
+        assert_eq!(got, want);
+    }
+
+    // A setter's implicit `value` hides a constant of that name; a getter
+    // has none.
+    #[test]
+    fn csharp_setters_bind_their_implicit_value() {
+        let cs = "class C {\n  const int value = 1;\n  int P {\n    get { return value; }\n    set { Use(value); }\n  }\n  event System.Action E { add { Use(value); } remove { Use(value); } }\n}\n";
+        let got = hidden_in("C#", "C.cs", cs, "value");
+        let want = uses_on(cs, "value", &[5, 7]);
         assert_eq!(got, want);
     }
 

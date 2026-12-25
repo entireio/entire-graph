@@ -202,6 +202,11 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			others:  []string{"Tagged"},
 		},
 		{
+			fixture: "csharp-setter", args: []string{"--symbol", "value"},
+			readers: []string{"C.Read"},
+			nobody:  []string{"C.Write"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
