@@ -1,0 +1,63 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ed6b9c261c66",
+  "strategy": "manual-commit",
+  "branch": "codex/3493-semantic-tier-five",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "internal/corpus/testdata/corpus/case-0002.golden",
+    "internal/corpus/testdata/corpus/case-0120.gap",
+    "internal/corpus/testdata/corpus/case-0120.golden",
+    "internal/corpus/testdata/corpus/case-0164.golden",
+    "internal/corpus/testdata/corpus/case-0165.golden",
+    "internal/sem/capability_relation_union_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/semantic_tier_test.go",
+    "internal/sem/testdata/rust-mixed.ndjson.golden",
+    "internal/sem/testdata/rust-streams.golden",
+    "internal/sem/testdata/semantic-tier/fsharp/Other.fs",
+    "internal/sem/testdata/semantic-tier/fsharp/Shapes.fs",
+    "internal/sem/testdata/semantic-tier/fsharp/Use.fs",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/fsharp.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/references.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/syntax/extra.rs",
+    "rust/graph-core/src/syntax/references.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ed/6b9c261c66/0/metadata.json",
+      "transcript": "/ed/6b9c261c66/0/full.jsonl",
+      "compact_transcript": "/ed/6b9c261c66/0/transcript.jsonl",
+      "content_hash": "/ed/6b9c261c66/0/content_hash.txt",
+      "prompt": "/ed/6b9c261c66/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 89747,
+    "cache_read_tokens": 7699792,
+    "output_tokens": 13819,
+    "api_call_count": 32
+  },
+  "redaction": {
+    "replacements": 3,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "24b85f2a1a4622b092faa608ac60cef255596db3"
+  ]
+}
