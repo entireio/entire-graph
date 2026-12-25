@@ -7,4 +7,4 @@ callerK to the Builder.set.
 
 check: lacks symbol Kotlin:Nested.kt:class:LeftK 
 check: shows symbol Kotlin:Nested.kt:class:Builder#sig:c75d284049c0e085 1-1
-check: lacks CALLS Kotlin:Nested.kt:function:callerK -> 
+check: lacks CALLS Kotlin:Nested.kt:function:callerK -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8

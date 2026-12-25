@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os/exec"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/entireio/entire-graph/internal/termsafe"
@@ -84,6 +88,16 @@ const (
 	searchVerifyTierBuildCheck = "build-check"
 	searchVerifyTierNone       = "none"
 
+	// Tier records how the command was found. Scope records how much it runs.
+	// In particular a Go package can be the narrowest supported selection.
+	searchVerifyScopeTest    = "test"
+	searchVerifyScopeFilter  = "filter"
+	searchVerifyScopeTarget  = "target"
+	searchVerifyScopePackage = "package"
+	searchVerifyScopeSuite   = "suite"
+	searchVerifyBroadNote    = "  Broad check. After an edit, prefer the relevant named tests. Run this command\n" +
+		"  for a required gate or an explicit broad check. Confirm the intended tests ran.\n"
+
 	// searchVerifyNoneCommand is the residual floor. A payload with ranked results and no derivable
 	// command used to emit NOTHING, and silent absence is the worst outcome available: paired with the
 	// stop-early doctrine it lets an agent ship unverified, and it is indistinguishable from a bug in
@@ -94,7 +108,8 @@ const (
 	// annotation and never a suppression: the command is still the right one, and a caller who cannot
 	// run it needs to be told to stop rather than to go toolchain-hunting. Measured: suppressing such
 	// commands instead of annotating them moved Haiku from -49.5% to -42.5%.
-	searchVerifyRunnerNote = "\n  NOTE: this command's runner is not installed in this checkout. Run it once; if it fails" +
+	searchVerifyMissingRunner = "\n  NOTE: this command's runner is not installed in this checkout."
+	searchVerifyRunnerNote    = searchVerifyMissingRunner + " Run it once; if it fails" +
 		" on the invocation rather than on your code, do NOT go looking for a toolchain — syntax-check" +
 		" the file you changed and stop."
 
@@ -119,6 +134,9 @@ type SearchVerifyCommand struct {
 	DerivedFrom string `json:"derived_from"`
 	// Tier is which rung of the ladder produced this command: narrow, suite, build-check or none.
 	Tier string `json:"tier,omitempty"`
+	// Scope distinguishes exact Go tests, Cargo filters and broad commands.
+	// An omitted scope makes no claim about the number of tests selected.
+	Scope string `json:"scope,omitempty"`
 	// RunnerMissing marks a command whose executable is not present in this checkout. It is rendered
 	// as a NOTE beside the command and is deliberately excluded from the byte cap — see
 	// searchVerifyCommandCost.
@@ -270,6 +288,9 @@ func buildSearchVerifyCommand(
 	}
 	if command == nil {
 		return searchVerifyResidualFloor(subject.sourcePath, evidence.prefix, evidence.preFixStatus)
+	}
+	if command.Tier == searchVerifyTierSuite {
+		command.Scope = searchVerifyScopeSuite
 	}
 	command.Prefix, command.PreFixStatus = evidence.prefix, evidence.preFixStatus
 	// The runner check ANNOTATES; it never suppresses. See searchVerifyRunnerNote.
@@ -2449,8 +2470,14 @@ func deriveSearchVerifyCargo(dir string, subject searchVerifySubject, evidence *
 	case guardNote.present():
 		derived += fmt.Sprintf(searchVerifyGuardUnsatisfied, guardNote.raw)
 	}
+	scope := searchVerifyScopePackage
+	if filter != "" {
+		scope = searchVerifyScopeFilter // Cargo matches a substring of the test path.
+	} else if target != "" {
+		scope = searchVerifyScopeTarget
+	}
 	return &SearchVerifyCommand{
-		Command: command, Targets: targets, DerivedFrom: derived, Guard: guardNote.raw,
+		Command: command, Targets: targets, DerivedFrom: derived, Guard: guardNote.raw, Scope: scope,
 	}
 }
 
@@ -2504,22 +2531,21 @@ func deriveSearchVerifyGo(dir string, subject searchVerifySubject, evidence *sea
 		return nil
 	}
 	packagePath := path.Dir(subject.sourcePath)
-	targets := "package ./" + packagePath
+	targets := subject.testPath
 	filter := ""
 	recovered := false
 	if subject.testPath != "" {
 		if _, inside := searchVerifyRelative(dir, subject.testPath); inside {
 			packagePath = path.Dir(subject.testPath)
-			targets = subject.testPath
 			testName := subject.testName
-			if testName == "" {
+			if !searchVerifyGoTestName(testName) {
 				// Same recovery as Cargo: `go test -run` needs a name, and the test file declares them.
 				testName = searchVerifyRecoveredTestName(
 					subject.testPath, subject.symbolName, evidence, searchVerifyGoTestNames,
 				)
 				recovered = testName != ""
 			}
-			if strings.HasPrefix(testName, "Test") {
+			if searchVerifyGoTestName(testName) {
 				filter = " -run " + shellQuote("^"+testName+"$")
 			}
 		}
@@ -2545,7 +2571,14 @@ func deriveSearchVerifyGo(dir string, subject searchVerifySubject, evidence *sea
 			derived += " + " + subject.testEvidence + " name"
 		}
 	}
+	scope := searchVerifyScopePackage
+	if filter != "" {
+		scope = searchVerifyScopeTest
+	} else {
+		targets = "package ./" + packagePath
+	}
 	return &SearchVerifyCommand{
+		Scope:       scope,
 		Command:     searchVerifyRunIn(dir, "go test "+shellQuote(selector)+filter),
 		Targets:     targets,
 		DerivedFrom: derived,
@@ -3230,8 +3263,16 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 	if command.Tier != "" {
 		evidenceLine += " tier=" + command.Tier
 	}
+	if command.Scope != "" {
+		evidenceLine += " scope=" + termsafe.Line(command.Scope)
+	}
+	broad := command.Scope == searchVerifyScopePackage || command.Scope == searchVerifyScopeSuite || command.Scope == searchVerifyScopeTarget
 	if command.RunnerMissing {
-		evidenceLine += searchVerifyRunnerNote
+		if broad {
+			evidenceLine += searchVerifyMissingRunner
+		} else {
+			evidenceLine += searchVerifyRunnerNote
+		}
 	}
 	rendered += evidenceLine + "\n"
 	// The guard the covering test sits inside, as written. One line, and it is the answer to the two
@@ -3250,6 +3291,9 @@ func RenderSearchVerifyCommand(command *SearchVerifyCommand) []byte {
 		// The residual floor prescribes its own action; the full contract note would be advice about a
 		// command that does not exist.
 		return []byte(rendered)
+	}
+	if broad {
+		return []byte(rendered + searchVerifyBroadNote)
 	}
 	return []byte(rendered + searchVerifyContractNote)
 }
@@ -3419,25 +3463,44 @@ func searchVerifyNameWords(symbol string) []string {
 	return words
 }
 
-// searchVerifyGoTestNames are the `func TestXxx` declarations in a Go test file. Only the `Test`
-// prefix is accepted, because that is the only prefix `go test -run` selects.
+// Match the Go runner's test prefix and reject helpers and regexp syntax.
+// A package TestMain is typically a harness rather than an executable case.
+func searchVerifyGoTestName(name string) bool {
+	suffix, ok := strings.CutPrefix(name, "Test")
+	if !ok || name == "TestMain" || !token.IsIdentifier(name) {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(suffix)
+	return !unicode.IsLower(first)
+}
+
+// A line scan also picks up declarations in fixture strings and comments.
+// Only recover names from top-level functions with Go's test signature.
 func searchVerifyGoTestNames(content string) []string {
+	// An incomplete edit elsewhere in the file must not widen an exact
+	// selection to a package run. Inspect the parser's recovered declarations.
+	file, _ := parser.ParseFile(token.NewFileSet(), "", content, parser.SkipObjectResolution|parser.AllErrors)
+	if file == nil {
+		return nil
+	}
 	var names []string
-	for _, line := range strings.Split(content, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, "func Test") {
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil || !searchVerifyGoTestName(fn.Name.Name) ||
+			fn.Type.TypeParams != nil || fn.Type.Params.NumFields() != 1 || fn.Type.Results.NumFields() != 0 {
 			continue
 		}
-		rest := strings.TrimPrefix(trimmed, "func ")
-		open := strings.Index(rest, "(")
-		if open <= 0 {
+		ptr, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+		if !ok {
 			continue
 		}
-		name := rest[:open]
-		if strings.ContainsAny(name, " \t*[]") {
-			continue
+		param := ptr.X
+		if sel, ok := param.(*ast.SelectorExpr); ok {
+			param = sel.Sel
 		}
-		names = append(names, name)
+		if id, ok := param.(*ast.Ident); ok && id.Name == "T" {
+			names = append(names, fn.Name.Name)
+		}
 	}
 	return names
 }

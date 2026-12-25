@@ -136,10 +136,12 @@ span before reusing remembered output. A --head result does not cover working-tr
 changes absent from that snapshot. ` + verificationCore
 
 const verificationCore = `Check related contracts
-and make the smallest complete change. VERIFY before stopping: execute focused tests,
-a reproduction, or the most relevant build. If execution is unavailable, disclose
-that limit and perform a bounded source check. Prefer precise queries and line ranges,
-but never trade resolution for fewer turns.
+and make the smallest complete change. VERIFY before stopping. After edits, run
+focused tests, a reproduction or a relevant build and confirm the intended cases ran.
+Inspect suggested commands and their scope. A lookup alone does not require a test run.
+A narrow tier can still select a whole package. Prefer named cases during iteration.
+Keep required gates and explicit broad checks. Report skipped or unavailable coverage.
+Prefer precise queries and line ranges, but never trade resolution for fewer turns.
 
 Current source and executed tests establish present behavior. Historical memory
 explains prior intent or behavior. Investigate disagreements.
