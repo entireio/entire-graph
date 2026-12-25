@@ -447,3 +447,22 @@ func TestNamedFileOutranksCaseLiftInQueryAndContext(t *testing.T) {
 		}
 	}
 }
+
+// A text file Git classifies as binary (-diff) is still found by an
+// accent-free term, as the term scan finds it by an exact one.
+func TestQueryAccentFreeTermFindsDiffAttributedFile(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{
+		".gitattributes": "app/tax.py -diff\n",
+		"app/tax.py":     "def impôt(revenu, taux):\n    montant = revenu * taux\n    return round(montant, 2)\n",
+		"app/other.py":   "def unrelated(value):\n    return value\n",
+	})
+	for _, head := range []bool{false, true} {
+		got, err := queryFirstResult(t, repo, head, "impot")
+		if err != nil {
+			t.Fatalf("query impot (head=%v): %v", head, err)
+		}
+		if got.SymbolName != "impôt" || got.FilePath != "app/tax.py" {
+			t.Errorf("query impot (head=%v): first result %s in %s, want impôt in app/tax.py", head, got.SymbolName, got.FilePath)
+		}
+	}
+}
