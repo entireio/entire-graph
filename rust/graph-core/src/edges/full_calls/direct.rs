@@ -539,10 +539,11 @@ impl Calls<'_> {
                     }
                 }
             }
-            // `import static X.*;` reaches only members of a class X, not
-            // of another type declared in the same file.
+            // A Java static import, explicit or `X.*`, reaches only members
+            // of its class X, not of another type declared in the same file.
             let owned = |s: &Symbol| {
-                !bound.java_on_demand
+                !(bound.java_on_demand || lang == "Java")
+                    || is_type(s)
                     || s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
                         let owner = owner.rsplit('.').next().unwrap_or(owner);
                         bound

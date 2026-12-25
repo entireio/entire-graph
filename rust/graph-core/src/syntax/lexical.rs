@@ -250,12 +250,6 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
     }
 }
 
-// A Rust path head (`jobs::run()`, `Wrapper::build()`) resolves in the type
-// and module namespace, where locals, parameters and `fn`/`const`/`static`
-// items do not live. Record only that namespace: generics, and the
-// struct, enum, union, trait, type and module items of a block or an
-// inline module body. A block-level `use` is itself the binding, which the
-// file's use scan supplies, so it does not shadow.
 // A Rust name as written, without the `r#` of a raw identifier.
 fn rust_name(name: String) -> String {
     match name.strip_prefix("r#") {
@@ -278,6 +272,12 @@ fn rust_glob_super(item: Node, text: &dyn Fn(Node) -> String) -> bool {
     item == "usesuper::*;"
 }
 
+// A Rust path head (`jobs::run()`, `Wrapper::build()`) resolves in the type
+// and module namespace, where locals, parameters and `fn`/`const`/`static`
+// items do not live. Record only that namespace: generics, and the
+// struct, enum, union, trait, type and module items of a block or an
+// inline module body. A block-level `use` is itself the binding, which the
+// file's use scan supplies, so it does not shadow.
 fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
     let span = n.start()..n.end();
     if n.ty() == b"source_file" {

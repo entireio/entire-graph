@@ -1565,3 +1565,21 @@ fn rust_glob_scope_in_inline_modules_comes_from_the_syntax_tree() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn java_explicit_static_import_reaches_only_its_class() {
+    let rows = graph(&[
+        (
+            "src/p/Tools.java",
+            "package p;\n\npublic class Tools {\n    public static int run() {\n        return 1;\n    }\n}\n\nclass Other {\n    static int run() {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "src/app/App.java",
+            "package app;\n\nimport static p.Tools.run;\n\npublic class App {\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/p/Tools.java:Tools.run"]
+    );
+}
